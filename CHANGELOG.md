@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 — 2026-11-29
+
+- The plugin no longer ships the benchmark tasks, sessions and tools (about 1,400 files, including a compiled `.pyc` and a nested test plugin), which made claude.ai reject the marketplace sync. They live on the `bench` branch; `benchmark/RESULTS.md` and `benchmark2/RESULTS.md` stay on main.
+
 ## 0.4.0 — 2026-11-27
 
 Plan: `Plan/2026-11-27-kit-v2-beat-opus-plan.md`. Measurement: `benchmark2/RESULTS.md`.

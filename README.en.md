@@ -238,7 +238,7 @@ Three setups on **12 tasks** from easy to hard (build, fix, design, code review)
 
 **Without a model (deterministic):** the current kit catches **18 of 22** code traps while writing (3 blocked before the write, the rest reported), the old kit **0 of 22**, with no false positives on 24 correct snippets. Context injected at session start is unchanged (≈13.4K characters): the library is read on demand.
 
-Full report (per task, by difficulty and task type, method and limits): [`benchmark/RESULTS.md`](benchmark/RESULTS.md). Reproduce: `benchmark/run.sh origin/main 3 sonnet`.
+Full report (per task, by difficulty and task type, method and limits): [`benchmark/RESULTS.md`](benchmark/RESULTS.md). Long sessions on Sonnet and Opus: [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). Tasks and tools live on the `bench` branch so they stay out of the plugin. Reproduce: `git checkout bench`, then `benchmark/run.sh origin/main 3 sonnet`.
 
 ---
 
@@ -257,7 +257,7 @@ Full report (per task, by difficulty and task type, method and limits): [`benchm
 | `Stacks/` | Per-stack guidance (Next.js · Bun/Hono · Node · React · Go · Rust · PHP · .NET · Astro · GraphQL) · plus `Stacks/Database.md` for databases in every stack, with configuration in a `SystemSettings` table instead of env vars |
 | `Playbooks/` | The best-practice library: `INDEX.md` router · `backend/` · `quality/` (`BASELINE.md` · `TRAPS.md` · the qualities) · `architecture/` · `practices/` |
 | `Templates/eslint/` | ESLint preset for the type-aware traps |
-| `benchmark/` | The benchmark: tasks · hidden tests · `run.sh` · [`RESULTS.md`](benchmark/RESULTS.md) |
+| `benchmark/` · `benchmark2/` | Results: [`benchmark/RESULTS.md`](benchmark/RESULTS.md) · [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). Tasks and hidden tests are on the `bench` branch |
 | `Patterns/` · `Anti-patterns/` · `Decisions/` | Accumulated knowledge: what worked, what to avoid, why decisions were made (ADRs) |
 | `Quality-Gate.md` | The eight axes for architectural decisions |
 | `CommunicationProfiles.md` | Writing style per audience |

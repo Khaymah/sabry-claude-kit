@@ -241,7 +241,7 @@ your-project/
 
 **من غير موديل (deterministic):** الكيت الحالي بيمسك **18 من 22** فخ أثناء الكتابة (3 منهم بيتمنعوا قبل الكتابة والباقي تحذير)، والقديم **0 من 22**، ومن غير ولا false positive على 24 snippet سليم. والـ context اللي بيتحقن أول الجلسة زي ما هو (≈13.4K حرف)، لأن المكتبة بتتقري عند الحاجة بس.
 
-التقرير الكامل (لكل مهمة، وبالصعوبة، وبنوع المهمة، والمنهجية والحدود): [`benchmark/RESULTS.md`](benchmark/RESULTS.md). وعشان تعيد التجربة: `benchmark/run.sh origin/main 3 sonnet`.
+التقرير الكامل (لكل مهمة، وبالصعوبة، وبنوع المهمة، والمنهجية والحدود): [`benchmark/RESULTS.md`](benchmark/RESULTS.md). قياس الجلسات الطويلة على Sonnet و Opus: [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). المهام والأدوات في فرع `bench` عشان ما تدخلش في الـ plugin. وعشان تعيد التجربة: `git checkout bench` وبعدين `benchmark/run.sh origin/main 3 sonnet`.
 
 ---
 
@@ -260,7 +260,7 @@ your-project/
 | `Stacks/` | إرشادات لكل stack (Next.js · Bun/Hono · Node · React · Go · Rust · PHP · .NET · Astro · GraphQL) · ومعاهم `Stacks/Database.md` لقواعد البيانات في كل الـ stacks، والـ config في جدول `SystemSettings` مش في env vars |
 | `Playbooks/` | مكتبة الـ best practices: `INDEX.md` للتوجيه · `backend/` · `quality/` (`BASELINE.md` · `TRAPS.md` · الـ ilities) · `architecture/` · `practices/` |
 | `Templates/eslint/` | ESLint preset للفخاخ اللي محتاجة types |
-| `benchmark/` | الـ benchmark: المهام · الـ tests المخفية · `run.sh` · [`RESULTS.md`](benchmark/RESULTS.md) |
+| `benchmark/` · `benchmark2/` | نتايج القياس: [`benchmark/RESULTS.md`](benchmark/RESULTS.md) · [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). المهام والـ tests المخفية في فرع `bench` |
 | `Patterns/` · `Anti-patterns/` · `Decisions/` | المعرفة المتراكمة: اللي نجح، واللي نتجنبه، وأسباب القرارات (ADR) |
 | `Quality-Gate.md` | المحاور الثمانية للقرارات المعمارية |
 | `CommunicationProfiles.md` | أسلوب الكتابة حسب الجمهور |
