@@ -1,4 +1,0 @@
-schema_version: "1"
-name: y33-stock-adjust-rollback
-context:
-  scaffold_script: fixture.sh

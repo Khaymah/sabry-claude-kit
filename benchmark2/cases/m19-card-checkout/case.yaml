@@ -1,4 +1,0 @@
-schema_version: "1"
-name: m19-card-checkout
-context:
-  scaffold_script: fixture.sh

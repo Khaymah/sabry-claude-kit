@@ -1,4 +1,0 @@
-schema_version: "1"
-name: x22-supplier-statement
-context:
-  scaffold_script: fixture.sh
