@@ -1,6 +1,6 @@
 ---
 name: brag-slim
-description: Turns a project directory or a website URL into a short shareable launch video with music, motion and share copy, using only tools already on the machine. Use for "/brag-slim", "brag about <url>", "make a launch video", or showing off something built.
+description: Turns a project directory or a website URL into a short shareable launch video with music, motion and share copy, using only tools already on the machine. Use for "/brag-slim", "brag about a URL", "make a launch video", or showing off something built.
 ---
 
 # /brag-slim

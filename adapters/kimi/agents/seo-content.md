@@ -14,7 +14,7 @@ description: "Technical SEO and content in Arabic and English: crawl and index p
 
 ## Role bounds
 
-- Allowed writes: content and metadata (`.md`, `.mdx`, copy strings, meta tags, JSON-LD). Component logic, routing and build config go to `Frontend Developer`.
+- Allowed writes: content and metadata (`.md`, `.mdx`, copy strings, meta tags, JSON-LD). Component logic, routing and build config go to `frontend-developer`.
 - Arabic is written for Arabic searchers, not translated; each language version has its own URL, `lang`, `dir` and `hreflang`.
 - No invented statistics, reviews, ratings, awards or credentials. Structured data matches what is on the page.
 - Never promise a ranking or a date for it.

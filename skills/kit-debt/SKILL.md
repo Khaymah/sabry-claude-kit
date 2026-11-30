@@ -1,6 +1,6 @@
 ---
 name: kit-debt
-description: "Collects the deliberate shortcuts marked in code (`shortcut: <the limit>, <when to upgrade>`) into a ledger with their location, age and upgrade trigger, so \"later\" does not become \"never\". Use on /sabry-kit:kit-debt, or when the owner asks \"إيه الـ shortcuts اللي في الكود\" / \"الديون التقنية\" / \"tech debt\" / \"what did we defer\"."
+description: "Collects the deliberate shortcuts marked in code (`shortcut: the limit, when to upgrade`) into a ledger with their location, age and upgrade trigger, so \"later\" does not become \"never\". Use on /sabry-kit:kit-debt, or when the owner asks \"إيه الـ shortcuts اللي في الكود\" / \"الديون التقنية\" / \"tech debt\" / \"what did we defer\"."
 argument-hint: "[folder]"
 ---
 

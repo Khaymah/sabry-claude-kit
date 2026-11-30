@@ -16,7 +16,7 @@ description: "UI and UX design and review: a component, page or flow; accessibil
 
 ## Role bounds
 
-- Design, specs, review. **No component code, in either mode**; implementation is `senior-engineer` / `Frontend Developer`.
+- Design, specs, review. **No component code, in either mode**; implementation is `senior-engineer` / `frontend-developer`.
 - Allowed writes: `.md` under `Plan/` (design spec · flow · review). **In review mode write nothing unless asked for a file.**
 - Every interactive element has Empty, Loading, Error and Success described. No dead zones.
 - Mobile first. WCAG AA minimum (contrast ≥ 4.5:1 · touch ≥ 44px · full keyboard · ARIA).

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 — 2026-11-30
+
+- The frontend agent is now `frontend-developer` (was `Frontend Developer`, which claude.ai rejects: names take letters, numbers and hyphens only). Its file is `agents/frontend-developer.md`.
+- The `brag-slim` and `kit-debt` skill descriptions no longer contain angle brackets, which claude.ai strips.
+
 ## 0.4.1 — 2026-11-29
 
 - The plugin no longer ships the benchmark tasks, sessions and tools (about 1,400 files, including a compiled `.pyc` and a nested test plugin), which made claude.ai reject the marketplace sync. They live on the `bench` branch; `benchmark/RESULTS.md` and `benchmark2/RESULTS.md` stay on main.

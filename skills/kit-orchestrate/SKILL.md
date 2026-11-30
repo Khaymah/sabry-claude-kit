@@ -29,7 +29,7 @@ Split the owner's request into numbered items (`R1`, `R2`, …), one verifiable 
 
 | Playbook | Sequence | Skip a step when |
 |---|---|---|
-| **feature** | `senior-pm` → `cto` → (`backend-architect` ∥ `Frontend Developer` ∥ `mobile-developer`) → `qa-tester` → `code-reviewer` | no product question → skip `senior-pm` · no load-bearing decision → skip `cto` · only the sides the feature touches |
+| **feature** | `senior-pm` → `cto` → (`backend-architect` ∥ `frontend-developer` ∥ `mobile-developer`) → `qa-tester` → `code-reviewer` | no product question → skip `senior-pm` · no load-bearing decision → skip `cto` · only the sides the feature touches |
 | **bugfix** | `senior-engineer` (root cause, no fix yet) → `senior-engineer` (fix) → `qa-tester` (regression test) | cause already proven → start at the fix |
 | **idea** | `market-researcher` → `senior-pm` → `business-analyst` → `cto` | decision is Stop → end there |
 | **release** | (`devops-sre` ∥ `security-reviewer`) → `tech-writer` | nothing internet-facing changed → skip `security-reviewer` |

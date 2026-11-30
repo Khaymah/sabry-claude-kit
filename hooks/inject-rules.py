@@ -137,7 +137,7 @@ def kit_location():
             f"`{root}/Roles/<name>.md`: read it from there, not from the project.")
 
 
-CODING_AGENTS = {"senior-engineer", "backend-architect", "Frontend Developer", "mobile-developer", "ai-engineer",
+CODING_AGENTS = {"senior-engineer", "backend-architect", "frontend-developer", "mobile-developer", "ai-engineer",
                  "integration-engineer", "Database-Optimizer", "devops-sre", "qa-tester", "general-purpose"}
 SUBAGENT_RULES = ("smallest-change.md", "comment-discipline.md")
 

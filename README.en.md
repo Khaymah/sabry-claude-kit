@@ -107,7 +107,7 @@ The right role activates from the context of the request (full table in [Roles/R
 | Delivery and clients | `delivery-manager` · `proposal-writer` · `support-triage` |
 | Data and reach | `data-analyst` · `seo-content` |
 | External systems | `integration-engineer` |
-| Building | `senior-engineer` · `backend-architect` · `Frontend Developer` · `mobile-developer` · `ai-engineer` · `Database-Optimizer` · `devops-sre` · `qa-tester` · `tech-writer` |
+| Building | `senior-engineer` · `backend-architect` · `frontend-developer` · `mobile-developer` · `ai-engineer` · `Database-Optimizer` · `devops-sre` · `qa-tester` · `tech-writer` |
 | Review and design | `code-reviewer` · `security-reviewer` (security review + threat modeling) · `ui-ux` (design + UX review) |
 
 Order for a new product idea: `market-researcher` (worth it?) → `senior-pm` (what to build?) → `business-analyst` (requirements) → `cto` (architecture).

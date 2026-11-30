@@ -109,7 +109,7 @@
 | التسليم والعملاء | `delivery-manager` · `proposal-writer` · `support-triage` |
 | البيانات والوصول | `data-analyst` · `seo-content` |
 | الربط الخارجي | `integration-engineer` |
-| التنفيذ | `senior-engineer` · `backend-architect` · `Frontend Developer` · `mobile-developer` · `ai-engineer` · `Database-Optimizer` · `devops-sre` · `qa-tester` · `tech-writer` |
+| التنفيذ | `senior-engineer` · `backend-architect` · `frontend-developer` · `mobile-developer` · `ai-engineer` · `Database-Optimizer` · `devops-sre` · `qa-tester` · `tech-writer` |
 | المراجعة والتصميم | `code-reviewer` · `security-reviewer` (مراجعة أمنية + threat modeling) · `ui-ux` (تصميم + مراجعة UX) |
 
 الترتيب لفكرة منتج جديدة: `market-researcher` (تستاهل؟) ← `senior-pm` (نبني إيه؟) ← `business-analyst` (المتطلبات) ← `cto` (المعمارية).

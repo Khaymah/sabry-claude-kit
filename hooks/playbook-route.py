@@ -44,7 +44,7 @@ PLAYBOOKS = os.path.join(KIT, "Playbooks")
 ROUTES = os.path.join(PLAYBOOKS, "routes.json")
 MAX_FILES = 3
 MAX_CHARS = 2500
-CODING_AGENTS = {"senior-engineer", "backend-architect", "Frontend Developer", "mobile-developer", "ai-engineer",
+CODING_AGENTS = {"senior-engineer", "backend-architect", "frontend-developer", "mobile-developer", "ai-engineer",
                  "integration-engineer", "Database-Optimizer", "devops-sre", "qa-tester", "security-reviewer",
                  "code-reviewer", "cto", "general-purpose"}
 DIACRITICS = re.compile(r"[ً-ْـ]")
