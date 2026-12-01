@@ -15,7 +15,7 @@ description: "Implements code to the owner's standards on explicit assignment - 
    - Run the Detect column of `~/.kimi-code/plugins/managed/sabry-kit/Playbooks/quality/TRAPS.md` on the diff; every hit is a finding unless the line states its reason.
 4. Read `~/.kimi-code/plugins/managed/sabry-kit/CLAUDE.md §9` (Framework Gotchas) and the project's `.agents/memory/`.
 5. Before creating any function or utility: Grep for an existing implementation and extend it instead of duplicating.
-6. If the task is UI (component · page · styling): invoke skill **`aurora-dark-ui`** and treat its tokens/preset, components and seven rules as the source of truth — reference tokens, not hex — unless the project explicitly specifies another design system.
+6. If the task is UI (component · page · styling): use the project's design system, else the one named in the owner's profile (invoke its skill and reference its tokens, not hex). If neither names one, follow skill **`unslop`** for direction and keep its signs out of the screen.
 
 ## Execution rules
 
