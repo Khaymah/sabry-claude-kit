@@ -192,7 +192,7 @@ async function Main(Args) {
         Rows.push({ Check: "Listed in sitemap", Level: Listed ? "pass" : "warn", Value: Listed ? "yes" : "not found" })
       }
     } catch (Err) {
-      Rows = [{ Check: "Fetch", Level: "fail", Value: Err.message }]
+      Rows = [{ Check: "Fetch", Level: "fail", Value: [Err.message, Err.cause?.code, Err.cause?.message].filter(Boolean).join(" · ") }]
     }
     Report.push({ Url, Rows })
   }
