@@ -406,6 +406,7 @@ def main():
     test_team_reminder()
     test_nextjs_hooks()
     test_suite("🗂  التخزين جوه المشروع (.agents/)", "test_project_storage.py")
+    test_suite("🔍 SEO: seo-check.mjs", "test_seo_check.py")
     test_suite("🔐 فحص الأسرار قبل الـ commit", "test_scan_secrets.py")
     test_suite("👤 الـ profile والحقن", "test_kit_config.py")
     test_suite("💉 inject-rules", "test_inject_rules.py")

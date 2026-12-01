@@ -30,7 +30,7 @@ A single topic can sit above the project's level when its own trigger says so (a
 | Domain | INDEX | Keywords |
 |---|---|---|
 | Backend | `backend/INDEX.md` | API · endpoint · auth · login · password · session · schema · migration · money · payment · webhook · queue · job · upload · cache · rate limit · باك اند · تسجيل دخول · فلوس · دفع · رفع ملفات |
-| Frontend | `frontend/INDEX.md` | form · state · fetching · routing · i18n · RTL · a11y · performance · فورم · واجهة · عربي |
+| Frontend | `frontend/INDEX.md` | form · state · fetching · routing · i18n · RTL · a11y · performance · SEO · sitemap · فورم · واجهة · عربي · سيو |
 | Security | `security/INDEX.md` | secrets · headers · CORS · CSRF · XSS · injection · permissions · PII · أمان · صلاحيات |
 | Qualities | `quality/INDEX.md` | SOLID · clean code · maintainability · refactor · tech debt · logging · monitoring · metrics · alerts · Sentry · tracing · errors · retries · shutdown · uptime · scaling · performance · slow · tests · cost · نظافة الكود · مراقبة · لوجز · أداء · بطء · اختبارات |
 | Architecture | `architecture/INDEX.md` | structure · layers · modules · monolith · microservices · events · contract · design patterns · هيكلة · معمارية |

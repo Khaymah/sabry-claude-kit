@@ -1694,5 +1694,31 @@
     "تشفير الرقم القومي",
     "تصدير بيانات المستخدم",
     "بيانات العملاء الحساسه"
+  ],
+  "frontend/seo-technical.md": [
+    "seo",
+    "sitemap",
+    "robots.txt",
+    "meta description",
+    "meta tags",
+    "canonical",
+    "open graph",
+    "og:image",
+    "json-ld",
+    "structured data",
+    "schema markup",
+    "hreflang",
+    "search console",
+    "indexing",
+    "landing page",
+    "public page",
+    "سيو",
+    "ظاهر في جوجل",
+    "يظهر في جوجل",
+    "نتايج البحث",
+    "نتائج البحث",
+    "صفحه هبوط",
+    "لاندينج",
+    "المعاينه في الواتساب"
   ]
 }

@@ -10,7 +10,8 @@ Reply in the owner's language (profile; default Egyptian Arabic). The kit folder
 1. Read `<kit>/Quality-Gate.md` (the eight axes) in depth.
 2. Address the 2–4 axes that are actually load-bearing; drop each of the others with a one-line reason.
 3. On conflict, state the trade-off explicitly ("we give up X for Y because …").
-4. Recommend one option. Then record an ADR in `Decisions/Global/` or `Decisions/<Project>/` (auto-numbered, format in `<kit>/Decisions/README.md`) and tell the owner in one line.
+4. **Public surface:** for a new project, a frontend stack choice or a rendering choice, ask whether any page must rank in search or preview when shared. Yes → server rendering (Next.js SSG/SSR), never a client-only SPA for those pages, and write `seo: required` in the project CLAUDE.md. No → `seo: none`.
+5. Recommend one option. Then record an ADR in `Decisions/Global/` or `Decisions/<Project>/` (auto-numbered, format in `<kit>/Decisions/README.md`) and tell the owner in one line.
 
 **Not ADR-worthy:** code style, where helper functions live, anything easily reversible.
 **Warning:** forcing all eight axes onto a trivial decision is over-engineering. The goal is awareness, not ritual.

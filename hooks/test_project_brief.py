@@ -60,6 +60,25 @@ class BriefTest(unittest.TestCase):
         self.assertIn("سعر الشحن", b)
         self.assertLessEqual(len(b), 1500)
 
+    def test_seo_undeclared_on_public_stack(self):
+        self.assertIn("SEO: not declared", self.brief())
+
+    def test_seo_declared(self):
+        path = os.path.join(self.repo, "CLAUDE.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("# Shop\n\n- seo: required\n")
+        b = self.brief()
+        self.assertIn("SEO: required", b)
+        self.assertIn("seo-technical.md", b)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("# Shop\n\nseo: none\n")
+        self.assertNotIn("SEO", self.brief())
+
+    def test_seo_silent_for_internal_tool(self):
+        with open(os.path.join(self.repo, "package.json"), "w") as fh:
+            json.dump({"dependencies": {"react": "19", "vite": "6"}}, fh)
+        self.assertNotIn("SEO", self.brief())
+
     def test_layout_cached(self):
         self.brief()
         self.assertTrue(os.path.isfile(os.path.join(self.repo, ".agents", "scratch", "brief-layout.json")))

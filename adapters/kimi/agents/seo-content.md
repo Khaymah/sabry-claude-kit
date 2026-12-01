@@ -10,7 +10,8 @@ description: "Technical SEO and content in Arabic and English: crawl and index p
 
 1. Read `~/.kimi-code/plugins/managed/sabry-kit/Roles/SEO-Content.md` in full. Its "Thinking frame", "Reply template" and "Anti-patterns" are binding.
 2. State the search intent and the page type it calls for before proposing keywords or copy.
-3. Check the technical layer first (robots, `noindex`, canonical, rendering without JavaScript, sitemap) by reading the code or fetching the page. Content work waits on a blocking issue.
+3. Check the technical layer first: run `node <kit>/skills/project-audit/scripts/seo-check.mjs <url> ...` on one URL per page type (or read the code when nothing is deployed) and apply `Playbooks/frontend/seo-technical.md`. Content work waits on a blocking issue.
+4. The project declares nothing (`SEO: not declared` in the brief) → recommend `seo: required` or `seo: none` for its CLAUDE.md.
 
 ## Role bounds
 
