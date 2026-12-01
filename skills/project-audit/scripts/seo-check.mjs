@@ -3,7 +3,7 @@ const UserAgent = "Mozilla/5.0 (compatible; seo-check/1.0)"
 const MinServerText = 200
 
 function DecodeEntities(Text) {
-  return Text.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ")
+  return Text.replace(/&#x([0-9a-f]+);/gi, (_, H) => String.fromCodePoint(parseInt(H, 16))).replace(/&#(\d+);/g, (_, D) => String.fromCodePoint(Number(D))).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ")
 }
 
 function ParseAttrs(Tag) {
@@ -144,6 +144,7 @@ async function CheckSite(Origin) {
   try {
     const Robots = await Get(`${Origin}/robots.txt`)
     if (Robots.Status !== 200) Add("robots.txt", "warn", `HTTP ${Robots.Status}`)
+    else if (/<html\b/i.test(Robots.Body)) Add("robots.txt", "fail", "returns an HTML page (SPA fallback), not a robots file")
     else {
       const Parsed = CheckRobotsTxt(Robots.Body)
       Add("robots.txt", Parsed.BlocksAll ? "fail" : "pass", Parsed.BlocksAll ? "Disallow: / for every crawler" : `${Parsed.Sitemaps.length} sitemap line(s)`)
@@ -182,14 +183,18 @@ async function Main(Args) {
     let Rows
     try {
       const Page = await Get(Url)
+      const Html = Page.Body
       Rows = CheckHtml(Page.Body, { Status: Page.Status, FinalUrl: Page.FinalUrl, RobotsHeader: Page.Headers.get("x-robots-tag") || "" })
       if (Page.Redirected) Rows.unshift({ Check: "Redirect", Level: "warn", Value: `${Url} → ${Page.FinalUrl}` })
       const Origin = new URL(Page.FinalUrl || Url).origin
       if (!Sites.has(Origin)) Sites.set(Origin, await CheckSite(Origin))
       const Site = Sites.get(Origin)
       if (Site.SitemapBody && !/<sitemapindex\b/i.test(Site.SitemapBody)) {
-        const Listed = [...Site.SitemapBody.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)].some((M) => SameUrl(DecodeEntities(M[1]), Page.FinalUrl || Url))
-        Rows.push({ Check: "Listed in sitemap", Level: Listed ? "pass" : "warn", Value: Listed ? "yes" : "not found" })
+        const Canonical = (Tags(Html, "link").find((L) => (L.rel || "").toLowerCase().split(/\s+/).includes("canonical")) || {}).href || ""
+        const Locs = [...Site.SitemapBody.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)].map((M) => DecodeEntities(M[1]))
+        const Listed = Locs.some((L) => SameUrl(L, Page.FinalUrl || Url))
+        const CanonicalListed = !Listed && Canonical && Locs.some((L) => SameUrl(L, Canonical))
+        Rows.push({ Check: "Listed in sitemap", Level: Listed || CanonicalListed ? "pass" : "warn", Value: Listed ? "yes" : CanonicalListed ? "its canonical is listed" : "not found" })
       }
     } catch (Err) {
       Rows = [{ Check: "Fetch", Level: "fail", Value: [Err.message, Err.cause?.code, Err.cause?.message].filter(Boolean).join(" · ") }]

@@ -13,7 +13,7 @@ NODE = shutil.which("node")
 
 BODY = "<p>" + "Handmade leather wallets cut and stitched in Cairo, shipped across Egypt in two days. " * 4 + "</p>"
 GOOD = """<!doctype html><html lang="ar" dir="rtl"><head>
-<title>محفظة جلد طبيعي بني | Jild</title>
+<title>محفظة جلد طبيعي بني &#x27;أصلي&#x27; | Jild</title>
 <meta name="description" content="محفظة جلد طبيعي مخيطة يدوياً في القاهرة، بتتشحن لكل محافظات مصر خلال يومين مع ضمان سنة كاملة.">
 <link rel="canonical" href="{origin}/ar/products/wallet">
 <link rel="alternate" hreflang="ar" href="{origin}/ar/products/wallet">
@@ -82,6 +82,12 @@ class SeoCheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         for check in ("Indexable", "Content in server HTML", "canonical", "meta description", "h1", "html lang"):
             self.assertEqual(levels.get(check), "fail", check)
+
+    def test_entities_decoded_in_title(self):
+        _, report = self.run_check("/ar/products/wallet")
+        title = next(r["Value"] for r in report["Pages"][0]["Rows"] if r["Check"] == "title")
+        self.assertIn("'أصلي'", title)
+        self.assertNotIn("&#x27;", title)
 
     def test_missing_page_fails_on_status(self):
         code, report = self.run_check("/gone")
