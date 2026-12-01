@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.3 — 2026-12-01
+
+Plans: `Plan/2026-12-01-gap-unslop-logo-design.md` · `Plan/2026-12-01-seo-by-default.md`. First audit: `Plan/2026-12-01-seo-audit-4-sites.md`.
+
+- **SEO is a declared project flag.** A project's `CLAUDE.md` or `AGENTS.md` says `seo: required` or `seo: none`. The session brief reminds the agents of the rules when it is required, stays silent when it is `none` or the project is an internal tool, and asks once when a public stack (Next.js, Astro, a sitemap or robots file) declares nothing.
+- **`Playbooks/frontend/seo-technical.md`**: server-rendered content, per-page metadata, canonical, sitemap, robots, JSON-LD, `hreflang`, Core Web Vitals. SEO requests in Arabic or English are routed to it.
+- **`skills/project-audit/scripts/seo-check.mjs`**: a dependency-free checker of what crawlers see without JavaScript: status, indexability, `lang`/`dir`, title, description, `h1`, canonical, Open Graph, JSON-LD, `hreflang`, text in the server HTML, `alt`, `robots.txt` (including an SPA serving HTML in its place), the sitemap and whether the page or its canonical is listed. Exits 1 on any failure.
+- **Gates**: a "Public page" row in the definition of done, an SEO axis in `project-audit`, and a public-surface question in `architecture-decision` that rules out a client-only SPA for pages that must rank. `frontend-developer`, `senior-engineer` and `seo-content` apply the playbook and run the checker.
+- **UI-UX**: the `unslop` and `logo-design` plugins are registered and enabled in the kit's `settings.json`. The `ui-ux` agent runs the unslop audit and triage on every design and review, renders before delivering, and sends logo, favicon and brand-mark work to `logo-design`.
+- **`aurora-dark-ui` is opt-in.** The project's design system wins, then the one named in the owner's profile; with neither, `unslop` sets the direction from the product. A project that relied on Aurora Dark without naming it now names it in its `CLAUDE.md`.
+
 ## 0.4.2 — 2026-11-30
 
 - The frontend agent is now `frontend-developer` (was `Frontend Developer`, which claude.ai rejects: names take letters, numbers and hyphens only). Its file is `agents/frontend-developer.md`.
