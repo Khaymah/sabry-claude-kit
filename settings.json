@@ -71,7 +71,9 @@
     "remember@claude-plugins-official": true,
     "seatbelt@seatbelt-marketplace": true,
     "10x-Team@synced": false,
-    "sabry-kit@sabry-kit": true
+    "sabry-kit@sabry-kit": true,
+    "unslop@heydamir": true,
+    "logo-design@logo-design-skill": true
   },
   "extraKnownMarketplaces": {
     "chrome-devtools-plugins": {
@@ -90,6 +92,18 @@
       "source": {
         "source": "github",
         "repo": "Khaymah/sabry-claude-kit"
+      }
+    },
+    "heydamir": {
+      "source": {
+        "source": "github",
+        "repo": "heydamir/unslop"
+      }
+    },
+    "logo-design-skill": {
+      "source": {
+        "source": "github",
+        "repo": "kaankiziltug/logo-design-skill"
       }
     }
   },

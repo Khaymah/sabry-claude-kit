@@ -239,6 +239,8 @@ Form state                 → React Hook Form
 
 ## SEO — MANDATORY للصفحات العامة
 
+> المشروع فيه `seo: required` في الـ CLAUDE.md؟ القواعد الكاملة في `Playbooks/frontend/seo-technical.md`، والصفحة مش done غير لما `skills/project-audit/scripts/seo-check.mjs <url>` يعدّي. الـ metadata لكل route بـ `generateMetadata`، مش في الـ root layout بس.
+
 ```typescript
 export const metadata: Metadata = {
     title: '...',

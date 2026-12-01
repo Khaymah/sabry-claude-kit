@@ -39,7 +39,7 @@ Walk the source files systematically. Run each substantive file past all four pi
 
 Excluded: vendored code, generated code, minified bundles, test fixtures (unless they leak secrets), migrations (unless logic-bearing).
 
-**The four pillars are weighted equally.** Don't let security findings crowd out architectural ones or vice versa; an unmaintainable module is as worth reporting as a missing validation check.
+**The four pillars are weighted equally** (SEO, when it applies, is a fifth axis reported in its own category). Don't let security findings crowd out architectural ones or vice versa; an unmaintainable module is as worth reporting as a missing validation check.
 
 ### Phase 3: Cross-file and deep-dive analysis (التعمّق)
 
@@ -105,6 +105,16 @@ Prompts to *think* about each axis, not boxes to tick; don't force a finding und
 - **Dependency direction**: high-level modules depending on low-level ones (rather than both on abstractions), domain depending on infrastructure.
 - **Error/result propagation**: exceptions in some places and return values in others without convention; context lost as errors bubble up.
 - **Observability**: critical operations without logs, no structured logging, no correlation IDs across async boundaries, no metrics on key business operations.
+
+### 🔍 SEO (only when the project has public pages)
+
+Applies when the project CLAUDE.md says `seo: required`, or it has no `seo:` line and serves pages anyone can reach (marketing site, store, blog, listings). Skip it for `seo: none`, dashboards and apps behind login, and say so under "ما لم يتم فحصه".
+
+- **Rendering**: public content fetched on the client (`useEffect`, SPA shell) instead of the server; Vite SPA serving pages that must rank.
+- **Per-page metadata**: `metadata` only in the root layout, duplicate titles/descriptions, missing canonical or a relative one, missing OG image.
+- **Indexing**: staging `noindex` reaching production, `robots.txt` blocking everything, no `sitemap.ts`, sitemap listing non-canonical or deleted URLs, 200 on missing products.
+- **Structured data and languages**: JSON-LD missing or contradicting the page, `hreflang` without `x-default`, wrong `lang`/`dir`.
+- **Measure, don't guess**: with a deployed URL run `node <kit>/skills/project-audit/scripts/seo-check.mjs <url> ...` on one URL per page type (the kit folder is two levels above this skill) and quote its table in the finding. The rules behind each check are in `<kit>/Playbooks/frontend/seo-technical.md`.
 
 ---
 

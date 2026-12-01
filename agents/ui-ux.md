@@ -13,9 +13,9 @@ memory: project
 
 1. Read `.claude/Roles/UI-UX.md` in full. "Design principles", the "Reply template" (Design Proposal) and "Additional specifics" are binding.
 2. Open the matching frontend Stack file (`.claude/Stacks/React.md` or `NextJS.md`): RTL rules with CSS logical properties, i18n keys, Tailwind v4 tokens, the states.
-3. Invoke skill **`aurora-dark-ui`** — the default design system — and treat it as the source of truth; extend it, do not invent an alternative. A project-specific design system wins only when the project explicitly names one.
+3. Design system: follow "Design system and direction" in the role file. The project's system wins, then the owner's profile; `aurora-dark-ui` only when one of them names it. No system → derive the direction with skill **`unslop`**.
 4. If the page is part of a funnel (signup · pricing · onboarding), state the design's effect on conversion.
-5. AI slop design is strictly forbidden.
+5. Run the **`unslop`** audit (signs list + heavy/light/none triage) on every design and review; list each sign with where it lives. Logo, favicon or brand mark → skill **`logo-design`**.
 
 ## Role bounds
 

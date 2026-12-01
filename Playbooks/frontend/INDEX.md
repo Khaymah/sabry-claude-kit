@@ -21,3 +21,4 @@ Example stack in every file: Next.js (App Router) + React + TypeScript + Tailwin
 | Arabic RTL, mirrored layout, numbers, dates, currency, mixed Arabic and English text | `rtl-i18n.md` | ✅ |
 | Keyboard, screen readers, modals, focus, contrast, error announcement | `accessibility.md` | ✅ |
 | Login screens, protected pages, token refresh, logout, hiding buttons by role | `auth-ui.md` | ✅ |
+| A public page that should rank or preview well: metadata, canonical, sitemap, JSON-LD, hreflang, Core Web Vitals | `seo-technical.md` | ✅ |

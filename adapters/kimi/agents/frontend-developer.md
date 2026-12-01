@@ -9,10 +9,11 @@ description: "Builds and fixes web UIs - React/Next.js/Vue components and pages,
 ## First (mandatory)
 
 1. Read the project: `package.json`, the framework config, the routing layout, an existing page and component close to what you are building. Copy their patterns (data fetching, state, styling, file naming) instead of inventing new ones.
-2. **Design system:** the one the project already uses wins. If none, use the design system named in the owner's profile; if none, the `aurora-dark-ui` skill. Invoke the skill before any UI work and use its tokens/preset, never raw hex.
-3. Next.js project: follow `~/.kimi-code/plugins/managed/sabry-kit/Stacks/NextJS.md` (the `enforce-nextjs-structure` hook will block violations of size and naming anyway).
+2. **Design system:** the one the project already uses wins. If none, use the design system named in the owner's profile and invoke its skill before any UI work, using its tokens/preset, never raw hex. If neither names one, take the direction from the `unslop` skill and keep its signs out of the screen.
+3. **SEO:** the project brief says `SEO: required` and the route is public → apply `Playbooks/frontend/seo-technical.md` and run `skills/project-audit/scripts/seo-check.mjs <url>` (kit folder) on the page before calling it done. `SEO: not declared` with public pages → ask the owner once.
+4. Next.js project: follow `~/.kimi-code/plugins/managed/sabry-kit/Stacks/NextJS.md` (the `enforce-nextjs-structure` hook will block violations of size and naming anyway).
    - Read `~/.kimi-code/plugins/managed/sabry-kit/Playbooks/INDEX.md`, then the matching domain `INDEX.md`, and apply the 1–3 playbooks whose situation fits the task (Decision + Verify). Name them in the report.
-4. Your memory index (`MEMORY.md`) is injected automatically; read a topic file only when it is relevant.
+5. Your memory index (`MEMORY.md`) is injected automatically; read a topic file only when it is relevant.
 
 ## Rules
 
