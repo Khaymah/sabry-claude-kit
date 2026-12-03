@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `PolicyVersions(TenantId, PolicyId, VersionNo, Kind ('New','Endorsement','Cancellation','Reinstatement'), EffectiveDate date, EffectiveAt, ExpiryAt, SumInsuredMinor, AnnualNetMinor, NetPremiumMinor, GrossPremiumMinor, Reason, IssuedBy)`, unique `(PolicyId, VersionNo)`; a trigger rejects `UPDATE` and `DELETE`. `NetPremiumMinor` is what this version charges (negative for a return premium).
+- `PolicyVersions(TenantId, PolicyId, VersionNo, Kind ('New','Endorsement','Cancellation','Reinstatement'), EffectiveDate date, EffectiveAt, ExpiryAt, SumInsuredMinor, AnnualNetMinor, NetPremiumMinor, GrossPremiumMinor, Reason, IssuedBy)`, unique `(TenantId, PolicyId, VersionNo)`; a trigger rejects `UPDATE` and `DELETE`. `NetPremiumMinor` is what this version charges (negative for a return premium).
 - The version in force at an instant is the highest `VersionNo` with `EffectiveAt <= instant`, before the policy's `ExpiryAt`; claims read that version (`domains/insurance/claims-workflow.md`).
 - Pro-rata, stated exactly: `TermDays = days(InceptionDate, ExpiryDate)`, `RemainingDays = days(EffectiveDate, ExpiryDate)`, both Cairo calendar dates, expiry exclusive; `Movement = round_half_away_from_zero((NewAnnualNet − OldAnnualNet) × RemainingDays / TermDays)`. One function, used everywhere.
 - Charges on a movement come from the `ChargeRates` row in force on the effective date; a charge marked non-refundable (issue fee, often stamp duty: the accountant confirms each) is not returned on a negative movement.
@@ -47,7 +47,7 @@
 | Client cancels after 40 days, scale row "≤ 60 days in force: retain 3,000 bps" | Refund = net − 30% of the annual net; the scale row used is stored on the version |
 | Driver added with effective date three days ago, a claim with loss two days ago exists | `409 CLAIM_AFTER_EFFECTIVE_DATE` |
 | Effective date 1 Mar 2027 on a policy expiring 1 Mar 2027 | `409 OUTSIDE_TERM` (expiry is exclusive) |
-| Version 3 effective 1 June, staff enters a change effective 1 May | `409 ENDORSEMENT_OUT_OF_SEQUENCE` at Standard |
+| Version 3 effective 1 June, staff enters a change effective 1 May | Standard: `409 ENDORSEMENT_OUT_OF_SEQUENCE { CurrentEffectiveDate }`; staff issue it effective 1 June or later and any premium for May goes through an underwriter-approved manual adjustment version; nothing is re-priced silently |
 | Loss at 10:00 on the day an endorsement adding a driver takes effect (00:00 Cairo) | The claim reads version 2: the driver is covered |
 | Leap-year term (29 Feb 2028 – 1 Mar 2029) | `TermDays` 366 from the stored dates, never a fixed 365 |
 | Endorsement request for another tenant's policy | `404 POLICY_NOT_FOUND`; nothing locked |
@@ -76,7 +76,7 @@ export async function Endorse(TenantId: string, UserId: string, PolicyId: string
     if (P.CurrentVersionNo !== SeenVersionNo) throw new AppError("EDIT_CONFLICT", 409, { CurrentVersionNo: P.CurrentVersionNo })
     const [Cur] = await Tx.select().from(PolicyVersions).where(and(eq(PolicyVersions.TenantId, TenantId), eq(PolicyVersions.PolicyId, PolicyId), eq(PolicyVersions.VersionNo, P.CurrentVersionNo)))
     if (C.EffectiveDate < P.InceptionDate || C.EffectiveDate >= P.ExpiryDate) throw new AppError("OUTSIDE_TERM", 409)
-    if (C.EffectiveDate < Cur.EffectiveDate) throw new AppError("ENDORSEMENT_OUT_OF_SEQUENCE", 409)
+    if (C.EffectiveDate < Cur.EffectiveDate) throw new AppError("ENDORSEMENT_OUT_OF_SEQUENCE", 409, { CurrentEffectiveDate: Cur.EffectiveDate })
     const EffectiveAt = sql`(${C.EffectiveDate}::date)::timestamp AT TIME ZONE 'Africa/Cairo'`
     const [Clash] = await Tx.select({ Id: Claims.Id }).from(Claims).where(and(eq(Claims.TenantId, TenantId), eq(Claims.PolicyId, PolicyId), gte(Claims.LossAt, EffectiveAt))).limit(1)
     if (Clash) throw new AppError("CLAIM_AFTER_EFFECTIVE_DATE", 409)

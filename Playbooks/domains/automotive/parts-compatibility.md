@@ -20,12 +20,12 @@
 - `Fitments(TenantId, PartId, MakeId, ModelId, YearFrom, YearTo, EngineCode, BodyCode, Note)` with `CHECK ("YearFrom" <= "YearTo")`, years 1950 to next year; ranges are inclusive on both ends; a null engine or body code means "all engines" and is stated on screen.
 - Make and model come from a reference table, not free text, so "Hyundai", "هيونداي" and "HYUNDAI" are one make; Arabic names are matched with `NameKeyV2` (`domains/egypt/arabic-text-search.md`).
 - Every query filters `TenantId`; parts, fitments or catalogues of another tenant → `404`.
-- A part sold or issued for a vehicle it does not fit → `409 FITMENT_MISMATCH` unless the request carries an override reason (5–300 characters); overrides are logged with user and vehicle (`backend/data/audit-log.md`).
+- A part (not flagged `Universal`) sold or issued for a vehicle it does not fit → `409 FITMENT_MISMATCH` unless the request carries an override reason (5–300 characters); overrides are logged with user and vehicle (`backend/data/audit-log.md`).
 
 ### Standard — adds
 
 - `Supersessions(TenantId, OldPartId, NewPartId, EffectiveFrom, TwoWay)` with unique `(TenantId, OldPartId)`; adding one that would close a loop → `409 SUPERSESSION_CYCLE`; resolution follows the chain at most 20 steps.
-- A search for an old number shows the current number first and the old one as "replaced by"; stock of the old part is still sold while it lasts when the supersession is two-way (old fits where new fits); one-way means the new part fits old cars but not the reverse.
+- A search for an old number shows the current number first and the old one as "replaced by". Old stock is still sold for the cars its own fitment rows cover; one-way means the new part may replace the old, never the reverse; two-way means either may fill a request for the other.
 - `Interchanges(TenantId, PartId, EquivalentPartId, Kind ('OEM','Aftermarket'), Source)` lists equivalents; aftermarket parts carry their own brand and are labelled as such on screens and invoices; never priced or described as OEM.
 - Counter search by vehicle: the job card's or customer's car (`domains/automotive/vehicle-history.md`) gives make, model, year and engine; results come from `Fitments`, paged, with stock per branch beside each part.
 - "Available for this need" sums stock across the part, its supersession chain and its two-way equivalents, each shown separately so the clerk picks a specific item.
@@ -44,7 +44,8 @@
 | Fitment 2016–2020 and a 2020 car | Fits (inclusive range); a 2021 car does not |
 | Fitment row with `YearFrom` 2022 and `YearTo` 2018 | `400 VALIDATION_FAILED`; the `CHECK` also rejects it |
 | A supersedes B, B supersedes C, then someone adds C supersedes A | `409 SUPERSESSION_CYCLE`; nothing written |
-| Search for an old number whose chain is A → B → C | Shows C first, then B and A as "replaced by"; stock of A and B listed if two-way |
+| Search for an old number whose chain is A → B → C | Shows C first, then B and A as "replaced by"; stock of A and B listed for cars their own fitments cover, and offered for a C request only if two-way |
+| Universal part (engine oil) with no `Fitments` rows and `Universal = true` | No fitment check; never `FITMENT_MISMATCH` |
 | Clerk issues a 1.6 engine filter to a 2.0 engine job | `409 FITMENT_MISMATCH`; with an override reason it proceeds and is logged |
 | Aftermarket equivalent offered for an OEM part | Shown with its own brand and an "aftermarket" label; invoice line says so |
 | Make typed `هيونداى` vs `هيونداي` | Same make through the reference table and `NameKeyV2` |
@@ -63,7 +64,7 @@ export function NormalisePartNo(Raw: string) {
 }
 
 export async function CurrentPart(TenantId: string, PartId: string) {
-  const Rows = await Db.execute<{ PartId: string; Depth: number }>(sql`
+  const Rows = await Db.execute<{ PartId: string; Depth: number; Path: string[] }>(sql`
     WITH RECURSIVE Chain("PartId", "Depth", "Path") AS (
       SELECT ${PartId}::uuid, 0, ARRAY[${PartId}::uuid]
       UNION ALL
@@ -71,12 +72,12 @@ export async function CurrentPart(TenantId: string, PartId: string) {
       FROM Chain C JOIN "Supersessions" S ON S."TenantId" = ${TenantId} AND S."OldPartId" = C."PartId"
       WHERE C."Depth" < 20 AND NOT (S."NewPartId" = ANY (C."Path"))
     )
-    SELECT "PartId", "Depth" FROM Chain ORDER BY "Depth" DESC LIMIT 1`)
+    SELECT "PartId", "Depth", "Path" FROM Chain ORDER BY "Depth" DESC LIMIT 1`)
   return Rows[0]
 }
 
 export async function PartsForVehicle(TenantId: string, V: { MakeId: string; ModelId: string; Year: number; EngineCode: string | null }, AfterPartId: string | null) {
-  return Db.select({ PartId: Fitments.PartId, Note: Fitments.Note }).from(Fitments)
+  return Db.selectDistinctOn([Fitments.PartId], { PartId: Fitments.PartId, Note: Fitments.Note }).from(Fitments)
     .where(and(eq(Fitments.TenantId, TenantId), eq(Fitments.MakeId, V.MakeId), eq(Fitments.ModelId, V.ModelId),
       lte(Fitments.YearFrom, V.Year), gte(Fitments.YearTo, V.Year),
       V.EngineCode ? or(isNull(Fitments.EngineCode), eq(Fitments.EngineCode, V.EngineCode)) : undefined,
@@ -85,7 +86,7 @@ export async function PartsForVehicle(TenantId: string, V: { MakeId: string; Mod
 }
 ```
 
-`C."Path"` is a SQL array built inside the query, so `= ANY` is safe here; a JS array would go through `inArray`. Adding a supersession runs `CurrentPart` on the proposed new part inside the same transaction, under an advisory lock per tenant, and rejects it when the old part appears in that chain.
+`C."Path"` is a SQL array built inside the query, so `= ANY` is safe here; a JS array would go through `inArray`. Adding `Old → New` runs `CurrentPart(New)` inside the same transaction, under an advisory lock per tenant, and returns `409 SUPERSESSION_CYCLE` when `Old` equals `New` or appears in the returned `Path`. `DISTINCT ON` keeps a part that matches two fitment rows (all engines and its own engine) on one row, so the `PartId` keyset never skips or repeats.
 
 Other stacks: a graph database is not needed for chains of a few steps; the recursive CTE with a depth limit is enough.
 

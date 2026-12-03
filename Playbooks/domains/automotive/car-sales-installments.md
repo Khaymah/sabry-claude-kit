@@ -18,7 +18,7 @@
 
 - `DealerUnits(TenantId, BranchId, VehicleId, ModelId, Colour, Status ('InTransit','InStock','Reserved','Sold','Delivered','Demo'), ListPriceMinor, Version)`; the vehicle by VIN or chassis (`domains/automotive/vehicle-history.md`); every status move is a guarded update (`backend/workflows/state-machines.md`).
 - Reserving is `UPDATE … SET "Status" = 'Reserved', "DealId" = $d WHERE "Status" = 'InStock' AND "TenantId" = $t RETURNING`; no row → `409 VEHICLE_NOT_AVAILABLE`. A partial unique index on active reservations per unit is the backstop.
-- A reservation has `ExpiresAt` and a deposit refund rule snapshotted (`Refundable`, `RefundFeeMinor`, `NonRefundable`); a job expires it and returns the unit to `InStock` with the same guarded update; paying the balance after expiry → `409 RESERVATION_EXPIRED`.
+- A reservation has `ReservedUntil` on the unit and a deposit refund rule snapshotted (`Refundable`, `RefundFeeMinor`, `NonRefundable`); a job expires it and returns the unit to `InStock` with the same guarded update; paying the balance after expiry → `409 RESERVATION_EXPIRED`.
 - `Deals(TenantId, Number, CustomerId, UnitId, PriceRule ('FixedAtReservation','ListAtDelivery'), Status, Version)` with lines `DealLines(Kind ('Vehicle','Accessory','Markup','LicensingFee','CompulsoryInsurance','TradeInCredit','Discount'), AmountMinor)`; markups and accessories are visible lines, never hidden in the car price. Pass-through fees (licensing, compulsory insurance, plates) post to their own accounts as collected on behalf of others, as the accountant confirms.
 - Only cleared money counts as paid: a cheque counts when it clears (`domains/accounting/cheques-post-dated.md`), a transfer when it reaches the bank.
 - Every query filters `TenantId` and the user's branches; another branch's or tenant's deal or unit → `404`.
@@ -27,7 +27,7 @@
 
 - Price rule `ListAtDelivery`: an importer price change before delivery makes a new deal version with the new price; the customer accepts it (signature or OTP) or cancels and the deposit is refunded under the snapshotted rule; delivery on the old version after a change → `409 SUBJECT_CHANGED`.
 - Bank financing: the deal stores the bank, the approved loan amount and status (`Applied → Approved → Disbursed`); the down payment is the customer's line, the loan amount a receivable from the bank; delivery needs `Disbursed`, or the bank's signed undertaking recorded if the owner accepts that.
-- In-house installments: down payment then a schedule built once from the financed amount (`domains/fintech/installments.md`), with each post-dated cheque linked to its installment; the deal is `Sold` at contract, but title stays reserved for the dealer until the last installment clears.
+- In-house installments: down payment then a schedule built once from the financed amount (`domains/fintech/installments.md`), with each post-dated cheque linked to its installment; the deal is `Sold` at contract, but title stays reserved for the dealer until the last installment clears. Whether the dealer may sell on its own installments without a consumer-finance licence, and any cap on markup, are the owner's lawyer's answers, kept as a dated settings row.
 - Lien release: when every installment is paid with cleared money, a `LienReleases` task is created (letter to the traffic unit, documents to the customer); never created on a payment that may still bounce.
 - Trade-in: the old car gets a valuation row and becomes a stock unit with its own VIN (`InStock` after inspection); its value is a `TradeInCredit` line; a valuation above the balance is paid out to the customer as a refund line, never a negative balance.
 - Cancellation after contract: refund = cleared payments − the contract's penalty − non-refundable fees already paid out; the unit returns to `InStock` (or `Demo` if driven) in the same transaction; sales commission is clawed back (`domains/hr/bonuses-commissions.md`).
@@ -54,7 +54,7 @@
 | User of branch A opens a deal of branch B | `404 DEAL_NOT_FOUND` |
 | Data at 100×: 50,000 units, 20,000 active installment deals | Units indexed `(TenantId, BranchId, Status, ModelId)`; due installments through the partial index of `domains/fintech/installments.md`; stock screen paged by keyset |
 | Twice / parallel: deposit webhook delivered twice | Payment keyed by the provider's id (`backend/reliability/idempotency.md`); one deposit, one reservation |
-| Twice / parallel: delivery clicked twice | Guarded `Sold → Delivered`: one delivery record, the second returns the current state |
+| Twice / parallel: delivery clicked twice | Guarded `Sold → Delivered`: one delivery record; the second matches no row, re-reads the deal and answers `200` with it, writing nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,11 +77,12 @@ export async function ReserveUnit(Ctx: { TenantId: string; BranchId: string; Use
   })
 }
 
-export async function MarkDelivered(TenantId: string, DealId: string) {
+export async function MarkDelivered(Ctx: { TenantId: string; BranchId: string }, DealId: string) {
   const Rows = await Db.execute<{ Id: string }>(sql`
     UPDATE "Deals" D SET "Status" = 'Delivered', "DeliveredAt" = now()
-    WHERE D."TenantId" = ${TenantId} AND D."Id" = ${DealId} AND D."Status" = 'Sold'
+    WHERE D."TenantId" = ${Ctx.TenantId} AND D."BranchId" = ${Ctx.BranchId} AND D."Id" = ${DealId} AND D."Status" = 'Sold'
       AND (D."BalanceMinor" = 0 OR D."FinancingStatus" = 'Disbursed') AND D."DeliveryOdometerKm" IS NOT NULL
+      AND D."LicensingStatus" IN ('Done', 'Waived')
     RETURNING D."Id"`)
   if (!Rows.length) throw new AppError("PRECONDITION_FAILED", 409)
 }

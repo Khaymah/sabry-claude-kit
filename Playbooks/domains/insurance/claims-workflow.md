@@ -53,7 +53,7 @@
 | Old claims migrated with only totals | One `Initial` movement for the outstanding and one `Payment` movement for the paid total; cached columns equal the sums |
 | Data at 100×: 5M movements, 200,000 open claims | Cached columns serve screens; the open-claims list uses a partial index `(TenantId, Status, StatusChangedAt) WHERE "Status" NOT IN ('Closed','Rejected')`; bordereaux read movements by `(TenantId, CreatedAt)` in keyset chunks |
 | Twice / parallel: two staff execute payments on the same claim at once | The claim row lock serialises them; the second sees the reduced outstanding and fails `RESERVE_INSUFFICIENT` if it no longer fits |
-| Twice / parallel: the payment job retries after a timeout | Guarded `Approved → Executed` on the payment and unique `ClaimPaymentId` on movements: one movement, one transfer |
+| Twice / parallel: the payment job retries after a timeout | Guarded `Approved → Executed` on the payment: the retry matches no row, finds it `Executed` and returns `Replayed`; unique `(TenantId, ClaimPaymentId, Kind)` on movements; one movement, one transfer |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,7 +70,12 @@ export async function ExecuteClaimPayment(TenantId: string, ClaimPaymentId: stri
     const [Pay] = await Tx.update(ClaimPayments).set({ Status: "Executed" })
       .where(and(eq(ClaimPayments.TenantId, TenantId), eq(ClaimPayments.Id, ClaimPaymentId), eq(ClaimPayments.Status, "Approved")))
       .returning({ ClaimId: ClaimPayments.ClaimId, AmountMinor: ClaimPayments.AmountMinor })
-    if (!Pay) throw new AppError("ALREADY_DECIDED", 409)
+    if (!Pay) {
+      const [Prior] = await Tx.select({ Status: ClaimPayments.Status }).from(ClaimPayments).where(and(eq(ClaimPayments.TenantId, TenantId), eq(ClaimPayments.Id, ClaimPaymentId)))
+      if (!Prior) throw new AppError("CLAIM_PAYMENT_NOT_FOUND", 404)
+      if (Prior.Status === "Executed") return { Replayed: true }
+      throw new AppError("INVALID_TRANSITION", 409, { Current: Prior.Status, Requested: "Executed" })
+    }
     const [Claim] = await Tx.select({ UnderInvestigation: Claims.UnderInvestigation }).from(Claims)
       .where(and(eq(Claims.TenantId, TenantId), eq(Claims.Id, Pay.ClaimId))).for("update")
     if (!Claim) throw new AppError("CLAIM_NOT_FOUND", 404)
@@ -83,11 +88,12 @@ export async function ExecuteClaimPayment(TenantId: string, ClaimPaymentId: stri
     if (!Updated.length) throw new AppError("RESERVE_INSUFFICIENT", 409)
     await Tx.insert(ClaimReserveMovements).values({ TenantId, ClaimId: Pay.ClaimId, Kind: "Payment", ReserveDeltaMinor: -Pay.AmountMinor, PaidDeltaMinor: Pay.AmountMinor, ClaimPaymentId, Reason: "Payment" })
     await Enqueue(Tx, TenantId, "SendClaimTransfer", { ClaimPaymentId })
+    return { Replayed: false }
   })
 }
 ```
 
-The bank transfer is sent by the job after commit with `ClaimPaymentId` as the idempotency key (`backend/reliability/idempotency.md`); a failed transfer writes a reversing movement, never an edit. Approval of the `ClaimPayments` row (with the cumulative authority check) happens before, in `backend/workflows/approvals.md`. `ClaimReserveMovements` has a unique index on `ClaimPaymentId WHERE "ClaimPaymentId" IS NOT NULL`.
+The bank transfer is sent by the job after commit with `ClaimPaymentId` as the idempotency key (`backend/reliability/idempotency.md`); a failed transfer writes a reversing movement, never an edit. Approval of the `ClaimPayments` row (with the cumulative authority check) happens before, in `backend/workflows/approvals.md`. `ClaimReserveMovements` has a unique index on `(TenantId, ClaimPaymentId, Kind) WHERE "ClaimPaymentId" IS NOT NULL`, so a reversal can still reference the payment. Any error after the guarded update (investigation hold, reserve short) rolls the `Executed` status back with it.
 
 Other stacks: claims suites (Guidewire-style) keep the same reserve and payment split; never a single "amount" column overwritten.
 

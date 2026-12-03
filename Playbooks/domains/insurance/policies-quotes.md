@@ -65,7 +65,8 @@ type TRate = { ChargeCode: string; Basis: string | null; RateBps: number | null;
 export function ChargeAmount(R: TRate, NetMinor: bigint, SumInsuredMinor: bigint) {
   if (R.Basis === "Fixed" && R.AmountMinor !== null) return R.AmountMinor
   if (R.RateBps === null) throw new AppError("CHARGE_RATE_MISSING", 409, { Codes: [R.ChargeCode] })
-  const Base = R.Basis === "PercentOfNet" ? NetMinor : SumInsuredMinor
+  const Base = R.Basis === "PercentOfNet" ? NetMinor : R.Basis === "PercentOfSumInsured" ? SumInsuredMinor : null
+  if (Base === null) throw new AppError("CHARGE_RATE_MISSING", 409, { Codes: [R.ChargeCode] })
   return (Base * BigInt(R.RateBps) + 5_000n) / 10_000n
 }
 
@@ -89,7 +90,7 @@ export async function IssuePolicy(TenantId: string, QuoteId: string, UserId: str
     const Seq = await NextNumber(Tx, TenantId, "Policy", IssueYear)
     const [Policy] = await Tx.insert(Policies).values({ TenantId, QuoteId, PolicyNumber: `${Q.ProductCode}-${IssueYear}-${String(Seq).padStart(6, "0")}`, ClientId: Q.ClientId, CurrentVersionNo: 1 }).returning({ Id: Policies.Id })
     const [Version] = await Tx.insert(PolicyVersions).values({ TenantId, PolicyId: Policy.Id, VersionNo: 1, Kind: "New", EffectiveDate: Q.InceptionDate, EffectiveAt: Q.InceptionAt, ExpiryAt: Q.ExpiryAt,
-      SumInsuredMinor: Q.SumInsuredMinor, AnnualNetMinor: Q.NetPremiumMinor, NetPremiumMinor: Q.NetPremiumMinor, GrossPremiumMinor: Gross, IssuedBy: UserId }).returning({ Id: PolicyVersions.Id })
+      SumInsuredMinor: Q.SumInsuredMinor, AnnualNetMinor: Q.NetPremiumMinor, NetPremiumMinor: Q.NetPremiumMinor, ChargesMinor: Gross - Q.NetPremiumMinor, GrossPremiumMinor: Gross, IssuedBy: UserId }).returning({ Id: PolicyVersions.Id })
     if (Charges.length) await Tx.insert(PremiumCharges).values(Charges.map((C) => ({ TenantId, PolicyVersionId: Version.Id, ...C })))
     await Tx.update(Quotes).set({ Status: "Issued", PolicyId: Policy.Id }).where(and(eq(Quotes.TenantId, TenantId), eq(Quotes.Id, QuoteId), eq(Quotes.Status, "Accepted")))
     await Enqueue(Tx, TenantId, "PolicyDocument", { PolicyVersionId: Version.Id })
@@ -98,7 +99,7 @@ export async function IssuePolicy(TenantId: string, QuoteId: string, UserId: str
 }
 ```
 
-`PolicyVersions` has `CHECK ("GrossPremiumMinor" = "NetPremiumMinor" + "ChargesMinor")` when a cached `ChargesMinor` column is kept, unique `(PolicyId, VersionNo)`, and a trigger that rejects any `UPDATE` or `DELETE`. `ChargeRates` ranges per `(TenantId, ProductCode, ChargeCode)` cannot overlap: an exclusion constraint on `daterange("ValidFrom", "ValidTo")` with `btree_gist`. The backdating and acceptance checks run when the quote moves to `Accepted`.
+`PolicyVersions` has `CHECK ("GrossPremiumMinor" = "NetPremiumMinor" + "ChargesMinor")` (`ChargesMinor` equals the sum of its `PremiumCharges` rows, written in the same insert), unique `(TenantId, PolicyId, VersionNo)`, and a trigger that rejects any `UPDATE` or `DELETE`. `ChargeRates` ranges per `(TenantId, ProductCode, ChargeCode)` cannot overlap: an exclusion constraint on `daterange("ValidFrom", "ValidTo")` with `btree_gist`. The backdating and acceptance checks run when the quote moves to `Accepted`.
 
 Other stacks: the same snapshot-then-issue in one transaction; a rules engine product does not remove the stored snapshot.
 

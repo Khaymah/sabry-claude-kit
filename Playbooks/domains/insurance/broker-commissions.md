@@ -19,13 +19,13 @@
 - `CommissionRates(TenantId, InsurerId, LineOfBusiness, ProductCode, RateBps, ValidFrom, ValidTo, Source)` with non-overlapping ranges; the rate in force on the policy's inception date is copied to `Policies.CommissionRateBps` at issue. A missing rate → `409 COMMISSION_RATE_MISSING`, never zero.
 - Base is net premium only: the `NetMinor` part of collected installments (`domains/insurance/premium-installments.md`), minus net refunded. Charges are never in the base.
 - Earned is cumulative: `Target = floor(CollectedNet × RateBps / 10000)`; the new entry is `Target − SUM(entries already written for this policy)`, zero → no row. Rounding therefore never adds up across installments.
-- `CommissionEntries(TenantId, PartyId, PolicyId, AmountMinor, Kind ('Earned','Clawback','Adjustment','Payout'), SourceType, SourceId, CreatedAt)`, never updated or deleted, unique `(TenantId, PolicyId, PartyId, SourceType, SourceId)` so a replayed receipt writes nothing.
+- `CommissionEntries(TenantId, PartyId, PolicyId, AmountMinor, ReferenceType ('Earned','Clawback','Adjustment','Payout'), SourceType, SourceId, CreatedAt)` (the broker ledger of `domains/real-estate/broker-commissions.md`, with `PolicyId` where it has `ContractId`), never updated or deleted, unique `(TenantId, PolicyId, PartyId, SourceType, SourceId)` so a replayed receipt writes nothing.
 - The recompute locks the policy row (tenant in the `WHERE`) so two receipts on one policy cannot read the same "already entered" total.
 - A producer sees only his own entries and policies; another producer's or tenant's policy id → `404`.
 
 ### Standard — adds
 
-- Sub-agent and producer shares: `CommissionShares(PolicyId, PartyId, ShareBps)` summing to 10,000, snapshotted at issue; each share's target is computed cumulatively from the policy's target, with the remainder on the lead party, so shares always sum to the policy's entries.
+- Sub-agent and producer shares: `CommissionShares(TenantId, PolicyId, PartyId, ShareBps, IsLead)` summing to 10,000 with exactly one lead, snapshotted at issue; each share's target is computed cumulatively from the policy's target, with the remainder on the lead party, so shares always sum to the policy's entries.
 - Endorsements: the movement's collected net changes the base like any receipt; the rate stays the policy's snapshot unless the agreement says new business rate applies to additions.
 - Cancellation or return premium: refunded net lowers `CollectedNet`, the recompute writes a negative `Clawback` entry. A negative party balance is netted against the next payout, never taken from another party (`domains/real-estate/broker-commissions.md`).
 - Unpaid premium never earns: a lapsed installment policy earns only on what was collected.
@@ -45,7 +45,8 @@
 | Net 10,000.00 at 1,500 bps over 4 installments of 2,500.00 net | 375.00 per collected installment; 1,500.00 in total |
 | Net 10,000.01 at 1,250 bps | Cumulative floor gives 1,250.00 in total; no per-installment rounding leftovers |
 | Installment 1 is 4,850.75 of which 2,350.75 is stamp duty and fees | Base for that receipt is 2,500.00 only |
-| Insurer cancels after collecting 5,000.00 net, refunds 2,000.00 net | Collected net 3,000.00: target 450.00; a `Clawback` entry of −300.00 |
+| Insurer cancels after collecting 5,000.00 net at 1,500 bps (750.00 earned), refunds 2,000.00 net | Collected net 3,000.00: target 450.00; a `Clawback` entry of −300.00 |
+| 1,500 bps on 3,333.33 collected, sub-agent 3,333 bps, lead the rest | Policy target 499.99; sub-agent 166.64, lead 333.35; entries sum to 499.99 |
 | Rate changed on 1 July for motor | Policies incepting before keep their snapshot; renewals after 1 July use the new rate |
 | Rate typed as 150 % (15,000 bps) or a negative rate | `400 VALIDATION_FAILED` at the edge (0–10,000 bps); the owner may set a lower cap row |
 | Producer requests another producer's policy commissions | `404 POLICY_NOT_FOUND`; amounts never shown |
@@ -58,26 +59,32 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function SyncCommission(Tx: TTx, TenantId: string, PolicyId: string, PartyId: string, SourceType: string, SourceId: string) {
+export async function SyncCommission(Tx: TTx, TenantId: string, PolicyId: string, SourceType: string, SourceId: string) {
   const [P] = await Tx.select({ RateBps: Policies.CommissionRateBps }).from(Policies)
     .where(and(eq(Policies.TenantId, TenantId), eq(Policies.Id, PolicyId))).for("update")
   if (!P) throw new AppError("POLICY_NOT_FOUND", 404)
   const [Base] = await Tx.select({ Net: sql<string>`COALESCE(SUM(${PremiumNetMovements.NetMinor}), 0)::text` }).from(PremiumNetMovements)
     .where(and(eq(PremiumNetMovements.TenantId, TenantId), eq(PremiumNetMovements.PolicyId, PolicyId)))
-  const [Done] = await Tx.select({ Sum: sql<string>`COALESCE(SUM(${CommissionEntries.AmountMinor}), 0)::text` }).from(CommissionEntries)
-    .where(and(eq(CommissionEntries.TenantId, TenantId), eq(CommissionEntries.PolicyId, PolicyId), eq(CommissionEntries.PartyId, PartyId),
-      inArray(CommissionEntries.Kind, ["Earned", "Clawback", "Adjustment"])))
+  const Shares = await Tx.select({ PartyId: CommissionShares.PartyId, ShareBps: CommissionShares.ShareBps, IsLead: CommissionShares.IsLead }).from(CommissionShares)
+    .where(and(eq(CommissionShares.TenantId, TenantId), eq(CommissionShares.PolicyId, PolicyId)))
+  const Done = await Tx.select({ PartyId: CommissionEntries.PartyId, Sum: sql<string>`COALESCE(SUM(${CommissionEntries.AmountMinor}), 0)::text` }).from(CommissionEntries)
+    .where(and(eq(CommissionEntries.TenantId, TenantId), eq(CommissionEntries.PolicyId, PolicyId), inArray(CommissionEntries.ReferenceType, ["Earned", "Clawback", "Adjustment"])))
+    .groupBy(CommissionEntries.PartyId)
+  const DoneBy = new Map(Done.map((D) => [D.PartyId, BigInt(D.Sum)]))
   const Collected = BigInt(Base.Net)
   const Target = (Collected > 0n ? Collected : 0n) * BigInt(P.RateBps) / 10_000n
-  const Delta = Target - BigInt(Done.Sum)
-  if (Delta === 0n) return 0n
-  await Tx.insert(CommissionEntries).values({ TenantId, PartyId, PolicyId, AmountMinor: Delta, Kind: Delta > 0n ? "Earned" : "Clawback", SourceType, SourceId })
-    .onConflictDoNothing()
-  return Delta
+  const Lead = Shares.find((S) => S.IsLead)
+  if (!Lead) throw new AppError("COMMISSION_SHARES_MISSING", 409)
+  const Others = Shares.filter((S) => !S.IsLead).map((S) => ({ PartyId: S.PartyId, Target: Target * BigInt(S.ShareBps) / 10_000n }))
+  const Targets = [...Others, { PartyId: Lead.PartyId, Target: Target - Others.reduce((A, O) => A + O.Target, 0n) }]
+  const Rows = Targets.map((T) => ({ PartyId: T.PartyId, Delta: T.Target - (DoneBy.get(T.PartyId) ?? 0n) })).filter((R) => R.Delta !== 0n)
+  if (Rows.length) await Tx.insert(CommissionEntries).values(Rows.map((R) => ({ TenantId, PartyId: R.PartyId, PolicyId, AmountMinor: R.Delta,
+    ReferenceType: R.Delta > 0n ? "Earned" : "Clawback", SourceType, SourceId }))).onConflictDoNothing()
+  return Rows
 }
 ```
 
-`PremiumNetMovements` holds one signed row per net amount collected or refunded (written by the allocation and refund code with the receipt or refund id), so the base is a sum, not a guess. The recompute runs in the same transaction as the receipt or refund that changed it. With shares, call it per share with that share's target (`Target × ShareBps / 10000`, remainder to the lead).
+`PremiumNetMovements` holds one signed row per net amount collected or refunded (written by the allocation and refund code with the receipt or refund id), so the base is a sum, not a guess. The recompute runs in the same transaction as the receipt or refund that changed it. A policy with no sub-agent has one lead share of 10,000 bps. Shares and sums are read once per policy, never per party, and all differences go in one insert.
 
 Other stacks: the same cumulative recompute; avoid per-receipt percentages rounded and summed.
 
@@ -86,7 +93,7 @@ Other stacks: the same cumulative recompute; avoid per-receipt percentages round
 - [ ] `[M]` After any sequence of receipts, refunds and endorsements, the policy's entries sum to `floor(CollectedNet × RateBps / 10000)`.
 - [ ] `[M]` Stamp duty and fees never change commission.
 - [ ] `[M]` Replaying a receipt event writes no second entry.
-- [ ] `[S]` Shares always sum to the policy's entries, remainder on the lead party.
+- [ ] `[S]` Shares always sum to the policy's entries, remainder on the lead party; a policy with three parties runs a fixed number of queries.
 - [ ] `[S]` An insurer statement import run twice yields the same difference list.
 - [ ] `[A]` Withholding per payout equals the dated rate on the gross payout, rounded once.
 

@@ -16,17 +16,17 @@
 
 ### Minimum — always, never cut
 
-- `PremiumInstallments(TenantId, PolicyId, PolicyVersionId, Number, DueDate date, NetMinor, ChargesMinor, AmountMinor, PaidMinor, GraceDays, Status ('Open','Paid','Void'), NoticeSentAt, CancelNotBefore)`, unique `(PolicyId, Number)`, `CHECK ("AmountMinor" = "NetMinor" + "ChargesMinor" AND "PaidMinor" BETWEEN 0 AND "AmountMinor")`.
+- `PremiumInstallments(TenantId, PolicyId, PolicyVersionId, Number, DueDate date, NetMinor, ChargesMinor, AmountMinor, PaidMinor, GraceDays, Status ('Open','Paid','Void'), NoticeSentAt, CancelNotBefore)`, unique `(TenantId, PolicyId, Number)`, `CHECK ("AmountMinor" = "NetMinor" + "ChargesMinor" AND "PaidMinor" BETWEEN 0 AND "AmountMinor")`.
 - Schedule: net split by integer division with the remainder on the last installment (`backend/data/money.md`), charges on installment 1 (the owner may name another rule), sum equal to gross; due dates anchored to the first due day and clamped to the month's end.
 - Cover is bound only when installment 1 is captured, unless the owner's binding rule says otherwise (`domains/insurance/policies-quotes.md`).
-- Payments allocate oldest due first under the plan's row locks, one allocation row per `(PaymentId, InstallmentId)`; within an installment charges are covered before net (taxes are owed whatever happens). The amount comes from the captured payment row, never the request body.
+- Payments allocate oldest due first under the policy row lock (taken first, as the cancellation job does), then the installments locked `ORDER BY "DueDate", "Number"`; only `Open` installments receive money; one allocation row per `(PaymentId, InstallmentId)`; within an installment charges are covered before net (taxes are owed whatever happens). The amount comes from the captured payment row, never the request body.
 - A payment for a cancelled policy is not allocated: it stays unallocated and is refunded or used for a reinstatement the underwriter approves.
 - `GraceDays` is copied from the product onto each installment at issue; changing the product later never shortens grace on live policies.
 - Every query filters `TenantId`; a client sees only his own policies; another client's or tenant's policy id → `404`.
 
 ### Standard — adds
 
-- Notice job: an installment past `DueDate + GraceDays` (Cairo date) that is still unpaid gets one notice (`domains/messaging/notifications.md`), `NoticeSentAt` and `CancelNotBefore` set in one guarded update `WHERE "NoticeSentAt" IS NULL`.
+- Notice job: an installment past `DueDate + GraceDays` (Cairo date) that is still unpaid gets one notice (`domains/messaging/notifications.md`), `NoticeSentAt` and `CancelNotBefore = NoticeSentAt + NoticeDays` set in one guarded update `WHERE "NoticeSentAt" IS NULL`. `NoticeDays` is copied from the product at issue like `GraceDays`; its legal minimum is a dated settings row the owner's lawyer confirms.
 - Cancellation job: after `CancelNotBefore`, lock the policy, re-check the installment under lock, issue a `Cancellation` version effective at `DueDate + GraceDays` (`domains/insurance/renewals-endorsements.md`), and set remaining `Open` installments to `Void` in the same transaction.
 - Settlement after cancellation: `EarnedNet = AnnualNet − ProRataMinor(AnnualNet, RemainingDays, TermDays)`; `ChargesKept` = non-refundable charges in full plus refundable charges minus their pro-rata refund; `Balance = Paid − EarnedNet − ChargesKept`; positive → refund through `domains/billing/refunds.md`, negative → a `PremiumDebts` row the owner collects or writes off. Never silently zero.
 - Cover runs during grace: a loss in grace is covered, and the unpaid due amount is deducted from the claim payment.
@@ -52,9 +52,9 @@
 | Total loss with installments 5–12 unpaid | All eight deducted from the claim payment; the policy ends; no premium refund |
 | Cancellation for non-payment: paid 4,850.75 (charges 2,350.75, all non-refundable, + net 2,500.00), earned net 5,200.00 | Balance `4,850.75 − 5,200.00 − 2,350.75 = −2,700.00`: a `PremiumDebts` row of 2,700.00; never dropped |
 | Client opens another client's schedule by id | `404 POLICY_NOT_FOUND` |
-| Data at 100×: 2M open installments, nightly jobs | Partial index `(DueDate) WHERE "Status" = 'Open' AND "PaidMinor" < "AmountMinor"`; keyset chunks of 1,000; one short transaction per policy |
+| Data at 100×: 2M open installments, nightly jobs | Partial indexes `(DueDate) WHERE "Status" = 'Open' AND "PaidMinor" < "AmountMinor"` for notices and `(CancelNotBefore) WHERE "Status" = 'Open' AND "NoticeSentAt" IS NOT NULL` for cancellations; keyset chunks of 1,000; one short transaction per policy |
 | Twice / parallel: the cancellation job runs twice, or a payment lands while it runs | Policy row lock; the guarded `Active → Cancelled` matches once; a payment committed first stops the cancellation, one committed after is unallocated |
-| Twice / parallel: payment webhook and a cashier entry for the same installment | Both lock the policy's installments `ORDER BY "DueDate", "Number"`; allocations never exceed `AmountMinor`; the replayed webhook finds its allocation rows and returns |
+| Twice / parallel: payment webhook and a cashier entry for the same installment | Both lock the policy row, then its installments `ORDER BY "DueDate", "Number"`; allocations never exceed `AmountMinor`; the replayed webhook finds its allocation rows and returns |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

@@ -306,3 +306,12 @@
 - (rv:edu) OWNER: Closed-loop student wallet vs Central Bank e-money rules; dormant balances (lawyer)
 - (rv:edu) OWNER: Consent process for recording students in live classes (lawyer)
 - (rv:edu) OWNER: Retention of rejected applicants' documents (default 12 months) and of behaviour records (lawyer)
+- (rv:auto-insur) backend/api/conditional-requests.md: uses PRECONDITION_FAILED with 412 while backend/workflows/state-machines.md (and these domain files) use 409 PRECONDITION_FAILED for business preconditions; one code name should not carry two statuses (rename the 412 one, e.g. ETAG_MISMATCH, or document both)
+- (rv:auto-insur) domains/real-estate/broker-commissions.md: CommissionEntries has contract-specific columns (ShareId, ContractId); insurance now writes the same table with PolicyId/SourceType/SourceId. A shared ledger shape (DocumentType, DocumentId) would let both domains share one table
+- (rv:auto-insur) OWNER: Stamp duty, FRA/supervision fees and which charges are refundable on cancellation (accountant)
+- (rv:auto-insur) OWNER: VAT on brokerage fees and withholding on commission payouts (accountant)
+- (rv:auto-insur) OWNER: Regulatory caps on broker commission rates (lawyer)
+- (rv:auto-insur) OWNER: Legal minimum notice before cancelling for non-payment, and whether cancellation is effective at end of grace (lawyer)
+- (rv:auto-insur) OWNER: Whether a car dealer's in-house installments need a consumer-finance licence (lawyer)
+- (rv:auto-insur) OWNER: Whether a safety recall may ignore marketing opt-outs (lawyer)
+- (rv:auto-insur) OWNER: Defaults to confirm: all charges on installment 1; motor settlement order depreciation -> average -> deductible -> unpaid premium; total loss on the gross estimate vs market value; depreciation and co-insurance floored; pro-rata rounded half away from zero

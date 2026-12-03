@@ -44,6 +44,7 @@
 | Parts 10,000.00 at 3,000 bps depreciation, labour 2,000.00, paint 1,500.00, deductible 1,000.00 | Parts 7,000.00; assessed 10,500.00; payable 9,500.00 |
 | Same, sum insured 400,000.00, market value 500,000.00, average clause in the wording | 10,500.00 × 400,000 / 500,000 = 8,400.00; minus deductible = 7,400.00 |
 | Market value 500,000.00, threshold 7,500 bps, estimate 375,000.00 | Total loss (`>=`); 374,999.99 stays a repair |
+| Total loss, sum insured 400,000.00, market value 500,000.00, deductible 1,000.00, insured keeps the wreck valued 60,000.00 | 400,000.00 − 1,000.00 − 60,000.00 = 339,000.00; the wreck stays with the insured |
 | Workshop finds a broken radiator support after approval | New `Supplementary` survey; survey 1's approved lines unchanged; settlement recomputed |
 | Theft claim without a police report | `409 PRECONDITION_FAILED { Missing: ["PoliceReport"] }` on approval |
 | Photo EXIF time two days before `LossAt` | `ClaimFlags` row; the claim goes to review; not rejected automatically |
@@ -51,20 +52,20 @@
 | Surveyor opens a claim assigned to another surveyor or tenant | `404 CLAIM_NOT_FOUND` |
 | 61 photos, or one 30 MB photo | `400 VALIDATION_FAILED` with the field; nothing stored |
 | Data at 100×: 3,000 surveys a day, 40 photos each | Photos uploaded straight to storage with signed URLs; thumbnails by a job; surveyor's list by index `(TenantId, SurveyorId, Status)`; settlement computed from lines of one claim only |
-| Twice / parallel: two managers approve the same survey | Guarded `Submitted → Approved`; the second gets `409 INVALID_TRANSITION` |
+| Twice / parallel: two managers approve the same survey | Guarded `Submitted → Approved`: the second matches no row, finds it `Approved` and answers `200` with no second history row or settlement (`backend/workflows/state-machines.md`) |
 | Twice / parallel: settlement recomputed while a supplementary survey is approved | Both lock the claim row; the settlement read after the approval includes the new lines |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 type TLine = { Kind: "Part" | "Labour" | "Paint"; ApprovedMinor: bigint; DepreciationBps: number }
-type TTerms = { SumInsuredMinor: bigint; MarketValueMinor: bigint; HasAverageClause: boolean; DeductibleMinor: bigint; UnpaidPremiumMinor: bigint; TotalLossBps: number }
+type TTerms = { SumInsuredMinor: bigint; MarketValueMinor: bigint; HasAverageClause: boolean; DeductibleMinor: bigint; UnpaidPremiumMinor: bigint; TotalLossBps: number; SalvageKeptMinor: bigint }
 
 export function MotorSettlement(Lines: TLine[], EstimateMinor: bigint, T: TTerms) {
   if (T.MarketValueMinor <= 0n) throw new AppError("MARKET_VALUE_MISSING", 409)
   if (EstimateMinor * 10_000n >= T.MarketValueMinor * BigInt(T.TotalLossBps)) {
     const Base = T.SumInsuredMinor < T.MarketValueMinor ? T.SumInsuredMinor : T.MarketValueMinor
-    const Payable = Base - T.DeductibleMinor - T.UnpaidPremiumMinor
+    const Payable = Base - T.DeductibleMinor - T.UnpaidPremiumMinor - T.SalvageKeptMinor
     return { TotalLoss: true, Steps: { Base }, PayableMinor: Payable > 0n ? Payable : 0n }
   }
   const Depreciated = Lines.reduce((S, L) => S + (L.Kind === "Part" ? L.ApprovedMinor - (L.ApprovedMinor * BigInt(L.DepreciationBps)) / 10_000n : L.ApprovedMinor), 0n)
@@ -81,12 +82,12 @@ export async function SubmitSurvey(TenantId: string, SurveyorId: string, SurveyI
   if (Rows.length) return
   const [Cur] = await Db.select({ Status: Surveys.Status }).from(Surveys)
     .where(and(eq(Surveys.TenantId, TenantId), eq(Surveys.Id, SurveyId), eq(Surveys.SurveyorId, SurveyorId)))
-  if (!Cur) throw new AppError("CLAIM_NOT_FOUND", 404)
+  if (!Cur) throw new AppError("SURVEY_NOT_FOUND", 404)
   if (Cur.Status !== "Submitted") throw new AppError("SURVEY_SUBMITTED", 409, { Current: Cur.Status })
 }
 ```
 
-The unpaid premium deducted here comes off the claim payment as its own voucher line; any amount beyond the payable stays owed on the policy. `MotorSettlement` is pure: the caller loads approved lines, the version's deductible, the dated scale and the market value under the claim row lock, stores `Steps` with the settlement, and raises the reserve before paying.
+`SalvageKeptMinor` is zero when the wreck passes to the insurer (its sale is a later `Recovery`). The unpaid premium deducted here comes off the claim payment as its own voucher line; any amount beyond the payable stays owed on the policy. `MotorSettlement` is pure: the caller loads approved lines, the version's deductible, the dated scale and the market value under the claim row lock, stores `Steps` with the settlement, and raises the reserve before paying.
 
 Other stacks: the same pure calculation with integer types; the order of steps is a reviewed constant, not a setting.
 

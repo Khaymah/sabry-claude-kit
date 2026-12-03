@@ -2,7 +2,7 @@
 
 - **Situation:** a workshop or dealer service centre repairing cars paid by an insurance company (تصليح على التامين): sending the estimate, waiting for the surveyor and the insurer's approval (موافقة شركة التامين), approved amounts per part and labour line, depreciation and deductible the customer pays (الاستهلاك والتحمل), supplementary approvals for hidden damage, the insurer paying weeks later and paying less, old parts the insurer wants back.
 - **Skip when:** the insurer's own claims system (`domains/insurance/motor-claims-surveys.md`, `domains/insurance/claims-workflow.md`); a customer paying the whole repair and claiming from the insurer himself (a normal job card, `domains/automotive/workshop-job-cards.md`).
-- **Decision:** the insurer's approval is stored as versioned line-level rows (`InsurerApprovals` + `ApprovalLines`: approved amount and depreciation per job line, deductible per approval); each invoiced job line splits into an insurer share and a customer share that always sum to the line, with depreciation and any excess over the approved amount on the customer only when the customer agreed in writing, and the deductible moved from the insurer invoice to the customer invoice as one explicit pair of lines; the insurer's later payment is matched as rows, and short payments are adjustment rows, never edits. Rates, discounts and payment terms per insurer are the contracts'; the split invariant, versioned approvals and the tenant filter are absolute.
+- **Decision:** the insurer's approval is stored as versioned line-level rows (`InsurerApprovals` + `ApprovalLines`: approved amount and depreciation per job line, deductible per approval); each invoiced job line splits into an insurer share and a customer share that always sum to the line, with depreciation on parts always on the customer and any excess over the approved amount on the customer only when he agreed in writing, and the deductible moved from the insurer invoice to the customer invoice as one explicit pair of lines; the insurer's later payment is matched as rows, and short payments are adjustment rows, never edits. Rates, discounts and payment terms per insurer are the contracts'; the split invariant, versioned approvals and the tenant filter are absolute.
 
 ## Levels
 
@@ -53,7 +53,7 @@
 | Insurer user of a portal opens a job card of another insurer's claim | `404`; the portal filters by `InsurerId` and tenant |
 | Data at 100×: 2,000 open insurance jobs, ageing by insurer | Receivables indexed `(TenantId, InsurerId, DueDate) WHERE "BalanceMinor" > 0`; the ageing report groups by Cairo date buckets in SQL |
 | Twice / parallel: the same remittance file imported twice | Unique `(TenantId, InsurerId, RemittanceRef, ClaimRef)`: nothing applied twice |
-| Twice / parallel: two approval versions entered for one job at once | Unique `(JobCardId, InsurerId, VersionNo)`: the second gets `409 EDIT_CONFLICT` and re-reads |
+| Twice / parallel: two approval versions entered for one job at once | Unique `(TenantId, JobCardId, InsurerId, VersionNo)`: the second gets `409 EDIT_CONFLICT` and re-reads |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

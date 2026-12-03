@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - `ServiceIntervals(TenantId, MakeId, ModelId, ServiceType, IntervalKm, IntervalMonths, ValidFrom)`; a model with no row uses the tenant default row; either interval may be null but not both.
-- `VehicleServiceDue(TenantId, VehicleId, ServiceType, LastDoneDate, LastDoneKm, DueKm, DueDate, EstimatedDueDate, DueKey)`, unique `(VehicleId, ServiceType)`; recomputed in the transaction that completes the job card containing that service (`domains/automotive/workshop-job-cards.md`).
+- `VehicleServiceDue(TenantId, VehicleId, ServiceType, LastDoneDate, LastDoneKm, DueKm, DueDate, EstimatedDueDate, DueKey, Active)`, unique `(TenantId, VehicleId, ServiceType)`; recomputed in the transaction that completes the job card containing that service (`domains/automotive/workshop-job-cards.md`).
 - Month arithmetic clamps to the month's last day (31 August + 6 months = 28/29 February); dates are Cairo calendar dates.
-- A reminder is claimed by inserting `ServiceReminders(VehicleId, ServiceType, DueKey, Kind)` with a unique key and `ON CONFLICT DO NOTHING RETURNING`; only claimed rows are sent; sending happens after commit through the Outbox (`architecture/events-side-effects.md`).
+- A reminder is claimed by inserting `ServiceReminders(TenantId, VehicleId, ServiceType, DueKey, Kind)` with a unique key on all five and `ON CONFLICT DO NOTHING RETURNING`; only claimed rows are sent; sending happens after commit through the Outbox (`architecture/events-side-effects.md`).
 - At send time the worker re-checks: the due row still has the same `DueKey` (not serviced since), the vehicle is active, and the recipient is the current owner (`VehicleOwnerships` row with no `ValidTo`, `domains/automotive/vehicle-history.md`) → else the reminder is marked `Skipped`.
 - Channel consent follows `backend/workflows/notification-preferences.md`; WhatsApp uses approved templates (`domains/messaging/whatsapp.md`); no reminders in quiet hours (default 21:00–10:00 Cairo, shifted to the next allowed time).
 - Every query and every message is tenant-scoped; one tenant's job never reads another's vehicles.
@@ -50,8 +50,9 @@
 | Customer replied STOP on WhatsApp | Channel opted out; later reminders on that channel are `Skipped`; SMS only if separately allowed |
 | Service plan row for a model changed from 10,000 to 15,000 km | Applies from the next completed service; current due rows keep their `DueKm` |
 | Another tenant's vehicle id in a booking link | Token check fails: `404`; no data shown |
-| Data at 100×: 1M vehicles, 4 service types each | Partial index `(TenantId, EstimatedDueDate) WHERE "Active"`; the job scans one day's window in keyset chunks of 1,000 and claims with one multi-row insert per chunk |
-| Twice / parallel: the reminder job runs twice or on two servers | Unique `(VehicleId, ServiceType, DueKey, Kind)`: each reminder claimed and sent once |
+| Data at 100×: 1M vehicles, 4 service types each | Partial index `(TenantId, EstimatedDueDate) WHERE "Active"`; the job claims at most 1,000 rows per statement for a 7-day window and repeats until nothing is left |
+| Twice / parallel: the reminder job runs twice or on two servers | Unique `(TenantId, VehicleId, ServiceType, DueKey, Kind)`: each reminder claimed and sent once |
+| The job did not run for two days, or a new reading moved the estimate 3 days earlier | Claimed on the next run (look-back of 7 days), still once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -78,13 +79,17 @@ export async function ClaimDueReminders(Tx: TTx, TenantId: string, Day: string, 
     INSERT INTO "ServiceReminders" ("TenantId", "VehicleId", "ServiceType", "DueKey", "Kind", "Status")
     SELECT D."TenantId", D."VehicleId", D."ServiceType", D."DueKey", ${Kind}, 'Claimed'
     FROM "VehicleServiceDue" D
-    WHERE D."TenantId" = ${TenantId} AND D."Active" AND D."EstimatedDueDate" = (${Day}::date + ${OffsetDays}::int)
-    ON CONFLICT ("VehicleId", "ServiceType", "DueKey", "Kind") DO NOTHING
+    WHERE D."TenantId" = ${TenantId} AND D."Active"
+      AND D."EstimatedDueDate" BETWEEN (${Day}::date + ${OffsetDays}::int - 7) AND (${Day}::date + ${OffsetDays}::int)
+      AND NOT EXISTS (SELECT 1 FROM "ServiceReminders" R WHERE R."TenantId" = D."TenantId" AND R."VehicleId" = D."VehicleId"
+        AND R."ServiceType" = D."ServiceType" AND R."DueKey" = D."DueKey" AND R."Kind" = ${Kind})
+    LIMIT 1000
+    ON CONFLICT ("TenantId", "VehicleId", "ServiceType", "DueKey", "Kind") DO NOTHING
     RETURNING "VehicleId", "ServiceType", "DueKey"`)
 }
 ```
 
-`ClaimDueReminders` runs in the job's transaction together with the Outbox rows for the claimed reminders, one tenant and day window at a time (chunked by vehicle id at scale). `Day` is today's Cairo date computed once by the job, validated as `YYYY-MM-DD`; `OffsetDays` comes from the owner's settings (−60…60).
+`ClaimDueReminders` runs in the job's transaction together with the Outbox rows for the claimed reminders, one tenant and kind at a time; the job calls it again in a new transaction until it returns no rows. The 7-day look-back catches a missed run or an estimate that moved earlier, and the claim row stops anything being sent twice. `Day` is today's Cairo date computed once by the job, validated as `YYYY-MM-DD`; `OffsetDays` comes from the owner's settings (−60…60).
 
 Other stacks: the same claim-once row; a cron library that "remembers" what it sent is not a guard.
 

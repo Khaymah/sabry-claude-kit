@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Normalise at the edge: NFKC, upper-case, Arabic-Indic digits to ASCII, spaces, dashes and dots removed. 17 characters → VIN, must match `[A-HJ-NPR-Z0-9]` (no `I`, `O`, `Q`) → else `400 VALIDATION_FAILED` (`vin_invalid`); anything else is a chassis number of 5–30 `[A-Z0-9]`.
+- Normalise at the edge: NFKC, upper-case, Arabic-Indic and Persian digits to ASCII, spaces, dashes and dots removed. 17 characters → VIN, must match `[A-HJ-NPR-Z0-9]` (no `I`, `O`, `Q`) → else `400 VALIDATION_FAILED` (`vin_invalid`); anything else is a chassis number of 5–30 `[A-Z0-9]`.
 - The VIN check digit (position 9) is mandatory only for North American and some other markets: a mismatch is stored as `CheckDigitOk = false` and shown as a warning, never a rejection, because many cars sold in Egypt do not use it.
 - `Vehicles(TenantId, IdentityKind ('VIN','Chassis'), IdentityKey, Make, Model, ModelYear, EngineNo, Colour, MergedIntoId)` with unique `(TenantId, IdentityKind, IdentityKey) WHERE "MergedIntoId" IS NULL`; creating an existing car → `409 VEHICLE_EXISTS` with its id, so staff open it instead.
 - Plates are entered with a picker (up to three Arabic letters in reading order plus digits), not one free-text box, because mixed right-to-left typing reorders letters; `PlateKey` = letters folded by `NameKeyV2` (`domains/egypt/arabic-text-search.md`) + `-` + ASCII digits.
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `VehicleOwnerships(VehicleId, CustomerId, ValidFrom, ValidTo)`, same one-current rule; a sale closes the old row. The current owner sees the car's service history (dates, km, operations), never a previous owner's name, phone or invoice amounts.
+- `VehicleOwnerships(TenantId, VehicleId, CustomerId, ValidFrom, ValidTo)`, same one-current rule (partial unique `(TenantId, VehicleId) WHERE "ValidTo" IS NULL`); a sale closes the old row. The current owner sees the car's service history (dates, km, operations), never a previous owner's name, phone or invoice amounts.
 - `OdometerReadings(TenantId, VehicleId, ReadingKm, ReadAt, Source ('JobCard','Survey','Sale','Customer'), SourceId, Flag)` append-only; `ReadingKm` an integer 0–2,000,000; one reading per `(Source, SourceId)`.
 - A reading below the highest earlier effective reading is stored with `Flag = 'Rollback'` and alerts a manager; an average above 2,000 km per day since the last reading is `Flag = 'Suspect'` (likely a typo). The car is never refused because of a flag.
 - Cluster or speedometer replacement is an `OdometerResets(VehicleId, At, OldKm, NewKm)` row entered by a manager; effective km after it = reading + (`OldKm` − `NewKm`).
@@ -49,7 +49,8 @@
 | Odometer 85,000 km, last reading 120,000 km | Stored with `Flag = 'Rollback'`, manager alerted, the job card goes on |
 | Reading 1,200,000 km a week after 60,000 km | `Flag = 'Suspect'`; staff asked to confirm; `2,000,001` → `400` |
 | Customer portal looks up a plate that belongs to another customer's car | `404 VEHICLE_NOT_FOUND`; no owner data |
-| Data at 100×: 5M vehicles, 50M readings | Lookups by unique `(TenantId, IdentityKind, IdentityKey)` and the partial plate index; readings indexed `(VehicleId, EffectiveKm)`, the highest one read with `ORDER BY "EffectiveKm" DESC LIMIT 1`, never a full scan |
+| Data at 100×: 5M vehicles, 50M readings | Lookups by unique `(TenantId, IdentityKind, IdentityKey)` and the partial plate index; readings indexed `(TenantId, VehicleId, EffectiveKm)`, the highest one read with `ORDER BY "EffectiveKm" DESC LIMIT 1`, never a full scan |
+| Twice / parallel: the same job card saves its check-in reading twice | Unique `(TenantId, Source, SourceId)`: one row, one alert at most |
 | Twice / parallel: two receptionists create the same car at once | Unique key: one insert wins, the other gets `409 VEHICLE_EXISTS` with the id |
 | Twice / parallel: plate change and a sale for the same car at once | The vehicle row lock serialises them; each closes only the current row it sees |
 
@@ -68,7 +69,7 @@ export function VinCheckDigit(Vin: string) {
 }
 
 export function NormaliseVehicleId(Raw: string) {
-  const S = Raw.normalize("NFKC").toUpperCase().replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[\s.\-]/g, "")
+  const S = Raw.normalize("NFKC").toUpperCase().replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (D) => String(D.charCodeAt(0) - 0x06f0)).replace(/[\s.\-]/g, "")
   if (S.length === 17) {
     if (!VinPattern.test(S)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Vin", Code: "vin_invalid" }])
     return { Kind: "VIN" as const, Key: S, CheckDigitOk: VinCheckDigit(S) === S[8] }
@@ -87,13 +88,15 @@ export async function RecordOdometer(Tx: TTx, TenantId: string, VehicleId: strin
   const Effective = ReadingKm + V.OffsetKm
   const Days = Last ? Math.max(1, (Date.now() - Last.At.getTime()) / 86_400_000) : 1
   const Flag = Last && Effective < Last.Km ? "Rollback" : Last && (Effective - Last.Km) / Days > 2_000 ? "Suspect" : null
-  await Tx.insert(OdometerReadings).values({ TenantId, VehicleId, ReadingKm, EffectiveKm: Effective, Source, SourceId, Flag }).onConflictDoNothing()
+  const Inserted = await Tx.insert(OdometerReadings).values({ TenantId, VehicleId, ReadingKm, EffectiveKm: Effective, Source, SourceId, Flag })
+    .onConflictDoNothing().returning({ Id: OdometerReadings.Id })
+  if (!Inserted.length) return { Flag: null, Replayed: true }
   if (Flag) await Enqueue(Tx, TenantId, "OdometerAlert", { VehicleId, Flag })
-  return { Flag }
+  return { Flag, Replayed: false }
 }
 ```
 
-`Vehicles.OdometerOffsetKm` is the sum of `OldKm − NewKm` over its resets, changed in the same transaction as each reset row. `OdometerReadings` has unique `(TenantId, Source, SourceId)` and an index `(VehicleId, EffectiveKm)`.
+`Vehicles.OdometerOffsetKm` is the sum of `OldKm − NewKm` over its resets, changed in the same transaction as each reset row. `OdometerReadings` has unique `(TenantId, Source, SourceId)` and an index `(TenantId, VehicleId, EffectiveKm)`. A retried job card or survey hits the unique key: no second row and no second alert.
 
 Other stacks: the same keys and dated rows; a VIN library may decode, but the stored key is your normalised string.
 

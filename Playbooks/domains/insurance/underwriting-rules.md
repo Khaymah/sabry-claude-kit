@@ -28,7 +28,7 @@
 ### Standard — adds
 
 - Rule sets move `Draft → Active → Retired`, each `Active` set with `ValidFrom`; the quote stores the set in force when it was rated. Activating a new set never touches quotes already rated.
-- Loadings combine by the set's stated `Method`: `Multiplicative` (default, rules applied in `Priority` order, each step rounded half-up) or `Additive` (bps summed, applied once). Loadings are bounded on save to −5,000…+50,000 bps, so a premium can never go negative.
+- Loadings combine by the set's stated `Method`: `Multiplicative` (default, rules applied in `Priority` order, each step rounded half-up) or `Additive` (bps summed, the total floored at −5,000, applied once). Each rule's loading is bounded on save to −5,000…+50,000 bps, so a premium can never reach zero or go negative.
 - No-claims discount: a dated ladder table `(ProductCode, ClaimFreeYears, DiscountBps, ValidFrom)`; claim-free years count terms with no at-fault paid claim; NCD claimed from another insurer needs an uploaded letter and is `Refer` until verified.
 - Medical products: age bands, waiting periods and pre-existing condition exclusions are recorded as clauses on the policy version, not as free text (`domains/insurance/medical-network-approvals.md` reads them).
 - Factors the law forbids (confirm the list with the owner's lawyer) are not in the field catalogue at all, so no rule can use them.
@@ -71,12 +71,12 @@ const Test: Record<TOp, (A: TValue, B: TValue | TValue[]) => boolean> = {
 }
 
 export function Evaluate(Set: TRuleSet, Inputs: Record<string, TValue>, NetMinor: bigint) {
-  const Missing = Set.Rules.filter((R) => !(R.Field in Inputs))
-  const Fired = Set.Rules.filter((R) => R.Field in Inputs && Test[R.Op](Inputs[R.Field], R.Value))
+  const Missing = Set.Rules.filter((R) => !Object.hasOwn(Inputs, R.Field))
+  const Fired = Set.Rules.filter((R) => Object.hasOwn(Inputs, R.Field) && Test[R.Op](Inputs[R.Field], R.Value))
   const Outcome = Fired.some((R) => R.Outcome === "Decline") ? "Decline" : Fired.some((R) => R.Outcome === "Refer") || Missing.length ? "Refer" : "Accept"
   const ApplyBps = (Amount: bigint, Bps: number) => (Amount * BigInt(10_000 + Bps) + 5_000n) / 10_000n
   const PremiumMinor = Set.Method === "Additive"
-    ? ApplyBps(NetMinor, Fired.reduce((S, R) => S + R.LoadingBps, 0))
+    ? ApplyBps(NetMinor, Math.max(-5_000, Fired.reduce((S, R) => S + R.LoadingBps, 0)))
     : Fired.reduce((P, R) => (R.LoadingBps ? ApplyBps(P, R.LoadingBps) : P), NetMinor)
   return { Outcome, PremiumMinor, RuleIds: [...Fired, ...Missing].map((R) => R.Id) }
 }
@@ -101,7 +101,7 @@ export async function DecideReferral(TenantId: string, UserId: string, QuoteId: 
 }
 ```
 
-`LoadingBps` (−5,000…+50,000) and `Reason` (1–500 characters) are validated at the edge. A quote whose system outcome was `Decline` also needs `CanOverrideDecline`; that check sits beside `Within`.
+`LoadingBps` (−5,000…+50,000) and `Reason` (1–500 characters) are validated at the edge. Overriding a system `Decline` is a separate action on a `Declined` quote with the same lock and checks plus `CanOverrideDecline`; without it → `403 AUTHORITY_EXCEEDED`.
 
 Other stacks: a decision-table library is fine if rules stay typed data with a version id; the stored decision row is what matters.
 

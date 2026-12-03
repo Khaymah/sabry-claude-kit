@@ -20,7 +20,7 @@
 - Statuses: `Estimate → Approved → InProgress ⇄ WaitingParts | WaitingCustomer → QualityCheck → Ready → Invoiced → Delivered`, plus `Cancelled`; every move is a guarded update (`backend/workflows/state-machines.md`); a `PATCH` with `Status` → `400 FIELD_NOT_EDITABLE`.
 - Labour lines store `OperationCode`, `BilledMinutes` (integer, flat-rate), `RatePerHourMinor` snapshotted from the branch rate table, `AmountMinor = round_half_up(BilledMinutes × Rate / 60)`; actual clocked minutes are stored apart and never change the bill.
 - Part lines store `ProductId`, `ApprovedQty`, `IssuedQty`, `ReturnedQty`, `UnitPriceMinor` snapshotted at estimate approval. A part reaches the job only by an issue: `MoveStock` with `Reason = 'Consumption'`, `ReferenceType = 'JobPartIssue'` and a unique issue id; unused parts come back with `Reason = 'Return'`, `ReferenceType = 'JobPartReturn'` (`domains/inventory/stock-ledger.md`). With valuation on, the valued helpers of `domains/inventory/inventory-valuation.md` are used instead.
-- Issuing more than the approved quantity → `409 PART_NOT_APPROVED`; the advisor raises a new estimate version first.
+- Issuing so that issued minus returned would exceed the approved quantity → `409 PART_NOT_APPROVED`; the advisor raises a new estimate version first.
 - The invoice bills `IssuedQty − ReturnedQty`, never `ApprovedQty`; a part never issued is never billed.
 - Every query filters `TenantId` and the user's allowed branches (`backend/auth/scoped-access.md`); a job card of another branch or tenant → `404`.
 
@@ -46,14 +46,14 @@
 |---|---|
 | Labour 90 flat-rate minutes at 450.00 per hour | 675.00 (`90 × 45000 / 60 = 67500`); the 140 minutes actually clocked do not change it |
 | Store has 1 unit, the job needs 2 | `409 OUT_OF_STOCK`; nothing issued; the job can go to `WaitingParts` |
-| Technician asks for a third brake pad set when 2 were approved | `409 PART_NOT_APPROVED` until a new estimate version is approved |
+| Technician asks for a third brake pad set when 2 were approved (issued minus returned already 2) | `409 PART_NOT_APPROVED` until a new estimate version is approved; after 1 is returned, 1 more may be issued |
 | Customer approves estimate version 2 from an old WhatsApp link after version 3 was made | `409 SUBJECT_CHANGED`; version 3 shown |
 | Cashier tries to release a car with an unpaid customer invoice | `409 PRECONDITION_FAILED { Unpaid }`; no gate pass |
 | Job cancelled after a part was issued and not returned | `409 PARTS_NOT_RETURNED`; return it first (a stock movement back) |
 | Check-in odometer lower than the last reading for this VIN | The reading is stored with a rollback flag; the job continues |
 | User of branch A opens a job card of branch B | `404 JOB_CARD_NOT_FOUND` |
 | Data at 100×: 300 open jobs per branch, 40 branches, a live bay board | Partial index `(TenantId, BranchId, Status) WHERE "Status" NOT IN ('Delivered','Cancelled')`; the board reads open cards only; changes pushed through `backend/api/realtime-sse.md` |
-| Twice / parallel: "issue part" double-clicked or retried | `JobPartIssues` primary key on the issue id: the second call inserts nothing and moves no stock |
+| Twice / parallel: "issue part" double-clicked or retried | `JobPartIssues` primary key on the issue id: the second call inserts nothing, moves no stock and answers `Replayed`; the same id with another quantity → `422 IDEMPOTENCY_KEY_REUSED` |
 | Twice / parallel: two advisors edit the same job card | `Version` check: the second save gets `409 EDIT_CONFLICT` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,10 +73,15 @@ export async function IssuePart(Ctx: { TenantId: string; BranchId: string; UserI
     if (!["Approved", "InProgress", "WaitingParts"].includes(Job.Status)) throw new AppError("INVALID_TRANSITION", 409, { Current: Job.Status })
     const Fresh = await Tx.insert(JobPartIssues).values({ Id: IssueId, TenantId: Ctx.TenantId, JobCardId, PartLineId, Quantity, IssuedBy: Ctx.UserId })
       .onConflictDoNothing().returning({ Id: JobPartIssues.Id })
-    if (!Fresh.length) return { Replayed: true }
+    if (!Fresh.length) {
+      const [Prior] = await Tx.select({ PartLineId: JobPartIssues.PartLineId, Quantity: JobPartIssues.Quantity }).from(JobPartIssues)
+        .where(and(eq(JobPartIssues.TenantId, Ctx.TenantId), eq(JobPartIssues.JobCardId, JobCardId), eq(JobPartIssues.Id, IssueId)))
+      if (!Prior || Prior.PartLineId !== PartLineId || Prior.Quantity !== Quantity) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
+      return { Replayed: true }
+    }
     const [Line] = await Tx.update(JobPartLines).set({ IssuedQty: sql`${JobPartLines.IssuedQty} + ${Quantity}` })
       .where(and(eq(JobPartLines.TenantId, Ctx.TenantId), eq(JobPartLines.JobCardId, JobCardId), eq(JobPartLines.Id, PartLineId),
-        eq(JobPartLines.Status, "Approved"), sql`${JobPartLines.IssuedQty} + ${Quantity} <= ${JobPartLines.ApprovedQty}`))
+        eq(JobPartLines.Status, "Approved"), sql`${JobPartLines.IssuedQty} - ${JobPartLines.ReturnedQty} + ${Quantity} <= ${JobPartLines.ApprovedQty}`))
       .returning({ ProductId: JobPartLines.ProductId })
     if (!Line) throw new AppError("PART_NOT_APPROVED", 409)
     await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, ProductId: Line.ProductId, Delta: -Quantity, Reason: "Consumption", ReferenceType: "JobPartIssue", ReferenceId: IssueId, UserId: Ctx.UserId })
@@ -85,7 +90,7 @@ export async function IssuePart(Ctx: { TenantId: string; BranchId: string; UserI
 }
 ```
 
-`IssueId` is the client's idempotency key (a UUID validated at the edge); a replay that used it for a different line or quantity is caught by comparing the stored row, as `backend/reliability/idempotency.md` describes. `MoveStock` throws `OUT_OF_STOCK`, which rolls back the issue row and the line update together. `BranchId` comes from the session, never the body.
+`IssueId` is the client's idempotency key (a UUID validated at the edge); a replay that reuses it for another line, quantity, job or tenant is `422 IDEMPOTENCY_KEY_REUSED` (`backend/reliability/idempotency.md`). The approved-quantity guard nets out returns, so a part returned and re-issued still fits. `MoveStock` throws `OUT_OF_STOCK`, which rolls back the issue row and the line update together. `BranchId` comes from the session, never the body.
 
 Other stacks: any ORM with a conditional update and affected-row count; the stock ledger stays the only path for quantities.
 
