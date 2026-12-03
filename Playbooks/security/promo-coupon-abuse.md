@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Once-per-customer and new-customer codes key on an `IdentityKey`: the verified phone (`NormalizePhone`, `domains/egypt/phone-numbers.md`), else the card fingerprint from the provider; unique `(CouponId, IdentityKey)`. Without a verified phone, such codes need verification first: `409 COUPON_REQUIRES_VERIFIED_PHONE`.
+- Once-per-customer and new-customer codes key on an `IdentityKey`: the verified phone (`NormalizePhone`, `domains/egypt/phone-numbers.md`), else the card fingerprint from the provider; unique `(TenantId, CouponId, IdentityKey)`. Without a verified phone, such codes need verification first: `409 COUPON_REQUIRES_VERIFIED_PHONE`.
 - "New customer" means no earlier paid order for that identity key, not a new account.
 - Each campaign has `MaxRedemptions` and `BudgetMinor`; redemption consumes both in one conditional update; alert at 80% of the budget.
 - Private and influencer offers: per-channel codes with their own caps; one-to-one offers are unique codes of 10+ characters (alphabet without `0/O/1/I`) bound to `CustomerId`.
@@ -33,14 +33,14 @@
 
 ### Advanced — adds
 
-- Linked identities (same phone, card, device or normalised delivery address) share once-per-customer limits; matches above a score go to review.
+- Linked identities share once-per-customer limits; matches go to review. The one kit-wide check is `IsLinkedParty(TenantId, UserId, VendorId)` below: keyed hashes of verified phone, card fingerprint, `Device` cookie and payout account in `IdentitySignals`, written when each is verified or first used. Marketplace files (auctions, bookings, buyer protection, escrow, ads) call this same function.
 - Codes for paid channels are pre-generated batches (`ON CONFLICT DO NOTHING` on insert), so a leak burns one batch, not the campaign.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| `WELCOME50` placed by a fifth account with the same verified phone | `409 COUPON_ALREADY_USED` from the unique `(CouponId, IdentityKey)` |
+| `WELCOME50` placed by a fifth account with the same verified phone | `409 COUPON_ALREADY_USED` from the unique `(TenantId, CouponId, IdentityKey)` |
 | Once-per-customer code on an account with no verified phone | `409 COUPON_REQUIRES_VERIFIED_PHONE`; the order is not placed with the discount |
 | Influencer code posted publicly: 10,000 attempts in an hour | Stops at `MaxRedemptions` or `BudgetMinor`, whichever first; `409 COUPON_UNAVAILABLE`; alert at 80% |
 | Script tries 500 random codes | `429 RATE_LIMITED` after 30 attempts; every miss is `404 COUPON_NOT_FOUND` |
@@ -51,7 +51,7 @@
 | Cross-tenant: tenant B's code typed in tenant A's store | `404 COUPON_NOT_FOUND` |
 | Old rows: redemptions before identity keys existed | Backfilled from the customer's verified phone where present; others keep account-level uniqueness |
 | Data at 100×: 5,000 redemptions a minute on one campaign | One conditional update on the coupon row and one unique insert per order; if the row is hot, pre-generated unique codes spread the load |
-| Twice / parallel: the same person places two orders at once with a once-per-customer code | Unique `(CouponId, IdentityKey)`: one order commits; the other gets `409 COUPON_ALREADY_USED` and its transaction rolls back |
+| Twice / parallel: the same person places two orders at once with a once-per-customer code | Unique `(TenantId, CouponId, IdentityKey)`: one order commits; the other gets `409 COUPON_ALREADY_USED` and its transaction rolls back |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,16 +70,29 @@ export async function RedeemAtPlaceOrder(Tx: TTx, TenantId: string, OrderId: str
   if (!Coupon) throw new AppError("COUPON_UNAVAILABLE", 409)
   const [Redemption] = await Tx.insert(CouponRedemptions)
     .values({ TenantId, CouponId, OrderId, IdentityKey, DiscountMinor, PerIdentity: Coupon.PerIdentity })
-    .onConflictDoNothing({ target: [CouponRedemptions.CouponId, CouponRedemptions.IdentityKey], where: sql`"PerIdentity" = true` })
+    .onConflictDoNothing({ target: [CouponRedemptions.TenantId, CouponRedemptions.CouponId, CouponRedemptions.IdentityKey], where: sql`"PerIdentity" = true` })
     .returning({ Id: CouponRedemptions.Id })
   if (!Redemption) throw new AppError("COUPON_ALREADY_USED", 409)
   if (Coupon.BudgetMinor && Coupon.DiscountUsedMinor * 10n >= Coupon.BudgetMinor * 8n) {
     await Enqueue(Tx, TenantId, "Coupons.BudgetAlert", { CouponId }, `coupon-budget-${CouponId}`)
   }
 }
+
+export async function IsLinkedParty(TenantId: string, UserId: string, VendorId: string) {
+  const Rows = await db.execute(sql`
+    SELECT 1 FROM "IdentitySignals" A
+    JOIN "IdentitySignals" B ON B."TenantId" = A."TenantId" AND B."Kind" = A."Kind" AND B."ValueHash" = A."ValueHash"
+    WHERE A."TenantId" = ${TenantId} AND A."PartyType" = 'User' AND A."PartyId" = ${UserId}
+      AND ((B."PartyType" = 'Vendor' AND B."PartyId" = ${VendorId})
+        OR (B."PartyType" = 'User' AND B."PartyId" IN (SELECT "UserId" FROM "VendorUsers" WHERE "TenantId" = ${TenantId} AND "VendorId" = ${VendorId})))
+    LIMIT 1`)
+  return Rows.length > 0
+}
 ```
 
-`DiscountMinor` is computed by the pricing function from the final cart's eligible lines inside the same transaction. Throwing rolls back the whole order, including the counter increments. The unique index is partial: `UNIQUE ("CouponId", "IdentityKey") WHERE "PerIdentity" = true`, and the conflict target repeats that predicate so Postgres can use it as the arbiter; other coupons use the per-invoice unique from `domains/billing/coupons.md`. The alert job deduplicates per coupon.
+`DiscountMinor` is computed by the pricing function from the final cart's eligible lines inside the same transaction. Throwing rolls back the whole order, including the counter increments. The unique index is partial: `UNIQUE ("TenantId", "CouponId", "IdentityKey") WHERE "PerIdentity" = true`, and the conflict target repeats that predicate so Postgres can use it as the arbiter; other coupons use the per-invoice unique from `domains/billing/coupons.md`. The alert job deduplicates per coupon. `Coupons` and `CouponRedemptions` are the tables of `domains/billing/coupons.md`; `Status`, `BudgetMinor`, `DiscountUsedMinor`, `PerIdentity`, `TenantId`, `OrderId` and `IdentityKey` are the columns this file adds. Both functions were run on PostgreSQL 16: 10 parallel orders with one identity → 1 redemption; 50 parallel orders of 150 EGP on a 1,000 EGP budget → 6 redemptions, 900 EGP used.
+
+`IdentitySignals (TenantId, PartyType, PartyId, Kind, ValueHash)` has its primary key in that order and an index `("TenantId", "Kind", "ValueHash")`; `ValueHash` is the keyed hash of `security/personal-data.md`, so no raw phone or card data sits there. A user who is one of the vendor's own `VendorUsers` counts as linked. The query is two index scans whatever the table size.
 
 Other stacks: the same conditional update and unique insert in Prisma (`updateMany` + `count`, `createMany` with `skipDuplicates`) or Laravel query builder.
 

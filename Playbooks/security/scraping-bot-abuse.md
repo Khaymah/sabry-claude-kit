@@ -19,7 +19,7 @@
 - Page size capped on the server (default 20, max 100); `Limit` above the cap is `400 VALIDATION_FAILED`. Anonymous offset pagination stops at 10,000 rows; deeper reads use keyset cursors for signed-in users (`backend/api/pagination.md`).
 - List and search responses carry only what the card shows; owner phone, email, exact address and internal ids are not in list payloads.
 - Sensitive contact fields come from a per-item reveal endpoint: signed-in only, atomic per-user daily counter (default 30), each reveal logged with user and item.
-- SMS and email sending endpoints (OTP, invite, share): per target, per IP and per account limits, plus a daily global budget with an alert at 80%; SMS only to country codes allowed in `SystemSettings` (default `+20`) (`domains/messaging/sms.md`, `backend/auth/otp.md`).
+- Every endpoint that sends an SMS goes through `GuardSms` (`security/sms-pumping-otp-fraud.md`): mobile-only allowlisted numbers (default `EG`), per-range and global daily caps that stop sending, not only alert. Email sends (invite, share) have per-target, per-IP and per-account limits and a daily global budget.
 - Never trust `User-Agent` to exempt a crawler; real search engines are verified by the edge (Cloudflare verified bots) or by reverse DNS.
 - `robots.txt` is a request, not a control; nothing private depends on it.
 
@@ -44,14 +44,14 @@
 | `GET /products?Limit=100000` | `400 VALIDATION_FAILED` with `Details: [{ Field: "Limit", Code: "too_big", Params: { Max: 100 } }]` |
 | Anonymous `?Page=600&Limit=100` (offset 60,000) | `400 VALIDATION_FAILED` for the page; sign in and use the cursor |
 | One user reveals 31 seller phones today | The 31st gets `429 REVEAL_LIMIT` with `Retry-After` until Cairo midnight; event logged |
-| 20 parallel reveal requests when 3 remain in the quota | Atomic `INCR`: exactly 3 succeed, 17 get `429` |
+| 20 parallel reveal requests for 20 new listings when 3 remain in the quota | `SADD` + `SCARD` in one `MULTI`: exactly 3 succeed, 17 get `429 REVEAL_LIMIT` and their listing is removed from the set |
 | Scraper rotates residential IPs on one account | Per-account quotas and the distinct-object budget still apply |
-| OTP requested for a premium-rate number in another country | `400 VALIDATION_FAILED` (country code not allowed); no SMS sent |
-| 5,000 OTP requests across 5,000 random Egyptian numbers from a botnet | Per-IP limits cut most; the daily global SMS budget stops the rest and alerts at 80% |
+| OTP requested for a premium-rate number in another country | `400 VALIDATION_FAILED` from `GuardSms` (not a mobile number in an allowed country); no SMS sent |
+| 5,000 OTP requests across 5,000 random Egyptian numbers from a botnet | Per-IP limits cut most; `GuardSms` per-range hourly caps and the global daily cap stop the rest with `429 RATE_LIMITED`; no SMS past the cap |
 | Request with `User-Agent: Googlebot` from a residential IP | Treated like any other visitor; no exemption |
 | Storefront of tenant A scraped with tenant B's product ids | Tenant comes from the host; B's ids are `404` |
 | Data at 100×: a scraper at 3,000 requests/s | The edge and Nginx shed it before the app; each HyperLogLog key is bounded at about 12 KB and expires at day end |
-| Twice / parallel: the same user reveals the same listing twice | Counted once per listing per day (`SET NX` on `user:listing:day`), so refreshing the page does not burn the quota |
+| Twice / parallel: the same user reveals the same listing twice | `SADD` returns 0 for a listing already in today's set: answered without counting, so refreshing the page does not burn the quota |
 
 ## Example — Standard, Bun + Hono + Redis
 
@@ -63,18 +63,16 @@ ListingRoutes.post("/:Id/reveal-phone", RequireUser(), zValidator("param", z.obj
   const [Listing] = await db.select({ Phone: Listings.ContactPhone }).from(Listings)
     .where(and(eq(Listings.TenantId, TenantId), eq(Listings.Id, Id), eq(Listings.Status, "Published"))).limit(1)
   if (!Listing) throw new AppError("LISTING_NOT_FOUND", 404)
-  const Day = CairoDayKey(new Date())
-  const First = await Redis.set(`reveal:${UserId}:${Id}:${Day}`, "1", "EX", 86_400, "NX")
-  if (First) {
-    const Used = await Redis.incr(`reveal-count:${UserId}:${Day}`)
-    if (Used === 1) await Redis.expire(`reveal-count:${UserId}:${Day}`, 86_400)
-    if (Used > GetSetting("Reveal.DailyLimit")) {
-      await Redis.del(`reveal:${UserId}:${Id}:${Day}`)
-      C.header("Retry-After", String(SecondsUntilCairoMidnight()))
-      throw new AppError("REVEAL_LIMIT", 429)
-    }
-    LogSecurityEvent(C, "Listing.PhoneRevealed", { ListingId: Id })
+  const Key = `reveal:${TenantId}:${UserId}:${CairoDayKey(new Date())}`
+  const Result = await Redis.multi().sadd(Key, Id).scard(Key).expire(Key, 2 * 86_400).exec()
+  if (!Result || Result.some(([Err]) => Err)) throw new AppError("REVEAL_UNAVAILABLE", 503)
+  const [[, Added], [, Used]] = Result as [[null, number], [null, number]]
+  if (Added === 1 && Used > GetSetting("Reveal.DailyLimit")) {
+    await Redis.srem(Key, Id)
+    C.header("Retry-After", String(SecondsUntilCairoMidnight()))
+    throw new AppError("REVEAL_LIMIT", 429)
   }
+  if (Added === 1) LogSecurityEvent(C, "Listing.PhoneRevealed", { ListingId: Id })
   return C.json({ Phone: Listing.Phone })
 })
 
@@ -87,7 +85,7 @@ export async function TrackDistinctView(C: Context<AppEnv>, ListingId: string) {
 
 The listing detail handler calls `TrackDistinctView` after it found the listing.
 
-`CairoDayKey` formats the date in Africa/Cairo (`backend/data/time-zones.md`), so quotas reset at local midnight. The list endpoint calls `PFCOUNT` on the same key before answering and adds a challenge past the budget. A failed reveal releases its per-listing marker so a later retry is counted correctly.
+`CairoDayKey` formats the date in Africa/Cairo (`backend/data/time-zones.md`), so quotas reset at local midnight. The list endpoint calls `PFCOUNT` on the same key before answering and adds a challenge past the budget. The set of today's revealed listings is the counter: `SADD` and `SCARD` run in one `MULTI`, so parallel reveals see distinct counts and only the ones past the limit are removed again; the listings already revealed stay in the set, so the limit can never be undercut. Redis down fails closed for reveals (`503`), because the quota is the protection.
 
 Other stacks: the same counters in any Redis client; Laravel `RateLimiter::attempt` per user and key; managed bot products (Cloudflare Bot Management) add scoring but not reveal quotas.
 

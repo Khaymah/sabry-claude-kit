@@ -100,3 +100,14 @@
 - (rv:data1) domains/crm/contacts-dedup.md: self-merge returns 422 INVALID_MERGE; cross-kit rule and record-merge-dedup use 400 VALIDATION_FAILED: change contacts-dedup
 - (rv:data1) backend/api/error-format.md: example Details code invalid_string is Zod 3; Zod 4 emits invalid_format (enum: invalid_value)
 - (content) No example in this group ran against PostgreSQL: the reviewer must run the locking and ordering cases (follow vs block, reactions counters, poll votes, feed fan-out). New shared names later files must reuse: `UserBlocks`/`NotBlocked`, `ReactionCounts`, `FeedItems`, `Handles`, `ReputationEvents` (full list in `reports/content.json`). Owner/lawyer: minimum signup age and adult age for minors' profiles; whether Google sees full paywalled text (default: same preview as visitors).
+- (rv:sec1) backend/auth/sessions.md: add RefreshTokens columns UaFamily, RiskyUntil (with step-up's AuthTime/Amr and ActiveTenantId); Refresh must sign the new row id as Sid, copy AuthTime/Amr/UaFamily/RiskyUntil, and RevokeChain must set RevokedAt on all chain rows
+- (rv:sec1) backend/auth/step-up-auth.md vs multi-org: Sid = refresh row id changes on each rotation; confirm the refresh handler re-signs it
+- (rv:sec1) backend/auth/email-phone-change.md: reads E.code === '23505' (drizzle 0.44+ puts it on cause.code); Advanced says 24h payout hold while payouts.md says 72h cooling
+- (rv:sec1) security/security-events.md: closed list lacks Fetch.TargetForbidden, Listing.PhoneRevealed, Account.TakeoverReported, Session.BindingMismatch, Payment.AmountMismatch, Xml.DtdRejected; name the no-request variant (used here as LogJobSecurityEvent)
+- (rv:sec1) backend/files/import-export.md: adopt the wider FORMULA_START from csv-formula-injection.md; security/INDEX.md formula-injection row -> csv-formula-injection.md (followup, INDEX not mine)
+- (rv:sec1) domains/commerce/returns.md: foreign line gives 409 RETURN_QUANTITY_EXCEEDED while idor rule prefers 404; kept returns.md behaviour
+- (rv:sec1) domains/fintech/payouts.md uses BankDetails while domains/egypt/mobile-wallet-numbers.md uses PayoutDestinations: unify
+- (rv:sec1) domains/payments-egypt/gateway-checkout.md: PaymentAttempts Mode column assumed by payment-tampering.md
+- (rv:sec1) domains/billing/coupons.md: CouponRedemptions columns TenantId, OrderId, IdentityKey, PerIdentity, DiscountMinor and Coupons Status/BudgetMinor/DiscountUsedMinor added by promo-coupon-abuse.md
+- (rv:sec1) marketplace files calling IsLinkedParty: link security/promo-coupon-abuse.md (some already do)
+- (rv:sec1) OWNER: Default hold after a risky sign-in (24h), lockdown link validity (7 days), reveal quota (30/day), admin idle 30 min / absolute 12 h: confirm

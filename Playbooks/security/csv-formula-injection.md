@@ -1,7 +1,7 @@
 # CSV and Excel formula injection
 
 - **Situation:** exporting customers, orders, reviews or tickets to CSV or Excel, "a customer name ran a formula in Excel", a pentest finding about CSV injection, `=HYPERLINK` or `=IMPORTXML` in user text, the escape apostrophe breaking phone numbers or negative amounts, re-importing our own export.
-- **Skip when:** nothing user-typed ever reaches a spreadsheet file. The import and export pipeline itself (jobs, preview, BOM, chunking): `backend/files/import-export.md`, whose `SafeCell` this file refines; very large exports: `backend/reporting/large-exports.md`.
+- **Skip when:** nothing user-typed ever reaches a spreadsheet file. The import and export pipeline itself (jobs, preview, BOM, chunking): `backend/files/import-export.md`, whose `SafeCell` and `CsvCell` this file refines (same names and shapes, wider trigger set); very large exports: `backend/reporting/large-exports.md`.
 - **Decision:** escape at export time, never at input: in CSV every text cell whose first non-space character is a formula trigger gets a leading `'`, while numeric columns are written as plain numbers only when they match a strict number pattern; files meant for people to open are XLSX with typed cells, where text is never evaluated; and our importer undoes exactly our own escape. The column formats are defaults when the project has none; escaping every user-influenced text cell stays absolute.
 
 ## Levels
@@ -16,18 +16,18 @@
 
 ### Minimum — always, never cut
 
-- Trigger characters: `=`, `+`, `-`, `@`, tab, carriage return, line feed, and the full-width `＝`, `＋`, `－`, `＠`. A text cell whose first character, or first character after leading spaces, is one of them is written as `'` + value.
+- Trigger characters: `=`, `+`, `-`, `@`, tab, carriage return, line feed, and the full-width `＝`, `＋`, `－`, `＠`. A text cell whose first character, or first character after leading spaces (or after apostrophes, so our own escape round-trips), is one of them is written as `'` + value by `SafeCell`.
 - Escape every user-influenced text cell: names, addresses, notes, product titles, review text, ticket subjects, file names, custom field labels used as headers, and values that came from other tenants or integrations.
 - Escape at export, store the raw value. Changing stored data on input corrupts names and breaks search.
 - Escape after formatting: a value formatted for display (`"-150.50 ج.م"`) in a text column is escaped like any other text.
-- CSV cells are quoted and inner quotes doubled after escaping (`CsvCell`), so a newline or comma inside a value cannot start a new cell that escapes the check.
+- CSV cells are `CsvCell(Value)`: `SafeCell` first, then quoted with inner quotes doubled, so a newline or comma inside a value cannot start a new cell that escapes the check.
 - Numeric columns (amounts, quantities) are declared numeric in the export schema and written unescaped only when they match `^-?\d{1,15}(\.\d{1,4})?$`; anything else in a numeric column is a bug, written escaped as text and logged.
 
 ### Standard — adds
 
 - Exports meant for people to open in Excel are XLSX written with typed cells: text as string cells (never evaluated), amounts as numbers with a number format, dates as dates in the tenant zone. In XLSX no apostrophe is needed, so phones like `+201001234567` show as typed.
 - CSV stays for machine consumers; its consumers are told cells may begin with `'`.
-- The importer reverses only our own escape: one leading `'` is removed when the next character (after optional spaces) is a trigger character; `'Ahmed` stays as typed.
+- The importer reverses only our own escape: one leading `'` is removed when what follows (after optional apostrophes and spaces) starts with a trigger character; `'Ahmed` stays as typed, and a value typed as `'=x` exports as `''=x` and comes back as `'=x`.
 - One `ExportColumn` list per export (name, kind `Text` | `Number` | `Date`), shared by CSV and XLSX writers, so a new column cannot skip escaping.
 
 ### Advanced — adds
@@ -46,7 +46,7 @@
 | Amount `-15050` minor units in a numeric column | Written as `-150.50` unescaped in CSV, as a number cell in XLSX |
 | Text column value `-5 items left` | Escaped: `'-5 items left` |
 | Phone `+201001234567` in a CSV text column | `'+201001234567` in CSV; plain `+201001234567` string cell in XLSX |
-| Our own CSV re-imported | `'=SUM(A1)` becomes `=SUM(A1)` as stored text; `'Ahmed` stays `'Ahmed` |
+| Our own CSV re-imported | `'=SUM(A1)` becomes `=SUM(A1)` as stored text; `'Ahmed` stays `'Ahmed`; a stored `'=x` survives the round trip |
 | Cross-tenant: user of tenant A opens tenant B's export download id | `404`; exports are looked up by `(TenantId, Id)` |
 | Data at 100×: 1M-row export | Streaming writer in a job; escaping is one regex test per cell; memory stays flat |
 | Twice / parallel: the same export requested twice at once | Deduplicated by the export job's key (`backend/reporting/large-exports.md`); escaping is pure, so any file produced is identical |
@@ -54,19 +54,19 @@
 ## Example — Standard, Bun + exceljs
 
 ```ts
-const FORMULA_START = /^[\s]*[=+\-@\t\r\n＝＋－＠]/
+const FORMULA_START = /^'*\s*[=+\-@\t\r\n＝＋－＠]/
 const STRICT_NUMBER = /^-?\d{1,15}(\.\d{1,4})?$/
-const OUR_ESCAPE = /^'(?=[\s]*[=+\-@\t\r\n＝＋－＠])/
+const OUR_ESCAPE = /^'(?='*\s*[=+\-@\t\r\n＝＋－＠])/
 
 export type TExportColumn<T> = { Header: string; Kind: "Text" | "Number"; Get: (Row: T) => string }
 
-export const SafeText = (Value: string) => (FORMULA_START.test(Value) ? `'${Value}` : Value)
-export const CsvCell = (Value: string) => `"${Value.replaceAll('"', '""')}"`
+export const SafeCell = (Value: string) => (FORMULA_START.test(Value) ? `'${Value}` : Value)
+export const CsvCell = (Value: string) => `"${SafeCell(Value).replaceAll('"', '""')}"`
 
 export function CsvValue(Kind: "Text" | "Number", Value: string) {
   if (Kind === "Number" && STRICT_NUMBER.test(Value)) return Value
   if (Kind === "Number") Logger.warn({ Kind }, "non-numeric value in numeric export column")
-  return CsvCell(SafeText(Value))
+  return CsvCell(Value)
 }
 
 export async function WriteXlsx<T>(Out: NodeJS.WritableStream, Columns: TExportColumn<T>[], Rows: AsyncIterable<T>) {
@@ -86,9 +86,9 @@ export async function WriteXlsx<T>(Out: NodeJS.WritableStream, Columns: TExportC
 export const UnescapeImported = (Value: string) => Value.replace(OUR_ESCAPE, "")
 ```
 
-exceljs writes a plain string as a text cell and creates a formula only from a `{ formula }` value, so XLSX text needs no apostrophe. `Number(Value)` is safe here because the strict pattern caps the digits; amounts converted from minor units (`backend/data/money.md`) arrive as decimal strings. Header labels typed by tenants pass through `SafeText` before export in the CSV writer.
+exceljs writes a plain string as a text cell and creates a formula only from a `{ formula }` value, so XLSX text needs no apostrophe (checked on exceljs 4.4: `=1+1` is written as a value with no `<f>` element). `Number(Value)` is safe here because the strict pattern caps the digits; amounts converted from minor units (`backend/data/money.md`) arrive as decimal strings. Header labels typed by tenants pass through `CsvCell` in the CSV writer.
 
-Other stacks: Python `openpyxl` writes strings as text unless the value starts with `=` (it then stores a formula), so escape there too; PHP `PhpSpreadsheet` needs `setCellValueExplicit(..., DataType::TYPE_STRING)`; SheetJS `aoa_to_sheet` stores strings as text, but CSV output from any library needs `SafeText`.
+Other stacks: Python `openpyxl` writes strings as text unless the value starts with `=` (it then stores a formula), so escape there too; PHP `PhpSpreadsheet` needs `setCellValueExplicit(..., DataType::TYPE_STRING)`; SheetJS `aoa_to_sheet` stores strings as text, but CSV output from any library needs `SafeCell`.
 
 ## Verify
 

@@ -19,7 +19,7 @@
 - Verify on the server: `POST https://challenges.cloudflare.com/turnstile/v0/siteverify` with `secret`, `response` and `remoteip`; accept only `success: true`, a `hostname` in our allowed list and the expected `action`. The browser's "solved" callback is never proof.
 - The secret key lives in server config (`security/secrets.md`); only the site key reaches the browser.
 - Order per request: input validation (token at most 2,048 characters) → cheap rate limits → CAPTCHA verify → attempt reservation and real work. Never call the provider inside a database transaction.
-- Each token is single-use and valid about 5 minutes; verify it once per request; the form resets the widget after any failed submit.
+- A token is valid 300 seconds and meant for one validation, but the provider's reuse detection is eventually consistent (Cloudflare's docs: replays within about 5 seconds can pass). So we mark each token used ourselves (`SET NX` on its hash for 300 s) before calling siteverify; the form resets the widget after any failed submit.
 - Missing or failed token → `400 CAPTCHA_FAILED`, and nothing else happens (no SMS, no account, no email).
 - Public forms also carry a honeypot field and a server-signed render timestamp; a filled honeypot or a submit under 2 seconds gets the normal success response and nothing is stored.
 - Never the only control: OTP still has per-number and daily budgets (`backend/auth/otp.md`), sign-up still verifies email or phone.
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | OTP send with no token | `400 CAPTCHA_FAILED`; no SMS |
-| A token reused from an earlier solved page | The provider reports it as a duplicate; `400 CAPTCHA_FAILED` |
+| A token reused from an earlier solved page | Our used-token key exists (or the provider answers `timeout-or-duplicate`); `400 CAPTCHA_FAILED` |
 | Token solved on another site that embeds our site key | `hostname` is not in our list; `400 CAPTCHA_FAILED` |
 | Token issued for action `contact` sent to OTP send | Action mismatch; `400 CAPTCHA_FAILED` |
 | User leaves the form open for 10 minutes, then submits | Expired token; `400 CAPTCHA_FAILED`; the widget resets and the user retries |
@@ -52,7 +52,8 @@
 | Honeypot filled on the contact form | `200` with the normal body; nothing stored; counted in metrics |
 | Cross-tenant: token solved on tenant A's custom domain, posted to tenant B's API | `hostname` is not one of B's domains; `400 CAPTCHA_FAILED` |
 | Data at 100×: 1,000 OTP sends a second during an attack | Per-IP limits reject most before the provider call; verify calls run with keep-alive, a 3 s timeout and a concurrency cap of 200; the SMS budget caps the rest |
-| Twice / parallel: the same token sent in two requests at once | The provider accepts it once; one request proceeds, the other gets `400 CAPTCHA_FAILED` |
+| Twice / parallel: the same token sent in two requests at once (single-packet replay) | Our `SET NX` on the token hash lets one through; the other gets `400 CAPTCHA_FAILED` without calling the provider, whose own duplicate check may lag by seconds |
+| Provider returns a 200 with a body that is not the expected JSON | `503 CAPTCHA_UNAVAILABLE`, never a `500` and never a pass |
 
 ## Example — Standard, Bun + Hono
 
@@ -66,6 +67,8 @@ const TurnstileResult = z.object({
 
 export async function VerifyCaptcha(Token: string, Action: string, Ip: string, AllowedHosts: string[]) {
   if (!Token || Token.length > 2048) throw new AppError("CAPTCHA_FAILED", 400)
+  const First = await Redis.set(`captcha:${Sha256(Token)}`, "1", "EX", 300, "NX").catch(() => { throw new AppError("CAPTCHA_UNAVAILABLE", 503) })
+  if (First !== "OK") throw new AppError("CAPTCHA_FAILED", 400)
   const Body = new URLSearchParams({ secret: GetSecret("Turnstile.SecretKey"), response: Token, remoteip: Ip })
   let Res: Response
   try {
@@ -74,7 +77,9 @@ export async function VerifyCaptcha(Token: string, Action: string, Ip: string, A
     throw new AppError("CAPTCHA_UNAVAILABLE", 503)
   }
   if (!Res.ok) throw new AppError("CAPTCHA_UNAVAILABLE", 503)
-  const Result = TurnstileResult.parse(await Res.json())
+  const Parsed = TurnstileResult.safeParse(await Res.json().catch(() => null))
+  if (!Parsed.success) throw new AppError("CAPTCHA_UNAVAILABLE", 503)
+  const Result = Parsed.data
   CaptchaMetrics.Record(Action, Result.success, Result["error-codes"])
   if (!Result.success || Result.action !== Action || !Result.hostname || !AllowedHosts.includes(Result.hostname)) throw new AppError("CAPTCHA_FAILED", 400)
 }
@@ -92,7 +97,7 @@ AuthRoutes.post("/otp/send", RateLimit("OtpIp", (C) => C.get("ClientIp"), true),
 })
 ```
 
-The frontend renders the widget with `data-action="otp-send"` so the action comes back in the result. Use Cloudflare's documented test keys in CI, never the live secret. hCaptcha verifies at `https://api.hcaptcha.com/siteverify` with the same shape; reCAPTCHA v3 returns a `score` that needs a threshold per action.
+The frontend renders the widget with `data-action="otp-send"` so the action comes back in the result. Endpoint, fields (`success`, `hostname`, `action`, `error-codes`), the 2,048-character cap and 300-second validity were checked against Cloudflare's server-side validation page; re-check on upgrades. Use Cloudflare's documented test keys in CI, never the live secret. hCaptcha verifies at `https://api.hcaptcha.com/siteverify` with the same shape; reCAPTCHA v3 returns a `score` that needs a threshold per action.
 
 Other stacks: the same server call from any language; Laravel and Django packages exist but must still check hostname and action.
 

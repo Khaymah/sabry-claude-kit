@@ -29,7 +29,7 @@
 - Separate host (`admin.example.com`) with its own host-only cookie (`__Host-AdminSession`), so a customer-side XSS cannot ride the admin session and vice versa (`security/session-hijack-fixation.md`).
 - Strict CSP on the admin host (no inline scripts, `frame-ancestors 'none'`), stricter than the storefront (`security/headers-cors-csrf.md`).
 - Staff sessions: 30 minutes idle, 12 hours absolute; removing or disabling a staff member revokes every session at once.
-- Dangerous actions (refund, delete, export customers, change roles, change payout settings) need step-up within 10 minutes (`401 AUTH_STEP_UP_REQUIRED`) and write an audit row with before and after (`backend/data/audit-log.md`).
+- Dangerous actions (refund, delete, export customers, change roles, change payout settings) need step-up (`RequireRecentAuth`, default 5 minutes and 2 factors, `403 STEP_UP_REQUIRED`, `backend/auth/step-up-auth.md`) and write an audit row with before and after (`backend/data/audit-log.md`).
 - `robots.txt` and an unguessable path are not security; they only cut bot noise. The real checks stay.
 
 ### Advanced — adds
@@ -50,7 +50,8 @@
 | Fresh production deploy | No admin exists; `bun run admin:create --email …` on the server prints a one-time link; the public site has no setup page |
 | Staff member leaves; their laptop is still signed in | Disabling the account revokes all chains; the next request is `401` |
 | Admin of tenant A edits a URL to tenant B's customer id | `404 CUSTOMER_NOT_FOUND`; admin queries carry the tenant filter like any other |
-| Owner loses phone with the authenticator | Recovery codes (hashed, single-use), or another owner resets MFA with an audit row; never by email alone |
+| Owner loses phone with the authenticator | Recovery codes (hashed, single-use), or another owner resets MFA with an audit row, or the waiting-period flow of `backend/auth/account-recovery.md`; never by email alone |
+| Admin with a 3-hour-old session issues a refund | `403 STEP_UP_REQUIRED`; after the password and 2FA code the refund proceeds |
 | Data at 100×: 200 staff, 50M orders, admin search used all day | Admin lists are paginated (max 100 per page), search needs 2+ characters on indexed columns; no export without a job |
 | Twice / parallel: two admins delete the same product at once | Conditional update on `IsDeleted = false`: one succeeds, the other gets `404`; one audit row |
 
@@ -70,7 +71,7 @@ AdminApp.use("*", async (C, Next) => {
   await Next()
 })
 
-AdminApp.post("/admin/api/refunds", RequirePermission("Refunds.Create"), RequireRecentAuth(), zValidator("json", RefundInput), CreateRefund)
+AdminApp.post("/admin/api/refunds", RequirePermission("Refunds.Create"), RequireRecentAuth({ MaxAgeSeconds: 300, Factors: 2 }), zValidator("json", RefundInput), CreateRefund)
 AdminApp.get("/admin/api/customers", RequirePermission("Customers.Read"), zValidator("query", CustomerListQuery), ListCustomers)
 ```
 
@@ -83,7 +84,7 @@ test("every admin route declares a permission", () => {
 })
 ```
 
-`RequireStaffSession` reads only the admin cookie and loads a staff identity (never a customer); `RequireRecentAuth` is the step-up middleware from `security/session-hijack-fixation.md`. Hono lists each handler of a route as its own entry in `routes`, so the test groups by method and path; `IsPermissionMiddleware` checks a marker that `RequirePermission` sets on the function it returns. Keep the test even if the marker mechanism differs.
+`RequireStaffSession` reads only the admin cookie and loads a staff identity (never a customer); `RequireRecentAuth` is the step-up middleware from `backend/auth/step-up-auth.md`. Hono lists each handler of a route as its own entry in `routes` and `use("*")` middleware as method `ALL` (checked on Hono 4.13), so the test groups by method and path; `IsPermissionMiddleware` checks a marker that `RequirePermission` sets on the function it returns. Keep the test even if the marker mechanism differs.
 
 Other stacks: Laravel puts admin routes in their own route group with `auth:admin` guard and middleware; Django admin needs `django-otp` (or similar) for MFA and a non-default URL; Next.js admin pages check the session in the server action or route handler, not in `middleware.ts` alone.
 

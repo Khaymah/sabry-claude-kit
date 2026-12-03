@@ -42,13 +42,13 @@
 |---|---|
 | Body `{ "Name": "x", "__proto__": { "IsAdmin": true } }` | The key is stripped by the schema (`400 VALIDATION_FAILED` in `.strict()` projects); nothing merged; `({}).IsAdmin` stays `undefined` |
 | Settings patch `{ "Theme": { "constructor": { "prototype": { "IsAdmin": true } } } }` | `400 VALIDATION_FAILED`: the settings schemas are `.strict()` on purpose, so a typo in a setting is an error rather than a silent no-op |
-| Custom field key `__proto__` or `constructor` in a tenant's form definition | `400 VALIDATION_FAILED` with `Details` on the key |
+| Custom field key `constructor` or `prototype` in a tenant's form definition | `400 VALIDATION_FAILED` with `Details` on the key; a `__proto__` key is skipped by Zod's `z.record` (checked on Zod 4.6) and never stored, so the result's prototype is untouched |
 | `GET /search?filter[__proto__][polluted]=1` | Flat parse: the key is the literal string `filter[__proto__][polluted]`, which no route reads |
 | A lookup `Labels[Key]` with `Key = "toString"` | `Map#get` returns `undefined`; the label shows the fallback |
 | YAML upload with `!!js/function` | The `yaml` package does not construct functions; unknown tags error, `400 VALIDATION_FAILED` |
 | Old rows: `jsonb` settings saved before key validation, containing `__proto__` | Read through the schema, which drops the key and logs it; a one-off migration removes it with `"Settings" - '__proto__'` |
 | Cross-tenant: tenant A's form definition referencing tenant B's custom field id | Resolved through the tenant (`security/idor-object-access.md`); `404` |
-| Data at 100×: a custom-field object with 50,000 keys | `400 VALIDATION_FAILED` at the 200-key cap before any processing; body size limited first |
+| Data at 100×: a custom-field object with 50,000 keys | The 100 KB body limit (`413`) stops most; a smaller one is `400 VALIDATION_FAILED` by the 200-key count check, which runs before the per-key schemas |
 | Twice / parallel: two settings patches to different keys at once | Each patch updates its own `jsonb` path in one statement (`jsonb_set`), so neither overwrites the other; no read-merge-write in JS |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -57,14 +57,15 @@
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"])
 export const UserKey = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/).refine((K) => !FORBIDDEN_KEYS.has(K))
 
-export const CustomValues = z.record(UserKey, z.string().max(2000)).refine((V) => Object.keys(V).length <= 200)
+export const CustomValues = z.custom<Record<string, unknown>>((V) => typeof V === "object" && V !== null && !Array.isArray(V) && Object.keys(V).length <= 200)
+  .pipe(z.record(UserKey, z.string().max(2000)))
 
 const ThemeSettings = z.strictObject({ Primary: z.string().regex(/^#[0-9a-f]{6}$/i), Dark: z.boolean() })
 const SettingsPatch = z.strictObject({ Theme: ThemeSettings.optional(), Locale: z.enum(["ar", "en"]).optional() })
 
 export async function PatchSettings(TenantId: string, Body: unknown) {
   const Patch = SettingsPatch.parse(Body)
-  let Expr = sql`${Tenants.Settings}`
+  let Expr = sql`coalesce(${Tenants.Settings}, '{}'::jsonb)`
   for (const [Key, Value] of Object.entries(Patch)) {
     if (Value !== undefined) Expr = sql`jsonb_set(${Expr}, ${`{${Key}}`}::text[], ${JSON.stringify(Value)}::jsonb, true)`
   }
@@ -76,7 +77,7 @@ export function LabelFor(Labels: Map<string, string>, Key: string, Fallback: str
 }
 ```
 
-`Key` comes only from `SettingsPatch`'s declared fields, so the `jsonb` path is never user text; values are bound parameters. Each key is replaced whole, which is the intended semantics for these small settings groups. A Zod parse failure becomes `400 VALIDATION_FAILED` through the error handler (`backend/api/error-format.md`).
+`coalesce` matters: `jsonb_set` on a `NULL` column returns `NULL` and would wipe the settings. `Key` comes only from `SettingsPatch`'s declared fields, so the `jsonb` path is never user text; values are bound parameters. Each key is replaced whole, which is the intended semantics for these small settings groups. A Zod parse failure becomes `400 VALIDATION_FAILED` through the error handler (`backend/api/error-format.md`).
 
 Other stacks: Python with Pydantic `extra="forbid"` and `yaml.safe_load`; PHP uses `json_decode` with arrays, never `unserialize` on input; Java Jackson with default typing off.
 

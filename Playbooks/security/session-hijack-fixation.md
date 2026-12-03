@@ -26,8 +26,8 @@
 
 ### Standard — adds
 
-- Each chain stores `UaFamily` (OS + browser family, not version) and `AuthAt`. A refresh whose family differs from the chain's revokes the chain and returns `401`, with event `Session.BindingMismatch` (`security/security-events.md`). IP changes alone are not a signal: Egyptian mobile carriers change them constantly.
-- `AuthAt` is copied on every refresh, never reset; sensitive routes (change email, phone, password, 2FA, payout details, API keys) require `AuthAt` within 10 minutes, else `401 AUTH_STEP_UP_REQUIRED`, and check that the chain is still live.
+- Each chain stores `UaFamily` (OS + browser family, not version) next to `AuthTime` and `Amr` (`backend/auth/step-up-auth.md`). A refresh whose family differs from the chain's revokes the chain and returns `401`, with event `Session.BindingMismatch` (`security/security-events.md`). IP changes alone are not a signal: Egyptian mobile carriers change them constantly.
+- `AuthTime` is copied on every refresh, never reset; sensitive routes (change email, phone, password, 2FA, payout details, API keys) use `RequireRecentAuth` from `backend/auth/step-up-auth.md` (default 5 minutes, else `403 STEP_UP_REQUIRED`) plus `RequireLiveSession`, so a revoked chain cannot act on its remaining 15 minutes of access token.
 - Staff and admin sessions: 30 minutes idle, 12 hours absolute, then sign in again; customer sessions follow `backend/auth/sessions.md`.
 - Device list with revoke-one and revoke-all; at most 20 live chains per user, the oldest revoked when a new one starts.
 
@@ -47,44 +47,43 @@
 | Same browser family, attacker refreshes before the victim | Reuse detection on the victim's next refresh revokes the chain (`backend/auth/sessions.md`) |
 | User changes password on the phone | Laptop chain revoked; its next refresh is `401`; the phone gets a rotated chain and stays signed in |
 | Admin idle for 31 minutes, or active for 12 hours | Next request `401 AUTH_SESSION_EXPIRED`; sign in again |
-| Change payout details 40 minutes after sign-in | `401 AUTH_STEP_UP_REQUIRED`; after re-entering the password or 2FA code the change proceeds |
+| Change payout details 40 minutes after sign-in | `403 STEP_UP_REQUIRED`; after re-entering the password or 2FA code the change proceeds |
+| Signed out on the laptop, its 10-minute-old access token then calls a sensitive route | `RequireLiveSession` finds the refresh row revoked: `401 AUTH_INVALID` |
 | Cross-tenant: tenant A's token sent to tenant B's host | `401 AUTH_INVALID`; no data from either tenant |
-| Data at 100×: 5M chains, 2,000 sensitive requests/s | The live-chain check is one primary-key-style lookup on the indexed `ChainId`; ordinary routes stay stateless on the 15-minute JWT; expired chains are deleted daily in batches of 10,000 |
+| Data at 100×: 5M chains, 2,000 sensitive requests/s | The live-session check is one primary-key lookup on the refresh row id carried as `Sid`; ordinary routes stay stateless on the 15-minute JWT; expired rows are deleted daily in batches of 10,000 |
 | Twice / parallel: the user signs in from two tabs at once | Two independent chains, both listed in devices; no shared id, neither revokes the other |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function CompleteSignIn(C: Context<AppEnv>, UserId: string, TenantId: string) {
+export async function CompleteSignIn(C: Context<AppEnv>, UserId: string, TenantId: string, Amr: string[]) {
   const Refresh = RandomToken()
-  const ChainId = crypto.randomUUID()
-  await db.insert(RefreshTokens).values({
-    TenantId, UserId, ChainId, TokenHash: Sha256(Refresh), DeviceName: DeviceNameOf(C), UaFamily: UaFamilyOf(C),
-    AuthAt: sql`now()`, ExpiresAt: sql`now() + interval '30 days'`,
-  })
+  const [Row] = await db.insert(RefreshTokens).values({
+    UserId, ActiveTenantId: TenantId, ChainId: crypto.randomUUID(), TokenHash: Sha256(Refresh), DeviceName: DeviceNameOf(C),
+    UaFamily: UaFamilyOf(C), AuthTime: sql`now()`, Amr, ExpiresAt: sql`now() + interval '30 days'`,
+  }).returning({ Id: RefreshTokens.Id, AuthTime: RefreshTokens.AuthTime })
   const AnonId = getCookie(C, "__Host-Anon")
   if (AnonId) {
     await MergeAnonymousCart(TenantId, AnonId, UserId)
     deleteCookie(C, "__Host-Anon", { path: "/", secure: true })
   }
   setCookie(C, "__Secure-Refresh", Refresh, { httpOnly: true, secure: true, sameSite: "Lax", path: "/api/v1/auth", maxAge: 30 * 86_400 })
-  return { AccessToken: await SignAccess({ Sub: UserId, Tid: TenantId, Sid: ChainId, AuthAt: Math.floor(Date.now() / 1000) }) }
+  return { AccessToken: await SignAccess(UserId, { Sid: Row.Id, Tid: TenantId, AuthTime: Row.AuthTime, Amr }) }
 }
 
-export const RequireRecentAuth = (MaxAgeSeconds = 600) => createMiddleware<AppEnv>(async (C, Next) => {
+export const RequireLiveSession = createMiddleware<AppEnv>(async (C, Next) => {
   const Claims = C.get("Claims")
-  if (Math.floor(Date.now() / 1000) - Claims.AuthAt > MaxAgeSeconds) throw new AppError("AUTH_STEP_UP_REQUIRED", 401)
   const [Live] = await db.select({ Id: RefreshTokens.Id }).from(RefreshTokens)
-    .where(and(eq(RefreshTokens.TenantId, Claims.Tid), eq(RefreshTokens.ChainId, Claims.Sid), isNull(RefreshTokens.RevokedAt)))
+    .where(and(eq(RefreshTokens.Id, Claims.Sid), eq(RefreshTokens.UserId, Claims.Sub), isNull(RefreshTokens.RevokedAt), gt(RefreshTokens.ExpiresAt, sql`now()`)))
     .limit(1)
   if (!Live) throw new AppError("AUTH_INVALID", 401)
   await Next()
 })
 
-AccountRoutes.post("/payout-details", RequireRecentAuth(), zValidator("json", PayoutDetailsInput), ChangePayoutDetails)
+AccountRoutes.post("/payout-details", RequireLiveSession, RequireRecentAuth({ MaxAgeSeconds: 300, Factors: 2 }), zValidator("json", PayoutDetailsInput), ChangePayoutDetails)
 ```
 
-The `Refresh` handler of `backend/auth/sessions.md` copies `AuthAt` and `UaFamily` to the new row and compares `UaFamilyOf(C)` with the stored family before rotating. `UaFamilyOf` maps the user agent to a short label (`Android-Chrome`, `iOS-Safari`, `Windows-Edge`); for the mobile app it is the app platform.
+`RequireRecentAuth`, `AuthTime`, `Amr` and `Sid` (the refresh row id) are those of `backend/auth/step-up-auth.md`; `RevokeChain` sets `RevokedAt` on every row of the chain, so a rotated-away row is caught too. The `Refresh` handler of `backend/auth/sessions.md` copies `AuthTime`, `Amr` and `UaFamily` to the new row, signs the new row id as `Sid`, and compares `UaFamilyOf(C)` with the stored family before rotating. `UaFamilyOf` maps the user agent to a short label (`Android-Chrome`, `iOS-Safari`, `Windows-Edge`); for the mobile app it is the app platform.
 
 Other stacks: Express `express-session` needs `req.session.regenerate()` after sign-in; Laravel calls `$request->session()->regenerate()` on login (built into its auth scaffolding); ASP.NET Core cookie auth issues a new ticket on `SignInAsync`.
 
@@ -94,15 +93,15 @@ Other stacks: Express `express-session` needs `req.session.regenerate()` after s
 - [ ] `[M]` `grep -rnE "query\(['\"](token|sid|session)" -i src/` finds no route that authenticates from the URL.
 - [ ] `[M]` `Set-Cookie` headers carry no `Domain=` attribute.
 - [ ] `[S]` A refresh with a different browser family returns 401 and revokes the chain.
-- [ ] `[S]` A sensitive route 11 minutes after sign-in returns 401 `AUTH_STEP_UP_REQUIRED`.
+- [ ] `[S]` A sensitive route 6 minutes after sign-in returns 403 `STEP_UP_REQUIRED`; after sign-out on that device it returns 401.
 - [ ] `[A]` A DPoP-bound token replayed without the key is rejected.
 
 ## Pitfalls
 
 - **Upgrading the anonymous session row to "logged in"** → fixation: whoever set that id is now signed in → new session, merge the cart.
 - **`Domain=.example.com` so the cookie works on every subdomain** → any tenant subdomain reads or overwrites it → host-only cookies, a separate domain for tenant content.
-- **Resetting `AuthAt` on refresh** → step-up never triggers → keep the original sign-in time.
+- **Resetting `AuthTime` on refresh** → step-up never triggers → keep the original sign-in time.
 
 ## Related
 
-`backend/auth/sessions.md` · `security/headers-cors-csrf.md` · `backend/auth/impersonation.md` · `backend/auth/otp.md` · `security/account-takeover-signals.md` · `domains/saas/white-label.md`
+`backend/auth/sessions.md` · `backend/auth/step-up-auth.md` · `security/headers-cors-csrf.md` · `backend/auth/impersonation.md` · `backend/auth/otp.md` · `security/account-takeover-signals.md` · `domains/saas/white-label.md`

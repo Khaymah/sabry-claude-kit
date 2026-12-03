@@ -28,8 +28,8 @@
 ### Standard — adds
 
 - Webhook URLs are checked when saved (`400 VALIDATION_FAILED`, `Details: [{ Field: "Url", Code: "url_forbidden" }]`) and again by `SafeFetch` on each delivery; a delivery blocked by the check counts as a failed delivery (`backend/reliability/webhooks-outgoing.md`).
-- Previews and imports run in a job (`backend/reliability/background-jobs.md`), not in the request: 5 s timeout, 5 MB body cap read as a stream, per-host concurrency 2.
-- The VPS firewall drops the metadata address for the app's user: `iptables -A OUTPUT -m owner --uid-owner app -d 169.254.169.254 -j DROP`. Services on the box (Redis, Postgres, `/metrics`, admin ports) listen on `127.0.0.1` or a private interface and still require auth.
+- Previews and imports run in a job (`backend/reliability/background-jobs.md`), not in the request: 5 s timeout, body read as a stream and capped (512 KB for previews, 5 MB for imports), per-host concurrency 2.
+- The VPS firewall drops the metadata address for the app's user: `iptables -A OUTPUT -m owner --uid-owner app -d 169.254.169.254 -j DROP` (and `ip6tables … -d fd00:ec2::254` where the cloud has an IPv6 metadata address). Services on the box (Redis, Postgres, `/metrics`, admin ports) listen on `127.0.0.1` or a private interface and still require auth.
 - A blocked attempt writes `Fetch.TargetForbidden` with the tenant and hostname only (`security/security-events.md`); never the full URL with its query string.
 
 ### Advanced — adds
@@ -42,16 +42,16 @@
 | Case | Expected behaviour |
 |---|---|
 | Webhook saved with a public host whose DNS later points to `10.0.0.5` | `SafeFetch` re-resolves on each delivery and blocks it; the delivery is recorded as failed, the endpoint is disabled after the usual failure count |
-| Preview of `https://intranet.local/` or a host that does not resolve | `null` preview, identical to a dead public site; event `Fetch.TargetForbidden` only for the private-range case |
+| Preview of `https://intranet.local/`, a host that does not resolve, or a refused connection | `null` preview, identical to a dead public site (every error is caught); event `Fetch.TargetForbidden` only for the private-range case |
 | `https://203.0.113.5:22/` (port scan through our server) | `400 VALIDATION_FAILED` on save, or `422 FETCH_FAILED` at fetch: the port is not 443, so no connection is opened |
 | Customer name `<img src="http://169.254.169.254/latest/meta-data/">` on an invoice PDF | Escaped as text by the template; even if markup slipped through, the interceptor aborts the request and the PDF renders without it |
 | Rich-text description containing `<iframe src="file:///etc/passwd">` sent to the PDF renderer | Stripped by the sanitiser; the renderer allows only the asset origin and runs as an unprivileged user |
-| Target answers with a 2 GB body or drips one byte per second | Stream cap at 5 MB and the 5 s timeout abort it; `422 FETCH_FAILED`, the worker is free again |
+| Target answers with a 2 GB body or drips one byte per second | The stream cap (512 KB preview, 5 MB import) or the 5 s timeout aborts it; `null` preview or `422 FETCH_FAILED`, the worker is free again |
 | Upstream error page contains internal JSON or a stack trace | Never returned or stored for the user; only the generic code |
 | Tenant A calls "send test delivery" with tenant B's webhook id | `404 WEBHOOK_NOT_FOUND`: the endpoint is loaded by `(TenantId, Id)` |
 | SSO setup: issuer is public but its discovery `jwks_uri` is `http://127.0.0.1:8080/keys` | Each URL from the discovery document goes through `SafeFetch`; `http` and the loopback address are refused, setup fails with `400 VALIDATION_FAILED` |
-| Data at 100×: 50,000 previews an hour | `LinkPreviews` keyed by `UrlHash` (unique) cached 24 h; the message is saved without a preview and updated over SSE when the job finishes; requests never wait on a fetch |
-| Twice / parallel: 200 users paste the same link at once | `INSERT … ON CONFLICT ("UrlHash") DO NOTHING` on a pending preview row: one job fetches, the rest read the row |
+| Data at 100×: 50,000 previews an hour | `LinkPreviews` keyed by `UrlHash` (primary key) cached 24 h; the message is saved without a preview and updated over SSE when the job finishes; requests never wait on a fetch |
+| Twice / parallel: 200 users paste the same link at once | `RequestPreview` inserts or claims the row with `ON CONFLICT ("UrlHash") DO UPDATE … WHERE` older than 24 h: one caller gets the row back and enqueues one job, the other 199 enqueue nothing and read the row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -74,7 +74,17 @@ export async function ReadCapped(Res: Response, MaxBytes: number) {
   return Buffer.concat(Chunks)
 }
 
-export async function FetchPreview(UrlText: string) {
+export async function RequestPreview(TenantId: string, UrlText: string) {
+  const UrlHash = Sha256(new URL(UrlText).href)
+  await db.transaction(async (Tx) => {
+    const [Claimed] = await Tx.insert(LinkPreviews).values({ UrlHash, Url: UrlText, Status: "Pending", FetchedAt: sql`now()` })
+      .onConflictDoUpdate({ target: LinkPreviews.UrlHash, set: { Status: "Pending", FetchedAt: sql`now()` }, where: sql`${LinkPreviews.FetchedAt} < now() - interval '24 hours'` })
+      .returning({ UrlHash: LinkPreviews.UrlHash })
+    if (Claimed) await Enqueue(Tx, TenantId, "Preview.Fetch", { UrlHash })
+  })
+}
+
+export async function FetchPreview(TenantId: string, UrlText: string) {
   try {
     const Res = await SafeFetch(UrlText)
     const Type = Res.headers.get("content-type") ?? ""
@@ -84,8 +94,8 @@ export async function FetchPreview(UrlText: string) {
     }
     return ParsePreview(new TextDecoder().decode(await ReadCapped(Res, 512_000)))
   } catch (Err) {
-    if (Err instanceof AppError && Err.Code.startsWith("FETCH_")) return null
-    throw Err
+    if (Err instanceof AppError && Err.Code === "FETCH_TARGET_FORBIDDEN") LogJobSecurityEvent(TenantId, "Fetch.TargetForbidden", { Host: new URL(UrlText).hostname })
+    return null
   }
 }
 
@@ -104,7 +114,7 @@ export async function RenderPdf(Html: string) {
 }
 ```
 
-`SafeFetch` is the one from `security/injection.md`; its `AbortSignal.timeout` also aborts the body read. `ParsePreview` keeps only a capped title, description and image URL; the image is shown through our image proxy, which calls `SafeFetch` again. `AssetOrigin` ends with `/`, so `https://assets.example.com.evil.net` does not match.
+`SafeFetch` is the one from `security/injection.md`; its `AbortSignal.timeout` also aborts the body read. It throws `FETCH_*` errors for blocked targets, but DNS failures, refused connections and timeouts surface as other errors, so `FetchPreview` catches everything: a blocked target and a dead one must look the same. Request-time callers (import from URL) map every error to `422 FETCH_FAILED` the same way. `LogJobSecurityEvent` is the no-request variant of `LogSecurityEvent` (`security/security-events.md`). `ParsePreview` keeps only a capped title, description and image URL; the image is shown through our image proxy, which calls `SafeFetch` again. `AssetOrigin` ends with `/`, so `https://assets.example.com.evil.net` does not match.
 
 Other stacks: Puppeteer uses `page.setRequestInterception(true)` with `request.abort()` / `request.continue()`; Python uses an egress proxy or `advocate`-style resolved-IP checks; Laravel's `Http` client needs the same resolve-then-check wrapper.
 

@@ -2,7 +2,7 @@
 
 - **Situation:** importing XML (bank statements in camt.053, supplier catalogues, e-invoice or ERP files, product feeds, sitemaps), SAML single sign-on, SOAP integrations with government or bank systems, SVG or DOCX/XLSX uploads (zipped XML), RSS, a pentest finding about XXE or "billion laughs".
 - **Skip when:** the app never parses XML from outside (JSON only). SVG and office uploads as files: `security/file-upload-attacks.md`; zip handling: `security/path-traversal-zip-slip.md`; outbound fetches: `security/ssrf.md`.
-- **Decision:** untrusted XML is parsed only after a check that rejects any `<!DOCTYPE` or `<!ENTITY`, by a parser configured with entity processing off and no network or file access, under a size and depth limit, in a job for anything large; SAML is never hand-parsed or hand-verified, it goes through a maintained library with signature checks on the asserted elements. Codes and limits are defaults when the project has none; DTD rejection and no external resolution stay absolute.
+- **Decision:** untrusted XML is parsed only after a check that rejects any `<!DOCTYPE` or `<!ENTITY`, by a parser that expands only the five predefined XML entities (custom entities cannot exist once DTDs are refused) and has no network or file access, under a size and depth limit, in a job for anything large; SAML is never hand-parsed or hand-verified, it goes through a maintained library with signature checks on the asserted elements. Codes and limits are defaults when the project has none; DTD rejection and no external resolution stay absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Reject before parsing: a document containing `<!DOCTYPE` or `<!ENTITY` (case-insensitive, after the XML declaration and comments) is `400 XML_DTD_FORBIDDEN`. Legitimate feeds, bank statements and SOAP bodies do not need a DTD.
-- Parser options: entity processing off (`fast-xml-parser`: `processEntities: false`, `htmlEntities: false`); never `libxmljs` with `noent: true` or `dtdload: true`; no XInclude; no parser that fetches URLs.
+- Parser options: `fast-xml-parser` with `processEntities: true` (safe only because DOCTYPE was rejected first; with `false`, `A &amp; B` arrives as the literal `A &amp; B`) and `htmlEntities: false`; never `libxmljs` with `noent: true` or `dtdload: true`; no XInclude; no parser that fetches URLs.
 - Size limit before parsing (default 10 MB from `SystemSettings`, raw body over the limit is `413`), depth limit 64, and a cap on element count; parse errors are `400 XML_INVALID` without the parser's message (it can echo file contents).
 - Parsed values are treated like any input: validated with a Zod schema after parsing, ids resolved through the tenant (`security/idor-object-access.md`), amounts converted to minor units (`backend/data/money.md`).
 - XML in uploads is never parsed by a tool that resolves external resources: SVG is sanitised or rasterised (`security/file-upload-attacks.md`); DOCX/XLSX are read with maintained libraries, never with a custom DOM parse of their parts.
@@ -58,7 +58,7 @@ const DTD_PATTERN = /<!\s*(DOCTYPE|ENTITY)/i
 
 const Parser = new XMLParser({
   ignoreAttributes: false,
-  processEntities: false,
+  processEntities: true,
   htmlEntities: false,
   allowBooleanAttributes: false,
   parseTagValue: false,
@@ -84,14 +84,15 @@ export function ParseBankStatement(Bytes: Uint8Array) {
 }
 ```
 
-`parseTagValue: false` keeps every value a string, so `"0012"` and long account numbers are not turned into numbers; the Zod schema converts what it needs. `DecodeXml` honours the BOM and the declared encoding and rejects anything else. `MaxDepth` counts open and close tags in one linear pass. The whole-text check makes the DTD test independent of parser defaults that may change between versions.
+Checked on fast-xml-parser 4.5 and 5.12: these options exist with this meaning, `&amp;`/`&lt;` are decoded, but numeric references such as `&#65;` stay literal, so decode them in the Zod transform if a partner sends them. `parseTagValue: false` keeps every value a string, so `"0012"` and long account numbers are not turned into numbers; the Zod schema converts what it needs. `DecodeXml` honours the BOM and the declared encoding and rejects anything else. `MaxDepth` counts open and close tags in one linear pass. The whole-text check makes the DTD test independent of parser defaults that may change between versions.
 
 Other stacks: Java `DocumentBuilderFactory` with the feature `http://apache.org/xml/features/disallow-doctype-decl` set to true; Python `defusedxml`; .NET `XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit }`; PHP with libxml 2.9+ is safe by default, never pass `LIBXML_NOENT`.
 
 ## Verify
 
 - [ ] `[M]` The classic XXE payload, a billion-laughs payload and a lower-case `<!doctype` all return 400 `XML_DTD_FORBIDDEN`.
-- [ ] `[M]` `grep -rnE "noent|dtdload|processEntities:\s*true" src/` finds nothing.
+- [ ] `[M]` `grep -rnE "noent|dtdload" src/` finds nothing, and every `XMLParser` call site goes through `ParseUntrustedXml`.
+- [ ] `[M]` A field `Tom &amp; Jerry` is stored as `Tom & Jerry`.
 - [ ] `[M]` A malformed file returns 400 without any of its content in the response.
 - [ ] `[S]` A 100 MB feed imports in a job with flat memory.
 - [ ] `[A]` The SAML signature-wrapping test fails to sign in the injected subject; a replayed assertion is rejected.

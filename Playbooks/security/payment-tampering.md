@@ -52,7 +52,8 @@
 | Cross-tenant: a callback on tenant B's gateway connection naming tenant A's `MerchantOrderId` | Attempt looked up under B's tenant: not found; logged; A's order untouched |
 | Patched mobile app shows 1 EGP and sends that as expected total | `409 PRICE_CHANGED` with the real total; the gateway is never asked for 1 EGP |
 | Data at 100×: 1,000 checkouts a second with 50 lines each | Pricing runs three batched queries (`inArray` on products, options, zone) whatever the line count; no per-line query |
-| Twice / parallel: an admin raises a price while the customer places the order | The order transaction reads the current price; a mismatch with the expected total is `409 PRICE_CHANGED`, nothing created |
+| An admin raises a price while the customer places the order | The order transaction reads the current price; a mismatch with the expected total is `409 PRICE_CHANGED`, nothing created |
+| Twice / parallel: place-order double-clicked, or replayed 20 times with one `Idempotency-Key` | One order and one payment attempt; the other requests get the first response (`backend/reliability/idempotency.md`); each attempt's unique `MerchantOrderId` stops a second gateway order |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -94,7 +95,7 @@ export async function PriceOrder(Tx: TTx, TenantId: string, CustomerId: string, 
 }
 ```
 
-`ProductsT` is the products table. Amounts travel as digit strings in minor units and become `bigint` in the schema (`backend/data/money.md`); `ShippingFeeFor` loads the address by `(TenantId, CustomerId, Id)` and reads the zone fee. `ApplyDiscountsAndTax` is the one pricing function from `domains/commerce/promotions-pricing-rules.md`, given the payment method so method-dependent rules apply. The attempt is created after commit from the stored order total (`domains/payments-egypt/gateway-checkout.md`).
+`ProductsT` is the products table. Amounts travel as digit strings in minor units and become `bigint` in the schema (`backend/data/money.md`); `ShippingFeeFor` loads the address by `(TenantId, CustomerId, Id)` and reads the zone fee. `PriceOrder` is the pricing step that `PlaceOrder` (`domains/commerce/cart-checkout.md`) runs inside its transaction. `ApplyDiscountsAndTax` stands for the project's pricing pipeline (`EvaluateItemPromotions` and the tax step of `domains/commerce/promotions-pricing-rules.md`), given the payment method so method-dependent rules apply. The schema was run on Zod 4.6: a missing tip defaults to `0n`, `"-500"` and a JSON number are rejected, `"99999999999"` is `too_big`. The attempt is created after commit from the stored order total (`domains/payments-egypt/gateway-checkout.md`).
 
 Other stacks: the same server-side pricing in any framework; Stripe Checkout with Price IDs already prices on Stripe, so only map ids and never pass `unit_amount` from the client.
 
