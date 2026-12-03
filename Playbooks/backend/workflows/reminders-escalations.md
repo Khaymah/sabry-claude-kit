@@ -55,39 +55,40 @@
 
 ```ts
 export async function RunEscalations(Now: Date) {
+  const At = Now.toISOString()
   await Db.transaction(async (Tx) => {
-    const Claimed = await Tx.execute<{ TenantId: string; EntityId: string; StepNo: number; Action: string; Target: string; ForDueAt: Date }>(sql`
+    const Claimed = await Tx.execute<{ TenantId: string; EntityId: string; StepNo: number; Action: string; Target: string; ForDueAt: string }>(sql`
       WITH Due AS (
         SELECT DISTINCT ON (T."Id") T."TenantId", T."Id", T."DueAt", S."StepNo", S."Action", S."Target"
         FROM "EscalationSteps" S
         JOIN "Tasks" T ON T."EscalationPolicyId" = S."PolicyId" AND T."TenantId" = S."TenantId"
         WHERE T."Status" IN ('Open', 'InProgress') AND T."IsDeleted" = false
-          AND T."DueAt" <= ${Now}::timestamptz - make_interval(mins => S."OffsetMinutes")
+          AND T."DueAt" <= ${At}::timestamptz - make_interval(mins => S."OffsetMinutes")
           AND S."StepNo" > T."EscalationLevel"
         ORDER BY T."Id", S."StepNo" DESC
         LIMIT 1000),
       Claimed AS (
         INSERT INTO "EscalationEvents" ("TenantId", "EntityType", "EntityId", "StepNo", "ForDueAt", "Action", "FiredAt")
-        SELECT "TenantId", 'Task', "Id", "StepNo", "DueAt", "Action", ${Now} FROM Due
+        SELECT "TenantId", 'Task', "Id", "StepNo", "DueAt", "Action", ${At}::timestamptz FROM Due
         ON CONFLICT DO NOTHING
         RETURNING "TenantId", "EntityId", "StepNo", "Action", "ForDueAt"),
       Bumped AS (
-        UPDATE "Tasks" T SET "EscalationLevel" = GREATEST(T."EscalationLevel", C."StepNo")
-        FROM Claimed C WHERE T."TenantId" = C."TenantId" AND T."Id" = C."EntityId")
+        UPDATE "Tasks" T SET "EscalationLevel" = GREATEST(T."EscalationLevel", D."StepNo")
+        FROM Due D WHERE T."TenantId" = D."TenantId" AND T."Id" = D."Id")
       SELECT C.*, D."Target" FROM Claimed C JOIN Due D ON D."TenantId" = C."TenantId" AND D."Id" = C."EntityId"`)
     const ByTenant = Map.groupBy(Claimed, (R) => R.TenantId)
     for (const [TenantId, Rows] of ByTenant) {
       await EnqueueMany(Tx, TenantId, Rows.map((R) => ({
         Name: "Escalation.Send",
         Data: { TaskId: R.EntityId, StepNo: R.StepNo, Action: R.Action, Target: R.Target, ForDueAt: R.ForDueAt },
-        DedupeKey: `Escalation:${R.EntityId}:${R.StepNo}:${new Date(R.ForDueAt).toISOString()}`,
+        DedupeKey: `Escalation:${R.EntityId}:${R.StepNo}:${R.ForDueAt}`,
       })))
     }
   })
 }
 ```
 
-`EscalationEvents` has a unique index on `("TenantId", "EntityType", "EntityId", "StepNo", "ForDueAt")`; `ON CONFLICT DO NOTHING` without a target covers it. The `Escalation.Send` handler loads the task with `TenantId` and `IsDeleted = false`, returns if the status is closed or `DueAt` differs from `ForDueAt`, resolves the target inside the tenant, and hands the message to the notifications fan-out. `ChangeDue` sets `EscalationLevel = 0` in the same update as the new `DueAt`. `Map.groupBy` needs Bun 1.1+ or Node 21+. The `LIMIT` bounds one run; a run that hits it re-runs at once.
+`EscalationEvents` has a unique index on `("TenantId", "EntityType", "EntityId", "StepNo", "ForDueAt")`; `ON CONFLICT DO NOTHING` without a target covers it. The `Escalation.Send` handler loads the task with `TenantId` and `IsDeleted = false`, returns if the status is closed or `"DueAt" <> ${ForDueAt}::timestamptz` (compared in SQL on the raw string, which keeps the microseconds a JS `Date` would drop), resolves the target inside the tenant, and hands the message to the notifications fan-out. `ChangeDue` sets `EscalationLevel = 0` in the same update as the new `DueAt`. The level is bumped from `Due`, not `Claimed`, so a step whose event row already exists (due date moved and moved back) is skipped instead of being picked again every run. `Now` goes in as an ISO string with `::timestamptz` (the postgres driver rejects a `Date` in a raw `sql` template). `Map.groupBy` needs Bun 1.1+ or Node 21+. The `LIMIT` bounds one run; a run that hits it re-runs at once.
 
 Other stacks: the same `INSERT … SELECT … ON CONFLICT DO NOTHING` claim in any SQL client; Laravel scheduler `->everyMinute()->onOneServer()` around it.
 

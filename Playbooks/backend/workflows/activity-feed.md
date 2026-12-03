@@ -62,7 +62,7 @@ const FeedQuery = z.object({ Before: z.string().regex(/^\d{1,18}$/).optional(), 
 
 export async function MyActivityFeed(Ctx: TCtx, Input: unknown) {
   const { Before, Limit } = FeedQuery.parse(Input)
-  return Db.execute<{ Id: string; ScopeId: string; EntityType: string; EntityId: string; Verb: string; ActorId: string | null; Data: unknown; CreatedAt: Date }>(sql`
+  return Db.execute<{ Id: string; ScopeId: string; EntityType: string; EntityId: string; Verb: string; ActorId: string | null; Data: unknown; CreatedAt: string }>(sql`
     SELECT A.* FROM "ProjectMembers" M
     CROSS JOIN LATERAL (
       SELECT E."Id"::text AS "Id", E."ScopeId", E."EntityType", E."EntityId", E."Verb", E."ActorId", E."Data", E."CreatedAt"

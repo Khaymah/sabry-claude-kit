@@ -79,3 +79,7 @@
 - (rv:auth) OWNER: GeoLite2 licence terms (attribution, MaxMind account key) before shipping login-history locations
 - (rv:auth) OWNER: Apple in-app deletion and Google Play web deletion link: confirm current store policy before quoting to a client
 - (rv:auth) OWNER: Wallet balance forfeiture on account deletion: lawyer to confirm the terms
+- (rv:workfl) domains/real-estate/maintenance-requests.md and domains/support/helpdesk-tickets.md: should name backend/workflows/sla-timers.md as the shared clock (helpdesk points to maintenance-requests); maintenance-requests breach UPDATE claims batches of 1,000 without a LIMIT subquery
+- (rv:workfl) backend/workflows/approvals.md: ApprovalDelegations(Type) duplicates Delegations(Scope) of out-of-office-delegation.md; one table should own it
+- (rv:workfl) quality/TRAPS.md candidates: drizzle execute() returns timestamptz as text, not Date; Intl.supportedValuesOf('timeZone') differs Bun vs Node (Node 22 lacks UTC); mustache.js caches every parsed template unless templateCache = undefined
+- (rv:workfl) A shared PgCode helper is defined inline in several files (search-endpoints.md etc.); define it once (error-format.md)

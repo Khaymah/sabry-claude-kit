@@ -39,7 +39,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Undo pressed 2 s after delete | Batch restored; the delayed `project.deleted` webhook finds the row restored and sends nothing |
+| Undo pressed 2 s after delete | Batch restored; the delayed `Projects.Deleted` outbox row (webhook) finds the row restored and sends nothing |
 | Undo toast gone, user opens Trash next week | The same batch is restorable there until purge |
 | Folder deleted Monday (batch B2); a file in it was deleted Saturday (batch B1) | Restoring B2 brings back the folder and its other files; the file of B1 stays in Trash |
 | Restore a task whose project is still in Trash | `409 PARENT_DELETED { ParentType: "Project", ParentId }`; the screen offers to restore the project first |
@@ -65,7 +65,7 @@ export async function DeleteProject(Ctx: TCtx, ProjectId: string) {
       .where(and(eq(Tasks.TenantId, Ctx.TenantId), eq(Tasks.ProjectId, ProjectId), NotDeleted(Tasks))).returning({ Id: Tasks.Id })
     await Tx.update(DeleteBatches).set({ Label: Root.Name, RowCount: 1 + Children.length })
       .where(and(eq(DeleteBatches.TenantId, Ctx.TenantId), eq(DeleteBatches.Id, Batch.Id)))
-    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, AggregateId: ProjectId, Topic: "project.deleted", Payload: { ProjectId, BatchId: Batch.Id }, AvailableAt: sql`now() + interval '15 seconds'` })
+    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, AggregateId: ProjectId, Topic: "Projects.Deleted", Payload: { TenantId: Ctx.TenantId, ProjectId, BatchId: Batch.Id }, AvailableAt: sql`now() + interval '15 seconds'` })
     return { BatchId: Batch.Id }
   })
 }
@@ -87,13 +87,13 @@ export async function RestoreBatch(Ctx: TCtx, BatchId: string) {
       return { Restored: true }
     })
   } catch (E) {
-    if (IsUniqueViolation(E)) throw new AppError("RESTORE_CONFLICT", 409, { Constraint: ConstraintName(E) })
+    if (PgCode(E) === "23505") throw new AppError("RESTORE_CONFLICT", 409, { Field: ConstraintField(E) })
     throw E
   }
 }
 ```
 
-The `project.deleted` handler loads the project with the tenant filter and returns without sending when `IsDeleted` is false. `IsUniqueViolation` checks SQLSTATE `23505` on the error or its `cause` (newer Drizzle versions wrap driver errors), and `ConstraintName` maps the index name to the field for `Details`. The parent check for restoring a lone task (`PARENT_DELETED`) runs before the updates: a task batch whose `ProjectId` row is deleted is refused. The route validates `BatchId` as a uuid at the edge.
+The `Projects.Deleted` handler loads the project with the tenant filter and returns without sending when `IsDeleted` is false or its `DeleteBatchId` is not the payload's `BatchId` (delete, undo, delete again inside 15 s sends one webhook, not two). `PgCode` reads the SQLSTATE from `cause.code` first, then `code` (drizzle-orm 0.44+ wraps driver errors), and `ConstraintField` maps `cause.constraint_name` to the field; the raw error is never returned or logged (its message holds the SQL and bound values). The parent check for restoring a lone task (`PARENT_DELETED`) runs before the updates: a task batch whose `ProjectId` row is deleted is refused. The route validates `BatchId` as a uuid at the edge.
 
 Other stacks: Laravel `SoftDeletes` plus a `delete_batch_id` column and `withTrashed()->where('delete_batch_id', $id)->restore()` inside a transaction.
 

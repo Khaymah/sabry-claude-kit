@@ -50,7 +50,7 @@
 | `TargetMinutes` of 0, negative or 10 million in a policy | `400 VALIDATION_FAILED`; nothing saved |
 | Calendar saved with no working day | `400 VALIDATION_FAILED`; the math never loops on an empty week |
 | Clock read for a record of another tenant | `404`; clocks are loaded through the record with the tenant filter |
-| Data at 100×: 3M open clocks, breach job every minute | Partial index `("DueAt") WHERE "StoppedAt" IS NULL AND "PausedAt" IS NULL AND "BreachedAt" IS NULL`; one guarded `UPDATE … RETURNING` of at most 1,000 rows per run; no calendar math in the job |
+| Data at 100×: 3M open clocks, breach job every minute | Partial index `("DueAt") WHERE "StoppedAt" IS NULL AND "PausedAt" IS NULL AND "BreachedAt" IS NULL`; one guarded `UPDATE … WHERE "Id" IN (SELECT "Id" … ORDER BY "DueAt" LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING` per run (PostgreSQL `UPDATE` has no `LIMIT`); no calendar math in the job |
 | Twice / parallel: resume and a priority change at the same moment | Both lock the clock row (`FOR UPDATE`) and recompute `DueAt` from stored fields; the result is the same in either order |
 
 ## Example — Standard, Bun + Drizzle
@@ -67,7 +67,7 @@ function OffsetMs(At: Date, Zone: string) {
 }
 
 function LocalToMs(Day: string, Time: string, Zone: string) {
-  const Naive = Date.parse(`${Day}T${Time}:00Z`)
+  const Naive = Date.parse(`${Day}T${Time.slice(0, 5)}:00Z`)
   return Naive - OffsetMs(new Date(Naive - OffsetMs(new Date(Naive), Zone)), Zone)
 }
 
@@ -115,7 +115,7 @@ export async function ResumeClock(Tx: TTx, TenantId: string, ClockId: string, Ca
 }
 ```
 
-A 24/7 calendar is the `Always` flag; a single round-the-clock day inside a weekly calendar is stored as `00:00`–`23:59` (one minute lost per day, stated to the owner), since `24:00` is not a valid `time` for the parser. Calendar save validates `Open < Close` as `HH:MM`, at least one working weekday, and holidays as `YYYY-MM-DD`. A local opening time inside the spring DST gap resolves forward by the two-pass offset; tests pin the last Friday of April in Cairo. Resuming an already running clock returns it unchanged, so a duplicate resume is a no-op.
+A 24/7 calendar is the `Always` flag; a single round-the-clock day inside a weekly calendar is stored as `00:00`–`23:59` (one minute lost per day, stated to the owner), since `24:00` is not a valid `time` for the parser. Calendar save validates `Open < Close` as `HH:MM`, at least one working weekday, and holidays as `YYYY-MM-DD`. A local opening time inside the spring DST gap resolves forward by the two-pass offset; tests pin the last Friday of April in Cairo. Resuming an already running clock returns it unchanged, so a duplicate resume is a no-op. `Time.slice(0, 5)` accepts both `HH:MM` and the `HH:MM:SS` a PostgreSQL `time` column returns. A project that already stores `ResponseDueAt` / `ResolveDueAt` on the record (`domains/real-estate/maintenance-requests.md`) keeps that layout: each column is one clock, and shifting it by the paused business minutes gives the same instant as recomputing from `StartedAt`.
 
 Other stacks: the same pure calendar functions; Luxon or `Temporal` (where available) replace `OffsetMs` for zone conversion.
 

@@ -33,7 +33,7 @@
 
 ### Advanced — adds
 
-- Check-out of a file: the lock row plus `CheckedOutVersion`; check-in uploads a new version and releases in one transaction; cancelling check-out releases without a version.
+- Check-out of a file: the lock row plus `CheckedOutVersion`; check-in creates the new version by the rules of `backend/files/document-versions.md` (`VersionNo` from the locked document row) and releases the lock in the same transaction; cancelling check-out releases without a version.
 - Locking a parent (contract) covers its children (clauses); child edits check the parent lock.
 
 ## Edge cases
@@ -56,10 +56,10 @@
 ```ts
 const LeaseSeconds = 180
 
-export async function AcquireLock(Ctx: TCtx, EntityType: TLockable, EntityId: string, Attempt = 0): Promise<{ LockToken: string; ExpiresAt: Date }> {
+export async function AcquireLock(Ctx: TCtx, EntityType: TLockable, EntityId: string, Attempt = 0): Promise<{ LockToken: string; ExpiresAt: string }> {
   await LoadEditableOrThrow(Ctx, EntityType, EntityId)
   const Token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
-  const Rows = await Db.execute<{ ExpiresAt: Date }>(sql`
+  const Rows = await Db.execute<{ ExpiresAt: string }>(sql`
     INSERT INTO "RecordLocks" ("TenantId", "EntityType", "EntityId", "HolderId", "LockToken", "AcquiredAt", "ExpiresAt")
     VALUES (${Ctx.TenantId}, ${EntityType}, ${EntityId}, ${Ctx.UserId}, ${Token}, now(), now() + make_interval(secs => ${LeaseSeconds}))
     ON CONFLICT ("TenantId", "EntityType", "EntityId") DO UPDATE

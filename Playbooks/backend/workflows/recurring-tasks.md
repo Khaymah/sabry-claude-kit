@@ -45,6 +45,7 @@
 | Generator down 5 days, daily series, `CatchUp = Latest` | One task for today; the 4 missed dates are skipped and `NextDate` moves past them |
 | Monthly VAT filing, generator down over the 1st, `CatchUp = All` | The missed month is created once, then the current one |
 | After-completion task completed twice (double click) | The completion guard matches once; the next occurrence is created once by the unique key |
+| Every-7-days task completed today, and the next one (due in 7 days) also completed today | The second next date counts from its own occurrence date: +14 days, a new key; the series never stalls on a duplicate |
 | Series changed from weekly to monthly with one open task | The open task stays; the next generated date follows the monthly rule |
 | `Interval = 0`, `MonthDay = 32`, `LocalTime = "25:00"` | `400 VALIDATION_FAILED` |
 | Edit a series id of another tenant | `404 SERIES_NOT_FOUND` |
@@ -69,8 +70,8 @@ export function NextDate(S: TSeries, Day: string) {
   switch (S.Frequency) {
     case "Daily": return AddDays(Day, S.Interval)
     case "Weekly": return AddDays(Day, 7 * S.Interval)
-    case "Monthly": return AddMonthsClamped(Day, S.Interval, S.MonthDay)
-    case "Yearly": return AddMonthsClamped(Day, 12 * S.Interval, S.MonthDay)
+    case "Monthly": return AddMonthsClamped(Day, S.Interval, S.MonthDay ?? Number(Day.slice(8)))
+    case "Yearly": return AddMonthsClamped(Day, 12 * S.Interval, S.MonthDay ?? Number(Day.slice(8)))
   }
 }
 
@@ -78,14 +79,15 @@ export async function CompleteRecurringTask(Ctx: TCtx, TaskId: string) {
   return Db.transaction(async (Tx) => {
     const [Done] = await Tx.update(Tasks).set({ Status: "Done", CompletedAt: sql`now()` })
       .where(and(eq(Tasks.TenantId, Ctx.TenantId), eq(Tasks.Id, TaskId), inArray(Tasks.Status, ["Open", "InProgress"]), NotDeleted(Tasks)))
-      .returning({ SeriesId: Tasks.SeriesId, Title: Tasks.Title })
+      .returning({ SeriesId: Tasks.SeriesId, OccurrenceDate: Tasks.OccurrenceDate })
     if (!Done) return TransitionFailure(Ctx, TaskId, "Done")
     if (!Done.SeriesId) return { Next: null }
     const [S] = await Tx.select().from(TaskSeries)
       .where(and(eq(TaskSeries.TenantId, Ctx.TenantId), eq(TaskSeries.Id, Done.SeriesId), eq(TaskSeries.Status, "Active"), eq(TaskSeries.Kind, "AfterCompletion")))
     if (!S) return { Next: null }
     const Today = new Intl.DateTimeFormat("en-CA", { timeZone: S.TimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())
-    const Day = NextDate(S, Today)
+    const Base = Done.OccurrenceDate && Done.OccurrenceDate > Today ? Done.OccurrenceDate : Today
+    const Day = NextDate(S, Base)
     const [Next] = await Tx.insert(Tasks).values({
       TenantId: Ctx.TenantId, SeriesId: S.Id, OccurrenceDate: Day, Title: S.Title, AssigneeId: S.AssigneeId, Status: "Open",
       DueAt: sql`(${Day}::date + ${S.LocalTime}::time) AT TIME ZONE ${S.TimeZone}`,
@@ -95,7 +97,7 @@ export async function CompleteRecurringTask(Ctx: TCtx, TaskId: string) {
 }
 ```
 
-`MonthDay` is the anchor stored on the series, so `AddMonthsClamped("2026-02-28", 1, 31)` gives `2026-03-31`. The fixed-schedule job uses the same `NextDate` and the same `ON CONFLICT` insert, then advances the series with a guarded update on the old `NextDate`. `AssigneeId` is checked against active members before the insert; a disabled one becomes `null`. `TransitionFailure` is the state-machine re-read (`404`, `200` if already `Done`, else `409`).
+`MonthDay` is the anchor stored on the series (null on an after-completion series, which then keeps the base date's day), so `AddMonthsClamped("2026-02-28", 1, 31)` gives `2026-03-31`. The fixed-schedule job uses the same `NextDate` and the same `ON CONFLICT` insert, then advances the series with a guarded update on the old `NextDate`. `AssigneeId` is checked against active members before the insert; a disabled one becomes `null`. `TransitionFailure` is the re-read step of `Transition()` in `backend/workflows/state-machines.md` (`404`, `200` if already `Done`, else `409 INVALID_TRANSITION`). The next date counts from the later of today and the completed occurrence's own date, so finishing next week's task early never collides with the occurrence key and stalls the series.
 
 Other stacks: an RRULE library (`rrule` on npm, `dateutil.rrule` in Python) is fine for the date list if the project already uses one; check its handling of `BYMONTHDAY=31`, which skips shorter months by the iCalendar standard, so "last day" needs `BYMONTHDAY=-1`.
 

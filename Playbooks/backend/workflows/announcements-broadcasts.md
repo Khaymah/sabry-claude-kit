@@ -55,7 +55,7 @@
 
 ```ts
 export async function ActiveAnnouncementsFor(Ctx: TCtx) {
-  const Active = await Cache.GetOrLoad(`Announcements:${Ctx.TenantId}`, 60, () =>
+  const Active = await Cached(`v1:t:${Ctx.TenantId}:announcements`, 60_000, 60_000, () =>
     Db.select().from(Announcements).where(and(
       or(eq(Announcements.TenantId, Ctx.TenantId), isNull(Announcements.TenantId)),
       eq(Announcements.Status, "Published"), lte(Announcements.StartsAt, sql`now()`), gt(Announcements.EndsAt, sql`now()`)))
@@ -80,7 +80,7 @@ export const Acknowledge = (Ctx: TCtx, A: { Id: string; RevisionNo: number }) =>
     .onConflictDoUpdate({ target: [AnnouncementReceipts.TenantId, AnnouncementReceipts.UserId, AnnouncementReceipts.AnnouncementId], set: { RevisionNo: A.RevisionNo, AckedAt: sql`now()` } })
 ```
 
-`AckRevisionNo` is the last revision marked `Material`, so a typo fix does not reset acknowledgements. Receipts for platform announcements are stored under the viewer's tenant. `Acknowledge` is called after loading the announcement through `ActiveAnnouncementsFor`, so an id outside the viewer's tenant, audience or window is `404 ANNOUNCEMENT_NOT_FOUND`. The in-memory `EndsAt` check stops a cached banner from outliving its window; a start can show up to 60 s late, and publish invalidates the cache. `Cache.GetOrLoad` stands for the project's cache helper (`backend/reliability/caching.md`); the key needs no permission part because audience filtering happens after it.
+`AckRevisionNo` is the last revision marked `Material`, so a typo fix does not reset acknowledgements. Receipts for platform announcements are stored under the viewer's tenant. `Acknowledge` is called after loading the announcement through `ActiveAnnouncementsFor`, so an id outside the viewer's tenant, audience or window is `404 ANNOUNCEMENT_NOT_FOUND`. The in-memory `EndsAt` check stops a cached banner from outliving its window; a start can show about a minute late (fresh plus stale time), and a tenant publish invalidates its key. `Cached` is the helper of `quality/performance/cache-stampede.md` (fresh 60 s, stale 60 s; rows come back JSON-decoded, hence `new Date(A.EndsAt)`); the key needs no permission part because audience filtering happens after it. A platform-wide publish cannot invalidate every tenant's key at once and shows within the cache time.
 
 Other stacks: the same tables; a hosted in-app messaging tool only if it supports tenant scoping and acknowledgement records.
 

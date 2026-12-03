@@ -56,6 +56,8 @@
 ```ts
 import Mustache from "mustache"
 
+Mustache.templateCache = undefined
+
 const Catalog: Record<string, Set<string>> = {
   SaleContract: new Set(["Customer.Name", "Customer.NationalId", "Contract.Number", "Contract.Date", "Contract.Total", "Contract.TotalInWords", "Lines", "Lines[].Description", "Lines[].Amount"]),
 }
@@ -71,7 +73,7 @@ export function ValidateTemplate(Kind: string, Body: string) {
     for (const [Type, Name, Start, , Children] of Tokens) {
       if (Type === "text" || Type === "!") continue
       if (Type !== "name" && Type !== "#" && Type !== "^") { Errors.push({ Field: "Body", Code: "forbidden_tag", Params: { At: Start } }); continue }
-      const Path = Prefixes.map((P) => P + Name).find((P) => Allowed.has(P))
+      const Path = Name.includes("[") ? undefined : Prefixes.map((P) => P + Name).find((P) => Allowed.has(P))
       if (!Path) Errors.push({ Field: "Body", Code: "unknown_field", Params: { Tag: Name.slice(0, 100), At: Start } })
       if (Children) Walk(Children, Path ? [`${Path}[].`, ...Prefixes] : Prefixes)
     }
@@ -95,7 +97,7 @@ export async function BuildSaleContractView(Tx: TTx, TenantId: string, SaleId: s
 export const RenderHtml = (Body: string, View: object) => Mustache.render(Body, View)
 ```
 
-`Mustache.parse` turns `{{{x}}}` and `{{&x}}` into `&` tokens and nests section children at index 4, so the walk rejects unescaped output, partials (`>`) and delimiter changes (`=`) by type. A tag inside a section resolves against the section first and then its parents, which the prefix list mirrors; loop fields are catalogued as `Lines[].Description`, so they pass only inside `{{#Lines}}`. The generator stores `View` as `Data` with the document; the PDF job renders `RenderHtml(Version.Body, Data)`.
+`Mustache.parse` turns `{{{x}}}` and `{{&x}}` into `&` tokens and nests section children at index 4, so the walk rejects unescaped output, partials (`>`) and delimiter changes (`=`) by type (checked against mustache 4.2.0). A tag spelled with `[` (`{{Lines[].Description}}`) is rejected, since the catalog's `[]` keys are reachable only through the section prefix. `templateCache = undefined` stops mustache keeping every parsed tenant template in memory for the life of the process. A tag inside a section resolves against the section first and then its parents, which the prefix list mirrors; loop fields are catalogued as `Lines[].Description`, so they pass only inside `{{#Lines}}`. The generator stores `View` as `Data` with the document; the PDF job renders `RenderHtml(Version.Body, Data)`.
 
 Other stacks: Handlebars with `knownHelpersOnly: true` and no registered helpers; Python `chevron` (Mustache); never Jinja2 on tenant text without its sandbox.
 

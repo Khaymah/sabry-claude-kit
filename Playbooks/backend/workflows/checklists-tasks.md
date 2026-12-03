@@ -18,7 +18,7 @@
 
 - The request states the target value (`Done: true`), never "toggle": a retried or double click cannot undo itself.
 - Items are always loaded and changed through their task with the tenant filter (`WHERE "TenantId" = $1 AND "TaskId" = $2 AND "Id" = $3`); an item id from another task or tenant → `404`.
-- Caps at the edge: title 1–500 characters, at most 200 items per task, positions are integers.
+- Caps at the edge: title 1–500 characters, at most 200 items per task, moves are an `AfterId` uuid or null, never an index.
 - A completed task's items are read-only: changing one → `409 TASK_COMPLETED` (reopen first).
 
 ### Standard — adds
@@ -27,7 +27,7 @@
 - Every item change locks the task row (`SELECT … FOR UPDATE`) first, so counters and the completion check never race.
 - Completion: `UPDATE "Tasks" … SET "Status" = 'Done' WHERE … AND "RequiredOpenCount" = 0 AND "Status" IN ('Open', 'InProgress')`; no row → re-read and return `409 CHECKLIST_INCOMPLETE { OpenItems }` with the open required titles.
 - Templates: `ChecklistTemplates(TenantId, TaskType, Items jsonb)` copied at task creation; editing a template never changes existing tasks.
-- Order: `Position` integers with gaps of 1,024; a move sets the midpoint between neighbours; when no gap is left, the move renumbers that task's items in the same locked transaction.
+- Order follows `backend/data/manual-ordering-positions.md` with the task as the list: `SortOrder` integers in steps of 1,024, a relative move (`AfterId`), the midpoint under the task row lock, one-statement renumber when the gap is used up, reads `ORDER BY "SortOrder", "Id"`.
 - Subtasks are tasks with `ParentTaskId`, one level deep by default (`backend/data/hierarchies-trees.md` for deeper trees); a parent with open subtasks completes only if the owner's rule allows it, else `409 SUBTASKS_OPEN`.
 - Who ticked what and when: `DoneBy`, `DoneAt` on the item; the activity feed gets one event per change (`backend/workflows/activity-feed.md`).
 
@@ -50,7 +50,7 @@
 | Item id belonging to another tenant's task | `404 ITEM_NOT_FOUND`; nothing changed or revealed |
 | Two users drag items into the same gap | The task lock serialises them; the second computes its midpoint from the new neighbours, or renumbers |
 | A done item is deleted | `ItemCount` and `DoneCount` each drop by one in the same locked transaction; `RequiredOpenCount` is unchanged because the item was not open |
-| Data at 100×: list of 20,000 tasks with progress, 2M items | Progress from the three counter columns, one keyset-paged query; items fetched only for the opened task via index `("TenantId", "TaskId", "Position")` |
+| Data at 100×: list of 20,000 tasks with progress, 2M items | Progress from the three counter columns, one keyset-paged query; items fetched only for the opened task via index `("TenantId", "TaskId", "SortOrder")` |
 | Twice / parallel: two users tick the same item at once | The task lock orders them; the first sets it, the second matches `"DoneAt" IS NULL` = false and changes nothing; `DoneCount` rises once |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -96,7 +96,7 @@ export async function CompleteTask(Ctx: TCtx, TaskId: string) {
 }
 ```
 
-The route validates `Done` as a boolean and both ids as uuids. `TransitionFailure` is the state-machine re-read (`404`, idempotent `200` when already `Done`, or `409 INVALID_TRANSITION`). Adding or deleting an item takes the same task lock and changes `ItemCount`, `DoneCount` and `RequiredOpenCount` by relative amounts.
+The route validates `Done` as a boolean and both ids as uuids. `TransitionFailure` is the re-read step of `Transition()` in `backend/workflows/state-machines.md` (`404`, idempotent `200` when already `Done`, or `409 INVALID_TRANSITION`); where the project writes status history, the guarded completion update writes its history row in the same statement as `Transition()` does. Adding or deleting an item takes the same task lock and changes `ItemCount`, `DoneCount` and `RequiredOpenCount` by relative amounts.
 
 Other stacks: the same lock-then-relative-update in any ORM; Prisma `$transaction` with `SELECT … FOR UPDATE` via `$queryRaw`.
 

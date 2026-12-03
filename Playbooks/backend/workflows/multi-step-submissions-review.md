@@ -88,7 +88,7 @@ export async function Decide(Ctx: TCtx, SubmissionId: string, Input: { RevisionN
 }
 ```
 
-The route validates `RevisionNo` as a positive integer, `Decision` as the enum, and `Reason` (required for `Reject`, 1–1,000 characters). The row lock serialises a decision against a resubmission, so the revision check cannot be overtaken. `ApplyApprovedSubmission` reads only the revision's frozen data and re-checks current facts (a vendor code taken since submit throws `409`).
+The route validates `RevisionNo` as a positive integer, `Decision` as the enum, and `Reason` (required for `Reject`, 1–1,000 characters). The row lock serialises a decision against a resubmission, so the revision check cannot be overtaken. `ApplyApprovedSubmission` reads only the revision's frozen data and re-checks current facts (a vendor code taken since submit throws `409`; a unique violation is read as `23505` from `err.cause.code` first, since drizzle-orm 0.44+ wraps driver errors, and the raw error, which holds the SQL and bound values, is never returned or logged).
 
 Other stacks: the same lock, revision check and guarded transition in any ORM; BPM engines only for many stages that business users redesign often.
 

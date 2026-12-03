@@ -55,9 +55,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const IsTimeZone = (V: string) => { try { new Intl.DateTimeFormat("en", { timeZone: V }); return true } catch { return false } }
+
 export const PreferenceCatalog = {
   Language: { Schema: z.enum(["ar", "en"]), Default: "ar", TenantDefault: true },
-  TimeZone: { Schema: z.string().refine((V) => Intl.supportedValuesOf("timeZone").includes(V)), Default: "Africa/Cairo", TenantDefault: true },
+  TimeZone: { Schema: z.string().max(64).regex(/^[A-Za-z][\w+-]*(\/[\w+-]+){0,2}$/).refine(IsTimeZone), Default: "Africa/Cairo", TenantDefault: true },
   Theme: { Schema: z.enum(["light", "dark", "system"]), Default: "system", TenantDefault: false },
   PageSize: { Schema: z.number().int().min(10).max(100), Default: 50, TenantDefault: true },
   DefaultBranchId: { Schema: z.string().uuid().nullable(), Default: null, TenantDefault: false },
@@ -91,7 +93,7 @@ export function Resolve(Key: TKey, User: unknown, Tenant: unknown) {
 }
 ```
 
-`ResolvedPreferences` loads the user's rows and the tenant defaults in two indexed queries and runs `Resolve` per catalog key; a value that fails its schema falls through to the next source. `CanUseBranch` checks the branch with the tenant filter and the user's scope. A `null` `DefaultBranchId` clears the hint; deleting a row (reset to default) is `DELETE /me/preferences/:Key` with the key validated against the catalog.
+`IsTimeZone` asks the runtime's zone database instead of `Intl.supportedValuesOf("timeZone")`, whose list differs between Bun and Node (Node omits `UTC` and uses old names such as `Europe/Kiev`); the pattern refuses offset strings like `+02:00`, which PostgreSQL reads with the POSIX sign inverted. `ResolvedPreferences` loads the user's rows and the tenant defaults in two indexed queries and runs `Resolve` per catalog key; a value that fails its schema falls through to the next source. `CanUseBranch` checks the branch with the tenant filter and the user's scope. A `null` `DefaultBranchId` clears the hint; deleting a row (reset to default) is `DELETE /me/preferences/:Key` with the key validated against the catalog.
 
 Other stacks: the same catalog and per-key rows; a single `jsonb` document per user is acceptable only with per-key `jsonb_set` writes (`backend/data/jsonb-columns.md`), never a read-modify-write of the whole document.
 

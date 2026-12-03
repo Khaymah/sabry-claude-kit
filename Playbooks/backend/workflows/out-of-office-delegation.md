@@ -28,7 +28,7 @@
 - Mutual delegation in overlapping periods (A → B while B → A for the same scope) → `409 DELEGATION_CYCLE`, checked under an advisory lock on the pair.
 - "Until Thursday" in the UI means the end of Thursday in the user's zone: `EndsAt` = start of Friday local (`backend/data/time-zones.md`).
 - Routing: when new work is assigned to an away user (ticket, task, approval step), the router sends it to the active delegate and stores `RoutedFrom`; existing open items stay with the owner unless they choose "move my open items", a bulk job with audit rows.
-- Returning early: revoke sets `RevokedAt` (and `EndsAt = now()` for reports); the next action by the delegate is refused.
+- Returning early: revoke sets `RevokedAt`, and `EndsAt = now()` only when the period has started (a future one keeps its `EndsAt`, so the `StartsAt < EndsAt` check holds); the next action by the delegate is refused.
 - An admin with `Delegations.Manage` may create one for a user who cannot (sick leave); the delegator is notified.
 - The delegator and delegate both see an "away / acting for" banner; inbox queries include items the user may act on as delegate.
 
@@ -84,7 +84,7 @@ export async function RouteAssignees(Tx: TTx, TenantId: string, Scope: TScope, A
 }
 ```
 
-An action on an item owned by `OwnerId` is allowed when the actor is the owner or `ResolveActingFor` returns the owner; the item's own checks (requester ≠ actor, amount within the delegator's limit) still run, and the audit row stores `OnBehalfOf`. A `23P01` exclusion violation on insert maps to `409 DELEGATION_OVERLAP`. The overlap constraint makes at most one active row per user and scope, so `RouteAssignees` gets one delegate per assignee.
+An action on an item owned by `OwnerId` is allowed when the actor is the owner or `ResolveActingFor` returns the owner; the item's own checks (requester ≠ actor, amount within the delegator's limit) still run, and the audit row stores `OnBehalfOf`. A `23P01` exclusion violation on insert (read from `err.cause.code` first: drizzle-orm 0.44+ wraps driver errors) maps to `409 DELEGATION_OVERLAP`; the raw error is not returned, since its detail lists both periods. A project that already has `ApprovalDelegations` (`backend/workflows/approvals.md`) keeps it for approvals: it is this table with `Scope = 'Approvals'` (`Type` there), and the same resolution rules apply. The overlap constraint makes at most one active row per user and scope, so `RouteAssignees` gets one delegate per assignee.
 
 Other stacks: the same table and exclusion constraint; on databases without range exclusion, lock the user's delegation rows (`FOR UPDATE`) and check overlap in the same transaction.
 
