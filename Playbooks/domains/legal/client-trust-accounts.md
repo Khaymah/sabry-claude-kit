@@ -19,7 +19,7 @@ Any firm that holds client money uses at least Standard: an error is a professio
 ### Minimum — always, never cut
 
 - Ledger account kinds added to the wallet double-entry list: `TrustBank` (one per trust bank account), `ClientTrust` (one per `(ClientId, MatterId)`), `TrustUnallocated`, `FirmOperatingBank`, `FeeRevenue`, `AccountsReceivable`. Journals sum to zero; postings are append-only; corrections are reversing journals.
-- `TrustBalances(TenantId, ClientId, MatterId, BalanceMinor, ClearedMinor)` with `CHECK (0 <= "ClearedMinor" AND "ClearedMinor" <= "BalanceMinor")`, changed only in the same transaction as the journal.
+- `TrustBalances(TenantId, ClientId, MatterId, BalanceMinor, ClearedMinor)`, primary key `(TenantId, MatterId)` (a matter has one client), with `CHECK (0 <= "ClearedMinor" AND "ClearedMinor" <= "BalanceMinor")`, changed only in the same transaction as the journal.
 - Paying out (court fee, expert, refund to the client, transfer to the firm) is `UPDATE "TrustBalances" SET "BalanceMinor" = "BalanceMinor" - $1, "ClearedMinor" = "ClearedMinor" - $1 WHERE "TenantId" = $t AND "MatterId" = $m AND "ClearedMinor" >= $1 RETURNING`; no row → `409 TRUST_INSUFFICIENT`. Another client's balance is never a fallback.
 - A journal touches `ClientTrust` accounts of one matter only; moving money between clients or matters needs both clients' written authorisation recorded, else `409 TRUST_CROSS_CLIENT`.
 - The firm's own money never enters a trust account and trust money never pays the firm's expenses; postings between `TrustBank` and `FirmOperatingBank` exist only for invoiced fees (out) and for covering a shortfall the firm caused (in, partner-approved).
@@ -51,7 +51,7 @@ Any firm that holds client money uses at least Standard: an error is a professio
 | A cleared cheque is later returned by the bank (rare) after part was spent | The reversal alone would break the `CHECK`; it is posted together with a partner-approved firm cover (`FirmOperatingBank → TrustBank`, client owes the firm) in one transaction; alert to the managing partner |
 | Transfer of 30,000.00 fees to the firm before any invoice exists | `409 INVOICE_REQUIRED` |
 | Deposit of 7,500.00 with an unreadable reference | Posted to `TrustUnallocated`; listed daily until allocated; never recognised as fee revenue |
-| Month-end: bank 1,204,000.00, ledger 1,204,000.00, clients sum 1,203,500.00 | Close blocked; the 500.00 gap is investigated (a posting to the wrong account); nothing is plugged |
+| Month-end: bank 1,204,000.00, `TrustBank` ledger 1,204,000.00, client balances plus unallocated 1,203,500.00 | Close blocked; the 500.00 gap is investigated (a posting to the wrong account); nothing is plugged |
 | Lawyer not on the matter requests its trust statement, or a matter id of another tenant | `404` |
 | Data at 100×: 40k client-matter balances, 2M postings | Balances from `TrustBalances` by primary key; statements keyset-paged on `(AccountId, CreatedAt, Id)`; the reconciliation sums one aggregate per account, not per posting in JS |
 | Twice / parallel: two payment requests against the last 10,000.00 of one matter | The guarded update lets one through; the other `409 TRUST_INSUFFICIENT`; one journal |
@@ -85,7 +85,7 @@ export async function PayFromTrust(Ctx: TCtx, In: { PaymentId: string; MatterId:
 }
 ```
 
-`PostJournal` is the balanced, idempotent posting function of `wallet-double-entry.md`; a replayed `PaymentId` returns `null`, and the throw rolls back the balance decrement with it. The payment row itself reaches this function only from `Approved` through the guarded `Approved → Executed` update of `backend/workflows/approvals.md`. `AssertInvoicedAndAuthorised` locks the invoice row and throws `409 INVOICE_REQUIRED` unless it is issued, belongs to the matter, has an authorisation on file and an open amount of at least `AmountMinor`.
+`PostJournal` is the balanced, idempotent posting function of `wallet-double-entry.md`; a replayed `PaymentId` returns `null`, and the throw rolls back the balance decrement with it. The payment row itself reaches this function only from `Approved` through the guarded `Approved → Executed` update of `backend/workflows/approvals.md`. `AssertInvoicedAndAuthorised` locks the invoice row, throws `409 INVOICE_REQUIRED` unless it is issued, belongs to the matter, has an authorisation on file and an open amount of at least `AmountMinor`, and records the receivable allocation in the same transaction, so a second transfer sees the reduced open amount. The `ClientTrust` ledger account is the wallet-double-entry `LedgerAccounts` row with `Kind = 'ClientTrust'` and `OwnerId` = the matter id.
 
 Other stacks: any accounting core that enforces balanced journals, with the trust sub-ledger as its own set of accounts and the same guarded balance.
 

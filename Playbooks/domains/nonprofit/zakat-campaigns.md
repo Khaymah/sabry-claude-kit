@@ -2,7 +2,7 @@
 
 - **Situation:** a charity or NGO (جمعية خيرية / مؤسسة) collects zakat, sadaqa, zakat al-fitr and campaign donations ("حملة الشتا", "شنطة رمضان", "كفالة"), shows a progress bar towards a target, spends on cases and programmes, "فلوس الزكاة اتصرفت على مرتبات", "الحملة خلصت وفاضل فلوس", the auditor asks how much zakat is still unspent.
 - **Skip when:** the organisation takes only unrestricted general donations and spends them freely (plain income in `domains/accounting/general-ledger.md`). Monthly pledges: `domains/nonprofit/recurring-donations.md`; goods: `domains/nonprofit/in-kind-distribution.md`.
-- **Decision:** every donation line lands in exactly one `Funds` row (kind `Zakat`, `ZakatFitr`, `Sadaqa`, `General`, or `Restricted` per campaign or purpose) chosen by the donor and never reclassified by staff; each fund is an append-only `FundEntries` sub-ledger with a cached balance that cannot go negative, spending from a fund must match the uses its dated `FundPolicies` row allows, and transfers between funds follow a fixed allow-list in which zakat and restricted money never flow to general or admin use. What zakat may be spent on, any admin share and the zakat al-fitr amount are rows the organisation's sharia board confirms and dates, never values we state; table and code names are defaults when the project has none.
+- **Decision:** every donation line lands in exactly one `Funds` row (kind `Zakat`, `ZakatFitr`, `Sadaqa`, `General`, or `Restricted` per campaign or purpose) chosen by the donor and never reclassified by staff; each fund is an append-only `FundEntries` sub-ledger with a cached balance that cannot go negative, spending from a fund must match the uses its dated `FundPolicies` row allows, and transfers between funds follow a fixed allow-list in which zakat never flows to another fund and restricted money moves only by a recorded board release. What zakat may be spent on, any admin share and the zakat al-fitr amount are rows the organisation's sharia board confirms and dates, never values we state; table and code names are defaults when the project has none.
 
 ## Levels
 
@@ -21,13 +21,13 @@
 - Money leaves a fund only by `UPDATE "Funds" SET "BalanceMinor" = "BalanceMinor" - $1 WHERE "TenantId" = $t AND "Id" = $f AND "BalanceMinor" >= $1 RETURNING`, with its entry in the same transaction; no row → `409 FUND_INSUFFICIENT` (`backend/data/concurrency.md`).
 - `FundPolicies(TenantId, FundKind, AllowedUses text[], AdminShareBps, MaxHoldingDays, EffectiveFrom, BoardDecisionRef, ConfirmedBy)` are dated rows (`backend/data/effective-dating.md`); with no row confirmed for the date, spending from that fund kind is refused (`409 FUND_POLICY_MISSING`), never defaulted. Screens and receipts say "per the organisation's sharia board", never a ruling of ours.
 - A disbursement names a `UseCode` from the policy row in force on its date; a use outside it → `409 FUND_USE_NOT_ALLOWED`. Zakat disbursements to a person also need the case's zakat eligibility decision (`domains/nonprofit/beneficiary-cases.md`) → else `409 ZAKAT_NOT_ELIGIBLE`.
-- Transfers use one allow-list in code: `General → Sadaqa | Restricted`, `Sadaqa → General | Restricted`, nothing into `Zakat` or `ZakatFitr` (only donors create zakat), and nothing out of `Zakat`, `ZakatFitr` or `Restricted` except a board-approved release recorded with its decision reference; anything else → `409 FUND_TRANSFER_FORBIDDEN`.
+- Transfers use one allow-list in code: `General → Sadaqa | Restricted`, `Sadaqa → General | Restricted`, nothing into `Zakat` or `ZakatFitr` (only donors create zakat), nothing out of `Zakat` or `ZakatFitr` (they leave only as disbursements to allowed uses), and out of `Restricted` only by a board-approved release recorded with its decision reference; anything else → `409 FUND_TRANSFER_FORBIDDEN`.
 - Every query and UPDATE filters `TenantId`; a fund, campaign or disbursement id of another tenant → `404`. Amounts are integer piasters (`backend/data/money.md`), 1 to 15 digits, validated at the edge.
 
 ### Standard — adds
 
 - Gateway and bank fees on a zakat or restricted donation are posted to the `General` fund's expenses by default, so the zakat fund records the gross amount; charging them to the fund itself needs the policy row's explicit permission.
-- The admin share (if any) is taken by one allocation job per period at the policy's `AdminShareBps`, rounded down per fund, as `Transfer` entries with the policy row's id; with `AdminShareBps = 0` (the default for `Zakat`) the job takes nothing.
+- The admin share (if any) is taken by one allocation job per period: the period's receipts × the policy's `AdminShareBps` ÷ 10,000, rounded down per fund, spent through `SpendFromFund` with `UseCode = AdminShare` (so the policy row must list that use) and `ReferenceId` = fund and period; with `AdminShareBps = 0` (the default until the board sets a value) the job takes nothing.
 - Campaigns: `Campaigns(Id, TenantId, FundId, TargetMinor, RaisedMinor, StartsOn, EndsOn, OverTargetRule: KeepInFund | CloseDonations, Status)`; `RaisedMinor` moves by relative update in the donation's transaction; the public bar reads it, never `SUM` per page view.
 - A campaign that ends keeps its fund restricted; leftover money is spent on the same purpose or released only by a recorded board decision, and donors above the owner's threshold are told before a release.
 - A donation tagged wrongly is corrected by a `Reversal` entry and a new line with the donor's confirmation reference (`ConfirmationRef`), never by editing the line; `backend/data/audit-log.md` records who did it.
@@ -46,10 +46,10 @@
 | Case | Expected behaviour |
 |---|---|
 | Finance tries to pay salaries (`UseCode = Salaries`) from the zakat fund, policy has no such use | `409 FUND_USE_NOT_ALLOWED`; nothing posted |
-| Transfer of 50,000.00 from `Zakat` to `General` to cover a cash gap | `409 FUND_TRANSFER_FORBIDDEN`; no board-release path exists for zakat in the allow-list |
+| Transfer of 50,000.00 from `Zakat` to `General` to cover a cash gap, even with a board decision | `409 FUND_TRANSFER_FORBIDDEN`; zakat has no transfer path, only disbursements to allowed uses |
 | Zakat disbursement to a case approved for aid but not marked zakat-eligible | `409 ZAKAT_NOT_ELIGIBLE` |
 | 1,000.00 zakat by card, gateway fee 2.75% | Zakat fund +100,000 piasters; `General` −2,750 as `Fee` with the same `ReferenceId`; zakat fund never shows the fee |
-| Admin-share job with `AdminShareBps = 0` on zakat and 500 on a campaign fund of 333.33 | Zakat: no entry. Campaign: 1,666 piasters (rounded down), one `Transfer` pair |
+| Admin-share job with `AdminShareBps = 0` on zakat and 500 on a campaign fund that received 333.33 in the period | Zakat: no entry. Campaign: 1,666 piasters (16.66, rounded down) as one `AdminShare` disbursement; a rerun for the same period changes nothing (the entry's unique key rolls it back) |
 | Donor ticked sadaqa, calls next day saying it was zakat | Reversal of the sadaqa line and a zakat line with `ConfirmationRef`; both entries visible in the fund statements |
 | Fitr paid after `DistributeBy` (Eid prayer time stored as an instant) | Held as `FitrLate`; allocated by the board's late-fitr rule; the donor's receipt says so |
 | No `FundPolicies` row confirmed for this year when a zakat payout is made | `409 FUND_POLICY_MISSING`; finance sees which row is missing |
@@ -83,7 +83,7 @@ export async function SpendFromFund(Tx: TTx, Ctx: TCtx, In: { FundId: string; Am
 
 export function AssertTransferAllowed(FromKind: string, ToKind: string, BoardDecisionRef?: string) {
   if (TransferAllowed[FromKind]?.includes(ToKind)) return
-  if (FromKind === "Restricted" && BoardDecisionRef) return
+  if (FromKind === "Restricted" && BoardDecisionRef && !["Zakat", "ZakatFitr"].includes(ToKind)) return
   throw new AppError("FUND_TRANSFER_FORBIDDEN", 409, { From: FromKind, To: ToKind })
 }
 ```

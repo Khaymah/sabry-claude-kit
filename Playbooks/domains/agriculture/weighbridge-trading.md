@@ -18,7 +18,7 @@
 
 - `WeighTickets(Id, TenantId, SiteId, ScaleId, ServiceDay, Number, Direction: Purchase | Sale, PartyId, VehiclePlate, Commodity, FirstReadingId, FirstKg, FirstAt, SecondReadingId, SecondKg, SecondAt, GrossKg, TareKg, NetKg, Status: Open | Completed | Settled | Voided, ReplacesTicketId null, VoidReason, VoidApprovedBy, Version)`; weights are `bigint` kilograms; unique `(TenantId, ScaleId, ServiceDay, Number)`.
 - The number is `NextNumber(Tx, TenantId, "Weigh:<ScaleId>:<ServiceDay>", Year)` at the first weighing, `ServiceDay` the Cairo date (`backend/data/ids-and-numbers.md`).
-- `ScaleReadings(Id, TenantId, ScaleId, WeightKg, Stable, ReadAt, Source: Indicator | Manual, ApprovedBy)` are inserted by the site's scale agent; a weighing uses a reading of the same scale, `Stable = true`, at most 60 seconds old and not used before: each use inserts `ReadingUses(TenantId, ReadingId, TicketId)` with primary key `(TenantId, ReadingId)` → else `409 READING_NOT_USABLE`.
+- `ScaleReadings(Id, TenantId, ScaleId, WeightKg, Stable, ReadAt, Plate, Source: Indicator | Manual, ApprovedBy)` are inserted by the site's scale agent; a weighing uses a reading of the same scale, `Stable = true`, at most 60 seconds old and not used before: each use inserts `ReadingUses(TenantId, ReadingId, TicketId)` with primary key `(TenantId, ReadingId)` → else `409 READING_NOT_USABLE`.
 - `Manual` readings need `Weighbridge.ApproveManual` by someone other than the operator and a reason; they are flagged on the ticket and in the daily report.
 - Completing: `GrossKg = max(first, second)`, `TareKg = min(…)`, `NetKg = GrossKg − TareKg > 0`, and for a purchase the first weighing must be the heavier (loaded in, empty out) → else `409 INVALID_WEIGHT`. The plate on the second weighing must equal the first → else `409 VEHICLE_MISMATCH`.
 - Completed, settled and voided tickets are never updated except by the guarded status transitions below; the app role cannot change weight columns after `Completed` (column-level grant or trigger).
@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Quality: `QualityTests(TicketId, MoistureBp, ImpurityBp, SampledBy, TestedAt)`; `DeductionRules(Commodity, MoistureBaseBp, MoistureFactorBp, ImpurityBaseBp, EffectiveFrom, ContractRef)`; payable kg = net − net × excess ÷ 10,000, rounded half-up to the kilogram once.
+- Quality: `QualityTests(TicketId, MoistureBp, ImpurityBp, SampledBy, TestedAt)`; `DeductionRules(Commodity, MoistureBaseBp, MoistureFactorBp, ImpurityBaseBp, EffectiveFrom, ContractRef)`; deduction = net × (moisture excess × factor ÷ 10,000 + impurity excess) ÷ 10,000, computed in integers and rounded half-up to the kilogram once; payable = net − deduction.
 - Price: `CommodityPrices(Commodity, Grade, Unit: Tonne | Ardeb, PriceMinor, EffectiveFrom, Source)`, `UnitFactors(Commodity, KgPerArdeb, EffectiveFrom)` (often quoted as 150 kg for wheat and 140 kg for maize: confirm with the buyer or the official announcement for the season); amount = payable kg × price ÷ kg per unit, integer piasters, half-up once.
 - Void: `Completed → Voided` needs a reason and a second person's approval; a correction is a new ticket with `ReplacesTicketId`, keeping the original readings where they are still valid. A `Settled` ticket → `409 TICKET_SETTLED` until the settlement is reversed.
 - Settlement: completed tickets of a party are settled into a payable (`domains/accounting/accounts-payable.md`) by stamping `SettlementId` with `UPDATE … WHERE "SettlementId" IS NULL AND "Status" = 'Completed'`; deductions for input credit come from `domains/agriculture/farmer-input-credit.md`.
@@ -47,7 +47,7 @@
 | Same reading id used for two trucks | `ReadingUses` primary key → `409 READING_NOT_USABLE` on the second |
 | Second weighing for plate "ق ط 1234" on a ticket opened for "ق ط 1243" | `409 VEHICLE_MISMATCH` |
 | Net 30,000 kg wheat, moisture 14.5% with base 13.5% and factor 1:1, impurity within base | 1.00% deducted: payable 29,700 kg |
-| 29,700 kg at 2,000.00 EGP per ardeb of 150 kg | 198 ardeb = 396,000.00 EGP (39,600,000 piasters) |
+| 29,700 kg at 2,000.00 EGP per ardeb, the season's factor row saying 150 kg | 198 ardeb = 396,000.00 EGP (39,600,000 piasters) |
 | Voiding a ticket already in a settlement paid yesterday | `409 TICKET_SETTLED`; settlement reversal first |
 | User of site A opens a ticket of site B or another tenant | `404` |
 | Data at 100×: harvest season, 3,000 trucks a day per site, 40 sites, 10M tickets | Readings partitioned by month; open tickets on partial index `(TenantId, ScaleId) WHERE "Status" = 'Open'`; party statements keyset-paged on `(TenantId, PartyId, ServiceDay, Id)` |
@@ -57,9 +57,9 @@
 
 ```ts
 export function PayableKg(NetKg: bigint, Test: { MoistureBp: bigint; ImpurityBp: bigint }, Rule: { MoistureBaseBp: bigint; MoistureFactorBp: bigint; ImpurityBaseBp: bigint }) {
-  const Moist = Test.MoistureBp > Rule.MoistureBaseBp ? ((Test.MoistureBp - Rule.MoistureBaseBp) * Rule.MoistureFactorBp) / 10_000n : 0n
-  const Impure = Test.ImpurityBp > Rule.ImpurityBaseBp ? Test.ImpurityBp - Rule.ImpurityBaseBp : 0n
-  return NetKg - (NetKg * (Moist + Impure) + 5_000n) / 10_000n
+  const Moist = Test.MoistureBp > Rule.MoistureBaseBp ? (Test.MoistureBp - Rule.MoistureBaseBp) * Rule.MoistureFactorBp : 0n
+  const Impure = Test.ImpurityBp > Rule.ImpurityBaseBp ? (Test.ImpurityBp - Rule.ImpurityBaseBp) * 10_000n : 0n
+  return NetKg - (NetKg * (Moist + Impure) + 50_000_000n) / 100_000_000n
 }
 
 export const AmountMinor = (PayableKg: bigint, PriceMinor: bigint, KgPerUnit: bigint) => (PayableKg * PriceMinor * 2n + KgPerUnit) / (KgPerUnit * 2n)

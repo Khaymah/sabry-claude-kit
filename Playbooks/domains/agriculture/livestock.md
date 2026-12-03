@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Tagged animals: `Animals(Id, TenantId, FarmId, TagNo, Species, Sex, BirthDate, DamId null, Status: Alive | Sold | Dead | Slaughtered, MilkBlockedUntil, MeatBlockedUntil)` with partial unique `(TenantId, TagNo) WHERE "Status" = 'Alive'` (tags are reused after an animal leaves); `AnimalEvents(Id, TenantId, AnimalId, Kind, EventAt, Data jsonb, CorrectsId null, RecordedBy, ClientMutationId)`.
-- Counted groups: `Flocks(Id, TenantId, FarmId, HouseId, Species, PlacedOn, HeadCount bigint CHECK >= 0, Status: Active | Depleted)`; `FlockEvents(Id, TenantId, FlockId, EventOn date, Kind: Placement | Mortality | Cull | Sale | TransferIn | TransferOut | CountAdjustment | Correction, HeadDelta int, Reason, CorrectsId null, RecordedBy, ClientMutationId)`.
+- Counted groups: `Flocks(Id, TenantId, FarmId, HouseId, Species, PlacedOn, HeadCount bigint CHECK >= 0, MeatBlockedUntil, Status: Active | Depleted)`; `FlockEvents(Id, TenantId, FlockId, EventOn date, Kind: Placement | Mortality | Cull | Sale | TransferIn | TransferOut | CountAdjustment | Correction, HeadDelta int, Reason, CorrectsId null, RecordedBy, ClientMutationId)`.
 - A negative event is `UPDATE "Flocks" SET "HeadCount" = "HeadCount" + $delta WHERE "TenantId" = $t AND "Id" = $f AND "HeadCount" + $delta >= 0 RETURNING` in the same transaction as the event; no row → `409 HEADCOUNT_NEGATIVE`.
 - Events are never updated or deleted (no `UPDATE`/`DELETE` for the app role); a wrong entry gets a `Correction` event with the opposite delta and a reason.
 - Every query and UPDATE filters `TenantId` and the user's farms; an animal, flock or event id outside them → `404`. Deltas are integers within bounds (mortality per event ≤ the flock's count, placement ≤ 1,000,000 head; weights in grams, milk in millilitres).
@@ -75,14 +75,14 @@ export async function RecordFlockEvent(Ctx: TCtx, In: { FlockId: string; Kind: "
   })
 }
 
-export const ApplyTreatment = (Tx: TTx, TenantId: string, AnimalId: string, MilkHours: number, MeatDays: number) =>
+export const ApplyTreatment = (Tx: TTx, TenantId: string, AnimalId: string, EventAt: Date, MilkHours: number, MeatDays: number) =>
   Tx.update(Animals).set({
-    MilkBlockedUntil: sql`GREATEST(COALESCE(${Animals.MilkBlockedUntil}, now()), now() + make_interval(hours => ${MilkHours}))`,
-    MeatBlockedUntil: sql`GREATEST(COALESCE(${Animals.MeatBlockedUntil}, now()), now() + make_interval(days => ${MeatDays}))`,
+    MilkBlockedUntil: sql`GREATEST(${Animals.MilkBlockedUntil}, ${EventAt.toISOString()}::timestamptz + make_interval(hours => ${MilkHours}))`,
+    MeatBlockedUntil: sql`GREATEST(${Animals.MeatBlockedUntil}, ${EventAt.toISOString()}::timestamptz + make_interval(days => ${MeatDays}))`,
   }).where(and(eq(Animals.TenantId, TenantId), eq(Animals.Id, AnimalId), eq(Animals.Status, "Alive"))).returning({ Id: Animals.Id })
 ```
 
-The flock is loaded and locked through the tenant and farm filter first, so a foreign id is `404` before any insert, and parallel events on one flock queue on that lock; a `HEADCOUNT_NEGATIVE` throw rolls the event back. The event table also has a composite foreign key `(TenantId, FlockId)` to `Flocks`. `AssertNoWithdrawal` throws `409 WITHDRAWAL_ACTIVE` when the flock's `MeatBlockedUntil` is in the future. Withdrawal hours and days come from the `DrugLabelRules` row in force on the treatment date; the treatment event stores them.
+The flock is loaded and locked through the tenant and farm filter first, so a foreign id is `404` before any insert, and parallel events on one flock queue on that lock; a `HEADCOUNT_NEGATIVE` throw rolls the event back. The event table also has a composite foreign key `(TenantId, FlockId)` to `Flocks`. `AssertNoWithdrawal` throws `409 WITHDRAWAL_ACTIVE` when the flock's `MeatBlockedUntil` is in the future. Withdrawal hours and days come from the `DrugLabelRules` row in force on the treatment date; the treatment event stores them. The block runs from the treatment's `EventAt`, not from when it was keyed in; `GREATEST` ignores a null, and the `Date` goes into raw SQL as `toISOString()` with `::timestamptz`.
 
 Other stacks: the same signed events and guarded cache in any SQL database.
 

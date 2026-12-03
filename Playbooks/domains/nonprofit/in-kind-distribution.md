@@ -58,9 +58,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function HandOver(Ctx: TCtx, In: { RoundId: string; VoucherToken: string; CollectorNationalIdHash: string; PointId: string; BranchId: string; ClientMutationId: string }) {
-  if (!Ctx.BranchIds.includes(In.BranchId)) throw new AppError("NOT_FOUND", 404)
+export async function HandOver(Ctx: TCtx, In: { RoundId: string; VoucherToken: string; CollectorNationalIdHash: string; PointId: string; ClientMutationId: string }) {
   return db.transaction(async (Tx) => {
+    const [Point] = await Tx.select({ BranchId: DistributionPoints.BranchId }).from(DistributionPoints)
+      .where(and(eq(DistributionPoints.TenantId, Ctx.TenantId), eq(DistributionPoints.Id, In.PointId), inArray(DistributionPoints.BranchId, Ctx.BranchIds)))
+    if (!Point) throw new AppError("POINT_NOT_FOUND", 404)
     const [Prior] = await Tx.select().from(Distributions).where(and(eq(Distributions.TenantId, Ctx.TenantId), eq(Distributions.ClientMutationId, In.ClientMutationId)))
     if (Prior) return Prior
     const [Round] = await Tx.select({ KitProductId: DistributionRounds.KitProductId, Qty: DistributionRounds.QuantityPerHousehold }).from(DistributionRounds)
@@ -71,7 +73,7 @@ export async function HandOver(Ctx: TCtx, In: { RoundId: string; VoucherToken: s
     if (!Eligible) throw new AppError("VOUCHER_NOT_FOUND", 404)
     const Collector = await AuthorisedCollector(Tx, Ctx.TenantId, Eligible.HouseholdId, In.CollectorNationalIdHash)
     if (!Collector) throw new AppError("COLLECTOR_NOT_AUTHORISED", 403)
-    const [Row] = await Tx.insert(Distributions).values({ TenantId: Ctx.TenantId, RoundId: In.RoundId, HouseholdId: Eligible.HouseholdId, BranchId: In.BranchId, PointId: In.PointId, CollectorPersonId: Collector.PersonId, Quantity: Round.Qty, RecordedBy: Ctx.UserId, ClientMutationId: In.ClientMutationId, Status: "Collected" })
+    const [Row] = await Tx.insert(Distributions).values({ TenantId: Ctx.TenantId, RoundId: In.RoundId, HouseholdId: Eligible.HouseholdId, BranchId: Point.BranchId, PointId: In.PointId, CollectorPersonId: Collector.PersonId, Quantity: Round.Qty, RecordedBy: Ctx.UserId, ClientMutationId: In.ClientMutationId, Status: "Collected" })
       .onConflictDoNothing().returning()
     if (!Row) {
       const [Same] = await Tx.select().from(Distributions).where(and(eq(Distributions.TenantId, Ctx.TenantId), eq(Distributions.ClientMutationId, In.ClientMutationId)))
@@ -80,13 +82,13 @@ export async function HandOver(Ctx: TCtx, In: { RoundId: string; VoucherToken: s
         .where(and(eq(Distributions.TenantId, Ctx.TenantId), eq(Distributions.RoundId, In.RoundId), eq(Distributions.HouseholdId, Eligible.HouseholdId), eq(Distributions.Status, "Collected")))
       throw new AppError("ALREADY_COLLECTED", 409, First)
     }
-    await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: In.BranchId, ProductId: Round.KitProductId, Delta: -Round.Qty, Reason: "Distribution", ReferenceType: "Distribution", ReferenceId: Row.Id, UserId: Ctx.UserId })
+    await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: Point.BranchId, ProductId: Round.KitProductId, Delta: -Round.Qty, Reason: "Distribution", ReferenceType: "Distribution", ReferenceId: Row.Id, UserId: Ctx.UserId })
     return Row
   })
 }
 ```
 
-`MoveStock` throws `409 OUT_OF_STOCK`, which rolls back the distribution row too. `VoucherHash` is HMAC-SHA256 with a server key; `AuthorisedCollector` checks the hash against the household's members and recorded proxies with the tenant filter. `ON CONFLICT DO NOTHING` covers both unique keys: a concurrent request with the same `ClientMutationId` waits for the first, inserts nothing and returns the first row; a different scan of the same household gets `ALREADY_COLLECTED`.
+The branch comes from the point row inside the user's branches, never from the request. `MoveStock` throws `409 OUT_OF_STOCK`, which rolls back the distribution row too. `VoucherHash` is HMAC-SHA256 with a server key; `AuthorisedCollector` checks the hash against the household's members and recorded proxies with the tenant filter. `ON CONFLICT DO NOTHING` covers both unique keys: a concurrent request with the same `ClientMutationId` waits for the first, inserts nothing and returns the first row; a different scan of the same household gets `ALREADY_COLLECTED`.
 
 Other stacks: the same partial unique index and one transaction with the stock movement.
 

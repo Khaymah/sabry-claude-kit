@@ -408,3 +408,11 @@
 - (rv:content) OWNER: Minimum signup age and adult age for minors' profiles (dated LegalRules rows, owner's lawyer)
 - (rv:content) OWNER: Whether verified Googlebot may receive full paywalled text (default: same preview as visitors)
 - (rv:content) OWNER: Cairo summer-time transition dates are read from tzdata at run time; confirm nothing in the product hard-codes them
+- (rv:npo-legal-agri) domains/fintech/wallet-double-entry.md: LedgerAccounts Kind list should add TrustBank, ClientTrust, TrustUnallocated, FirmOperatingBank, AccountsReceivable (used by legal/client-trust-accounts.md)
+- (rv:npo-legal-agri) backend/data/working-days-holidays-calendar.md: AddWorkingDays treats provisional holidays as days off (later date); for statutory deadlines that is the unsafe direction; consider an option to count them as working days
+- (rv:npo-legal-agri) domains/inventory/stock-ledger.md: Reason enum could list Distribution (in-kind-distribution.md) beside the other domain reasons
+- (rv:npo-legal-agri) OWNER: Egyptian civil appeal 40 days / cassation 60 days, trigger event (pronouncement vs notification) and last-day extension: firm's lawyer confirms each rule row; criminal deadlines under the new criminal procedure law not given
+- (rv:npo-legal-agri) OWNER: Zakat allowed uses, any admin (amil) share and zakat al-fitr amount and late-fitr handling: the organisation's sharia board
+- (rv:npo-legal-agri) OWNER: Donation tax deductibility and statement wording: accountant
+- (rv:npo-legal-agri) OWNER: Client-money rules (invoice before transfer, two signatories, interest on pooled trust money): firm's lawyers and accountant
+- (rv:npo-legal-agri) OWNER: Kg per ardeb per commodity and season (150 wheat / 140 maize often quoted): buyer or official season announcement

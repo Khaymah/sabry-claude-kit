@@ -18,7 +18,7 @@
 
 - `SponsorshipSlots(Id, TenantId, PersonId, ProgrammeId, NeedMinor, CoveredMinor CHECK (0 <= "CoveredMinor" AND "CoveredMinor" <= "NeedMinor"), Status: Open | Full | Closed, Version)`, one live slot per person (partial unique `(TenantId, PersonId) WHERE "Status" <> 'Closed'`).
 - `Sponsorships(Id, TenantId, SlotId, SponsorId, PledgeId, AmountMinor, StartsOn, EndsOn null, Status: Active | Lapsed | Ended, EndReason)`; partial unique `(TenantId, SlotId, SponsorId) WHERE "Status" = 'Active'`.
-- Taking a share: guarded relative update on the slot (amount ≥ the programme minimum, integer piasters); no row → `409 SPONSORSHIP_FULL`. Ending or lapsing gives the share back in the same transaction with `"CoveredMinor" - $amount`.
+- Taking a share: guarded relative update on the slot (amount ≥ the programme minimum, integer piasters); no row → `409 SPONSORSHIP_FULL`. Ending or lapsing gives the share back in the same transaction with `"CoveredMinor" - $amount` and `"Status" = 'Open'`.
 - The pledge's fund is the programme's restricted fund (`domains/nonprofit/zakat-campaigns.md`); sponsor money is never paid straight to the guardian from the card charge.
 - Sponsor-visible profile: first name, age in years, governorate, school stage, and a photo only when the guardian's consent covers it. Never surname, national ID, address, school name, phone or health details; the sponsor API selects a fixed column list (`security/mass-assignment.md` for the reverse direction).
 - Sponsors read only their own sponsorships (`WHERE "SponsorId" = $me`); a child, slot or report id outside them → `404`. Browsing waiting children goes through a listing that returns profile tokens, not person ids.
@@ -27,7 +27,7 @@
 
 - The waiting list orders open slots by programme priority then `WaitingSince`; online choice shows at most 20 at a time, randomised within equal priority, so the first children are not always the same.
 - Stipends: a monthly job pays each approved beneficiary from the programme fund per the case decision (`domains/nonprofit/beneficiary-cases.md`); a sponsor's failed charge never stops the child's stipend in that month.
-- Lapse: after N consecutive `Missed` donations (default 2) the sponsorship becomes `Lapsed`, its share returns to the slot, staff are told and the sponsor gets one message offering to resume; the child returns to the waiting list.
+- Lapse: after N consecutive unpaid periods (default 2: `Missed` or `Failed` donations, or the pledge `Paused` that long) the sponsorship becomes `Lapsed`, its share returns to the slot, staff are told and the sponsor gets one message offering to resume; the child returns to the waiting list.
 - End: the case decision's end date (age limit, family situation improved, child left the programme) ends every sponsorship of the slot; the sponsor is told and offered another child; the pledge is never moved to another child without the sponsor's choice.
 - Progress reports and photos are drafts until a staff member approves them; approved reports are shown to the child's current sponsors only, and reports from before a sponsorship started are not shown to a new sponsor.
 - Letters and gifts go through the organisation; free text from sponsors is reviewed before delivery, and no sponsor contact details are passed to the family.

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `QueueTickets(Id, TenantId, BranchId, ServiceId, ServiceDay date, Number, Display, Priority: Normal | Priority, Source: Kiosk | App | Appointment | Staff, Status: Waiting | Called | Serving | Done | NoShow | Transferred | Cancelled, IssuedAt, OriginalIssuedAt null, CalledAt, CounterId, CalledCount, ServedBy, ClientRequestId)` with unique `(TenantId, BranchId, ServiceId, ServiceDay, Number)` and unique `(TenantId, ClientRequestId)`.
+- `QueueTickets(Id, TenantId, BranchId, ServiceId, ServiceDay date, Number, Display, Priority: Normal | Priority, Source: Kiosk | App | Appointment | Staff, Status: Waiting | Called | Serving | Done | NoShow | Transferred | Cancelled, IssuedAt, OriginalIssuedAt null, CalledAt, CounterId, CalledCount, ServedBy, ClientRequestId, TransferredFromId null)` with partial unique `(TenantId, BranchId, ServiceId, ServiceDay, Number) WHERE "TransferredFromId" IS NULL` and unique `(TenantId, ClientRequestId)`.
 - The number is `NextNumber(Tx, TenantId, "Queue:<BranchId>:<ServiceCode>:<ServiceDay>", Year)`, taken as the last statement before the insert; `ServiceDay` is the Africa/Cairo date of `IssuedAt`, so midnight starts a new series with no job; never `MAX("Number") + 1`.
 - Calling next is one atomic statement with `FOR UPDATE SKIP LOCKED` over the counter's services; nothing waiting → `409 QUEUE_EMPTY`. Status moves are guarded updates on the current status → else `409 TICKET_STATE`.
 - Kiosk and counter devices act for one branch; the branch comes from the device or staff session, never from the request body; a ticket, counter or service of another branch or tenant → `404`.
@@ -27,9 +27,10 @@
 - Priority ratio per service (default: at most 2 priority tickets in a row while normal tickets wait); the counter row keeps `ConsecutivePriority` and the claim prefers the other class once the limit is reached. Who qualifies is the authority's rule, applied by the kiosk attendant or a staff button with the reason recorded.
 - Closing cut-off: a ticket is refused with `409 QUEUE_CLOSED_FOR_TODAY` when waiting tickets × average service time ÷ open counters would pass the branch's closing time, or the service's daily cap is reached.
 - Recall: a called ticket can be recalled at most twice (`CalledCount`); after the grace (default 3 minutes) the counter marks `NoShow`. A no-show who returns is re-queued at the end with a new `IssuedAt` if the service allows, keeping the same number.
-- Transfer to another service keeps the number, sets `Transferred` on the old row and inserts a waiting row in the target service with `OriginalIssuedAt`, ordered by it so the customer does not start over.
+- Transfer to another service keeps the number and `Display`, sets `Transferred` on the old row and inserts a waiting row in the target service with `TransferredFromId` and `OriginalIssuedAt`, ordered by it so the customer does not start over; the partial unique index skips transferred rows, so `A-042` never collides with the target's own `B-042`.
 - SMS "your turn is near" when 3 tickets remain ahead, once per ticket, through the Outbox (`DedupeKey = QueueNear:<TicketId>`); phones only when given, normalised with `NormalizePhone`.
 - Statistics (wait = `CalledAt − IssuedAt`, service = `Done − Serving`) per service and Cairo day from stored timestamps.
+- Counter cleanup: the per-day `DocumentCounters` rows (`Queue:%`, about 180k a year at 100 branches) are deleted by a daily job once their day is 2 or more days past, per tenant in batches of 5,000; the ticket rows keep their numbers and the unique index stays the guard.
 
 ### Advanced — adds
 
@@ -66,7 +67,7 @@ export async function IssueTicket(Tx: TTx, Dev: { TenantId: string; BranchId: st
     SELECT (SELECT count(*) FROM "QueueTickets" WHERE "TenantId" = ${Dev.TenantId} AND "BranchId" = ${Dev.BranchId} AND "ServiceId" = ${In.ServiceId} AND "ServiceDay" = ${ServiceDay} AND "Status" = 'Waiting')::int AS "Waiting",
            (SELECT count(*) FROM "QueueTickets" WHERE "TenantId" = ${Dev.TenantId} AND "BranchId" = ${Dev.BranchId} AND "ServiceId" = ${In.ServiceId} AND "ServiceDay" = ${ServiceDay})::int AS "Issued",
            (SELECT count(*) FROM "Counters" WHERE "TenantId" = ${Dev.TenantId} AND "BranchId" = ${Dev.BranchId} AND "IsOpen" AND ${In.ServiceId}::uuid = ANY("ServiceIds"))::int AS "Counters",
-           (SELECT extract(epoch FROM ((${ServiceDay}::date + B."ClosesAt") AT TIME ZONE 'Africa/Cairo') - ${Now}::timestamptz)::int FROM "Branches" B WHERE B."TenantId" = ${Dev.TenantId} AND B."Id" = ${Dev.BranchId}) AS "SecondsToClose"`)
+           (SELECT extract(epoch FROM ((${ServiceDay}::date + B."ClosesAt") AT TIME ZONE 'Africa/Cairo') - ${Now.toISOString()}::timestamptz)::int FROM "Branches" B WHERE B."TenantId" = ${Dev.TenantId} AND B."Id" = ${Dev.BranchId}) AS "SecondsToClose"`)
   if (Load.Issued >= Svc.DailyCap || Load.Counters === 0 || (Load.Waiting * Svc.AvgServiceSeconds) / Load.Counters > Load.SecondsToClose) throw new AppError("QUEUE_CLOSED_FOR_TODAY", 409)
   const Number_ = await NextNumber(Tx, Dev.TenantId, `Queue:${Dev.BranchId}:${Svc.Code}:${ServiceDay}`, Number(ServiceDay.slice(0, 4)))
   const [Ticket] = await Tx.insert(QueueTickets).values({ TenantId: Dev.TenantId, BranchId: Dev.BranchId, ServiceId: In.ServiceId, ServiceDay, Number: Number_, Display: `${Svc.Code}-${String(Number_).padStart(3, "0")}`, Priority: In.Priority, Source: "Kiosk", Status: "Waiting", IssuedAt: Now, ClientRequestId: In.ClientRequestId })
@@ -90,7 +91,7 @@ export async function CallNext(Tx: TTx, Ctx: { TenantId: string; BranchId: strin
 }
 ```
 
-The caller locks the counter row, sets `PreferNormal` when `ConsecutivePriority` reached the ratio, and publishes the SSE event after commit. `ServiceIds` comes from the counter row, never the request. The cut-off reads are estimates (two kiosks may both pass at the limit), which is acceptable; the number itself is exact. A concurrent duplicate `ClientRequestId` fails the insert on its unique key and the kiosk's retry returns the first ticket.
+The caller locks the counter row, sets `PreferNormal` when `ConsecutivePriority` reached the ratio, and publishes the SSE event after commit. `ServiceIds` comes from the counter row, never the request. `Now` goes into raw SQL as `toISOString()` with `::timestamptz` (the postgres driver throws on a JS `Date` there). The cut-off reads are estimates (two kiosks may both pass at the limit), which is acceptable; the number itself is exact. A concurrent duplicate `ClientRequestId` fails the insert on its unique key and the kiosk's retry returns the first ticket.
 
 Other stacks: a per-day Postgres sequence is not safe here (sequences do not reset per key); keep the counter row.
 

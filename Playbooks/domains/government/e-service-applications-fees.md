@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Applications(Id, TenantId, Number, ServiceTypeId, ApplicantId, Status, FeeTotalMinor, Currency, SubmittedAt, PaidAt, DueOn, AssignedTo, Version)`; numbers from `NextNumber(Tx, TenantId, "App:<ServiceCode>", Year)` taken last in the submit transaction.
+- `Applications(Id, TenantId, BranchId, Number, ServiceTypeId, ApplicantId, Status, FeeTotalMinor, Currency, SubmittedAt, PaidAt, PaymentId, DueOn, AssignedTo, Version)`; numbers from `NextNumber(Tx, TenantId, "App:<ServiceCode>", Year)` taken last in the submit transaction.
 - Transitions follow `backend/workflows/state-machines.md`: action endpoints, guarded `UPDATE … WHERE "Status" IN (…)`, `StatusHistory` row in the same statement; illegal → `409 INVALID_TRANSITION`.
 - Fees: at submit, `ApplicationFees(ApplicationId, FeeCode, AmountMinor, ServiceFeeRowId)` are copied from the `ServiceFees` rows effective on the Cairo submit date; later fee changes never touch them. No confirmed fee row for the service and date → `409 FEE_NOT_CONFIGURED`, the application stays `Draft`.
 - `AwaitingPayment → Paid` happens only from a verified payment (webhook or inquiry, `security/incoming-webhook-verification.md`) whose amount and currency equal `FeeTotalMinor`; an officer cannot mark an application paid by hand without the finance permission and a receipt reference.
@@ -65,7 +65,10 @@ export async function ConfirmPayment(Tx: TTx, TenantId: string, ApplicationId: s
     .where(and(eq(Applications.TenantId, TenantId), eq(Applications.Id, ApplicationId), eq(Applications.Status, "AwaitingPayment"),
       eq(Applications.FeeTotalMinor, Paid.AmountMinor), eq(Applications.Currency, Paid.Currency)))
     .returning({ Id: Applications.Id, ServiceTypeId: Applications.ServiceTypeId })
-  if (Rows.length) return { Applied: true }
+  if (Rows.length) {
+    await Tx.insert(StatusHistory).values({ TenantId, EntityType: "Application", EntityId: ApplicationId, FromStatus: "AwaitingPayment", ToStatus: "Paid", ActorType: "System", Reason: Paid.PaymentId })
+    return { Applied: true }
+  }
   const [Current] = await Tx.select({ Status: Applications.Status, PaymentId: Applications.PaymentId }).from(Applications)
     .where(and(eq(Applications.TenantId, TenantId), eq(Applications.Id, ApplicationId)))
   if (!Current) throw new AppError("APPLICATION_NOT_FOUND", 404)
@@ -75,7 +78,7 @@ export async function ConfirmPayment(Tx: TTx, TenantId: string, ApplicationId: s
 }
 
 export async function Decide(Ctx: TCtx, ApplicationId: string, In: { Outcome: "Approved" | "Rejected"; ReasonCode: string; Text: string; Version: number }) {
-  if (In.Outcome === "Rejected" && (In.Text.trim().length < 10 || In.Text.length > 2_000)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Text", Code: "length" }])
+  if (In.Text.length > 2_000 || (In.Outcome === "Rejected" && In.Text.trim().length < 10)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Text", Code: "length" }])
   return db.transaction(async (Tx) => {
     const [App] = await Tx.select({ ApplicantId: Applications.ApplicantId, ServiceTypeId: Applications.ServiceTypeId }).from(Applications)
       .where(and(eq(Applications.TenantId, Ctx.TenantId), eq(Applications.Id, ApplicationId), inArray(Applications.BranchId, Ctx.BranchIds))).for("update")

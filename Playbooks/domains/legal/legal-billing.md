@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `FeeAgreements(Id, TenantId, MatterId, Version, Type: Fixed | Staged | Retainer | Hourly | Success | Mixed, Currency, SignedOn, DocumentId, Status: Draft | Signed | Superseded)`; one `Signed` version per matter (partial unique). A change is a new version signed again; invoices keep the version they used.
-- Lines: `FeeStages(AgreementId, Code, AmountMinor)`, `RetainerTerms(AgreementId, MonthlyMinor, AnchorDay)`, `SuccessTerms(AgreementId, ShareBps, CapMinor null, Basis: Collected | Awarded)`; amounts integer piasters, shares in basis points (`backend/data/money.md`).
+- Lines (each with `TenantId`): `FeeStages(AgreementId, Code, AmountMinor)`, `RetainerTerms(AgreementId, MonthlyMinor, AnchorDay)`, `SuccessTerms(AgreementId, ShareBps, CapMinor null, BilledMinor, Basis: Collected | Awarded)`; amounts integer piasters, shares in basis points (`backend/data/money.md`).
 - Every billable source is billed once: `InvoiceLines` unique `(TenantId, SourceType, SourceId)` for stages, retainer periods (`RetainerPeriod:<AgreementId>:<YYYY-MM>`), collections and disbursements; time entries are stamped with `InvoiceId` by `UPDATE … WHERE "InvoiceId" IS NULL` (`project-timesheets.md`).
 - A stage is billable only after its event is recorded on the matter (filing done, judgment issued) by a lawyer on the matter → else `409 STAGE_NOT_REACHED`.
 - Disbursements (court fees, stamps, expert deposits, official copies) carry the receipt file and the amount paid; they are billed at cost on lines flagged `IsDisbursement`, never marked up unless the agreement says so.

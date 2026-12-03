@@ -16,10 +16,10 @@
 
 ### Minimum — always, never cut
 
-- `Complaints(Id, TenantId, Number, AccessTokenHash, Channel, CategoryId, GovernorateId, ComplainantId null, IsAnonymous, SubjectEmployeeId null, Status, DepartmentId, AssignedTo, DueOn, Version)`; the number from `NextNumber(Tx, TenantId, "Complaint", Year)`, the token 128 random bits shown once and stored as a hash.
+- `Complaints(Id, TenantId, Number, AccessTokenHash, Channel, CategoryId, GovernorateId, ComplainantId null, IsAnonymous, Status, DepartmentId, AssignedTo, DueOn, ClientRequestId, Version)` with unique `(TenantId, Number)` and `(TenantId, ClientRequestId)`; the number from `NextNumber(Tx, TenantId, "Complaint", Year)`, the token 128 random bits shown once and stored as a hash.
 - Public status checks need number plus token (or an OTP to the registered phone); a wrong pair answers the same `404` as a missing number, with a rate limit per IP and number.
 - Complainant name, national ID, phone and address live in `Complainants`, readable with `Complaints.ReadIdentity` (the complaints unit) only; department staff see the complaint text and a masked contact.
-- A complaint that names an employee (`SubjectEmployeeId`, or `ComplaintSubjects` for several) is invisible to that employee and to everyone above them in their reporting line (`domains/hr/org-chart-positions.md`), whatever their role; the predicate is part of every list, search, count and export.
+- A complaint that names employees (one `ComplaintSubjects(TenantId, ComplaintId, EmployeeId)` row each, written in the registration transaction) is invisible to that employee and to everyone above them in their reporting line (`domains/hr/org-chart-positions.md`), whatever their role; the predicate is part of every list, search, count and export.
 - Closing needs a public reply message and a `ClosureReason` from the catalogue (Resolved, NotInJurisdiction, Duplicate, InsufficientInfo, Referred) → else `409 REPLY_REQUIRED` / `400 VALIDATION_FAILED`.
 - Bodies 10–5,000 characters, attachments via `backend/files/uploads.md`; phones normalised with `NormalizePhone`; every query and UPDATE filters `TenantId`.
 
@@ -47,8 +47,8 @@
 | Head of the department is the subject | Routed to the complaints unit or the next level up; never to the head's own queue |
 | Status page with the correct number and a wrong token | `404`, same body and timing as an unknown number; attempt counted for the rate limit |
 | Officer closes with no reply text | `409 REPLY_REQUIRED` |
-| Department staff open the complainant's phone | Masked `010****678`; the full value needs `Complaints.ReadIdentity` and writes an audit row |
-| Complaint registered Thursday 15:00, 5 working days, Eid holiday Sunday | `DueOn` skips Friday, Saturday and the holiday; stored at registration |
+| Department staff open the complainant's phone | Masked `010*****678`; the full value needs `Complaints.ReadIdentity` and writes an audit row |
+| Complaint registered Thursday 2026-12-03, 5 working days, Sunday–Thursday week, a holiday row on Sunday 2026-12-06 | `DueOn` = Sunday 2026-12-13 (registration day not counted; Friday, Saturday and the holiday skipped); stored at registration |
 | Bot submits 2,000 complaints from rotating IPs | OTP to a phone for identified complaints, CAPTCHA and rate limits for anonymous ones (`security/captcha-bot-defence.md`) → `429` |
 | Data at 100×: 15k complaints a day after a power cut, 5M stored | Grouped into an incident; queues on partial index `(TenantId, DepartmentId, DueOn) WHERE "Status" IN ('Routed','InProgress','Reopened')`; reports aggregate per day and governorate |
 | Twice / parallel: two officers close the same complaint | Guarded update on `Status = 'Replied'`: one closes, the other `409 INVALID_TRANSITION` |

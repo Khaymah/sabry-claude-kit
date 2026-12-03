@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Limit = contracted area (sahm, from `domains/agriculture/crop-cycles.md`) × the season's `InputPackages(CropId, SeasonId, PerFeddanMinor, EffectiveFrom)` ÷ 576, rounded down; area changes recompute only by an approved edit.
-- Recovery at settlement (`weighbridge-trading.md`): from each crop settlement, deduct up to `MaxRecoveryBps` of its amount (contract value; default 10,000 = all), allocated to open issues oldest first; each allocation is a `Recovery` ledger row and a decrement of `OpenMinor` by a guarded update; `UsedMinor` of the season holding the issue falls by the recovered amount so the limit frees up.
+- Recovery at settlement (`weighbridge-trading.md`): from each crop settlement, deduct up to `MaxRecoveryBps` of its amount (contract value; default 10,000 = all), allocated to open issues oldest first; each allocation is a `Recovery` ledger row and a decrement of `OpenMinor` by a guarded update; `UsedMinor` of the season holding the issue falls by the recovered amount so the limit frees up. A `SettlementRecoveries(TenantId, SettlementId, RecoveredMinor)` row inserted first makes each settlement recover once.
 - Returns of unused, sealed inputs within the season reverse at the issue line's credit price, with a `Return` stock movement into the batch they came from (`domains/inventory/batches-expiry.md` for seeds and pesticides).
 - Late charges only if the signed contract provides them, from dated `CreditTerms` rows; no compounding by default; a Murabaha-style fixed markup is set on the issue line and not changed afterwards.
 - Season close: open issues move to the new season (`SeasonId` changed, with `RollOver` ledger rows out of the old season and into the new one), flagged overdue, and their open amount is added to the new season's `UsedMinor`; write-off needs the owner's approval and a reason, and is a ledger row.
@@ -51,41 +51,41 @@
 | Same national ID registered at two branches | Unique keyed hash: the second gets `409 FARMER_EXISTS`; credit stays on one account |
 | Field agent of branch A reads a farmer of branch B or another tenant | `404` |
 | Data at 100×: 40k farmers, 600k issue lines a season, harvest settlements of 3,000 a day | Limit check is a primary-key update; open issues per farmer on partial index `(TenantId, FarmerId, IssuedOn) WHERE "Status" = 'Open'`; statements from ledger rows keyset-paged per farmer |
-| Twice / parallel: the same settlement recovered twice (retried job) | Unique `(TenantId, ReferenceType, ReferenceId, Kind)` on ledger rows: one recovery |
+| Twice / parallel: the same settlement recovered twice (retried job) | `SettlementRecoveries` primary key `(TenantId, SettlementId)` claimed first: the retry returns the recovered 28,000.00 and posts nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function RecoverFromSettlement(Tx: TTx, TenantId: string, In: { FarmerId: string; SettlementId: string; SettlementMinor: bigint; MaxRecoveryBps: bigint }) {
+  const [Claim] = await Tx.insert(SettlementRecoveries).values({ TenantId, SettlementId: In.SettlementId, RecoveredMinor: 0n })
+    .onConflictDoNothing().returning({ SettlementId: SettlementRecoveries.SettlementId })
+  if (!Claim) {
+    const [Prev] = await Tx.select({ RecoveredMinor: SettlementRecoveries.RecoveredMinor }).from(SettlementRecoveries)
+      .where(and(eq(SettlementRecoveries.TenantId, TenantId), eq(SettlementRecoveries.SettlementId, In.SettlementId)))
+    return Prev.RecoveredMinor
+  }
   const Cap = (In.SettlementMinor * In.MaxRecoveryBps) / 10_000n
   const Open = await Tx.select({ Id: CreditIssues.Id, SeasonId: CreditIssues.SeasonId, OpenMinor: CreditIssues.OpenMinor }).from(CreditIssues)
     .where(and(eq(CreditIssues.TenantId, TenantId), eq(CreditIssues.FarmerId, In.FarmerId), eq(CreditIssues.Status, "Open")))
     .orderBy(asc(CreditIssues.IssuedOn), asc(CreditIssues.Id)).limit(500).for("update")
   let Left = Cap
-  const Taken: { IssueId: string; SeasonId: string; AmountMinor: bigint }[] = []
   for (const I of Open) {
     if (Left === 0n) break
     const Take = I.OpenMinor < Left ? I.OpenMinor : Left
-    Taken.push({ IssueId: I.Id, SeasonId: I.SeasonId, AmountMinor: Take })
+    await Tx.insert(FarmerLedger).values({ TenantId, FarmerId: In.FarmerId, SeasonId: I.SeasonId, AmountMinor: -Take, Kind: "Recovery", ReferenceType: "Settlement", ReferenceId: `${In.SettlementId}:${I.Id}` })
+    await Tx.update(CreditIssues).set({ OpenMinor: sql`${CreditIssues.OpenMinor} - ${Take}`, Status: sql`CASE WHEN ${CreditIssues.OpenMinor} = ${Take} THEN 'Paid' ELSE 'Open' END` })
+      .where(and(eq(CreditIssues.TenantId, TenantId), eq(CreditIssues.Id, I.Id)))
+    await Tx.update(FarmerSeasonCredit).set({ UsedMinor: sql`${FarmerSeasonCredit.UsedMinor} - ${Take}` })
+      .where(and(eq(FarmerSeasonCredit.TenantId, TenantId), eq(FarmerSeasonCredit.FarmerId, In.FarmerId), eq(FarmerSeasonCredit.SeasonId, I.SeasonId)))
     Left -= Take
   }
-  if (Taken.length === 0) return 0n
-  const Inserted = await Tx.insert(FarmerLedger).values(Taken.map((T) => ({ TenantId, FarmerId: In.FarmerId, SeasonId: T.SeasonId, AmountMinor: -T.AmountMinor, Kind: "Recovery", ReferenceType: "Settlement", ReferenceId: `${In.SettlementId}:${T.IssueId}` })))
-    .onConflictDoNothing().returning({ ReferenceId: FarmerLedger.ReferenceId })
-  const Fresh = new Set(Inserted.map((R) => R.ReferenceId))
-  let Recovered = 0n
-  for (const T of Taken.filter((X) => Fresh.has(`${In.SettlementId}:${X.IssueId}`))) {
-    await Tx.update(CreditIssues).set({ OpenMinor: sql`${CreditIssues.OpenMinor} - ${T.AmountMinor}`, Status: sql`CASE WHEN ${CreditIssues.OpenMinor} = ${T.AmountMinor} THEN 'Paid' ELSE 'Open' END` })
-      .where(and(eq(CreditIssues.TenantId, TenantId), eq(CreditIssues.Id, T.IssueId), gte(CreditIssues.OpenMinor, T.AmountMinor)))
-    await Tx.update(FarmerSeasonCredit).set({ UsedMinor: sql`GREATEST(${FarmerSeasonCredit.UsedMinor} - ${T.AmountMinor}, 0)` })
-      .where(and(eq(FarmerSeasonCredit.TenantId, TenantId), eq(FarmerSeasonCredit.FarmerId, In.FarmerId), eq(FarmerSeasonCredit.SeasonId, T.SeasonId)))
-    Recovered += T.AmountMinor
-  }
-  return Recovered
+  await Tx.update(SettlementRecoveries).set({ RecoveredMinor: Cap - Left })
+    .where(and(eq(SettlementRecoveries.TenantId, TenantId), eq(SettlementRecoveries.SettlementId, In.SettlementId)))
+  return Cap - Left
 }
 ```
 
-It runs inside the settlement's transaction, after the settlement amount is final and before the payout to the farmer is created for `SettlementMinor − Recovered`. Open issues are locked oldest first in a fixed order, so two settlements of one farmer serialise. The reference per settlement and issue makes a retried job a no-op. Rolled-over issues keep their original `IssuedOn`, so they are recovered first, and decrement the new season's `UsedMinor` they were added to.
+It runs inside the settlement's transaction, after the settlement amount is final and before the payout to the farmer is created for `SettlementMinor − Recovered`. Open issues are locked oldest first in a fixed order, so two settlements of one farmer serialise. The `SettlementRecoveries` claim row (primary key `(TenantId, SettlementId)`) is taken first, so a retried or parallel run returns the first run's amount and allocates nothing more; per-issue ledger keys alone are not enough, because a retry sees smaller open amounts and would allocate to the next issue. Rolled-over issues keep their original `IssuedOn`, so they are recovered first, and decrement the new season's `UsedMinor` they were added to.
 
 Other stacks: any ORM with row locks; ERP receivables work if they keep the per-issue allocation and the guarded limit.
 

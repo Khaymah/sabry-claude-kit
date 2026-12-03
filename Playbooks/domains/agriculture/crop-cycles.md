@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - Area is an integer: `AreaSahm` for Egyptian land records (1 feddan = 24 qirat = 576 sahm; 1 qirat = 24 sahm), with square metres derived (1 feddan ≈ 4,200.83 m²) only for display; input "2 feddan 6 qirat 12 sahm" is parsed to 1,308 sahm at the edge.
-- `CropCycles(Id, TenantId, FarmId, PlotId, SeasonCode, CropId, Variety, PlantedOn, ClosedOn null, Status: Planned | Planted | Harvesting | Closed | Failed | Cancelled)` with `EXCLUDE USING gist ("TenantId" WITH =, "PlotId" WITH =, daterange("PlantedOn", "ClosedOn", '[]') WITH &&) WHERE ("Status" <> 'Cancelled')` (needs `btree_gist`; a null `ClosedOn` is open-ended).
+- `CropCycles(Id, TenantId, FarmId, PlotId, SeasonCode, CropId, Variety, PlantedOn, ClosedOn null, Status: Planned | Planted | Harvesting | Closed | Failed | Cancelled)` with `EXCLUDE USING gist ("TenantId" WITH =, "PlotId" WITH =, daterange("PlantedOn", "ClosedOn", '[]') WITH &&) WHERE ("Status" <> 'Cancelled')` (needs `btree_gist`; `PlantedOn` is `NOT NULL`, the planned date for a `Planned` cycle; a null `ClosedOn` is open-ended). The violation is `23P01`, read from `err.cause?.code ?? err.code` (drizzle-orm 0.44+ wraps the driver error) → `409 PLOT_BUSY`; log the code and a query label, never the raw error.
 - `HarvestRecords(Id, TenantId, CycleId, HarvestedOn, QuantityKg bigint, Grade, Kind: Original | Correction, CorrectsId null, Reason, RecordedBy, ClientMutationId)`; the app role has no `UPDATE` or `DELETE` on it; totals are `SUM("QuantityKg")`.
-- Field operations (`FieldOperations(Id, CycleId, Kind: Irrigation | Fertiliser | Spray | Labour | Machinery | Other, DoneOn, ProductId, QuantityBase, LabourDays, Notes)`) are append-only; inputs leave the store by `MoveStock(Reason = "Consumption", ReferenceType = "FieldOperation")` in the same transaction (`domains/inventory/stock-ledger.md`).
+- Field operations (`FieldOperations(Id, TenantId, CycleId, Kind: Irrigation | Fertiliser | Spray | Labour | Machinery | Other, DoneOn, ProductId, QuantityBase, LabourDays, Notes)`) are append-only; inputs leave the store by `MoveStock(Reason = "Consumption", ReferenceType = "FieldOperation")` in the same transaction (`domains/inventory/stock-ledger.md`).
 - Every query, UPDATE and DELETE filters `TenantId` and the user's farms; a plot or cycle id outside them → `404`. Quantities are integers within bounds (harvest 1 kg to 10,000 tonnes per record; dates not in the future, not before planting).
 
 ### Standard — adds
@@ -83,7 +83,7 @@ export async function RecordHarvest(Ctx: TCtx, In: { CycleId: string; HarvestedO
 }
 ```
 
-`Ctx.BranchIds` holds the user's farm ids here. A `null` return means the mutation was already recorded; the route answers with the stored row. A spray with no label row for the crop does not block, so the label table must be filled for every pesticide in the store (a data-quality check lists products without rows). `AreaSqm(576)` is 4,201 m²; the area of record stays in sahm.
+`Ctx.BranchIds` holds the user's farm ids here. `ProductLabelRules` is a tenant table like the others. A `null` return means the mutation was already recorded; the route answers with the stored row. A spray with no label row for the crop does not block, so the label table must be filled for every pesticide in the store (a data-quality check lists products without rows). `AreaSqm(576)` is 4,201 m²; the area of record stays in sahm.
 
 Other stacks: the same exclusion constraint and append-only tables; farm-management SaaS exports can be imported as `Original` rows.
 

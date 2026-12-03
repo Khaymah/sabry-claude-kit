@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `DonationPledges(Id, TenantId, DonorId, FundId, CampaignId null, AmountMinor, Currency, Frequency: Weekly | Monthly | Yearly, AnchorDay, NextDueOn date, Method: Card | FawryRef | StandingOrder | Collector, SavedCardId null, Status: Active | Paused | Cancelled | Ended, PauseReason, ConsentVersion, ConsentAt, Version)`.
+- `DonationPledges(Id, TenantId, DonorId, FundId, CampaignId null, AmountMinor, Currency, Frequency: Weekly | Monthly | Yearly, AnchorDay, NextDueOn date, Method: Card | FawryRef | StandingOrder | Collector, SavedCardId null, Status: Active | Paused | Cancelled | Ended, PauseReason, ConsentVersion, ConsentAt, Version)`; `Donations` status `Pending | Paid | Failed | Missed | Refunded`.
 - `Donations` has unique `(TenantId, PledgeId, DueOn) WHERE "PledgeId" IS NOT NULL`; this index, not an `if`, stops a second donation for one period.
 - Amount is validated at the edge: integer piasters, at least the tenant's minimum (default 10.00 EGP), at most 15 digits; a larger single charge than the owner's cap (default 100,000.00 EGP) is refused as a pledge and handled by staff.
 - The fund is loaded with the tenant filter and must be `Open`; unknown or foreign → `404 FUND_NOT_FOUND`, closed → `409 FUND_CLOSED`. The donation copies `FundId`; the donor's zakat stays zakat (`zakat-campaigns.md`).
@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - No catch-up: when the run finds several due dates behind (downtime, a paused card), it creates `Missed` rows for the older ones and charges only the latest; the donor is never charged for two periods in one day.
-- Soft declines retry at most twice over 7 days (owner's values); a hard decline or expired card sets the pledge `Paused` with `PauseReason = CardInvalid` and sends a pay link to update the card (`domains/payments-egypt/payment-links.md`); never switch to another saved card without consent.
+- Soft declines retry at most twice over 7 days (owner's values), then the donation is `Failed`; a hard decline or expired card sets the pledge `Paused` with `PauseReason = CardInvalid` and sends a pay link to update the card (`domains/payments-egypt/payment-links.md`); never switch to another saved card without consent.
 - `FawryRef`: one reference per due donation with an expiry (`domains/payments-egypt/fawry-reference-pay.md`); unpaid at expiry → `Missed`. `StandingOrder`: incoming bank lines are matched by the donor reference in `domains/accounting/bank-reconciliation.md`; a pledge without a matching line by day 10 is `Missed`, never invoiced.
 - `Collector`: the collector's receipt-book number is the receipt; cash sits on the collector's cash account until deposited, as officers' cash in `domains/fintech/microfinance-loans.md`.
 - Receipts: `NextNumber(Tx, TenantId, "DonationReceipt", Year)` with the Cairo year, taken last in the paying transaction; a refund issues a reversing receipt, the original stays.
@@ -39,7 +39,7 @@
 ### Advanced — adds
 
 - Run sharded by pledge id with an advisory lock per shard; provider calls throttled to the gateway's rate (`backend/reliability/outbound-calls.md`).
-- Card account updater refreshes expiry before the due date; Ramadan pledges carry `EndsOn` and a daily frequency for the last ten nights.
+- Card account updater refreshes expiry before the due date; Ramadan pledges add a `Daily` frequency and an `EndsOn` date for the last ten nights.
 
 ## Edge cases
 
@@ -73,26 +73,29 @@ export function NextDue(P: { Frequency: string; AnchorDay: number }, Day: string
   return `${NY}-${Pad(NM)}-${Pad(Math.min(P.AnchorDay, DaysInMonth(NY, NM)))}`
 }
 
-export async function RunPledge(Tx: TTx, PledgeId: string, TodayCairo: string) {
+export async function RunPledge(Tx: TTx, TenantId: string, PledgeId: string, TodayCairo: string) {
   const [P] = await Tx.select().from(DonationPledges)
-    .where(and(eq(DonationPledges.Id, PledgeId), eq(DonationPledges.Status, "Active"), lte(DonationPledges.NextDueOn, TodayCairo)))
+    .where(and(eq(DonationPledges.TenantId, TenantId), eq(DonationPledges.Id, PledgeId), eq(DonationPledges.Status, "Active"), lte(DonationPledges.NextDueOn, TodayCairo)))
     .for("update", { skipLocked: true })
   if (!P) return null
   const Due: string[] = []
-  for (let Day = P.NextDueOn; Day <= TodayCairo && Due.length < 400; Day = NextDue(P, Day)) Due.push(Day)
+  let Day = P.NextDueOn
+  while (Day <= TodayCairo && Due.length < 400) { Due.push(Day); Day = NextDue(P, Day) }
+  const CaughtUp = Day > TodayCairo
   const Row = (DueOn: string, Status: string) => ({ TenantId: P.TenantId, PledgeId: P.Id, DonorId: P.DonorId, FundId: P.FundId, DueOn, AmountMinor: P.AmountMinor, Currency: P.Currency, Status })
-  const Missed = Due.slice(0, -1)
+  const Missed = CaughtUp ? Due.slice(0, -1) : Due
   if (Missed.length) await Tx.insert(Donations).values(Missed.map((D) => Row(D, "Missed"))).onConflictDoNothing()
-  const [Donation] = await Tx.insert(Donations).values(Row(Due[Due.length - 1], "Pending")).onConflictDoNothing().returning({ Id: Donations.Id })
-  await Tx.update(DonationPledges).set({ NextDueOn: NextDue(P, Due[Due.length - 1]) })
+  await Tx.update(DonationPledges).set({ NextDueOn: Day })
     .where(and(eq(DonationPledges.TenantId, P.TenantId), eq(DonationPledges.Id, P.Id)))
+  if (!CaughtUp) return null
+  const [Donation] = await Tx.insert(Donations).values(Row(Due[Due.length - 1], "Pending")).onConflictDoNothing().returning({ Id: Donations.Id })
   if (!Donation) return null
   await EnqueueMany(Tx, P.TenantId, [{ Name: "Donation.Charge", Data: { DonationId: Donation.Id, Attempt: 1 }, DedupeKey: `DonationCharge:${Donation.Id}:1` }])
   return Donation.Id
 }
 ```
 
-The selection job lists due ids by the partial index and calls `RunPledge` in its own transaction per pledge, so one bad pledge rolls back alone. `Donation.Charge` loads the donation and pledge with `TenantId`, skips anything not `Pending`, and calls the provider with the stored amount. `NextDue` advances from the previous due date, never from today, so a late run does not shift the cycle.
+The selection job lists due `(TenantId, Id)` pairs by the partial index and calls `RunPledge` in its own transaction per pledge, so one bad pledge rolls back alone. A pledge more than 400 periods behind is marked `Missed` in chunks and charged only on the run that reaches today. `Donation.Charge` loads the donation and pledge with `TenantId`, skips anything not `Pending`, and calls the provider with the stored amount. `NextDue` advances from the previous due date, never from today, so a late run does not shift the cycle.
 
 Other stacks: the same unique `(PledgeId, DueOn)` with `INSERT … ON CONFLICT DO NOTHING` in any SQL client.
 

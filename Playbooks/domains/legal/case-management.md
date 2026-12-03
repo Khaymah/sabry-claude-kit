@@ -19,7 +19,7 @@ Privileged legal files start at Standard as soon as more than one lawyer uses th
 ### Minimum — always, never cut
 
 - `Matters(Id, TenantId, Number, ClientId, Title, PracticeArea, Status: Intake | Open | Suspended | Closed, ResponsibleLawyerId, OpenedOn, ClosedOn, Version)`; numbers from `NextNumber(Tx, TenantId, "Matter", Year)` with the Cairo year.
-- `MatterMembers(TenantId, MatterId, UserId, Role, AddedBy, AddedAt, RemovedAt null)`; access predicate: active membership, or `Matters.ReadAll` and no `MatterWalls(MatterId, UserId)` row. Anything else → `404 MATTER_NOT_FOUND`, also for ids of another tenant.
+- `MatterMembers(TenantId, MatterId, UserId, Role, AddedBy, AddedAt, RemovedAt null)` with partial unique `(TenantId, MatterId, UserId) WHERE "RemovedAt" IS NULL`; access predicate: active membership, or `Matters.ReadAll` and no `MatterWalls(TenantId, MatterId, UserId)` row. Anything else → `404 MATTER_NOT_FOUND`, also for ids of another tenant.
 - The same predicate wraps lists, global search, counts, exports, the calendar and document search; a search total never counts matters the user cannot open.
 - Documents live in private storage (`backend/files/uploads.md`); a download is a signed URL of at most 60 seconds issued after the predicate (`backend/files/signed-urls-storage.md`), and the open writes `MatterAccessLogs(TenantId, MatterId, UserId, Action, EntityId, RequestId, At)` in the same transaction, failing closed.
 - `CourtCases(Id, TenantId, MatterId, CourtId, Circuit, CaseNo, CaseYear, Degree: FirstInstance | Appeal | Cassation | Execution | Other, Status)` with unique `(TenantId, CourtId, CaseNo, CaseYear, Degree)`; numbers validated at the edge (case number 1–9 digits, year 1950 to next year).
@@ -27,8 +27,8 @@ Privileged legal files start at Standard as soon as more than one lawyer uses th
 
 ### Standard — adds
 
-- Conflict check at intake: search clients, opponents and related parties by `NameKeyV2` (`domains/egypt/arabic-text-search.md`), national ID or commercial-register hash; results and the partner's decision are stored on `ConflictChecks(MatterId, Query, Hits jsonb, Decision: Clear | Waived | Refused, DecidedBy, Reason)`. `Intake → Open` requires a `Clear` or `Waived` decision → else `409 CONFLICT_CHECK_REQUIRED` (`backend/workflows/state-machines.md`).
-- Parties: `MatterParties(MatterId, PartyId, Role: Client | Opponent | OpponentLawyer | Witness | Expert)`; opponents are searchable for conflicts even after the matter closes.
+- Conflict check at intake: search clients, opponents and related parties by `NameKeyV2` (`domains/egypt/arabic-text-search.md`), national ID or commercial-register hash; results and the partner's decision are stored on `ConflictChecks(Id, TenantId, MatterId, Query, Hits jsonb, Decision null: Clear | Waived | Refused, DecidedBy, Reason)`. `Intake → Open` requires a `Clear` or `Waived` decision → else `409 CONFLICT_CHECK_REQUIRED` (`backend/workflows/state-machines.md`).
+- Parties: `MatterParties(TenantId, MatterId, PartyId, Role: Client | Opponent | OpponentLawyer | Witness | Expert)`; opponents are searchable for conflicts even after the matter closes.
 - Powers of attorney: `PowersOfAttorney(Id, TenantId, ClientId, Number, Letter, Year, NotaryOffice, Scope, IssuedOn, RevokedOn)` linked to the lawyers they name; acting in a court case shows a warning when no unrevoked power covers the lawyer and the client.
 - Documents carry versions (`backend/files/document-versions.md`) and a `SharedWithClient` flag; the client portal lists only those, for the client's own matters.
 - Removing a member sets `RemovedAt`; access ends on the next request; URLs already issued expire within 60 seconds.
