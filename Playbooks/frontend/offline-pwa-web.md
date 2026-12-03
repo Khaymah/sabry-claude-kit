@@ -2,7 +2,7 @@
 
 - **Situation:** "make it installable", "add to home screen", a web app used in shops or warehouses with weak internet, "it shows the dinosaur when the network drops", service worker, "users still see the old version after deploy", "queue the order and send it when online" from a browser.
 - **Skip when:** real offline-first work with a local database, many offline edits and conflicts (a native or Capacitor app per `mobile/offline-sync.md`), or the app is only ever used online on desktop.
-- **Decision:** a service worker (Serwist for Next.js) precaches the built static assets and an offline fallback page, uses network-first for navigations and never caches authenticated API responses or per-user HTML by default; offline writes, when needed, go to an IndexedDB outbox where each item carries an idempotency key and is replayed in order when back online. A new version waits and asks the user to reload. The project's existing service worker setup and caching rules win over the defaults below; no personal or other-user data left in caches after logout and idempotent replay stay absolute.
+- **Decision:** a service worker (Serwist for Next.js) precaches the built static assets and an offline fallback page, sends navigations to the network with the offline page as fallback, and never caches authenticated API responses or per-user HTML by default; offline writes, when needed, go to an IndexedDB outbox where each item carries an idempotency key and is replayed in order when back online. A new version waits and asks the user to reload. The project's existing service worker setup and caching rules win over the defaults below; no personal or other-user data left in caches after logout and idempotent replay stay absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `manifest.webmanifest` with `name`, `short_name` (Arabic and English per locale build or a neutral name), `start_url`, `display: "standalone"`, `dir`, `lang`, icons 192 and 512 plus a maskable icon.
-- The service worker is served from the root with `Cache-Control: no-cache` so updates are found; static hashed assets are precached; navigations are network-first with a 3 s timeout, then the offline page.
+- The service worker is served from the root with `Cache-Control: no-cache` so updates are found; static hashed assets are precached; navigations go to the network with a 3 s timeout and fall back to the offline page, never to cached per-user HTML.
 - Never cache responses that carry personal data, tokens or `Set-Cookie`; API routes default to network-only. Logout deletes every cache and IndexedDB store holding user data (`caches.keys()` then `caches.delete`).
 - Show the connection state: an offline banner from `navigator.onLine` plus failed-request detection (`onLine` lies on captive Wi-Fi).
 - Money-moving actions (payments, refunds, transfers) never queue offline; the button says "needs connection" (`optimistic-ui.md`).
@@ -52,7 +52,7 @@
 | Captive portal Wi-Fi: `navigator.onLine` is true but requests fail | Failed fetches mark the app offline; replay waits for a successful health check |
 | Storage quota hit on a 16 GB phone | Cached reads evicted first; outbox kept; the user is told when the outbox itself cannot be written |
 | Data at 100×: shop tablet offline for a full day with 600 queued sales | Outbox holds 600 small records (well under 5 MB); replay is sequential at about 10 per second with the server deduping; the UI shows "312 of 600 sent" |
-| Twice / parallel: two tabs both start replaying the outbox | A Web Lock (`navigator.locks.request("Outbox")`) lets only one tab replay; the other waits |
+| Twice / parallel: two tabs both start replaying the outbox | A Web Lock (`navigator.locks.request("Outbox")`) lets only one tab replay; the other skips this round (`ifAvailable`) and runs on its next trigger; each item is still sent once |
 
 ## Example — Standard, Next.js + Serwist + idb
 
@@ -66,8 +66,8 @@ const Serwist = new SerwistApp({
   navigationPreload: true,
   runtimeCaching: [
     { matcher: ({ url }) => url.pathname.startsWith("/api/"), handler: new NetworkOnly() },
-    { matcher: ({ request }) => request.mode === "navigate", handler: new NetworkFirst({ cacheName: "Pages", networkTimeoutSeconds: 3, plugins: [new ExpirationPlugin({ maxEntries: 20 })] }) },
-    { matcher: ({ request }) => ["style", "script", "font", "image"].includes(request.destination), handler: new StaleWhileRevalidate({ cacheName: "Static" }) },
+    { matcher: ({ request }) => request.mode === "navigate", handler: new NetworkOnly({ networkTimeoutSeconds: 3 }) },
+    { matcher: ({ sameOrigin, url, request }) => sameOrigin && url.pathname.startsWith("/_next/static/") && ["style", "script", "font", "image"].includes(request.destination), handler: new StaleWhileRevalidate({ cacheName: "Static", plugins: [new ExpirationPlugin({ maxEntries: 200 })] }) },
   ],
   fallbacks: { entries: [{ url: "/offline", matcher: ({ request }) => request.mode === "navigate" }] },
 })
@@ -101,7 +101,7 @@ export function ReplayOutbox(Db: IDBPDatabase<OutboxDb>) {
 }
 ```
 
-`SerwistApp` is the `Serwist` class from `serwist` imported under that name; the plugin and handler classes come from the same package. The outbox database name includes the `UserId`, and logout deletes it with the caches. Other stacks: Workbox directly in Vite or CRA apps; Capacitor apps with SQLite follow `mobile/offline-sync.md`.
+`SerwistApp` is the `Serwist` class from `serwist` imported under that name; the plugin and handler classes come from the same package (check your Serwist version's option names); `/offline` must be in the precache list so the fallback works on first offline load. Cross-origin images (signed storage URLs, avatars) are never runtime-cached. Cached reads for the signed-in user (Standard) are an explicit per-user IndexedDB store, not a navigation cache. The outbox database name includes the `UserId`, and logout deletes it with the caches. Other stacks: Workbox directly in Vite or CRA apps; Capacitor apps with SQLite follow `mobile/offline-sync.md`.
 
 ## Verify
 

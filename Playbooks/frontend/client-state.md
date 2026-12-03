@@ -45,7 +45,7 @@
 | Two users render pages on the same server instance at the same time | Each request has its own store from the provider; no value set for user A appears in user B's HTML |
 | Persisted cart from user A, user B logs in on the same browser | Keys carry `UserId`; logout cleared A's keys; B starts empty or with B's own server cart |
 | Attacker edits `localStorage` to set `IsAdmin: true` or a price of 1 | No effect: the UI reads permissions from the server session and prices from the API; the API enforces both |
-| URL `?Page=-5&Size=100000&Sort=Password` | Schema falls back to `Page=1`, `Size=50`, default sort; the server also rejects out-of-range values with 400 |
+| URL `?Page=-5&Size=100000&Sort=Password` | Schema falls back to `Page=1`, `Size=20`, default sort; the server also rejects out-of-range values with 400 |
 | Persisted store written by an older release with a renamed field | `migrate` maps it, or the version mismatch drops it; the app never crashes on `undefined` |
 | `localStorage` throws (Safari private mode, quota full) | Store works in memory for the session; no crash, a warning is logged once |
 | Theme stored only in `localStorage` | First paint flashes the wrong theme; fixed by a cookie read on the server |

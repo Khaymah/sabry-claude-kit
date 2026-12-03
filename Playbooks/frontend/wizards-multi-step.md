@@ -18,7 +18,7 @@
 
 - One form instance above the steps (`FormProvider`); steps are views over it. Unmounting a step never loses its values (`shouldUnregister: false`, the default).
 - Next validates only the current step's fields (`trigger(StepFields)`); Back never validates and never loses input.
-- The final submit sends the whole object; the server validates everything again with the full schema and maps errors back to `{ Step, Field }` so the wizard jumps to the first step with an error (`forms.md`).
+- The final submit sends the whole object; the server validates everything again with the full schema and answers `400 VALIDATION_FAILED` with `Details: [{ Field, Code }]` (`backend/api/error-format.md`); the wizard maps each field to its step through the step list and jumps to the first step with an error (`forms.md`).
 - Submit is single-flight with an `Idempotency-Key` created when the wizard opens; a double click or a retry creates one record (`backend/reliability/idempotency.md`).
 - Prices, totals, eligibility and stock shown on a review step come from the server for the current answers, never computed only in the browser.
 
@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | User edits the URL to `?Step=review` on first load | Redirect (`replace`) to the first incomplete step; review never renders with missing answers |
-| Attacker skips the client and POSTs a submission missing the address step or with a forged `Price` | Server full-schema validation returns `400 { Errors: [{ Step: "address", Field, Code }] }`; `Price` is not an input field and is recomputed on the server |
+| Attacker skips the client and POSTs a submission missing the address step or with a forged `Price` | Server full-schema validation returns `400 VALIDATION_FAILED` with `Details: [{ Field: "Street", Code }]`; the wizard opens the address step; `Price` is not in the schema, is stripped and recomputed on the server |
 | Draft id of another user or tenant in the URL | Draft load is owner- and tenant-scoped: `404 DRAFT_NOT_FOUND`; the wizard starts fresh |
 | User presses browser Back on step 3 | Goes to step 2 with all values kept; no validation error shown |
 | User changes the plan on step 1 after filling the add-ons on step 3 | Add-ons no longer valid for the new plan are cleared with a notice; step 3 is marked incomplete |
@@ -87,13 +87,15 @@ export function OnboardingWizard({ Draft }: { Draft: { Id: string; Version: numb
   }
   const Submit = Form.handleSubmit(async (Values) => {
     const Result = await PostJson<SubmitResult>("/api/onboarding", Values, { "Idempotency-Key": IdempotencyKey })
-    if (!Result.Ok) {
-      Result.Errors.forEach((E) => Form.setError(E.Field as keyof Onboarding, { type: "server", message: T(E.Code) }))
-      const ErrorStep = Steps.findIndex((S) => S.Id === Result.Errors[0]?.Step)
+    if (!Result.Success) {
+      const Details = Result.Error.Details ?? []
+      Details.forEach((D) => Form.setError(D.Field as keyof Onboarding, { type: "server", message: T(D.Code) }))
+      if (!Details.length) Form.setError("root", { message: T(Result.Error.Code) })
+      const ErrorStep = Steps.findIndex((S) => Details.some((D) => (S.Fields as ReadonlyArray<string>).includes(D.Field.split(".")[0])))
       if (ErrorStep !== -1) Router.push(`?Step=${Steps[ErrorStep].Id}`)
       return
     }
-    Router.replace(`/onboarding/done?Id=${Result.Id}`)
+    Router.replace(`/onboarding/done?Id=${Result.Data.Id}`)
   })
 
   return (
@@ -110,7 +112,7 @@ export function OnboardingWizard({ Draft }: { Draft: { Id: string; Version: numb
 }
 ```
 
-The server's error shape here uses the step id (`{ Step: "address", Field, Code }`); a project that returns step numbers maps them the same way. `OnboardingSchema` is a `z.object` from the shared package (`forms.md`). Other stacks: Formik or TanStack Form keep the same one-instance, per-step-trigger, URL-step rules.
+`SubmitResult` follows `backend/api/error-format.md` (`{ Success, Data }` or `{ Success: false, Error: { Code, Details } }`); a project with its own error shape maps it the same way. Non-field errors (`409 PRICE_CHANGED`, `409 DRAFT_SUBMITTED`) land in the form-level alert. `OnboardingSchema` is a `z.object` from the shared package (`forms.md`). Other stacks: Formik or TanStack Form keep the same one-instance, per-step-trigger, URL-step rules.
 
 ## Verify
 

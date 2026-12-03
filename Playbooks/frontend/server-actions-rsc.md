@@ -29,7 +29,7 @@
 - One `Action(Schema, Permission, Handler)` wrapper does session, permission, parse, tenant context and error mapping, so no action can skip a step; a test lists every exported action and asserts it is wrapped.
 - Money-moving or create actions take an `IdempotencyKey` from the form (created once per form open) and dedupe on the server (`backend/reliability/idempotency.md`).
 - Closure values captured by an inline action are encrypted but still sent to the browser and back: never capture a secret or an authorisation decision; re-derive it inside the action.
-- After a write, `revalidateTag` for the affected tenant-scoped tag (`Orders:<TenantId>`), not `revalidatePath("/", "layout")`.
+- After a write, expire the affected tenant-scoped tag (`Orders:<TenantId>`), not `revalidatePath("/", "layout")`: `revalidateTag(Tag)` in Next.js 15; in Next.js 16 `updateTag(Tag)` inside the action (read-your-writes) or `revalidateTag(Tag, "max")`. Check your version.
 - Per-user or per-tenant data is never cached without the scope in the key: `use cache` / `unstable_cache` keys include `TenantId` and, for user data, `UserId`; pages that read `cookies()` stay dynamic.
 - Parallelise independent reads in a server component with `Promise.all`; never await one query per child component in a loop (N+1 across components); pass the parent's data down or batch with a per-request `cache()` loader.
 - Keep `serverActions.bodySizeLimit` at the default 1 MB; files go through presigned uploads (`file-upload-ui.md`), never through an action body.
@@ -53,7 +53,7 @@
 | Action called with a 5 MB JSON body | Rejected by the body size limit before the handler runs |
 | Old tab posts to an action id removed by a new deploy | Action not found; the client shows "the page was updated, reload" and reloads once |
 | `use cache` on a function that reads `TenantId` from a closure but not its arguments | Bug: cache key misses the tenant; the tenant id is an explicit argument so it is part of the key |
-| Data at 100×: a page of 200 orders, each row a server component that loads its customer | One query with a join or one `inArray` batch for the 200 customers; never 200 queries |
+| Data at 100×: a page of 100 orders (the list cap), each row a server component that loads its customer | Two queries in all: the page (`LIMIT 100`) and one `inArray` batch (or a join) for its customers through a per-request `cache()` loader; never 100 queries |
 | Twice / parallel: refund action fired twice by a double click | Second call returns the stored result of the first by `IdempotencyKey`; one refund row |
 
 ## Example — Standard, Next.js + Drizzle
@@ -79,7 +79,7 @@ export function Action<S extends z.ZodTypeAny, R>(Schema: S, Permission: string,
       return { Ok: true, Data: await Handler(Parsed.data, Session) }
     } catch (Error) {
       if (Error instanceof AppError) return { Ok: false, Code: Error.Code }
-      Logger.error({ Action: Handler.name, TenantId: Session.TenantId }, "action failed")
+      Logger.error({ Permission, TenantId: Session.TenantId, Err: Error }, "action failed")
       return { Ok: false, Code: "INTERNAL" }
     }
   }

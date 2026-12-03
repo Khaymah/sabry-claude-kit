@@ -42,14 +42,14 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Attacker renames `evil.html` to `scan.pdf` and uploads | Client accepts by extension; the server's `complete` detects HTML from the bytes, returns `422 FILE_TYPE_NOT_ALLOWED`, row `Rejected`; UI shows "file type not allowed" |
-| Attacker reuses a presigned URL from another tenant's upload | The URL is bound to a key the server generated for that tenant; `complete` with a `FileId` of another tenant returns 404 |
+| Attacker renames `evil.html` to `scan.pdf` and uploads | Client accepts by extension; the server's `complete` detects HTML from the bytes, returns `400 FILE_NOT_ALLOWED` and deletes the stored object; the row never becomes `Ready`; UI shows "file type not allowed" |
+| Attacker reuses a presigned URL from another tenant's upload | The URL is bound to a key the server generated for that tenant; `complete` with a `FileId` of another tenant or user returns `404 FILE_NOT_FOUND`; nothing is read or deleted |
 | User drops 40 files at once | 3 upload at a time, 37 `Queued`; count above the limit (default 20) is refused before any upload starts with the limit in the message |
 | 120 MB video at 2 Mbps on mobile, connection drops at 70% | Multipart: the failed part retries; completed parts are not resent; the bar continues from 70% |
 | Tab reloaded during a 2 GB upload | Advanced: reselecting the file resumes from the uploaded parts; Standard: the server row stays `Pending` and the cleanup job removes it |
 | Presigned URL expires during a long queue | First `403` from storage triggers one fresh URL request and a retry; never an endless loop |
 | User cancels at 40% | Transfer aborted, server row `Cancelled`, multipart aborted so storage holds no orphan parts; the form no longer references it |
-| File of 0 bytes, or above the 50 MB limit for avatars | Refused in the browser with the limit shown; the server also rejects (`422`) if the client check is bypassed |
+| File of 0 bytes, or above the purpose's limit (5 MB for avatars) | Refused in the browser with the limit shown; the server also rejects with `400 FILE_NOT_ALLOWED` if the client check is bypassed |
 | Data at 100×: 500 photos in one batch upload page | Concurrency 3, thumbnails generated lazily with `createImageBitmap` for visible rows only, the list virtualised; memory stays under a few hundred MB |
 | Twice / parallel: user drops the same file twice | Second one is flagged "already added" by fingerprint and skipped; if both reach `complete`, the server's conditional update makes the second a no-op |
 | `complete` succeeds but the record save fails | File stays `Ready` but unlinked; the form keeps the file id and retries the save; the orphan job removes it if never linked |
@@ -58,10 +58,10 @@
 
 ```tsx
 export async function UploadOne(File: File, Purpose: string, OnProgress: (Percent: number) => void, Signal: AbortSignal) {
-  const Slot = await PostJson<{ FileId: string; Url: string; Headers: Record<string, string> }>("/api/files", {
-    Purpose, Name: File.name.slice(0, 200), SizeBytes: File.size, MimeType: File.type,
+  const Slot = await PostJson<{ FileId: string; UploadUrl: string }>("/api/files", {
+    Purpose, Name: File.name.slice(0, 200), SizeBytes: File.size, ContentType: File.type,
   }, Signal)
-  await PutWithProgress(Slot.Url, Slot.Headers, File, OnProgress, Signal)
+  await PutWithProgress(Slot.UploadUrl, { "Content-Type": File.type }, File, OnProgress, Signal)
   const Result = await PostJson<{ Status: "Ready" | "Processing" }>(`/api/files/${Slot.FileId}/complete`, {}, Signal)
   return { FileId: Slot.FileId, Status: Result.Status }
 }
@@ -97,7 +97,7 @@ export async function RunLimited<T>(Tasks: Array<() => Promise<T>>, Limit = 3) {
 }
 ```
 
-Each task wraps `UploadOne` with the retry backoff and the fresh-URL-on-403 rule and writes its state (`Uploading n%`, `Ready`, `Failed`, `Cancelled` on `AbortError`) into the queue's state; one `AbortController` per file powers Cancel. Other stacks: Uppy with the AWS S3 plugin implements the same queue, multipart and resume; keep the server `complete` step.
+The `Content-Type` sent on the `PUT` must equal the one signed by `POST /files` (`backend/files/uploads.md`), or storage answers `403`. Each task wraps `UploadOne` with the retry backoff and the fresh-URL-on-403 rule and writes its state (`Uploading n%`, `Ready`, `Failed`, `Cancelled` on `AbortError`) into the queue's state; one `AbortController` per file powers Cancel. Other stacks: Uppy with the AWS S3 plugin implements the same queue, multipart and resume; keep the server `complete` step.
 
 ## Verify
 

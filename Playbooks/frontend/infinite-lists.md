@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Cursor (keyset) pagination, never offset, for any feed that receives new rows: offset skips or repeats items when rows are inserted while scrolling.
-- The cursor is opaque to the client (base64 of the sort key and id); the server validates it and the page size (`Limit` 1–50, default 20) and returns 400 on a malformed cursor.
+- The cursor is opaque to the client (base64 of the sort key and id); the server validates it and the page size (`Limit` default 20, max 100 per `backend/api/pagination.md`) and returns `400 INVALID_CURSOR` on a malformed cursor; the client asks for 20.
 - Query key holds the scope and every filter (`data-fetching.md`); a filter change starts a new list from the first page, never appends to the old one.
 - Render a real end state ("You've reached the end") when `hasNextPage` is false, and the error state with Retry for a failed page without dropping loaded pages (`four-states.md`).
 - Keep a focusable "Load more" button as the fallback for keyboard and screen-reader users; auto-loading never traps focus or hides the footer forever.
@@ -27,7 +27,7 @@
 - Sentinel observed with `rootMargin: "800px"` so the next page starts before the user hits the end; ignore the trigger while `isFetchingNextPage`.
 - Deduplicate by id when flattening pages (`new Map` keyed by `Id`); a row that moved between pages appears once.
 - Virtualise with `useVirtualizer` (`estimateSize`, `measureElement` for variable heights, `overscan` 5) once the list can exceed 200 rows.
-- `maxPages` (default 10 pages × 20 rows in view memory) with `getPreviousPageParam`, so a long scroll does not keep thousands of rows in memory.
+- `maxPages` (default 10 pages × 20 rows in memory) with `getPreviousPageParam`, which needs the API to return `PrevCursor` (`backend/api/pagination.md` Advanced), so a long scroll does not keep thousands of rows in memory.
 - Scroll restoration on Back: keep the query in cache (`gcTime` 5 minutes) and store the scroll offset per list key in `sessionStorage`; restore after the first render. Never refetch from page 1 on Back.
 - New items for a feed sorted newest-first show a "3 new items" pill at the top; clicking it refetches the first page. Never shift the content under the user's finger.
 - Images in rows have width and height (or aspect ratio) so the virtualiser measures correctly and nothing jumps.
@@ -44,7 +44,7 @@
 |---|---|
 | Attacker sends a crafted cursor (`eyJJZCI6Ii0xIn0=`, SQL text, 10 KB string) | Server decodes and validates it with a schema; malformed or oversized cursor returns `400 INVALID_CURSOR`; values are bound as parameters |
 | Cursor built from tenant A's row replayed with tenant B's session | Query still filters by the session's tenant; the cursor only positions the scan, so no tenant A row is returned |
-| `Limit=100000` in the request | Clamped or rejected (`400`) by the server; the client never asks for more than 50 |
+| `Limit=100000` in the request | Rejected with `400` (or capped at 100) by the server schema; the client always asks for 20 |
 | Ten new items inserted while the user is on page 4 | Cursor continues from the last seen key: no duplicates, no skips; the pill shows "10 new" at the top |
 | An item on screen is deleted on the server | Next refetch removes it; dedupe prevents a ghost duplicate from a later page |
 | Sentinel visible on first render because the first page is short | Next page loads once, then stops when `hasNextPage` is false; no request loop on an empty page |

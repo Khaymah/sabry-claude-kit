@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Keep previous results while loading the next term (`placeholderData: (Previous) => Previous`) with a subtle loading marker, so the list does not flash empty.
+- Keep previous results while loading the next term (`placeholderData` that returns the previous data only when the previous key has the same scope prefix, as in `data-fetching.md`) with a subtle loading marker, so the list does not flash empty and never shows another company's hits.
 - Combobox pattern: `role="combobox"` with `aria-expanded`, `aria-controls`, `aria-activedescendant`; options `role="option"` with `aria-selected`; Up/Down move, Enter picks, Escape closes; result count announced politely (`accessibility.md`).
 - Ignore keystrokes during IME composition (`isComposing`) and search on `compositionend`.
 - Send the raw text; normalise Arabic on the server (alef forms, ta marbuta, ya, diacritics, Arabic-Indic digits) so `احمد` finds `أحمد` and `٠١٠` finds `010`.
@@ -35,7 +35,7 @@
 ### Advanced — adds
 
 - Global search returns grouped results per entity, each group permission-checked on the server; hidden entities are not counted.
-- Recent searches are per user, stored on the server or in local storage without personal data of others, and cleared on logout.
+- Recent searches are per user and stored on the server (terms can hold phones or names, which never go to `localStorage`, `client-state.md`); cleared on logout.
 - Log search terms for analytics without the user id where they may contain personal data (phones, national ids).
 
 ## Edge cases
@@ -75,15 +75,11 @@ export function CustomerPicker({ OnPick }: { OnPick: (Customer: CustomerHit) => 
     queryKey: [...CustomerKeys.All(Scope), "Search", Term],
     queryFn: ({ signal }) => GetJson<CustomerHit[]>(`/api/customers/search?Q=${encodeURIComponent(Term)}&Limit=10`, signal),
     enabled: Term.length >= 2,
-    placeholderData: (Previous) => Previous,
+    placeholderData: (Previous, PreviousQuery) => PreviousQuery?.queryKey.slice(0, 3).join() === CustomerKeys.All(Scope).slice(0, 3).join() ? Previous : undefined,
     staleTime: 30_000,
   })
   const Hits = Term.length >= 2 ? Query.data ?? [] : []
-  const Pick = (Hit?: CustomerHit) => {
-    if (!Hit) return
-    OnPick(Hit)
-    SetInput("")
-  }
+  const Pick = (Hit?: CustomerHit) => { if (Hit) { OnPick(Hit); SetInput("") } }
 
   return (
     <div>
@@ -94,7 +90,7 @@ export function CustomerPicker({ OnPick }: { OnPick: (Customer: CustomerHit) => 
         onChange={(E) => { SetInput(E.target.value); SetActive(0) }}
         onKeyDown={(E) => {
           if (E.nativeEvent.isComposing) return
-          if (E.key === "ArrowDown") SetActive((A) => Math.min(A + 1, Hits.length - 1))
+          if (E.key === "ArrowDown") SetActive((A) => Math.max(0, Math.min(A + 1, Hits.length - 1)))
           if (E.key === "ArrowUp") SetActive((A) => Math.max(A - 1, 0))
           if (E.key === "Enter") { E.preventDefault(); Pick(Hits[Active]) }
           if (E.key === "Escape") SetInput("")

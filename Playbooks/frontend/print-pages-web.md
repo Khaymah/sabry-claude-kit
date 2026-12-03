@@ -51,7 +51,7 @@
 | User prints from the regular screen with Ctrl+P | Screen `@media print` rules hide the shell and link to the print route; the document still prints cleanly |
 | Invoice edited after issue, user reprints | Issued invoices are immutable; the print shows the issued data, a credit note is a separate document |
 | Letter-size paper in the printer, page set to A4 | Margins of 12 mm keep content inside both; the owner's paper size wins if stated |
-| Data at 100×: print 500 delivery notes for today's dispatch | One server-built PDF job; the browser downloads one file; never 500 print routes loaded in the browser |
+| Data at 100×: print 500 delivery notes for today's dispatch | One server-built PDF job rendering in batches of 50 documents, lines loaded with one tenant-filtered `inArray` query per batch; the browser downloads one file; never 500 print routes loaded in the browser |
 | Twice / parallel: print button pressed twice | The second press is ignored while the print dialog is open (`afterprint` resets the flag); one dialog |
 
 ## Example — Standard, Next.js

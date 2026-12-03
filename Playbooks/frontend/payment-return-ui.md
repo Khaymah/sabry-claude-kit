@@ -52,7 +52,7 @@
 | Customer pays, then presses Back to the checkout page | Checkout loads the order status; already `Paid` redirects to the order page; no second Pay button |
 | 3-D Secure abandoned, customer returns hours later | Attempt `Expired` server-side; checkout offers a fresh Pay that creates a new attempt |
 | Fawry code shown at 23:50, expires "tomorrow 23:50" | Expiry rendered from the server's instant in `Africa/Cairo` with the date; DST handled by `Intl`, never a fixed +02:00 |
-| Data at 100×: 2,000 customers on the return page during a sale | Polling backs off to 5 s and stops at 2 minutes; the status endpoint is a primary-key read of one row with a 1 s cache; about 400 requests/s at peak, not unbounded |
+| Data at 100×: 2,000 customers on the return page during a sale | Polling backs off to 5 s and stops at 2 minutes; the status endpoint is a primary-key read of one row with a 1 s cache; at most 1,000 requests/s if all 2,000 are in their first 20 s, 400/s after, zero after 2 minutes |
 | Twice / parallel: return page open in two tabs | Both poll the same status; both show Paid once it is; nothing is created by viewing |
 
 ## Example — Standard, Next.js + TanStack Query
@@ -71,31 +71,37 @@ export function PayButton({ OrderId, Method }: { OrderId: string; Method: "Card"
   )
 }
 
-const FinalStatuses = new Set(["Paid", "Failed", "Expired", "Cancelled"])
+type PublicStatus = "Pending" | "Paid" | "Failed" | "Expired" | "Cancelled" | "NeedsSupport"
+const FinalStatuses = new Set<string>(["Paid", "Failed", "Expired", "Cancelled", "NeedsSupport"])
 
 export function PaymentReturn({ OrderId }: { OrderId: string }) {
   const StartedAt = useRef(Date.now())
+  const [TimedOut, SetTimedOut] = useState(false)
   const Status = useQuery({
     queryKey: ["PaymentStatus", OrderId],
-    queryFn: ({ signal }) => GetJson<{ Status: string; Reason?: string; OrderNo: string }>(`/api/orders/${OrderId}/payment-status`, signal),
+    queryFn: ({ signal }) => GetJson<{ Status: PublicStatus; Reason?: string; OrderNo: string }>(`/api/orders/${OrderId}/payment-status`, signal),
     refetchInterval: (Q) => {
-      const Elapsed = Date.now() - StartedAt.current
-      if (FinalStatuses.has(Q.state.data?.Status ?? "") || Elapsed > 120_000) return false
-      return Elapsed < 20_000 ? 2_000 : 5_000
+      if (TimedOut || FinalStatuses.has(Q.state.data?.Status ?? "")) return false
+      return Date.now() - StartedAt.current < 20_000 ? 2_000 : 5_000
     },
   })
   const Router = useRouter()
-  useEffect(() => Router.replace(`/checkout/return?Order=${encodeURIComponent(OrderId)}`), [OrderId, Router])
+  useEffect(() => { Router.replace(`/checkout/return?Order=${encodeURIComponent(OrderId)}`) }, [OrderId, Router])
+  useEffect(() => {
+    const Timer = setTimeout(() => SetTimedOut(true), 120_000)
+    return () => clearTimeout(Timer)
+  }, [])
   if (Status.isError) return <StatusError OnRetry={() => Status.refetch()} />
   const Value = Status.data?.Status
   if (Value === "Paid") return <PaidView OrderNo={Status.data!.OrderNo} />
-  if (Value === "Failed" || Value === "Expired") return <FailedView Reason={Status.data!.Reason} OrderId={OrderId} />
-  if (Date.now() - StartedAt.current > 120_000) return <StillProcessing OrderNo={Status.data?.OrderNo} />
+  if (Value === "Failed" || Value === "Expired" || Value === "Cancelled") return <FailedView Reason={Status.data!.Reason} OrderId={OrderId} />
+  if (Value === "NeedsSupport") return <ContactSupport OrderNo={Status.data!.OrderNo} />
+  if (TimedOut) return <StillProcessing OrderNo={Status.data?.OrderNo} />
   return <Confirming />
 }
 ```
 
-The `replace` drops the gateway's query parameters from the address bar and history. The `/payments` route reads the total from the order under the tenant filter and reuses a live attempt (`gateway-checkout.md`). Other stacks: Stripe's `confirmPayment` with `return_url` follows the same return-page rule; React Native opens the gateway in an in-app browser and polls the same endpoint.
+The status endpoint maps internal attempt statuses to this public set: `Mismatch`, `PaidOnClosedOrder` and `Duplicate` (`gateway-checkout.md`) become `NeedsSupport`, never `Paid` or `Failed`. The 2-minute timer is component state, so the page switches to "still processing" even when the last poll changed nothing. The `replace` drops the gateway's query parameters from the address bar and history. The `/payments` route reads the total from the order under the tenant filter and reuses a live attempt (`gateway-checkout.md`). Other stacks: Stripe's `confirmPayment` with `return_url` follows the same return-page rule; React Native opens the gateway in an in-app browser and polls the same endpoint.
 
 ## Verify
 

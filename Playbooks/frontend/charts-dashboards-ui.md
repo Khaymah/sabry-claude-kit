@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Never download raw orders to sum them in the browser. The tile endpoint aggregates on the server under the tenant and scope filter (`backend/reporting/dashboards-kpis.md`).
-- Amounts arrive as integer minor units (or the project's existing wire type) and are formatted once with a cached `Intl.NumberFormat("ar-EG" | "en-EG", { style: "currency", currency })`; never `toFixed` on floats (`backend/data/money.md`, `rtl-i18n.md`).
+- Amounts arrive as integer minor units (or the project's existing wire type) and are formatted once with a cached `Intl.NumberFormat("ar-EG" | "en-US", { style: "currency", currency })`; never `toFixed` on floats (`backend/data/money.md`, `rtl-i18n.md`).
 - Missing data and zero are different: the server sends `0` for a day with no sales and `null` for a day not computed yet; the chart draws a gap for `null`, never a drop to zero.
 - Each tile shows its `AsOf` time and has its own Loading, Error with Retry and Empty state; one failing tile never blanks the page (`four-states.md`).
 - Colour is never the only signal: up/down uses an arrow and a sign as well as green/red; series have labels or a legend; contrast meets WCAG AA in both themes.
@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Date ranges are local dates in `Africa/Cairo` (or the tenant's zone) sent as `From=2026-03-01&To=2026-03-31` (inclusive local days); the server converts to instants. Never send `new Date().toISOString()` midnight from the browser's zone.
-- Buckets: hourly up to 2 days, daily up to 92 days, weekly up to 1 year, monthly beyond; the server picks or validates, and caps the range (default 3 years, else `400 RANGE_TOO_LARGE`).
+- Buckets: hourly up to 2 days, daily up to 92 days, weekly beyond; the server picks or validates them and caps the range at the dashboard limit (default 366 days back, `backend/reporting/dashboards-kpis.md`), else `400 RANGE_TOO_LARGE`; longer history is a report, not a tile.
 - "vs previous period" compares the same length and the same elapsed part of today; the server returns both series so the client never shifts dates itself.
 - Load the chart library with `next/dynamic(() => import(…), { ssr: false, loading: () => <ChartSkeleton /> })` and reserve the chart's height so the page does not shift.
 - RTL: the value axis sits on the right, the time axis runs right to left (mirrored), legends and tooltips use logical alignment; the owner's stated convention wins. Numbers and dates inside tooltips use the active locale's digits.
@@ -48,9 +48,9 @@
 | Day with no sales vs a day not yet computed by the summary job | `0` draws on the axis; `null` draws a gap with "data pending" in the tooltip |
 | Order at 23:30 Cairo on the 31st, viewer's laptop set to UTC | Counted on the 31st: buckets are computed on the server in the tenant zone, labels come from the server's local dates |
 | DST change in Cairo (late April, late October) | Hourly chart shows 23 or 25 hourly buckets that day; no duplicated or missing day in daily charts |
-| Product name with `<script>` in a top-products bar label | Rendered as text by the chart's SVG text node; never injected as HTML into a custom tooltip |
+| Product name with `<script>` in a top-products bar label | Rendered as text by the chart's SVG text node; a custom tooltip is a React component, never an HTML string (`security/xss-user-content.md`) |
 | Total reaches 2^53 piasters on a multi-year chart | Values arrive as strings or `bigint`-safe numbers per the project's wire type; converted to major units for the axis only, never summed in JS floats |
-| Data at 100×: 3 years of hourly data requested (26,000 points) | Server switches to daily or weekly buckets and caps at 500 points per series; the chart draws in under 100 ms |
+| Data at 100×: a full year requested with hourly buckets (8,784 points) | Server switches to weekly buckets (53 points) and never returns more than 500 points per series; tiles read the daily summary table and a 60 s tile cache; the chart draws in under 100 ms |
 | Twice / parallel: user changes the range three times quickly | Range is in the query key; earlier requests are cancelled; only the last range renders |
 | Twelve tiles on one page | Twelve independent queries limited to 6 in flight by the browser; above-the-fold tiles first, the rest on scroll (`IntersectionObserver`) |
 

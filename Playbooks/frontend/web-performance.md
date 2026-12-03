@@ -1,7 +1,7 @@
 # Web app performance
 
 - **Situation:** the logged-in app feels slow: heavy first load, typing or clicking lags (INP), big JavaScript bundle, slow route changes, a dashboard that freezes on cheap Android phones, "the site is heavy on mobile data", "after deploy users get a blank page".
-- **Skip when:** the problem is a public page's ranking and Core Web Vitals targets for SEO (`seo-technical.md` holds those targets and image rules), or the server response itself is slow (`quality/performance/round-trips.md`).
+- **Skip when:** the problem is a public page's ranking and Core Web Vitals targets for SEO (`seo-technical.md` holds those targets and image rules), budgets and bundle tooling alone (`quality/performance/frontend-bundle-size.md` owns the numbers; this file uses them), or the server response itself is slow (`quality/performance/round-trips.md`).
 - **Decision:** measure first with real-user Core Web Vitals from the field (`useReportWebVitals`, sampled) and a bundle budget in CI, then fix in this order: server-render and stream instead of client fetch waterfalls, keep heavy libraries out of the first load with dynamic imports or server components, keep the main thread free during input (`useTransition`, virtualisation, no work per keystroke), and only then memoise. The project's budgets, monitoring tool and framework version win over the defaults below; no personal data or tokens in performance beacons stays absolute.
 
 ## Levels
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Target on a mid-range Android over 4G: first-load JS per route under 200 KB compressed (default budget), INP under 200 ms, LCP under 2.5 s.
+- Target on a mid-range Android over 4G: first-load JS per route within the budgets of `quality/performance/frontend-bundle-size.md` (defaults 170 KB gzipped for public pages, 300 KB for logged-in dashboards), INP under 200 ms, LCP under 2.5 s.
 - Heavy client libraries (charts, rich text editors, maps, PDF viewers, date pickers with locales, spreadsheets) load with `next/dynamic` or `import()` where they are used, never in the root layout.
 - Keep data loading on the server for the first render (`server-actions-rsc.md`); a client component that fetches in `useEffect` after mount, then its child fetches again, is a waterfall. Fetch in parallel with `Promise.all` or one endpoint per screen.
 - Import per function (`date-fns/format`, `lodash-es/debounce`) or use the platform (`Intl`, `structuredClone`, `Array.prototype` methods); never import a whole utility or icon library into a client component. `moment` is not added to new code.
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Collect web vitals with `useReportWebVitals` sending `navigator.sendBeacon` to our endpoint, sampled (default 10%), tagged with route pattern (`/orders/[Id]`, never the real URL with ids or query strings), device class and release.
-- Bundle budget in CI (`@next/bundle-analyzer` report or `size-limit`): a pull request that grows a route's first-load JS by more than 10% fails or needs a written reason.
+- Bundle budget in CI (`size-limit`, analyzer report on dependency PRs) as set in `quality/performance/frontend-bundle-size.md`: a pull request that pushes a route's first-load JS past its budget fails until the import moves behind `dynamic` or the owner approves a new budget.
 - Expensive state updates triggered by input (filtering a big list, recalculating a chart) run inside `startTransition` or read a `useDeferredValue`; the input stays responsive.
 - Break long tasks over 50 ms: chunk loops over thousands of items with `scheduler.yield()` where available or `setTimeout(0)` batches; move parsing of large files (CSV, Excel) to a Web Worker.
 - Third-party scripts (analytics, chat widgets, pixels) load with `next/script` `strategy="lazyOnload"` or after consent; each one has an owner and a measured cost.
@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- Per-route budgets and alerts on the field p75 of INP and LCP per release; regressions block the next release.
+- Per-route alerts on the field p75 of INP and LCP per release; a regression of 20% blocks the next release (`quality/performance/frontend-bundle-size.md`).
 - React Compiler or targeted `memo` only after a profiler trace shows the re-render cost; never blanket `useMemo`.
 - Service worker caching of static assets only (`offline-pwa-web.md`).
 
@@ -48,10 +48,10 @@
 | Vitals beacon includes `?Token=…` or a customer id in the URL | Client reports the route pattern only; the server also strips query strings before storing |
 | User on a 2 GB RAM Android types in the order search with 5,000 rows on screen | List is virtualised; filtering runs in a transition; input INP stays under 200 ms |
 | A new release removes a chunk an open tab still references | Dynamic import fails, the app reloads once and gets the new build; a second failure shows the error page with Reload |
-| Chart library imported in a shared layout component | Caught by the CI budget: route first-load JS exceeds the budget, the PR fails until it is a dynamic import |
+| Chart library (~100 KB gzipped) imported in a shared layout component | Caught by the CI budget: a public route passes 170 KB (or a dashboard 300 KB), the PR fails until it is a dynamic import |
 | Arabic font file of 600 KB with all weights | Subset to Arabic and Latin, two weights, `woff2`; under 100 KB per weight |
 | 3 MB CSV import parsed on the main thread | Parsing in a Web Worker with progress; the page stays interactive |
-| Data at 100×: dashboard with 20 widgets and 15 third-party tags | Widgets below the fold load on visibility; tags deferred to `lazyOnload` or removed; first-load JS stays within the route budget |
+| Data at 100×: dashboard with 20 widgets and 15 third-party tags | Widgets below the fold load on visibility; tags deferred to `lazyOnload` or removed; first-load JS stays under the 300 KB dashboard budget; lists past 100 rows virtualised (about 30 DOM rows) |
 | Twice / parallel: user double-clicks a nav link while the route is loading | One navigation; the router dedupes; no second fetch of the same server component payload |
 | Old Safari without `scheduler.yield` | Falls back to `setTimeout(0)` batches; feature-detected, never a crash |
 
@@ -112,7 +112,7 @@ export function ReloadOnChunkError() {
 
 - [ ] `[M]` `ANALYZE=true next build`: no chart, editor or map library in a route's first-load JS where it is not shown.
 - [ ] `[M]` Chrome Performance panel, 4× CPU throttle: typing in the main search shows no long task over 200 ms.
-- [ ] `[S]` CI fails a PR that adds 50 KB to a route over its budget.
+- [ ] `[S]` `npx size-limit` in CI fails a PR that pushes a route past its budget (170 KB public, 300 KB dashboard by default).
 - [ ] `[S]` Vitals rows in storage contain route patterns, no ids, tokens or query strings.
 - [ ] `[S]` Deploy while a tab is open, then navigate: one reload, then the new build works.
 - [ ] `[A]` Field p75 INP per release is on a dashboard with an alert.
@@ -127,4 +127,4 @@ export function ReloadOnChunkError() {
 
 ## Related
 
-`frontend/seo-technical.md` · `frontend/server-actions-rsc.md` · `frontend/tables-large-data.md` · `frontend/infinite-lists.md` · `frontend/charts-dashboards-ui.md` · `quality/performance/round-trips.md` · `quality/performance/memory.md`
+`quality/performance/frontend-bundle-size.md` · `frontend/seo-technical.md` · `frontend/server-actions-rsc.md` · `frontend/tables-large-data.md` · `frontend/infinite-lists.md` · `frontend/charts-dashboards-ui.md` · `quality/performance/round-trips.md` · `quality/performance/memory.md`
