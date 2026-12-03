@@ -75,7 +75,7 @@ export async function ConfirmPilgrim(Tx: TTx, TenantId: string, PilgrimId: strin
   if (Missing.length) throw new AppError("PILGRIM_FILE_INCOMPLETE", 409, { Missing })
   const [P] = await Tx.update(Pilgrims).set({ Status: "QuotaConfirmed" })
     .where(and(eq(Pilgrims.TenantId, TenantId), eq(Pilgrims.Id, PilgrimId), eq(Pilgrims.Status, "FileComplete"))).returning({ ProgrammeId: Pilgrims.ProgrammeId })
-  if (!P) throw new AppError("PILGRIM_NOT_READY", 409)
+  if (!P) throw new AppError("INVALID_TRANSITION", 409, { Requested: "QuotaConfirmed" })
   const [Q] = await Tx.update(Programmes).set({ QuotaUsed: sql`${Programmes.QuotaUsed} + 1` })
     .where(and(eq(Programmes.TenantId, TenantId), eq(Programmes.Id, P.ProgrammeId), sql`${Programmes.QuotaUsed} < ${Programmes.QuotaCapacity}`)).returning({ Used: Programmes.QuotaUsed })
   if (!Q) throw new AppError("QUOTA_EXHAUSTED", 409)

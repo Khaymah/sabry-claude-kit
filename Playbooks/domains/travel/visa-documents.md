@@ -49,9 +49,9 @@
 | Staff records "sent to embassy" for a passport the customer still holds | `409 PASSPORT_NOT_HELD`; the custody log is unchanged |
 | A passport is lost in transit | `Lost` custody event with an incident note; customer told; the daily list shows it until closed |
 | Visa issued for 10 days, travel is 14 days | `VisaDatesMismatch` flag; ticket issue blocked until staff confirm |
-| B2B agent opens another agency's application, an expired upload link, or a 60 MB `.exe` | `404 VISA_APPLICATION_NOT_FOUND`; `410` for the expired link; the upload is rejected by type and size |
+| B2B agent opens another agency's application, an expired upload link, or a 60 MB `.exe` | `404 VISA_APPLICATION_NOT_FOUND`; `410` for the expired link; the upload → `400 FILE_NOT_ALLOWED` by type and size (`backend/files/uploads.md`) |
 | Data at 100×: 3,000 applications a week in summer, 30,000 documents | Lists by `(TenantId, Status, AppointmentAt)`; requirement rows cached per destination and type; scans never read for listing |
-| Twice / parallel: two officers mark the same file submitted | Guarded `UPDATE … WHERE "Status" = 'ReadyToSubmit'`: one wins, the other `409` with the current status |
+| Twice / parallel: two officers mark the same file submitted | Guarded `UPDATE … WHERE "Status" = 'ReadyToSubmit'`: one wins, the other `409 INVALID_TRANSITION { Current: "Submitted" }` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

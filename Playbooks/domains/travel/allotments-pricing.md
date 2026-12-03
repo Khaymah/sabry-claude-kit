@@ -50,7 +50,7 @@
 | Child 12 years old on the check-in date, band 2–11.99 | Priced as an adult in the room's occupancy |
 | Hotel raises its net after we sold | Sold bookings keep their snapshot; new sales use the new row |
 | Hotel cuts the allotment from 10 to 5 with 7 sold | `409 ALLOTMENT_BELOW_SOLD`; nothing changed until bookings are moved or the hotel agrees |
-| Import with two season rows overlapping for one room type | Exclusion constraint → `409 CONTRACT_RATE_OVERLAP` with both rows; no partial import |
+| Import with two season rows overlapping for one room type | Exclusion constraint (`23P01`, read from `err.cause.code` first) → `409 CONTRACT_RATE_OVERLAP` with both rows; no partial import |
 | Agent of another tenant uses our `ContractId`; a 60-night request | `404 CONTRACT_NOT_FOUND`; `400 VALIDATION_FAILED` (maximum 30 nights unless the owner sets more) |
 | Data at 100×: 300 contracts × 10 room types × 365 days (1.1M rows), "Sharm, 7 nights" search | One query on `(TenantId, ContractId, RoomTypeCode, StayDate)` with `inArray` over the destination's contracts, grouped; rates loaded in one query for the same keys |
 | Twice / parallel: two agents take the last allotment room for overlapping nights | Row locks serialise the conditional updates; one succeeds, the other `409 ALLOTMENT_EXHAUSTED` |
@@ -75,7 +75,11 @@ export async function TakeAllotment(Tx: TTx, A: { TenantId: string; ContractId: 
   const Taken = await Tx.update(Allotments).set({ Sold: sql`${Allotments.Sold} + ${A.Rooms}` })
     .where(and(Key, gte(Allotments.StayDate, A.Arrival), lt(Allotments.StayDate, A.Departure), eq(Allotments.StopSale, false), sql`${Allotments.Sold} + ${A.Rooms} <= ${Allotments.Allotted}`))
     .returning({ StayDate: Allotments.StayDate })
-  if (Taken.length !== A.Nights) throw new AppError("ALLOTMENT_EXHAUSTED", 409, { Taken: Taken.map((T) => T.StayDate) })
+  const Nights = Array.from({ length: A.Nights }, (_, I) => AddDays(A.Arrival, I))
+  if (Taken.length !== Nights.length) {
+    const Got = new Set(Taken.map((T) => T.StayDate))
+    throw new AppError("ALLOTMENT_EXHAUSTED", 409, { Dates: Nights.filter((D) => !Got.has(D)) })
+  }
 }
 
 export function SellNight(N: { NetMinor: bigint; SupplementsMinor: bigint; MarkupBps: bigint; MarkupFixedMinor: bigint }) {
@@ -85,7 +89,7 @@ export function SellNight(N: { NetMinor: bigint; SupplementsMinor: bigint; Marku
 }
 ```
 
-`Nights` is computed at the edge from the two dates and capped; the release check reads `ReleaseDays` from the arrival row, so a contract with different release periods by season applies the right one. `en-CA` formats dates as `YYYY-MM-DD`, so the string comparison is a date comparison. Currency conversion happens before `SellNight` when net and selling currencies differ, with the stored rate.
+`Nights` is computed at the edge from the two dates and capped at 30; a thrown error rolls back the nights already taken; the release check reads `ReleaseDays` from the arrival row, so a contract with different release periods by season applies the right one. `en-CA` formats dates as `YYYY-MM-DD`, so the string comparison is a date comparison. Currency conversion happens before `SellNight` when net and selling currencies differ, with the stored rate.
 
 ## Verify
 

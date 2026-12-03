@@ -44,7 +44,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two receptionists put two reservations in room 305 at once | One assignment commits; the other gets `23P01` → `409 ROOM_UNAVAILABLE` with other ready rooms of the type |
+| Two receptionists put two reservations in room 305 at once | One assignment commits; the other gets `23P01` (on `err.cause.code` with drizzle-orm 0.44+) → `409 ROOM_UNAVAILABLE`; the desk picks another ready room of the type |
 | Guest arrives 03:00 for a reservation arriving "today", night audit not run yet | Business date is still yesterday: `409 ARRIVAL_NOT_TODAY`; the desk either moves the arrival to the business date (an extra night, if available and accepted) or waits for audit |
 | Room 210 still `Dirty` at 14:00 | `409 ROOM_NOT_READY`; the desk assigns another clean room of the type or waits; housekeeping sees the room flagged as an arrival priority |
 | A POS charge arrives during check-out | Both lock the folio: either the charge lands first (balance not zero → the cashier settles it) or check-out closes first (charge → `409 FOLIO_CLOSED`, handled as a late charge) |
@@ -53,7 +53,7 @@
 | Upgrade from Standard to Suite on a night the Suite type is full | `409 ROOM_TYPE_SOLD_OUT`; the original assignment and inventory are unchanged |
 | Staff posts a check-in for another tenant's reservation id, or `RoomId` of another property | `404 RESERVATION_NOT_FOUND` / `404 ROOM_NOT_FOUND`; nothing locked or assigned |
 | Data at 100×: resort with 400 arrivals and 400 departures on a Friday | Lists are one indexed query each, paginated; check-ins are short transactions (no gateway or key call inside), so 50 desks do not wait on each other |
-| Twice / parallel: "check in" tapped twice, or two desks check in the same reservation | Guarded `UPDATE … WHERE "Status" = 'Confirmed'`: one wins; the other → `409 RESERVATION_NOT_CONFIRMED` with the current status; one key-encode job |
+| Twice / parallel: "check in" tapped twice, or two desks check in the same reservation | Guarded `UPDATE … WHERE "Status" = 'Confirmed'`: one wins; the other → `409 INVALID_TRANSITION { Current: "CheckedIn" }`; one key-encode job |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -73,26 +73,30 @@ export async function AssignRoom(TenantId: string, ReservationId: string, RoomId
       return Row
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("ROOM_UNAVAILABLE", 409)
+    const E = Err as { code?: string; cause?: { code?: string } }
+    if ((E.cause?.code ?? E.code) === "23P01") throw new AppError("ROOM_UNAVAILABLE", 409)
     throw Err
   }
 }
 
 export async function CheckOut(TenantId: string, ReservationId: string, UserId: string) {
   return db.transaction(async (Tx) => {
+    const [Res] = await Tx.select({ Status: Reservations.Status }).from(Reservations)
+      .where(and(eq(Reservations.TenantId, TenantId), eq(Reservations.Id, ReservationId))).for("update")
+    if (!Res) throw new AppError("RESERVATION_NOT_FOUND", 404)
+    if (Res.Status !== "CheckedIn") throw new AppError("INVALID_TRANSITION", 409, { Current: Res.Status, Requested: "CheckedOut" })
     const Windows = await Tx.select({ Id: Folios.Id, Window: Folios.Window, BalanceMinor: Folios.BalanceMinor }).from(Folios)
       .where(and(eq(Folios.TenantId, TenantId), eq(Folios.ReservationId, ReservationId), eq(Folios.Status, "Open"))).orderBy(Folios.Id).for("update")
     const Open = Windows.filter((W) => W.BalanceMinor !== 0n).map((W) => W.Window)
     if (Open.length) throw new AppError("FOLIO_BALANCE_NOT_ZERO", 409, { Windows: Open })
-    const [Res] = await Tx.update(Reservations).set({ Status: "CheckedOut", CheckedOutAt: new Date(), Version: sql`${Reservations.Version} + 1` })
-      .where(and(eq(Reservations.TenantId, TenantId), eq(Reservations.Id, ReservationId), eq(Reservations.Status, "CheckedIn"))).returning({ Id: Reservations.Id })
-    if (!Res) throw new AppError("RESERVATION_NOT_IN_HOUSE", 409)
+    await Tx.update(Reservations).set({ Status: "CheckedOut", CheckedOutAt: new Date(), Version: sql`${Reservations.Version} + 1` })
+      .where(and(eq(Reservations.TenantId, TenantId), eq(Reservations.Id, ReservationId), eq(Reservations.Status, "CheckedIn")))
     if (Windows.length) await Tx.update(Folios).set({ Status: "Closed" }).where(and(eq(Folios.TenantId, TenantId), inArray(Folios.Id, Windows.map((W) => W.Id))))
     const [Stay] = await Tx.update(RoomAssignments).set({ Status: "Ended" })
       .where(and(eq(RoomAssignments.TenantId, TenantId), eq(RoomAssignments.ReservationId, ReservationId), eq(RoomAssignments.Status, "InHouse"))).returning({ RoomId: RoomAssignments.RoomId })
     if (Stay) await Tx.update(Rooms).set({ HkStatus: "Dirty", Occupancy: "Vacant", Version: sql`${Rooms.Version} + 1` }).where(and(eq(Rooms.TenantId, TenantId), eq(Rooms.Id, Stay.RoomId)))
     await Enqueue(Tx, TenantId, "RevokeKeys", { ReservationId })
-    await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "CheckedOut", EntityId: ReservationId })
+    await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "Reservation.CheckedOut", EntityType: "Reservation", EntityId: ReservationId })
   })
 }
 ```
@@ -104,7 +108,7 @@ ALTER TABLE "RoomAssignments" ADD CONSTRAINT "RoomAssignmentsNoOverlap"
   WHERE ("Status" IN ('Assigned', 'InHouse', 'OutOfOrder'));
 ```
 
-`AssignRoom` is for pre-assignment before arrival; an in-house room move updates `RoomId` on the `InHouse` row instead. The folio lock is taken before the status change, so a POS posting that commits first is seen in the balance and one that comes after finds the folio closed. A reservation with no open window still checks out (all windows settled earlier).
+`AssignRoom` is for pre-assignment before arrival; an in-house room move updates `RoomId` on the `InHouse` row instead. The reservation row is locked first (missing or foreign → `404`, not in house → `409 INVALID_TRANSITION`), then its folios; the folio lock is taken before the status change, so a POS posting that commits first is seen in the balance and one that comes after finds the folio closed. A reservation with no open window still checks out (all windows settled earlier).
 
 ## Verify
 

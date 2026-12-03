@@ -59,8 +59,8 @@
 type TTier = { DeadlineAt: Date; Kind: "Percent" | "Nights" | "Fixed"; Value: bigint }
 
 export async function ToUtc(Tx: TTx, LocalDateTime: string, Zone: string) {
-  const [Row] = await Tx.execute<{ At: string }>(sql`SELECT (${LocalDateTime}::timestamp AT TIME ZONE ${Zone})::text AS "At"`)
-  return new Date(Row.At.replace(" ", "T").replace(/\+00$/, "Z"))
+  const [Row] = await Tx.execute<{ At: string }>(sql`SELECT to_char((${LocalDateTime}::timestamp AT TIME ZONE ${Zone}::text) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "At"`)
+  return new Date(Row.At)
 }
 
 export function SupplierPenalty(Tiers: TTier[], NonRefundable: boolean, SentAt: Date, NetMinor: bigint, NightNets: bigint[]) {
@@ -80,7 +80,7 @@ export async function ClaimForAutoCancel(TenantId: string, Id: string, Now: Date
 }
 ```
 
-`ToUtc` must run on a session whose `TimeZone` is `UTC` (set it in the pool's connection options), so the text ends in `+00`; verified on PostgreSQL 16, where `'2026-04-24 18:00' AT TIME ZONE 'Africa/Cairo'` returns `2026-04-24 15:00:00+00`. A tier's deadline is the moment the tier starts, so the latest passed deadline wins; `Percent` values are whole percents (0–100). `ClaimForAutoCancel` refuses after `FreeUntil`, so a late job never cancels into a penalty without a person deciding.
+`ToUtc` formats the instant in UTC itself, so it does not depend on the session's `TimeZone`; verified on PostgreSQL 16: `2026-04-24 18:00` in `Africa/Cairo` gives `2026-04-24T15:00:00Z` and `2026-12-01 18:00` gives `16:00:00Z`. Validate `Zone` against `Intl.supportedValuesOf("timeZone")` at the edge. The `Tx.execute` row shape here is postgres-js; node-postgres returns `{ rows }`. A tier's deadline is the moment the tier starts, so the latest passed deadline wins; `Percent` values are whole percents (0–100). `ClaimForAutoCancel` refuses after `FreeUntil`, so a late job never cancels into a penalty without a person deciding.
 
 ## Verify
 

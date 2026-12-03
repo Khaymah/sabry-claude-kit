@@ -19,7 +19,7 @@
 - The outlet's identity, property and tenant come from its service account (`backend/auth/service-accounts.md`), never from the request body. Another property's room or another tenant → `404 ROOM_GUEST_NOT_FOUND`.
 - Lookup = an `InHouse` room assignment for the room number at that property joined to a reservation guest whose surname matches after `NameKeyV2` folding (`domains/egypt/arabic-text-search.md`). Wrong room and wrong name give the same `404 ROOM_GUEST_NOT_FOUND`, so the endpoint does not reveal who is in a room.
 - Failed lookups are rate limited per outlet (default 20 per 10 minutes) → `429` and an alert; a bar terminal cannot walk the room list.
-- The POS sends `CheckId`, `TotalMinor` and lines by charge group with their net, service and VAT amounts from its own order snapshot (`domains/restaurants/pos-orders.md`). The PMS validates that they add up (`400 VALIDATION_FAILED`) and posts them as sent, as a parent line plus child lines; it never recomputes outlet taxes, or the guest pays them twice.
+- The POS sends `CheckId`, `TotalMinor` and lines by charge group with their net, service and VAT amounts from its own order snapshot (`domains/restaurants/pos-orders.md`). The PMS validates that they add up, nets are positive, taxes not negative and there are 1–20 lines (`400 VALIDATION_FAILED`) and posts them as sent, as a parent line plus child lines; it never recomputes outlet taxes, or the guest pays them twice.
 - The source key is `SourceType = 'PosCheck'`, `SourceId = OutletId:CheckId:ChargeGroup` on the group's net line and its tax lines; a repeat returns the first posting's result with `200`, balance moved once.
 - With the folio locked: a window flagged `NoPost` (cash guest, no guarantee) → `409 POSTING_NOT_ALLOWED`; `BalanceMinor + TotalMinor > CreditLimitMinor` → `409 CREDIT_LIMIT_EXCEEDED`; a closed folio → `409 FOLIO_CLOSED`.
 - `BusinessDate` is the property's, read under the share lock (`domains/hospitality/night-audit.md`), whatever the outlet's clock or shift date says.
@@ -53,7 +53,7 @@
 | Someone at the bar tries room numbers with common surnames | After 20 failures in 10 minutes → `429`, alert to the duty manager |
 | Outlet credentials of property A used for a room at property B or another tenant | `404 ROOM_GUEST_NOT_FOUND`; nothing about the other property returned |
 | Data at 100×: resort with 12 outlets, 3,000 room charges a day, 5 a second at dinner | Lookup on `(TenantId, PropertyId, RoomNumber)` and the in-house assignment index; one short transaction per check; the source key is a unique index probe |
-| Twice / parallel: two terminals post the same check at once | Unique source key: one set of lines; the other insert returns nothing and the endpoint answers with the first posting |
+| Twice / parallel: two terminals post the same check at once | The folio lock serialises them: the second finds the first's lines by source key and returns them with `200`; the unique source index is the last guard |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,7 +62,8 @@ type TRoomCharge = { CheckId: string; RoomNumber: string; Surname: string; Total
 
 export async function PostRoomCharge(Tx: TTx, Outlet: { TenantId: string; PropertyId: string; OutletId: string; UserId: string }, C: TRoomCharge, FolioId: string) {
   const Sum = C.Lines.reduce((S, L) => S + L.NetMinor + L.Taxes.reduce((T, X) => T + X.AmountMinor, 0n), 0n)
-  if (Sum !== C.TotalMinor || C.TotalMinor <= 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "total_mismatch" }])
+  if (C.Lines.length < 1 || C.Lines.length > 20 || C.Lines.some((L) => L.NetMinor <= 0n || L.Taxes.some((X) => X.AmountMinor < 0n))) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "out_of_range" }])
+  if (Sum !== C.TotalMinor) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "total_mismatch" }])
   if (new Set(C.Lines.map((L) => L.ChargeCode)).size !== C.Lines.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "duplicate_charge_code" }])
   const [Folio] = await Tx.select({ Status: Folios.Status, NoPost: Folios.NoPost, BalanceMinor: Folios.BalanceMinor, CreditLimitMinor: Folios.CreditLimitMinor }).from(Folios)
     .where(and(eq(Folios.TenantId, Outlet.TenantId), eq(Folios.PropertyId, Outlet.PropertyId), eq(Folios.Id, FolioId))).for("update")

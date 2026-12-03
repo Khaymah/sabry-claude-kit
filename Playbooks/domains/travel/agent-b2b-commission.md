@@ -19,7 +19,7 @@
 - `AgencyId` and `TenantId` come from the agency user's session or API key (`backend/auth/api-keys.md`); every agent query filters both; another agency's booking → `404 BOOKING_NOT_FOUND`.
 - Agent responses never include our supplier net, margin or other agencies' prices; a field allow-list per role, not a hidden column in the UI.
 - Prices for the agency are resolved on the server from `AgencyContracts (AgencyId, Model Net|Commissionable, MarkupBps, CommissionBps, ValidFrom, ValidTo)`; any price or commission in the request is ignored.
-- `AgencyCredit (TenantId, AgencyId, Currency, LimitMinor, UsedMinor, Status)` with `CHECK ("UsedMinor" >= 0)`; the credit take is one conditional `UPDATE … RETURNING` in the booking transaction; no row → `409 AGENT_CREDIT_EXCEEDED { AvailableMinor }` or `409 AGENCY_SUSPENDED`.
+- `AgencyCredit (TenantId, AgencyId, Currency, LimitMinor, UsedMinor, Status)` with `CHECK ("UsedMinor" >= 0)`; the credit take is one conditional `UPDATE … RETURNING` in the booking transaction; no row → `409 CREDIT_LIMIT_EXCEEDED { AvailableMinor }` or, for a suspended agency, `409 CREDIT_HOLD` (the codes of `domains/commerce/b2b-price-lists-credit-terms.md` and `domains/fintech/credit-limits.md`).
 - Credit is restored only by money actually allocated to the agency's invoices (`domains/accounting/accounts-receivable.md`) or by cancellation (minus the penalty, which stays as a receivable), each a relative decrement in the same transaction as its cause.
 - Commission rows `AgentCommissions (BookingLineId, AgencyId, BaseMinor, RateBps, AmountMinor, EarnOn, Status)` copy the rate at booking; changing the contract never rewrites them (`backend/data/money.md`).
 - Booking create carries an `Idempotency-Key` per agency (`backend/reliability/idempotency.md`).
@@ -43,9 +43,9 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two users of one agency book 30,000.00 each with 50,000.00 available | Row lock serialises the conditional updates: one succeeds, the other `409 AGENT_CREDIT_EXCEEDED { AvailableMinor: "2000000" }` |
-| Finance lowers the limit from 200,000 to 100,000 with 150,000 used | Allowed; existing bookings untouched; credit bookings blocked until `UsedMinor` < limit |
-| Agency has an invoice 20 days overdue, grace 15 | Job sets `Suspended`; credit booking → `409 AGENCY_SUSPENDED`; prepaid booking works |
+| Two users of one agency book 30,000.00 each with 50,000.00 available | Row lock serialises the conditional updates: one succeeds, the other `409 CREDIT_LIMIT_EXCEEDED { AvailableMinor: "2000000" }` |
+| Finance lowers the limit from 200,000 to 100,000 with 150,000 used | Allowed; existing bookings untouched; `AvailableMinor` shows `"0"` (never negative); a credit booking needs `UsedMinor + amount <= LimitMinor` again |
+| Agency has an invoice 20 days overdue, grace 15 | Job sets `Suspended`; credit booking → `409 CREDIT_HOLD`; prepaid booking works |
 | Booking cancelled before travel, penalty 10% | Commission `Reversed`; credit released by the net amount minus the penalty, which stays on the statement |
 | Partial refund of 1,000.00 on a 4,000.00 line whose 400.00 commission was earned | Negative commission row of 100.00 |
 | Contract commission changed from 10% to 8% mid-month | Bookings before the change keep 10%; new bookings 8% |
@@ -68,10 +68,11 @@ export async function TakeAgencyCredit(Tx: TTx, TenantId: string, AgencyId: stri
     .where(and(eq(C.TenantId, TenantId), eq(C.AgencyId, AgencyId), eq(C.Currency, Currency), eq(C.Status, "Active"), sql`${C.UsedMinor} + ${Amount} <= ${C.LimitMinor}`))
     .returning({ UsedMinor: C.UsedMinor })
   if (Row) return
-  const [Now] = await Tx.select({ Status: C.Status, Available: sql<string>`${C.LimitMinor} - ${C.UsedMinor}` }).from(C)
+  const [Now] = await Tx.select({ Status: C.Status, Available: sql<string>`GREATEST(${C.LimitMinor} - ${C.UsedMinor}, 0)` }).from(C)
     .where(and(eq(C.TenantId, TenantId), eq(C.AgencyId, AgencyId), eq(C.Currency, Currency)))
-  if (!Now || Now.Status !== "Active") throw new AppError("AGENCY_SUSPENDED", 409)
-  throw new AppError("AGENT_CREDIT_EXCEEDED", 409, { AvailableMinor: Now.Available })
+  if (!Now) throw new AppError("CREDIT_LIMIT_EXCEEDED", 409, { AvailableMinor: "0" })
+  if (Now.Status !== "Active") throw new AppError("CREDIT_HOLD", 409)
+  throw new AppError("CREDIT_LIMIT_EXCEEDED", 409, { AvailableMinor: Now.Available })
 }
 
 export const CommissionFor = (GrossMinor: bigint, RateBps: bigint) => (GrossMinor * RateBps + 5_000n) / 10_000n

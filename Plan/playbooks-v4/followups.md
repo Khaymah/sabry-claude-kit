@@ -344,3 +344,12 @@
 - (rv:logi) OWNER: Lawyer: whether selling shipment 'insurance' needs a licensed insurer; current ride-hailing licensing and fare rules
 - (rv:logi) OWNER: Pharmacist/QA and EDA rules: cold-chain record retention, excursion allowances
 - (rv:logi) OWNER: Owner/carrier: volumetric divisors and increments per service, free-day counting for demurrage
+- (rv:hotel-travel) domains/booking/double-booking.md: catches 23P01 via err.code only (line ~86); must read err.cause.code first
+- (rv:hotel-travel) quality/reliability/error-handling.md: ToAppError reads err.code only; same drizzle 0.44 wrapping problem
+- (rv:hotel-travel) security/encryption-at-rest-key-rotation.md defines EncryptField(TenantId, Field, RowId, Plain) while security/personal-data.md defines EncryptField(Plain, Context): two helpers with one name
+- (rv:hotel-travel) backend/data/audit-log.md: WriteAudit is named but has no code signature; callers guess field names
+- (rv:hotel-travel) OWNER: Accountant: hotel tax stack (service 12% on net? VAT 14% on net + service? any city/municipality tax) and which charge groups carry service
+- (rv:hotel-travel) OWNER: Accountant: must foreign guests pay hotels in foreign currency; must part of Hajj fees be paid in USD
+- (rv:hotel-travel) OWNER: Lawyer: authority guest-report fields, format, deadline, channel; retention period for passport scans and visa documents
+- (rv:hotel-travel) OWNER: Ministry of Tourism / Saudi partner: current Hajj/Umrah requirement values (passport months, vaccination, age, mahram) per season
+- (rv:hotel-travel) OWNER: Owner: MinLOS convention (arrival-based vs stay-through) per property and walk compensation policy

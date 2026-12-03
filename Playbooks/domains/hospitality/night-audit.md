@@ -52,8 +52,8 @@
 | Rate changed during the stay | Each night posts its own snapshot amount |
 | System down for a night; business date is 2 days behind | Two audits, each closing one date; postings made meanwhile carried the open business date |
 | User with front-desk role or another tenant's `PropertyId` calls start audit | `403` for the missing permission; `404 PROPERTY_NOT_FOUND` for the foreign property |
-| Data at 100×: 1,000-room resort, 950 in-house | Two batches; each is one select by `(TenantId, StayDate)` join, one multi-row insert of room lines, one of tax lines, one `UPDATE … FROM (VALUES …)` of balances: seconds, not minutes |
-| Twice / parallel: the roll runs twice for one date | The second `UPDATE … WHERE "BusinessDate" = $closing` matches nothing → abort; the date moved once |
+| Data at 100×: 1,000-room resort, 950 in-house | Two batches; each is one select on index `ReservationNights (TenantId, StayDate, Id)` joined to reservations and window-1 folios, one multi-row insert of room lines, one of tax lines, one `UPDATE … FROM (VALUES …)` of balances: seconds, not minutes |
+| Twice / parallel: the roll runs twice for one date | The second `UPDATE … WHERE "BusinessDate" = $closing` matches nothing → `409 NIGHT_AUDIT_DATE_MOVED`, its transaction rolls back; the date moved once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -73,7 +73,7 @@ export async function ClaimAudit(Tx: TTx, TenantId: string, PropertyId: string, 
   if (LocalMinute(Now, Prop.Zone) < `${Prop.BusinessDate} 22:00`) throw new AppError("NIGHT_AUDIT_TOO_EARLY", 409)
   const Lease = new Date(Now.getTime() + 10 * 60_000)
   const [Claim] = await Tx.insert(NightAudits).values({ TenantId, PropertyId, BusinessDate: Prop.BusinessDate, Status: "Running", LeaseUntil: Lease, StartedBy: UserId })
-    .onConflictDoUpdate({ target: [NightAudits.TenantId, NightAudits.PropertyId, NightAudits.BusinessDate], set: { LeaseUntil: Lease, StartedBy: UserId }, setWhere: sql`${NightAudits.Status} = 'Running' AND ${NightAudits.LeaseUntil} < ${Now}` })
+    .onConflictDoUpdate({ target: [NightAudits.TenantId, NightAudits.PropertyId, NightAudits.BusinessDate], set: { LeaseUntil: Lease, StartedBy: UserId }, setWhere: sql`${NightAudits.Status} = 'Running' AND ${NightAudits.LeaseUntil} < ${Now.toISOString()}::timestamptz` })
     .returning({ Id: NightAudits.Id, Step: NightAudits.Step })
   if (!Claim) throw new AppError("NIGHT_AUDIT_RUNNING", 409)
   return { ...Claim, BusinessDate: Prop.BusinessDate }
@@ -109,7 +109,7 @@ export async function RollBusinessDate(Tx: TTx, TenantId: string, PropertyId: st
 }
 ```
 
-`TaxLinesFor` and `TTaxRule` come from `domains/hospitality/taxes-service-charge.md`. The window-1 join is a simplification: real routing picks the window per charge group. The `UPDATE` on `Properties` waits for postings holding the share lock, so no line is dated after its business day closed. A batch start passes the nil uuid as `AfterNightId`.
+`TaxLinesFor` and `TTaxRule` come from `domains/hospitality/taxes-service-charge.md`. The window-1 join is a simplification: real routing picks the window per charge group. The `UPDATE` on `Properties` waits for postings holding the share lock, so no line is dated after its business day closed. A batch start passes the nil uuid as `AfterNightId`; each batch also extends `LeaseUntil` and saves the last night id on the audit row. A JS `Date` inside a raw `sql` template makes the postgres driver throw, hence `toISOString()` with `::timestamptz`.
 
 ## Verify
 

@@ -53,7 +53,7 @@
 | A compromised front-desk account scripted to reveal 5,000 passports | Rate limit after 50 an hour → `429`, alert to the owner; every reveal already audited |
 | Request for another tenant's `GuestId` or scan file id | `404 GUEST_NOT_FOUND`; no signed URL issued |
 | Data at 100×: 1,000-room resort, 2,000 registrations a day | Report job streams rows by `(TenantId, PropertyId, BusinessDate)` index and decrypts inside the job only; no list endpoint decrypts in bulk |
-| Twice / parallel: the report job runs twice for one business date | Unique `(PropertyId, BusinessDate, Kind)` on report rows: one file, one submission log entry |
+| Twice / parallel: the report job runs twice for one business date | Unique `(TenantId, PropertyId, BusinessDate, Kind)` on report rows: one file, one submission log entry |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -78,7 +78,7 @@ export function ParsePassportLine2(Line: string) {
 export async function RegisterDocument(Tx: TTx, TenantId: string, GuestId: string, D: { DocType: string; IssuingCountry: string; Number: string; ExpiryDate: string; Source: string }, BusinessDate: string) {
   if (D.ExpiryDate < BusinessDate) throw new AppError("GUEST_ID_EXPIRED", 409)
   const Context = `${TenantId}:GuestDocuments:Number`
-  const NumberHash = KeyedHash(`${D.DocType}:${D.IssuingCountry}:${D.Number}`, Context)
+  const NumberHash = LookupHash(`${D.DocType}:${D.IssuingCountry}:${D.Number}`)
   const [Row] = await Tx.insert(GuestDocuments).values({ TenantId, GuestId, DocType: D.DocType, IssuingCountry: D.IssuingCountry, NumberEncrypted: EncryptField(D.Number, Context), NumberHash, ExpiryDate: D.ExpiryDate, Source: D.Source })
     .onConflictDoNothing().returning({ Id: GuestDocuments.Id })
   if (Row) return { Id: Row.Id, Existing: false }
@@ -88,7 +88,7 @@ export async function RegisterDocument(Tx: TTx, TenantId: string, GuestId: strin
 }
 ```
 
-The check digits were verified with Bun against the ICAO 9303 specimen line `L898902C36UTO7408122F1204159ZE184226B<<<<<10` (all four digits match). Two-digit years in the MRZ need a pivot (birth dates in the past, expiry dates in the future) before comparing with `BusinessDate`. The `Number` value never leaves this function except encrypted or hashed.
+The check digits were verified with Bun against the ICAO 9303 specimen line `L898902C36UTO7408122F1204159ZE184226B<<<<<10` (all four digits match). Two-digit years in the MRZ need a pivot (birth dates in the past, expiry dates in the future) before comparing with `BusinessDate`. The `Number` value never leaves this function except encrypted or hashed; `EncryptField` and `LookupHash` (HMAC with its own key) are the helpers of `security/personal-data.md`.
 
 ## Verify
 

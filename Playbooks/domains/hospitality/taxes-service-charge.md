@@ -42,8 +42,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Room 1,000.00 "++", service 12%, VAT 14% on net + service | Lines 1,000.00 + 120.00 + 156.80 = 1,276.80 |
-| Inclusive price 1,276.80 | Net 1,000.00, service 120.00, VAT 156.80 |
+| Room 1,000.00 "++" with the example rows (service 1200 bps on net, VAT 1400 bps on net + service, both to confirm with the accountant) | Lines 1,000.00 + 120.00 + 156.80 = 1,276.80 |
+| Inclusive price 1,276.80, same example rows | Net 1,000.00, service 120.00, VAT 156.80 |
 | Inclusive price 1,000.00 | Net 783.20, service 93.99, VAT 122.81, summing exactly to 1,000.00 (remainder on the net line) |
 | Charge of 0.01 | Service rounds to 0 and posts no line; VAT on 0.01 also 0; the one-side `CHECK` is never violated |
 | VAT rate row changes from 1 July | Nights with business date 30 June use the old row, 1 July the new one, in the same stay |

@@ -29,7 +29,7 @@
 - Block size changes are audited: an increase takes more hotel nights (conditional); a decrease releases them and may not go below `PickedUp` → `409 BLOCK_BELOW_PICKUP`.
 - Rooming list import (CSV or Excel) is idempotent per `(BlockId, RowKey)` (`backend/files/idempotent-imports.md`): at most 1,000 rows, names in Latin as on the passport, each row validated and reported; IDs are still captured per adult at check-in (`domains/hospitality/guest-registration-id.md`).
 - A master folio (payer `Company`) receives room and tax by routing; extras route to each guest's own window (`domains/hospitality/reservations-folio.md`).
-- `ContractSnapshot` holds cutoff days, attrition (e.g. pay for at least 80% of contracted room nights), free rooms (e.g. 1 per 20 paid, per night), deposit schedule, all copied from the signed contract. After departure, attrition = max(0, contracted × AttritionBps ÷ 10,000 − picked-up room nights) × group rate, posted once to the master folio with a source key.
+- `ContractSnapshot` holds cutoff days, attrition (e.g. pay for at least 80% of contracted room nights), free rooms (e.g. 1 per 20 paid, per night), deposit schedule, all copied from the signed contract. After departure, attrition = max(0, contracted × AttritionBps ÷ 10,000 − room nights actually sold to the group, i.e. its non-cancelled reservations' nights, no-shows as the contract says) × group rate, posted once to the master folio with a source key.
 - Free rooms are an allowance line on the master folio computed from paid room nights, not a zero-rate reservation, so revenue and tax reports stay right.
 - Deposits follow the schedule as payment requests; an overdue deposit alerts sales and may cancel a tentative block on `OptionUntil` by job.
 
@@ -66,7 +66,7 @@ export const GroupBlockNights = pgTable("GroupBlockNights", {
   StayDate: date("StayDate", { mode: "string" }).notNull(), Blocked: integer("Blocked").notNull(), PickedUp: integer("PickedUp").notNull().default(0),
 }, (T) => [primaryKey({ columns: [T.TenantId, T.BlockId, T.RoomTypeId, T.StayDate] }), check("GroupBlockNightsPickup", sql`${T.PickedUp} BETWEEN 0 AND ${T.Blocked}`)])
 
-export async function PickUp(Tx: TTx, TenantId: string, BlockId: string, RoomTypeId: string, Arrival: string, Departure: string, Nights: number) {
+export async function PickUp(Tx: TTx, TenantId: string, BlockId: string, RoomTypeId: string, Arrival: string, Departure: string) {
   const [Block] = await Tx.select({ Status: GroupBlocks.Status }).from(GroupBlocks)
     .where(and(eq(GroupBlocks.TenantId, TenantId), eq(GroupBlocks.Id, BlockId))).for("share")
   if (!Block) throw new AppError("GROUP_BLOCK_NOT_FOUND", 404)
@@ -75,7 +75,11 @@ export async function PickUp(Tx: TTx, TenantId: string, BlockId: string, RoomTyp
   const Rows = await Tx.update(N).set({ PickedUp: sql`${N.PickedUp} + 1` })
     .where(and(eq(N.TenantId, TenantId), eq(N.BlockId, BlockId), eq(N.RoomTypeId, RoomTypeId), gte(N.StayDate, Arrival), lt(N.StayDate, Departure), sql`${N.PickedUp} + 1 <= ${N.Blocked}`))
     .returning({ StayDate: N.StayDate })
-  if (Rows.length !== Nights) throw new AppError("BLOCK_FULL", 409, { Taken: Rows.map((R) => R.StayDate) })
+  const Nights = NightsBetween(Arrival, Departure)
+  if (Rows.length !== Nights.length) {
+    const Got = new Set(Rows.map((R) => R.StayDate))
+    throw new AppError("BLOCK_FULL", 409, { Dates: Nights.filter((D) => !Got.has(D)) })
+  }
 }
 
 export async function ReleaseAtCutoff(TenantId: string, BlockId: string) {
@@ -97,7 +101,7 @@ export async function ReleaseAtCutoff(TenantId: string, BlockId: string) {
 }
 ```
 
-The status claim makes the release run once, and a pickup holds a share lock on the block row, so the cutoff claim waits for pickups in flight (which are then counted) and later pickups get `409 BLOCK_NOT_OPEN`: after cutoff, group reservations take hotel inventory directly.
+The status claim makes the release run once, and a pickup holds a share lock on the block row, so the cutoff claim waits for pickups in flight (which are then counted) and later pickups get `409 BLOCK_NOT_OPEN`: after cutoff, group reservations take hotel inventory directly. A thrown `BLOCK_FULL` rolls back the nights already picked in the same transaction. `NightsBetween` is from `domains/hospitality/room-inventory-rates.md`.
 
 ## Verify
 

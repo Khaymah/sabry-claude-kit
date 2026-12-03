@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Manifests (TenantId, Kind, ServiceRef, RecipientSupplierId, Version, Status Draft|Sent|Acknowledged, ContentHash, FileId, GeneratedBy, GeneratedAt)` unique on `(TenantId, Kind, ServiceRef, RecipientSupplierId, Version)`; `ManifestRows (ManifestId, TravellerId, Fields jsonb)`. A sent version is never edited (`backend/data/snapshots-point-in-time.md`).
+- `Manifests (TenantId, Kind, ServiceRef, RecipientSupplierId, Version, Status Draft|Sent|Acknowledged, ContentHash, FileId, GeneratedBy, GeneratedAt)` unique on `(TenantId, Kind, ServiceRef, RecipientSupplierId, Version)`, with its rows `[{ TravellerId, Fields }]` in a `Rows jsonb` column. A sent version is never edited (`backend/data/snapshots-point-in-time.md`).
 - Field profiles per kind, reviewed in code: bus = name, seat, group leader phone; hotel rooming = names per room, room type, sharing, arrival, departure, meal plan, special requests; guide = names, language, count; flight = surname, given names, gender, birth date, nationality, passport number and expiry. Never "all columns".
 - Names come from the traveller's document in Latin (surname / given names, uppercase, as in the MRZ); Arabic names only on domestic lists that need them.
 - Generation reads all travellers of the service in one query with the tenant filter, excludes cancelled ones, and compares the count with the service's sold counter (`domains/travel/tour-packages-departures.md`); a difference → `409 MANIFEST_COUNT_MISMATCH { Expected, Found }` and nothing is sent.
@@ -44,7 +44,7 @@
 | Traveller cancels after version 1 was sent to the hotel | Version 2 with a diff "removed: 1"; hotel gets the new link; version 1 stays as sent |
 | Name typo fixed 48 hours before a flight whose cutoff is 72 hours | Version marked `LateChange`; airline acknowledgment required; any name-change fee recorded on the booking |
 | 49 seats sold, 48 travellers found (one booking without names) | `409 MANIFEST_COUNT_MISMATCH { Expected: 49, Found: 48 }`; staff complete the booking first |
-| Traveller name stored as `=HYPERLINK("http://x")` | CSV and Excel cells start with `'`; the supplier's spreadsheet shows text, runs nothing |
+| Traveller name stored as `=HYPERLINK("http://x")` | CSV cells get a leading `'`; XLSX writes typed text cells (`security/csv-formula-injection.md`); the supplier's spreadsheet shows text, runs nothing |
 | Bus company user opens the flight manifest of the same trip, or another tenant's manifest | `404 MANIFEST_NOT_FOUND`; the bus profile never contains passport fields |
 | Link opened after expiry | `410`; the supplier asks for a new link, which is issued after the access check |
 | Two staff press "generate" at once | The service row lock serialises them; versions 3 and 4, or the second finds no change and reuses version 3 (`ContentHash` equal) |

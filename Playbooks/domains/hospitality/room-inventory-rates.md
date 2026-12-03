@@ -33,7 +33,7 @@
 - Restrictions per `(RatePlanId, RoomTypeId, StayDate)`: `StopSell` on any night, `ClosedToArrival` on the arrival date, `ClosedToDeparture` on the departure date (a night not stayed), `MinLos`/`MaxLos` read from the arrival date. Arrival-based vs stay-through MinLOS is a property setting that must match what the channel manager applies. Violation → `409 RATE_RESTRICTED` with `Details: [{ Rule, StayDate }]`.
 - Season loading by date range and weekdays (Thursday/Friday weekend prices) is one `INSERT … SELECT generate_series(...) ON CONFLICT DO UPDATE`, range at most 366 days; every changed row bumps the channel dirty version (`domains/hospitality/channel-manager-overbooking.md`).
 - `OverbookLimit` is used only by staff holding the overbook permission (`backend/auth/rbac.md`) and is never included in what channels receive.
-- Capacity changes and out-of-order rooms update `Capacity`/`OutOfOrder`; a `CHECK` failure means rooms are already sold → `409 CAPACITY_BELOW_SOLD` with the dates, nothing changed.
+- Capacity changes and out-of-order rooms update `Capacity`/`OutOfOrder`; a `CHECK` failure (SQLSTATE `23514`, on `err.cause.code` with drizzle-orm 0.44+) means rooms are already sold → `409 CAPACITY_BELOW_SOLD` with the dates, nothing changed.
 - Rate and restriction changes are audited with old and new values (`backend/data/audit-log.md`).
 
 ### Advanced — adds
@@ -96,7 +96,7 @@ export function CheckRestrictions(Rows: TRestriction[], Arrival: string, Departu
 }
 ```
 
-`NightsBetween` steps date-only strings in UTC, where no day has 23 hours. The restriction rows are read with `StayDate` in `[Arrival, Departure]` (inclusive, for the departure check) in one query. One `UPDATE` over the primary-key range locks nights in date order, so two stays overlapping in different directions do not deadlock; a booking of several room types takes them sorted by `RoomTypeId`.
+`NightsBetween` steps date-only strings in UTC, where no day has 23 hours. The restriction rows are read with `StayDate` in `[Arrival, Departure]` (inclusive, for the departure check) in one query. A booking of several room types takes them sorted by `RoomTypeId`. PostgreSQL does not promise the row-lock order of a multi-row `UPDATE`, so two overlapping stays can rarely deadlock: retry the whole transaction once on `40P01`, read from `err.cause.code` first (drizzle-orm 0.44+ wraps driver errors), then `err.code`.
 
 Other stacks: the same conditional `UPDATE` with an affected-row count works in Prisma (`updateMany` + `count`) or Laravel (`whereBetween(...)->whereRaw(...)->increment(...)`).
 

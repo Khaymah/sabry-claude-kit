@@ -20,7 +20,7 @@
 - Statuses: `Confirmed → CheckedIn → CheckedOut`, `Confirmed → Cancelled | NoShow`, each a guarded `UPDATE … WHERE "Status" = $from` (`backend/workflows/state-machines.md`); `Tentative` only for groups and options with an `OptionUntil`.
 - Create in one transaction: read rates and restrictions, `TakeRoomNights`, insert the reservation, its `ReservationNights` and an open folio, then `NextNumber(Tx, TenantId, "Reservation", Year)` last (`backend/data/ids-and-numbers.md`). The cancellation policy is copied into `PolicySnapshot` (`domains/booking/cancellations.md`).
 - Direct create requests carry an `Idempotency-Key` (`backend/reliability/idempotency.md`); channel imports are unique on `(TenantId, ConnectionId, ExternalId)`.
-- `FolioLines (TenantId, FolioId, ChargeCode, BusinessDate, DebitMinor, CreditMinor, ParentLineId, ReversesLineId, SourceType, SourceId, PostedBy, PostedAt)` with `CHECK` one side `> 0`, the other `= 0`; amounts in piasters (`backend/data/money.md`). The app role has no `UPDATE`/`DELETE` on it.
+- `FolioLines (TenantId, FolioId, ChargeCode, BusinessDate, DebitMinor, CreditMinor, ParentLineId, ReversesLineId, SourceType, SourceId, Memo, PostedBy, PostedAt)` with `CHECK` one side `> 0`, the other `= 0`, and a partial unique index on `(TenantId, ReversesLineId)`; amounts in piasters (`backend/data/money.md`). The app role has no `UPDATE`/`DELETE` on it.
 - `BusinessDate` on a line is the property's business date read in the posting transaction, never the server's calendar date: a minibar charge at 01:00 before night audit belongs to the closing day.
 - A posting locks `Folios` `FOR UPDATE`, rejects a closed folio (`409 FOLIO_CLOSED`), inserts the lines and sets `"BalanceMinor" = "BalanceMinor" + Debit − Credit` in the same transaction.
 - Every posting with an outside source (night audit night, POS check, gateway payment id) sets `SourceType` + `SourceId`; a unique partial index on `(TenantId, SourceType, SourceId, ChargeCode)` makes a repeat a no-op.
@@ -39,7 +39,7 @@
 
 ### Advanced — adds
 
-- Payments in USD/EUR keep `OriginalMinor`, `OriginalCurrency` and the rate beside the folio-currency amount (`domains/accounting/multi-currency.md`).
+- Payments in USD/EUR keep `OriginalMinor`, `OriginalCurrency` and the rate beside the folio-currency amount (`domains/accounting/multi-currency.md`). Whether foreign guests must pay in foreign currency is a dated property rule confirmed by the owner's accountant, never hard-coded.
 - Night audit posts one journal entry per business date per charge code to the ledger (`domains/accounting/journal-entries.md`), never one per folio line.
 
 ## Edge cases
@@ -48,14 +48,14 @@
 |---|---|
 | Two cashiers post to the same folio in the same second | Both lines inserted; the folio row lock serialises them; `BalanceMinor` equals the sum of lines |
 | Wrong 450.00 laundry charge from yesterday | Reversing line (credit 450.00) dated today's business date with `ReversesLineId`; yesterday's revenue report stays as it was |
-| The same line reversed twice in parallel | Unique on `ReversesLineId`: one reversal; the other → `409 FOLIO_LINE_ALREADY_REVERSED` |
+| The same line reversed twice in parallel | Folio lock serialises them; unique `(TenantId, ReversesLineId)`: one reversal; the other → `409 FOLIO_LINE_ALREADY_REVERSED` |
 | Charge posted to a checked-out, closed folio | `409 FOLIO_CLOSED`; late charges follow `domains/hospitality/room-charge-pos.md` |
 | Negative charge typed to "fix" a bill, or an amount with 16 digits | `400 VALIDATION_FAILED`: postings are positive integers in range; corrections are reversals |
 | Gateway confirms the same deposit twice | `SourceType = 'Payment'`, `SourceId = provider id` is unique: one credit line, balance moved once |
 | Guest extends by 2 nights and one is sold out | `409 ROOM_TYPE_SOLD_OUT`; reservation, nights and folio unchanged |
 | Guest leaves a day early | Last night released by a relative decrement; the early-departure fee comes from `PolicySnapshot`, posted as a charge |
 | Staff opens another tenant's reservation, or a property outside their scope | `404 RESERVATION_NOT_FOUND`; nothing about the folio returned |
-| Data at 100×: 500-room hotel, 3,000-line folio of a long-stay guest | Balance from `BalanceMinor`; lines paginated by keyset on `(FolioId, PostedAt, Id)`; index `(TenantId, FolioId)` |
+| Data at 100×: 500-room hotel, 3,000-line folio of a long-stay guest | Balance from `BalanceMinor`; lines paginated by keyset on `(PostedAt, Id)`, 100 per page, on index `(TenantId, FolioId, PostedAt, Id)` |
 | Twice / parallel: "create" retried after a timeout | The `Idempotency-Key` returns the first reservation; no second set of nights taken |
 
 ## Example — Standard, Bun + Hono + Drizzle

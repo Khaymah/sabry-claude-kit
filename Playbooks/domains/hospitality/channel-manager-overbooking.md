@@ -47,7 +47,7 @@
 | OTA modification (revision 3) arrives before the original booking (revision 1) | Revision 3 is applied as the full state; revision 1 arrives later, is older, ignored and logged |
 | The same cancellation delivered twice | Second hits `ProcessedWebhooks`; `200` with no change, nights released once |
 | Message with room code `DLX-SEA` not mapped | Stored `NeedsAttention`, acknowledged, no inventory taken, alert; after mapping, staff applies it, then the take runs |
-| Webhook with a forged signature, or a `ConnectionId` of another tenant | `401 INVALID_SIGNATURE` from that connection's own secret; nothing stored |
+| Webhook with a forged signature, or a `ConnectionId` of another tenant | `401 WEBHOOK_SIGNATURE_INVALID`, checked with the secret of the connection in the path; nothing stored |
 | OTA sends 2,000.00 per night while BAR is 2,200.00 | Stored as sent; parity flag on the reservation; the guest is not billed the difference |
 | Expedia virtual card activates on the arrival date | The charge job waits for `ActivatesOn`; earlier attempts are not made |
 | Channel API down for 6 hours | Dirty rows accumulate (one per cell, not per change); lag alert at 15 min; on recovery stop-sells drain first |

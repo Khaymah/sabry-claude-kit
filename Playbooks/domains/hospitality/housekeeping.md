@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Rooms.HkStatus` is one of `Dirty`, `Clean`, `Inspected`, `Pickup` (a light touch-up of an inspected room); `Rooms.Occupancy` (`Vacant`/`Occupied`) is set only by check-in, check-out and room moves (`domains/hospitality/check-in-check-out.md`).
-- Every status change is `UPDATE … WHERE "Id" = $1 AND "Version" = $2 AND "HkStatus" IN (<allowed from>)`; a stale version → `409 EDIT_CONFLICT` with the current row; a transition not allowed → `409 HK_TRANSITION_NOT_ALLOWED`.
+- Every status change locks the room row (`FOR UPDATE`, tenant and property filter), then checks `Version` and the allowed-from list before updating; a stale version → `409 EDIT_CONFLICT` with the current row; a transition not allowed → `409 HK_TRANSITION_NOT_ALLOWED`.
 - Allowed transitions and who may make them are data: attendant `Dirty|Pickup → Clean`, supervisor `Clean → Inspected` and `Inspected → Pickup`; check-out sets `Dirty`. A missing permission → `403`.
 - Housekeeping users see room number, statuses, arrival/departure/VIP/DND flags and notes only, never guest names beyond what the owner allows, IDs, phone numbers or folios (`security/personal-data.md`).
 - Queries filter `TenantId` and the user's properties; a room of another property or tenant → `404 ROOM_NOT_FOUND`.
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Attendant marks Clean while the supervisor's screen still shows Dirty and they mark Inspected | Supervisor's update has the old `Version` and `Clean` is required first → `409 EDIT_CONFLICT` with the current row; nothing overwritten |
-| Attendant tries `Dirty → Inspected` directly | `409 HK_TRANSITION_NOT_ALLOWED`; an attendant without the inspect permission → `403` |
+| Supervisor sets a `Dirty` room straight to `Inspected`; an attendant without `HkInspect` tries the same | Supervisor: `409 HK_TRANSITION_NOT_ALLOWED` with the current row; attendant: `403` before any read |
 | OOO on room 412 for 3 nights, a future arrival already assigned to it | `23P01` → `409 ROOM_UNAVAILABLE`; the desk moves that reservation first, then OOO succeeds |
 | OOO for 10 rooms of a type when only 6 are unsold on a date | `CHECK` fails → `409 CAPACITY_BELOW_SOLD { Dates }`; no OOO rows, no inventory change |
 | Guest checks out at 11:00 from a room whose stay-over was already cleaned | Task becomes `Departure`, room `Dirty`; the attendant sees it at the top of the list |
@@ -59,7 +59,7 @@ export const HousekeepingTasks = pgTable("HousekeepingTasks", {
   Id: uuid("Id").primaryKey().defaultRandom(), TenantId: uuid("TenantId").notNull(), PropertyId: uuid("PropertyId").notNull(),
   BusinessDate: date("BusinessDate", { mode: "string" }).notNull(), RoomId: uuid("RoomId").notNull(), Kind: text("Kind").notNull(),
   AttendantId: uuid("AttendantId"), Status: text("Status").notNull().default("Open"),
-}, (T) => [uniqueIndex("HousekeepingTasksOnce").on(T.TenantId, T.RoomId, T.BusinessDate, T.Kind)])
+}, (T) => [uniqueIndex("HousekeepingTasksOnce").on(T.TenantId, T.RoomId, T.BusinessDate, T.Kind), index("HousekeepingTasksBoard").on(T.TenantId, T.PropertyId, T.BusinessDate, T.AttendantId)])
 
 const Transitions: Record<string, { From: string[]; Permission: string }> = {
   Clean: { From: ["Dirty", "Pickup"], Permission: "HkClean" },
@@ -72,35 +72,35 @@ export async function SetHkStatus(U: { TenantId: string; Id: string; PropertyIds
   if (!Rule) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "To", Code: "invalid_enum" }])
   if (!U.Permissions.has(Rule.Permission)) throw new AppError("FORBIDDEN", 403)
   return db.transaction(async (Tx) => {
-    const Scope = and(eq(Rooms.TenantId, U.TenantId), inArray(Rooms.PropertyId, U.PropertyIds), eq(Rooms.Id, RoomId))
-    const [Row] = await Tx.update(Rooms).set({ HkStatus: To, Version: sql`${Rooms.Version} + 1` })
-      .where(and(Scope, eq(Rooms.Version, Version), inArray(Rooms.HkStatus, Rule.From))).returning({ Id: Rooms.Id, Version: Rooms.Version })
-    if (!Row) {
-      const [Current] = await Tx.select({ HkStatus: Rooms.HkStatus, Version: Rooms.Version }).from(Rooms).where(Scope)
-      if (!Current) throw new AppError("ROOM_NOT_FOUND", 404)
-      throw Current.Version !== Version ? new AppError("EDIT_CONFLICT", 409, { Current }) : new AppError("HK_TRANSITION_NOT_ALLOWED", 409, { Current })
-    }
-    await WriteAudit(Tx, { TenantId: U.TenantId, ActorId: U.Id, Action: "HkStatus", EntityId: RoomId, New: To })
-    await Tx.insert(Outbox).values({ TenantId: U.TenantId, AggregateId: RoomId, Topic: "RoomStatus", Payload: { Version: Row.Version } })
-    return Row
+    const [Room] = await Tx.select({ HkStatus: Rooms.HkStatus, Version: Rooms.Version }).from(Rooms)
+      .where(and(eq(Rooms.TenantId, U.TenantId), inArray(Rooms.PropertyId, U.PropertyIds), eq(Rooms.Id, RoomId))).for("update")
+    if (!Room) throw new AppError("ROOM_NOT_FOUND", 404)
+    if (Room.Version !== Version) throw new AppError("EDIT_CONFLICT", 409, { Current: Room })
+    if (!Rule.From.includes(Room.HkStatus)) throw new AppError("HK_TRANSITION_NOT_ALLOWED", 409, { Current: Room })
+    await Tx.update(Rooms).set({ HkStatus: To, Version: Version + 1 }).where(and(eq(Rooms.TenantId, U.TenantId), eq(Rooms.Id, RoomId)))
+    await WriteAudit(Tx, { TenantId: U.TenantId, ActorId: U.Id, Action: "Room.HkStatusChanged", EntityType: "Room", EntityId: RoomId, Changes: { HkStatus: [Room.HkStatus, To] } })
+    await PublishChange(Tx, { TenantId: U.TenantId, Type: "RoomStatus", EntityId: RoomId, Version: Version + 1, Audience: "Housekeeping" })
+    return { Id: RoomId, Version: Version + 1 }
   })
 }
 
 export async function GenerateDailyTasks(Tx: TTx, TenantId: string, PropertyId: string, BusinessDate: string) {
   await Tx.execute(sql`
-    INSERT INTO "HousekeepingTasks" ("TenantId", "PropertyId", "BusinessDate", "RoomId", "Kind")
-    SELECT A."TenantId", R."PropertyId", ${BusinessDate}::date, A."RoomId", CASE WHEN A."ToDate" = ${BusinessDate}::date THEN 'Departure' ELSE 'Stayover' END
-    FROM "RoomAssignments" A JOIN "Rooms" R ON R."Id" = A."RoomId" AND R."TenantId" = A."TenantId"
-    WHERE A."TenantId" = ${TenantId} AND R."PropertyId" = ${PropertyId} AND A."Status" = 'InHouse'
-    ON CONFLICT DO NOTHING`)
-  await Tx.execute(sql`
     UPDATE "Rooms" R SET "HkStatus" = 'Dirty', "Version" = R."Version" + 1
     FROM "RoomAssignments" A
     WHERE A."TenantId" = ${TenantId} AND A."RoomId" = R."Id" AND A."Status" = 'InHouse' AND R."TenantId" = ${TenantId} AND R."PropertyId" = ${PropertyId} AND R."HkStatus" <> 'Dirty'`)
+  await Tx.execute(sql`
+    INSERT INTO "HousekeepingTasks" ("TenantId", "PropertyId", "BusinessDate", "RoomId", "Kind")
+    SELECT A."TenantId", R."PropertyId", ${BusinessDate}::date, A."RoomId",
+      CASE WHEN A."Status" = 'Assigned' THEN 'ArrivalPriority' WHEN A."ToDate" = ${BusinessDate}::date THEN 'Departure' ELSE 'Stayover' END
+    FROM "RoomAssignments" A JOIN "Rooms" R ON R."Id" = A."RoomId" AND R."TenantId" = A."TenantId"
+    WHERE A."TenantId" = ${TenantId} AND R."PropertyId" = ${PropertyId}
+      AND (A."Status" = 'InHouse' OR (A."Status" = 'Assigned' AND A."FromDate" = ${BusinessDate}::date AND R."HkStatus" NOT IN ('Clean', 'Inspected')))
+    ON CONFLICT DO NOTHING`)
 }
 ```
 
-`Dirty` is not in the transition map on purpose: only check-out and the daily generation set it. `GenerateDailyTasks` runs in night audit's final step (`domains/hospitality/night-audit.md`), so its two statements commit with the date roll.
+`Dirty` is not in the transition map on purpose: only check-out and the daily generation set it. Rooms are marked `Dirty` before tasks are generated, so an arriving room that a departing guest still occupies gets its `ArrivalPriority` task. `PublishChange` is the `Events` helper of `backend/api/realtime-sse.md`. `GenerateDailyTasks` runs in night audit's final step (`domains/hospitality/night-audit.md`), so its two statements commit with the date roll.
 
 ## Verify
 
