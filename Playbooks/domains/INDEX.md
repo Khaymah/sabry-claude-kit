@@ -491,6 +491,23 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Blog or articles: drafts, preview, scheduled publishing, Arabic slugs, old links redirect | `content/cms-publishing.md` |
 | Users report comments or posts, auto-hide after reports, new-account spam, bans and appeals | `content/ugc-moderation.md` |
 | Share files or folders with people or by link, expiry and password, revoke, access after moving a file | `content/file-sharing.md` |
+| News site on top of the CMS: dated URLs and Cairo day archives, corrections, breaking push, live blogs, takedowns, news sitemap | `content/blog-news-publishing.md` |
+| Public comments and replies under articles or posts: sorting, show more replies, pinned, closed threads, creator hiding | `content/comment-threads.md` |
+| Directory of businesses or places: owner claims, suggested edits, opening hours and open now, near me, duplicates, phone scraping | `content/directories.md` |
+| What's-on calendar: event pages, today and this weekend, recurring events, free RSVP with capacity, cancel or reschedule, ics | `content/events-listings.md` |
+| Forum or Q&A site: questions, answers, votes, accepted answer, reputation and privileges, duplicates, private sections | `content/forums-q-and-a.md` |
+| CMS media library: upload once and reuse, alt text per language, credits and licences, replace, safe delete, quota | `content/media-library.md` |
+| Newsletter signup on a site with double opt-in, topics, daily digest from yesterday's articles, archive, imports | `content/newsletters.md` |
+| Premium or members-only articles, free monthly meter, gift links, paid media, Google with paywalls | `content/paywall-content.md` |
+| Hosting a podcast: episodes, RSS feed for Apple and Spotify, download stats, private or paid feeds, moving hosts | `content/podcasts-audio.md` |
+| Polls in posts or groups: single or multiple choice, results after voting, closing time, change vote, live polls | `content/polls-voting.md` |
+| Public user profiles, who sees phone or birthday, private accounts, changing usernames safely, teenagers' accounts | `content/profiles-privacy.md` |
+| Likes, emoji reactions, up/down votes and view counts; fake accounts inflating votes, likes counted twice, counts going negative | `content/reactions-counters.md` |
+| Block or mute a user, report harassment, doxxing or impersonation; blocked people must disappear at once and not be told | `content/report-block-users.md` |
+| Follow users, followers counts, a home feed of people I follow, private accounts; slow feeds and celebrity posts | `content/social-follow-feeds.md` |
+| Public tags and topic pages, merging duplicate tags with redirects, thin pages, the site search box and related articles | `content/tags-content-search.md` |
+| Same article in Arabic and English: translation requests, machine draft and review, outdated translations, hreflang, switcher | `content/translation-workflow.md` |
+| Long videos with adaptive quality (HLS), CDN delivery, members-only playback tokens, subtitles, watch progress, re-encodes | `content/video-streaming-hls.md` |
 
 ## Maps and location
 
