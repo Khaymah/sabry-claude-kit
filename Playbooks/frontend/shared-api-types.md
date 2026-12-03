@@ -47,7 +47,7 @@
 | `TotalMinor: "9007199254740993"` (above 2^53) | Becomes `9007199254740993n`; formatting stays exact; never rounded through `Number` |
 | API sends `TotalMinor: 100` (number) after a backend bug | Parse fails with `CONTRACT_MISMATCH`, error state shown; never silently coerced |
 | API returns HTML (proxy error page, 502) | `response.json()` fails, `ApiError` with `Status 502`, `Code "SERVER_ERROR"`; the user sees the 5xx message, not a JSON syntax error |
-| `400 VALIDATION_FAILED` with `Details` | `ApiError.Details` mapped onto form fields by `Field` path (`frontend/forms.md`) |
+| `400 VALIDATION_FAILED` with `Details`; `409 EDIT_CONFLICT` with `Details: { Current }` | A field array lands in `ApiError.FieldIssues`, mapped onto form fields by `Field` path (`frontend/forms.md`); an object stays in `ApiError.Details` for the conflict dialog; `Code` is kept either way |
 | Attacker edits the request body in DevTools to add `TenantId` or `PriceMinor` | Server input schema strips unknown fields and recomputes; another tenant's id in the path answers `404` |
 | Error body carries a stack trace from a misconfigured server | Parse keeps only `Code`, `Message`, `Details`, `RequestId`; nothing else is rendered or logged on the client |
 | Data at 100×: list of 100 orders parsed on every refetch | One `safeParse` of 100 small objects costs well under a few ms; pages stay capped at 100 by the API; parsing runs once per response, not per render |
@@ -69,30 +69,23 @@ export const OrderView = OrderDto.extend({
 export type TOrderView = z.output<typeof OrderView>
 
 const SuccessBody = z.object({ Success: z.literal(true), Data: z.unknown() })
+const FieldIssue = z.object({ Field: z.string().max(200), Code: z.string().max(64), Params: z.record(z.string(), z.unknown()).optional() })
 const ErrorBody = z.object({
   Success: z.literal(false),
-  Error: z.object({
-    Code: z.string().max(64),
-    Message: z.string().max(500),
-    Details: z.array(z.object({ Field: z.string(), Code: z.string(), Params: z.record(z.string(), z.unknown()).optional() })).max(50).optional(),
-    RequestId: z.string().max(100).optional(),
-  }),
+  Error: z.object({ Code: z.string().max(64), Message: z.string().max(500).catch(""), Details: z.unknown().optional(), RequestId: z.string().max(100).optional() }),
 })
 
 export class ApiError extends Error {
-  constructor(
-    readonly Status: number,
-    readonly Code: string,
-    message: string,
-    readonly Details: { Field: string; Code: string; Params?: Record<string, unknown> }[] = [],
-    readonly RequestId?: string,
-  ) {
+  readonly FieldIssues: z.output<typeof FieldIssue>[]
+  constructor(readonly Status: number, readonly Code: string, message: string, readonly Details?: unknown, readonly RequestId?: string) {
     super(message)
+    const Issues = z.array(FieldIssue).max(50).safeParse(Details)
+    this.FieldIssues = Issues.success ? Issues.data : []
   }
 }
 
 export async function ApiFetch<S extends z.ZodType>(Path: `/api/${string}`, Schema: S, Init: RequestInit = {}): Promise<z.output<S>> {
-  const Response = await fetch(Path, { ...Init, credentials: "same-origin", headers: { Accept: "application/json", ...(Init.body ? { "Content-Type": "application/json" } : {}), ...Init.headers } })
+  const Response = await fetch(Path, { ...Init, credentials: "same-origin", headers: { Accept: "application/json", ...(Init.body ? { "Content-Type": "application/json" } : {}), ...Object.fromEntries(new Headers(Init.headers)) } })
   const RequestId = Response.headers.get("X-Request-Id") ?? undefined
   const Body: unknown = await Response.json().catch(() => null)
   if (!Response.ok) {
@@ -101,11 +94,11 @@ export async function ApiFetch<S extends z.ZodType>(Path: `/api/${string}`, Sche
       const E = Parsed.data.Error
       throw new ApiError(Response.status, E.Code, E.Message, E.Details, E.RequestId ?? RequestId)
     }
-    throw new ApiError(Response.status, Response.status >= 500 ? "SERVER_ERROR" : "UNEXPECTED_RESPONSE", "", [], RequestId)
+    throw new ApiError(Response.status, Response.status >= 500 ? "SERVER_ERROR" : "UNEXPECTED_RESPONSE", "", undefined, RequestId)
   }
   const Envelope = SuccessBody.safeParse(Body)
   const Data = Envelope.success ? Schema.safeParse(Envelope.data.Data) : null
-  if (!Data?.success) throw new ApiError(Response.status, "CONTRACT_MISMATCH", "", [], RequestId)
+  if (!Data?.success) throw new ApiError(Response.status, "CONTRACT_MISMATCH", "", undefined, RequestId)
   return Data.data
 }
 
@@ -120,7 +113,7 @@ export const GetOrder = (Id: string, Signal?: AbortSignal) => ApiFetch(`/api/v1/
 - [ ] `[M]` Return a response missing a required field: the view shows the error state with a request id, no crash.
 - [ ] `[S]` Return an unknown status: the row renders with the neutral "Unknown" badge.
 - [ ] `[S]` A `TotalMinor` above 2^53 displays exactly.
-- [ ] `[S]` A `400 VALIDATION_FAILED` puts each `Details` message under its field.
+- [ ] `[S]` A `400 VALIDATION_FAILED` puts each `FieldIssues` entry under its field; a `409` with object `Details` still surfaces its `Code`.
 - [ ] `[A]` A request with an old `X-Client-Version` returns `426` and the reload prompt appears.
 
 ## Pitfalls

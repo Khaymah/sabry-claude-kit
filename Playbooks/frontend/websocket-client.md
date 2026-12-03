@@ -55,7 +55,7 @@
 ## Example — Standard, TypeScript client
 
 ```ts
-export function CreateSocket(Url: string, Handlers: { OnMessage: (M: TInMessage) => void; OnStatus: (Live: boolean) => void; OnOpened: () => void; OnAuthLost: () => Promise<boolean> }) {
+export function CreateSocket(Url: string, Handlers: { OnMessage: (M: TInMessage) => void; OnStatus: (Live: boolean) => void; OnOpened: () => Promise<void>; OnAuthLost: () => Promise<boolean> }) {
   let Ws: WebSocket | null = null
   let Attempt = 0
   let StableTimer: ReturnType<typeof setTimeout> | undefined
@@ -79,11 +79,11 @@ export function CreateSocket(Url: string, Handlers: { OnMessage: (M: TInMessage)
   function Open() {
     if (Closed || !navigator.onLine) return
     const Socket = (Ws = new WebSocket(Url))
-    Socket.onopen = () => {
+    Socket.onopen = async () => {
       Handlers.OnStatus(true); StableTimer = setTimeout(() => { Attempt = 0 }, 60_000)
       for (const DocumentId of Joined) SendRaw({ Type: "Join", DocumentId })
-      Handlers.OnOpened()
-      for (const [Id, Item] of Pending) if (SendRaw(Item.Edit)) ArmAck(Id)
+      await Handlers.OnOpened().catch(() => undefined)
+      if (Ws === Socket) for (const [Id, Item] of Pending) if (SendRaw(Item.Edit)) ArmAck(Id)
     }
     Socket.onmessage = (Evt) => {
       if (typeof Evt.data !== "string") return
@@ -140,7 +140,7 @@ export function CreateSocket(Url: string, Handlers: { OnMessage: (M: TInMessage)
 }
 ```
 
-`InMessage` is the Zod union of the server's outbound types (`Joined`, `Ack`, `Cursor`, `Changed`, `Error`); `OnOpened` runs the HTTP catch-up; `OnAuthLost` calls `GET /api/me`, refreshes once and resolves `true` when the session is valid. The provider throttles `SendCursor` to 20/s. Typechecked with TypeScript 5.9; a Bun test with a real `Bun.serve` socket that drops the first edit and closes with `1012` showed one reconnect after the jittered delay, the edit resent and applied once. Other stacks: Socket.IO has its own reconnect (`reconnectionDelayMax: 30000`, `randomizationFactor: 0.5`) but still needs the ack ids and the HTTP catch-up.
+`InMessage` is the Zod union of the server's outbound types (`Joined`, `Ack`, `Cursor`, `Changed`, `Error`); `OnOpened` runs the HTTP catch-up and pending edits are resent only after it; `OnAuthLost` calls `GET /api/me`, refreshes once and resolves `true` when the session is valid or the check itself failed on the network (only a confirmed `401` stops the socket). The provider throttles `SendCursor` to 20/s. Typechecked with TypeScript 5.9; a Bun test with a real `Bun.serve` socket that drops the first edit and closes with `1012` showed one reconnect after the jittered delay, the edit resent and applied once. Other stacks: Socket.IO has its own reconnect (`reconnectionDelayMax: 30000`, `randomizationFactor: 0.5`) but still needs the ack ids and the HTTP catch-up.
 
 ## Verify
 

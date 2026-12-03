@@ -50,7 +50,7 @@
 | Form posted with extra `TenantId` or `Balance` fields | Stripped by the input schema; the row keeps its tenant and balance |
 | List URL `?Size=100000&Sort=PasswordHash:asc` | `Size` falls back to the allowed default, unknown sort falls back to the default sort; no error, no data beyond the cap |
 | Record archived in another tab while this tab edits it | Save gets `404` (archived rows are not editable) with a link to the archived view |
-| Data at 100×: 2 million customers in one tenant | List uses the `(TenantId, Name, Id)` index with keyset or capped offset pages; search uses the folded name key (`domains/egypt/arabic-text-search.md`); no `COUNT(*)` on every page |
+| Data at 100×: 2 million customers in one tenant | List uses the `(TenantId, Name, Id) WHERE "ArchivedAt" IS NULL` index with keyset or capped offset pages (page size at most 100); search uses the folded name key (`domains/egypt/arabic-text-search.md`); no `COUNT(*)` on every page |
 | Twice / parallel: Create clicked twice | `isSubmitting` guard plus the idempotency key; one row; both clicks land on the same detail page |
 
 ## Example — Standard, Next.js + Drizzle
@@ -74,9 +74,9 @@ export const UpdateCustomer = Action(UpdateCustomerInput, "Customers.Update", as
     return Row
   })
   if (!Updated) {
-    const [Live] = await Db.select({ Id: Customers.Id }).from(Customers)
+    const [Current] = await Db.select({ Name: Customers.Name, Phone: Customers.Phone, Version: Customers.Version }).from(Customers)
       .where(and(eq(Customers.TenantId, Session.TenantId), eq(Customers.Id, Input.Id), isNull(Customers.ArchivedAt))).limit(1)
-    throw new AppError(Live ? "EDIT_CONFLICT" : "CUSTOMER_NOT_FOUND")
+    throw Current ? new AppError("EDIT_CONFLICT", 409, { Current }) : new AppError("CUSTOMER_NOT_FOUND", 404)
   }
   revalidatePath("/customers")
   return Updated
@@ -95,7 +95,7 @@ export default async function EditCustomerPage({ params }: { params: Promise<{ I
 }
 ```
 
-`Action`, `RequireUser` and `AppError` are the project's (`frontend/server-actions-rsc.md`, `frontend/auth-ui.md`); the `"use server"` actions file and the page are separate files in a real project. The wrapper maps `AppError` codes to `{ Ok: false, Code }`, which the form turns into the conflict dialog or the not-found state; phone normalisation runs in the contracts schema (`domains/egypt/phone-numbers.md`). Typechecked with Drizzle ORM, Next 15.5 and Zod 4. Other stacks: a Hono API with a Vite admin follows the same four screens and the same conditional update in the route.
+`Action`, `RequireUser` and `AppError` are the project's (`frontend/server-actions-rsc.md`, `frontend/auth-ui.md`); the `"use server"` actions file and the page are separate files in a real project. The wrapper maps `AppError` to `{ Ok: false, Code, Details }` (`Details.Current` fills the conflict dialog with the other admin's values), and the form shows the conflict dialog or the not-found state; phone normalisation runs in the contracts schema (`domains/egypt/phone-numbers.md`). Typechecked with Drizzle ORM, Next 15.5 and Zod 4. Other stacks: a Hono API with a Vite admin follows the same four screens and the same conditional update in the route.
 
 ## Verify
 

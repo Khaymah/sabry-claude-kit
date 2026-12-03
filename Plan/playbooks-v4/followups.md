@@ -152,3 +152,11 @@
 - (rv:fe1) backend/data/manual-ordering-positions.md: no route shape in an example; drag-and-drop now assumes POST …/{ItemId}/move with { ListId, AfterId }
 - (rv:fe1) domains/egypt/phone-numbers.md: no error code for a foreign number in an Egypt-only field; phone-input uses PHONE_COUNTRY_NOT_ALLOWED as the client message key
 - (rv:fe1) quality/TRAPS.md candidates: next.config env inlines into the client bundle; TipTap 3 useEditor no longer re-renders per transaction (isActive in render is stale); libphonenumber-js/min isValidPhoneNumber accepts old 10-digit Egyptian mobiles and any +country number even with default EG
+- (rv:fe4) frontend/server-actions-rsc.md: Action wrapper returns only { Ok:false, Code } for AppError; it should pass Details (admin-crud and partial-updates rely on Details.Current for the conflict dialog)
+- (rv:fe4) frontend/forms.md: ApiError.Fields should be FieldIssues/Details per error-format.md and shared-api-types.md (followup fe4)
+- (rv:fe4) frontend/file-previewers.md: isEvalSupported exists only in pdfjs-dist 4.x/5.x, not 6.x (confirmed absent in 6.5.438) (followup fe4)
+- (rv:fe4) backend/auth/sessions.md: define the idle-timeout contract used by session-expiry-ui (GET /api/session, POST /api/session/keep-alive, X-Background: 1, LastActivityAt) (followup fe4)
+- (rv:fe4) quality/TRAPS.md: candidates: next.config env keys are inlined into client code; a server module importing a value from a "use client" file gets a client reference; Tailwind v4 resets inside @layer base lose to utilities; literal Arabic ranges U+064B-U+0670 include the Arabic-Indic digits
+- (rv:fe4) frontend/forms.md: ArabicToAscii does not strip bidi marks (U+200F, U+061C from ar-EG output); amount inputs need AsciiDigits first
+- (rv:fe4) OWNER: Lawyer: status of drawn signatures vs Egypt's e-signature Law 15 of 2004 per document type
+- (rv:fe4) OWNER: Lawyer: treating Sec-GPC: 1 as reject-marketing for Egyptian/EU visitors, and the 180-day consent cookie lifetime

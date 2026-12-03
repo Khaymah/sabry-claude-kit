@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `AsciiDigits` maps Arabic-Indic `٠-٩` (U+0660), Persian `۰-۹` (U+06F0) and full-width `０-９` (U+FF10) to ASCII and strips bidi marks (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069). It runs on every identifier and search input (order number, SKU, phone, OTP, national id, coupon code, invoice search) at submit and on paste. Amounts use `ArabicToAscii` (`frontend/forms.md`), which also maps `٫` and `٬`.
+- `AsciiDigits` maps Arabic-Indic `٠-٩` (U+0660), Persian `۰-۹` (U+06F0) and full-width `０-９` (U+FF10) to ASCII and strips bidi marks (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069). It runs on every identifier and search input (order number, SKU, phone, OTP, national id, coupon code, invoice search) at submit and on paste. Amounts go through the amount input (`frontend/number-currency-inputs.md`): currency tokens stripped, `AsciiDigits` for marks and digits, then `ArabicToAscii` (`frontend/forms.md`) for `٫` and `٬`.
 - One formatter function per kind (`FormatCount`, `FormatMoney`, `FormatDate`) reads the tenant's `LatinDigits` once and caches one `Intl` object per tag; no component builds its own `Intl` object.
 - Identifiers render inside `<bdi dir="ltr">` with ASCII digits whatever the policy, so `INV-2026-0012` reads the same on screen, on the printed invoice and in the SMS.
 - Tables use `font-variant-numeric: tabular-nums` (`tabular-nums` in Tailwind) so columns of amounts align in both digit sets; check the Arabic font has tabular Arabic-Indic digits (`frontend/arabic-typography-fonts.md`).
@@ -43,9 +43,9 @@
 | Case | Expected behaviour |
 |---|---|
 | Search box gets `٢٠٢٦-٠٠١٢` for an order number | `AsciiDigits` → `2026-0012`; exact lookup on the unique index finds the order |
-| Attacker registers `٠١٠١٢٣٤٥٦٧٨` after `01012345678` exists, calling the API directly | Server normalises to `+201012345678` before the unique check → `409 PHONE_TAKEN`; one account |
+| Attacker registers `٠١٠١٢٣٤٥٦٧٨` after `01012345678` exists, calling the API directly | Server normalises to `+201012345678` before the unique check → `409` (no detail about the other account); one account |
 | Validator `/^\p{Nd}{6}$/u` on the OTP | Arabic digits pass validation un-normalised and the hash compare fails; replaced by `AsciiDigits` then `/^[0-9]{6}$/` |
-| User pastes `‏١٬٢٣٤٫٥٠ ج.م.‏` copied from our own screen into an amount | RLM marks and currency stripped, separators mapped → `1234.50` → `123450` minor units |
+| User pastes `‏١٬٢٣٤٫٥٠ ج.م.‏` copied from our own screen into an amount field | The amount input strips the currency token, `AsciiDigits` removes the RLM marks, `ArabicToAscii` maps the separators → `1234.50` → `123450` minor units |
 | Tenant switches `LatinDigits` on | Next render of every screen, PDF and message uses `ar-EG-u-nu-latn`; stored data unchanged; cached server-rendered pages keyed by the setting are revalidated |
 | Persian keyboard user types `۱۲۳` in a quantity | Normalised to `123`; accepted |
 | Excel export opened by an accountant | Numbers are numbers (sum works), dates are dates; no Arabic-Indic text cells |

@@ -19,7 +19,7 @@
 - Never `letter-spacing` (Tailwind `tracking-*`) on Arabic: it disconnects the letters. Headings that use tracking for Latin reset it under `:lang(ar)`.
 - No italic and no `uppercase` for Arabic: Arabic has neither; emphasis is weight or colour, so `<em>` and `<i>` render bold under `:lang(ar)`.
 - `font-synthesis: none` on `html`, and only weights that exist as files: a missing 600 makes the browser smear a fake bold over the 400 file.
-- Never `word-break: break-all` or a JS cut by character count on Arabic text: it splits inside a word and breaks joining. Long unbroken strings (URLs, codes) wrap with `overflow-wrap: anywhere`.
+- Never `word-break: break-all` or a JS cut by character count on Arabic text: it splits inside a word and breaks joining. Long unbroken strings (URLs, codes) wrap with `overflow-wrap: break-word`; `anywhere` only on the URL or code element inside a table or flex cell, because on Arabic text it lets the column shrink and split words.
 - Never `font-variant-ligatures: none` or `font-feature-settings: "liga" 0` on Arabic: some fonts build lam-alef (`لا`) from them.
 - Arabic body text at least 16 px and captions at least 14 px; Arabic glyphs are visually smaller than Latin at the same size (`frontend/accessibility.md` contrast rules still apply).
 
@@ -45,12 +45,12 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Heading with `tracking-wide` copied from the English design | Under `:lang(ar)` letter spacing is reset to 0; letters stay joined |
+| Heading with `tracking-wide` copied from the English design | The unlayered `:lang(ar)` reset beats the utility; letter spacing 0; letters stay joined |
 | Arabic name in a single-line `truncate` cell with line height 1.2 | `padding-block: 0.15em` keeps the dots under `ي` and the hamza visible; ellipsis at the logical end |
 | `line-clamp-2` on an Arabic product description | Two full lines with descenders intact, ellipsis at the end of line two on the left in RTL |
 | Design asks for weight 600, only 400 and 700 files loaded | 700 is used (token maps 600 → 700); no synthetic bold because `font-synthesis: none` |
 | Attacker submits a name with 200 stacked combining marks (tashkeel flood) | Server rejects more than 3 consecutive combining marks (U+064B–U+065F, U+0670) with `400 VALIDATION_FAILED`; old rows render inside containers with `overflow: clip`, so marks cannot paint over neighbouring rows |
-| 3,000-character URL pasted in an Arabic comment | Wraps with `overflow-wrap: anywhere`; no horizontal scroll; Arabic words around it unbroken |
+| 3,000-character URL pasted in an Arabic comment | Wraps with `overflow-wrap: break-word`; no horizontal scroll; Arabic words around it unbroken |
 | English brand name inside an Arabic sentence with two families | The Latin face has `size-adjust`; the brand matches the Arabic x-height |
 | Amounts column with Arabic-Indic digits | `tabular-nums` aligns them; if the font lacks tabular Arabic digits, the column switches to the policy's Latin digits or another font after the owner agrees |
 | Data at 100×: 20,000-word article on a mid-range Android | No `optimizeLegibility`, no per-span font changes; layout stays under 100 ms per scroll frame in the Performance panel |
@@ -72,11 +72,12 @@
 }
 
 @layer base {
-  html { font-synthesis: none; }
-  :lang(ar) { letter-spacing: 0; font-style: normal; text-transform: none; word-break: normal; overflow-wrap: anywhere; }
-  :lang(ar) :is(em, i, cite) { font-style: normal; font-weight: 700; }
+  html { font-synthesis: none; overflow-wrap: break-word; }
   :lang(ar) a { text-underline-offset: 0.3em; text-decoration-thickness: 1px; }
 }
+
+:lang(ar) { letter-spacing: 0; font-style: normal; text-transform: none; word-break: normal; }
+:lang(ar) :is(em, i, cite) { font-style: normal; font-weight: 700; }
 
 @utility truncate-ar {
   overflow: hidden;
@@ -97,7 +98,7 @@ export function CustomerCell({ Name, BalanceText }: { Name: string; BalanceText:
 }
 ```
 
-`--font-app` comes from the `next/font` setup in `quality/performance/font-loading.md`. Compiled with Tailwind CSS 4.3: `text-body` emits the size and its line height, `truncate-ar` and `tabular-nums` emit as written. Combining-mark cap on the server: `/[ً-ٰٟ]{4,}/u` fails validation. Other stacks: plain CSS uses the same `:lang(ar)` block; Tailwind v3 puts the scale in `fontSize` with `[size, lineHeight]` pairs.
+`--font-app` comes from the `next/font` setup in `quality/performance/font-loading.md`. Compiled with Tailwind CSS 4.3: `text-body` emits the size and its line height, `truncate-ar` and `tabular-nums` emit as written. The `:lang(ar)` resets stay outside `@layer`: Tailwind v4 utilities live in a cascade layer, so a reset inside `@layer base` loses to `tracking-wide`, `italic` or `uppercase` on the same element, while unlayered rules beat every layer. Combining-mark cap on the server: `/[\u064B-\u065F\u0670]{4,}/u` fails validation (a literal range from U+064B to U+0670 would also catch the Arabic-Indic digits U+0660–U+0669). Other stacks: plain CSS uses the same `:lang(ar)` block; Tailwind v3 puts the scale in `fontSize` with `[size, lineHeight]` pairs.
 
 ## Verify
 

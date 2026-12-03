@@ -76,12 +76,14 @@ export function useCameraScanner(OnCode: (Code: string, Format: string) => void)
     if (!Video.current) return
     let Controls: IScannerControls | null = null
     let Cancelled = false
+    let Generation = 0
     const Reader = new BrowserMultiFormatReader(Hints, { delayBetweenScanAttempts: 150, delayBetweenScanSuccess: 300 })
     const Start = async () => {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return SetState("Failed")
+      const Mine = ++Generation
       SetState("Starting")
       try {
-        Controls = await Reader.decodeFromConstraints({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } }, Video.current!, (Result) => {
+        const Started = await Reader.decodeFromConstraints({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } }, Video.current!, (Result) => {
           if (!Result) return
           const Code = Result.getText().trim()
           const Now = Date.now()
@@ -89,15 +91,16 @@ export function useCameraScanner(OnCode: (Code: string, Format: string) => void)
           Last.current = { Code, At: Now }
           OnCode(Code, BarcodeFormat[Result.getBarcodeFormat()])
         })
-        if (Cancelled) Controls.stop()
-        else SetState("Scanning")
+        if (Cancelled || Mine !== Generation) return Started.stop()
+        Controls = Started
+        SetState("Scanning")
       } catch (E) {
         const Name = E instanceof DOMException ? E.name : ""
-        SetState(Name === "NotAllowedError" ? "Denied" : Name === "NotFoundError" || Name === "OverconstrainedError" ? "NoCamera" : "Failed")
+        if (Mine === Generation) SetState(Name === "NotAllowedError" ? "Denied" : Name === "NotFoundError" || Name === "OverconstrainedError" ? "NoCamera" : "Failed")
       }
     }
     const OnVisibility = () => {
-      if (document.visibilityState === "hidden") { Controls?.stop(); Controls = null; SetState("Idle") }
+      if (document.visibilityState === "hidden") { Generation++; Controls?.stop(); Controls = null; SetState("Idle") }
       else if (!Controls) Start()
     }
     Start()
@@ -108,7 +111,7 @@ export function useCameraScanner(OnCode: (Code: string, Format: string) => void)
 }
 ```
 
-Imports: `BrowserMultiFormatReader`, `BarcodeFormat` and `IScannerControls` from `@zxing/browser`, `DecodeHintType` from `@zxing/library`. `OnCode` must be stable (`useCallback`); it runs `AsciiDigits`, the check digit for EAN formats, then pushes `{ ScanId: crypto.randomUUID(), Code }` onto the ordered send queue. The page renders `<video ref={Video} muted playsInline aria-hidden="true" />` (`playsInline` keeps iOS from going full screen) next to the labelled manual field. Typechecked with `@zxing/browser` 0.2.1, React 19 and TypeScript 5.9; `ValidEan13` returned `true` for `4006381333931` and `false` for a changed last digit under Bun. Load the scanner screen with `next/dynamic` so zxing (about 490 KB minified, 125 KB gzipped in a Bun build of `@zxing/browser` 0.2.1) stays out of other routes. Other stacks: Vue uses the same reader; a PWA wrapper does not change the HTTPS and permission rules.
+Imports: `BrowserMultiFormatReader`, `BarcodeFormat` and `IScannerControls` from `@zxing/browser`, `DecodeHintType` from `@zxing/library`. `Generation` makes a start that resolves after the tab was hidden, or after a newer start, stop its own stream, so the camera never stays on behind a hidden tab. `OnCode` must be stable (`useCallback`); it runs `AsciiDigits`, the check digit for EAN formats, then pushes `{ ScanId: crypto.randomUUID(), Code }` onto the ordered send queue. The page renders `<video ref={Video} muted playsInline aria-hidden="true" />` (`playsInline` keeps iOS from going full screen) next to the labelled manual field. Typechecked with `@zxing/browser` 0.2.1, React 19 and TypeScript 5.9; `ValidEan13` returned `true` for `4006381333931` and `false` for a changed last digit under Bun. Load the scanner screen with `next/dynamic` so zxing (about 490 KB minified, 125 KB gzipped in a Bun build of `@zxing/browser` 0.2.1) stays out of other routes. Other stacks: Vue uses the same reader; a PWA wrapper does not change the HTTPS and permission rules.
 
 ## Verify
 

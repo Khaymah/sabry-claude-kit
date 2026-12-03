@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Current URL is `/orders?Status=Paid&Page=2&Next=%2Fadmin&utm_source=fb&Token=abc` | Copied link keeps `Status` and `Page` only: `https://app.example/orders?Status=Paid&Page=2` |
-| Path passed to the builder is `//evil.example/x` | `new URL` resolves it to another origin; the builder refuses (`FOREIGN_ORIGIN`) instead of copying an attacker link |
+| Path passed to the builder is `//evil.example/x`, or `/orders?Token=abc#x` | `new URL` resolves the first to another origin and the builder refuses (`FOREIGN_ORIGIN`); a query or hash inside the path is dropped, only allow-listed `Params` are added |
 | Colleague without permission opens the copied order link | No-access state or `404`; nothing of the order is rendered; never "you need access" with the customer name |
 | Attacker changes the order id in a shared internal link to another tenant's id | `404`; same response as a missing order |
 | Attacker guesses external tokens | Hash lookup finds nothing → `404`; per-IP rate limit on the link route; 32-byte tokens make guessing hopeless |
@@ -61,6 +61,8 @@
 export function ShareableUrl(SiteUrl: string, Path: string, Params: URLSearchParams, Allowed: readonly string[]) {
   const Url = new URL(Path, SiteUrl)
   if (Url.origin !== new URL(SiteUrl).origin) throw new Error("FOREIGN_ORIGIN")
+  Url.search = ""
+  Url.hash = ""
   for (const Key of Allowed) for (const Value of Params.getAll(Key).slice(0, 20)) Url.searchParams.append(Key, Value.slice(0, 200))
   return Url.href
 }

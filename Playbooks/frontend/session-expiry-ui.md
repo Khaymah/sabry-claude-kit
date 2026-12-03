@@ -43,11 +43,11 @@
 | User typing a long note for 20 minutes with no request sent | `keydown` counts as activity; a keep-alive every 5 minutes; no warning appears |
 | Dashboard left open overnight, polling every 30 s | Polls carry `X-Background: 1`; idle deadline passes; next poll gets `401`; screen cleared to sign-in |
 | Device clock 7 minutes fast | `Offset` from `ServerNow` corrects it; the warning appears 2 minutes before the real deadline, not 9 |
-| Laptop sleeps through the deadline and wakes | `visibilitychange` refetches `/api/session` → `401` → sign-in view; data not shown even for a second |
+| Laptop sleeps through the deadline and wakes | The first tick or `visibilitychange` sees the deadline passed and refetches `/api/session` → `401` → cache cleared, sign-in view; data shows at most for that one round trip |
 | "Stay signed in" pressed in tab A while tab B shows the dialog | Tab B receives `SessionUpdated` and closes its dialog |
 | Absolute limit (12 h) reached during a form | Dialog says the session must be renewed; "Save and sign in again" keeps the form; after sign-in the save is retried once |
 | Attacker calls keep-alive in a loop with a stolen cookie | Cannot pass `AbsoluteExpiresAt`; keep-alive is rate limited per session (default 1 per minute, `429` beyond); revoking the session ends it at once |
-| Request supplies its own `IdleExpiresAt` or `X-Background: 0` to extend | Ignored: deadlines are server state; only `POST /api/session/keep-alive` extends, and only within the absolute limit |
+| Request supplies its own `IdleExpiresAt`, or a script drops `X-Background` to look active | `IdleExpiresAt` is ignored (deadlines are server state); a request without the header counts as activity like any user request, which only moves the idle deadline; nothing passes `AbsoluteExpiresAt` |
 | Data at 100×: 5,000 users with 4 tabs each | One keep-alive per browser per 5 minutes only while active (about 17/s at peak); `/api/session` reads the session cache, no extra query |
 | Twice / parallel: two tabs hit "Stay signed in" together | Two calls, same session; both answers carry the same or later deadline; tabs converge on the latest |
 
@@ -72,14 +72,16 @@ export function useSessionExpiry(OnExpired: () => void) {
   const [Now, SetNow] = useState(() => Date.now())
   const Offset = useRef(0)
   const LastKeepAlive = useRef(0)
+  const Expired = useRef(OnExpired)
+  useEffect(() => { Expired.current = OnExpired })
   const Apply = (Next: TSessionInfo | null, Broadcast: boolean) => {
-    if (!Next) return OnExpired()
+    if (!Next) return Expired.current()
     Offset.current = Date.parse(Next.ServerNow) - Date.now()
     SetInfo(Next)
     if (Broadcast) AuthChannel?.postMessage({ Type: "SessionUpdated", Info: Next })
   }
   const Refresh = () => CallSession("GET").then((I) => Apply(I, false)).catch(() => {})
-  const StaySignedIn = () => CallSession("POST").then((I) => { LastKeepAlive.current = Date.now(); Apply(I, true) }).catch(() => {})
+  const StaySignedIn = () => { LastKeepAlive.current = Date.now(); return CallSession("POST").then((I) => Apply(I, true)).catch(() => {}) }
 
   useEffect(() => {
     Refresh()
@@ -109,7 +111,7 @@ export function useSessionExpiry(OnExpired: () => void) {
 }
 ```
 
-The dialog renders when `Warn` is true: title, a line chosen by `CanExtend`, the `aria-hidden` countdown inside `<bdi dir="ltr">`, a `role="status"` line updated only at 120, 60 and 30 seconds, and the buttons. `OnExpired` clears the query cache and shows sign-in while the form component keeps its values. A message from another tab also resets `LastKeepAlive`, so one browser sends one keep-alive per 5 minutes. Typechecked with TypeScript 5.9, React 19 and Zod 4. The server side when the project has none: the session row stores `LastActivityAt`; the auth middleware updates it (at most once a minute) for requests without `X-Background: 1`, and rejects a session past either limit. Other stacks: the same hook works in Vue with `onMounted`; hosted auth providers expose the session expiry in their client SDK.
+The dialog renders when `Warn` is true: title, a line chosen by `CanExtend`, the `aria-hidden` countdown inside `<bdi dir="ltr">`, a `role="status"` line updated only at 120, 60 and 30 seconds, and the buttons. `OnExpired` clears the query cache and shows sign-in while the form component keeps its values. `LastKeepAlive` is set when the call starts and on a message from another tab, so a burst of clicks or several tabs send one keep-alive per 5 minutes. Typechecked with TypeScript 5.9, React 19 and Zod 4. The server side when the project has none: the session row stores `LastActivityAt`; the auth middleware updates it (at most once a minute) for requests without `X-Background: 1`, and rejects a session past either limit. Other stacks: the same hook works in Vue with `onMounted`; hosted auth providers expose the session expiry in their client SDK.
 
 ## Verify
 

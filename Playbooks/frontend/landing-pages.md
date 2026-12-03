@@ -18,14 +18,14 @@
 
 - Content and form are in the server HTML (SSG or ISR): an ad click on a 3G phone sees the offer before any JavaScript runs. No client `fetch` above the fold.
 - One lead endpoint for every landing page: a server action or `POST /api/leads` that validates with Zod (name 2–100 chars, phone through `NormalizePhone`, message ≤ 1,000 chars), takes the `TenantId` from the site's configuration, and never trusts hidden fields for price, campaign cost, owner or status.
-- Bot floor (`security/captcha-bot-defence.md`): honeypot field and a server-signed render time (under 2 s or forged → the same success answer, nothing stored), a per-IP limit (default 5/min), and Turnstile verified on the server before any SMS, email or CRM work.
+- Bot floor (`security/captcha-bot-defence.md`): honeypot field and a server-signed render time (under 2 s or forged → the same success answer, nothing stored), a per-IP limit (default 5/min; mobile carriers put many visitors behind one IP, so Turnstile is the real gate and the limit is raised if real leads hit it), and Turnstile verified on the server before any SMS, email or CRM work.
 - The form keeps its values on failure and shows field errors from the server (`frontend/forms.md`); success shows a thank-you state with what happens next ("we call you within one working day").
 - The WhatsApp button is a plain link `https://wa.me/<digits>?text=<encodeURIComponent(text)>` (international number, digits only, no `+`), with the number from config, never a script widget on first load.
 
 ### Standard — adds
 
 - Performance budget for the `(marketing)` group: LCP under 2.5 s on a mid Android over 4G, CLS under 0.1, first-load JS under 100 KB gzipped (CI check on the build report); hero image through `next/image` with `priority`, explicit size and AVIF or WebP; fonts per `quality/performance/font-loading.md`; video is a poster with a click-to-load facade.
-- Attribution: middleware stores the first touch (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `gclid`, `fbclid`, landing path) in an `Attribution` cookie for 30 days: allow-listed keys only, each value ≤ 100 chars of letters, digits, `_ . -`, the whole cookie ≤ 1 KB, never overwritten by a later visit. The server reads it when storing the lead; the form has no UTM hidden fields.
+- Attribution: middleware stores the first touch (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `gclid`, `fbclid`, landing path) in an `Attribution` cookie for 30 days: allow-listed keys only, each value ≤ 100 chars of letters, digits, `_ . - /`, the whole cookie ≤ 1 KB, never overwritten by a later visit. The server reads it when storing the lead and re-applies the same allow-list and character rule (the visitor can edit the cookie); the form has no UTM hidden fields.
 - Each form render carries an `IdempotencyKey`; a double submit or a retry creates one lead (`backend/reliability/idempotency.md`). The same phone again within 24 hours adds an activity to the open lead instead of a new one (`domains/crm/leads-pipeline.md`).
 - Conversion events (`Lead`) fire once from the thank-you state after the server confirmed, with our lead id as the event id for dedupe with server-side forwarding, and only with marketing consent (`frontend/analytics-tracking-client.md`); never on button click.
 - Countdowns use a server-provided `EndsAt` in UTC and render in `Africa/Cairo`; when it passes the page shows "offer ended", and the server refuses the expired offer whatever the page says.
@@ -44,7 +44,7 @@
 | Bot fills the hidden `Website` field | Same success answer, nothing stored, counted in metrics |
 | Script posts the action directly 200 times a minute from one IP | Five pass the limit, the rest get `RATE_LIMITED`; each passing one still needs a valid Turnstile token |
 | Form submitted with `TenantId`, `OwnerId` or `Status` added in DevTools | Not in the schema, ignored; the tenant comes from the site; the lead starts in the default stage |
-| `?utm_campaign=<script>alert(1)</script>` | Fails the character rule; not stored; the cookie never holds markup |
+| `?utm_campaign=<script>alert(1)</script>`, or the visitor edits the `Attribution` cookie by hand | Fails the character rule in middleware and again on the server; that key is dropped, the lead is still stored; no markup reaches the database |
 | Visitor clicks an ad, leaves, returns from Google a week later and submits | First-touch cookie still holds the ad campaign; the lead shows the ad as source |
 | Phone typed `٠١٠١٢٣٤٥٦٧٨` | Normalised to `+201012345678`; same as the Latin form for dedupe |
 | Visitor declined marketing consent | Lead stored with attribution; no pixel event; reports count the lead from our database |
@@ -66,7 +66,9 @@ const LeadInput = z.object({
   Captcha: z.string().max(2048),
   IdempotencyKey: z.uuid(),
 })
-const AttributionSchema = z.record(z.string().max(20), z.string().max(200)).catch({})
+const AttributionKeys = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "fbclid", "landing_path"]
+const AttributionValue = z.string().regex(/^[\p{L}\p{N}_.\/-]{1,100}$/u).optional().catch(undefined)
+const AttributionSchema = z.object(Object.fromEntries(AttributionKeys.map((K) => [K, AttributionValue]))).catch({})
 
 export async function SubmitLead(Form: FormData): Promise<{ Ok: boolean; Code?: string; Fields?: string[] }> {
   const Raw = Object.fromEntries(["Name", "Phone", "Message", "Website", "Stamp", "Captcha", "IdempotencyKey"].map((K) => [K, String(Form.get(K) ?? "")]))
@@ -80,14 +82,15 @@ export async function SubmitLead(Form: FormData): Promise<{ Ok: boolean; Code?: 
   if (!(await VerifyTurnstile(Parsed.data.Captcha, Ip, "lead"))) return { Ok: false, Code: "CAPTCHA_FAILED" }
   const Phone = NormalizePhone(Parsed.data.Phone)
   if (!Phone) return { Ok: false, Code: "VALIDATION_FAILED", Fields: ["Phone"] }
-  let Attribution: Record<string, string> = {}
-  try { Attribution = AttributionSchema.parse(JSON.parse(decodeURIComponent((await cookies()).get("Attribution")?.value ?? "{}"))) } catch {}
+  const Cookie = (await cookies()).get("Attribution")?.value ?? "{}"
+  let Attribution: Record<string, string | undefined> = {}
+  try { if (Cookie.length <= 1024) Attribution = AttributionSchema.parse(JSON.parse(decodeURIComponent(Cookie))) } catch {}
   await LeadsService.CreateFromWeb({ TenantId: CurrentSiteTenantId(), Name: Parsed.data.Name, Phone, Message: Parsed.data.Message, Attribution, IdempotencyKey: Parsed.data.IdempotencyKey })
   return { Ok: true }
 }
 ```
 
-`VerifyRenderStamp` checks an HMAC over the render time that the page embeds (pages are static, so a tiny route handler issues the stamp when the form becomes visible); `x-real-ip` is set by Nginx and overwritten there, never taken from the client. `CaptureAttribution` in middleware copies the allow-listed parameters into the cookie as described above. `LeadsService.CreateFromWeb` stores the lead and the idempotency key in one transaction and enqueues the notification through the Outbox (`backend/reliability/background-jobs.md`); no SMS or CRM call runs inside the action's transaction. Typechecked with Next 15.5 and Zod 4. Other stacks: Astro or a static site posts the same form to `POST /api/leads` on the Hono API with the same checks.
+`VerifyRenderStamp` checks an HMAC over the render time (pages are static, so a tiny route handler issues the stamp when the form becomes visible, and the form makes its `IdempotencyKey` with `crypto.randomUUID()` on mount, never in the static HTML, where every visitor would share it); `x-real-ip` is set by Nginx and overwritten there, never taken from the client. `CaptureAttribution` in middleware copies the allow-listed parameters into the cookie as described above. `LeadsService.CreateFromWeb` stores the lead and the idempotency key in one transaction and enqueues the notification through the Outbox (`backend/reliability/background-jobs.md`); no SMS or CRM call runs inside the action's transaction. Typechecked with Next 15.5 and Zod 4. Other stacks: Astro or a static site posts the same form to `POST /api/leads` on the Hono API with the same checks.
 
 ## Verify
 

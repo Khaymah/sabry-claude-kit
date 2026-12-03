@@ -46,7 +46,7 @@
 | Visitor accepts analytics only | `SetAnalyticsConsent(true)`; analytics scripts render; marketing stays absent; one `Consents` row per changed purpose |
 | Visitor withdraws marketing from the footer link | Rows written; `_fbp` deleted; page reloads; the pixel is not requested again |
 | Privacy notice updated to a new version | Old cookie's `V` differs → banner shows again; old rows kept as history |
-| Attacker forges `Consent` with `Marketing: true` for another visitor | Impossible across browsers (the cookie is per browser); a forged value in one's own browser only changes one's own tracking; server-side uses (server events, reports) verify the HMAC and read the rows, so a forged cookie counts as no answer |
+| Attacker forges `Consent` with `Marketing: true` for another visitor | Impossible across browsers (the cookie is per browser); a forged value in one's own browser only changes one's own tracking; server-side uses (server events, reports) verify the HMAC and read the rows, so a forged cookie counts as no answer and its `SubjectId` (another user's id) is never written to |
 | Bot posts 10,000 consent choices per minute | Server action rate-limited per IP (default 20/min, `RATE_LIMITED`); rows written only when the choice changes from the cookie |
 | Data at 100×: 1M visits/day on a statically cached site | Banner and gating run in the browser from the cookie; pages stay cached; the action writes at most two small rows per actual change, indexed by `(TenantId, SubjectId, Purpose, Id DESC)` |
 | Twice / parallel: "Accept all" double-tapped | Button disabled while saving; the second call would find the same choice in the cookie and write no rows |
@@ -64,8 +64,9 @@ export async function SaveConsent(Input: unknown): Promise<{ Ok: boolean; Code?:
   if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED" }
   if (!(await TakeRateLimit(`consent:${(await headers()).get("x-real-ip") ?? "unknown"}`, 20))) return { Ok: false, Code: "RATE_LIMITED" }
   const Version = await NoticeVersion()
+  const Secret = GetSecret("Consent.CookieSecret")
   const Jar = await cookies()
-  const Previous = ReadConsentCookie(Jar.get("Consent")?.value, Version)
+  const Previous = ReadConsentCookie(Jar.get("Consent")?.value, Version, Secret)
   const SubjectId = (await CurrentUserId()) ?? Previous?.SubjectId ?? crypto.randomUUID()
   const TenantId = await CurrentTenantId()
   const Rows = (["Analytics", "Marketing"] as const)
@@ -73,7 +74,7 @@ export async function SaveConsent(Input: unknown): Promise<{ Ok: boolean; Code?:
     .map((Purpose) => ({ TenantId, SubjectId, Purpose, Granted: Parsed.data[Purpose], NoticeVersion: Version, Channel: "WebBanner" }))
   if (Rows.length) await InsertConsentRows(Rows)
   const Body = Buffer.from(JSON.stringify({ V: Version, SubjectId, ...Parsed.data, At: Date.now() })).toString("base64url")
-  const Signature = createHmac("sha256", GetSecret("Consent.CookieSecret")).update(Body).digest("base64url")
+  const Signature = createHmac("sha256", Secret).update(Body).digest("base64url")
   Jar.set("Consent", `${Body}.${Signature}`, { path: "/", maxAge: 60 * 60 * 24 * 180, sameSite: "lax", secure: true, httpOnly: false })
   return { Ok: true }
 }
@@ -108,7 +109,7 @@ export function ConsentBanner({ OnSaved, OnCustomize }: { OnSaved: (C: { Analyti
 }
 ```
 
-`ReadConsentCookie` (shared) splits off the signature, decodes the body, parses it with a Zod schema and returns `null` for another notice version, a malformed value or one over 600 characters. A client `ConsentProvider` holds the current choice (from the cookie on load, then from `OnSaved`) and renders `ThirdPartyScripts` with it; the footer link reopens the dialog, and a withdrawal deletes the first-party analytics cookies and calls `location.reload()`. `TakeRateLimit`, `NoticeVersion` (latest confirmed `LegalRules` row) and `InsertConsentRows` are the project's helpers. Typechecked with Next 15.5, React 19 and TypeScript 5.9. Other stacks: a hosted consent tool (CookieYes, Cookiebot) is acceptable when it blocks tags before consent and exports evidence; keep the registry as the source of which tags exist.
+`ReadConsentCookie` splits off the signature, decodes the body, parses it with a Zod schema and returns `null` for another notice version, a malformed value or one over 600 characters; given the secret (server only) it also checks the HMAC with `timingSafeEqual` after a length check and returns `null` on a mismatch, so a hand-made cookie can never choose the `SubjectId` that rows are written for. The browser copy reads without the secret and only gates scripts. A client `ConsentProvider` holds the current choice (from the cookie on load, then from `OnSaved`) and renders `ThirdPartyScripts` with it; the footer link reopens the dialog, and a withdrawal deletes the first-party analytics cookies and calls `location.reload()`. `TakeRateLimit`, `NoticeVersion` (latest confirmed `LegalRules` row) and `InsertConsentRows` are the project's helpers. Typechecked with Next 15.5, React 19 and TypeScript 5.9. Other stacks: a hosted consent tool (CookieYes, Cookiebot) is acceptable when it blocks tags before consent and exports evidence; keep the registry as the source of which tags exist.
 
 ## Verify
 

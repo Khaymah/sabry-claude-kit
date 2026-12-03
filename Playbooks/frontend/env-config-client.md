@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Nothing secret is public: provider secret keys, database URLs, signing secrets, SMS or gateway credentials never carry `NEXT_PUBLIC_`, never sit in `next.config` `env` (every key there is inlined into the client bundle, prefix or not), and never pass through `PublicConfig`.
+- Nothing secret is public: provider secret keys, database URLs, signing secrets, SMS or gateway credentials never carry `NEXT_PUBLIC_`, never sit in `next.config` `env` (every key there is inlined into any client code that reads it, prefix or not), and never pass through `PublicConfig`.
 - `NEXT_PUBLIC_X` is replaced as literal text at build time: read it only as `process.env.NEXT_PUBLIC_X`. `process.env[Name]`, destructuring `const { NEXT_PUBLIC_X } = process.env` or passing `process.env` around yields `undefined` in the browser.
 - Changing a `NEXT_PUBLIC_*` value needs a rebuild; editing the server's env file and restarting changes nothing for client code already built.
 - Every public value is validated once on the server (URL is `https`, key matches its charset, phone is E.164) and the app fails at boot or first request with the variable name, never the value.
@@ -54,16 +54,18 @@
 ## Example — Standard, Next.js 15
 
 ```tsx
-"use client"
-
 export const PublicConfigSchema = z.object({
-  ApiBaseUrl: z.url().refine((V) => V.startsWith("https://") || V.startsWith("http://localhost"), "https only"),
+  ApiBaseUrl: z.url().refine((V) => { const U = new URL(V); return U.protocol === "https:" || U.hostname === "localhost" }, "https only"),
   MapsBrowserKey: z.string().max(200).regex(/^[A-Za-z0-9_-]*$/),
   SentryDsn: z.url().or(z.literal("")),
   SupportWhatsApp: z.string().regex(/^\+\d{8,15}$/),
   BuildId: z.string().max(64),
 })
 export type TPublicConfig = z.infer<typeof PublicConfigSchema>
+```
+
+```tsx
+"use client"
 
 const PublicConfigContext = createContext<TPublicConfig | null>(null)
 
@@ -104,7 +106,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 }
 ```
 
-The first block is `src/config/public-config.tsx`; the second is `src/server/public-config.ts` plus `app/(app)/layout.tsx` (`connection` from `next/server`). Typechecked with Next 15.5, React 19 and Zod 4. The inlining behaviour (literal `process.env.KEY` text replaced at build, `next.config` `env` keys inlined too) was checked in Next 15.5's `static-env` source. A Zod error lists paths, not values; log `error.issues.map((I) => I.path)` only. Other stacks: Vite inlines `import.meta.env.VITE_*` the same way; serve a `/config.json` from the server (no-cache) or inject it into `index.html` at deploy for a build-once SPA.
+The blocks are `src/config/public-config-schema.ts` (no directive: a server module that imports a schema from a `"use client"` file gets a client reference, not the schema), `src/config/public-config.tsx`, then `src/server/public-config.ts` plus `app/(app)/layout.tsx` (`connection` from `next/server`). Typechecked with Next 15.5, React 19 and Zod 4. The inlining behaviour (literal `process.env.KEY` text replaced at build, `next.config` `env` keys inlined too) was checked in Next 15.5's `static-env` source. A Zod error lists paths, not values; log `error.issues.map((I) => I.path)` only. Other stacks: Vite inlines `import.meta.env.VITE_*` the same way; serve a `/config.json` from the server (no-cache) or inject it into `index.html` at deploy for a build-once SPA.
 
 ## Verify
 

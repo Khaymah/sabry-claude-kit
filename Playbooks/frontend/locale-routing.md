@@ -96,7 +96,7 @@ export default async function LocaleLayout({ children, params }: { children: Rea
 }
 ```
 
-`LocaleStep` is the locale step of the single middleware chain; it returns `null` to let the auth step run. The switcher is a `<form action={SwitchLocale}>` with hidden `Locale` and `Target` (the alternate path); the action validates both with Zod (`Target` must start with `/ar` or `/en`, at most 2,048 characters), sets the cookie and redirects. Typechecked with Next 15.5 and TypeScript 5.9; `LocaleStep` was run against `NextRequest` objects for the first five rows above. In Next 16 the file is `proxy.ts`. Other stacks: `next-intl`'s middleware with `localePrefix: "always"` gives the same behaviour; keep its locale list as the allow-list.
+`LocaleStep` is the locale step of the single middleware chain; it returns `null` to let the auth step run. The switcher is a `<form action={SwitchLocale}>` with hidden `Locale` and `Target` (the alternate path); the action validates both with Zod (`Target` matches `^/(ar|en)(/|$)`, has no `//` or `\`, at most 2,048 characters, so it can never become an open redirect), sets the cookie and redirects. Typechecked with Next 15.5 and TypeScript 5.9; `LocaleStep` was run against `NextRequest` objects for the first five rows above. In Next 16 the file is `proxy.ts`. Other stacks: `next-intl`'s middleware with `localePrefix: "always"` gives the same behaviour; keep its locale list as the allow-list.
 
 ## Verify
 

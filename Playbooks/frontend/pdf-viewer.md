@@ -86,9 +86,10 @@ export function PdfReader({ Url, StartPage, OnPageChange, AskPassword }: { Url: 
     return () => { Observer.disconnect(); cancelAnimationFrame(Frame) }
   }, [])
 
+  const Ready = Doc !== null && Width > 0
   useEffect(() => {
     const El = Box.current
-    if (!El || !Doc) return
+    if (!El || !Doc || !Ready) return
     const Observer = new IntersectionObserver((Entries) => SetVisible((Prev) => {
       const Next = new Set(Prev)
       for (const E of Entries) {
@@ -100,9 +101,9 @@ export function PdfReader({ Url, StartPage, OnPageChange, AskPassword }: { Url: 
       return Next
     }), { root: El, rootMargin: "100% 0px" })
     El.querySelectorAll("[data-page]").forEach((Node) => Observer.observe(Node))
-    El.querySelector(`[data-page="${Math.min(StartPage, Doc.numPages)}"]`)?.scrollIntoView()
+    El.querySelector(`[data-page="${Math.min(Math.max(1, StartPage), Doc.numPages)}"]`)?.scrollIntoView()
     return () => Observer.disconnect()
-  }, [Doc])
+  }, [Doc, Ready])
 
   return (
     <div ref={Box} className="h-[80dvh] overflow-auto" tabIndex={0} aria-label={Labels.Document}>
@@ -125,7 +126,7 @@ export function PdfReader({ Url, StartPage, OnPageChange, AskPassword }: { Url: 
 }
 ```
 
-Imports: `Document`, `Page`, `pdfjs`, `PasswordResponses` from `react-pdf`, `PDFDocumentProxy` from `pdfjs-dist`, and the two CSS files `react-pdf/dist/Page/TextLayer.css` and `AnnotationLayer.css`. A build step copies `node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}` to `public/pdfjs/`. Typechecked with `react-pdf` 11.1 and `pdfjs-dist` 6.5 (option names checked in its `DocumentInitParameters`; `isEvalSupported` is gone in 6.x), React 19 and TypeScript 5.9; not run in a browser here. `OnPageChange` writes `?Page=` with `router.replace`. Other stacks: Vue uses `vue-pdf-embed` or PDF.js's own `PDFViewer` component with the same options.
+Imports: `Document`, `Page`, `pdfjs`, `PasswordResponses` from `react-pdf`, `PDFDocumentProxy` from `pdfjs-dist`, and the two CSS files `react-pdf/dist/Page/TextLayer.css` and `AnnotationLayer.css`. A build step copies `node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}` to `public/pdfjs/`. Typechecked with `react-pdf` 11.1 and `pdfjs-dist` 6.5 (option names checked in its `DocumentInitParameters`; `isEvalSupported` is gone in 6.x), React 19 and TypeScript 5.9; not run in a browser here. `OnPageChange` writes `?Page=` with `router.replace`; `StartPage` is `?Page=` parsed as an integer (anything else is 1). The observer starts only once the document and the width are known, because the page boxes do not exist before. Other stacks: Vue uses `vue-pdf-embed` or PDF.js's own `PDFViewer` component with the same options.
 
 ## Verify
 

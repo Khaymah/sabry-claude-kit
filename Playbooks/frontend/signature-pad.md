@@ -24,13 +24,13 @@
 
 ### Standard — adds
 
-- The canvas has `touch-action: none` (`touch-none`), a fixed height (about 12 rem), white background, dark pen, and is sized to `offsetWidth × devicePixelRatio` (capped at 3) with the context scaled; on resize or rotation the strokes are saved with `toData()` and redrawn with `fromData()`, so rotating never erases the signature.
+- The canvas has `touch-action: none` (`touch-none`), a fixed height (about 12 rem), white background, dark pen, and is sized to `offsetWidth × devicePixelRatio` (ratio capped at 3, and lower when the result would pass the server's 3000 px width) with the context scaled; on resize or rotation the strokes are saved with `toData()` and redrawn with `fromData()`, so rotating never erases the signature.
 - Controls: Undo (drop the last stroke), Clear, and Submit disabled while empty; the canvas has `role="img"` and an `aria-label`; the area says "Sign inside the box" in the user's language.
 - Accessibility alternative: "Type your name instead" shows a text field and an "I agree" checkbox; the server stores `Method: "Typed"` with the typed name and the same document binding (WCAG 2.5.1: no path-based gesture without an alternative).
 - Show the full document (or its summary and a link to the full PDF) above the pad, and the signer's name, date and time next to the box before submit.
 - Submit sends the PNG through the upload endpoint, then the sign call with `FileId`, `DocumentVersion` and an `Idempotency-Key` created when the pad opened (`backend/reliability/idempotency.md`).
 - Dark mode keeps the pad white with a dark pen, so the stored image reads on paper and in PDFs (`frontend/theming-dark-mode.md`).
-- Legal status in Egypt: a drawn image is evidence, while equivalence to a handwritten signature under the e-signature law (Law 15 of 2004) is tied to certified signatures from licensed providers; the owner's lawyer decides which documents need what, recorded with the date.
+- Legal status in Egypt: a drawn image is evidence, while equivalence to a handwritten signature under the e-signature law (Law 15 of 2004) is tied to certified signatures from licensed providers; confirm with the owner's lawyer which documents need what, and record the answer with its date.
 
 ### Advanced — adds
 
@@ -48,7 +48,7 @@
 | Document edited after the customer opened it, then the customer signs | `409 DOCUMENT_CHANGED`; the new version is shown; the old signature is not attached to the new text |
 | Attacker signs with another tenant's `DocumentId` or a used link token | `404` for the foreign id; a used or expired token → `410 LINK_EXPIRED`; no row written |
 | Screen-reader or keyboard-only user | "Type your name instead" path with checkbox; stored as `Typed` with the same binding |
-| 4K tablet with `devicePixelRatio` 4 | Ratio capped at 3; PNG stays under the 200 KB limit; lines stay sharp in the PDF |
+| 4K tablet with `devicePixelRatio` 4 and a 1,280 px wide pad | Ratio capped at 3 and then at 3000 ÷ 1280 ≈ 2.3, so the PNG is under 3000 px wide and 200 KB; the server accepts it; lines stay sharp in the PDF |
 | Data at 100×: 50,000 delivery signatures a day | One small PNG upload and one indexed insert each; images in object storage, not the database; the PDF job reads them by `FileId` in batches |
 | Twice / parallel: Submit double-tapped on a slow network | Same `Idempotency-Key`; one `Signatures` row; the second call returns the stored result |
 
@@ -61,12 +61,14 @@ export function SignatureField({ Label, OnChange }: { Label: string; OnChange: (
   const Canvas = useRef<HTMLCanvasElement>(null)
   const Pad = useRef<SignaturePad | null>(null)
   const [Empty, SetEmpty] = useState(true)
+  const Latest = useRef(OnChange)
+  useEffect(() => { Latest.current = OnChange })
   const Emit = () => {
     const P = Pad.current
-    if (!P || P.isEmpty()) { SetEmpty(true); return OnChange(null, 0) }
+    if (!P || P.isEmpty()) { SetEmpty(true); return Latest.current(null, 0) }
     SetEmpty(false)
     const Points = P.toData().reduce((Sum, G) => Sum + G.points.length, 0)
-    Canvas.current?.toBlob((B) => OnChange(B, Points), "image/png")
+    Canvas.current?.toBlob((B) => Latest.current(B, Points), "image/png")
   }
   useEffect(() => {
     const El = Canvas.current
@@ -75,7 +77,7 @@ export function SignatureField({ Label, OnChange }: { Label: string; OnChange: (
     Pad.current = P
     const Resize = () => {
       const Data = P.toData()
-      const Ratio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3)
+      const Ratio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3, 3000 / Math.max(El.offsetWidth, 1))
       El.width = El.offsetWidth * Ratio
       El.height = El.offsetHeight * Ratio
       El.getContext("2d")?.scale(Ratio, Ratio)
