@@ -58,7 +58,7 @@ const Escape = (V: string) => V.replace(/[&<>"']/g, (C) => `&#${C.charCodeAt(0)}
 
 export const Ltr = (Value: string) => `<bdi dir="ltr">${Escape(Value)}</bdi>`
 
-export const LtrPlain = (Value: string) => `⁦${Value.replace(/[⁦-⁩‪-‮]/g, "")}⁩`
+export const LtrPlain = (Value: string) => `\u2066${Value.replace(/[\u2066-\u2069\u202A-\u202E]/g, "")}\u2069`
 
 export async function AssertVisualTokens(PdfPath: string, Present: string[], Absent: string[]) {
   const Text = await Bun.$`pdftotext -raw ${PdfPath} -`.text()

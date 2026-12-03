@@ -16,10 +16,10 @@
 
 ### Minimum — always, never cut
 
-- Mobile wallet address: run `NormalizePhone` (`domains/egypt/phone-numbers.md`); only `Type = "Mobile"` and Egyptian numbers are accepted; a landline → `400 PHONE_NOT_MOBILE`, a foreign number → `400 WALLET_COUNTRY_NOT_SUPPORTED`. No second phone parser.
+- Mobile wallet address: run `NormalizePhone` (`domains/egypt/phone-numbers.md`); only `Type = "Mobile"` and Egyptian numbers are accepted; failures are `400 VALIDATION_FAILED` on `Address` with `Code: "phone_not_mobile"` (landline) or `"country_not_supported"` (foreign number). No second phone parser.
 - `Provider` is picked from a list (`VodafoneCash`, `OrangeCash`, `EtisalatCash`, `WePay`, `BankWallet`, `Other`); never inferred from `010`/`011`/`012`/`015`: numbers move between operators, and bank wallets work on any operator.
 - The wallet number may differ from the account's login phone; it is a separate field, and the login phone is never assumed to be a wallet.
-- InstaPay address (IPA): trimmed and lower-cased, must end in `@instapay` with 1–64 characters of letters, digits, `.`, `_` or `-` before it; anything else → `400 INSTAPAY_ADDRESS_INVALID`. This shape matches the addresses in use; the exact allowed characters were not found in published Central Bank or InstaPay material (2026-12), so keep the rule loose and confirm with the bank.
+- InstaPay address (IPA): trimmed and lower-cased, must end in `@instapay` with 1–64 characters of letters, digits, `.`, `_` or `-` before it; anything else → `400 VALIDATION_FAILED` with `Code: "instapay_address_invalid"`. This shape matches the addresses in use; the exact allowed characters were not found in published Central Bank or InstaPay material (2026-12), so keep the rule loose and confirm with the bank.
 - Wallet addresses are personal data: masked in lists (`010****5678`), never in URLs, logs or analytics (`security/personal-data.md`); reads and writes filter by `TenantId` and owner; another owner's id → `404`.
 - A wallet's PIN or OTP is never asked for or stored; disbursement goes through the provider's API or a person, never by "logging in" to a wallet.
 
@@ -52,9 +52,9 @@
 |---|---|
 | `٠١٠١٢٣٤٥٦٧٨` as a Vodafone Cash wallet | `NormalizePhone` → `+201012345678`, `Mobile`; provider as chosen |
 | `011…` number chosen as Vodafone Cash | Accepted: the prefix proves nothing; a provider `WalletNotFound` later moves it to `NeedsUpdate` |
-| Landline `0223456789` | `400 PHONE_NOT_MOBILE` |
+| Landline `0223456789` | `400 VALIDATION_FAILED`, `phone_not_mobile` |
 | `Ahmed.Ali@InstaPay ` | Stored `ahmed.ali@instapay` |
-| `ahmed@gmail.com` or `@instapay` alone | `400 INSTAPAY_ADDRESS_INVALID` |
+| `ahmed@gmail.com` or `@instapay` alone | `400 VALIDATION_FAILED`, `instapay_address_invalid` |
 | Payout above the provider's daily limit with splitting off | Held `WALLET_LIMIT_EXCEEDED`; payee told; nothing sent |
 | Provider times out on a disbursement | Payout stays `Submitted`; resolved by status lookup with the same idempotency key, never re-sent as new |
 | Seller changes the wallet an hour before the weekly run | New destination pending; this run pays the approved one |
@@ -69,22 +69,24 @@ import { NormalizePhone } from "@app/contracts/Phone"
 
 const WalletProviders = ["VodafoneCash", "OrangeCash", "EtisalatCash", "WePay", "BankWallet", "Other"] as const
 
+const Invalid = (Code: string) => new AppError("VALIDATION_FAILED", 400, [{ Field: "Address", Code }])
+
 export function ParseWalletDestination(Kind: "MobileWallet" | "InstaPay", Provider: (typeof WalletProviders)[number] | null, Input: string) {
   if (Input.length > 80) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Address", Code: "too_big", Params: { Max: 80 } }])
   if (Kind === "InstaPay") {
     const Address = Input.trim().toLowerCase()
-    if (!/^[a-z0-9._-]{1,64}@instapay$/.test(Address)) throw new AppError("INSTAPAY_ADDRESS_INVALID", 400)
+    if (!/^[a-z0-9._-]{1,64}@instapay$/.test(Address)) throw Invalid("instapay_address_invalid")
     return { Kind, Provider: "InstaPay", Address }
   }
   if (!Provider || !WalletProviders.includes(Provider)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Provider", Code: "invalid_enum_value" }])
   const { Phone, Type } = NormalizePhone(Input)
-  if (Type === "Foreign") throw new AppError("WALLET_COUNTRY_NOT_SUPPORTED", 400)
-  if (Type !== "Mobile") throw new AppError("PHONE_NOT_MOBILE", 400)
+  if (Type === "Foreign") throw Invalid("country_not_supported")
+  if (Type !== "Mobile") throw Invalid("phone_not_mobile")
   return { Kind, Provider, Address: Phone }
 }
 ```
 
-Checked under Bun 1.4 with `NormalizePhone` from `phone-numbers.md` and `libphonenumber-js/max`: `٠١٠١٢٣٤٥٦٧٨` gives `+201012345678`; a Cairo landline gives `PHONE_NOT_MOBILE`; `+966501234567` gives `WALLET_COUNTRY_NOT_SUPPORTED`; `Ahmed.Ali@InstaPay ` gives `ahmed.ali@instapay`; `ahmed@gmail.com` is refused.
+Checked under Bun 1.4 with `NormalizePhone` from `phone-numbers.md` and `libphonenumber-js/max`: `٠١٠١٢٣٤٥٦٧٨` gives `+201012345678`; a Cairo landline gives `phone_not_mobile`; `+966501234567` gives `country_not_supported`; `Ahmed.Ali@InstaPay ` gives `ahmed.ali@instapay`; `ahmed@gmail.com` and `@instapay` are refused.
 
 ## Verify
 

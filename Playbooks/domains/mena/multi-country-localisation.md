@@ -41,7 +41,7 @@
 
 | Code | Currency (exponent) | Zone | Dial | VAT (dated row to confirm) | E-invoicing |
 |---|---|---|---|---|---|
-| EG | EGP (2) | Africa/Cairo | +20 | 14% | ETA (`domains/accounting/e-invoice-egypt.md`) |
+| EG | EGP (2) | Africa/Cairo | +20 | 14% (`domains/billing/vat-egypt.md`) | ETA (`domains/accounting/e-invoice-egypt.md`) |
 | SA | SAR (2) | Asia/Riyadh | +966 | 15% from 2020-07-01 | ZATCA (`domains/mena/saudi-zatca-e-invoicing.md`) |
 | AE | AED (2) | Asia/Dubai | +971 | 5% from 2018-01-01 | Through an ASP from the tenant's phase (`domains/mena/uae-vat.md`) |
 | BH | BHD (3) | Asia/Bahrain | +973 | 10% from 2022-01-01 | Confirm |

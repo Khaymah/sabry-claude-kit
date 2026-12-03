@@ -353,3 +353,15 @@
 - (rv:hotel-travel) OWNER: Lawyer: authority guest-report fields, format, deadline, channel; retention period for passport scans and visa documents
 - (rv:hotel-travel) OWNER: Ministry of Tourism / Saudi partner: current Hajj/Umrah requirement values (passport months, vaccination, age, mahram) per season
 - (rv:hotel-travel) OWNER: Owner: MinLOS convention (arrival-based vs stay-through) per property and walk compensation policy
+- (rv:egypt-mena) backend/data/money.md: CURRENCY_EXPONENT lacks QAR (2)
+- (rv:egypt-mena) backend/data/working-days-holidays-calendar.md: TDayCalendar type is not exported but weekend-business-days imports it
+- (rv:egypt-mena) domains/egypt/arabic-text-search.md: NAME_INVALID should be 400 VALIDATION_FAILED with Details
+- (rv:egypt-mena) domains/egypt/national-id.md: NATIONAL_ID_INVALID with Part should be 400 VALIDATION_FAILED with Details
+- (rv:egypt-mena) domains/egypt/phone-numbers.md + frontend/phone-input.md: PHONE_INVALID / PHONE_NOT_MOBILE as bespoke 400 codes vs VALIDATION_FAILED decision
+- (rv:egypt-mena) quality/TRAPS.md: add bare 'islamic' calendar (Bun islamic-tbla vs Node) and islamic-rgsa silently Gregorian in Bun; unisolated minus/+20 phone reversed in Arabic text
+- (rv:egypt-mena) OWNER: Egyptian tax registration number length (9 digits per guides, not stated by ETA SDK): accountant to confirm
+- (rv:egypt-mena) OWNER: ETA threshold above which a P receiver needs a national id: accountant
+- (rv:egypt-mena) OWNER: ZATCA: initial PIH encoding, whether rejected standard invoices stay in the ICV/PIH chain, duplicate-resubmission response, tenant's wave date: confirm with ZATCA SDK/accountant
+- (rv:egypt-mena) OWNER: UAE e-invoicing phase dates (MD 243/244 of 2025) and B2C scope; Bahrain 10%, Oman 5%, no VAT in Kuwait/Qatar: accountant
+- (rv:egypt-mena) OWNER: Gulf ID lengths/prefixes (Emirates ID 784, Oman length): KYC provider or authority
+- (rv:egypt-mena) OWNER: InstaPay address characters and wallet limits/fees: bank/provider

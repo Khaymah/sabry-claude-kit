@@ -50,10 +50,10 @@
 | Egyptian bank calendar, request Thursday 11:00, cut-off 14:00, T+1 | Expected Sunday (Friday and Saturday closed) |
 | Same request at 15:00 | Starts Sunday; expected Monday |
 | Request Friday (bank closed), T+0 | Starts Sunday; expected Sunday |
-| Bank holiday row on 1 July, request Tuesday 30 June, T+1 | Expected Thursday 2 July |
-| Weekly payout scheduled for Friday 3 July, rule `Following` / `Preceding` | Runs Sunday 5 July / Thursday 2 July |
-| Month-end salary on Saturday 31 October, rule `ModifiedFollowing` | Following would be 1 November (next month) → rolls back to Thursday 29 October |
-| UAE supplier paid on Saturday 4 July | UAE calendar closed → Monday 6 July; Friday 3 July was open in the UAE but closed in Egypt, so a cross-border transfer waits for a day open in both |
+| Bank holiday row on 1 July 2026, request Tuesday 30 June 2026, T+1 | Expected Thursday 2 July |
+| Weekly payout scheduled for Friday 3 July 2026, rule `Following` / `Preceding` | Runs Sunday 5 July / Thursday 2 July |
+| Month-end salary on Saturday 31 October 2026, rule `ModifiedFollowing` | Following would be 1 November (next month) → rolls back to Thursday 29 October |
+| UAE supplier paid on Saturday 4 July 2026 | UAE calendar closed → Monday 6 July; Friday 3 July was open in the UAE but closed in Egypt, so a cross-border transfer waits for a day open in both |
 | Central Bank adds an unexpected bank holiday next week | Admin adds the row; records whose stored expected date is affected are listed; an extend-only recompute is offered |
 | Bank calendar saved with no banking weekday | `400 VALIDATION_FAILED` at save; the roll function also stops after 31 days with `409 CALENDAR_HAS_NO_WORKING_DAYS` |
 | A tenant reads another tenant's provider calendar by id | `404 CALENDAR_NOT_FOUND` (loaded with `TenantId`, shared platform calendars are read-only copies) |

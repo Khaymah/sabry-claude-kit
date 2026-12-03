@@ -18,7 +18,7 @@
 
 - Amounts are integer fils (`AED`, exponent 2); compute with `VatExclusive` / `VatInclusive` from `domains/billing/vat-egypt.md` and the rate from `TaxRates` (`AE_STD`, `AE_ZERO`, …); no second VAT function and no `0.05` literal.
 - Each line stores `NetMinor`, `VatRateBps`, `VatMinor`, `GrossMinor`, `Treatment` and a reason when the treatment is not `Standard`; the invoice stores sums with a `CHECK`.
-- The supplier TRN (and a registered buyer's TRN on B2B invoices) is 15 digits after `AsciiDigits` and removing spaces → otherwise `400 TRN_INVALID`. No check digit is published that we found; do not invent one.
+- The supplier TRN (and a registered buyer's TRN on B2B invoices) is 15 digits after `AsciiDigits` and removing spaces → otherwise `400 VALIDATION_FAILED` with `Code: "trn_invalid"`. No check digit is published that we found; do not invent one.
 - Issued invoices are immutable; corrections are tax credit notes referencing the original invoice.
 - Every read and write filters by `TenantId`; another tenant's id → `404`.
 
@@ -34,14 +34,14 @@
 
 - Reverse charge lines carry rate 0 on the invoice and a reverse-charge note; the buyer's self-assessment is the buyer's ledger entry, never ours. Which supplies qualify is an accountant-maintained rule table with dates.
 - Designated-zone supplies and other special treatments are rule rows keyed by the seller's and buyer's locations, confirmed by the accountant; never inferred from an address string.
-- E-invoicing (from the tenant's phase date): the issued invoice is serialised once from stored data, sent through the tenant's accredited service provider by an outbox job (`backend/reliability/background-jobs.md`), with the provider's reference, status and raw response stored; timeouts are resolved by a lookup, never a blind resend (the pattern of `domains/accounting/e-invoice-egypt.md`). B2C is out of scope until the Ministry says otherwise.
+- E-invoicing (from the tenant's phase date): the issued invoice is serialised once from stored data, sent through the tenant's accredited service provider by an outbox job (`backend/reliability/background-jobs.md`), with the provider's reference, status and raw response stored; timeouts are resolved by a lookup, never a blind resend (the pattern of `domains/accounting/e-invoice-egypt.md`). Whether B2C is in scope, and from when, is a dated settings row confirmed with the accountant.
 
 ## Facts to confirm (dated, 2026-12)
 
 | Fact | Value used | Source status |
 |---|---|---|
 | Standard rate | 5% from 2018-01-01 | Widely published; confirm before seeding |
-| TRN | 15 digits | FTA |
+| TRN | 15 digits | FTA material; confirm with the accountant |
 | Mandatory / voluntary registration threshold | AED 375,000 / AED 187,500 | Confirm with the accountant |
 | Simplified invoice threshold, issue deadline | AED 10,000; 14 days after supply | Confirm with the accountant |
 | E-invoicing pilot | From 2026-07-01, selected taxpayers | Ministerial Decision 244 of 2025 (MoF summary) |
@@ -56,7 +56,7 @@
 | Exclusive line 200.00 AED at 5% | VAT 10.00, gross 210.00 |
 | Inclusive price 105.00 AED | VAT 5.00, net 100.00 |
 | Inclusive price 9.99 AED | VAT 0.48 (`999 × 500 ÷ 10500` rounded once), net 9.51 |
-| TRN with 14 digits, or Arabic-Indic digits | 14 → `400 TRN_INVALID`; Arabic-Indic digits are normalised and accepted |
+| TRN with 14 digits, or Arabic-Indic digits | 14 → `400 VALIDATION_FAILED`, `trn_invalid`; Arabic-Indic digits are normalised and accepted |
 | USD invoice | Lines in USD; VAT also stored in AED with the rate and its date |
 | Export of goods, zero-rated | `Treatment = 'ZeroRated'`, rate 0, reason stored; not a missing rate |
 | Rate row changes on a future date | Invoices with a tax point before it keep the old rate; a late-issued invoice uses its tax point's rate |
@@ -72,10 +72,12 @@
 import { VatExclusive, VatInclusive } from "@app/billing/Vat"
 import { AsciiDigits } from "@app/contracts/Digits"
 
+const TrnInvalid = () => new AppError("VALIDATION_FAILED", 400, [{ Field: "Trn", Code: "trn_invalid" }])
+
 export function ParseTrn(Input: string) {
-  if (Input.length > 32) throw new AppError("TRN_INVALID", 400)
+  if (Input.length > 32) throw TrnInvalid()
   const Clean = AsciiDigits(Input).replace(/[\s-]/g, "")
-  if (!/^[0-9]{15}$/.test(Clean)) throw new AppError("TRN_INVALID", 400)
+  if (!/^[0-9]{15}$/.test(Clean)) throw TrnInvalid()
   return Clean
 }
 

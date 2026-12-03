@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Store `CrNumber text` and `CrOfficeId` (a reference table of offices seeded by a migration and confirmed by the owner); numbers are issued per office, so the same number can belong to two businesses in two offices.
-- Normalise with `AsciiDigits` (`frontend/arabic-latin-numerals.md`), trim, remove spaces; accept digits only, 1 to 12 characters. The cap is a sanity bound, not a published format: no official format or check digit was found (2026-12), so nothing stricter is enforced. Failure → `400 CR_INVALID`.
+- Normalise with `AsciiDigits` (`frontend/arabic-latin-numerals.md`), trim, remove spaces; accept digits only, 1 to 12 characters. The cap is a sanity bound, not a published format: no official format or check digit was found (2026-12), so nothing stricter is enforced. Failure → `400 VALIDATION_FAILED` with `Details: [{ Field: "CrNumber", Code: "invalid_format" }]`.
 - Never infer anything from the number (governorate, age, legal form). Those are separate fields typed from the document.
 - The uploaded register copy is a private file (`backend/files/signed-urls-storage.md`), readable by the party's own users and reviewers with the permission, tenant-filtered; another tenant's file or party id → `404`.
 - Input fields are length-capped at the edge (trade name 200, activity 500); above → `400 VALIDATION_FAILED`.
@@ -53,7 +53,7 @@
 | Number `١٢٣٤٥` from office "الجيزة" | Stored `12345` with the office id; display uses the stored office name |
 | Same number `12345` from Cairo and from Alexandria offices | Two different registers; no duplicate flag |
 | Same office and number on another active vendor | Saved and flagged to the reviewer with the other vendor's name; not rejected |
-| Letters, 13+ digits or an empty number | `400 CR_INVALID` |
+| Letters, 13+ digits or an empty number | `400 VALIDATION_FAILED`, `Code: "invalid_format"` on `CrNumber` |
 | Extract dated 2026-07-01 reviewed on 2026-12-03 with a 90-day setting | `422 CR_EXTRACT_TOO_OLD`; vendor asked for a fresh extract |
 | `ExpiresOn` 2026-12-31 | Valid through that Cairo day; `Expired` on 2027-01-01 by the job; sales stop per the owner's rule |
 | Vendor uploads a renewed register while the old one is still valid | New version `Pending`; old one keeps the vendor active until approval |
@@ -67,10 +67,12 @@
 ```ts
 import { AsciiDigits } from "@app/contracts/Digits"
 
+const CrInvalid = () => new AppError("VALIDATION_FAILED", 400, [{ Field: "CrNumber", Code: "invalid_format" }])
+
 export function ParseCrNumber(Input: string) {
-  if (Input.length > 40) throw new AppError("CR_INVALID", 400)
+  if (Input.length > 40) throw CrInvalid()
   const Clean = AsciiDigits(Input).replace(/\s/g, "")
-  if (!/^[0-9]{1,12}$/.test(Clean)) throw new AppError("CR_INVALID", 400)
+  if (!/^[0-9]{1,12}$/.test(Clean)) throw CrInvalid()
   return Clean
 }
 
@@ -89,7 +91,7 @@ export async function ApproveRegister(TenantId: string, RegisterId: string, Vers
 }
 ```
 
-`Today` is the Cairo local date from the injected clock (`backend/data/time-zones.md`); `DaysBetween` works on `YYYY-MM-DD` strings. Checked under Bun 1.4: `ParseCrNumber("١٢٣٤٥")` is `12345`; `"12a45"` and 13 digits throw `CR_INVALID`.
+`Today` is the Cairo local date from the injected clock (`backend/data/time-zones.md`); `DaysBetween` works on `YYYY-MM-DD` strings. Checked under Bun 1.4: `ParseCrNumber("١٢٣٤٥")` is `12345`; `"12a45"`, `""` and 13 digits throw `VALIDATION_FAILED`; on PostgreSQL 16 the conditional approve updates one row and a replay updates none.
 
 ## Verify
 

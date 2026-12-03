@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Normalise at the edge with `AsciiDigits` (`frontend/arabic-latin-numerals.md`), then remove spaces and dashes; inputs over 32 characters are `400 VALIDATION_FAILED` before normalising.
-- `EgTaxRegistration` must match `^[0-9]{9}$` after normalising; otherwise `400 TAX_ID_INVALID` with `Part: "Format"`, never echoing the value. Third-party guides agree on 9 digits shown as `XXX-XXX-XXX`; the ETA SDK pages checked (2026-12) state no length, so the length lives in one constant the owner can confirm.
+- `EgTaxRegistration` must match `^[0-9]{9}$` after normalising; otherwise `400 VALIDATION_FAILED` with `Details: [{ Field: "TaxId", Code: "invalid_format" }]`, never echoing the value. Third-party guides agree on 9 digits shown as `XXX-XXX-XXX`; the ETA SDK invoice v1.0 page (checked 2026-12) states no length and its only sample id has 11 digits, so the length lives in one constant the owner can confirm.
 - Store as `text`, never a number: leading zeros and the dash display must survive, and JSON clients must not turn it into a float.
 - No check-digit validation: no official algorithm is published in the ETA material checked. A guessed one rejects real companies.
 - Display with dashes (`123-456-789`) inside an LTR isolate; store without them.
@@ -42,7 +42,7 @@
 | Fact | Value used | Status (2026-12) |
 |---|---|---|
 | Egyptian tax registration length | 9 digits | Third-party guides; not stated in the ETA SDK pages checked: confirm with the accountant |
-| Receiver types on e-invoices | `B` business in Egypt, `P` natural person, `F` foreigner | ETA SDK invoice v1.0 |
+| Receiver types on e-invoices | `B` business in Egypt, `P` natural person, `F` foreigner | ETA SDK invoice v1.0 (checked 2026-12) |
 | National id threshold for `P` receivers | Set by ETA | Value not published in the SDK validation page: ask the accountant |
 | Check digit | None used | No official algorithm found |
 
@@ -51,7 +51,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `"١٢٣-٤٥٦-٧٨٩"` or `" 123 456 789 "` | Normalised to `123456789`; accepted; shown as `123-456-789` |
-| `12345678` (8 digits) or `1234567890` | `400 TAX_ID_INVALID`, `Part: "Format"`; the response does not contain the value |
+| `12345678` (8 digits) or `1234567890` | `400 VALIDATION_FAILED`, `Details: [{ Field: "TaxId", Code: "invalid_format" }]`; the response does not contain the value |
 | A 10-digit commercial register number typed in the tax field | Fails the 9-digit format; the message suggests checking the tax card, not the register |
 | Resident individual buyer with no tax number | `TaxIdType = NationalId`, receiver type `P`; national-id rules apply |
 | Foreign buyer `DE123456789` | `ForeignVat`, receiver type `F`; no Egyptian format check |
@@ -74,8 +74,8 @@ export function ParseTaxId(Type: "EgTaxRegistration" | "NationalId" | "ForeignVa
   if (Input.length > 32) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "TaxId", Code: "too_big", Params: { Max: 32 } }])
   const Clean = AsciiDigits(Input).replace(/[\s-]/g, "").toUpperCase()
   if (Type === "EgTaxRegistration" && !new RegExp(`^[0-9]{${EgTaxRegistrationLength}}$`).test(Clean))
-    throw new AppError("TAX_ID_INVALID", 400, { Part: "Format" })
-  if (Type === "ForeignVat" && !/^[A-Z0-9]{2,30}$/.test(Clean)) throw new AppError("TAX_ID_INVALID", 400, { Part: "Format" })
+    throw new AppError("VALIDATION_FAILED", 400, [{ Field: "TaxId", Code: "invalid_format" }])
+  if (Type === "ForeignVat" && !/^[A-Z0-9]{2,30}$/.test(Clean)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "TaxId", Code: "invalid_format" }])
   return Clean
 }
 
@@ -84,7 +84,7 @@ export const ReceiverType = { EgTaxRegistration: "B", NationalId: "P", ForeignVa
 export const FormatEgTaxId = (Id: string) => `${Id.slice(0, 3)}-${Id.slice(3, 6)}-${Id.slice(6)}`
 ```
 
-`NationalId` input goes through `ParseNationalId` instead (its storage is encrypted, so `ParseTaxId` only cleans it). Checked under Bun 1.4: `ParseTaxId("EgTaxRegistration", "١٢٣-٤٥٦-٧٨٩")` returns `123456789`; 8 and 10 digits throw `TAX_ID_INVALID`.
+`NationalId` input goes through `ParseNationalId` instead (its storage is encrypted, so `ParseTaxId` only cleans it). Checked under Bun 1.4: `ParseTaxId("EgTaxRegistration", "١٢٣-٤٥٦-٧٨٩")` returns `123456789`; 8 and 10 digits throw `VALIDATION_FAILED` with `invalid_format`.
 
 ## Verify
 

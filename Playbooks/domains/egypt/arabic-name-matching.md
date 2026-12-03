@@ -20,7 +20,7 @@
 - Join compound prefixes with the next word: `عبد الله` and `عبدالله` are one token `عبدالله`; same for `ابو`, `بو`, `ام`. `بن`, `بنت`, `ابن` between two names are dropped (Gulf "محمد بن سلمان" = "محمد سلمان"); at the start of a name they join (a family name such as "بن علي").
 - Arabic names are ordered: given name, father, grandfather, family. Compare in order: a short name that is a prefix of a long one (`محمد احمد` vs `محمد احمد علي حسن`) is `Prefix`, not a mismatch. A single shared given name is `None`: thousands of customers are called محمد.
 - A match is evidence for a person or a reviewer: never auto-merge, never auto-approve a payout, never auto-clear a screening hit on a name match.
-- Inputs are capped at 200 characters before tokenising (`400 VALIDATION_FAILED`); a name with no tokens after folding is `400 NAME_INVALID`.
+- Inputs are capped at 200 characters before tokenising (`400 VALIDATION_FAILED`); a name with no tokens after folding is `400 VALIDATION_FAILED` with `Code: "name_empty"`.
 - Candidate lookups filter by `TenantId` first and return at most 20 candidates; another tenant's record is never a candidate.
 
 ### Standard — adds
@@ -47,7 +47,7 @@
 | `محمد` vs `محمد علي` | `None`: one shared given name proves nothing |
 | `محمد بن سلمان آل سعود` vs `محمد سلمان ال سعود` | `بن` dropped, `آل` folds to `ال`: `Exact` |
 | `مُحَمَّد` with diacritics, `فاطمة` vs `فاطمه` | `NameKeyV2` removes marks and folds `ة`: equal tokens |
-| Name of only tatweel or punctuation | No tokens → `400 NAME_INVALID` |
+| Name of only tatweel or punctuation | No tokens → `400 VALIDATION_FAILED`, `Code: "name_empty"` |
 | Bank statement sender `MOHAMED AHMED ALI` for customer `محمد احمد علي` | Without a variant table → `None`; with it → `Exact` via the table; never a guessed transliteration |
 | A payout whose payee name grades `Partial` | Held for review; the payout is not sent until a person approves |
 | A crafted name with 10,000 spaces or 1 MB of text | `400` on the 200-character cap before tokenising; no regex runs on the oversized input |
@@ -86,7 +86,7 @@ export function NameMatch(A: string[], B: string[]) {
 }
 ```
 
-Checked under Bun 1.4 with the `NameKeyV2` of `arabic-text-search.md`: every row of the table above except the Latin and bank rows gives the stated grade. The caller turns an empty token list into `400 NAME_INVALID`.
+Checked under Bun 1.4 with the `NameKeyV2` of `arabic-text-search.md`: every row of the table above except the Latin and bank rows gives the stated grade. The caller turns an empty token list into `400 VALIDATION_FAILED` with `Details: [{ Field: "Name", Code: "name_empty" }]`.
 
 ## Verify
 

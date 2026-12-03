@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Normalise at the edge: `AsciiDigits` (`frontend/arabic-latin-numerals.md`), remove spaces and dashes, uppercase. Inputs over 64 characters → `400 VALIDATION_FAILED` before parsing.
-- Validate with the shared `ValidIban` (`domains/hr/payroll-bank-files.md`): country length then mod-97 = 1. Then check the BBAN shape for the country (table below). Any failure → `400 IBAN_INVALID`, never echoing the value.
+- Validate with the shared `ValidIban` (`domains/hr/payroll-bank-files.md`): country length then mod-97 = 1. Then check the BBAN shape for the country (table below). Any failure → `400 VALIDATION_FAILED` with `Details: [{ Field: "Iban", Code: "iban_invalid" }]`, never echoing the value.
 - Egyptian IBAN: `EG` + 2 check digits + 4-digit bank code + 4-digit branch code + 17-digit account = 29 characters (registry example `EG380019000500000000263180002`).
 - Never compute an IBAN from a local account number: the bank's own conversion decides it. Ask the customer for the IBAN printed by the bank.
 - A valid checksum proves the IBAN is well formed, not that the account exists or belongs to the person; the first payout or the bank's response is the proof.
@@ -50,16 +50,16 @@
 | BH | 22 | bank 4 letters, account 14 letters or digits |
 | OM | 23 | bank 3 digits, account 16 letters or digits |
 
-`ValidIban`'s length table in the payroll module holds EG, SA, AE and KW; adding QA, BH and OM is a reviewed change with their tests.
+`ValidIban`'s length table in `domains/hr/payroll-bank-files.md` holds all seven; a new country is added there, with its tests, never in a second table.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
 | `eg38 ٠٠١٩ 0005 0000 0000 2631 8000 2` | Normalised to `EG380019000500000000263180002`; valid; bank code `0019` |
-| Same IBAN with one digit changed, or two digits swapped | Mod-97 fails → `400 IBAN_INVALID` |
-| 28-character Egyptian IBAN | Length fails → `400 IBAN_INVALID` |
-| Customer types a local account number | `400 IBAN_INVALID` with a hint to copy the IBAN from the bank app; never converted |
+| Same IBAN with one digit changed, or two digits swapped | Mod-97 fails → `400 VALIDATION_FAILED`, `iban_invalid` |
+| 28-character Egyptian IBAN | Length fails → `400 VALIDATION_FAILED`, `iban_invalid` |
+| Customer types a local account number | `400 VALIDATION_FAILED`, `iban_invalid`, with a hint to copy the IBAN from the bank app; never converted |
 | Bank code missing from `Banks` | Saved with "bank not recognised", flagged for the admin to add the bank |
 | Saudi `SA0380000000608010167519`, Kuwaiti `KW81CBKU0000000000001234560101` | Valid; bank codes `80` and `CBKU` |
 | Driver changes the payout IBAN an hour before the weekly run | New row `Pending` and cooling off; this run pays the approved old account |
@@ -88,14 +88,14 @@ export function ParseIban(Raw: string) {
   if (Raw.length > 64) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Iban", Code: "too_big", Params: { Max: 64 } }])
   const Iban = AsciiDigits(Raw).replace(/[\s-]/g, "").toUpperCase()
   const Shape = Bban[Iban.slice(0, 2)]?.exec(Iban)
-  if (!Shape || !ValidIban(Iban)) throw new AppError("IBAN_INVALID", 400)
+  if (!Shape || !ValidIban(Iban)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Iban", Code: "iban_invalid" }])
   return { Iban, Country: Iban.slice(0, 2), BankCode: Shape.groups!.Bank, Last4: Iban.slice(-4) }
 }
 
 export const MaskIban = (Iban: string) => `${Iban.slice(0, 2)}** ${"**** ".repeat(Math.ceil((Iban.length - 8) / 4))}${Iban.slice(-4)}`
 ```
 
-Checked under Bun 1.4 with `ValidIban` (length table extended with QA, BH, OM): the registry examples for all seven countries parse (bank codes `0019`, `80`, `033`, `CBKU`, `DOHB`, `BMAG`, `018`); a changed digit, two swapped digits, a short IBAN and a German IBAN are rejected.
+Checked under Bun 1.4.4 with `ValidIban` from `payroll-bank-files.md`: the registry examples for all seven countries parse (bank codes `0019`, `80`, `033`, `CBKU`, `DOHB`, `BMAG`, `018`); a changed digit, two swapped digits, a short IBAN and a German IBAN are rejected.
 
 ## Verify
 

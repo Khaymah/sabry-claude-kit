@@ -46,7 +46,7 @@
 | `كود التحقق ١٢٣٤٥٦` vs `كود التحقق 123456` | Same segment count; the sent text uses ASCII digits so phones autofill the code |
 | Arabic text of 69 units plus one emoji | Emoji is 2 UTF-16 units → 71 → 2 segments |
 | Template `مرحبا {{Name}}، طلبك رقم {{Order}} في الطريق` with `Name` max 40, budget 1 | Worst case over 70 → `400 VALIDATION_FAILED` `too_many_segments` at save; with `Name` max 30 it saves |
-| Name `عبد الرحمن محمد عبد العزيز السيد الشرقاوي` in that 1-segment template | Cut to `عبد الرحمن محمد عبد العزيز السيد`; the rendered text is 1 segment |
+| Name `عبد الرحمن محمد عبد العزيز السيد الشرقاوي` in that 1-segment template, `Order` `123456` | Cut to `عبد الرحمن محمد عبد العزيز السيد` (with a 12-digit order: `عبد الرحمن محمد عبد العزيز`); the rendered text is 1 segment |
 | OTP template where the code alone would push it over | `422 SMS_TOO_LONG`; the code is never shortened |
 | Tenant pastes a 1 MB template body | `400 VALIDATION_FAILED` on the body cap (default 1,000 characters) before rendering |
 | Data at 100×: 200,000 campaign SMS | Counting is pure CPU per text (microseconds); fitting runs at most `log2(length)` renders per text; counts are stored on the send rows, never recomputed for reports |
@@ -81,7 +81,7 @@ export function FitVariable(Render: (Value: string) => string, Value: string, Ma
 }
 ```
 
-`AsciiDigits` maps the digits and removes U+200E, U+200F, U+061C and the embedding, override and isolate controls, so it is the whole cleaning step. A `null` from `FitVariable` means even an empty value does not fit → `422 SMS_TOO_LONG`. Checked under Bun 1.4 with `sms.md`'s `CountSegments`: every row of the table above (segment thresholds, Arabic comma, digits, emoji, the 1-segment budget refused with `Name` max 40 and accepted with max 30 (`Order` max 12), the name fitted to 32 characters, a pair of emoji that cannot fit returning an empty name, a template too long for any value returning `null`).
+`AsciiDigits` maps the digits and removes U+200E, U+200F, U+061C and the embedding, override and isolate controls, so it is the whole cleaning step. A `null` from `FitVariable` means even an empty value does not fit → `422 SMS_TOO_LONG`. Checked under Bun 1.4 with `sms.md`'s `CountSegments`: every row of the table above (segment thresholds, Arabic comma, digits, emoji, the 1-segment budget refused with `Name` max 40 and accepted with max 30 (`Order` max 12), the name fitted to 32 characters with a 6-digit order and 26 with a 12-digit one, a pair of emoji that cannot fit returning an empty name, a template too long for any value returning `null`).
 
 ## Verify
 

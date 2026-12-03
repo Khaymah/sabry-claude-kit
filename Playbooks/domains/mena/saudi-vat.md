@@ -19,7 +19,7 @@
 - Amounts are integer halalas (`SAR`, exponent 2, `backend/data/money.md`). Compute with `VatExclusive` / `VatInclusive` from `domains/billing/vat-egypt.md` and the rate from `TaxRates`; no second VAT function.
 - `TaxRates` rows are country-coded (`SA_S`, `SA_Z`, `SA_E`) with `EffectiveFrom`, seeded only after the accountant confirms them; a past invoice is never recomputed with today's rate.
 - Each line stores `NetMinor`, `VatRateBps`, `VatMinor`, `GrossMinor`, `TaxCategory` (`S` standard, `Z` zero-rated, `E` exempt, `O` out of scope) and `ExemptionReasonCode` with its text when the category is `Z`, `E` or `O`; the invoice stores the sums with a `CHECK`.
-- The seller's VAT number is validated at the edge: 15 digits, first and last digit `3` (the rule ZATCA's e-invoicing validation applies, BR-KSA-40 as reported by integrators) → otherwise `400 VAT_NUMBER_INVALID`. A buyer's VAT number, when present, follows the same rule. Digits are normalised with `AsciiDigits` first.
+- The seller's VAT number is validated at the edge: 15 digits, first and last digit `3` (the rule ZATCA's e-invoicing validation applies, BR-KSA-40 as reported by integrators) → otherwise `400 VALIDATION_FAILED` with `Code: "vat_number_invalid"`. A buyer's VAT number, when present, follows the same rule. Digits are normalised with `AsciiDigits` first.
 - An issued invoice is immutable; corrections are credit or debit notes referencing the original invoice and stating the reason.
 - Every query and update filters by `TenantId`; another tenant's invoice id → `404`.
 
@@ -56,7 +56,7 @@
 | Inclusive shelf price 115.00 SAR | VAT 15.00 (`115 × 15 ÷ 115`, rounded once), net 100.00 |
 | Three inclusive lines of 9.99 SAR | VAT per line 1.30, invoice VAT 3.90; the sum of lines, never recomputed on the total |
 | Export line, zero-rated | `TaxCategory = 'Z'`, rate 0, an exemption reason code and text; not a missing rate |
-| Seller VAT number `310122393500004` | `400 VAT_NUMBER_INVALID` (last digit not 3) |
+| Seller VAT number `310122393500004` | `400 VALIDATION_FAILED`, `vat_number_invalid` (last digit not 3) |
 | Consumer later asks for a tax invoice with their company VAT number | The simplified invoice stays; issue a credit note and a standard tax invoice per the accountant's rule |
 | Invoice in USD | Lines in USD; VAT also stored in SAR with the rate and its date |
 | Old invoices imported without categories | Migrated with category `S` only where the stored rate is the standard rate; others flagged for the accountant |
@@ -70,10 +70,12 @@
 import { VatExclusive, VatInclusive } from "@app/billing/Vat"
 import { AsciiDigits } from "@app/contracts/Digits"
 
+const VatNumberInvalid = () => new AppError("VALIDATION_FAILED", 400, [{ Field: "VatNumber", Code: "vat_number_invalid" }])
+
 export function ParseSaudiVatNumber(Input: string) {
-  if (Input.length > 32) throw new AppError("VAT_NUMBER_INVALID", 400)
+  if (Input.length > 32) throw VatNumberInvalid()
   const Clean = AsciiDigits(Input).replace(/[\s-]/g, "")
-  if (!/^3[0-9]{13}3$/.test(Clean)) throw new AppError("VAT_NUMBER_INVALID", 400)
+  if (!/^3[0-9]{13}3$/.test(Clean)) throw VatNumberInvalid()
   return Clean
 }
 

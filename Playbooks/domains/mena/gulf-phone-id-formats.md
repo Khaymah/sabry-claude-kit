@@ -17,10 +17,10 @@
 ### Minimum — always, never cut
 
 - One phone function: `NormalizePhone` from `domains/egypt/phone-numbers.md`. For a country picked in the form, build `+<dial code><local without one leading 0>` and pass that; a number typed with `+` or `00` goes in as typed. No second parser, no per-country regex.
-- After normalising, the parsed country must equal the picked country (`400 PHONE_COUNTRY_MISMATCH`); `NormalizePhone` returns `Type: "Foreign"` for non-Egyptian numbers, so mobile vs landline comes from `parsePhoneNumberFromString(Phone).getType()` on the stored E.164 value (`libphonenumber-js/max`).
+- After normalising, the parsed country must equal the picked country (`400 VALIDATION_FAILED`, `Code: "phone_country_mismatch"`); `NormalizePhone` returns `Type: "Foreign"` for non-Egyptian numbers, so mobile vs landline comes from `parsePhoneNumberFromString(Phone).getType()` on the stored E.164 value (`libphonenumber-js/max`).
 - The country list (dial code, flag, allowed for OTP) is a reference table; OTP is sent only to countries the owner allows (`backend/auth/otp.md`, `security/sms-pumping-otp-fraud.md`).
 - IDs are strings, never numbers; normalise with `AsciiDigits` (`frontend/arabic-latin-numerals.md`) and remove spaces and dashes; inputs over 32 characters → `400 VALIDATION_FAILED`.
-- ID checks are length and fixed prefixes only (table). No check digit: no official algorithm was confirmed for any of these IDs (2026-12); a guess rejects real people. Failure → `400 ID_INVALID` with the failing `Part`, never echoing the value.
+- ID checks are length and fixed prefixes only (table). No check digit: no official algorithm was confirmed for any of these IDs (2026-12); a guess rejects real people. Failure → `400 VALIDATION_FAILED` with `Code: "id_invalid_format"` or `"id_invalid_prefix"`, never echoing the value.
 - Never derive a birth date or nationality from a Gulf ID: the UAE authority has said the year-like part of the Emirates ID does not necessarily match the birth year.
 - Storage, masking and lookup follow `security/personal-data.md`: encrypted value, keyed hash, unique `(TenantId, IdType, Country, IdHash)`, masked in lists, never in logs or URLs.
 
@@ -34,16 +34,16 @@
 
 - National verification services (Absher/Nafath, UAE PASS and others) are integrations through a provider; their result is evidence stored with its reference, never overwriting typed data.
 
-## ID formats (confirm before enforcing more)
+## ID formats (not from an official specification: confirm with the issuing authority or the KYC provider before enforcing more)
 
 | Country | ID | Rule enforced | Source status (2026-12) |
 |---|---|---|---|
-| Saudi Arabia | National ID / iqama | 10 digits; first `1` (citizen) or `2` (resident) | Widely documented |
+| Saudi Arabia | National ID / iqama | 10 digits; first `1` (citizen) or `2` (resident) | Widely documented by guides, not an official spec we found |
 | UAE | Emirates ID | 15 digits, starts `784` (UAE's ISO numeric code) | 15 digits confirmed in press; `784` prefix commonly seen, not confirmed by the authority in what we checked: warn, do not reject |
 | Kuwait | Civil ID | 12 digits | Tax and identity guides |
 | Qatar | QID | 11 digits | Microsoft Purview pattern and guides |
 | Bahrain | CPR | 9 digits (includes a check digit; algorithm not confirmed) | Guides |
-| Oman | Civil number | Digits only, length not enforced | Length not confirmed |
+| Oman | Civil number | Digits only, 1–12 as a sanity cap | Length not confirmed |
 
 ## Edge cases
 
@@ -53,9 +53,9 @@
 | Saudi picked, `+966 50 123 4567` | Same value; one unique key |
 | UAE picked, `042345678` | `+97142345678`, landline; refused as an OTP target (`PHONE_NOT_MOBILE`) |
 | Kuwait picked, `50012345` (no trunk zero) | `+96550012345`, mobile |
-| Saudi picked, `+201012345678` typed | `400 PHONE_COUNTRY_MISMATCH` |
+| Saudi picked, `+201012345678` typed | `400 VALIDATION_FAILED`, `phone_country_mismatch` |
 | Saudi picked, `05012345` (too short) | `400 PHONE_INVALID` from `NormalizePhone` |
-| Saudi iqama type with `1012345678` | `400 ID_INVALID`, `Part: "Prefix"` |
+| Saudi iqama type with `1012345678` | `400 VALIDATION_FAILED`, `id_invalid_prefix` |
 | Emirates ID `784-1990-1234567-1` | Stored `784199012345671`; birth year not derived |
 | Emirates ID of 15 digits not starting with `784` | Saved with a warning for the reviewer; not rejected |
 | Script enumerates IDs on a lookup endpoint | Rate limited per account and IP; lookup only for staff with the permission, tenant-filtered; answer masked or `404` |
@@ -77,31 +77,34 @@ export function PhoneForCountry(Country: TCountry, Input: string) {
   const International = /^(\+|00|٠٠|۰۰)/.test(Trimmed) ? Trimmed : `${DialCodes[Country]}${Trimmed.replace(/^[0٠۰]/, "")}`
   const { Phone } = NormalizePhone(International)
   const Parsed = parsePhoneNumberFromString(Phone)!
-  if (Parsed.country !== Country) throw new AppError("PHONE_COUNTRY_MISMATCH", 400)
+  if (Parsed.country !== Country) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Phone", Code: "phone_country_mismatch" }])
   const Kind = Parsed.getType()
   return { Phone, Country, Type: Kind === "MOBILE" ? "Mobile" : Kind === "FIXED_LINE" ? "Landline" : "Other" }
 }
 
-const IdRules: Record<string, { Length: number; Prefix?: RegExp }> = {
-  SA_NationalId: { Length: 10, Prefix: /^1/ },
-  SA_Iqama: { Length: 10, Prefix: /^2/ },
-  AE_EmiratesId: { Length: 15 },
-  KW_CivilId: { Length: 12 },
-  QA_Qid: { Length: 11 },
-  BH_Cpr: { Length: 9 },
+type TGulfId = "SA_NationalId" | "SA_Iqama" | "AE_EmiratesId" | "KW_CivilId" | "QA_Qid" | "BH_Cpr" | "OM_CivilId"
+const IdRules: Record<TGulfId, { Min: number; Max: number; Prefix?: RegExp }> = {
+  SA_NationalId: { Min: 10, Max: 10, Prefix: /^1/ },
+  SA_Iqama: { Min: 10, Max: 10, Prefix: /^2/ },
+  AE_EmiratesId: { Min: 15, Max: 15 },
+  KW_CivilId: { Min: 12, Max: 12 },
+  QA_Qid: { Min: 11, Max: 11 },
+  BH_Cpr: { Min: 9, Max: 9 },
+  OM_CivilId: { Min: 1, Max: 12 },
 }
 
-export function ParseGulfId(Type: keyof typeof IdRules, Input: string) {
+export function ParseGulfId(Type: TGulfId, Input: string) {
   if (Input.length > 32) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "too_big", Params: { Max: 32 } }])
   const Id = AsciiDigits(Input).replace(/[\s-]/g, "")
   const Rule = IdRules[Type]
-  if (!/^[0-9]+$/.test(Id) || Id.length !== Rule.Length) throw new AppError("ID_INVALID", 400, { Part: "Format" })
-  if (Rule.Prefix && !Rule.Prefix.test(Id)) throw new AppError("ID_INVALID", 400, { Part: "Prefix" })
+  if (!Rule) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdType", Code: "invalid_enum_value" }])
+  if (!/^[0-9]+$/.test(Id) || Id.length < Rule.Min || Id.length > Rule.Max) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "id_invalid_format" }])
+  if (Rule.Prefix && !Rule.Prefix.test(Id)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "id_invalid_prefix" }])
   return { Id, Warning: Type === "AE_EmiratesId" && !Id.startsWith("784") ? "UNUSUAL_PREFIX" : null }
 }
 ```
 
-`PhoneForCountry` builds the input; `NormalizePhone` still does the digit mapping, cleaning and validation. Checked under Bun 1.4 with `libphonenumber-js` (max metadata) and `NormalizePhone` copied from `phone-numbers.md`: the six Gulf phone rows above plus Qatar `33123456`, Bahrain `36001234`, Oman `92123456` and Egypt `01012345678` give the stated E.164 values and types; the mismatch and short-number rows throw; the ID rows give the stated results.
+`PhoneForCountry` builds the input; `NormalizePhone` still does the digit mapping, cleaning and validation. Checked under Bun 1.4 with `libphonenumber-js` (max metadata) and `NormalizePhone` copied from `phone-numbers.md`: the six Gulf phone rows above plus Qatar `33123456`, Bahrain `36001234`, Oman `92123456` and Egypt `01012345678` give the stated E.164 values and types; the mismatch and short-number rows throw; the ID rows give the stated results; an unknown ID type is a `400`, not a crash.
 
 ## Verify
 
