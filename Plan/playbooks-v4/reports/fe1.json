@@ -1,0 +1,279 @@
+{
+ "files": [
+  {
+   "path": "frontend/nextjs-app-router-structure.md",
+   "lines": 124,
+   "keywords": [
+    "app router folder structure",
+    "next.js project structure",
+    "server-only import",
+    "next_public env leak",
+    "route groups",
+    "feature folders",
+    "use client on layout",
+    "params promise next 15",
+    "env validation zod",
+    "تقسيم فولدرات نكست",
+    "هيكلة مشروع next"
+   ],
+   "situation": "Organise a Next.js App Router project: where pages, server code, schemas and env go; a secret ended up in the browser bundle"
+  },
+  {
+   "path": "frontend/route-protection-middleware.md",
+   "lines": 122,
+   "keywords": [
+    "next.js middleware auth",
+    "proxy.ts next 16",
+    "middleware matcher",
+    "x-middleware-subrequest",
+    "cve-2025-29927",
+    "redirect loop login",
+    "api route 401 instead of redirect",
+    "jwtverify jose middleware",
+    "protect admin pages middleware",
+    "حماية الصفحات middleware",
+    "الميدلوير مش حامي"
+   ],
+   "situation": "Writing or reviewing Next.js middleware that protects pages: matcher, redirects, API 401s, header bypass, is middleware enough"
+  },
+  {
+   "path": "frontend/error-boundaries.md",
+   "lines": 132,
+   "keywords": [
+    "error boundary",
+    "error.tsx",
+    "global-error.tsx",
+    "white screen crash",
+    "chunkloaderror after deploy",
+    "retry button does nothing",
+    "react-error-boundary",
+    "queryerrorresetboundary",
+    "error digest",
+    "الصفحه بيضا",
+    "الموقع وقع"
+   ],
+   "situation": "The page goes white on an error, error.tsx and global-error, a widget crash takes down the dashboard, Retry does nothing"
+  },
+  {
+   "path": "frontend/modals-dialogs.md",
+   "lines": 123,
+   "keywords": [
+    "modal dialog",
+    "confirm delete dialog",
+    "are you sure dialog",
+    "intercepting routes modal",
+    "parallel route @modal",
+    "unsaved changes in modal",
+    "bottom sheet mobile",
+    "alertdialog radix",
+    "shadcn dialog",
+    "رساله تاكيد الحذف",
+    "بوب اب"
+   ],
+   "situation": "Confirm before delete, edit forms in a popup, a detail view over the list that survives refresh and Back, lost input when a modal closes"
+  },
+  {
+   "path": "frontend/toasts-feedback.md",
+   "lines": 131,
+   "keywords": [
+    "toast notification",
+    "sonner toast",
+    "success message after save",
+    "undo delete toast",
+    "flash message after redirect",
+    "toast vs inline error",
+    "too many toasts",
+    "bulk action summary message",
+    "رساله نجاح",
+    "رساله تم الحفظ"
+   ],
+   "situation": "Show a message after save or delete, Undo, messages after a redirect, too many or vanishing toasts, toast vs inline vs banner"
+  },
+  {
+   "path": "frontend/navigation-shell.md",
+   "lines": 123,
+   "keywords": [
+    "sidebar navigation",
+    "app shell layout",
+    "active menu item",
+    "aria-current",
+    "collapsed sidebar flash",
+    "mobile nav drawer",
+    "breadcrumbs",
+    "badge counts sidebar",
+    "hide admin links",
+    "السايد بار",
+    "القائمه الجانبيه"
+   ],
+   "situation": "The app layout: sidebar, top bar, breadcrumbs, mobile drawer, badges; wrong item highlighted, sidebar flashes, staff see admin links"
+  },
+  {
+   "path": "frontend/command-palette.md",
+   "lines": 137,
+   "keywords": [
+    "command palette",
+    "ctrl+k",
+    "cmd+k",
+    "cmdk",
+    "quick switcher",
+    "global search jump to page",
+    "keyboard shortcut arabic layout",
+    "recent items palette",
+    "بحث سريع ctrl k",
+    "اختصار لوحه المفاتيح"
+   ],
+   "situation": "A Ctrl+K command palette to jump to pages, find records or run actions; shortcut dead on Arabic keyboards; admin actions leaking"
+  },
+  {
+   "path": "frontend/date-time-pickers.md",
+   "lines": 125,
+   "keywords": [
+    "date picker",
+    "date range picker",
+    "datetime picker",
+    "react-day-picker",
+    "date saves one day earlier",
+    "toisostring off by one",
+    "week starts saturday",
+    "arabic calendar picker",
+    "time input 15 minutes",
+    "التاريخ بيتحفظ يوم قبله",
+    "اختيار التاريخ"
+   ],
+   "situation": "Date, date range and date-time fields: the date saves a day early, the time is an hour off, Arabic calendar, week starting Saturday"
+  },
+  {
+   "path": "frontend/number-currency-inputs.md",
+   "lines": 122,
+   "keywords": [
+    "currency input",
+    "price input",
+    "amount input component",
+    "quantity stepper",
+    "percentage input basis points",
+    "cursor jumps while typing",
+    "paste arabic amount",
+    "type=number problems",
+    "bigint minor units input",
+    "خانه السعر",
+    "المؤشر بينط"
+   ],
+   "situation": "Price, amount, quantity and percentage inputs: caret jumps, pasted Arabic amounts, wrong decimals, discount over 100%, live totals"
+  },
+  {
+   "path": "frontend/phone-input.md",
+   "lines": 110,
+   "keywords": [
+    "phone input",
+    "phone number field",
+    "libphonenumber-js",
+    "country code picker",
+    "egyptian mobile input",
+    "type=tel",
+    "arabic digits phone",
+    "phone autofill",
+    "خانه الموبايل",
+    "رقم الموبايل مش بيقبل"
+   ],
+   "situation": "The phone number field: Egyptian formats and Arabic digits, country picker, number reversed in Arabic forms, valid number rejected"
+  },
+  {
+   "path": "frontend/address-forms.md",
+   "lines": 128,
+   "keywords": [
+    "address form",
+    "delivery address form",
+    "governorate city dropdown",
+    "dependent select city",
+    "saved addresses checkout",
+    "landmark field",
+    "building floor apartment",
+    "address autocomplete tokens",
+    "فورم العنوان",
+    "المحافظه والمدينه",
+    "علامه مميزه"
+   ],
+   "situation": "The delivery address form: governorate then city pickers, building, floor, landmark, saved addresses at checkout, city not listed"
+  },
+  {
+   "path": "frontend/rich-text-editor.md",
+   "lines": 125,
+   "keywords": [
+    "rich text editor",
+    "wysiwyg editor",
+    "tiptap",
+    "paste from word",
+    "base64 images editor",
+    "editor hydration error",
+    "immediatelyrender false",
+    "editor bundle size",
+    "rtl editor arabic",
+    "محرر نصوص",
+    "تنسيق النص"
+   ],
+   "situation": "A formatted text editor in the browser: paste from Word, pasted images, hydration errors in Next.js, Arabic and English paragraphs, heavy bundle"
+  },
+  {
+   "path": "frontend/file-previewers.md",
+   "lines": 129,
+   "keywords": [
+    "file preview",
+    "pdf viewer",
+    "react-pdf",
+    "pdf.js",
+    "preview office documents",
+    "csv preview encoding",
+    "pdf downloads on android",
+    "svg xss preview",
+    "attachment viewer",
+    "عرض الملف",
+    "معاينه pdf"
+   ],
+   "situation": "Show attachments without downloading: PDFs on Android, Word and Excel, Arabic CSV encoding, images and video, can a file run scripts"
+  },
+  {
+   "path": "frontend/image-cropper-gallery.md",
+   "lines": 130,
+   "keywords": [
+    "image cropper",
+    "crop profile picture",
+    "avatar crop",
+    "product image gallery",
+    "main image",
+    "lightbox",
+    "react-easy-crop",
+    "exif rotation sideways",
+    "iphone crop crash",
+    "قص الصوره",
+    "معرض الصور"
+   ],
+   "situation": "Crop an avatar or product photo, a gallery with a main image, reorder and alt text, lightbox, photos sideways or crashing on iPhone"
+  },
+  {
+   "path": "frontend/drag-and-drop.md",
+   "lines": 129,
+   "keywords": [
+    "drag and drop reorder",
+    "sortable list",
+    "dnd-kit",
+    "reorder items",
+    "drag handle",
+    "keyboard reorder",
+    "drag on mobile scrolls",
+    "order jumps back after refresh",
+    "move up down buttons",
+    "ترتيب بالسحب",
+    "سحب وافلات"
+   ],
+   "situation": "Reorder a list by dragging: menu items, photos, questions, columns; phones scroll instead, keyboard users, order resets after refresh"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "route-protection-middleware: Next 16 proxy.ts runtime (Node only) and Edge default before 15.5 stated from memory; examples tell readers to follow the project's Next version.",
+  "rich-text-editor: TipTap 3 package layout (Link in StarterKit, CharacterCount in @tiptap/extensions) stated from memory; example keeps the extensions behind project imports.",
+  "file-previewers: CVE-2024-4367 fixed in pdfjs-dist 4.2.67 (with isEvalSupported:false as mitigation) stated from memory; confirm against the advisory.",
+  "date-time-pickers: Egypt DST switch hours not stated as clock values on purpose; rows defer to backend/data/time-zones.md gap/overlap rule.",
+  "phone-input, number-currency-inputs, address-forms narrow topics already partly in forms.md and domains/egypt files; written as the input-component layer and linked, not duplicated."
+ ]
+}
