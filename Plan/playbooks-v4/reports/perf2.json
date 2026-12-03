@@ -1,0 +1,264 @@
+{
+ "files": [
+  {
+   "path": "quality/performance/profiling-bun.md",
+   "lines": 114,
+   "keywords": [
+    "profile bun",
+    "cpu profile",
+    "heap snapshot",
+    "flame graph",
+    "bun --cpu-prof",
+    "memory leak bun",
+    "event loop delay",
+    "which function is slow",
+    "بروفايل",
+    "السيرفر بياكل cpu",
+    "الميموري بتزيد"
+   ],
+   "situation": "API slow but the database is fine, CPU at 100%, memory climbing: profile the Bun process safely"
+  },
+  {
+   "path": "quality/performance/react-render-performance.md",
+   "lines": 127,
+   "keywords": [
+    "react re-render",
+    "too many renders",
+    "react profiler",
+    "usememo everywhere",
+    "react compiler",
+    "context re-render",
+    "zustand selector",
+    "الصفحة بتعيد الرسم",
+    "الفورم تقيل وانا بكتب",
+    "rerender"
+   ],
+   "situation": "Typing lags, whole page re-renders, live list flickers: find and fix React re-renders"
+  },
+  {
+   "path": "quality/performance/core-web-vitals-inp.md",
+   "lines": 115,
+   "keywords": [
+    "inp",
+    "interaction to next paint",
+    "slow click",
+    "long task",
+    "long animation frames",
+    "web-vitals attribution",
+    "search console inp",
+    "الزرار بيتأخر",
+    "الضغطة بطيئة",
+    "التطبيق بيهنج لما اضغط"
+   ],
+   "situation": "Search Console says INP needs improvement, buttons feel dead: diagnose and fix slow interactions"
+  },
+  {
+   "path": "quality/performance/font-loading.md",
+   "lines": 108,
+   "keywords": [
+    "web font",
+    "font loading",
+    "arabic font",
+    "font-display swap",
+    "next/font",
+    "font subset",
+    "layout shift font",
+    "google fonts",
+    "الخط العربي",
+    "الخط بيتأخر",
+    "الخط تقيل"
+   ],
+   "situation": "Arabic font loads late or makes the page jump, fonts too heavy or downloaded twice"
+  },
+  {
+   "path": "quality/performance/third-party-scripts.md",
+   "lines": 107,
+   "keywords": [
+    "third-party scripts",
+    "facebook pixel",
+    "google tag manager",
+    "chat widget",
+    "tiktok pixel",
+    "hotjar",
+    "cookie consent",
+    "scripts on checkout",
+    "البكسل",
+    "سكريبت التسويق",
+    "ويدجت الشات"
+   ],
+   "situation": "Marketing wants a pixel, tag manager or chat widget without slowing or leaking the site"
+  },
+  {
+   "path": "quality/performance/hydration-cost.md",
+   "lines": 112,
+   "keywords": [
+    "hydration",
+    "hydration mismatch",
+    "hydration failed",
+    "rsc payload",
+    "use client",
+    "suppresshydrationwarning",
+    "page not interactive",
+    "الصفحة بتظهر بس مش بتستجيب",
+    "هيدريشن"
+   ],
+   "situation": "Page shows fast but clicks do nothing for seconds, hydration errors, huge RSC payload"
+  },
+  {
+   "path": "quality/performance/request-waterfalls.md",
+   "lines": 118,
+   "keywords": [
+    "request waterfall",
+    "sequential awaits",
+    "promise.all",
+    "parallel fetch",
+    "suspense streaming",
+    "page loads in steps",
+    "الريكوستات ورا بعض",
+    "الصفحة بتحمل على مراحل",
+    "نوازي الطلبات"
+   ],
+   "situation": "Page loads in steps, requests or queries run one after another: remove waterfalls"
+  },
+  {
+   "path": "quality/performance/mobile-app-performance.md",
+   "lines": 131,
+   "keywords": [
+    "react native performance",
+    "expo slow",
+    "app startup time",
+    "flatlist slow",
+    "hermes",
+    "app size",
+    "cold start",
+    "الابلكيشن بطيء",
+    "الابلكيشن بياخد وقت يفتح",
+    "التطبيق تقيل على الموبايلات الرخيصة"
+   ],
+   "situation": "React Native or Expo app slow to open, stutters, killed for memory on cheap Androids"
+  },
+  {
+   "path": "quality/performance/partition-pruning.md",
+   "lines": 112,
+   "keywords": [
+    "partition pruning",
+    "partitioned table slow",
+    "scans all partitions",
+    "explain partitions",
+    "subplans removed",
+    "query by day on partitions",
+    "بيقرا كل البارتيشنز",
+    "الجدول المقسم بطيء"
+   ],
+   "situation": "Query on a partitioned table scans every month even for one day"
+  },
+  {
+   "path": "quality/performance/database-sizing.md",
+   "lines": 120,
+   "keywords": [
+    "database size",
+    "disk growth forecast",
+    "how big will the database be",
+    "bigger vps",
+    "cache hit ratio",
+    "pg_total_relation_size",
+    "temp files postgres",
+    "حجم الداتابيز",
+    "محتاجين سيرفر اكبر",
+    "المساحة هتخلص امتى"
+   ],
+   "situation": "How big will the database get, do we need more disk or RAM, sizing for a new client"
+  },
+  {
+   "path": "quality/performance/api-latency-budgets.md",
+   "lines": 126,
+   "keywords": [
+    "latency budget",
+    "response time target",
+    "p95 p99",
+    "request deadline",
+    "statement_timeout per request",
+    "server-timing",
+    "sla response time",
+    "زمن الاستجابة",
+    "الـ api لازم يرد في قد ايه"
+   ],
+   "situation": "How fast should each endpoint be, deadlines and timeouts inside a request, p95 per route"
+  },
+  {
+   "path": "quality/performance/search-index-refresh.md",
+   "lines": 112,
+   "keywords": [
+    "search index stale",
+    "meilisearch sync",
+    "reindex",
+    "search lag",
+    "typesense sync",
+    "search drift",
+    "deleted item still in search",
+    "البحث مش متحدث",
+    "البحث بيطلع حاجات اتمسحت",
+    "اعادة فهرسة"
+   ],
+   "situation": "Search shows old or deleted data, sync falls behind after imports, safe full reindex"
+  },
+  {
+   "path": "quality/performance/file-io-streaming.md",
+   "lines": 141,
+   "keywords": [
+    "stream upload to disk",
+    "file upload memory",
+    "readfilesync",
+    "x-accel-redirect",
+    "range requests",
+    "bun file io",
+    "partial file",
+    "temp files",
+    "رفع ملف كبير",
+    "السيرفر بيقع وقت رفع الملفات"
+   ],
+   "situation": "Files stored on the VPS: stream uploads to disk, serve downloads, no half-written files"
+  },
+  {
+   "path": "quality/performance/cron-batch-windows.md",
+   "lines": 125,
+   "keywords": [
+    "batch window",
+    "nightly job runs into morning",
+    "heavy jobs schedule",
+    "off-peak jobs",
+    "stagger tenants",
+    "dst cron cairo",
+    "ramadan peak",
+    "الجوب بتاع الليل لسه شغال الصبح",
+    "امتى نشغل الجوبز التقيلة"
+   ],
+   "situation": "Nightly jobs overlap, run into business hours or skip on DST nights: batch windows"
+  },
+  {
+   "path": "quality/performance/perf-regression-guards.md",
+   "lines": 115,
+   "keywords": [
+    "performance regression",
+    "ci performance test",
+    "query count test",
+    "benchmark baseline",
+    "index usage test",
+    "flaky timing test",
+    "release slower",
+    "الاداء بيقل مع كل ريليز",
+    "نمنع البطء في ci"
+   ],
+   "situation": "Catch N+1s, dropped indexes and slower releases in CI before production"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "profiling-bun: --cpu-prof-md and --heap-prof verified on Bun 1.4.4 only; profiles are written only on a normal process exit (verified).",
+  "font-loading: next/font adjustFontFallback/local options and Next.js reactCompiler option location (experimental in 15) should be re-checked against the project's Next.js version.",
+  "third-party-scripts: which PCI DSS v4 script requirements apply depends on the gateway integration; written as 'confirm with provider or assessor'. Egypt PDPL consent details left to the owner's lawyer.",
+  "cron-batch-windows: Ramadan quiet-hours default (09:00-12:00) is a placeholder for the owner to confirm; DST dates for 2026 verified with Intl.",
+  "file-io-streaming: pipeline() into FileHandle.createWriteStream hung in a Bun 1.4.4 test, so the example uses a plain write loop (verified working).",
+  "mobile/list-performance.md and image-caching.md (mob1) did not exist yet, so mobile-app-performance does not link them."
+ ]
+}
