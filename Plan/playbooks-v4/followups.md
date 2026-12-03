@@ -1,0 +1,28 @@
+# Follow-ups for the review phase (found by writers, existing files not yet edited)
+
+## Bugs in existing files
+- `mobile/offline-sync.md`: pull cursor uses `ChangeSeq` alone with `TxId < xmin`; a late-committing older transaction can be skipped forever (reproduced on PG16). Fix: `(TxId, ChangeSeq)` cursor as in `backend/api/delta-sync-endpoints.md`.
+- `backend/api/versioning.md`: `Deprecation: true` is the pre-RFC form; RFC 9745 uses `@<unix seconds>`. Align with `api-deprecation-sunset.md`.
+- `backend/data/i18n-content.md`: `ResolveLocale` ignores q-values in `Accept-Language`. Align with `locale-content-negotiation.md`.
+- `Stacks/GraphQL.md`: DataLoader example has no tenant filter.
+- `domains/crm/contacts-dedup.md` returns `422 INVALID_MERGE` for self-merge; `record-merge-dedup.md` returns `400 VALIDATION_FAILED`. Unify.
+- `security/INDEX.md` formula-injection row should point to `security/csv-formula-injection.md`.
+
+## Designs to unify
+- Auth: new fields on `RefreshTokens` (`AuthTime`, `Amr`, `ActiveTenantId`), claims `Sid`/`Tid`, `SubjectUserId` on security events, event `Auth.ContactChanged`: add to `backend/auth/sessions.md` and `security/security-events.md`.
+- `SlaClocks` (`workflows/sla-timers.md`) vs `real-estate/maintenance-requests.md` column layout.
+- Event names: `<Module>.<PastTenseFact>` (`architecture/domain-events-catalog.md`) vs mixed topic names in older files.
+- New error codes to register in `error-format.md`: `STREAM_CONFLICT`, `STREAM_NOT_FOUND`, `EXTENSION_ALREADY_INSTALLED`, `TENANT_MIGRATING`, `FIELD_OWNED_EXTERNALLY`.
+- `architecture/monorepo-structure.md` uses lowercase `apps/` `packages/` (Bun `--filter` failed with PascalCase once): confirm and state the exception.
+- Inbox reuses `ProcessedWebhooks` with added columns; `Leases` table shared by locks and leader.
+
+## Claims to verify against real versions
+- PostgreSQL: `DETACH PARTITION CONCURRENTLY` with a DEFAULT partition; PG18 `VIRTUAL` generated columns default; PG17 failover slots.
+- postgres.js: listener after reconnect; `COPY ... .writable()` inside a transaction.
+- `re2` under Bun; fast-xml-parser v4 option names; Turnstile siteverify fields; Zod 4 `abort`; Hono `app.routes`; `hono/bun` vs `@hono/bun`.
+- pg-boss `offWork` and concurrency; csv-parse `info.error`; ClamAV socket path; GS1 prefixes (Egypt 622).
+- Metabase/Superset embedding tokens; Debezium settings; mustache.js parse tokens.
+- `@simplewebauthn/server` v11, `openid-client` v6, `@node-saml/node-saml` v5; GeoLite2 licence.
+
+## TRAPS.md candidates
+- Postgres rejects a parameterised expression repeated in `SELECT` and `GROUP BY` (use a subquery).

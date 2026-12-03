@@ -1,0 +1,283 @@
+{
+ "files": [
+  {
+   "path": "backend/api/graphql-api.md",
+   "lines": 130,
+   "keywords": [
+    "graphql",
+    "dataloader",
+    "graphql yoga",
+    "query depth limit",
+    "introspection production",
+    "graphql n+1",
+    "persisted queries",
+    "graphql armor",
+    "resolver authorization",
+    "جراف كيو ال",
+    "الجراف كيو ال بطيء",
+    "كويري متداخله"
+   ],
+   "situation": "GraphQL API: nested queries that take the server down, resolvers with N+1, introspection open in production, a field visible to the wrong role"
+  },
+  {
+   "path": "backend/api/openapi-docs.md",
+   "lines": 108,
+   "keywords": [
+    "swagger",
+    "openapi docs",
+    "api documentation",
+    "swagger ui production",
+    "api docs for partners",
+    "try it sandbox",
+    "operationid",
+    "توثيق الapi",
+    "دوكيومنتيشن الapi",
+    "صفحه swagger"
+   ],
+   "situation": "Publish API docs to the mobile team or partners: Swagger open in production, admin routes in the docs, real data in examples, Try it hitting production"
+  },
+  {
+   "path": "backend/api/api-deprecation-sunset.md",
+   "lines": 127,
+   "keywords": [
+    "deprecate endpoint",
+    "sunset header",
+    "deprecation header",
+    "remove old endpoint",
+    "410 gone",
+    "brownout",
+    "who still uses this endpoint",
+    "retire v1",
+    "الغاء endpoint قديم",
+    "مين لسه بيستخدم",
+    "وقف الv1"
+   ],
+   "situation": "Retire an old endpoint or /v1: Deprecation and Sunset headers, who still calls it, notifying partners, 410 after the date"
+  },
+  {
+   "path": "backend/api/delta-sync-endpoints.md",
+   "lines": 127,
+   "keywords": [
+    "delta sync",
+    "changes since",
+    "updated since",
+    "change feed",
+    "sync cursor",
+    "tombstones",
+    "erp pull changes",
+    "resync required",
+    "اللي اتغير من اخر مزامنه",
+    "مزامنه التغييرات",
+    "الربط مع الerp ناقص طلبات"
+   ],
+   "situation": "An ERP, app or warehouse pulls \"what changed since last sync\": missed rows with UpdatedAt, deleted records still in the partner system, cursor expiry"
+  },
+  {
+   "path": "backend/api/batch-endpoints.md",
+   "lines": 131,
+   "keywords": [
+    "batch endpoint",
+    "batch upsert",
+    "bulk create api",
+    "external id upsert",
+    "per-item results",
+    "integration pushes products",
+    "duplicates after retry",
+    "/batch endpoint",
+    "اضافه منتجات كتير مره واحده",
+    "مزامنه المنتجات من الerp",
+    "تكرار بعد الريتراي"
+   ],
+   "situation": "An integration pushes hundreds of products or customers per call: per-item results, duplicates after a retry, should we build a generic /batch"
+  },
+  {
+   "path": "backend/api/field-selection-expand.md",
+   "lines": 108,
+   "keywords": [
+    "fields parameter",
+    "sparse fieldsets",
+    "select fields",
+    "partial response",
+    "response too big mobile",
+    "fields=",
+    "choose columns api",
+    "تقليل حجم الريسبونس",
+    "الموبايل محتاج حقول قليله",
+    "اختيار الحقول"
+   ],
+   "situation": "Let clients pick fields with ?Fields=: mobile needs 4 of 60 fields, cached narrow responses, a hidden field requested"
+  },
+  {
+   "path": "backend/api/search-endpoints.md",
+   "lines": 121,
+   "keywords": [
+    "global search",
+    "search everything",
+    "header search box",
+    "search by order number",
+    "search across entities",
+    "search permissions",
+    "partial search results",
+    "بحث شامل",
+    "البحث في كل حاجه",
+    "البحث برقم الطلب",
+    "مربع البحث فوق"
+   ],
+   "situation": "One search box for customers, orders, invoices and products: order number jumps to the order, per-type permissions, one slow type"
+  },
+  {
+   "path": "backend/api/autocomplete-lookups.md",
+   "lines": 116,
+   "keywords": [
+    "autocomplete endpoint",
+    "lookup endpoint",
+    "dropdown options",
+    "select picker",
+    "typeahead api",
+    "assign to dropdown",
+    "reference data list",
+    "inactive customer in dropdown",
+    "الدروب داون",
+    "قائمه منسدله",
+    "اختيار العميل",
+    "الدروب داون تقيل"
+   ],
+   "situation": "Pickers and dropdowns: the dropdown loads 20,000 customers, saved records show ids, deleted items offered, assign-to shows other branches"
+  },
+  {
+   "path": "backend/api/public-vs-internal-api.md",
+   "lines": 98,
+   "keywords": [
+    "public api",
+    "partner api",
+    "internal api",
+    "separate api for partners",
+    "api for customers developers",
+    "admin endpoints",
+    "insufficient scope",
+    "api عام للعملاء",
+    "api للشركاء",
+    "فصل الapi الداخلي",
+    "العميل عايز يربط مع السيستم"
+   ],
+   "situation": "Open the API to partners next to the app's own API: separate router, keys vs sessions, explicit public responses, admin routes"
+  },
+  {
+   "path": "backend/api/bff-aggregation.md",
+   "lines": 115,
+   "keywords": [
+    "bff",
+    "backend for frontend",
+    "screen endpoint",
+    "aggregate endpoint",
+    "home screen api",
+    "too many requests per screen",
+    "partial failure widget",
+    "الهوم بيعمل ريكوستات كتير",
+    "endpoint واحد للشاشه",
+    "تجميع البيانات للشاشه"
+   ],
+   "situation": "One endpoint per screen: the home screen makes 12 requests, one slow or failing widget, caching per part, mobile versions"
+  },
+  {
+   "path": "backend/api/websockets.md",
+   "lines": 132,
+   "keywords": [
+    "websocket",
+    "websockets",
+    "socket.io",
+    "collaborative editing",
+    "live cursor",
+    "ws origin check",
+    "websocket authentication",
+    "websocket scaling",
+    "ويب سوكيت",
+    "تعديل جماعي لحظي",
+    "السوكيت بيقع"
+   ],
+   "situation": "WebSockets for collaboration, live cursors or device control: auth on upgrade, Origin checks, message validation, many instances, slow clients"
+  },
+  {
+   "path": "backend/api/signed-requests-hmac-clients.md",
+   "lines": 113,
+   "keywords": [
+    "hmac signature",
+    "signed requests",
+    "request signing",
+    "replay attack",
+    "nonce",
+    "timestamp skew",
+    "signature mismatch",
+    "x-signature",
+    "توقيع الريكوست",
+    "الشريك لازم يوقع",
+    "التوقيع مش مظبوط"
+   ],
+   "situation": "A partner or bank must sign requests: HMAC canonical string, replayed requests, clock skew, signature fails from their server"
+  },
+  {
+   "path": "backend/api/rpc-style-actions.md",
+   "lines": 106,
+   "keywords": [
+    "action endpoint",
+    "approve endpoint",
+    "cancel order endpoint",
+    "patch status",
+    "post /approve",
+    "preview totals",
+    "quote endpoint",
+    "void invoice",
+    "زرار الاعتماد",
+    "الغاء الفاتوره",
+    "الايميل اتبعت مرتين",
+    "تغيير الحاله"
+   ],
+   "situation": "Endpoints that do something: approve, cancel, void, send; PATCH Status or POST /approve, double clicks, preview totals before saving"
+  },
+  {
+   "path": "backend/api/locale-content-negotiation.md",
+   "lines": 113,
+   "keywords": [
+    "accept-language",
+    "content-language",
+    "vary accept-language",
+    "response language",
+    "localized error messages",
+    "arabic digits in api",
+    "email in user language",
+    "api language",
+    "لغه الريسبونس",
+    "رسايل الخطا بالعربي",
+    "الايميل بلغه العميل"
+   ],
+   "situation": "API answers in Arabic or English: Accept-Language, cached Arabic served to English users, emails in the recipient's language, Arabic digits on the wire"
+  },
+  {
+   "path": "backend/api/enum-status-evolution.md",
+   "lines": 123,
+   "keywords": [
+    "add new status",
+    "enum values",
+    "rename status",
+    "postgres enum",
+    "alter type add value",
+    "check constraint status",
+    "unknown enum value",
+    "old app crashes new status",
+    "اضافه حاله جديده",
+    "تغيير اسم الحاله",
+    "الابلكيشن القديم بيقع"
+   ],
+   "situation": "Add, rename or remove a status or enum value on a live system: old apps, Postgres enum vs text, CHECK changes, partial indexes"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "mobile/offline-sync.md (existing) has a hole: its pull cursor is ChangeSeq alone with a TxId < snapshot-xmin filter; an older transaction can take a lower ChangeSeq and commit after a younger one with a higher ChangeSeq was returned, so the row is skipped forever. Reproduced on PG16. delta-sync-endpoints.md uses the fix (order and compare by (TxId, ChangeSeq)); offline-sync should be updated to match.",
+  "backend/api/versioning.md sends `Deprecation: true` (pre-RFC draft); RFC 9745 uses `@<unix seconds>`. api-deprecation-sunset.md uses the RFC form and says projects already sending `true` keep it.",
+  "backend/data/i18n-content.md ResolveLocale takes Accept-Language entries in header order and ignores q-values; locale-content-negotiation.md ranks by q. Worth aligning.",
+  "Stacks/GraphQL.md DataLoader example has no tenant filter in the batch query; graphql-api.md requires it.",
+  "Hono 4.13 marks hono/bun deprecated in favour of @hono/bun (same exports); websockets.md tells the reader to use whichever the project's version uses.",
+  "field-selection-expand and search-endpoints were narrowed (sparse fields only; global multi-type search only) because related-resources.md and data/search.md already cover includes and per-entity search."
+ ]
+}
