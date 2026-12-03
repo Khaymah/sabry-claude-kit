@@ -69,6 +69,15 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Event tickets, seat maps, holding seats while paying, QR check-in, ticket used twice, event cancelled | `booking/events-ticketing-seats.md` |
 | Renting cars or equipment by day or hour, any unit of a model, late returns, deposits, damage and mileage | `booking/rentals-equipment-vehicles.md` |
 | Bookings in staff Google or Outlook calendars, busy times block slots, duplicated events, disconnected calendar | `booking/calendar-sync.md` |
+| Cleaning or setup time between bookings, minimum notice, how far ahead people can book, same-day cut-off, bookings that open at a set time | `booking/buffers-lead-times.md` |
+| Take a deposit or prepayment to confirm a booking, card or Fawry, payment after the hold expired, deposit deducted from the bill | `booking/deposits-prepayment.md` |
+| Put a booking widget on the client's website, stop fake or bot bookings, framing by other sites, visitor input that could run scripts in the dashboard | `booking/embed-booking-widget.md` |
+| One person books for several people or resources at once, all or nothing, a member drops out, one deposit for the group | `booking/group-bookings.md` |
+| Close a court, room or device for maintenance, block time that already has bookings, weekly maintenance, partial capacity closures | `booking/maintenance-blocks.md` |
+| Several branches: staff rotating between branches, per-branch hours, prices and rules, branch-scoped managers, moving a booking between branches | `booking/multi-location.md` |
+| Customers who book and do not come: grace period, keeping the deposit, strikes that require a deposit, wrong no-show marks | `booking/no-show-policies.md` |
+| Booking prices that change by hour, day or season, a booking that crosses price bands, the price shown versus the price charged | `booking/peak-pricing.md` |
+| Walk-in customers take a number at the door or join by WhatsApp, call next at counters, called customer not there, restaurant parties waiting for tables | `booking/walk-in-queues.md` |
 
 ## Commerce
 
@@ -348,6 +357,17 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Restaurant table booking, party size and table fit, joined tables, no-shows, Ramadan slots | `restaurants/table-reservations.md` |
 | Recipe ingredient consumption per sale, modifiers' ingredients, waste, food cost, stock per branch | `restaurants/recipes-stock.md` |
 | Receipt numbering per branch, reprints, Arabic on thermal ESC/POS printers, e-receipt | `restaurants/receipts.md` |
+| App orders inside the restaurant's sales and stock: hand-typed tablet orders, duplicates, commission, compensations deducted later, rider-collected cash | `restaurants/aggregator-orders.md` |
+| Event and corporate catering: quote per head, deposit and balance, final guest count deadline, kitchen capacity per day, cancellations, equipment returned | `restaurants/catering-orders.md` |
+| A central kitchen prepares for branches: branch orders before a cut-off, production plan, deliveries through transfers, shortages, shelf life, transfer price | `restaurants/central-kitchen-transfers.md` |
+| Several delivery brands from one kitchen sharing stock: an ingredient running out stops every brand's dishes, menus and stores per brand, profit per brand | `restaurants/cloud-kitchen-brands.md` |
+| Meals and combos at one price: how the price splits over its items for reports, tax and refunds, upcharges, a component out of stock | `restaurants/combos-pricing.md` |
+| Our own delivery orders: which branch serves an address, delivery fee and minimum by area, busy or closing branches, cash on delivery with change | `restaurants/delivery-orders-zones.md` |
+| One master menu for many branches: which items each branch sells, dayparts, branch prices within head-office limits, publishing new menus to all terminals | `restaurants/multi-branch-menus.md` |
+| Guests order from their phones by a QR on the table, orders from outside the venue, waiter approval, notes that break printers, pay at the table | `restaurants/qr-table-ordering.md` |
+| Split a table's bill equally, by items, by seat or by amounts, shared dishes, items added or voided after someone paid, shares paid in parallel | `restaurants/split-bills.md` |
+| Service charge on dine-in bills from dated rules, card and cash tips kept out of sales and VAT, sharing tips between staff, removing service | `restaurants/tips-service-charge.md` |
+| Record kitchen waste by ingredient, prepared item or dish with reasons, end-of-day leftovers, staff meals, review of big waste entries | `restaurants/waste-kitchen-inventory.md` |
 
 ## Logistics and delivery
 
