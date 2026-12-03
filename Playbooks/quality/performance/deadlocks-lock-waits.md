@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - A written lock order for the schema (for example `Customers → Payments → Invoices → InvoiceLines → StockLevels`), with rows of one table by `Id`; advisory locks before row locks (`backend/data/advisory-locks.md`). Code review checks new transactions against it.
-- One helper (`InTxRetry`) runs transactions that can meet `40P01` or `40001`: whole-transaction retry, at most 3 attempts, backoff 50–250 ms with jitter, then `503 OVERLOADED` with `Retry-After: 1`. Never retry a single statement inside a broken transaction.
+- One helper (`InTxRetry`) runs transactions that can meet `40P01` or `40001`: whole-transaction retry, at most 3 attempts, backoff 50–200 ms with jitter, then `503 OVERLOADED` with `Retry-After: 1`. Never retry a single statement inside a broken transaction.
 - `log_lock_waits = on` with `deadlock_timeout = 1s` (default): every wait over 1 s and every deadlock is written to the server log with both statements.
 - Alert when `pg_stat_database.deadlocks` grows by more than 5 in an hour; the runbook query lists blocking chains with `pg_blocking_pids`.
 
@@ -89,7 +89,7 @@ WHERE cardinality(pg_blocking_pids(pid)) > 0
 ORDER BY xact_start;
 ```
 
-`Lines` is validated at the edge (1–100 items, amounts as positive minor units). `ApplyAllocations` re-reads the locked invoices' open amounts and applies the remaining-amount rule with conditional updates (`backend/data/money.md`); its writes touch only rows already locked, in the same order. `PgCode` reads `code` from the driver error or its `cause`. The blocking query is for operators; its `query` column can hold literals, so its output stays out of shared channels.
+`Lines` is validated at the edge (1–100 items, amounts as positive minor units). `ApplyAllocations` re-reads the locked invoices' open amounts and applies the remaining-amount rule with conditional updates (`backend/data/money.md`); its writes touch only rows already locked, in the same order. `PgCode` reads `cause.code` first (Drizzle 0.44+ wraps driver errors), then `code`. Ran on PostgreSQL 16 + Drizzle 0.45 with 20 parallel two-row transactions in opposite orders: without the ordered lock, 23 retries and 12 failures (`409`/`503`); with it, 0 retries; a parent held `FOR UPDATE` blocked a child insert's foreign-key check, `FOR NO KEY UPDATE` did not. The blocking query is for operators; its `query` column can hold literals, so its output stays out of shared channels.
 
 Other stacks: Laravel `lockForUpdate()` after `orderBy('id')`, retries with `DB::transaction($fn, 3)`; Prisma interactive transactions with `$queryRaw` for `FOR NO KEY UPDATE` and a retry wrapper on `P2034`.
 

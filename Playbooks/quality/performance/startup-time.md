@@ -75,7 +75,7 @@ App.use("/api/*", async (c, next) => {
 export const Server = Bun.serve({ hostname: "127.0.0.1", port: Env.PORT, fetch: App.fetch, idleTimeout: 60 })
 Took("listen", Boot)
 
-async function Init(Attempt = 1): Promise<void> {
+async function Init(): Promise<void> {
   try {
     const Started = performance.now()
     await db.execute(sql`SELECT 1`)
@@ -83,14 +83,14 @@ async function Init(Attempt = 1): Promise<void> {
     Took("init", Started)
     Ready = true
     Took("ready", Boot)
-    void WarmHotCaches(5).catch((Err) => Logger.warn({ Err }, "cache warmup failed"))
+    void WarmHotCaches(5).catch((Err) => Logger.warn({ Code: PgCode(Err) }, "cache warmup failed"))
   } catch (Err) {
-    if (Attempt >= 30) {
-      Logger.fatal({ Err }, "dependencies unavailable at boot")
+    if (performance.now() - Boot > 60_000) {
+      Logger.fatal({ Code: PgCode(Err) }, "dependencies unavailable at boot")
       process.exit(1)
     }
     await Bun.sleep(2_000)
-    return Init(Attempt + 1)
+    return Init()
   }
 }
 void Init()
@@ -103,7 +103,7 @@ export async function BuildOrdersWorkbook(Rows: TOrderExportRow[]) {
 }
 ```
 
-`EnvSchema` is the project's zod schema for environment variables; `StartSettings` loads the `SystemSettings` snapshot in one query and subscribes to changes (`backend/data/system-settings-table.md`). `ErrorBody` builds the standard error shape (`backend/api/error-format.md`). `WarmHotCaches(5)` fills the top keys with at most 5 builds at once. The logger must not serialise `Err` objects that carry connection strings; the driver error is logged without its config. The shutdown sequence sets `Ready = false` first (`quality/reliability/graceful-shutdown.md`).
+`EnvSchema` is the project's zod schema for environment variables; `StartSettings` loads the `SystemSettings` snapshot in one query and subscribes to changes (`backend/data/system-settings-table.md`). `ErrorBody` builds the standard error shape (`backend/api/error-format.md`). `WarmHotCaches(5)` fills the top keys with at most 5 builds at once. Errors are logged as `PgCode(Err)` (`cause.code` first), never the raw object: a Drizzle query error's message holds the SQL and its bound values, and driver errors can carry connection details. The 60 s limit is a deadline, not a retry count, so a connect attempt that hangs cannot stretch it; keep the driver's `connect_timeout` (postgres.js) at a few seconds. The shutdown sequence sets `Ready = false` first (`quality/reliability/graceful-shutdown.md`).
 
 Other stacks: Node the same, plus `node --env-file` for config; NestJS `app.listen` after `onModuleInit` must not run migrations; Laravel `php artisan config:cache` and `route:cache` at deploy, never at request time.
 

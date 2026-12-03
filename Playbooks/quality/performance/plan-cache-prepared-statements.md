@@ -86,7 +86,7 @@ EXPLAIN (GENERIC_PLAN) SELECT "Id" FROM "Orders" WHERE "TenantId" = $1 AND "Stat
 SELECT name, generic_plans, custom_plans FROM pg_prepared_statements;
 ```
 
-`Ids` is validated at the edge (at most 1,000, all uuids, de-duplicated), so `ProductsByIds` runs at most one statement and padding with a repeated id changes no result. `SET LOCAL` costs one extra round trip; it is used only on statements proven skewed. The SQL block is for a `psql` session on a staging copy: compare its plan with `EXPLAIN ANALYZE EXECUTE "OrdersByStatus"('<big tenant>', 'Pending')` after six executions.
+`Ids` is validated at the edge (at most 1,000, all uuids, de-duplicated), so `ProductsByIds` runs at most one statement and padding with a repeated id changes no result. The transaction adds three round trips (`BEGIN`, `SET LOCAL`, `COMMIT`), so it is used only on statements proven skewed. Ran on PostgreSQL 16: the prepared statement showed `custom_plans` 5 then `generic_plans` from the sixth run, and `plan_cache_mode = force_custom_plan` set later moved the same statement back to custom plans. The SQL block is for a `psql` session on a staging copy: compare its plan with `EXPLAIN ANALYZE EXECUTE "OrdersByStatus"('<big tenant>', 'Pending')` after six executions.
 
 Other stacks: node-postgres prepares only queries given a `name`; Prisma prepares through its engine, so use `$executeRaw` for `SET LOCAL` inside `$transaction`; JDBC switches to server-side prepare after `prepareThreshold` (5) executions.
 

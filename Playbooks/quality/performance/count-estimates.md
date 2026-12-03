@@ -48,7 +48,7 @@
 | Rows inserted between the count and the page | Small drift is accepted and the number is labelled approximate; screens that must match exactly read both in one `REPEATABLE READ` transaction |
 | Table never analysed (`reltuples = -1`) or freshly bulk-loaded | The ops estimate shows "unknown" (null), not -1 or 0; `ANALYZE` runs after loads (`backend/data/bulk-upsert-copy.md`) |
 | `Page=5000` on an offset admin list whose capped count is 1,000 with `Limit` 20 | `400 VALIDATION_FAILED` (`Page` above 50); the UI offers filters instead of deep pages |
-| Data at 100×: 50M orders, one tenant with 5M | The capped count reads 1,001 entries of `(TenantId, Status, CreatedAt, Id)` (about a millisecond); an exact count would take seconds per page view |
+| Data at 100×: 50M orders, one tenant with 5M | The capped count reads 1,001 index entries (measured on PostgreSQL 16: 0.4 ms for a 2M-row tenant, where the exact `count(*)` took 360 ms with every page in memory); an unfiltered list needs its own `(TenantId, CreatedAt, Id)` index or the page itself sorts the whole tenant (measured 290 ms) |
 | Twice / parallel: 200 users open the same list at once | 200 capped counts, each bounded by the cap; with the Advanced cache, one count per tenant and filter per 60 s, the rest served from Redis |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -79,15 +79,16 @@ export async function CappedCount(Filter: SQL | undefined) {
 
 OrdersRoutes.get("/orders", Auth, zValidator("query", ListOrdersQuery, ValidationHook), async (c) => {
   const Q = c.req.valid("query")
+  const After = Q.Cursor ? Decode(Q.Cursor, "-CreatedAt") : null
   const Filter = and(eq(Orders.TenantId, c.get("User").TenantId), Q.Status ? eq(Orders.Status, Q.Status) : undefined)
   const Rows = await db.select(OrderListColumns).from(Orders)
-    .where(and(Filter, CursorCondition(Q.Cursor)))
+    .where(and(Filter, After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) < (${After[0]}::timestamptz, ${After[1]}::uuid)` : undefined))
     .orderBy(desc(Orders.CreatedAt), desc(Orders.Id))
     .limit(Q.Limit + 1)
   const HasMore = Rows.length > Q.Limit
   const Page = HasMore ? Rows.slice(0, Q.Limit) : Rows
   const Counted = Q.WithCount && !Q.Cursor ? await CappedCount(Filter) : {}
-  return c.json({ Data: Page, Meta: { Limit: Q.Limit, HasMore, NextCursor: HasMore ? EncodeCursor(Page[Page.length - 1]) : null, ...Counted } })
+  return c.json({ Data: Page, Meta: { Limit: Q.Limit, HasMore, NextCursor: HasMore ? Encode({ Sort: "-CreatedAt", Values: [Page[Page.length - 1].CreatedAt.toISOString(), Page[Page.length - 1].Id] }) : null, ...Counted } })
 })
 
 export async function LeafRowEstimate(Table: "Orders" | "Events" | "AuditLog") {
@@ -100,7 +101,7 @@ export async function LeafRowEstimate(Table: "Orders" | "Events" | "AuditLog") {
 }
 ```
 
-`CursorCondition` and `EncodeCursor` are the keyset helpers of `backend/api/pagination.md`; a malformed cursor is `400 VALIDATION_FAILED`. The count reuses `Filter` without the cursor, so it counts the whole result, not what is left after the cursor. `LeafRowEstimate` takes only names from a fixed union, passed as a bound parameter, and sums one level of partitions; it lives behind the internal ops role. An index `("TenantId", "Status", "CreatedAt" DESC, "Id" DESC)` serves both the page and the capped count.
+`Encode` and `Decode` are the cursor helpers of `backend/api/pagination.md` (`CreatedAt` is `timestamptz(3)`); a malformed cursor is `400 INVALID_CURSOR`. `PgCode` reads `cause.code` first (Drizzle 0.44+ wraps driver errors); ran on PostgreSQL 16 + Drizzle 0.45: 1,500+ matches → `Count: 1000, CountIsCapped: true`, a filter forced past the timeout → `Count: null`. The count reuses `Filter` without the cursor, so it counts the whole result, not what is left after the cursor. `LeafRowEstimate` takes only names from a fixed union, passed as a bound parameter, and sums one level of partitions; it lives behind the internal ops role. Indexes: `("TenantId", "Status", "CreatedAt" DESC, "Id" DESC)` serves the page and the capped count when `Status` is given; `("TenantId", "CreatedAt" DESC, "Id" DESC)` serves the list without it.
 
 Other stacks: Prisma `count` has no cap; use `$queryRaw` with the `LIMIT` subquery. Laravel `simplePaginate()` gives "has more" without a count; `paginate()` runs an exact count.
 

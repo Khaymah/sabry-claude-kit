@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Heavy reports read `ReportDb` (replica) with its own role limits; closed months come from summary tables and only the open period is live.
+- Heavy reports read `ReportDb` (replica) with its own role limits; closed months come from summary tables and only the open period is live. Advisory-lock slots work on a hot standby (checked on PostgreSQL 16) but count per server, so take them on the server that runs the report.
 - If `EXPLAIN ANALYZE` shows `JIT` taking a large share of a fast report, `SET LOCAL jit = off` for that report; check that parallel workers appear on the big scans of the report role.
 
 ## Edge cases
@@ -49,7 +49,7 @@
 | An order line with a product id that belongs to another tenant (bad import) | The join also matches `TenantId`, so the line shows as an unknown product (`Name: null`), never the other tenant's name |
 | Products with no sales in the range | Absent from a top-N report; a report that must list them starts from products and `LEFT JOIN`s the aggregate |
 | Plan shows `Sort Method: external merge Disk: 600MB` | `SET LOCAL work_mem` for this report sized from the plan, or the sort removed by aggregating before the join |
-| Data at 100×: 30M order lines, one tenant with 4M lines in the range | Index-only scans on the covering indexes, aggregate to a few thousand product rows, join names; seconds at most; past 15 s the closed period moves to a summary table |
+| Data at 100×: 30M order lines, one tenant with 4M lines in the range | `Orders` read by an index-only scan on its covering index; with a large share of the tenant's lines in range the planner hash-joins a parallel scan of `OrderLines` instead, which is the right plan (measured on PostgreSQL 16: 2.1M lines aggregated to 500 products in about 1 s); past 15 s the closed period moves to a summary table |
 | Twice / parallel: orders written while the report runs | Rows and total come from one statement, so they always agree with each other |
 
 ## Example — Standard, Bun + Drizzle
@@ -93,7 +93,7 @@ export async function TopProducts(TenantId: string, Zone: string, From: string, 
 }
 ```
 
-`TryLock` is `backend/data/advisory-locks.md` (register `1010` in its `LockNs`); the slot is released when the transaction ends. `DayBounds` is `backend/data/time-zones.md`; `From`/`To` were validated and capped at the edge, and `Zone` comes from the tenant row. The window total runs before `LIMIT`, so it covers every product, not only the top 100. Indexes: `Orders ("TenantId", "Status", "PaidAt") INCLUDE ("Id")` and `OrderLines ("TenantId", "OrderId") INCLUDE ("ProductId", "Quantity", "LineTotalMinor")`. The route wraps the call in `Cached` with key `v1:t:<TenantId>:top-products:<From>:<To>`, and the error middleware turns `RetryAfter` into the `Retry-After` header.
+`TryLock` is `backend/data/advisory-locks.md` (register `1010` in its `LockNs`); the slot is released when the transaction ends. The SQL ran on PostgreSQL 16 with `DayBounds` fragments and `Africa/Cairo`. `DayBounds` is `backend/data/time-zones.md`; `From`/`To` were validated and capped at the edge, and `Zone` comes from the tenant row. The window total runs before `LIMIT`, so it covers every product, not only the top 100. Indexes: `Orders ("TenantId", "Status", "PaidAt") INCLUDE ("Id")` and `OrderLines ("TenantId", "OrderId") INCLUDE ("ProductId", "Quantity", "LineTotalMinor")`. The route wraps the call in `Cached` with key `v1:t:<TenantId>:top-products:<From>:<To>`, and the error middleware turns `RetryAfter` into the `Retry-After` header.
 
 Other stacks: the same SQL through Prisma `$queryRaw` or Laravel `DB::select` with bindings; ORMs that eager-load names per row are replaced by this one statement.
 
@@ -101,7 +101,7 @@ Other stacks: the same SQL through Prisma `$queryRaw` or Laravel `DB::select` wi
 
 - [ ] `[M]` No report handler awaits a query inside a loop over rows, days or statuses.
 - [ ] `[M]` Test: the total equals the sum of all products' sales even when more than 100 products sold.
-- [ ] `[S]` `EXPLAIN (ANALYZE, BUFFERS)` on the production-sized seed shows index-only scans and no `Disk` sort; attached to the PR.
+- [ ] `[S]` `EXPLAIN (ANALYZE, BUFFERS)` on the production-sized seed shows the filter served by an index, `Batches: 1` and no `Disk` sort; attached to the PR.
 - [ ] `[S]` Test: three parallel calls for one tenant → two succeed, one gets `429 OPERATIONS_LIMIT`.
 - [ ] `[A]` Closed months are read from the summary table and match the live query for the same month.
 

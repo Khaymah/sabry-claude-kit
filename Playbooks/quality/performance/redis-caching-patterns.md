@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - One key builder in code: `<Env>:<Version>:t:<TenantId>:<Kind>:<Id>`; no key assembled by hand at call sites, and every tenant-owned value has the tenant in its key (`devops/redis-ops.md`).
-- Every value is written with its TTL in the same command (`SET … EX`); TTLs get ±10% jitter.
+- Every value is written with its TTL in the same command (`SET … EX`); TTLs get up to 10% random extra (jitter).
 - Many keys → one `MGET`; many writes → one pipeline. Never `await Redis.get` inside a loop (`quality/performance/round-trips.md`).
 - The client fails fast: `commandTimeout` 100 ms, `enableOfflineQueue: false`, `maxRetriesPerRequest: 1`; any cache error is logged once per minute and the request reads the database.
 - Values are plain JSON view objects: amounts as strings (`bigint` throws in `JSON.stringify`), dates as ISO strings; no class instances, no secrets, tokens or national ids.
@@ -94,7 +94,7 @@ export async function GetProductViews(TenantId: string, Ids: string[]) {
 }
 ```
 
-`Ids` is validated at the edge (uuids, at most 100). `LoadProductViews` runs one query `WHERE "TenantId" = $1 AND "Id" IN (…)` through `inArray` and returns a `Map` of views with amounts as strings. The route applies the permission projection to each view and returns `404` for ids not in `Found`. `WarnOncePerMinute` is a throttled logger call.
+`Ids` is validated at the edge (uuids, at most 100). `LoadProductViews` runs one query `WHERE "TenantId" = $1 AND "Id" IN (…)` through `inArray` and returns a `Map` of views with amounts as strings. The route applies the permission projection to each view and returns `404` for ids not in `Found`. `WarnOncePerMinute` is a throttled logger call. Ran with ioredis 6.1.1 (whose types define these three options): during `DEBUG SLEEP 2`, the `MGET`, a pipeline and a `MULTI` each failed with `Command timed out` after about 100 ms, and an `NX` refill left an existing key untouched.
 
 Other stacks: Bun's built-in `RedisClient` or `node-redis` have the same commands (`MGET`, pipelines/`multi`); Laravel `Cache::many()` and `putMany()`; .NET `StringGetAsync(RedisKey[])`.
 

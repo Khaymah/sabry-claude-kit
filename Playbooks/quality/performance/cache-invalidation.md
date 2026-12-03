@@ -43,7 +43,7 @@
 | Price of one product changed; 40 cached category and search pages contain it | One `INCR` of the tenant's `ProductLists` and `ProductSearch` generations; every one of those pages misses on its next read |
 | Import updates 20,000 products of one tenant | One event with the changed ids: entity keys unlinked in 20 `UNLINK` commands, each derived kind bumped once, not 20,000 times |
 | Redis call fails right after commit | Logged and counted; lists stay stale at most their 60 s TTL; at Advanced the outbox job retries |
-| A reader loaded the list before the write committed and stores it after the bump | Stored under the old generation, which no reader asks for again; it expires unread |
+| A reader loaded the list before the write committed and stores it after the bump | The route read the generation before querying the database, so the list is stored under the old generation, which no reader asks for again; it expires unread |
 | A role is removed from a user who has a permission cache entry | `PermissionsVersion` was bumped in the same transaction; the next request builds a new key and is denied; no 60 s window |
 | A cached list still shows an old price when the customer checks out | The order transaction prices lines from the database rows; the cached value is display only |
 | Attacker: tenant B triggers many writes to flush tenant A's cache | Generations are per tenant from the session; B's writes bump only B's keys; B's write rate is limited like any write |
@@ -86,7 +86,7 @@ for (const Event of Object.keys(InvalidationMap)) {
 }
 ```
 
-`EventBus` listeners run after the transaction commits (`backend/reliability/caching.md`). `CacheKey` is the key builder of `quality/performance/redis-caching-patterns.md`; `Params` is the validated, normalised filter serialised in a fixed key order, so the same filter always hashes the same. A route reads a list through `DerivedKey`: `null` means skip the cache and read the database. Single entities changed by an editor are refreshed with the new value as in `architecture/caching-layers.md`; the `unlink` here covers bulk paths. List keys use a 60 s TTL, far below the generation key's 7 days, so a generation that expires after a quiet week can restart at 0 without meeting a live old key.
+`EventBus` listeners run after the transaction commits (`backend/reliability/caching.md`). `CacheKey` is the key builder of `quality/performance/redis-caching-patterns.md`; `Params` is the validated, normalised filter serialised in a fixed key order, so the same filter always hashes the same. A route reads a list through `DerivedKey` before it queries the database (never after, or a stale list lands under the new generation): `null` means skip the cache and read the database. Single entities changed by an editor are refreshed with the new value as in `architecture/caching-layers.md`; the `unlink` here covers bulk paths, where a reader that loaded a row before the commit can still refill it with `NX` after the `UNLINK`, so after a bulk change an old entity value can live up to its TTL (300 s); the generation bump still refreshes every list. List keys use a 60 s TTL, far below the generation key's 7 days, so a generation that expires after a quiet week can restart at 0 without meeting a live old key.
 
 Other stacks: Laravel cache tags (`Cache::tags([...])->flush()`) on Redis give the same per-kind invalidation; Rails `cache_key_with_version` plus a per-tenant `touch` on a parent record.
 

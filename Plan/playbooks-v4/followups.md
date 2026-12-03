@@ -255,3 +255,7 @@
 - (rv:devops2) devops/deploy-zero-downtime.md: /health runs SELECT 1 vs health-checks.md (already in followups)
 - (rv:devops2) OWNER: pgBackRest needs read+delete on its bucket path: accept versioned bucket (30-day noncurrent) + age dump as the unreadable copy, or pay for object lock?
 - (rv:devops2) OWNER: PITR window promised to clients: '3 weeks' with 4 weekly fulls - confirm or change retention
+- (rv:perf1) backend/reliability/job-priorities.md: says batchSize 1 gives 'exactly that concurrency per process'; in pg-boss 12.40.1 a worker waits max(handler, pollingIntervalSeconds) between fetches (measured 7 workers, 0.3 s handler, 1 s poll = 7 jobs/s), so throughput per class is workers / poll seconds unless a burst option is set
+- (rv:perf1) backend/data/search.md and domains/egypt/arabic-text-search.md: if they offer typo tolerance with whole-string % on full names, it misses single-word typos (similarity 0.27); word similarity <% is the working operator
+- (rv:perf1) Key format: count-estimates/report-query use Cached keys 'v1:t:<TenantId>:...' while redis-caching-patterns defines CacheKey '<Env>:<Version>:t:<TenantId>:...'; a consistency pass should pick one
+- (rv:perf1) TRAPS.md candidates: pg-boss poll-bound worker throughput; GIN bitmap scan ignores LIMIT (reads every match); JS Date keyset cursor on microsecond timestamptz loops

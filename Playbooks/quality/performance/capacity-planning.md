@@ -39,7 +39,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| 430,000 requests a day (5 req/s average) but 60 req/s between 21:00 and 21:15 | The plan uses 60 req/s; the average would have shown 10× headroom that does not exist |
+| 430,000 requests a day (5 req/s average) but 60 req/s between 21:00 and 21:15 | The plan uses 60 req/s; the average would have hidden a 12× peak |
 | White Friday forecast × 4: database CPU reaches 70% at × 2.5 | Bottleneck named four weeks ahead: dashboards moved to summary tables and the database VPS resized two weeks before; load test at × 4 passes |
 | SMS provider allows 50/s; OTP plus order SMS at peak need 80/s | Caught by the model: non-critical SMS deferred to a bulk class, OTP keeps reserved capacity, a second provider contracted if needed |
 | 400 req/s × 12 ms of database time per request | About 5 connections busy on average; a regression to 60 ms needs 24, more than a 20-connection pool, so p95 query time is a capacity input |

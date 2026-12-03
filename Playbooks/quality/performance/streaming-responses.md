@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| User closes the tab at row 40,000 of 200,000 | `aborted` is seen on the next write; no further batch is queried; the stream slot is released |
+| User closes the tab at row 40,000 of 200,000 | `aborted` is checked after each write, so no further batch is queried; the stream slot is released |
 | A phone on a slow network takes 6 minutes to read 50 MB | Each write waits for the client; between batches no transaction, cursor or pool connection is held, so the pool is unaffected |
 | The database fails at batch 30 | Status was already `200`; the stream ends with `{"Type":"Error","Code":"STREAM_FAILED"}` and no `End`; the client shows a failure, never a short list as complete |
 | Behind Nginx the client receives nothing for a minute, then everything | Fixed by `X-Accel-Buffering: no`; test measures time to first line through the proxy |
@@ -76,10 +76,10 @@ OrdersRoutes.get("/orders/stream", Auth, Require("Orders.Export"), zValidator("q
     let Complete = true
     try {
       for await (const Rows of OrderBatches(TenantId, Q.From, Q.To)) {
-        if (S.aborted) return
-        if (Date.now() - Started > MaxStreamMs) { Complete = false; break }
         await S.write(Rows.map((R) => Line(OrderStreamRow(R))).join(""))
         Count += Rows.length
+        if (S.aborted) return
+        if (Date.now() - Started > MaxStreamMs) { Complete = false; break }
       }
       await S.write(Line(Complete ? { Type: "End", Count } : { Type: "End", Count, Complete, Reason: "USE_EXPORT" }))
     } finally {
@@ -92,7 +92,7 @@ OrdersRoutes.get("/orders/stream", Auth, Require("Orders.Export"), zValidator("q
 })
 ```
 
-`OrderBatches` is the keyset generator of `quality/performance/long-transactions.md` (1,000 rows per short query, bounded by `To` ≤ request time); breaking out of `for await` closes it, so no further query runs. `OrdersStreamQuery` caps the range at 366 days and checks any filter ids through the tenant. `OrderStreamRow` maps a row to the list DTO with amounts as strings. The `finally` releases the slot whether the stream ends, aborts or fails.
+`OrderBatches` is the keyset generator of `quality/performance/long-transactions.md` (1,000 rows per short query, bounded by `To` ≤ request time); breaking out of `for await` closes it, so no further query runs. `OrdersStreamQuery` caps the range at 366 days and checks any filter ids through the tenant. `OrderStreamRow` maps a row to the list DTO with amounts as strings. The abort check follows each write, so a closed tab stops the generator before it runs another query. The `finally` releases the slot whether the stream ends, aborts or fails. Ran on Bun 1.4.4 + Hono 4.13: a client that stopped reading held the loop at about 7 MB written; cancelling set `S.aborted` and the loop ended at its next check; a 13 s gap between writes was cut at 10 s by the default `idleTimeout`.
 
 Other stacks: Node `res.write` returning `false` means wait for `drain`; Fastify `reply.send(Readable)`; Laravel `response()->stream()` with `lazyById()`; ASP.NET `IAsyncEnumerable` with `CancellationToken` from `HttpContext.RequestAborted`.
 

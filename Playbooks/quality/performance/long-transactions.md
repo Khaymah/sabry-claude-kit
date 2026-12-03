@@ -82,7 +82,7 @@ export async function* OrderBatches(TenantId: string, From: Date, To: Date) {
     // eslint-disable-next-line no-await-in-loop -- one short keyset statement per batch
     const Rows = await db.select(ExportColumns).from(Orders)
       .where(and(eq(Orders.TenantId, TenantId), gte(Orders.CreatedAt, From), lt(Orders.CreatedAt, To),
-        Cursor ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${Cursor.CreatedAt}, ${Cursor.Id})` : undefined))
+        Cursor ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${Cursor.CreatedAt.toISOString()}::timestamptz, ${Cursor.Id}::uuid)` : undefined))
       .orderBy(Orders.CreatedAt, Orders.Id)
       .limit(1_000)
     if (Rows.length === 0) return
@@ -92,7 +92,7 @@ export async function* OrderBatches(TenantId: string, From: Date, To: Date) {
 }
 ```
 
-`transaction_timeout` exists from PostgreSQL 17; on older versions keep the idle timeout, a `statement_timeout` per role and the alert. The checkout's provider call carries its own timeout and idempotency key (`backend/reliability/idempotency.md`); a crash between the call and the update is repaired by the provider webhook, which finds the order by id. `To` is capped at the request time and `ExportColumns` lists only exported columns. An index `("TenantId", "CreatedAt", "Id")` serves each batch.
+`transaction_timeout` exists from PostgreSQL 17 and terminates the session (PostgreSQL 17 docs); when it is not longer than `idle_in_transaction_session_timeout` the idle timeout is ignored. On older versions keep the idle timeout, a `statement_timeout` per role and the alert. A JS `Date` bound inside a raw `sql` template throws in the postgres driver, hence `toISOString()` with `::timestamptz`; `CreatedAt` is `timestamptz(3)` as in `backend/api/pagination.md`, because a `Date` keeps only milliseconds and a microsecond column makes the keyset re-read the same rows (ran on PostgreSQL 16 + Drizzle 0.45: the loop never advanced). The checkout's provider call carries its own timeout and idempotency key (`backend/reliability/idempotency.md`); a crash between the call and the update is repaired by the provider webhook, which finds the order by id. `To` is capped at the request time and `ExportColumns` lists only exported columns. An index `("TenantId", "CreatedAt", "Id")` serves each batch.
 
 Other stacks: Laravel `DB::afterCommit()` for the provider call; Prisma interactive transactions take a `timeout` option (default 5 s), keep it, never raise it to fit a network call.
 

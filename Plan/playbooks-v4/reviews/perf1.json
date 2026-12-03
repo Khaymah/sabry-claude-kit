@@ -1,0 +1,105 @@
+{
+ "changed": [
+  "quality/performance/count-estimates.md",
+  "quality/performance/trigram-search-performance.md",
+  "quality/performance/report-query-performance.md",
+  "quality/performance/deadlocks-lock-waits.md",
+  "quality/performance/long-transactions.md",
+  "quality/performance/plan-cache-prepared-statements.md",
+  "quality/performance/queue-throughput.md",
+  "quality/performance/batch-job-throughput.md",
+  "quality/performance/write-heavy-ingest.md",
+  "quality/performance/redis-caching-patterns.md",
+  "quality/performance/cache-invalidation.md",
+  "quality/performance/streaming-responses.md",
+  "quality/performance/startup-time.md",
+  "quality/performance/capacity-planning.md"
+ ],
+ "fixes": [
+  {
+   "file": "quality/performance/queue-throughput.md",
+   "was": "localConcurrency sized by Little's law alone (7 workers -> 46 SMS/s); QueueBacklog from getQueue counts; alert on 2 min / backlog growth",
+   "now": "pg-boss 12.40 worker waits max(handler, pollingIntervalSeconds) between fetches (measured 7 jobs/s, not 23); poll-aware sizing (11 workers, poll 0.5 s -> 44/s), burstWhenBatchFull for batch queues (measured 109/s); getQueue counts are cached stats (0 right after insert); alerts deferred to queue-monitoring.md age targets"
+  },
+  {
+   "file": "quality/performance/trigram-search-performance.md",
+   "was": "typo search with whole-string % at 0.4; GiST KNN 'reads about 20 index entries'; contains 'reads at most 501 rows via the index'",
+   "now": "word similarity <% / <<-> (whole-string % scores the typo 0.27 against a full name); measured GiST KNN 240-340 ms / ~25k pages on a 2M-row tenant, GiST 4x GIN size; GIN bitmap reads all 800k matches before LIMIT; fuzzy only as fallback"
+  },
+  {
+   "file": "quality/performance/long-transactions.md",
+   "was": "OrderBatches bound a JS Date in raw sql; microsecond cursor",
+   "now": "toISOString()::timestamptz and ::uuid; CreatedAt timestamptz(3) per pagination.md (Date threw; microsecond column made the loop never advance); transaction_timeout confirmed from PG17 docs (terminates session, shadows equal idle timeout)"
+  },
+  {
+   "file": "quality/performance/count-estimates.md",
+   "was": "CursorCondition/EncodeCursor and 400 VALIDATION_FAILED for cursors; one index 'serves both'",
+   "now": "pagination.md Encode/Decode, 400 INVALID_CURSOR; second index (TenantId, CreatedAt, Id) for the unfiltered list (measured 290 ms sort without it); measured capped count 0.4 ms vs exact 360 ms"
+  },
+  {
+   "file": "quality/performance/startup-time.md",
+   "was": "30 retry attempts (unbounded with hanging connects); logged raw Err",
+   "now": "60 s deadline from boot, short connect_timeout; logs PgCode only (Drizzle error message holds SQL and params)"
+  },
+  {
+   "file": "quality/performance/streaming-responses.md",
+   "was": "abort checked before the write, so one more batch query ran after the tab closed",
+   "now": "abort and time cap checked after each write; backpressure, abort and Bun 10 s idleTimeout verified"
+  },
+  {
+   "file": "quality/performance/batch-job-throughput.md",
+   "was": "twice-row used an invented (TenantId, Kind, Day) unique index",
+   "now": "Operations partial unique index (TenantId, Type, InputHash) of long-running-operations.md; JobRanges described as the per-range cursor row of long-jobs Advanced"
+  },
+  {
+   "file": "quality/performance/report-query-performance.md",
+   "was": "100x row promised index-only scans on both covering indexes",
+   "now": "measured plan: index-only on Orders, parallel hash join over OrderLines when the range is a large share (2.1M lines ~1 s); advisory slots on a hot standby are per server"
+  },
+  {
+   "file": "quality/performance/cache-invalidation.md",
+   "was": "old-generation safety assumed without saying when the generation is read",
+   "now": "route reads the generation before the database; bulk UNLINK vs NX refill window stated (entity TTL)"
+  },
+  {
+   "file": "quality/performance/deadlocks-lock-waits.md",
+   "was": "backoff 50-250 ms (code gives 50-200)",
+   "now": "50-200 ms; run results added"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16.15 private cluster (port 55491): capped vs exact count on 3M orders; LeafRowEstimate SQL incl. never-analysed partition",
+  "show_trgm Arabic under LC_CTYPE=C (empty) vs C.UTF-8; contains/fuzzy plans on 2.5M customers (GIN, GiST KNN, word similarity); SearchContains/SearchFuzzy through Drizzle 0.45 + postgres 3.4.7",
+  "TopProducts SQL with DayBounds fragments on 4M order lines; advisory try-lock on a pg_basebackup hot standby",
+  "FOR UPDATE vs FOR NO KEY UPDATE with FK child insert; InTxRetry with 20 parallel opposite-order transactions",
+  "OrderBatches keyset with Date vs ISO cursor, timestamptz vs timestamptz(3); SHOW idle_in_transaction_session_timeout -> 1min",
+  "PREPARE/EXPLAIN (GENERIC_PLAN), custom->generic switch after 5 runs, force_custom_plan",
+  "pg-boss 12.40.1: createQueue partition/deleteAfterSeconds, insert chunks, getQueue counts, worker throughput with poll 1 s / 0.5 s / burstWhenBatchFull",
+  "RecomputeChunk CTE on 200k customers / 2M orders, change guard via xmin",
+  "Pings partitioned unique key ON CONFLICT DO NOTHING and forward-only DeviceLatest upsert; zod 4.6.7 Point schema",
+  "ioredis 6.1.1 against redis-server with DEBUG SLEEP: MGET, pipeline, MULTI timeouts; SET NX refill",
+  "Hono 4.13.23 stream on Bun 1.4.4: backpressure, client cancel, default 10 s idleTimeout cut",
+  "Not run: transaction_timeout (no PG17; confirmed from postgresql.org docs/17), capacity model arithmetic checked by hand, startup example not executed"
+ ],
+ "outside": [
+  "backend/reliability/job-priorities.md: says batchSize 1 gives 'exactly that concurrency per process'; in pg-boss 12.40.1 a worker waits max(handler, pollingIntervalSeconds) between fetches (measured 7 workers, 0.3 s handler, 1 s poll = 7 jobs/s), so throughput per class is workers / poll seconds unless a burst option is set",
+  "backend/data/search.md and domains/egypt/arabic-text-search.md: if they offer typo tolerance with whole-string % on full names, it misses single-word typos (similarity 0.27); word similarity <% is the working operator",
+  "Key format: count-estimates/report-query use Cached keys 'v1:t:<TenantId>:...' while redis-caching-patterns defines CacheKey '<Env>:<Version>:t:<TenantId>:...'; a consistency pass should pick one",
+  "TRAPS.md candidates: pg-boss poll-bound worker throughput; GIN bitmap scan ignores LIMIT (reads every match); JS Date keyset cursor on microsecond timestamptz loops"
+ ],
+ "owner": [],
+ "routes": [
+  {
+   "path": "quality/performance/trigram-search-performance.md",
+   "keywords": [
+    "word similarity typo"
+   ]
+  },
+  {
+   "path": "quality/performance/queue-throughput.md",
+   "keywords": [
+    "burstWhenBatchFull"
+   ]
+  }
+ ]
+}

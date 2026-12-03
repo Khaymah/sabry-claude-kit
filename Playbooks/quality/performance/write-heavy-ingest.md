@@ -49,7 +49,7 @@
 | Attacker: 5 MB body or 50,000 points | `413` past the raw body limit; above 500 points `400 VALIDATION_FAILED` with `Details` |
 | Latitude 200, NaN or a speed of 3,000 km/h | Rejected per point by the schema (lat −90..90, lng −180..180, finite numbers) |
 | A deploy restarts the server while an Advanced buffer holds 3,000 points | Flushed on `SIGTERM` before exit; on `SIGKILL` they are lost, which is the accepted trade for that stream only |
-| Data at 100×: 20,000 drivers every 5 s with 6-point batches (4,000 points/s) | About 670 inserts/s of 6 rows, two indexes per row, HOT updates on `DeviceLatest`; above the measured budget, Advanced `COPY` coalescing turns it into a few statements per second |
+| Data at 100×: 20,000 drivers, one point every 5 s, sent in batches of 6 every 30 s (4,000 points/s) | About 670 inserts/s of 6 rows, two indexes per row, HOT updates on `DeviceLatest`; above the measured budget, Advanced `COPY` coalescing turns it into a few statements per second |
 | Twice / parallel: two requests from one device in the same second | Both insert their points; the `DeviceLatest` upsert keeps the newer `RecordedAt`, whichever commits last |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -89,7 +89,7 @@ IngestRoutes.post("/pings", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.j
   })
 ```
 
-`DeviceAuth` resolves the device credential to `{ TenantId, DeviceId }` and rejects revoked devices with `401`. Points are parsed one by one so a bad point is counted in `Rejected` instead of failing the request. `Pings` is partitioned by `RecordedAt` with the unique key `("TenantId", "DeviceId", "RecordedAt", "PointId")` and one more index `("TenantId", "DeviceId", "RecordedAt")`. `DeviceLatest` has primary key `("TenantId", "DeviceId")` and `fillfactor = 85`. `RateLimit("Pings", 0.2, 10)` stands for the project's limiter (`backend/reliability/rate-limit.md`) keyed by device: 0.2 requests/s sustained, burst 10.
+`DeviceAuth` resolves the device credential to `{ TenantId, DeviceId }` and rejects revoked devices with `401`. Points are parsed one by one so a bad point is counted in `Rejected` instead of failing the request. `Pings` is partitioned by `RecordedAt` with the unique key `("TenantId", "DeviceId", "RecordedAt", "PointId")` and one more index `("TenantId", "DeviceId", "RecordedAt")`. `DeviceLatest` has primary key `("TenantId", "DeviceId")` and `fillfactor = 85`. The insert and the forward-only upsert ran on PostgreSQL 16 against a partitioned `Pings`: a repeated point returned no row, and an older `RecordedAt` left `DeviceLatest` unchanged. `RateLimit("Pings", 0.2, 10)` stands for the project's limiter (`backend/reliability/rate-limit.md`) keyed by device: 0.2 requests/s sustained, burst 10.
 
 Other stacks: Laravel `insertOrIgnore()` with chunks; Python `psycopg` `executemany` in pipeline mode or `copy()`; Flutter and React Native clients queue points locally and send batches.
 
