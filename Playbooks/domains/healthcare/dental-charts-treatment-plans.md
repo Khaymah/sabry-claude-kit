@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `TreatmentPlans(Id, TenantId, BranchId, PatientId, Version, Status: Draft | Presented | Accepted | Superseded | Completed, AcceptedAt, AcceptedSignatureId, SupersedesId)` and `PlanItems(PlanId, PatientId, Tooth, Surfaces, ProcedureCode, ProcedureName, PriceMinor, StagesTotal, StagesDone, Status: Planned | InProgress | Done | Cancelled, Phase)`. Prices are copied from the price list into the items when the plan is presented and become read-only on acceptance.
+- `TreatmentPlans(Id, TenantId, BranchId, PatientId, Version, Status: Draft | Presented | Accepted | Superseded | Completed, AcceptedAt, AcceptedSignatureId, SupersedesId)` and `PlanItems(Id, TenantId, PlanId, PatientId, Tooth, Surfaces, ProcedureCode, ProcedureName, PriceMinor, StagesTotal, StagesDone, NeedsLabCase, Status: Planned | InProgress | Done | Cancelled, Phase)`. Prices are copied from the price list into the items when the plan is presented and become read-only on acceptance.
 - Acceptance is a signed consent with the plan's rendered copy (`domains/healthcare/consent-forms.md`) and a conditional update `WHERE "Status" = 'Presented'`.
 - Changing an accepted plan creates version N+1 copied from it; done and in-progress items carry over unchanged and cannot be removed → `409 PLAN_ITEM_PERFORMED`; accepting the new version supersedes the old one.
 - Performing a stage: `UPDATE "PlanItems" SET "StagesDone" = "StagesDone" + 1 WHERE "StagesDone" < "StagesTotal" AND "Status" IN ('Planned','InProgress') RETURNING`; the invoice line for that stage uses the stage's share of `PriceMinor` (split with the remainder on the last stage, `backend/data/money.md`) when billing is per stage.

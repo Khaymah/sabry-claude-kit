@@ -20,12 +20,12 @@
 - Ingredients come from `DrugIngredients` (`domains/pharmacy/drug-catalog-substitutes.md`); a drug without a composition yields `NotChecked` for that drug, shown as such.
 - Duplicate therapy (the same ingredient in two items of the basket or the active list) and recorded allergies (`PatientAllergies(TenantId, PatientId, IngredientId null, AllergyClassId null)`) are identity matches and need no external content; allergy classes come from the source or the pharmacist.
 - `InteractionChecks(Id, TenantId, PatientId null, OrderId or PrescriptionId, BasketVersion, KbVersionId null, Status: Checked | NotChecked, Warnings jsonb, CreatedBy, CreatedAt)` is clinical data: patient access rules and `RecordAccessLogs` of `domains/healthcare/patient-records.md` apply. Logs and errors carry the check id only, never drug or patient names.
-- Patient and order ids are looked up with `TenantId` and the user's scope; another tenant's or an unreadable patient → `404`. At most 50 drugs per check; override reason 3–500 chars.
+- Patient and order ids are looked up with `TenantId` and the user's scope; another tenant's or an unreadable patient → `404`. The checked drugs are read from the order's own lines on the server, never sent by the client; more than 50 drugs → `409 BASKET_TOO_LARGE`; override reason 3–500 chars.
 
 ### Standard — adds
 
 - `KbVersions(Id, Source, SourceVersion, LoadedAt, IsActive)` and `KbInteractions(KbVersionId, IngredientA, IngredientB, Severity, MonographRef)` with `IngredientA < IngredientB` (pairs normalised on load) and primary key `(KbVersionId, IngredientA, IngredientB)`. A new version loads beside the old and is switched by one `SystemSettings` row; old checks keep their version.
-- Active medicines = items dispensed or prescribed to the patient within their duration or the pharmacist's lookback (default 90 days), plus a chronic list the pharmacist maintains; anonymous OTC sales check the basket only.
+- Active medicines = items dispensed or prescribed to the patient within their duration or the pharmacist's lookback (default 90 days), plus a chronic list the pharmacist maintains; the lookback and the blocking severities are dated settings the client's pharmacist confirms; anonymous OTC sales check the basket only.
 - Blocking severities (default `Contraindicated`, `Major`) need `InteractionOverrides(CheckId, WarningKey, Reason, OverriddenBy)` by a user with `Pharmacy.Verify` (or the prescriber); others are shown and acknowledged in the UI. Close or issue with an unhandled blocking warning on the current `BasketVersion` → `409 INTERACTION_NOT_ACKNOWLEDGED`.
 - A knowledge base older than the client's refresh limit shows a "stale source" banner and is reported to the owner weekly.
 
@@ -53,22 +53,26 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function CheckInteractions(Tx: TTx, Ctx: TCtx, In: { PatientId: string | null; OrderId: string; BasketVersion: number; DrugIds: string[] }) {
-  if (In.DrugIds.length === 0 || In.DrugIds.length > 50) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "DrugIds", Code: "out_of_range", Params: { Max: 50 } }])
+export async function CheckInteractions(Tx: TTx, Ctx: TCtx, In: { PatientId: string | null; OrderId: string; BasketVersion: number }) {
   if (In.PatientId) await AssertCanReadPatient(Tx, Ctx, In.PatientId)
-  const New = await Tx.select({ DrugId: DrugIngredients.DrugId, IngredientId: DrugIngredients.IngredientId }).from(DrugIngredients).where(inArray(DrugIngredients.DrugId, In.DrugIds))
+  const Basket = await Tx.selectDistinct({ DrugId: TenantProducts.DrugId }).from(OrderLines)
+    .innerJoin(TenantProducts, and(eq(TenantProducts.TenantId, Ctx.TenantId), eq(TenantProducts.Id, OrderLines.ProductId)))
+    .where(and(eq(OrderLines.TenantId, Ctx.TenantId), eq(OrderLines.OrderId, In.OrderId), eq(OrderLines.Status, "Active"), isNotNull(TenantProducts.DrugId))).limit(51)
+  const DrugIds = Basket.flatMap((B) => (B.DrugId ? [B.DrugId] : []))
+  if (DrugIds.length > 50) throw new AppError("BASKET_TOO_LARGE", 409, { Max: 50 })
+  const New = await Tx.select({ DrugId: DrugIngredients.DrugId, IngredientId: DrugIngredients.IngredientId }).from(DrugIngredients).where(inArray(DrugIngredients.DrugId, DrugIds))
   const Active = In.PatientId ? await ActiveIngredients(Tx, Ctx.TenantId, In.PatientId) : []
   const NewIds = [...new Set(New.map((N) => N.IngredientId))]
   const All = [...new Set([...NewIds, ...Active.map((A) => A.IngredientId)])]
   const Sources = [...New, ...Active]
-  const Duplicates = All.filter((I) => new Set(Sources.filter((S) => S.IngredientId === I).map((S) => S.DrugId)).size > 1)
+  const Duplicates = NewIds.filter((I) => new Set(Sources.filter((S) => S.IngredientId === I).map((S) => S.DrugId)).size > 1)
   const Allergies = In.PatientId ? await MatchingAllergies(Tx, Ctx.TenantId, In.PatientId, NewIds) : []
   const Kb = await ActiveKbVersion(Tx)
   const Pairs = Kb && NewIds.length > 0 ? await Tx.select({ A: KbInteractions.IngredientA, B: KbInteractions.IngredientB, Severity: KbInteractions.Severity, Ref: KbInteractions.MonographRef })
     .from(KbInteractions)
     .where(and(eq(KbInteractions.KbVersionId, Kb.Id), inArray(KbInteractions.IngredientA, All), inArray(KbInteractions.IngredientB, All),
       or(inArray(KbInteractions.IngredientA, NewIds), inArray(KbInteractions.IngredientB, NewIds)))) : []
-  const Unchecked = In.DrugIds.filter((D) => !New.some((N) => N.DrugId === D))
+  const Unchecked = DrugIds.filter((D) => !New.some((N) => N.DrugId === D))
   const [Check] = await Tx.insert(InteractionChecks).values({
     TenantId: Ctx.TenantId, PatientId: In.PatientId, OrderId: In.OrderId, BasketVersion: In.BasketVersion, KbVersionId: Kb?.Id ?? null,
     Status: Kb ? "Checked" : "NotChecked", Warnings: { Pairs, Duplicates, Allergies, Unchecked }, CreatedBy: Ctx.UserId,
@@ -78,7 +82,7 @@ export async function CheckInteractions(Tx: TTx, Ctx: TCtx, In: { PatientId: str
 }
 ```
 
-`AssertCanReadPatient` is the `CanReadClinical` predicate from `domains/healthcare/patient-records.md` and throws `404`. `inArray` handles an empty list; the KB query is skipped when nothing new has a composition. Unique `(TenantId, OrderId, BasketVersion)` makes a double verify reuse the first check. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs).
+The caller is the verify or issue action, inside its transaction with the order already locked through the tenant and branch scope, passing that order's `Version`; the drugs come from the order's own lines, never from the request. `AssertCanReadPatient` is the `CanReadClinical` predicate from `domains/healthcare/patient-records.md` and throws `404`. `inArray` handles an empty list; the KB query is skipped when nothing new has a composition. Unique `(TenantId, OrderId, BasketVersion)` makes a double verify reuse the first check. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs).
 
 Other stacks: the same pair table and normalised order; vendor SDKs for licensed sources still run server-side, with their version stored.
 

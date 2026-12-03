@@ -328,3 +328,10 @@
 - (rv:realest-constr) domains/accounting/cost-centres.md vs construction: COST_CODE_REQUIRED (422) mirrors COST_CENTRE_REQUIRED; consider registering in error-format.md
 - (rv:realest-constr) OWNER: Accountant/lawyer (dated rows, no defaults in code): VAT rate for contracting works, contracting social-insurance holdback, stamp tax on certificates, WHT rates, public-procurement bond percentages and variation limits, cheque presentation and bounced-cheque legal time limits, forfeiture limits on reservation deposits, old-rent law schedule, legality of reselling utilities, owners' association deposit transfer, VAT on service charges and coworking
 - (rv:realest-constr) OWNER: Owner: whether early cheque deposit (CollectsOnMaturity) is used with their banks; meter-mismatch tolerance should compare working or working+idle minutes
+- (rv:pharm-health) domains/inventory/purchase-orders-receiving.md: pharmacy files now rely on GoodsReceiptLines.BatchId (one receipt line per batch) and SupplierId/BranchId reachable from the line; state it there
+- (rv:pharm-health) domains/inventory/supplier-returns.md: allow Kind = 'Expiry' whose dispatch difference posts to ExpiryLoss instead of PurchasePriceVariance (used by pharmacy/expiry-returns-to-supplier.md)
+- (rv:pharm-health) backend/reliability/background-jobs.md: Enqueue's 5th argument is SingletonKey, not DedupeKey; healthcare files describe DedupeKey jobs, which need EnqueueMany
+- (rv:pharm-health) OWNER: Pharmacist/lawyer: controlled-register required fields, prescription validity, max quantity, retention years, and whether an electronic register replaces the paper book (LegalRules rows)
+- (rv:pharm-health) OWNER: Pharmacist/lawyer: old-price stock sold at printed vs current price (PackPriceRule) and strip-price rounding (SubUnitRounding)
+- (rv:pharm-health) OWNER: Lawyer: free emergency care rules; age at which guardian portal access ends (GuardianAccessEndsAtAge)
+- (rv:pharm-health) OWNER: Accountant + distributor terms: bonus cost spread by quantity; expiry-return claim at cost net of bonus; ExpiryLoss account for credit-percentage gaps

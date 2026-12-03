@@ -19,7 +19,7 @@
 - Money in `bigint` piasters, rates in basis points, floor on the share (`backend/data/money.md`), unless the contract states another rounding.
 - Each invoice line stores at billing time `DoctorId`, `ServiceCategoryId`, `ListMinor`, `TotalMinor` (after discount), `DirectCostMinor` (materials, lab fee) and `ServiceDate`; shares never read today's price list or today's rule for a past service.
 - `DoctorShareRules(TenantId, DoctorId, ServiceCategoryId null, Kind: Percent | Fixed, Bps, FixedMinor, DeductCosts, DiscountBorne: Doctor | Clinic, ValidFrom date)`; the most specific rule valid on `ServiceDate` wins (doctor + category over doctor); a line with no rule accrues nothing and is listed for the owner.
-- `DoctorShareEntries(TenantId, DoctorId, InvoiceLineId, AllocationId unique, AmountMinor signed, RuleId, CollectedOn date, StatementId null)` is append-only; the line keeps `PaidMinor` and `ShareAccruedMinor` changed only in the allocation's transaction by relative updates.
+- `DoctorShareEntries(TenantId, DoctorId, InvoiceLineId, AllocationId, AmountMinor signed, RuleId, CollectedOn date, StatementId null)`, unique `(TenantId, AllocationId, DoctorId)`, is append-only; the line keeps `PaidMinor` and `ShareAccruedMinor` changed only in the allocation's transaction by relative updates.
 - A doctor sees only their own statement lines (`DoctorId` from the session, not the request); finance roles see all within their branches. Statements show invoice number, date, service and patient initials, never diagnoses. Another doctor's or tenant's statement id → `404`.
 
 ### Standard — adds
@@ -48,7 +48,7 @@
 | Rule changes from 6000 to 5000 bps on the 15th; service on the 14th, paid on the 16th | 6000 bps (rule on the service date) |
 | Doctor A requests doctor B's statement, or one of another tenant | `404 NOT_FOUND` |
 | Data at 100×: 400 doctors, 3M allocations a month | One entry per allocation inserted in the payment transaction; statement job attaches entries per doctor with one `UPDATE … WHERE "StatementId" IS NULL` on index `(TenantId, DoctorId, CollectedOn) WHERE "StatementId" IS NULL` |
-| Twice / parallel: two payments on the same invoice line at once | The line row is updated relatively under its lock; each allocation sees the other's `PaidMinor`; the two entries sum to the right share; `AllocationId` unique stops a retried payment from accruing twice |
+| Twice / parallel: two payments on the same invoice line at once | The line row is updated relatively under its lock; each allocation sees the other's `PaidMinor`; the two entries sum to the right share; unique `(TenantId, AllocationId, DoctorId)` stops a retried payment from accruing twice |
 | Twice / parallel: the statement job runs twice for a month | Unique `(TenantId, DoctorId, Period)`; entries already attached are skipped by `StatementId IS NULL` |
 
 ## Example — Standard, Bun + Hono + Drizzle

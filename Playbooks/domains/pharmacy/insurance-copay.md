@@ -2,7 +2,7 @@
 
 - **Situation:** an insured customer at the pharmacy counter with a medical insurance or company card (كارت التامين), the customer pays only the copay (نسبة التحمل 10% / 20%), items the plan does not cover (cosmetics, supplements), the insurer's approval code for expensive or chronic medicines (موافقة), the contract discount the pharmacy gives the insurer, monthly limits for chronic patients, the monthly claim with the paper prescriptions, lines the insurer rejects on review.
 - **Skip when:** the pharmacy does not deal with insurers or company contracts; a clinic billing visits to insurers (`domains/healthcare/insurance-claims.md` alone).
-- **Decision:** reuse the clinic insurance model of `domains/healthcare/insurance-claims.md` (`PatientPolicies`, coverage snapshot per line, `PayerShareMinor + PatientShareMinor` = line total with a `CHECK`, `CoverageUsage` caps, `Approvals`, claim versions); the pharmacy adds a per-line formulary decision from the plan version in force on the dispense date, the contract discount (`PharmacyDiscountBps`) that makes the claimable line total lower than the shelf price, and the copay base the contract states (`Public` or `Net`). The customer pays `PatientDueMinor` at the till; the payer share becomes a claim line. Contract terms, rounding, formulary content and rejection handling come from each signed contract and the owner's accountant; codes and names are defaults when the project has none.
+- **Decision:** reuse the clinic insurance model of `domains/healthcare/insurance-claims.md` (`PatientPolicies`, coverage snapshot per line, `PayerShareMinor + PatientShareMinor` = line total with a `CHECK`, `CoverageUsage` caps, `Approvals`, claim versions); the pharmacy adds a per-line formulary decision from the plan version in force on the dispense date, the contract discount (`PharmacyDiscountBps`) that makes the claimable line total lower than the shelf price, and the copay base the contract states (`Public` or `Net`). The customer pays `PatientDueMinor` at the till; the payer share becomes a claim line; an expired card or an uncovered drug prices as self-pay with the reason shown, and another tenant's policy id is `404`. Contract terms, rounding, formulary content and rejection handling come from each signed contract and the owner's accountant; codes and names are defaults when the project has none.
 
 ## Levels
 
@@ -66,20 +66,25 @@ export function SplitPharmacyLine(PublicMinor: bigint, C: { CoverageBps: bigint;
 }
 
 export async function PriceInsuredLine(Tx: TTx, Ctx: TCtx, L: { PolicyId: string; DrugId: string; PublicMinor: bigint; QuantityBase: number; DispenseDay: string }) {
-  const [Policy] = await Tx.select().from(PatientPolicies)
-    .where(and(eq(PatientPolicies.TenantId, Ctx.TenantId), eq(PatientPolicies.Id, L.PolicyId), lte(PatientPolicies.ValidFrom, L.DispenseDay), gte(PatientPolicies.ValidTo, L.DispenseDay)))
-  if (!Policy) throw new AppError("POLICY_NOT_VALID", 409)
+  const [Policy] = await Tx.select({ Id: PatientPolicies.Id, PlanId: PatientPolicies.PlanId, PayerId: PatientPolicies.PayerId, ValidFrom: PatientPolicies.ValidFrom, ValidTo: PatientPolicies.ValidTo })
+    .from(PatientPolicies).where(and(eq(PatientPolicies.TenantId, Ctx.TenantId), eq(PatientPolicies.Id, L.PolicyId)))
+  if (!Policy) throw new AppError("NOT_FOUND", 404)
+  const SelfPay = { NetMinor: L.PublicMinor, PayerShareMinor: 0n, PatientShareMinor: L.PublicMinor, CoverageBps: 0n, FormularyVersion: null as number | null }
+  if (L.DispenseDay < Policy.ValidFrom || L.DispenseDay > Policy.ValidTo) return { ...SelfPay, Reason: "PolicyNotValid" as const }
   const Item = await FormularyItemOn(Tx, Ctx.TenantId, Policy.PlanId, L.DrugId, L.DispenseDay)
+  if (!Item?.Covered) return { ...SelfPay, FormularyVersion: Item?.Version ?? null, Reason: "NotCovered" as const }
   const Terms = await ContractTerms(Tx, Ctx.TenantId, Policy.PayerId, L.DispenseDay)
-  const Covered = Item?.Covered === true
-  const Split = SplitPharmacyLine(L.PublicMinor, { CoverageBps: Covered ? Terms.CoverageBps : 0n, PharmacyDiscountBps: Covered ? Terms.PharmacyDiscountBps : 0n, CopayBase: Terms.CopayBase })
-  if (Covered && Item.RequiresApproval) await ConsumeApproval(Tx, Ctx.TenantId, Policy.Id, L.DrugId, L.QuantityBase)
-  const Granted = Split.PayerShareMinor > 0n ? await ApplyAnnualCap(Tx, Ctx.TenantId, Policy.Id, Number(L.DispenseDay.slice(0, 4)), Split.PayerShareMinor) : 0n
-  return { ...Split, PayerShareMinor: Granted, PatientShareMinor: Split.NetMinor - Granted, FormularyVersion: Item?.Version ?? null, CoverageBps: Covered ? Terms.CoverageBps : 0n }
+  const Split = SplitPharmacyLine(L.PublicMinor, Terms)
+  if (Item.RequiresApproval) await ConsumeApproval(Tx, Ctx.TenantId, Policy.Id, L.DrugId, L.QuantityBase)
+  const Month = L.DispenseDay.slice(0, 7)
+  const Monthly = Split.PayerShareMinor > 0n ? await ApplyMonthlyLimit(Tx, Ctx.TenantId, Policy.Id, Month, Split.PayerShareMinor) : 0n
+  const Granted = Monthly > 0n ? await ApplyAnnualCap(Tx, Ctx.TenantId, Policy.Id, Number(L.DispenseDay.slice(0, 4)), Monthly) : 0n
+  if (Granted < Monthly) await ReleaseMonthlyLimit(Tx, Ctx.TenantId, Policy.Id, Month, Monthly - Granted)
+  return { ...Split, PayerShareMinor: Granted, PatientShareMinor: Split.NetMinor - Granted, CoverageBps: Terms.CoverageBps, FormularyVersion: Item.Version, Reason: "Covered" as const }
 }
 ```
 
-`ConsumeApproval` throws `409 APPROVAL_REQUIRED` when no valid approval has quantity left. The plan year here is the calendar year; use the policy's own plan year when it differs. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs); `SplitPharmacyLine` was run on the two first edge rows.
+Another tenant's policy id is `404`; an expired card or an uncovered drug returns a self-pay split with its `Reason`. `ConsumeApproval` throws `409 APPROVAL_REQUIRED` when no valid approval has quantity left. `ApplyMonthlyLimit` and `ReleaseMonthlyLimit` are `ApplyAnnualCap`'s twin on `MonthlyCoverageUsage(PolicyId, Month)`, locked `FOR UPDATE` (no row = no monthly limit), taken before the annual row in every path so two sales never deadlock. The plan year here is the calendar year; use the policy's own plan year when it differs. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs); `SplitPharmacyLine` was run on the two first edge rows.
 
 Other stacks: the same integer split; keep the formulary and contract terms as dated rows.
 

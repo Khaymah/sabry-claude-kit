@@ -2,7 +2,7 @@
 
 - **Situation:** narcotic and psychotropic drugs (الادوية المخدرة / ادوية الجداول), the register book (دفتر المخدرات), every box in and out with the patient and the prescription, keeping the original prescription, the daily balance, the inspector's visit (التفتيش الصيدلي), "the count is short by one ampoule", destroying expired controlled stock.
 - **Skip when:** the pharmacy or clinic stocks no controlled drugs; a hospital where a separate certified system owns the register and we only mirror stock.
-- **Decision:** for every product flagged controlled, each stock movement writes, in the same transaction, one append-only register entry numbered gaplessly per `(Branch, Product)` with the running balance taken from a register head row updated by a guarded relative `UPDATE … RETURNING`; dispensing entries require the prescription and patient identity fields, a second person's confirmation when the tenant requires it, and a correction is a new entry, never an edit. Which drugs are controlled, the required fields, prescription validity, quantity limits, retention years and whether an electronic register replaces the paper book are regulatory facts to confirm with the client's pharmacist in charge against the current Egyptian Drug Authority rules, stored as dated settings; codes and names here are defaults when the project has none.
+- **Decision:** for every product flagged controlled, each stock movement writes, in the same transaction, one append-only register entry numbered gaplessly per `(Branch, Product)` with the running balance taken from a register head row updated by a guarded relative `UPDATE … RETURNING`; dispensing entries require the prescription and patient identity fields, a second person's confirmation when the tenant requires it, and a correction is a new entry, never an edit. Which drugs are controlled, the required fields, prescription validity, quantity limits, retention years and whether an electronic register replaces the paper book are regulatory facts, stored as dated `LegalRules` rows and marked "confirm with the owner's pharmacist/lawyer" against the current Egyptian Drug Authority rules, never constants; codes and names here are defaults when the project has none.
 
 ## Levels
 
@@ -21,6 +21,7 @@
 - The head update and the entry insert run in the movement's transaction, so a rollback leaves no gap in `EntryNo`; a register starts with one `Opening` entry from a physical count signed by the pharmacist in charge.
 - Entries are never updated or deleted (revoke `UPDATE, DELETE` from the app role). A wrong field is fixed by a `Correction` entry with `DeltaBase = 0`, `CorrectsEntryNo` and a reason; a wrong quantity by a reversing entry plus a new one.
 - Patient national id: encrypted, searched by keyed hash, shown masked (`security/personal-data.md`, `domains/egypt/national-id.md`); the register is visible only to `Pharmacy.ControlledRegister` holders and every view or print writes `RecordAccessLogs`.
+- Regulatory values are dated `LegalRules` rows (`Key`, `Value`, `EffectiveFrom`, `ConfirmedBy`), each confirmed with the owner's pharmacist/lawyer: required entry fields, prescription validity days, maximum quantity per prescription, `RetentionYears` (entries and prescription images are never purged before it), and whether the electronic register replaces the paper book. A missing row blocks controlled dispensing with `409 REGISTER_RULES_MISSING`, never a guessed default.
 - Every query and UPDATE filters by `TenantId` and the user's branches; ids outside them → `404`. Quantities are integers 1–100,000 in base units (ampoule, tablet), reasons 3–500 chars, licence numbers ≤ 32 chars.
 
 ### Standard — adds
@@ -59,7 +60,8 @@ type TEntry = { BranchId: string; ProductId: string; BatchId: string; MovementId
 
 export async function PostControlledEntry(Tx: TTx, Ctx: TCtx, E: TEntry) {
   if (!Number.isSafeInteger(E.DeltaBase) || E.DeltaBase === 0 || Math.abs(E.DeltaBase) > 100_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "DeltaBase", Code: "out_of_range" }])
-  if (E.Kind === "Dispense" && !E.Rx) throw new AppError("PRESCRIPTION_REQUIRED", 409)
+  const Missing = E.Kind === "Dispense" ? (["PrescriberName", "PrescriberLicenseNo", "PrescriptionRef", "PatientName", "PatientNationalId"] as const).filter((F) => !E.Rx?.[F]?.trim()) : []
+  if (Missing.length > 0) throw new AppError("PRESCRIPTION_REQUIRED", 409, { Missing })
   const Settings = await GetRegisterSettings(Tx, Ctx.TenantId)
   if (Settings.RequireWitness && !E.WitnessId) throw new AppError("WITNESS_REQUIRED", 409)
   if (E.WitnessId === Ctx.UserId) throw new AppError("CONFIRM_SELF", 403)

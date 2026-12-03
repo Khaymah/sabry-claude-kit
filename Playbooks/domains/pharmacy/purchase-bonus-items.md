@@ -16,9 +16,9 @@
 
 ### Minimum — always, never cut
 
-- Purchase lines carry `OrderedPaid`, `OrderedBonus`, `ReceivedPaid`, `ReceivedBonus`, `UnitCostMinor`, `DiscountBps`; receiving raises both counters by guarded relative updates (`ReceivedPaid + $p <= OrderedPaid × (10000 + OverReceiptBps) ÷ 10000`) → else `409 OVER_RECEIPT`.
+- `PurchaseOrderLines` (`domains/inventory/purchase-orders-receiving.md`) keep `OrderedQuantity` and `ReceivedQuantity` for paid units and add `OrderedBonus` and `ReceivedBonus`; receiving raises both counters in one guarded relative update (`ReceivedQuantity + $p <= OrderedQuantity × (10000 + OverReceiptBps) ÷ 10000`) → else `409 OVER_RECEIPT`.
 - Net line cost = `Paid × UnitCostMinor − floor(Paid × UnitCostMinor × DiscountBps ÷ 10000)`; it is allocated to the batches received by quantity (floor per batch, remainder on the last) so the parts sum exactly to the net cost (`backend/data/money.md`), and each batch enters with `ReceiveAtCost(TotalCostMinor)`, never `UnitCost × Quantity` re-multiplied.
-- Each batch is its own goods-receipt line (its own `ReferenceId`), so two batches of one product never collide on the movement's unique key (`domains/inventory/stock-ledger.md`).
+- Each batch is its own `GoodsReceiptLines` row with its `BatchId`, `Quantity`, `TotalCostMinor` (its allocated cost) and `UnitCostMinor = floor(TotalCostMinor ÷ Quantity)`, and its own `ReferenceId`, so two batches of one product never collide on the movement's unique key (`domains/inventory/stock-ledger.md`).
 - Bonus units are normal stock: same FEFO, expiry and sale price as paid units; the shelf price never drops because the unit was free.
 - Supplier, purchase line and branch are looked up with `TenantId` and the user's branches; another tenant's ids → `404`. Quantities are integers 0–1,000,000 with `Paid + Bonus > 0`, at most 20 batches per line, `DiscountBps` 0–10,000.
 
@@ -26,7 +26,7 @@
 
 - Offers are dated rows `SupplierBonusOffers(TenantId, SupplierId, ProductId, BuyQty, BonusQty, ValidFrom, ValidTo)`; the PO line computes the expected bonus `floor(Paid ÷ BuyQty) × BonusQty` and stores it, but the received bonus is what the invoice and the receiver say; a difference is flagged for the buyer, not auto-corrected.
 - A bonus delivered short stays open on the PO line (`OrderedBonus − ReceivedBonus`) and appears on the supplier follow-up report; a bonus delivered later is received against the same line with `Paid = 0` and zero cost, lowering the average then.
-- `SupplierBatchReceipts.UnitNetCostMinor` (used by `domains/pharmacy/expiry-returns-to-supplier.md`) stores the effective cost `floor(net cost ÷ (Paid + Bonus))` by default, so returned units are credited net of the bonus; a supplier who credits returns at the invoice price is a policy row, confirmed from the signed terms.
+- The receipt line's `UnitCostMinor` is therefore the effective cost net of bonus, and supplier and expiry returns claim from it (`domains/pharmacy/expiry-returns-to-supplier.md`); a supplier who credits returns at the invoice price is a policy row confirmed from the signed terms, and the default cost spread is for the owner's accountant to confirm.
 - Margin reports use the movement's issue cost, so bonus shows as margin only through the lower average, never as a separate "free" line.
 - Returning paid units of a purchase whose bonus was already sold: the supplier may deduct the bonus share; the expected credit follows the supplier's return policy row, and the difference goes to accounts payable as the supplier's debit (`domains/accounting/accounts-payable.md`).
 
@@ -67,9 +67,9 @@ export async function ReceiveWithBonus(Tx: TTx, Ctx: TCtx, L: { PoLineId: string
   if (L.Batches.reduce((A, B) => A + B.Quantity, 0) !== L.Paid + L.Bonus) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Batches", Code: "sum_mismatch", Params: { Expected: L.Paid + L.Bonus } }])
   if (!Ctx.BranchIds.includes(L.BranchId)) throw new AppError("NOT_FOUND", 404)
   const [Line] = await Tx.update(PurchaseOrderLines)
-    .set({ ReceivedPaid: sql`${PurchaseOrderLines.ReceivedPaid} + ${L.Paid}`, ReceivedBonus: sql`${PurchaseOrderLines.ReceivedBonus} + ${L.Bonus}` })
+    .set({ ReceivedQuantity: sql`${PurchaseOrderLines.ReceivedQuantity} + ${L.Paid}`, ReceivedBonus: sql`${PurchaseOrderLines.ReceivedBonus} + ${L.Bonus}` })
     .where(and(eq(PurchaseOrderLines.TenantId, Ctx.TenantId), eq(PurchaseOrderLines.Id, L.PoLineId), eq(PurchaseOrderLines.VariantId, L.VariantId),
-      sql`${PurchaseOrderLines.ReceivedPaid} + ${L.Paid} <= ${PurchaseOrderLines.OrderedPaid} * (10000 + ${PurchaseOrderLines.OverReceiptBps}) / 10000`))
+      sql`${PurchaseOrderLines.ReceivedQuantity} + ${L.Paid} <= ${PurchaseOrderLines.OrderedQuantity} * (10000 + ${PurchaseOrderLines.OverReceiptBps}) / 10000`))
     .returning({ UnitCostMinor: PurchaseOrderLines.UnitCostMinor, DiscountBps: PurchaseOrderLines.DiscountBps })
   if (!Line) throw (await PoLineVisible(Tx, Ctx, L.PoLineId)) ? new AppError("OVER_RECEIPT", 409) : new AppError("NOT_FOUND", 404)
   const Gross = Line.UnitCostMinor * BigInt(L.Paid)
@@ -82,7 +82,7 @@ export async function ReceiveWithBonus(Tx: TTx, Ctx: TCtx, L: { PoLineId: string
 }
 ```
 
-The caller has inserted the goods-receipt header and lines (ids from the client) in the same transaction and adds each batch's quantity to `StockBatches` and `SupplierBatchReceipts` with `EffectiveUnitCostMinor`. Typechecked against drizzle-orm 0.44.7 (tables, `ReceiveAtCost` and `PoLineVisible` as stubs); `AllocateByQuantity(23750n, [15, 7])` returns `[16193n, 7557n]`.
+The caller inserts, in the same transaction, the goods-receipt header and one line per batch (ids from the client) with `TotalCostMinor` from `Costs` and `UnitCostMinor = floor(TotalCostMinor ÷ Quantity)`, and adds each batch's quantity to `StockBatches`. Typechecked against drizzle-orm 0.44.7 (tables, `ReceiveAtCost` and `PoLineVisible` as stubs); `AllocateByQuantity(23750n, [15, 7])` returns `[16193n, 7557n]`.
 
 Other stacks: ERPs model bonus as a zero-price line on the same receipt; keep the total cost unchanged so the average still falls by the bonus.
 

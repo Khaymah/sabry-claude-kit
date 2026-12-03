@@ -27,7 +27,7 @@
 - Accession numbers are numeric and ≤ 16 characters (the DICOM limit): `Year` + 6-digit sequence from `NextNumber(Tx, TenantId, "Accession", Year)` taken last in the scheduling transaction, unique per tenant (`backend/data/ids-and-numbers.md`).
 - Scheduling books the modality like a room: exclusion constraint on `(TenantId, ModalityId, tstzrange)` as in `domains/booking/double-booking.md` → `409 SLOT_TAKEN`.
 - Safety checklist per modality and exam (`ScreeningQuestions`, rows the director maintains, versioned); answers are stored with who asked and when; an answer marked blocking puts the order on `ScreeningHold` until a radiologist clears it with a reason (audited). Starting the exam with missing answers → `409 SCREENING_INCOMPLETE`; with an uncleared hold → `409 SCREENING_BLOCKED`.
-- Reading: a radiologist claims the study (`UPDATE … SET "ReadingBy" = $me WHERE "ReadingBy" IS NULL OR "ReadingBy" = $me`) → else `409 REPORT_CLAIMED` with who holds it; a claim expires after the owner's timeout so a study is not stuck.
+- Reading: a radiologist claims the study (`UPDATE … SET "ReadingBy" = $me WHERE "ReadingBy" IS NULL OR "ReadingBy" = $me OR "ReadingSince" < now() - $timeout`) → else `409 REPORT_CLAIMED` with who holds it; the timeout is a tenant setting (default 30 minutes) so a study is not stuck, and a consultant signs a resident's draft by claiming it after the resident releases it or the claim expires.
 - Amendment of a final report: new version, the old one `IsCurrent = false` and visible as amended, the order `Amended`, and a notification to the ordering doctor (and to the patient if they had portal access) saying a report was updated, without its content (`domains/messaging/notifications.md`).
 - Studies arriving from the PACS are matched by accession number; unique `(TenantId, StudyInstanceUid)` makes re-sends no-ops; an unmatched study goes to a reconciliation list, never attached by name.
 
@@ -54,11 +54,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ClaimForReading(Ctx: TCtx, OrderId: string) {
+export async function ClaimForReading(Ctx: TCtx, OrderId: string, ClaimMinutes: number) {
   if (!Ctx.Can("Radiology.Read")) throw new AppError("FORBIDDEN", 403)
   const [Row] = await db.update(ImagingOrders).set({ ReadingBy: Ctx.UserId, ReadingSince: sql`now()` })
     .where(and(eq(ImagingOrders.TenantId, Ctx.TenantId), inArray(ImagingOrders.BranchId, Ctx.BranchIds), eq(ImagingOrders.Id, OrderId), eq(ImagingOrders.Status, "Performed"),
-      or(isNull(ImagingOrders.ReadingBy), eq(ImagingOrders.ReadingBy, Ctx.UserId), lt(ImagingOrders.ReadingSince, sql`now() - interval '30 minutes'`))))
+      or(isNull(ImagingOrders.ReadingBy), eq(ImagingOrders.ReadingBy, Ctx.UserId), lt(ImagingOrders.ReadingSince, sql`now() - make_interval(mins => ${ClaimMinutes})`))))
     .returning({ Id: ImagingOrders.Id })
   if (Row) return Row
   const [Current] = await db.select({ ReadingBy: ImagingOrders.ReadingBy, Status: ImagingOrders.Status }).from(ImagingOrders)

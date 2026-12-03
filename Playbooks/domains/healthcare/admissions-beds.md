@@ -2,7 +2,7 @@
 
 - **Situation:** admitting a patient (دخول المستشفى / حجز), assigning a bed and a room class (عادي، مميز، رعاية), moving the patient to another bed or the ICU, the bed board (which beds are free, being cleaned, out of service), the admission deposit (تامين الدخول), daily room charges, discharge (خروج) and the final bill, "two patients were put in the same bed".
 - **Skip when:** day-case clinics with no overnight stay (visits only: `domains/healthcare/visit-billing.md`); hotel-style room booking (`domains/booking/`).
-- **Decision:** an admission is one row per inpatient stay; bed occupancy is a `BedStays` row per bed and time range guarded by a PostgreSQL exclusion constraint, so one bed never holds two patients, and a transfer closes the current stay and opens the next in one transaction; accommodation is charged by a daily job per admission and census date under a unique key, at the room-class price stored on the stay. Deposits are collected per the owner's policy but never block an emergency admission, and discharge is never blocked by the system for unpaid bills. Charging rules (census time, minimum days, ICU rates), deposit amounts and room classes are the owner's and the hospital's; codes and names are defaults when the project has none, while the exclusion constraint, tenant filter and idempotent charging are absolute.
+- **Decision:** an admission is one row per inpatient stay; bed occupancy is a `BedStays` row per bed and time range guarded by a PostgreSQL exclusion constraint, so one bed never holds two patients, and a transfer closes the current stay and opens the next in one transaction; accommodation is charged by a daily job per admission and census date under a unique key, at the room-class price stored on the stay. Deposits are collected per the owner's policy but never block an emergency admission, and discharge is never blocked by the system for unpaid bills (the legal rules on emergency admission and holding patients are a dated `LegalRules` row, confirm with the owner's lawyer). Charging rules (census time, minimum days, ICU rates), deposit amounts and room classes are the owner's and the hospital's; codes and names are defaults when the project has none, while the exclusion constraint, tenant filter and idempotent charging are absolute.
 
 ## Levels
 
@@ -27,7 +27,7 @@
 
 - Bed housekeeping status on `Beds` (`Available`, `Cleaning`, `OutOfService`); occupancy itself is derived from open stays, never a flag that can disagree. Assigning a bed that is `Cleaning` or `OutOfService` → `409 BED_NOT_AVAILABLE`; marking an occupied bed out of service → `409 BED_OCCUPIED`.
 - Transfer: lock the admission, close the open stay at now, insert the new stay at the same instant, set the old bed `Cleaning`, audit the move with a reason, in one transaction.
-- Daily charges: a job after each Cairo census time posts one `BedCharges(AdmissionId, CensusDate, StayId, AmountMinor)` per admission occupying a bed at the census instant (default 00:00 Cairo), unique `(TenantId, AdmissionId, CensusDate)`, as a line on the admission's invoice (`visit-billing.md`); minimum one day per admission (owner rule). Re-running the job is a no-op.
+- Daily charges: a job after each Cairo census time posts one `BedCharges(AdmissionId, CensusDate, StayId, AmountMinor)` per admission occupying a bed at the census instant (default 00:00 Cairo), unique `(TenantId, AdmissionId, CensusDate)`, as a line on the admission's invoice (`visit-billing.md`); minimum one day per admission (owner rule), posted at discharge when no census charged the stay. Census time, minimum days and ICU rates are the owner's dated rates (`backend/data/effective-dating.md`). Re-running the job is a no-op.
 - Deposits are payments on the admission invoice; applied to the final bill, the rest refunded through `domains/billing/refunds.md`.
 - Insured admissions need an approval with a number of days (`domains/healthcare/insurance-claims.md`); days beyond it are flagged daily to the insurance office for an extension, never silently billed to the patient.
 - Discharge: the doctor's order, then `DischargedAt` closes the stay; charges after `DischargedAt` are impossible because the job reads stays at the census instant.
@@ -45,8 +45,8 @@
 | Transfer to a bed whose previous patient left 10 minutes ago and it is `Cleaning` | `409 BED_NOT_AVAILABLE` until housekeeping marks it `Available` |
 | Admitted 23:30, discharged 08:00 next day, census 00:00 Cairo | One day charged (one census crossing) |
 | Admitted 10:00, discharged 18:00 same day | Zero census crossings; the minimum-one-day rule charges one day |
-| Moved from a standard room to ICU at 15:00 | The day's census at 00:00 found the patient in the standard room: that night at the standard rate; the next census charges ICU |
-| Night of the DST change in Cairo | Census date is the Cairo calendar date; the job computes the census instant with `Africa/Cairo`, one charge per date |
+| Moved from a standard room to ICU at 15:00 | The 00:00 census before the move charged the previous night at the standard rate; the next 00:00 census finds the ICU stay and charges the ICU rate; the hours in the standard room on the transfer day add nothing |
+| Night of the DST change in Cairo (00:00 does not exist on the spring-forward day) | `('<date> 00:00'::timestamp AT TIME ZONE 'Africa/Cairo')` gives the first instant of that day (01:00 summer time); one charge per Cairo date, never a fixed `+02:00` |
 | Daily charge job runs twice for the same date | Unique `(TenantId, AdmissionId, CensusDate)`: the second insert does nothing |
 | Admit a patient who already has an open admission | `409 ALREADY_ADMITTED` with the existing admission id (same tenant only) |
 | Nurse of branch A assigns a bed of branch B, or of another tenant | `404 BED_NOT_FOUND`; nothing inserted |
@@ -93,7 +93,7 @@ Other stacks: databases without exclusion constraints need a lock on the bed row
 - [ ] `[M]` Twenty parallel admissions into one bed → exactly one stay; the rest 409.
 - [ ] `[M]` Admission and discharge succeed with an unpaid balance (route test).
 - [ ] `[S]` The census job run twice for a date posts each admission once.
-- [ ] `[S]` A transfer at 15:00 is charged at the old rate for that night and the new rate from the next census.
+- [ ] `[S]` A transfer at 15:00 is charged the new rate at the next census; the old rate only for nights that census found in the old bed.
 - [ ] `[A]` A freed bed is offered to the oldest priority request of its ward.
 
 ## Pitfalls

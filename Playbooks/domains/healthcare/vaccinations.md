@@ -2,7 +2,7 @@
 
 - **Situation:** child immunisation (تطعيمات الاطفال) and adult vaccines, the vaccination card, which dose is due next, a dose given too early, doses given at another clinic or a government unit, the vaccine batch and expiry for each dose, multi-dose vials opened in the morning, reminders to parents, travel or Hajj certificates (شهادة تطعيم), "the system shows the dose as due but he already took it".
 - **Skip when:** the clinic gives no vaccines; a national registry owns records and we only print what it returns.
-- **Decision:** the schedule is data (vaccine, dose number, minimum age, recommended age, minimum interval from the previous dose), loaded from the schedule the medical director confirms (for example the Ministry of Health and Population schedule in force) and versioned; due and earliest dates are computed from the birth date and the doses actually recorded, never stored as fixed dates; each administration is an append-only record with product, batch, expiry, site, route and the person who gave it, and our own doses leave stock from that exact batch through the ledger. Schedule content and catch-up rules are clinical facts confirmed by the medical director, never invented; codes and names are defaults when the project has none.
+- **Decision:** the schedule is data (vaccine, dose number, minimum age, recommended age, minimum interval from the previous dose), loaded from the schedule the medical director confirms (for example the national schedule in force) as dated, versioned rows; due and earliest dates are computed from the birth date and the doses actually recorded, never stored as fixed dates; each administration is an append-only record with product, batch, expiry, site, route and the person who gave it, and our own doses leave stock from that exact batch through the ledger. Schedule content and catch-up rules are clinical facts confirmed by the medical director, never invented; codes and names are defaults when the project has none.
 
 ## Levels
 
@@ -54,7 +54,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function RecordDose(Ctx: TCtx, In: { PatientId: string; VaccineId: string; DoseNo: number; BatchId: string; Site: TSite; Route: TRoute; OverrideReason?: string }) {
+export async function RecordDose(Ctx: TCtx, In: { PatientId: string; VaccineId: string; DoseNo: number; BatchId: string; OpenedVialId?: string; Site: TSite; Route: TRoute; OverrideReason?: string }) {
   if (!Number.isInteger(In.DoseNo) || In.DoseNo < 1 || In.DoseNo > 10) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "DoseNo", Code: "out_of_range" }])
   if (In.OverrideReason !== undefined && (In.OverrideReason.length < 3 || In.OverrideReason.length > 500)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "OverrideReason", Code: "length" }])
   return db.transaction(async (Tx) => {
@@ -75,13 +75,13 @@ export async function RecordDose(Ctx: TCtx, In: { PatientId: string; VaccineId: 
     }).onConflictDoNothing({ target: [VaccinationRecords.TenantId, VaccinationRecords.PatientId, VaccinationRecords.VaccineId, VaccinationRecords.DoseNo], where: sql`"VoidedAt" IS NULL` })
       .returning({ Id: VaccinationRecords.Id })
     if (!Dose) throw new AppError("DOSE_ALREADY_RECORDED", 409)
-    await ConsumeDose(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, BatchId: Batch.Id, ProductId: In.VaccineId, ReferenceId: Dose.Id, UserId: Ctx.UserId })
+    await ConsumeDose(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, BatchId: Batch.Id, ProductId: In.VaccineId, OpenedVialId: In.OpenedVialId ?? null, ReferenceId: Dose.Id, UserId: Ctx.UserId })
     return Dose
   })
 }
 ```
 
-Dates are `YYYY-MM-DD` strings in the Cairo calendar, so string comparison is date comparison. `ConsumeDose` decrements an open vial or opens a new one (guarded batch decrement and `Consumption` movement) and throws `409 VIAL_DISCARDED` or `409 OUT_OF_STOCK`, rolling back the record. `GetWritablePatient` applies the patient-records scope and throws `404`. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs).
+Dates are `YYYY-MM-DD` strings in the Cairo calendar, so string comparison is date comparison. `ConsumeDose` with `OpenedVialId` decrements that vial (`WHERE "TenantId" = $t AND "Id" = $v AND "BatchId" = $b AND "DosesLeft" > 0 AND "DiscardAt" > now()`) and throws `409 VIAL_DISCARDED` when no row matches; without it (single-dose product, or the nurse opens a new vial) it issues one unit from the batch by the guarded decrement and a `Consumption` movement, creating the `OpenedVials` row for a multi-dose product, and throws `409 OUT_OF_STOCK`; either error rolls back the record. `GetWritablePatient` applies the patient-records scope and throws `404`. Typechecked against drizzle-orm 0.44.7 (tables and helpers as stubs).
 
 Other stacks: the same partial unique index and date-only arithmetic; never compute ages from timestamps.
 

@@ -25,8 +25,8 @@
 
 ### Standard — adds
 
-- Imports are idempotent: upsert by `(Source, SourceRef)`, store `SourceVersion` and `ImportedAt`; a run takes an advisory lock so two imports never interleave; a field changed by the source is audited (`backend/data/audit-log.md`). A drug the source marks withdrawn moves to `Withdrawn` and its batches to `Recalled` through `domains/inventory/batches-expiry.md`.
-- Public prices are dated rows `DrugPrices(DrugId, PublicPriceMinor, EffectiveFrom date)` (`backend/data/effective-dating.md`); the price printed on the pack is captured per batch at receiving (`Batches.PrintedPriceMinor`). Which one the till charges for old-price stock after an increase is a dated `SystemSettings` row (`PackPriceRule: Printed | Current`) set from the client's pharmacist's and lawyer's answer; never hard-coded.
+- Imports are idempotent: upsert by `(Source, SourceRef)`, store `SourceVersion` and `ImportedAt`; a run holds a session advisory lock on its own direct connection (the leader case of `backend/data/advisory-locks.md`) so two imports never interleave, and upserts in short transactions of 1,000 rows; a field changed by the source is audited (`backend/data/audit-log.md`). A drug the source marks withdrawn moves to `Withdrawn` and its batches to `Recalled` through `domains/inventory/batches-expiry.md`.
+- Public prices are dated rows `DrugPrices(DrugId, PublicPriceMinor, EffectiveFrom date)` (`backend/data/effective-dating.md`); the price printed on the pack is captured per batch at receiving (`Batches.PrintedPriceMinor`). Which one the till charges for old-price stock after an increase is a dated `LegalRules` row (`PackPriceRule: Printed | Current`, `EffectiveFrom`, confirm with the owner's pharmacist/lawyer); never hard-coded.
 - Substitute list: same `CompositionKey`, `Status = 'Active'`, stocked by the tenant; in-stock first (this branch), then name; at most 50. Swapping a prescribed drug for a substitute is recorded on the sale line (`SubstitutedFromProductId`, `SubstitutedBy`) and whether it is allowed without the prescriber is the client's pharmacist's rule.
 - Barcodes are rows `ProductBarcodes(TenantId, ProductId, Barcode)` unique per tenant; a code that maps to two products shows a choice, never picks one silently.
 - Discontinued drugs stay sellable from stock; `Withdrawn` drugs are not (batch recall).
@@ -45,12 +45,12 @@
 | Combination drug imported with ingredients in a different order | Keys are sorted before joining: same key |
 | Imported row with a missing strength | `CompositionKey` null; the drug is sellable but has no substitutes and appears in a "needs pharmacist review" list |
 | Strength typed `"٢٥٠"` mg per `"٥"` ml; or `"0.0001"` mg; or `"1e3"` | First normalised to 50 mg/ml; the other two → `400 STRENGTH_INVALID` |
-| Public price rises today; 12 boxes on the shelf show the old printed price | The till charges per `PackPriceRule`; the batch keeps its printed price; the rule's change is a dated row, audited |
+| Public price rises today; 12 boxes on the shelf show the old printed price | The till charges per the `PackPriceRule` row in force on the sale date (confirmed with the owner's pharmacist/lawyer); the batch keeps its printed price; a rule change is a new dated row, audited |
 | One barcode on two products after an import | Scan returns both for the cashier to choose; a report lists the duplicate |
 | Tenant A requests `/products/:id` or substitutes of a tenant B product | `404 PRODUCT_NOT_FOUND`; the lookup carries `TenantId` |
 | A tenant user calls the master `PATCH /drugs/:id` | `403`; only the import job and platform admins write the master |
 | Data at 100× (300,000 drugs, 200 searches/s) | Search on a trigram GIN index over `NameKey`; substitutes on index `(CompositionKey) WHERE "Status" = 'Active'`; one query per request, `LIMIT 50`, no per-product stock query (one left join) |
-| Twice / parallel: the nightly import is started twice | `pg_try_advisory_lock` fails for the second run, which exits; upserts by `(Source, SourceRef)` make a rerun a no-op |
+| Twice / parallel: the nightly import is started twice | `pg_try_advisory_lock` on the import's dedicated connection fails for the second run, which exits; upserts by `(Source, SourceRef)` make a rerun a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
