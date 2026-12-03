@@ -18,7 +18,7 @@
 
 - Money per `backend/data/money.md`: each `VendorOrders` row stores `SubtotalMinor`, `DiscountMinor`, `ShippingMinor`, `TaxMinor`, `TotalMinor`; the sum over vendor orders equals the order total, enforced by a check in the checkout transaction and a test.
 - A vendor user sees and acts only on `VendorOrders` where `VendorId` is theirs; every vendor endpoint filters by tenant and `VendorId` from the session, never from the URL (`backend/auth/rbac.md`). Customer data shown to a vendor is limited to what shipping needs.
-- Each vendor order has its own status machine (`domains/commerce/order-state-machine.md`); the parent order status is derived (all `Delivered` → `Delivered`, any active → `InProgress`, all cancelled → `Cancelled`), never set by hand.
+- Each vendor order has its own status machine (`domains/commerce/order-state-machine.md`); the parent order status is derived (all cancelled → `Cancelled`; every part not cancelled is `Delivered` → `Delivered`; otherwise `InProgress`), never set by hand.
 - Stock is reserved per vendor's product in the checkout transaction (`domains/inventory/reservations.md`); one vendor out of stock fails the checkout for that line, not silently.
 
 ### Standard — adds

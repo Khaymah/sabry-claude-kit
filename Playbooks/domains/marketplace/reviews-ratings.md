@@ -47,6 +47,7 @@
 | Customer edits 5 stars to 2 | Counters: `RatingSum` −3, `RatingCount` unchanged; average updated in the same transaction |
 | Moderator hides a 1-star review | Counters −1 and −1; un-hiding adds them back once (guarded status update) |
 | Order refunded after the review | Review stays visible but loses "verified purchase" if the owner says so; counters unchanged unless it is hidden |
+| Customer deletes a review, then tries to review the same line again | Delete is a soft delete that keeps the row, so unique `(OrderLineId)` still holds: `409 ALREADY_REVIEWED`; if the owner allows re-review, the old row is restored and edited, never duplicated |
 | Last review deleted, count reaches 0 | Average shown as "no ratings yet", never a division by zero or `NaN` |
 | Review text with an Egyptian phone number to move the sale off-platform | Held `Pending` by the pre-check; not counted until approved |
 | Old products whose counters were computed by a buggy job | One-off backfill from the rows, then the nightly check; mismatches alert, never silent overwrite in production |

@@ -59,7 +59,7 @@
 
 ```ts
 App.get("/.well-known/apple-app-site-association", (C) => C.json({
-  applinks: { details: [{ appIDs: [`${Config.AppleTeamId}.${Config.BundleId}`], components: [{ "/": "/t/*/orders/*" }, { "/": "/t/*/invoices/*" }] }] },
+  applinks: { details: [{ appIDs: [`${Config.AppleTeamId}.${Config.BundleId}`], components: [{ "/": "/t/*/orders/*" }, { "/": "/t/*/invoices/*" }, { "/": "/orders/*" }] }] },
 }))
 
 App.get("/.well-known/assetlinks.json", (C) => C.json([{
@@ -69,7 +69,7 @@ App.get("/.well-known/assetlinks.json", (C) => C.json([{
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 const ROUTES = [
-  { Pattern: new RegExp(`^/t/([a-z0-9-]{1,40})/orders/(${UUID})$`), Screen: "Order" },
+  { Pattern: new RegExp(`^(?:/t/([a-z0-9-]{1,40}))?/orders/(${UUID})$`), Screen: "Order" },
   { Pattern: new RegExp(`^/t/([a-z0-9-]{1,40})/invoices/(${UUID})$`), Screen: "Invoice" },
 ] as const
 
@@ -88,12 +88,12 @@ export async function OpenLink(Url: string) {
   const Link = ParseLink(Url)
   if (!Link) return Navigate("Home", { Notice: "LinkNotSupported" })
   if (!Session.Current) return PendingLinks.Save(Url, 10 * 60_000).then(() => Navigate("Login"))
-  if (Link.TenantSlug !== Session.Current.TenantSlug && !(await Session.SwitchTo(Link.TenantSlug))) return Navigate("NotAvailable")
+  if (Link.TenantSlug && Link.TenantSlug !== Session.Current.TenantSlug && !(await Session.SwitchTo(Link.TenantSlug))) return Navigate("NotAvailable")
   NavigateUnique(Link.Screen, { Id: Link.Id })
 }
 ```
 
-The detail screen loads its data through the API; a `404` or `403` renders `NotAvailable`. The base URL in `ParseLink` lets a path-only push link (`/t/acme/orders/<id>`) go through the same host and route checks; a full URL to another host still fails. `NavigateUnique` skips the push when the same screen and id are already on top.
+The detail screen loads its data through the API; a `404` or `403` renders `NotAvailable`. The base URL in `ParseLink` lets a path-only push link (`/t/acme/orders/<id>`) go through the same host and route checks; a full URL to another host still fails. Legacy `/orders/<id>` links (no tenant segment) match the optional group and load in the current tenant, where the API answers `404` if the order is not there. `NavigateUnique` skips the push when the same screen and id are already on top.
 
 Other stacks: Expo Router and React Navigation `linking` config with the same allow-list; Flutter `go_router` with `redirect` for auth.
 

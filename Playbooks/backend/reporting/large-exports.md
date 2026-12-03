@@ -69,6 +69,7 @@ export async function RunOrdersExport(ExportId: string) {
   const Writer = Storage.OpenWriter(Job.FileKey)
   Writer.write("﻿" + OrderHeader(Job.Locale, Job.TimeZone))
   let Count = 0
+  let Cancelled = false
   await db.transaction(async (Tx) => {
     let After: { CreatedAt: Date; Id: string } | undefined
     for (;;) {
@@ -80,12 +81,17 @@ export async function RunOrdersExport(ExportId: string) {
       for (const R of Rows) Writer.write(OrderCsvLine(R, Job.TimeZone))
       Count += Rows.length
       After = Rows[Rows.length - 1]
-      if (await IsCancelled(ExportId)) return
-      await db.update(Exports).set({ RowCount: Count, Status: "Running" }).where(eq(Exports.Id, ExportId))
+      if (await IsCancelled(Job.TenantId, ExportId)) { Cancelled = true; break }
+      await db.update(Exports).set({ RowCount: Count, Status: "Running" }).where(and(eq(Exports.Id, ExportId), eq(Exports.TenantId, Job.TenantId)))
     }
   }, { isolationLevel: "repeatable read", accessMode: "read only" })
+  if (Cancelled) {
+    await Writer.abort()
+    return Storage.Delete(Job.FileKey)
+  }
   await Writer.end()
-  await db.update(Exports).set({ Status: "Ready", RowCount: Count }).where(and(eq(Exports.Id, ExportId), eq(Exports.Status, "Running")))
+  await db.update(Exports).set({ Status: "Ready", RowCount: Count })
+    .where(and(eq(Exports.Id, ExportId), eq(Exports.TenantId, Job.TenantId), eq(Exports.Status, "Running")))
 }
 
 const OrderCsvLine = (R: TOrderExportRow, Zone: string) =>
@@ -93,7 +99,7 @@ const OrderCsvLine = (R: TOrderExportRow, Zone: string) =>
     .map(CsvCell).join(",") + "\r\n"
 ```
 
-`IsCancelled` and the progress update use `db` (another connection), not `Tx`. A cancelled run stops writing; the cancel handler deletes the partial file. `FormatMinor` splits the `bigint` with the currency exponent; `CsvCell` quotes and applies `SafeCell`.
+`IsCancelled` and the progress update use `db` (another connection), not `Tx`. A cancelled run stops at the next batch, aborts the upload and deletes its own partial file, so no handler races the writer; the `Ready` update is guarded on `Running`, so a cancel that lands after the last batch still never yields `Ready`. `FormatMinor` splits the `bigint` with the currency exponent; `CsvCell` quotes and applies `SafeCell`.
 
 Other stacks: Laravel `LazyCollection` with `cursor()` inside a read-only transaction; Python `server-side cursor` with `itersize`.
 

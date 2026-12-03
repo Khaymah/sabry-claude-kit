@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `CommissionRules(Id, VendorId?, CategoryId?, Bps, FixedMinor, ValidFrom, ValidTo)`; resolution order: vendor + category, vendor, category (nearest ancestor), platform default; overlapping validity for the same key is rejected by `EXCLUDE USING gist (COALESCE("VendorId", '00000000-0000-0000-0000-000000000000') WITH =, COALESCE("CategoryId", '00000000-0000-0000-0000-000000000000') WITH =, tstzrange("ValidFrom", "ValidTo") WITH &&)` (needs `btree_gist`); on the bare nullable columns two default rules could overlap, because `NULL = NULL` is not true.
+- `CommissionRules(Id, VendorId?, CategoryId?, Bps, FixedMinor, ValidFrom, ValidTo)`; resolution order: vendor + category, vendor, category (nearest ancestor), platform default; overlapping validity for the same key is rejected by `EXCLUDE USING gist ("TenantId" WITH =, COALESCE("VendorId", '00000000-0000-0000-0000-000000000000') WITH =, COALESCE("CategoryId", '00000000-0000-0000-0000-000000000000') WITH =, tstzrange("ValidFrom", "ValidTo") WITH &&)` (needs `btree_gist`); on the bare nullable columns two default rules could overlap, because `NULL = NULL` is not true.
 - Rule dates are compared at the order's placement time in `Africa/Cairo`; a promotional rate that ends "on the 31st" ends at the end of that Cairo day.
 - Shipping: no commission on shipping fees unless the owner says so; stored as a separate decision on the rule (`AppliesToShipping`).
 - Discounts: platform-funded discounts do not lower the vendor's commission base (the platform pays them); vendor-funded ones do. The base rule reads `FundedBy` from the allocation, treating a missing flag as platform-funded.

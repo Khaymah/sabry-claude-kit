@@ -24,6 +24,7 @@
 ### Standard — adds
 
 - `ClientEventId` (a UUID generated once per tap on the device) is unique per delivery: a retried or re-synced event hits the constraint and returns 200 with the current state.
+- `Deliveries.StatusAt` holds the `OccurredAt` of the event that set the current status; a `Failed → OutForDelivery` re-attempt applies only when the new event occurred after it.
 - Apply by rank, not arrival: `UPDATE … SET "Status" = $s, "StatusRank" = $r WHERE "StatusRank" < $r AND "Status" NOT IN (finals)`. A lower-rank event is stored in history and ignored for status.
 - `OccurredAt` comes from the device but is clamped: more than 5 minutes in the future → set to `ReceivedAt`; older than the delivery's creation → rejected as `400`. Both times are stored.
 - History and the tracking page sort by `OccurredAt`, then `ReceivedAt`; the UI shows Cairo local time (`backend/data/time-zones.md`).
@@ -43,6 +44,7 @@
 | Offline app syncs `PickedUp`, `OutForDelivery`, `Delivered` in reverse order | All three stored; status ends `Delivered`; history sorted by `OccurredAt` reads in the real order |
 | `OutForDelivery` arrives after `Delivered` | Stored, ignored for status; no customer notification is sent for it |
 | `Failed` then a second attempt the next day | `Failed → OutForDelivery` is allowed by the table; the attempt counter increases; status rank resets only through this explicit transition |
+| The first attempt's `OutForDelivery` syncs late, after `Failed` was applied | Its `OccurredAt` is earlier than the `Failed` event's, so it is history only; a re-attempt needs an `OutForDelivery` that occurred after the failure |
 | Event for a delivery already `Cancelled` | `409 DELIVERY_FINAL` (default code; keep the project's) with the final state; nothing is written and the driver app drops the job |
 | Device clock 2 hours ahead | `OccurredAt` clamped to `ReceivedAt`; both kept; reports use the clamped value |
 | Driver posts an event for a delivery reassigned to someone else | `404` (the delivery is not theirs, `backend/auth/rbac.md`); event not applied |
@@ -68,9 +70,9 @@ export async function PostDeliveryEvent(TenantId: string, DriverId: string, Inpu
       .onConflictDoNothing().returning()
     if (!Event) return Delivery
     if (Finals.includes(Delivery.Status)) throw new AppError("DELIVERY_FINAL", 409)
-    const IsRetry = Delivery.Status === "Failed" && Input.Status === "OutForDelivery"
+    const IsRetry = Delivery.Status === "Failed" && Input.Status === "OutForDelivery" && OccurredAt > Delivery.StatusAt
     if (!IsRetry && Rank[Input.Status] <= Delivery.StatusRank) return Delivery
-    const [Updated] = await Tx.update(Deliveries).set({ Status: Input.Status, StatusRank: Rank[Input.Status] })
+    const [Updated] = await Tx.update(Deliveries).set({ Status: Input.Status, StatusRank: Rank[Input.Status], StatusAt: OccurredAt })
       .where(eq(Deliveries.Id, Delivery.Id)).returning()
     await Tx.insert(Outbox).values({ Topic: "DeliveryStatus", DedupKey: `${Delivery.Id}:${Input.Status}:${Event.Id}`, Payload: { DeliveryId: Delivery.Id, Status: Input.Status } })
     return Updated

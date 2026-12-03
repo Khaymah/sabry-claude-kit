@@ -28,6 +28,7 @@
 
 - `DeviceCredentials (Id, TenantId, UserId, DeviceName, PublicKey, CreatedAt, LastUsedAt, RevokedAt)`; one active credential per user and device.
 - Login: `POST /auth/biometric/challenge` returns a random nonce stored server-side with purpose and a 2-minute expiry; `POST /auth/biometric/verify` consumes it atomically (`DELETE … RETURNING`) and verifies the signature over `Purpose:CredentialId:Nonce` with the stored key.
+- The public key is stored as SPKI DER: Android's `getEncoded()` already is; iOS `SecKeyCopyExternalRepresentation` returns the raw 65-byte point, which the app or server wraps in the P-256 SPKI header (or sends as JWK) before `createPublicKey`.
 - Mobile keystores produce DER-encoded ECDSA P-256 signatures: verify with `node:crypto` (DER by default), or convert to raw `r||s` before WebCrypto.
 - Users see their devices (name, last used) and can revoke one; revocation is effective on the next challenge.
 - Every enrolment, use and revocation writes an audit row (`backend/data/audit-log.md`).

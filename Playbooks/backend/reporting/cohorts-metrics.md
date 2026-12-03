@@ -46,7 +46,7 @@
 | Two first orders of one customer paid in parallel | Relative `LEAST` update: `FirstPaidAt` ends as the earlier time, whichever commits first |
 | First order fully refunded, customer never returns | Stays in the cohort; inactive in later periods |
 | Import of last year's orders adds older purchases | `FirstPaidAt` moves earlier via `LEAST`; old and new cohorts are both recomputed |
-| Order back-dated by an admin from March to January | January and March cohorts' periods marked dirty and recomputed |
+| Order back-dated by an admin from March to January | The customer's cohort is marked dirty and recomputed (activity moves from March to January); if January is now earlier than `FirstPaidAt`, `LEAST` moves the customer to the January cohort and both cohorts are recomputed |
 | Customer erased on request | Anonymised row kept, so cohort sizes don't change; no personal data remains (`backend/data/data-retention.md`) |
 | Current month in the table | Marked `Partial`; percentages shown with the marker |
 | Cohort of 4 customers | Counts shown, percentages hidden (noise threshold 20 by default) |

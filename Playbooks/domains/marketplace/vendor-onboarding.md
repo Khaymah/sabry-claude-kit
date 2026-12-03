@@ -67,7 +67,7 @@ export async function ApproveVendor(TenantId: string, ReviewerId: string, Vendor
           AND D."Status" = 'Approved' AND (D."ExpiresOn" IS NULL OR D."ExpiresOn" >= ${Today}::date))`)
     if (Missing.length) throw new AppError("DOCUMENTS_INCOMPLETE", 409, { Types: Missing.map((M) => M.Type) })
     const [Approved] = await Tx.update(Vendors).set({ Status: "Approved", ApprovedBy: ReviewerId, ApprovedAt: sql`now()` })
-      .where(and(eq(Vendors.Id, VendorId), eq(Vendors.Status, "InReview"))).returning()
+      .where(and(eq(Vendors.Id, VendorId), eq(Vendors.TenantId, TenantId), eq(Vendors.Status, "InReview"))).returning()
     if (!Approved) throw new AppError("INVALID_TRANSITION", 409, { Current: V.Status })
     await Tx.insert(AuditLogs).values({ TenantId, ActorId: ReviewerId, Action: "VendorApproved", EntityType: "Vendor", EntityId: VendorId })
     return Approved

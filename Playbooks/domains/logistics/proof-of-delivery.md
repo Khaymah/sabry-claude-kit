@@ -83,7 +83,7 @@ export async function ConfirmDelivered(TenantId: string, DriverId: string, Input
 }
 ```
 
-`RecordCodCollection` writes the `Collected` cash entry of `domains/logistics/cod-settlement.md` (unique per delivery) in this transaction. A wrong OTP returns from the transaction instead of throwing, and the counter is incremented after the row lock is released: written inside a throwing transaction it would roll back (unlimited guesses), and written on another connection while the lock is held it would wait on itself.
+`RecordCodCollection` writes the `Collected` cash entry of `domains/logistics/cod-settlement.md` (unique per delivery) in this transaction; the `DeliveryEvents` row and outbox row of `domains/logistics/tracking-status.md` are written by the same transaction (left out here). A wrong OTP returns from the transaction instead of throwing, and the counter is incremented after the row lock is released: written inside a throwing transaction it would roll back (unlimited guesses), and written on another connection while the lock is held it would wait on itself.
 
 Other stacks: same order of checks; the failed-try counter must survive the rejection.
 

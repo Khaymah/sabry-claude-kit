@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Commit `Shipments(Id, OrderId, Carrier, Status = 'Requested')` before the outbound call; never call the carrier inside the database transaction (`backend/reliability/outbound-calls.md`).
+- Commit `Shipments(Id, OrderId, PackageId, Carrier, Status = 'Requested')` before the outbound call; never call the carrier inside the database transaction (`backend/reliability/outbound-calls.md`).
 - One active shipment per order package: partial unique index `(PackageId) WHERE "Status" NOT IN ('Cancelled', 'Failed')`.
 - Send our `Shipments.Id` as the carrier's reference or idempotency field (an order with several packages has several shipments, so it replaces the `OrderId` reference of `domains/commerce/shipping.md`; a project that already sends `OrderId` with one shipment per order keeps it); store the carrier's tracking number in a unique `(Carrier, TrackingNumber)` column.
 - Label files are fetched once and stored in private storage (`backend/files/uploads.md`); reprints serve the stored file, they never create a new label.
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Creation runs in a job (`backend/reliability/background-jobs.md`) with `singletonKey = ShipmentId`; retry policy 5 attempts with backoff for timeouts, 5xx and 429.
+- Creation runs in a job (`backend/reliability/background-jobs.md`) with `singletonKey = ShipmentId` on a queue created with `policy: "exclusive"` (on the default `standard` policy pg-boss ignores the key); retry policy 5 attempts with backoff for timeouts, 5xx and 429.
 - Before retrying after an ambiguous failure, call the carrier's lookup-by-reference; if found, adopt that tracking number instead of creating again. If the carrier has no lookup, stop after the first ambiguous failure and send it to a review queue.
 - Carrier 4xx validation errors (bad phone, unserved area, weight over limit) are not retried: status `Failed` with the carrier's message mapped to our error code, shown to staff to fix the address and request again.
 - Cancelling: allowed until the carrier reports pickup; call the carrier's void, then mark `Cancelled`; a void that fails leaves the shipment `CancelRequested` for a retry job, never `Cancelled` with a live label.
@@ -57,9 +57,9 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function CreateLabelJob(ShipmentId: string) {
+export async function CreateLabelJob(TenantId: string, ShipmentId: string) {
   const [S] = await db.update(Shipments).set({ Status: "Creating", Attempts: sql`${Shipments.Attempts} + 1` })
-    .where(and(eq(Shipments.Id, ShipmentId), inArray(Shipments.Status, ["Requested", "Creating"]))).returning()
+    .where(and(eq(Shipments.Id, ShipmentId), eq(Shipments.TenantId, TenantId), inArray(Shipments.Status, ["Requested", "Creating"]))).returning()
   if (!S) return
   const Carrier = Carriers[S.Carrier]
   if (S.Attempts > 1) {
@@ -71,7 +71,7 @@ export async function CreateLabelJob(ShipmentId: string) {
     await StoreLabel(S, Created)
   } catch (Err) {
     if (Err instanceof CarrierValidationError) {
-      await db.update(Shipments).set({ Status: "Failed", FailureCode: Err.Code }).where(eq(Shipments.Id, S.Id))
+      await db.update(Shipments).set({ Status: "Failed", FailureCode: Err.Code }).where(and(eq(Shipments.Id, S.Id), eq(Shipments.TenantId, S.TenantId)))
       return
     }
     throw Err
@@ -81,7 +81,7 @@ export async function CreateLabelJob(ShipmentId: string) {
 async function StoreLabel(S: TShipment, Created: TCarrierShipment) {
   const FileId = await SaveLabelFile(S.TenantId, S.Id, await Carriers[S.Carrier].GetLabel(S.TenantId, Created.TrackingNumber))
   await db.update(Shipments).set({ Status: "LabelCreated", TrackingNumber: Created.TrackingNumber, LabelFileId: FileId })
-    .where(and(eq(Shipments.Id, S.Id), eq(Shipments.Status, "Creating")))
+    .where(and(eq(Shipments.Id, S.Id), eq(Shipments.TenantId, S.TenantId), eq(Shipments.Status, "Creating")))
 }
 ```
 

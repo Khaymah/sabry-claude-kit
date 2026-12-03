@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Nothing returns to sellable stock before a person inspects it at the hub; restock only at inspection, never on pickup or approval. When `domains/commerce/returns.md` restocks on its `Received` step, inspection at the hub *is* that step: one guarded update records the condition and the grade and writes one stock movement; never restock in both places.
-- Disposition is one of a fixed list: `Restock`, `Refurbish`, `ReturnToVendor`, `WriteOff`; each writes its stock movement with that reason in the same transaction (`domains/inventory/stock-ledger.md`).
+- Disposition is one of a fixed list: `Restock`, `Refurbish`, `ReturnToVendor`, `WriteOff`, plus `Quarantine`, which the system sets on a serial or content mismatch; each writes its stock movement with that reason in the same transaction (`domains/inventory/stock-ledger.md`).
 - Setting the disposition is a guarded update `WHERE "Status" = 'AtHub'`, so a replay or two inspectors cannot restock the same unit twice.
 - The refund decision follows `domains/commerce/returns.md`; inspection only records the condition and evidence the refund rule reads.
 
@@ -64,7 +64,7 @@ export async function DisposeReturnItem(TenantId: string, InspectorId: string, I
     if (!Item) throw new AppError("ALREADY_INSPECTED", 409)
     if (Input.Grade !== "A" && !Input.PhotoIds.length) throw new AppError("PHOTOS_REQUIRED", 422)
     if (!Input.SerialMatches) {
-      await Tx.update(ReturnItems).set({ Disposition: "Quarantine" }).where(eq(ReturnItems.Id, Item.Id))
+      await Tx.update(ReturnItems).set({ Disposition: "Quarantine" }).where(and(eq(ReturnItems.Id, Item.Id), eq(ReturnItems.TenantId, TenantId)))
       await Tx.insert(Cases).values({ TenantId, Kind: "SerialMismatch", ReferenceId: Item.Id })
       return Item
     }

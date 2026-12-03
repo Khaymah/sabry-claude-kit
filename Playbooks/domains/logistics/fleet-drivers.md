@@ -25,7 +25,7 @@
 
 - Document states: `Pending → Approved | Rejected`; rejection requires a reason shown to the driver; reviewers cannot approve their own uploads; review actions are audited (`backend/data/audit-log.md`).
 - Required document types are configuration per tenant and vehicle type; adding a new required type does not suspend existing drivers at once: they get a deadline (`GraceUntil`), then the daily job suspends them.
-- Daily job (Cairo morning, `backend/reliability/background-jobs.md`): reminders at 30, 7 and 1 days before expiry; on expiry the driver moves to `Suspended` with reason `DocumentExpired`, and open unpicked jobs return to unassigned.
+- Daily job (Cairo morning, `backend/reliability/background-jobs.md`): reminders at 30, 7 and 1 days before expiry; on expiry the driver moves to `Suspended` with reason `DocumentExpired`, his open shift ends, and open unpicked jobs return to unassigned.
 - Shifts: `Shifts(DriverId, StartsAt, EndsAt, Status)` with `EXCLUDE USING gist ("DriverId" WITH =, tstzrange("StartsAt", "EndsAt") WITH &&) WHERE ("Status" <> 'Cancelled')` (needs the `btree_gist` extension), so one driver's live shifts never overlap; starting a shift is a guarded update that also checks eligibility.
 - Online status is a heartbeat (`LastSeenAt`); a driver silent for more than N minutes (default 5) counts as offline for new assignments, without changing his shift.
 - A driver can go offline only when he holds no picked-up deliveries, or by handing them over (`domains/logistics/delivery-assignment.md`).
@@ -69,7 +69,7 @@ export async function StartShift(TenantId: string, DriverId: string, ShiftId: st
         AND (${Driver.GraceUntil}::date IS NULL OR ${Driver.GraceUntil}::date < ${Today}::date OR R."CreatedAt" < ${Driver.CreatedAt})`)
     if (Missing.length) throw new AppError("DOCUMENTS_MISSING", 409, { Types: Missing.map((M) => M.Type) })
     const [Shift] = await Tx.update(Shifts).set({ Status: "Open", StartedAt: Now })
-      .where(and(eq(Shifts.Id, ShiftId), eq(Shifts.DriverId, DriverId), eq(Shifts.Status, "Scheduled"))).returning()
+      .where(and(eq(Shifts.Id, ShiftId), eq(Shifts.TenantId, TenantId), eq(Shifts.DriverId, DriverId), eq(Shifts.Status, "Scheduled"))).returning()
     if (!Shift) throw new AppError("SHIFT_NOT_STARTABLE", 409)
     return Shift
   })

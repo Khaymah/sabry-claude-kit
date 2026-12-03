@@ -18,7 +18,7 @@
 
 - One open dispute per vendor order: partial unique index `(VendorOrderId) WHERE "Status" NOT IN ('Resolved', 'Withdrawn')`.
 - Only the buyer of that order opens it, within the dispute window (default 30 Cairo days after delivery or after the promised date for non-delivery); the vendor and staff see it through tenant and role filters (`backend/auth/rbac.md`).
-- The disputed amount is validated: positive integer minor units, not more than what is still refundable on that vendor order (`backend/data/money.md`); otherwise `400` or `409`.
+- The disputed amount is validated: positive integer minor units, not more than what is still refundable on that vendor order (`backend/data/money.md`); a malformed or non-positive amount is `400`, more than refundable is `409 AMOUNT_EXCEEDS_REFUNDABLE` (default codes; keep the project's).
 - Refunds from a dispute go through the same refund function as returns, with the payment row locked, so a return and a dispute on the same order cannot together refund more than was paid.
 
 ### Standard — adds

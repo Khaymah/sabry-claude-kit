@@ -45,9 +45,9 @@
 | Case | Expected behaviour |
 |---|---|
 | No network in a tunnel for 8 minutes | Points buffered and sent in order later; history uses `RecordedAt`; the map shows "last seen 8 min ago" |
-| Same batch resent after a timeout | Unique `(DeviceId, DeviceSeq)`: no duplicate points; response lists the highest stored sequence |
+| Same batch resent after a timeout | Unique `(DeviceId, DeviceSeq)` (plus `RecordedAt` once the table is partitioned; a resent point carries the same value): no duplicate points; response lists the highest stored sequence |
 | Late batch older than the current position | Stored in history; `CurrentLocations` unchanged |
-| Point with accuracy 1,500 m | Dropped from tracking; counts as a gap if nothing better arrives |
+| Point with accuracy 1,500 m | Dropped from the batch (the rest of the batch is stored); counts as a gap if nothing better arrives |
 | Device clock 2 hours ahead | Points over 5 min in the future rejected; the app is told to resync time |
 | Shift ended by the dispatcher while the app still tracks | Upload returns `409 SHIFT_ENDED`; the app stops tracking and discards later points |
 | Driver downgrades permission to "while using" | The app detects it, shows a banner, and the server records a gap |
@@ -65,7 +65,7 @@ const PointSchema = z.object({
   RecordedAt: z.string().datetime({ offset: true }).transform((V) => new Date(V)),
   Lat: z.number().min(-90).max(90),
   Lng: z.number().min(-180).max(180),
-  AccuracyM: z.number().nonnegative().max(100),
+  AccuracyM: z.number().nonnegative(),
 }).refine((P) => P.Lat !== 0 || P.Lng !== 0)
 
 const BatchSchema = z.object({ DeviceId: z.string().uuid(), Points: z.array(PointSchema).min(1).max(500) })
@@ -76,7 +76,7 @@ App.post("/location/batch", RequireAuth, async (C) => {
   const Body = BatchSchema.parse(await C.req.json())
   const Device = await LoadOwnDevice(User, Body.DeviceId)
   if (!(await HasActiveShift(User.TenantId, User.Id))) throw new AppError("SHIFT_ENDED", 409)
-  const Points = Body.Points.filter((P) => P.RecordedAt.getTime() <= Now.getTime() + 300_000 && P.RecordedAt.getTime() >= Now.getTime() - 86_400_000)
+  const Points = Body.Points.filter((P) => P.AccuracyM <= 100 && P.RecordedAt.getTime() <= Now.getTime() + 300_000 && P.RecordedAt.getTime() >= Now.getTime() - 86_400_000)
   if (Points.length) {
     await db.insert(LocationPoints).values(Points.map((P) => ({ ...P, TenantId: User.TenantId, UserId: User.Id, DeviceId: Device.Id, ReceivedAt: Now }))).onConflictDoNothing()
     const Last = Points.reduce((A, B) => (A.RecordedAt > B.RecordedAt ? A : B))

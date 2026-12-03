@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Handover is a `CashHandovers(Id, DriverId, HubId, ExpectedMinor, CountedMinor, Status, CashierId)` row: the system lists the open collections (expected), the cashier enters the counted cash, both see the difference before confirming.
+- Handover is a `CashHandovers(Id, DriverId, HubId, CollectionIds, ExpectedMinor, CountedMinor, Status, CashierId)` row: the system snapshots the open collections and their sum (expected) when counting starts, the cashier enters the counted cash, both see the difference before confirming.
 - Confirming a handover, in one transaction: mark its collections settled with a guarded `UPDATE … WHERE "HandoverId" IS NULL`, insert a `HandedOver` entry for the counted amount, and a `Shortage` (negative difference) or `Overage` entry for the rest.
 - A shortage stays an open receivable on the driver until a supervisor decides: driver pays it in cash, it is deducted from earnings (a ledger entry in `domains/fintech/payouts.md` terms), or it is written off with a reason. No automatic deduction without that decision.
 - Partial collection (customer pays less, owner allows it): the collected amount and a reason are recorded; the order's unpaid balance stays open; the driver is not short for the difference.
@@ -72,7 +72,7 @@ export async function ConfirmHandover(TenantId: string, HandoverId: string, Cash
     await Tx.update(Drivers).set({ CashInHandMinor: sql`${Drivers.CashInHandMinor} - ${H.ExpectedMinor}` })
       .where(and(eq(Drivers.Id, H.DriverId), eq(Drivers.TenantId, TenantId)))
     await Tx.update(DriverCashEntries).set({ HandoverId: H.Id })
-      .where(and(eq(DriverCashEntries.DriverId, H.DriverId), eq(DriverCashEntries.Kind, "Collected"), inArray(DriverCashEntries.Id, H.CollectionIds), isNull(DriverCashEntries.HandoverId)))
+      .where(and(eq(DriverCashEntries.TenantId, TenantId), eq(DriverCashEntries.DriverId, H.DriverId), eq(DriverCashEntries.Kind, "Collected"), inArray(DriverCashEntries.Id, H.CollectionIds), isNull(DriverCashEntries.HandoverId)))
     return H
   })
 }

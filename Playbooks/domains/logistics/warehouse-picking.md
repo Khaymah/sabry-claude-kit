@@ -18,13 +18,13 @@
 
 - Stock changes go through the stock ledger (`domains/inventory/stock-ledger.md`); picking moves quantity from `Reserved` on the bin to `Picked`, it never writes an absolute quantity.
 - A scan is checked on the server: barcode → SKU (several barcodes per SKU allowed, unique per tenant); a SKU not on the task is `422 WRONG_ITEM` (default code; keep the project's) and changes nothing.
-- Picked quantity per task is raised by a conditional update: `UPDATE … SET "PickedQty" = "PickedQty" + $n WHERE "Id" = $t AND "PickedQty" + $n <= "ExpectedQty"`; no row → `409 OVER_PICK`.
+- Picked quantity per task is raised by a conditional update: `UPDATE … SET "PickedQty" = "PickedQty" + $n WHERE "Id" = $t AND "TenantId" = $tenant AND "PickedQty" + $n <= "ExpectedQty"`; no row → `409 OVER_PICK`.
 - Quantities are integers in the SKU's base unit; a case barcode maps to its pack size (e.g. 12) on the server.
 
 ### Standard — adds
 
 - `PickTasks(Id, OrderLineId, SkuId, BinId, ExpectedQty, PickedQty, ShortQty, Status, PickerId)`; an order is ready to pack when every task is `Done` or `Short` with an approved outcome.
-- Claiming a task is a guarded update `WHERE "PickerId" IS NULL AND "Status" = 'Open'`; two pickers never work the same task.
+- Claiming a task is a guarded update `SET "PickerId" = $me, "Status" = 'InProgress' WHERE "PickerId" IS NULL AND "Status" = 'Open'`; two pickers never work the same task.
 - Scans carry a client scan id (unique per task), so a re-sent scan after a network drop is counted once.
 - Short pick: the picker enters what was found and a reason (`BinEmpty`, `Damaged`, `NotFound`); the task becomes `Short` with `ShortQty`, the missing quantity is released from the bin's reservation and a cycle count task for that bin is created in the same transaction.
 - After a short pick, the system tries another bin with available stock and adds a new task; if none, the line goes to the order's exception flow (partial ship, backorder, or cancel the line) chosen by staff or by the owner's rule.
@@ -67,7 +67,7 @@ export async function RecordScan(TenantId: string, PickerId: string, TaskId: str
     if (!Scan) return Task
     const [Updated] = await Tx.update(PickTasks)
       .set({ PickedQty: sql`${PickTasks.PickedQty} + ${Code.PackSize}` })
-      .where(and(eq(PickTasks.Id, TaskId), sql`${PickTasks.PickedQty} + ${Code.PackSize} <= ${PickTasks.ExpectedQty}`))
+      .where(and(eq(PickTasks.Id, TaskId), eq(PickTasks.TenantId, TenantId), sql`${PickTasks.PickedQty} + ${Code.PackSize} <= ${PickTasks.ExpectedQty}`))
       .returning()
     if (!Updated) throw new AppError("OVER_PICK", 409)
     await MoveStock(Tx, { TenantId, BinId: Task.BinId, SkuId: Task.SkuId, Quantity: Code.PackSize, From: "Reserved", To: "Picked", ReferenceType: "PickTask", ReferenceId: TaskId })

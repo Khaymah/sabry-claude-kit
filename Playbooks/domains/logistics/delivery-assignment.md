@@ -26,7 +26,7 @@
 - `DeliveryAssignments(Id, DeliveryId, DriverId, Status, OfferedAt, AcceptedAt, EndedAt, EndReason)` with a partial unique index on `(DeliveryId) WHERE "EndedAt" IS NULL`: two active assignments for one delivery cannot exist.
 - Reassign in one transaction: end the current assignment with a guarded `UPDATE … WHERE "EndedAt" IS NULL AND "DriverId" = $old`, insert the new one. If the old driver already moved it to `PickedUp`, reassign is `409 DELIVERY_IN_PROGRESS` unless a supervisor forces a handover, which records both drivers.
 - The dispatcher board sends the `Version` it saw; a stale version is `409 EDIT_CONFLICT` with the current state (`backend/data/concurrency.md`).
-- Driver capacity (max open deliveries, max weight) is checked with a conditional increment on `Drivers.OpenCount`, never by counting in JS; the COD cash limit is checked the same way against expected cash and answers `409 DRIVER_CASH_LIMIT` (`domains/logistics/cod-settlement.md`).
+- Driver capacity (max open deliveries, max weight) is checked with a conditional increment on `Drivers.OpenCount`, never by counting in JS, and decremented in the same transaction when the delivery is delivered, failed, rejected or unassigned; the COD cash limit is checked the same way against expected cash and answers `409 DRIVER_CASH_LIMIT` (`domains/logistics/cod-settlement.md`).
 - Rejecting a job ends the assignment with `EndReason = 'Rejected'` and returns the delivery to `Unassigned` in the same transaction; the same driver is not re-offered it automatically.
 - Notify the driver after commit through the outbox (`domains/messaging/push.md`); a lost push never undoes the assignment.
 
@@ -45,7 +45,7 @@
 | Reassign after the old driver scanned pickup | `409 DELIVERY_IN_PROGRESS`; supervisor handover records both drivers and who holds the parcel and the COD cash |
 | Driver's shift ends with 3 open deliveries | Shift end is blocked or the deliveries return to `Unassigned` with reason `ShiftEnded`; never silently left on an off-duty driver |
 | Driver suspended (document expired) while holding jobs | Open, not-yet-picked-up jobs return to `Unassigned`; picked-up ones stay and alert the supervisor |
-| Driver id from another tenant sent by the dispatcher | `404` for the driver; no assignment |
+| Driver id from another tenant sent by the dispatcher | The tenant-filtered driver update matches no row → `409 DRIVER_NOT_AVAILABLE`, the same answer as an unknown driver, so nothing leaks; no assignment |
 | Assignment at 23:55 Cairo on the last day of a shift schedule | Shift validity checked on `timestamptz` against the shift's Cairo window, not the server's UTC date |
 | Data at 100×: 50k open deliveries, 2k drivers | Board reads by index `(TenantId, Status, ZoneId)` with pagination; assignment touches two rows; no full-table scan per assign |
 | Twice / parallel: the driver app retries "accept" after a timeout | The second accept finds the assignment already `Accepted` by this driver and returns 200 with the same state |
@@ -59,7 +59,7 @@ export async function AssignDelivery(TenantId: string, DeliveryId: string, Drive
     const [Driver] = await Tx.update(Drivers)
       .set({ OpenCount: sql`${Drivers.OpenCount} + 1` })
       .where(and(eq(Drivers.Id, DriverId), eq(Drivers.TenantId, TenantId), eq(Drivers.Status, "Active"), lt(Drivers.OpenCount, Drivers.MaxOpen),
-        sql`EXISTS (SELECT 1 FROM "Shifts" S WHERE S."DriverId" = ${Drivers.Id} AND S."Status" = 'Open')`))
+        sql`EXISTS (SELECT 1 FROM "Shifts" S WHERE S."DriverId" = ${Drivers.Id} AND S."TenantId" = ${TenantId} AND S."Status" = 'Open')`))
       .returning({ Id: Drivers.Id })
     if (!Driver) throw new AppError("DRIVER_NOT_AVAILABLE", 409)
     const [Delivery] = await Tx.update(Deliveries)

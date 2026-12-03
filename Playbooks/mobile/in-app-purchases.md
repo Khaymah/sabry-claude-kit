@@ -87,7 +87,7 @@ App.post("/iap/verify", RequireAuth, async (C) => {
 })
 ```
 
-`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted. The acknowledge job is enqueued even on a replay (`Granted` empty), so a crash between the grant and the enqueue is repaired by the app's next report.
+`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted. The acknowledge queue is created with `policy: "exclusive"`, or pg-boss ignores the `singletonKey` (`backend/reliability/background-jobs.md`). The acknowledge job is enqueued even on a replay (`Granted` empty), so a crash between the grant and the enqueue is repaired by the app's next report.
 
 Other stacks: RevenueCat or Adapty can own verification and notifications; then our server consumes their signed webhooks with the same unique keys and entitlement table.
 

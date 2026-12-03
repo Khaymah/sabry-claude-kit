@@ -40,7 +40,7 @@
 | Field becomes required in requests | Old clients get a server-side default where safe; otherwise new version |
 | New order status added | Old app versions receive it mapped to the closest known status, or the app shows a generic label |
 | Critical security fix requires breaking old apps | `MinVersion` raised immediately; the upgrade screen explains why |
-| App version header missing | Treated as the oldest supported version, not as the newest |
+| App version header missing | Treated as older than any supported version: `426` with the upgrade details, never as the newest |
 | 100×: many app versions in the wild | Usage dashboard per version; support window enforced by `MinVersion` |
 | Twice / parallel: v1 and v2 write the same data | Both go through the same service and invariants; only shapes differ |
 

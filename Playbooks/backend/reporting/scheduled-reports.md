@@ -69,6 +69,8 @@ export function YesterdayLabel(Now: Date, Zone: string) {
   return [Prev.getUTCFullYear(), Prev.getUTCMonth() + 1, Prev.getUTCDate()].map((N, I) => String(N).padStart(I ? 2 : 4, "0")).join("-")
 }
 
+await Boss.createQueue("GenerateReport", { policy: "exclusive", retryLimit: 5, retryBackoff: true })
+
 export async function DispatchDueReports(Now: Date) {
   const Due = await db.select().from(ReportSchedules)
     .where(and(eq(ReportSchedules.IsActive, true), lte(ReportSchedules.NextRunAt, Now)))
@@ -79,15 +81,15 @@ export async function DispatchDueReports(Now: Date) {
       .values({ TenantId: S.TenantId, ScheduleId: S.Id, PeriodLabel: Label, PeriodStart: Start, PeriodEnd: End, Status: "Pending" })
       .onConflictDoNothing()
       .returning({ Id: ReportRuns.Id })
-    if (Run) await Boss.send("GenerateReport", { RunId: Run.Id }, { singletonKey: `Report:${Run.Id}`, retryLimit: 5, retryBackoff: true })
-    await db.update(ReportSchedules).set({ NextRunAt: NextLocalRun(S, Now) }).where(eq(ReportSchedules.Id, S.Id))
+    if (Run) await Boss.send("GenerateReport", { RunId: Run.Id }, { singletonKey: `Report:${Run.Id}` })
+    await db.update(ReportSchedules).set({ NextRunAt: NextLocalRun(S, Now) }).where(and(eq(ReportSchedules.Id, S.Id), eq(ReportSchedules.TenantId, S.TenantId)))
   }
 }
 
 await Boss.schedule("DispatchReports", "*/5 * * * *")
 ```
 
-`GenerateReport` loads the run and reads `PeriodStart` and `PeriodEnd` from it (never from the clock or the current zone) and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
+`GenerateReport` loads the run and reads `PeriodStart` and `PeriodEnd` from it (never from the clock or the current zone) and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. The `singletonKey` dedupes only because the queue is created with a policy (`backend/reliability/background-jobs.md`). A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
 
 Other stacks: BullMQ repeatable jobs with `tz`; Laravel scheduler `->timezone('Africa/Cairo')` plus the same unique run table.
 

@@ -19,7 +19,7 @@
 - Routing is explicit per call (`ReportDb` vs `db`), never automatic by SQL verb; writes and reads that decide a write (stock, balance, permission after a change, idempotency checks) always use the primary.
 - Tenant and scope filters apply on the replica and in the warehouse exactly as on the primary; RLS settings are set per transaction on the replica connection too (`backend/data/multi-tenancy.md`).
 - Reporting connections use a read-only role with `statement_timeout` (default 60 s for reports, longer only for export jobs) and their own pool.
-- Report responses carry `AsOf`: `now()` on the primary, `pg_last_xact_replay_timestamp()` on the replica.
+- Report responses carry `AsOf`: `now()` on the primary and on a replica that has replayed everything it received; `pg_last_xact_replay_timestamp()` on a replica that is behind.
 
 ### Standard — adds
 
@@ -63,7 +63,8 @@ export const db = drizzle(postgres(Bun.env.DATABASE_URL!, { max: 20 }))
 export const ReportDb = drizzle(postgres(Bun.env.REPORT_DATABASE_URL!, { max: 5, connection: { statement_timeout: 60_000 } }))
 
 export async function ReplicaAsOf() {
-  const [Row] = await ReportDb.execute<{ AsOf: Date | null }>(sql`SELECT pg_last_xact_replay_timestamp() AS "AsOf"`)
+  const [Row] = await ReportDb.execute<{ AsOf: Date | null }>(sql`
+    SELECT CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN now() ELSE pg_last_xact_replay_timestamp() END AS "AsOf"`)
   return Row?.AsOf ?? new Date()
 }
 
@@ -86,7 +87,7 @@ export async function SyncOrders() {
 }
 ```
 
-`pg_last_xact_replay_timestamp()` returns `null` on the primary, hence the fallback. The overlap is applied once per run, then batches page on the exact `(UpdatedAt, Id)`. The sync reads the replica, so the overlap must exceed the replica lag: the job skips its run while lag is above the overlap.
+The LSN functions and `pg_last_xact_replay_timestamp()` return `null` on the primary, hence the fallback; a caught-up replica on a quiet primary reports `now()`, not the time of the last write. The overlap is applied once per run, then batches page on the exact `(UpdatedAt, Id)`. The sync reads the replica, so the overlap must exceed the replica lag: the job skips its run while lag is above the overlap.
 
 Other stacks: Laravel `read`/`write` connections with `sticky => true` (read-your-writes); Prisma `readReplicas` extension with `$primary()` for the exceptions.
 
