@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Accounts.CashFlowClass` in (`Cash`, `WorkingCapital`, `NonCash`, `Investing`, `Financing`) plus `CashFlowLine` (the label, e.g. "Change in trade receivables"); set on every Asset, Liability and Equity posting account.
-- `Cash` = cash on hand, current accounts and deposits the accountant treats as cash equivalents (`IsCashEquivalent`); transfers between two `Cash` accounts never appear in the statement.
+- `CashFlowClass = 'Cash'` marks cash on hand, current accounts and the deposits the accountant treats as cash equivalents; transfers between two `Cash` accounts never appear in the statement.
 - Movement per account = posted debits − credits over `[From, To]` by `EntryDate` (tenant zone), read from `AccountPeriodBalances` for whole periods plus lines for partial ones (`domains/accounting/trial-balance-reports.md`).
 - Net profit = Income − Expense over the range; each classified account contributes −movement (an asset increase uses cash, a liability increase brings cash).
 - Proof: the four sections must equal the movement of `Cash` accounts; otherwise the response carries `Unbalanced: true`, the difference and the accounts with movement and no classification, and an alert fires.
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Entries with `SourceType` `YearClose` and `Opening` are excluded from all movements, or a range that crosses year-end shows net profit twice (once in P&L, once in retained earnings) and opening balances as cash inflows.
-- Unrealised FX on `Cash` accounts (`SourceType = 'FxRevaluation'`, `domains/accounting/fx-revaluation.md`) is removed from operating and shown as "Effect of exchange rate changes on cash".
+- Every non-cash line of an `FxRevaluation` entry (`domains/accounting/fx-revaluation.md`) goes to "Effect of exchange rate changes on cash": the revaluation of a cash account shows there, the revaluation of a receivable nets to zero, and operating holds no unrealised FX. Net profit is still shown in full; operating starts from it and removes the disposal gain and the unrealised FX as adjustments.
 - Non-cash investing: an asset bought on credit is posted against an `AssetPayables` account classified `Investing`, so the asset and the unpaid amount net out; the paid part shows as investing outflow when paid. A note lists the non-cash amount.
 - Accumulated depreciation and amortisation accounts are `NonCash`, so the expense is added back. Every line of an `AssetDisposal` entry other than cash (cost, accumulated depreciation, gain or loss) is treated as `Investing`, so investing shows the proceeds and operating is untouched (`domains/accounting/fixed-assets.md`).
 - Interest and dividends paid or received: classification is a tenant setting confirmed by the accountant (operating or financing / investing); default operating for interest, financing for dividends paid.
@@ -50,7 +50,7 @@
 | USD bank revalued +35,000.00 at month end | Operating excludes it; "Effect of exchange rate changes" shows 35,000.00; proof holds |
 | Account "Shareholder current account" created this year with no class | Statement returned with `Unbalanced: true` naming the account; alert; never plugged into operating |
 | Old rows: opening balances imported as an `Opening` entry on go-live day | Excluded from movements; opening cash comes from balances before `From` |
-| Data at 100×: yearly statement over 20M lines and 3,000 accounts | One grouped query on the period summary joined to `Accounts` by class; lines read only for partial edge periods and excluded source types via `(TenantId, SourceType, EntryDate)` |
+| Data at 100×: yearly statement over 20M lines and 3,000 accounts | Whole periods from `AccountPeriodBalances` joined to `Accounts` by class; lines read only for the partial edge periods and for entries of the four special source types, through an index `JournalEntries (TenantId, SourceType, EntryDate)`; over a few seconds it runs as a job (`backend/reliability/background-jobs.md`) |
 | `TenantId` in the query, `From` after `To`, or a 10-year range | Tenant from the session only; 400 `VALIDATION_FAILED` for the dates |
 | Twice / parallel: statement built while postings commit | One `REPEATABLE READ` read-only transaction; all sections come from one snapshot, so the proof holds |
 
@@ -59,28 +59,32 @@
 ```ts
 export async function CashFlow(TenantId: string, From: string, To: string) {
   return db.transaction(async (Tx) => {
-    const Rows = await Tx.execute<{ Class: string | null; Line: string; MoveMinor: string }>(sql`
-      SELECT CASE WHEN A."Type" IN ('Income', 'Expense') AND E."SourceType" <> 'AssetDisposal' THEN 'Profit'
-                  WHEN E."SourceType" = 'AssetDisposal' AND A."CashFlowClass" IS DISTINCT FROM 'Cash' THEN 'Investing'
+    const Rows = await Tx.execute<{ Class: string | null; IsPnl: boolean; Line: string; MoveMinor: string }>(sql`
+      SELECT CASE WHEN A."CashFlowClass" = 'Cash' THEN 'Cash'
+                  WHEN E."SourceType" = 'AssetDisposal' THEN 'Investing'
+                  WHEN E."SourceType" = 'FxRevaluation' THEN 'FxEffect'
+                  WHEN A."Type" IN ('Income', 'Expense') THEN 'Profit'
                   ELSE A."CashFlowClass" END AS "Class",
+             A."Type" IN ('Income', 'Expense') AS "IsPnl",
              COALESCE(A."CashFlowLine", A."Name") AS "Line", SUM(L."DebitMinor" - L."CreditMinor")::text AS "MoveMinor"
       FROM "JournalLines" L
       JOIN "JournalEntries" E ON E."TenantId" = L."TenantId" AND E."Id" = L."EntryId"
       JOIN "Accounts" A ON A."TenantId" = L."TenantId" AND A."Id" = L."AccountId"
       WHERE L."TenantId" = ${TenantId} AND E."Status" = 'Posted' AND E."EntryDate" BETWEEN ${From}::date AND ${To}::date
         AND E."SourceType" NOT IN ('YearClose', 'Opening')
-      GROUP BY 1, 2`)
-    const Sum = (Classes: (string | null)[], Sign: bigint) => Rows.filter((R) => Classes.includes(R.Class)).reduce((S, R) => S + Sign * BigInt(R.MoveMinor), 0n)
-    const NetProfit = Sum(["Profit"], -1n)
-    const Sections = { Operating: NetProfit + Sum(["WorkingCapital", "NonCash"], -1n), Investing: Sum(["Investing"], -1n), Financing: Sum(["Financing"], -1n) }
-    const CashMove = Sum(["Cash"], 1n)
-    const Difference = CashMove - Sections.Operating - Sections.Investing - Sections.Financing
-    return { From, To, NetProfit, Sections, CashMove, Unbalanced: Difference !== 0n, Difference, Unclassified: Rows.filter((R) => R.Class === null) }
+      GROUP BY 1, 2, 3`)
+    const Inflow = (Pick: (R: (typeof Rows)[number]) => boolean) => Rows.filter(Pick).reduce((S, R) => S - BigInt(R.MoveMinor), 0n)
+    const In = (...Classes: string[]) => Inflow((R) => R.Class !== null && Classes.includes(R.Class))
+    const NetProfit = Inflow((R) => R.IsPnl)
+    const Sections = { Operating: In("Profit", "WorkingCapital", "NonCash"), Investing: In("Investing"), Financing: In("Financing"), FxEffect: In("FxEffect") }
+    const CashMove = -In("Cash")
+    const Difference = CashMove - Sections.Operating - Sections.Investing - Sections.Financing - Sections.FxEffect
+    return { From, To, NetProfit, NonOperatingPnl: In("Profit") - NetProfit, Sections, CashMove, Unbalanced: Difference !== 0n, Difference, Unclassified: Rows.filter((R) => R.Class === null) }
   }, { isolationLevel: "repeatable read", accessMode: "read only" })
 }
 ```
 
-The example reads lines directly for brevity; at volume the whole-period part comes from `AccountPeriodBalances` minus the excluded entries' lines. The FX-effect split and the line-level detail use the same rows grouped by `CashFlowLine`. Amounts leave the API in the project's money type.
+Tested on PostgreSQL 16 with a sale, a collection, depreciation, a disposal at a gain, a car bought partly on credit, a USD revaluation, a loan and a closing entry: operating, investing, financing and FX effect summed exactly to the cash movement. Operating = net profit + `NonOperatingPnl` (disposal gains and unrealised FX taken out) + working-capital and non-cash changes. The example reads lines directly for brevity; at volume the whole-period part comes from `AccountPeriodBalances` and only the special entries' lines are read. Line-level detail uses the same rows grouped by `Line`. Amounts leave the API in the project's money type.
 
 ## Verify
 

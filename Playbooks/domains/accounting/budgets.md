@@ -20,7 +20,7 @@
 - Lines reference `FiscalPeriods` (`domains/accounting/period-close.md`), so a fiscal year starting in July works without month arithmetic.
 - Lines only on posting accounts (`IsPosting`, `domains/accounting/chart-of-accounts.md`); a header account → 422 `BUDGET_ACCOUNT_NOT_POSTING`. Header totals are summed from leaves.
 - `AmountMinor` is the expected movement in the account's normal direction (expense = debit, income = credit), validated at the edge as an integer string within 15 digits; negative only where the owner enables it.
-- Actual = posted movement from `AccountPeriodBalances` (`domains/accounting/general-ledger.md`) in the same normal direction; drafts never count.
+- Actual = posted movement from `AccountPeriodBalances` (`domains/accounting/general-ledger.md`) in the same normal direction, minus the lines of `YearClose` entries (`domains/accounting/year-end-closing.md`), which the summary also holds; drafts never count.
 - Every read and write filters `TenantId`; a budget id from another tenant → 404.
 
 ### Standard — adds
@@ -49,6 +49,7 @@
 | Expense posted in March, reversed in April | March actual includes it, April actual includes the reversal; March variance unchanged after April |
 | Account opened in June with actuals but no budget line | Shown with budget 0, variance = actual, percent `null` |
 | Fiscal year July–June; "Q1" report | Periods from `FiscalPeriods`; Q1 is July–September |
+| December of a closed year (closing entry dated 31 December) | Actual excludes the `YearClose` lines; December shows its real income and expense, not zero |
 | Old rows: budget kept in a spreadsheet for the running year | Imported as version 1 `Approved` with the import id audited; actuals already posted are not touched |
 | Data at 100×: 2,000 accounts × 12 periods × 200 cost centres | Only non-zero lines stored; budget vs actual is one grouped query joining `BudgetLines (TenantId, BudgetId, PeriodId)` to the period summaries; no per-account loop |
 | Amount `"1e9"`, 20 digits, or a budget id of another tenant | 400 `VALIDATION_FAILED` for the amount; the foreign id finds nothing → 404 `BUDGET_NOT_FOUND` |
@@ -66,17 +67,18 @@ export function SpreadByWeights(TotalMinor: bigint, WeightsBps: bigint[]): bigin
 }
 
 export async function ApproveBudget(Tx: TTx, TenantId: string, BudgetId: string, UserId: string) {
-  const [B] = await Tx.select({ FiscalYear: Budgets.FiscalYear, Scenario: Budgets.Scenario, PreparedBy: Budgets.PreparedBy, SupersedesId: Budgets.SupersedesId })
-    .from(Budgets).where(and(eq(Budgets.TenantId, TenantId), eq(Budgets.Id, BudgetId), eq(Budgets.Status, "Submitted"))).for("update")
+  const [B] = await Tx.select({ FiscalYear: Budgets.FiscalYear, Scenario: Budgets.Scenario, PreparedBy: Budgets.PreparedBy, SupersedesId: Budgets.SupersedesId, Status: Budgets.Status })
+    .from(Budgets).where(and(eq(Budgets.TenantId, TenantId), eq(Budgets.Id, BudgetId))).for("update")
   if (!B) throw new AppError("BUDGET_NOT_FOUND", 404)
-  if (B.PreparedBy === UserId) throw new AppError("APPROVER_IS_PREPARER", 403)
+  if (B.Status !== "Submitted") throw new AppError("BUDGET_NOT_SUBMITTED", 409)
+  if (B.PreparedBy === UserId) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
   if (B.SupersedesId) await Tx.update(Budgets).set({ Status: "Superseded" })
     .where(and(eq(Budgets.TenantId, TenantId), eq(Budgets.Id, B.SupersedesId), eq(Budgets.Status, "Approved")))
   try {
     await Tx.update(Budgets).set({ Status: "Approved", ApprovedBy: UserId, ApprovedAt: new Date() })
       .where(and(eq(Budgets.TenantId, TenantId), eq(Budgets.Id, BudgetId)))
   } catch (E) {
-    if (IsUniqueViolation(E)) throw new AppError("BUDGET_ALREADY_APPROVED", 409)
+    if ((E as { cause?: { code?: string } }).cause?.code === "23505") throw new AppError("BUDGET_ALREADY_APPROVED", 409)
     throw E
   }
   await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "BudgetApprove", EntityType: "Budget", EntityId: BudgetId, Changes: null })
@@ -84,16 +86,26 @@ export async function ApproveBudget(Tx: TTx, TenantId: string, BudgetId: string,
 ```
 
 ```sql
-SELECT L."AccountId", L."PeriodId", SUM(L."AmountMinor") AS "BudgetMinor",
-  COALESCE(MAX(CASE WHEN A."Type" IN ('Expense', 'Asset') THEN P."DebitMinor" - P."CreditMinor" ELSE P."CreditMinor" - P."DebitMinor" END), 0) AS "ActualMinor"
-FROM "BudgetLines" L
-JOIN "Accounts" A ON A."TenantId" = L."TenantId" AND A."Id" = L."AccountId"
-LEFT JOIN "AccountPeriodBalances" P ON P."TenantId" = L."TenantId" AND P."AccountId" = L."AccountId" AND P."PeriodId" = L."PeriodId"
-WHERE L."TenantId" = $1 AND L."BudgetId" = $2
-GROUP BY L."AccountId", L."PeriodId";
+WITH Budget AS (
+  SELECT "AccountId", "PeriodId", SUM("AmountMinor") AS "BudgetMinor"
+  FROM "BudgetLines" WHERE "TenantId" = $1 AND "BudgetId" = $2 GROUP BY 1, 2),
+Closing AS (
+  SELECT L."AccountId", P."Id" AS "PeriodId", SUM(L."DebitMinor" - L."CreditMinor") AS "NetMinor"
+  FROM "JournalLines" L
+  JOIN "JournalEntries" E ON E."TenantId" = L."TenantId" AND E."Id" = L."EntryId" AND E."Status" = 'Posted' AND E."SourceType" = 'YearClose'
+  JOIN "FiscalPeriods" P ON P."TenantId" = E."TenantId" AND E."EntryDate" BETWEEN P."StartDate" AND P."EndDate"
+  WHERE L."TenantId" = $1 AND P."Id" IN (SELECT "PeriodId" FROM Budget)
+  GROUP BY 1, 2)
+SELECT B."AccountId", B."PeriodId", B."BudgetMinor",
+  CASE WHEN A."Type" IN ('Expense', 'Asset') THEN 1 ELSE -1 END
+    * (COALESCE(P."DebitMinor" - P."CreditMinor", 0) - COALESCE(C."NetMinor", 0)) AS "ActualMinor"
+FROM Budget B
+JOIN "Accounts" A ON A."TenantId" = $1 AND A."Id" = B."AccountId"
+LEFT JOIN "AccountPeriodBalances" P ON P."TenantId" = $1 AND P."AccountId" = B."AccountId" AND P."PeriodId" = B."PeriodId"
+LEFT JOIN Closing C ON C."AccountId" = B."AccountId" AND C."PeriodId" = B."PeriodId";
 ```
 
-The report also lists accounts with actuals and no budget line by a `UNION` over `AccountPeriodBalances` for the same periods. `PreparedBy` is set when the draft is created and never from the approve request.
+The report also lists accounts with actuals and no budget line by a `UNION` over `AccountPeriodBalances` for the same periods. `PreparedBy` is set when the draft is created and never from the approve request. The second approver of a parallel pair waits on the old version's row lock, then hits the partial unique index; drizzle-orm 0.44+ puts the PostgreSQL code on `cause`, and the raw error (SQL and parameters) is never logged. The query was run on PostgreSQL 16: a December with a closing entry reports its real movement.
 
 ## Verify
 

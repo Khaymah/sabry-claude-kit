@@ -19,7 +19,7 @@
 - `Shipments (Id, TenantId, Reference, Status, ClearingAccountId)`; `LandedCosts (Id, TenantId, ShipmentId, Status, PostedOn, Version)`, `LandedCostCharges (Id, TenantId, LandedCostId, BillLineId, ChargeType, Basis, AmountMinor)`, `LandedCostAllocations (Id, TenantId, ChargeId, ReceiptLineId, AmountMinor, ToInventoryMinor, ToCogsMinor)`.
 - Allocation per charge: each receipt line gets `Charge × Weight ÷ TotalWeight` floored, the remainder on the line with the largest weight (ties by id), so allocations sum exactly to the charge (`backend/data/money.md`). Basis = `Value` (functional cost of the line), `Quantity`, `Weight` or `Volume`.
 - A basis with a zero total (weights not entered) → 422 `LANDED_COST_BASIS_MISSING` listing the lines; never divide by zero or fall back silently.
-- Charge bills post debit the shipment clearing account, credit Payables (`domains/accounting/accounts-payable.md`); the landed-cost posting credits clearing and debits Inventory (on-hand share) and `CogsVariance` (sold share), `SourceType = 'LandedCost'`, posted once through `PostDocument` (`domains/accounting/general-ledger.md`).
+- Capitalisable charge bills post debit the shipment clearing account, credit Payables (`domains/accounting/accounts-payable.md`); `Expense` charge types post straight to their expense account and recoverable customs VAT to `VatInput`, so neither sits on the clearing account; the landed-cost posting credits clearing and debits Inventory (on-hand share) and `CogsVariance` (sold share), `SourceType = 'LandedCost'`, posted once through `PostDocument` (`domains/accounting/general-ledger.md`).
 - VAT paid at customs posts to `VatInput` when recoverable, never to inventory; customs duty and non-recoverable taxes are cost (confirm each tax line's treatment with the owner's accountant).
 - Abnormal costs (demurrage and storage fines from delays, penalties) are expensed, not capitalised; the charge type list marks each as `Capitalise` or `Expense`.
 - A posted landed cost is never edited; a correction is its reversal and a new document.
@@ -31,7 +31,7 @@
 - Default bases: freight and insurance by `Value` or `Weight` (accountant's choice per type), customs duty by `Value` per tariff line or as charged per line on the customs declaration, clearance fees by `Value`.
 - Foreign goods bills convert at their own rate (`domains/accounting/multi-currency.md`); customs duties are taken in EGP exactly as charged, never recomputed with our rate.
 - A charge bill arriving after the landed cost was posted creates an additional landed-cost document for the same shipment; earlier documents stay as they are.
-- Dated in the first open period when the receipt's period is closed; closed months are never revalued (`domains/accounting/period-close.md`).
+- The landed-cost document is dated the day it is posted, in an open period, even when the receipt's month is closed; closed months are never revalued (`domains/accounting/period-close.md`).
 - Closing a shipment requires its clearing balance to be zero → else 409 `SHIPMENT_CLEARING_NOT_ZERO` with the balance and the unallocated charges.
 
 ### Advanced — adds
@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Freight 10,000.00 over lines valued 30,000.00, 50,000.00 and 20,000.00 | 3,000.00, 5,000.00, 2,000.00; sum 10,000.00 |
-| Freight 1,000.00 over three equal-value lines | 333.33, 333.33 and 333.34 on the tie-broken largest line |
+| Freight 1,000.00 over three equal-value lines | Two lines of 333.33 and one of 333.34: the remainder goes to the lowest id among the equal largest weights |
 | Allocation by weight, one line without weight | 422 `LANDED_COST_BASIS_MISSING` naming the line |
 | Customs bill of 60,000.00 arrives after 40% of the units were sold | 36,000.00 to inventory value, 24,000.00 to `CogsVariance`, both from one landed-cost posting |
 | Customs VAT of 14% paid with the duty | VAT to `VatInput` (if recoverable); only the duty is allocated |
@@ -73,7 +73,7 @@ export function AllocateCharge(ChargeMinor: bigint, Targets: TTarget[]) {
 }
 ```
 
-The posting transaction first moves the document `Draft` → `Posted` with a conditional update, locks the affected stock-level rows in id order, recomputes `OnHandUnits` under those locks, calls `AllocateCharge` per capitalisable charge, inserts all allocations in one statement, adds `ToInventoryMinor` to each item's `ValueMinor`, and posts one entry: debit Inventory (sum of `ToInventoryMinor`), debit `CogsVariance` (sum of `ToCogsMinor`), credit the shipment clearing account (sum of charges).
+The posting transaction first moves the document `Draft` → `Posted` with a conditional update, locks the affected stock-level rows in id order, recomputes `OnHandUnits` under those locks, calls `AllocateCharge` per capitalisable charge, inserts all allocations in one statement, adds `ToInventoryMinor` to each item's `ValueMinor`, and posts one entry: debit Inventory (sum of `ToInventoryMinor`), debit `CogsVariance` (sum of `ToCogsMinor`), credit the shipment clearing account (sum of charges). `AllocateCharge` was run with bun: 1,000.00 over three equal lines gives 333.33 / 333.34 / 333.33 (the extra piaster on the lowest id), and 60,000.00 with 60 of 100 units on hand gives 36,000.00 / 24,000.00.
 
 ## Verify
 

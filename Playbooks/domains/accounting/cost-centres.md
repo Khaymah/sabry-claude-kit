@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `CostCentrePeriodBalances (TenantId, AccountId, CostCentreId, PeriodId, DebitMinor, CreditMinor)` upserted by relative increments in the posting transaction, rows sorted by `(AccountId, CostCentreId)` before the upsert (`backend/data/concurrency.md`); lines without a centre go to one fixed sentinel centre `Unassigned`, so per-centre totals always tie to the account totals.
+- `CostCentrePeriodBalances (TenantId, AccountId, CostCentreId, PeriodId, DebitMinor, CreditMinor)` upserted by relative increments in the posting transaction, rows sorted by `(AccountId, CostCentreId)` before the upsert (`backend/data/concurrency.md`); lines without a centre are summed under the constant key `UNASSIGNED` (the nil uuid; no foreign key on the summary's `CostCentreId`, journal lines keep `NULL`), so per-centre totals always tie to the account totals. `YearClose` entries skip the `Required` check, since they close `UNASSIGNED` balances with a `NULL` centre (`domains/accounting/year-end-closing.md`).
 - Splitting one bill line across centres: percentages in basis points summing to 10,000, each part floored, the remainder on the last part (`backend/data/money.md`).
 - P&L per centre reads the summary; a header centre shows the sum of its descendants by a materialised `Path` refreshed on move.
 - Policy change on an account applies to postings after the change; old lines without a centre stay `Unassigned` and are listed for optional reclassification.
@@ -63,7 +63,7 @@ export async function AssertCostCentres(Tx: TTx, TenantId: string, Lines: TCcLin
   const CentreIds = [...new Set(Lines.flatMap((L) => (L.CostCentreId ? [L.CostCentreId] : [])))]
   const Policies = new Map((await Tx.select({ Id: Accounts.Id, Policy: Accounts.CostCentrePolicy }).from(Accounts)
     .where(and(eq(Accounts.TenantId, TenantId), inArray(Accounts.Id, AccountIds)))).map((A) => [A.Id, A.Policy]))
-  const Postable = new Set((await Tx.select({ Id: CostCentres.Id }).from(CostCentres)
+  const Postable = new Set(CentreIds.length === 0 ? [] : (await Tx.select({ Id: CostCentres.Id }).from(CostCentres)
     .where(and(eq(CostCentres.TenantId, TenantId), inArray(CostCentres.Id, CentreIds), eq(CostCentres.IsPosting, true), eq(CostCentres.IsActive, true)))).map((C) => C.Id))
   Lines.forEach((L, Index) => {
     const Policy = Policies.get(L.AccountId)
@@ -74,7 +74,7 @@ export async function AssertCostCentres(Tx: TTx, TenantId: string, Lines: TCcLin
 }
 ```
 
-`AssertCostCentres` runs inside `PostDocument` (`domains/accounting/general-ledger.md`) next to `AssertPostable`, with two queries for any number of lines; unknown accounts are already rejected by `AssertPostable`. The per-centre summary upsert follows the same multi-row `ON CONFLICT … SET "DebitMinor" = "DebitMinor" + excluded."DebitMinor"` shape as `AccountPeriodBalances`, keyed with the `Unassigned` sentinel instead of `NULL`.
+`AssertCostCentres` runs inside `PostDocument` (`domains/accounting/general-ledger.md`) next to `AssertPostable`, with two queries for any number of lines; unknown accounts are already rejected by `AssertPostable`. The per-centre summary upsert follows the same multi-row `ON CONFLICT … SET "DebitMinor" = "DebitMinor" + excluded."DebitMinor"` shape as `AccountPeriodBalances`, keyed with `UNASSIGNED` instead of `NULL`. `AssertCostCentres` skips the centre query when no line names a centre.
 
 ## Verify
 

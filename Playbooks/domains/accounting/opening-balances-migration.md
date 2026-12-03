@@ -73,7 +73,7 @@ FROM Opening O FULL JOIN Items I ON I."AccountId" = O."AccountId" AND I."PartyId
 WHERE COALESCE(O."LedgerMinor", 0) <> COALESCE(I."ItemsMinor", 0);
 ```
 
-`OpeningOpenItems` is the staging view of imported invoices, bills, credit notes and unallocated payments with `SignedOpenMinor` in the ledger's debit-positive convention (invoice +, customer credit −; bill −, supplier debit +). The import runs this check in the same transaction that posts the opening entry and applies the open items; any row back → 409 `OPENING_SUBLEDGER_MISMATCH` with the rows and a rollback.
+`OpeningOpenItems` is the staging view of imported invoices, bills, credit notes and unallocated payments with `SignedOpenMinor` in the ledger's debit-positive convention (invoice +, customer credit −; bill −, supplier debit +). The import runs this check in the same transaction that posts the opening entry and applies the open items; any row back → 409 `OPENING_SUBLEDGER_MISMATCH` with the rows and a rollback. Run on PostgreSQL 16: a party whose items differ and a party with items but no opening line both come back; matching parties do not.
 
 ## Verify
 

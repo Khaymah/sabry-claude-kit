@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - Modes: `Draft` creates a draft entry for review; `Post` posts directly and is allowed only when `ApprovedVersion = Version` and the approver is not the editor (`backend/workflows/approvals.md`); any edit clears the approval, and the job then creates drafts until re-approved.
-- `RecurringOccurrences (TenantId, TemplateId, OccurrenceDate, TemplateVersion, Status, EntryId, Reason)` unique `(TemplateId, OccurrenceDate)`: `Posted`, `Drafted`, `Blocked`, `Skipped`.
+- `RecurringOccurrences (Id, TenantId, TemplateId, OccurrenceDate, TemplateVersion, Status, EntryId, Reason)` unique `(TenantId, TemplateId, OccurrenceDate)`: `Posted`, `Drafted`, `Blocked`, `Skipped` (`Pending` exists only inside the generating transaction).
 - Catch-up: the job generates every occurrence from `NextDate` up to today in date order, each in its own transaction, then advances `NextDate` with a conditional update on `Version` (`backend/workflows/scheduled-jobs.md`).
 - End: after `EndDate` or `MaxOccurrences` the template becomes `Ended`; pausing keeps `NextDate`, and resuming asks whether to generate or skip the paused dates.
 - `AutoReverse`: each occurrence gets `AutoReverseOn` = the first day of the next period (accruals, `domains/accounting/prepayments-accruals.md`).
@@ -52,7 +52,7 @@
 | Old rows: recurring entries typed by hand every month before templates existed | Template starts after the last manual one (`StartDate`); no back-generation |
 | Data at 100×: 20k active templates, month-end | Due templates claimed in batches of 200 with `SKIP LOCKED`; each occurrence its own short transaction; index `(TenantId, Status, NextDate)` |
 | Template with 2,000 lines, a memo of 5,000 characters, or a line on another tenant's account | 400 `VALIDATION_FAILED` for limits; the foreign account fails `AssertPostable` with 422 `ACCOUNT_NOT_POSTABLE` |
-| Twice / parallel: two job workers process the same template and date | Ledger unique source key and unique `(TemplateId, OccurrenceDate)`: one entry, one occurrence row; the other worker's insert is a no-op |
+| Twice / parallel: two job workers process the same template and date | Ledger unique source key and unique `(TenantId, TemplateId, OccurrenceDate)`: one entry, one occurrence row; the other worker's insert is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,7 +70,7 @@ export function OccurrenceDate(Start: string, Step: number, MonthsPerStep: numbe
 
 export async function GenerateOccurrence(Tx: TTx, TenantId: string, T: TTemplate, Lines: TLine[], OnDate: string) {
   const [Occ] = await Tx.insert(RecurringOccurrences).values({ TenantId, TemplateId: T.Id, OccurrenceDate: OnDate, TemplateVersion: T.Version, Status: "Pending" })
-    .onConflictDoNothing({ target: [RecurringOccurrences.TemplateId, RecurringOccurrences.OccurrenceDate] }).returning({ Id: RecurringOccurrences.Id })
+    .onConflictDoNothing({ target: [RecurringOccurrences.TenantId, RecurringOccurrences.TemplateId, RecurringOccurrences.OccurrenceDate] }).returning({ Id: RecurringOccurrences.Id })
   if (!Occ) return "AlreadyDone"
   const Approved = T.Mode === "Post" && T.ApprovedVersion === T.Version
   try {
@@ -87,7 +87,7 @@ export async function GenerateOccurrence(Tx: TTx, TenantId: string, T: TTemplate
 }
 ```
 
-`OccurrenceDate` counts from the template's `StartDate` with the step number, never from the previous occurrence, so a 31st anchor returns to 31 after February. On `BlockedOccurrence` the job rolls the transaction back and, in a new one, records the occurrence as `Blocked` with the code, so no partial entry survives; the job then moves on to the next date.
+`OccurrenceDate` counts from the template's `StartDate` with the step number, never from the previous occurrence, so a 31st anchor returns to 31 after February. On `BlockedOccurrence` the job rolls the transaction back and, in a new one, records the occurrence as `Blocked` with the code, so no partial entry survives; the job then moves on to the next date. `CreateDraftEntry` inserts the header and lines as `Draft` under the same unique source key without posting (`domains/accounting/journal-entries.md`). `OccurrenceDate` was run with bun: a 31st anchor gives 31 Jan, 28 Feb, 31 Mar, 30 Apr and 29 Feb in a leap year.
 
 ## Verify
 

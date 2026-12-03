@@ -49,7 +49,7 @@
 | Payment allocated to the wrong invoice last month (closed) | Unapply and reapply dated today; aging as of last month unchanged; no entry posted |
 | Refund of 300.00 credit when only 200.00 is unallocated | 409 `ALLOCATION_EXCEEDS_UNALLOCATED` |
 | Old rows: payments migrated without allocations | Auto-allocation run in dry-run mode first, reviewed, then applied with `AllocationDate` = the payment date |
-| Data at 100×: one customer with 3,000 open invoices and a large payment | Candidates locked by one ordered query, amounts decided in memory, one `UPDATE … FROM (VALUES …)` and one insert; two round trips regardless of invoice count |
+| Data at 100×: one customer with 3,000 open invoices and a large payment | Candidates locked by one ordered query, amounts decided in memory, one `UPDATE … FROM (VALUES …)` and one insert; five statements regardless of invoice count |
 | Invoice id of another customer or tenant in the allocation request | Not a candidate: 404 `INVOICE_NOT_FOUND`; nothing allocated |
 | Twice / parallel: auto-allocation on receipt and a cashier's manual allocation of the same payment | Payment row locked first: the second waits, recomputes against the reduced unallocated amount, and gets 409 `ALLOCATION_EXCEEDS_UNALLOCATED` if its plan no longer fits |
 | Twice / parallel: two payments auto-allocate to the same customer's invoices | Invoices locked in id order by both: no deadlock; the second sees reduced open amounts and allocates the rest |
@@ -64,7 +64,7 @@ export async function AutoAllocate(Tx: TTx, TenantId: string, PaymentId: string,
   const Open = await Tx.select({ Id: Invoices.Id, OpenMinor: Invoices.OpenMinor, DueDate: Invoices.DueDate, IssueDate: Invoices.IssueDate, Number: Invoices.Number })
     .from(Invoices).where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.CustomerId, Pay.CustomerId), eq(Invoices.Currency, Pay.Currency), gt(Invoices.OpenMinor, 0n)))
     .orderBy(Invoices.Id).for("update")
-  const Ordered = [...Open].sort((A, B) => A.DueDate.localeCompare(B.DueDate) || A.IssueDate.localeCompare(B.IssueDate) || A.Number - B.Number)
+  const Ordered = [...Open].sort((A, B) => A.DueDate.localeCompare(B.DueDate) || A.IssueDate.localeCompare(B.IssueDate) || A.Number.localeCompare(B.Number, "en", { numeric: true }))
   let Left = Pay.Unallocated
   const Plan: { InvoiceId: string; AmountMinor: bigint }[] = []
   for (const I of Ordered) {
@@ -87,7 +87,7 @@ export async function AutoAllocate(Tx: TTx, TenantId: string, PaymentId: string,
 }
 ```
 
-Writing `UnallocatedMinor` as an absolute value is safe here only because the payment row is locked `FOR UPDATE` for the whole transaction; the `CHECK ("UnallocatedMinor" >= 0)` from the receivables playbook stays as the last guard. `sql.join` builds one parameterised `VALUES` list; never interpolate ids into the string.
+Writing `UnallocatedMinor` as an absolute value is safe here only because the payment row is locked `FOR UPDATE` for the whole transaction; the `CHECK ("UnallocatedMinor" >= 0)` from the receivables playbook stays as the last guard. `sql.join` builds one parameterised `VALUES` list; never interpolate ids into the string. The update was run with drizzle-orm 0.45 and postgres.js on PostgreSQL 16: the casts type the `VALUES` columns, and the row count equals the plan. Invoice numbers sort numerically (`INV-9` before `INV-10`).
 
 ## Verify
 

@@ -21,18 +21,18 @@
 - Approving a voucher increments `SpentMinor` with one conditional update (`WHERE "SpentMinor" + $gross <= "FloatMinor"`) and posts debit expense (+ `VatInput`), credit the fund account, dated `VoucherDate`, in the same transaction; no row → 409 `PETTY_CASH_INSUFFICIENT`.
 - Input VAT is claimed only when the receipt is a tax invoice carrying the supplier's tax registration number; a plain shop receipt posts the whole gross to expense (confirm the rule with the owner's accountant).
 - Amounts validated at the edge: positive integer minor units in the fund's currency, `GrossMinor <= MaxVoucherMinor` → else 400 `VALIDATION_FAILED`; a voucher in another currency → 422 `CURRENCY_MISMATCH`.
-- A posted voucher is never edited or deleted; a wrong voucher is reversed (`domains/accounting/journal-entries.md`), which also decrements `SpentMinor`.
+- A posted voucher is never edited or deleted; a wrong voucher is reversed (`domains/accounting/journal-entries.md`): before replenishment the reversal debits the fund account and decrements `SpentMinor`; after it, the returned cash is deposited (debit Bank) and `SpentMinor` is untouched.
 - Tenant filter on every query; a custodian sees and submits only their own funds' vouchers.
 
 ### Standard — adds
 
 - Statuses `Draft` → `Submitted` → `Approved` (posted) | `Rejected`; the approver is never the custodian or the payee (`backend/workflows/approvals.md`).
 - Receipt image required above a threshold (default 200.00 EGP) through `backend/data/attachments-model.md`; the same file hash on two vouchers → warning that needs a reason.
-- Replenishment: one `UPDATE "PettyCashVouchers" SET "ReplenishmentId" = $r WHERE "FundId" = $f AND "Status" = 'Approved' AND "ReplenishmentId" IS NULL RETURNING "GrossMinor"` claims the vouchers; the sum is paid debit fund account, credit Bank, and `SpentMinor` decreases by exactly that sum in the same transaction.
+- Replenishment: one `UPDATE "PettyCashVouchers" SET "ReplenishmentId" = $r WHERE "TenantId" = $t AND "FundId" = $f AND "Status" = 'Approved' AND "ReplenishmentId" IS NULL RETURNING "GrossMinor"` claims the vouchers; the sum is paid debit fund account, credit Bank, and `SpentMinor` decreases by exactly that sum in the same transaction.
 - Cash count: `PettyCashCounts (Id, TenantId, FundId, CountedAt, CountedMinor, ExpectedMinor, VarianceMinor, CountedBy, WitnessBy)`; expected = float − spent − submitted-but-unapproved; counted blind (the counter does not see the expected figure).
-- Variance posting per policy: shortage to the custodian's receivable (`PartyType = 'Employee'`) or to an expense; overage to other income; each needs an approver.
+- Variance posting per policy, each with an approver other than the counter: a shortage is an approved voucher of kind `Shortage` (debit the custodian's receivable with `PartyType = 'Employee'`, or an expense; credit the fund account) that adds to `SpentMinor`, so the next replenishment restores the float; an overage is deposited (debit Bank, credit other income) and leaves the fund at its float.
 - Custodian change: a count, approval of every pending voucher, then the fund is reassigned; vouchers keep their original custodian.
-- Float change: debit or credit the fund account against Bank by the difference, audited (`backend/data/audit-log.md`).
+- Float change: debit or credit the fund account against Bank by the difference and set `FloatMinor` in the same transaction (a new float below `SpentMinor` → 409 `PETTY_CASH_FLOAT_BELOW_SPENT`), audited (`backend/data/audit-log.md`).
 - Closing a fund: count, post or reject every voucher, return the cash; status `Closed` only when the fund account balance is zero.
 
 ### Advanced — adds
@@ -48,8 +48,8 @@
 | Stationery 114.00 with a supermarket receipt (no tax registration number) | Posted as 114.00 expense; `VatMinor = 0` |
 | Same 114.00 with a valid tax invoice | 100.00 expense, 14.00 `VatInput` (rate from the dated tax table, confirmed by the accountant) |
 | Voucher dated 28 February approved on 3 March after February closed | Behaviour from `domains/accounting/period-close.md`: 422 `PERIOD_CLOSED`, or dated 1 March if the owner chose that rule |
-| Count finds 950.00 where 1,000.00 is expected | Variance −50.00 stored once; shortage posted to the custodian's receivable after approval |
-| Custodian approves their own voucher by calling the API | 403 `APPROVER_NOT_ALLOWED`; nothing posted |
+| Count finds 950.00 where 1,000.00 is expected | Variance −50.00 stored once; after approval a `Shortage` voucher of 50.00 debits the custodian's receivable, credits the fund and is repaid by the next replenishment |
+| Custodian approves their own voucher by calling the API | 403 `SELF_APPROVAL_FORBIDDEN` (`backend/workflows/approvals.md`); nothing posted |
 | Old rows: vouchers kept in a notebook before go-live | Opening fund balance entered as the counted cash; old vouchers are not re-posted |
 | Data at 100×: 60 branch funds, 3,000 vouchers each per month | Approval queue keyset-paged on `(TenantId, Status, VoucherDate, Id)`; replenishment claims a fund's vouchers in one statement on `(TenantId, FundId, Status) WHERE "ReplenishmentId" IS NULL` |
 | Voucher for another tenant's fund id, or an amount of `"-50"` or 16 digits | Fund not found through the tenant filter → 404 `FUND_NOT_FOUND`; amounts → 400 `VALIDATION_FAILED` |
@@ -64,12 +64,15 @@ export async function ApproveVoucher(Tx: TTx, TenantId: string, VoucherId: strin
     .where(and(eq(PettyCashVouchers.TenantId, TenantId), eq(PettyCashVouchers.Id, VoucherId), eq(PettyCashVouchers.Status, "Submitted")))
     .returning()
   if (!V) throw new AppError("VOUCHER_NOT_SUBMITTED", 409)
-  const [Fund] = await Tx.update(PettyCashFunds).set({ SpentMinor: sql`${PettyCashFunds.SpentMinor} + ${V.GrossMinor}` })
-    .where(and(eq(PettyCashFunds.TenantId, TenantId), eq(PettyCashFunds.Id, V.FundId), eq(PettyCashFunds.Status, "Active"),
+  const [Fund] = await Tx.select({ AccountId: PettyCashFunds.AccountId, CustodianId: PettyCashFunds.CustodianId }).from(PettyCashFunds)
+    .where(and(eq(PettyCashFunds.TenantId, TenantId), eq(PettyCashFunds.Id, V.FundId), eq(PettyCashFunds.Status, "Active"))).for("update")
+  if (!Fund) throw new AppError("FUND_NOT_FOUND", 404)
+  if (Fund.CustodianId === UserId || V.CreatedBy === UserId) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
+  const [Spent] = await Tx.update(PettyCashFunds).set({ SpentMinor: sql`${PettyCashFunds.SpentMinor} + ${V.GrossMinor}` })
+    .where(and(eq(PettyCashFunds.TenantId, TenantId), eq(PettyCashFunds.Id, V.FundId),
       sql`${PettyCashFunds.SpentMinor} + ${V.GrossMinor} <= ${PettyCashFunds.FloatMinor}`))
-    .returning({ AccountId: PettyCashFunds.AccountId, CustodianId: PettyCashFunds.CustodianId })
-  if (!Fund) throw new AppError("PETTY_CASH_INSUFFICIENT", 409)
-  if (Fund.CustodianId === UserId || V.CreatedBy === UserId) throw new AppError("APPROVER_NOT_ALLOWED", 403)
+    .returning({ Id: PettyCashFunds.Id })
+  if (!Spent) throw new AppError("PETTY_CASH_INSUFFICIENT", 409)
   const M = await MappedAccounts(Tx, TenantId, ["VatInput"])
   const Lines = [
     { AccountId: V.ExpenseAccountId, CostCentreId: V.CostCentreId, DebitMinor: V.NetMinor, CreditMinor: 0n },

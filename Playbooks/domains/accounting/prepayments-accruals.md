@@ -18,7 +18,7 @@
 
 - `AmortisationSchedules (Id, TenantId, SourceType, SourceId, PrepaidAccountId, ExpenseAccountId, CostCentreId, TotalMinor, StartDate, EndDate, Method, Status, Version)` and `AmortisationLines (Id, TenantId, ScheduleId, PeriodId, PeriodEnd date, AmountMinor, Status, RunId)` unique `(ScheduleId, PeriodId)`.
 - Lines are generated once when the schedule is created and sum exactly to `TotalMinor`; each is floored and the last takes the remainder (`backend/data/money.md`).
-- Due lines are claimed by an `AmortisationRuns` row (`SET "RunId" = $run WHERE "RunId" IS NULL`) and posted as one entry per run (debit expense, credit prepaid, dated `PeriodEnd`, `SourceType = 'AmortisationRun'`) in the same transaction, so a line can be posted only once and a batch of 1,000 lines costs one entry (`domains/accounting/general-ledger.md`).
+- Due lines are claimed by an `AmortisationRuns` row (`SET "RunId" = $run, "Status" = 'Posted' WHERE "Status" = 'Due' AND "RunId" IS NULL`) and posted as one entry per run (debit expense, credit prepaid, dated `PeriodEnd`, `SourceType = 'AmortisationRun'`) in the same transaction, so a line can be posted only once and a batch of 1,000 lines costs one entry (`domains/accounting/general-ledger.md`).
 - An accrual posts debit expense, credit `AccruedExpenses` dated the period's last day, with `AutoReverseOn` = first day of the next period (`domains/accounting/journal-entries.md`); creating it fails with 422 `PERIOD_MISSING` or `PERIOD_CLOSED` if that day has no open period.
 - Posted lines and entries are never edited; changes go through reversal or the revision rule below.
 - Inputs validated at the edge: `StartDate <= EndDate`, span at most 120 months, positive integer amounts → else 400 `VALIDATION_FAILED`.
@@ -70,12 +70,12 @@ export function DailySchedule(TotalMinor: bigint, Start: string, End: string, Pe
     return { PeriodId: P.Id, PeriodEnd: P.End, AmountMinor: (TotalMinor * BigInt(To - From + 1)) / TotalDays }
   })
   Lines[Lines.length - 1].AmountMinor += TotalMinor - Lines.reduce((S, L) => S + L.AmountMinor, 0n)
-  return Lines
+  return Lines.filter((L) => L.AmountMinor > 0n)
 }
 
 export async function PostDueAmortisation(Tx: TTx, TenantId: string, PeriodId: string, PeriodEnd: string, RunId: string) {
   const Claimed = await Tx.execute<{ AmountMinor: string; ExpenseAccountId: string; PrepaidAccountId: string; CostCentreId: string | null }>(sql`
-    UPDATE "AmortisationLines" L SET "RunId" = ${RunId}
+    UPDATE "AmortisationLines" L SET "RunId" = ${RunId}, "Status" = 'Posted'
     FROM "AmortisationSchedules" S
     WHERE L."Id" IN (SELECT "Id" FROM "AmortisationLines" WHERE "TenantId" = ${TenantId} AND "PeriodId" = ${PeriodId} AND "Status" = 'Due' AND "RunId" IS NULL
                      ORDER BY "Id" LIMIT 1000 FOR UPDATE SKIP LOCKED)

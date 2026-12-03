@@ -52,7 +52,7 @@
 | Old rows: sister-company balances kept as ordinary customer and supplier balances | Reclassification entries move them to due-from / due-to with the counterparty tag, dated go-live |
 | Data at 100×: 20 companies, 40k recharges a month | Reconciliation is one grouped query by `(CompanyId, PartyId, Currency)` on intercompany accounts; recharges posted in batches of 500 transactions per database transaction |
 | A company id of another tenant, or a user without rights in company A | 404 `COMPANY_NOT_FOUND`; 403 `COMPANY_ACCESS_DENIED` for the missing right |
-| Twice / parallel: the same recharge submitted twice | Idempotency key on the request (`backend/reliability/idempotency.md`) and the ledger's unique source key: one transaction, two entries, no duplicates |
+| Twice / parallel: the same recharge submitted twice | Idempotency key on the create request (`backend/reliability/idempotency.md`); posting claims `Draft` → `Posted`, so a second post gets 409 `IC_STATE_CONFLICT`; the ledger's unique source key is the last guard: two entries in all, no duplicates |
 | Twice / parallel: A posts a recharge while B closes March | B's period share lock vs B's close lock: either both sides commit before the close, or the recharge gets 422 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -62,17 +62,19 @@ export async function PostIntercompany(Tx: TTx, TenantId: string, Ic: TIntercomp
   const Companies = await Tx.select({ Id: CompaniesTable.Id }).from(CompaniesTable)
     .where(and(eq(CompaniesTable.TenantId, TenantId), inArray(CompaniesTable.Id, [Ic.FromCompanyId, Ic.ToCompanyId])))
   if (Companies.length !== 2) throw new AppError("COMPANY_NOT_FOUND", 404)
+  const [Claimed] = await Tx.update(IntercompanyTransactions).set({ Status: "Posted" })
+    .where(and(eq(IntercompanyTransactions.TenantId, TenantId), eq(IntercompanyTransactions.Id, Ic.Id), eq(IntercompanyTransactions.Status, "Draft")))
+    .returning({ Id: IntercompanyTransactions.Id })
+  if (!Claimed) throw new AppError("IC_STATE_CONFLICT", 409)
   const Ordered = [Ic.FromCompanyId, Ic.ToCompanyId].sort()
   for (const CompanyId of Ordered) await LockOpenCompanyPeriod(Tx, TenantId, CompanyId, Ic.TxnDate)
   const Tag = (Lines: TLine[], Counterparty: string) => Lines.map((L) => (L.IsIntercompany ? { ...L, PartyType: "Company", PartyId: Counterparty } : L))
   await PostCompanyDocument(Tx, TenantId, Ic.FromCompanyId, { Type: "Intercompany", Id: Ic.Id, Purpose: "Issue:From", Date: Ic.TxnDate }, Tag(FromLines, Ic.ToCompanyId))
   await PostCompanyDocument(Tx, TenantId, Ic.ToCompanyId, { Type: "Intercompany", Id: Ic.Id, Purpose: "Issue:To", Date: Ic.TxnDate }, Tag(ToLines, Ic.FromCompanyId))
-  await Tx.update(IntercompanyTransactions).set({ Status: "Posted" })
-    .where(and(eq(IntercompanyTransactions.TenantId, TenantId), eq(IntercompanyTransactions.Id, Ic.Id), eq(IntercompanyTransactions.Status, "Draft")))
 }
 ```
 
-`PostCompanyDocument` is `PostDocument` with the company's periods, mappings and counters; `LockOpenCompanyPeriod` is `LockOpenPeriod` scoped by `CompanyId`, throwing 422 `PERIOD_CLOSED` with the company id. Locking both periods first, in a fixed order, avoids deadlocks with a parallel recharge in the other direction. If the project models each company as its own tenant, the same function runs as a service account allowed only for tenants of one `TenantGroups` row, each write carrying its own tenant filter.
+`PostCompanyDocument` is `PostDocument` with the company's periods, mappings and counters; `LockOpenCompanyPeriod` is `LockOpenPeriod` scoped by `CompanyId`, throwing 422 `PERIOD_CLOSED` with the company id. The `Draft` → `Posted` claim comes first, so a second submit of the same transaction gets 409 before anything is posted; locking both periods next, in a fixed order, avoids deadlocks with a parallel recharge in the other direction. The route checks the user's posting right in `FromCompanyId` before the call (403 `COMPANY_ACCESS_DENIED`); `IsIntercompany` comes from the account's flag, loaded with the lines. If the project models each company as its own tenant, the same function runs as a service account allowed only for tenants of one `TenantGroups` row, each write carrying its own tenant filter.
 
 ## Verify
 

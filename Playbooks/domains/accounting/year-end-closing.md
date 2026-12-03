@@ -21,13 +21,13 @@
 - Close only when every other period of the year is closed and the last period passes `CloseChecks` (`domains/accounting/period-close.md`); otherwise 409 `PERIOD_CLOSE_BLOCKED` with the list.
 - The next fiscal year's periods exist before the close (422 `PERIOD_MISSING` for the first January posting otherwise); numbering restarts per year through `NextNumber(…, Year)` (`backend/data/ids-and-numbers.md`).
 - No opening entry is created for the new year: balance-sheet balances are the sum of all earlier lines; an "opening balances" entry on 1 January doubles every balance.
-- P&L reports exclude `YearClose` entries; the balance sheet shows current-year profit until the run exists (`domains/accounting/trial-balance-reports.md`). The cost-centre policy check skips `YearClose` entries, whose lines use the `Unassigned` sentinel where the balance had none.
-- A reopen of the last period first reverses the run's entry and marks the run `Reversed`, in the same transaction.
+- P&L reports exclude `YearClose` entries; the balance sheet shows current-year profit until the run exists (`domains/accounting/trial-balance-reports.md`). The cost-centre `Required` check skips `YearClose` entries: a balance summed under the `Unassigned` key is closed with a `NULL` centre on the line.
+- A reopen of the last period first reverses the run's entry and marks the run `Reversed`, in the same transaction; the reversal keeps `SourceType = 'YearClose'` (`Purpose = 'Reverse'`) and is dated the year's last day, so every report that excludes `YearClose` lines excludes the pair, and the next year's January is untouched.
 
 ### Standard — adds
 
 - Year-end checklist before the close, each item a stored check, not a reminder: depreciation and amortisation posted for every period; accruals and prepayments reviewed (`domains/accounting/prepayments-accruals.md`); FX revaluation posted (`domains/accounting/fx-revaluation.md`); stock count adjustments posted (`domains/inventory/stock-counts.md`); bank reconciled to 31 December; doubtful debts provision posted from aging (policy from the accountant); end-of-service and leave provisions (`domains/hr/end-of-service.md`); December VAT return prepared (`domains/accounting/vat-return-filing-egypt.md`).
-- Income tax provision: debit income tax expense, credit income tax payable, posted before the closing entry; the rate is a dated row confirmed by the accountant (`IncomeTaxRates`, 22.5% for Egyptian companies at the time of writing).
+- Income tax provision: debit income tax expense, credit income tax payable, posted before the closing entry; the rate is a dated row confirmed by the accountant (`IncomeTaxRates` with `EffectiveFrom`; 22.5% for Egyptian companies at the time of writing, to confirm with the owner's accountant).
 - Audit adjustments: the auditor's entries are posted after a reopen of the last period (the run is reversed, then re-closed), or, when the owner enables soft close, while sales and purchases are locked and the GL stays open (`GlLockedUntil`, `domains/accounting/period-close.md`).
 - Profit distribution after the general assembly: an entry dated the approval date moves retained earnings to legal reserve, dividends payable and employees' profit share; legal reserve and employee share percentages are dated rows to confirm with the accountant (Egyptian company law values at the time of writing: 5% of net profit to the legal reserve until it reaches 50% of issued capital; employees' share per the company's law and articles).
 
@@ -70,10 +70,10 @@ export async function CloseYear(Tx: TTx, TenantId: string, Year: { FiscalYear: n
   const M = await MappedAccounts(Tx, TenantId, ["RetainedEarnings"])
   const Lines = Rows.map((R) => {
     const Net = BigInt(R.NetMinor)
-    return { AccountId: R.AccountId, CostCentreId: R.CostCentreId, DebitMinor: Net < 0n ? -Net : 0n, CreditMinor: Net > 0n ? Net : 0n }
+    return { AccountId: R.AccountId, CostCentreId: R.CostCentreId === UNASSIGNED ? null : R.CostCentreId, DebitMinor: Net < 0n ? -Net : 0n, CreditMinor: Net > 0n ? Net : 0n }
   })
   const Profit = Rows.reduce((S, R) => S - BigInt(R.NetMinor), 0n)
-  if (Profit !== 0n) Lines.push({ AccountId: M.RetainedEarnings, CostCentreId: UNASSIGNED, DebitMinor: Profit < 0n ? -Profit : 0n, CreditMinor: Profit > 0n ? Profit : 0n })
+  if (Profit !== 0n) Lines.push({ AccountId: M.RetainedEarnings, CostCentreId: null, DebitMinor: Profit < 0n ? -Profit : 0n, CreditMinor: Profit > 0n ? Profit : 0n })
   const [Run] = await Tx.insert(YearCloseRuns).values({ TenantId, FiscalYear: Year.FiscalYear, Status: "Posted", CreatedBy: UserId }).returning({ Id: YearCloseRuns.Id })
   if (Lines.length > 0) {
     const { EntryId } = await PostDocument(Tx, TenantId, { Type: "YearClose", Id: Run.Id, Purpose: "Close", Date: Year.End }, Lines)
@@ -84,7 +84,7 @@ export async function CloseYear(Tx: TTx, TenantId: string, Year: { FiscalYear: n
 }
 ```
 
-The last period is locked `FOR UPDATE` first, so no other posting can interleave between the balance query and the close; `PostDocument`'s own `FOR SHARE` on that row does not conflict with a lock the same transaction holds. `ClosePeriod` (`domains/accounting/period-close.md`) then runs `CloseChecks` and flips the period; a failed check rolls back the closing entry too. A unique violation on the run insert maps to 409 `YEAR_ALREADY_CLOSED`. Without cost centres the same query reads `AccountPeriodBalances`; `UNASSIGNED` is the cost-centre sentinel (`domains/accounting/cost-centres.md`).
+The last period is locked `FOR UPDATE` first, so no other posting can interleave between the balance query and the close; `PostDocument`'s own `FOR SHARE` on that row does not conflict with a lock the same transaction holds. `ClosePeriod` (`domains/accounting/period-close.md`) then runs `CloseChecks` and flips the period; a failed check rolls back the closing entry too. A unique violation on the run insert (`23505` on `err.cause.code` with drizzle-orm 0.44+) maps to 409 `YEAR_ALREADY_CLOSED`. Without cost centres the same query reads `AccountPeriodBalances`; `UNASSIGNED` is the summary key for lines with no centre (`domains/accounting/cost-centres.md`). `MappedAccounts` reads `AccountMappings` for the roles with the tenant filter and throws 422 `ACCOUNT_MAPPING_MISSING`. `Year` is loaded by the server from the tenant's `FiscalPeriods`, never taken from the request.
 
 ## Verify
 

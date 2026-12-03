@@ -269,3 +269,16 @@
 - (rv:manuf) OWNER: Accountant: withholding tax rate on subcontract services
 - (rv:manuf) OWNER: Accountant: rename of the new production AccountMappings roles if the chart uses other names
 - (rv:manuf) OWNER: Lawyer/QA: recall notification duties and mock-recall time targets
+- (rv:acct) domains/accounting/chart-of-accounts.md: define MappedAccounts(Tx, TenantId, Roles) once (reads AccountMappings with tenant filter, 422 ACCOUNT_MAPPING_MISSING) and register roles used by acct files: ChequesReceivable, ChequesUnderCollection, ChequesPayable, SupplierAdvances, EmployeeAdvances, EmployeeReimbursements, VatPayable, VatCredit, AccruedExpenses, DeferredRevenue, CogsVariance, BankCharges, SmallDifferences, HistoricalClearing, OpeningSuspense
+- (rv:acct) domains/accounting/general-ledger.md: state multi-company inside one tenant (CompanyId on Accounts, FiscalPeriods, JournalEntries, AccountMappings) and define PostCompanyDocument / LockOpenCompanyPeriod there; note AccountPeriodBalances includes YearClose lines
+- (rv:acct) domains/accounting/journal-entries.md: define CreateDraftEntry (Draft header+lines under the same unique source key, no number); note the YearClose reversal exception (dated year end, not first open period)
+- (rv:acct) domains/accounting/period-close.md: define LockVatPeriod / the filed-VAT lock column (Advanced mentions it only in prose)
+- (rv:acct) domains/accounting/trial-balance-reports.md: P&L and movement figures exclude YearClose and Opening entries; consumers of AccountPeriodBalances must subtract YearClose lines
+- (rv:acct) domains/real-estate/payment-plans.md: name the column mapping to accounting ChequesReceived (Received=InHand, Number=ChequeNo, DueDate=MaturityDate) so both files describe one register
+- (rv:acct) domains/inventory/stock-ledger.md: zero-quantity CostAdjustment used by landed-cost.md (already in followups, inv)
+- (rv:acct) backend/api/error-format.md: new codes BUDGET_NOT_SUBMITTED, PETTY_CASH_FLOAT_BELOW_SPENT, IC_STATE_CONFLICT, BANK_ACCOUNT_NOT_FOUND, BILL_NOT_FOUND
+- (rv:acct) OWNER: Accountant: corporate income tax 22.5% and legal reserve 5% until 50% of issued capital (dated rows)
+- (rv:acct) OWNER: Accountant: monthly VAT return due within the following month; input-VAT deductibility per category; VAT and withholding on supplier advances
+- (rv:acct) OWNER: Accountant: cheque policy default OnClearance vs OnReceipt (notes receivable on receipt)
+- (rv:acct) OWNER: Lawyer: presenting a post-dated cheque before its date (Egyptian Commercial Law treats cheques as payable on sight)
+- (rv:acct) OWNER: Owner: petty-cash receipt threshold 200.00 EGP, expense-claim window 90 days and receipt threshold 100.00 EGP, small-difference tolerance 5.00 EGP

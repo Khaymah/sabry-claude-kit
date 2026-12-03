@@ -32,7 +32,7 @@
 - Withholding: when the supplier's category requires withholding, it is computed on the advance at payment (the advance is a payment), and the final bill payment withholds only on the remaining base, so the total equals the bill's net × rate (`domains/accounting/withholding-tax-egypt.md`); confirm the base treatment with the accountant.
 - Refund: money back from the supplier posts debit Bank, credit `SupplierAdvances`, decrementing `OpenMinor`; a refund above the open amount → 409.
 - Advance aging by `PaidOn`: advances open longer than the policy (default 90 days) with no receipt against the PO are flagged for follow-up.
-- Period rules from `domains/accounting/period-close.md`: an application dated in a closed period is dated the first open day per the late-posting rule.
+- Period rules from `domains/accounting/period-close.md`: an application dated in a closed period gets 422 `PERIOD_CLOSED`, or is dated the first open day when the owner chose that late-posting rule.
 
 ### Advanced — adds
 
@@ -53,7 +53,7 @@
 | Advance paid in March (closed), application in April | Application dated in April; March figures unchanged |
 | Old rows: advances recorded as supplier debit balances inside payables | Reclassified by one entry per supplier to `SupplierAdvances` at go-live, with advance rows created for each open amount |
 | Data at 100×: 15k open advances | Advance aging is one grouped query on `(TenantId, Status, PaidOn)`; bill entry suggests advances by `(TenantId, SupplierId, Status)` index |
-| Advance id of another tenant or supplier in an application | 404 `ADVANCE_NOT_FOUND`; nothing allocated |
+| Advance id of another tenant, or a bill of another supplier, in an application | 404 `ADVANCE_NOT_FOUND` / `BILL_NOT_FOUND`; nothing allocated |
 | Twice / parallel: two bills apply the same advance at once | Advance decremented first by a conditional update: the second waits, sees the reduced open amount and gets 409 if it no longer fits |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -64,12 +64,20 @@ export async function ApplyAdvance(Tx: TTx, TenantId: string, AdvanceId: string,
   const [Adv] = await Tx.update(SupplierAdvancesTable).set({ OpenMinor: sql`${SupplierAdvancesTable.OpenMinor} - ${AmountMinor}` })
     .where(and(eq(SupplierAdvancesTable.TenantId, TenantId), eq(SupplierAdvancesTable.Id, AdvanceId), gte(SupplierAdvancesTable.OpenMinor, AmountMinor)))
     .returning({ SupplierId: SupplierAdvancesTable.SupplierId, Currency: SupplierAdvancesTable.Currency })
-  if (!Adv) throw new AppError("ADVANCE_EXCEEDS_OPEN", 409)
+  if (!Adv) {
+    const [Known] = await Tx.select({ Id: SupplierAdvancesTable.Id }).from(SupplierAdvancesTable)
+      .where(and(eq(SupplierAdvancesTable.TenantId, TenantId), eq(SupplierAdvancesTable.Id, AdvanceId)))
+    throw Known ? new AppError("ADVANCE_EXCEEDS_OPEN", 409) : new AppError("ADVANCE_NOT_FOUND", 404)
+  }
   const [Bill] = await Tx.update(Bills).set({ OpenMinor: sql`${Bills.OpenMinor} - ${AmountMinor}` })
     .where(and(eq(Bills.TenantId, TenantId), eq(Bills.Id, BillId), eq(Bills.SupplierId, Adv.SupplierId), eq(Bills.Currency, Adv.Currency),
       inArray(Bills.Status, ["Approved", "PartiallyPaid"]), gte(Bills.OpenMinor, AmountMinor)))
     .returning({ Id: Bills.Id })
-  if (!Bill) throw new AppError("ADVANCE_EXCEEDS_OPEN", 409)
+  if (!Bill) {
+    const [Known] = await Tx.select({ Id: Bills.Id }).from(Bills)
+      .where(and(eq(Bills.TenantId, TenantId), eq(Bills.Id, BillId), eq(Bills.SupplierId, Adv.SupplierId), eq(Bills.Currency, Adv.Currency)))
+    throw Known ? new AppError("ADVANCE_EXCEEDS_OPEN", 409) : new AppError("BILL_NOT_FOUND", 404)
+  }
   const [App] = await Tx.insert(AdvanceApplications).values({ TenantId, AdvanceId, BillId, AmountMinor, AppliedOn: OnDate }).returning({ Id: AdvanceApplications.Id })
   const M = await MappedAccounts(Tx, TenantId, ["Payables", "SupplierAdvances"])
   const Party = { PartyType: "Supplier", PartyId: Adv.SupplierId }
@@ -81,7 +89,7 @@ export async function ApplyAdvance(Tx: TTx, TenantId: string, AdvanceId: string,
 }
 ```
 
-The two conditional updates are the guards and take the row locks, always advance first, then bill, so parallel applications cannot deadlock; a bill of another supplier, currency or tenant matches no row and the whole transaction rolls back. A bill already in a payment run (`InRun`) is excluded, so a run and an application cannot both settle the same open amount (`domains/accounting/accounts-payable.md`). The bill's `PaymentStatus` follows from `OpenMinor` as in the payables playbook.
+The two conditional updates are the guards and take the row locks, always advance first, then bill, so parallel applications cannot deadlock; a bill of another supplier, currency or tenant is reported as 404 `BILL_NOT_FOUND` (an existing one that is over-applied or not payable as 409), and the throw rolls back the advance decrement. A bill already in a payment run (`InRun`) is excluded, so a run and an application cannot both settle the same open amount (`domains/accounting/accounts-payable.md`). The bill's `PaymentStatus` follows from `OpenMinor` as in the payables playbook. `MappedAccounts` reads `AccountMappings` for the roles with the tenant filter and throws 422 `ACCOUNT_MAPPING_MISSING`.
 
 ## Verify
 

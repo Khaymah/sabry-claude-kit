@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Lines come from posted entries only, on accounts mapped as receivables (and `ChequesReceivable` when the cheque policy credits customers on receipt, `domains/accounting/cheques-post-dated.md`), filtered by `PartyType = 'Customer'` and `PartyId`.
+- Lines come from posted entries only, on accounts mapped as `Receivables`, filtered by `PartyType = 'Customer'` and `PartyId`. `ChequesReceivable` is the company's asset, not the customer's balance: under the `OnReceipt` cheque policy the receipt already credits Receivables (`domains/accounting/cheques-post-dated.md`).
 - Opening balance = the party's posted lines before `From`; closing = opening + movements; both in the customer's currency of the statement.
 - Rows ordered by `EntryDate`, then posting time, then id, with a running balance from a window function; an entry and its reversal both appear, each on its own date.
 - Each row shows document type, number, date, due date (invoices), debit, credit and running balance; memo text never exposes internal notes.
@@ -27,7 +27,7 @@
 
 - Proof on every statement: closing balance = sum of open invoices (as of `To`) − unallocated payments and credits; a mismatch is shown to staff as a warning and alerts, and the statement is not sent automatically.
 - Aging section as of `To` uses the receivables aging rules (`domains/accounting/accounts-receivable.md`); unallocated credit is its own column.
-- Cheques in hand not yet cleared are listed in a separate section that does not change the balance when the policy is `OnClearance`.
+- Cheques not yet cleared are listed in a separate section: under `OnClearance` they have not reduced the balance yet, under `OnReceipt` they already have and a bounce will raise it again.
 - Foreign-currency customers get one statement per currency from `TxnAmountMinor`; currencies are never added together.
 - Monthly run: `StatementRuns (Id, TenantId, PeriodKey)` unique per tenant and month, `Statements (Id, TenantId, RunId, CustomerId, Version, From, To, OpeningMinor, ClosingMinor, Currency, FileId, ContentHash, SentAt)` unique `(RunId, CustomerId, Currency, Version)`; customers with zero balance and no activity are skipped.
 - The PDF (Arabic RTL, `backend/files/pdf-generation.md`) is generated once and stored; resending sends the stored file through a signed, expiring link (`backend/files/signed-urls-storage.md`).
@@ -61,7 +61,7 @@ WITH Party AS (
   FROM "JournalLines" L
   JOIN "JournalEntries" E ON E."TenantId" = L."TenantId" AND E."Id" = L."EntryId" AND E."Status" = 'Posted'
   WHERE L."TenantId" = $1 AND L."PartyType" = 'Customer' AND L."PartyId" = $2 AND L."Currency" = $5
-    AND L."AccountId" IN (SELECT "AccountId" FROM "AccountMappings" WHERE "TenantId" = $1 AND "Role" IN ('Receivables', 'ChequesReceivable'))
+    AND L."AccountId" IN (SELECT "AccountId" FROM "AccountMappings" WHERE "TenantId" = $1 AND "Role" = 'Receivables')
     AND E."EntryDate" <= $4::date),
 Opening AS (SELECT COALESCE(SUM("DebitMinor" - "CreditMinor"), 0) AS "OpeningMinor" FROM Party WHERE "EntryDate" < $3::date)
 SELECT P."EntryDate", P."SourceType", P."SourceId", P."DebitMinor", P."CreditMinor",
@@ -71,7 +71,7 @@ WHERE P."EntryDate" >= $3::date
 ORDER BY P."EntryDate", P."PostedAt", P."Id";
 ```
 
-`$3`/`$4` are `From`/`To` as local dates, `$5` the statement currency; for a foreign-currency statement the amounts are each line's `TxnAmountMinor` on its side instead of the functional columns (`domains/accounting/multi-currency.md`). At the Advanced level the opening part reads `PartyPeriodBalances` for whole periods and only scans lines of the partial period; the same columns feed the PDF and the stored snapshot. Document numbers are joined from the source tables in one query per statement by `SourceType` and ids, never per row.
+`$3`/`$4` are `From`/`To` as local dates, `$5` the statement currency; for a foreign-currency statement the amounts are each line's `TxnAmountMinor` on its side instead of the functional columns (`domains/accounting/multi-currency.md`). At the Advanced level the opening part reads `PartyPeriodBalances` for whole periods and only scans lines of the partial period; the same columns feed the PDF and the stored snapshot. Document numbers are joined from the source tables in one query per statement by `SourceType` and ids, never per row. Run on PostgreSQL 16: the window runs after the `From` filter, so the first row's running balance is opening + its own amount.
 
 ## Verify
 

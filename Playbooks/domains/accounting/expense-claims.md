@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ExpenseClaims (Id, TenantId, EmployeeId, Number, Status, SubmittedAt, Version, EntryId)` and `ExpenseClaimLines (Id, TenantId, ClaimId, ExpenseDate, CategoryId, Description, Currency, AmountMinor, RateToFunctional, FunctionalMinor, VatMinor, HasTaxInvoice, ReceiptFileId, CostCentreId, LineStatus, ApprovedMinor)` with `CHECK ("ApprovedMinor" BETWEEN 0 AND "FunctionalMinor")` and `CHECK ("HasTaxInvoice" OR "VatMinor" = 0)`.
+- `ExpenseClaims (Id, TenantId, EmployeeId, Number, Status, SubmittedAt, Version, EntryId)` and `ExpenseClaimLines (Id, TenantId, ClaimId, ExpenseDate, CategoryId, Description, VendorKey, Currency, AmountMinor, RateToFunctional, FunctionalMinor, VatMinor, HasTaxInvoice, ReceiptFileId, ReceiptFileHash, CostCentreId, LineStatus, ApprovedMinor)` with `CHECK ("ApprovedMinor" BETWEEN 0 AND "FunctionalMinor")` and `CHECK ("HasTaxInvoice" OR "VatMinor" = 0)`.
 - Submitting locks the claim (`Draft` → `Submitted`); any edit after submit returns it to `Draft` and voids decisions (`backend/workflows/approvals.md`); the claimant never approves their own claim.
 - Approval posts once, `SourceType = 'ExpenseClaim'`, dated the approval date (or the last expense date, per policy) through `PostDocument` (`domains/accounting/general-ledger.md`): debit each approved line's expense account and cost centre, debit `VatInput` where allowed, credit `EmployeeAdvances` up to the employee's open advance, credit `EmployeeReimbursements` (party `Employee`) for the rest.
 - Input VAT only for a tax invoice issued to the company with its tax registration number; a receipt in the employee's name posts the gross to expense (confirm with the owner's accountant).
@@ -31,7 +31,7 @@
 - Receipt required above a threshold (default 100.00 EGP); the same file hash, or the same vendor, date and amount, on another claim of any employee → flagged `PossibleDuplicate` for the approver.
 - Advances: `EmployeeAdvances` paid by bank (debit advances, credit Bank) with the employee as party; a claim settles the advance first; an unspent advance is returned in cash or deducted from salary only with the employee's signed consent and per the owner's policy (`domains/hr/payroll-loans.md`).
 - Payment by bank in a payment run (`domains/accounting/accounts-payable.md`) or through payroll as a non-salary reimbursement line; whether a reimbursement or an allowance without receipts is taxable income is for the accountant to confirm (`domains/hr/income-tax-egypt.md`).
-- A claim dated in a closed period posts on the first open day per `domains/accounting/period-close.md`; the expense dates stay on the lines for reports.
+- The entry is dated the approval day by default, so it lands in an open period; with the "last expense date" policy a closed month follows `domains/accounting/period-close.md` (422 `PERIOD_CLOSED`, or the first open day when the owner chose it). The expense dates stay on the lines for reports.
 
 ### Advanced — adds
 
@@ -60,7 +60,7 @@
 ```ts
 export async function PostApprovedClaim(Tx: TTx, TenantId: string, ClaimId: string, OnDate: string) {
   const [Claim] = await Tx.update(ExpenseClaims).set({ Status: "Approved" })
-    .where(and(eq(ExpenseClaims.TenantId, TenantId), eq(ExpenseClaims.Id, ClaimId), eq(ExpenseClaims.Status, "FinanceReview")))
+    .where(and(eq(ExpenseClaims.TenantId, TenantId), eq(ExpenseClaims.Id, ClaimId), eq(ExpenseClaims.Status, "Submitted")))
     .returning({ Id: ExpenseClaims.Id, EmployeeId: ExpenseClaims.EmployeeId })
   if (!Claim) throw new AppError("CLAIM_STATE_CONFLICT", 409)
   const Lines = await Tx.select().from(ExpenseClaimLines)
@@ -86,7 +86,7 @@ export async function PostApprovedClaim(Tx: TTx, TenantId: string, ClaimId: stri
 }
 ```
 
-`LockEmployeeAdvance` locks the employee's advance open items (`FOR UPDATE`, by id) and returns their open total, then the settlement writes allocations against them in the same transaction, so two claims cannot consume the same advance. A reduced line claims no VAT, since the tax invoice no longer matches the approved amount; the accountant can split it explicitly. `CategoryAccount` resolves through the tenant's category table, prefetched in one query.
+`LockEmployeeAdvance` locks the employee's advance open items (`FOR UPDATE`, by id) and returns their open total, then the settlement writes allocations against them in the same transaction, so two claims cannot consume the same advance. A reduced line claims no VAT, since the tax invoice no longer matches the approved amount; the accountant can split it explicitly. `CategoryAccount` resolves through the tenant's category table, prefetched in one query. `PostApprovedClaim` is called by the last approval step (`backend/workflows/approvals.md`), so the claim is still `Submitted`; the conditional update is what makes a second approver get 409. `MappedAccounts` reads `AccountMappings` for the roles with the tenant filter and throws 422 `ACCOUNT_MAPPING_MISSING`.
 
 ## Verify
 

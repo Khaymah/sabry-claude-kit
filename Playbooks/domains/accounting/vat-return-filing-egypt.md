@@ -16,12 +16,12 @@
 
 ### Minimum — always, never cut
 
-- `VatReturns (Id, TenantId, PeriodStart, PeriodEnd, Version, Status, OutputMinor, InputMinor, CreditBroughtForwardMinor, NetPayableMinor, CreditCarriedForwardMinor, PreparedBy, FilingReference, FiledAt, FiledBy, SupersedesId, EntryId)` with unique `(TenantId, PeriodStart) WHERE "Status" IN ('Prepared', 'Filed')` and `CHECK` that `NetPayableMinor − CreditCarriedForwardMinor = OutputMinor − InputMinor − CreditBroughtForwardMinor` with both results non-negative.
-- `VatReturnDocuments (ReturnId, DocumentType, DocumentId, TaxDate, NetMinor, VatMinor, Line)` snapshot of every document counted; a document id can be in only one filed return (unique `(TenantId, DocumentType, DocumentId) WHERE "Superseded" = false`).
+- `VatReturns (Id, TenantId, PeriodStart, PeriodEnd, Version, Status, OutputMinor, InputMinor, CreditBroughtForwardMinor, NetPayableMinor, CreditCarriedForwardMinor, PreparedBy, FilingReference, FiledAt, FiledBy, SupersedesId, EntryId)` with one partial unique index `(TenantId, PeriodStart) WHERE "Status" = 'Prepared'`, another `WHERE "Status" = 'Filed'`, unique `(TenantId, PeriodStart, Version)`, and `CHECK` that `NetPayableMinor − CreditCarriedForwardMinor = OutputMinor − InputMinor − CreditBroughtForwardMinor`, both non-negative and at most one of them non-zero.
+- `VatReturnDocuments (TenantId, ReturnId, DocumentType, DocumentId, TaxDate, NetMinor, VatMinor, Line, Superseded)` snapshot of every document counted, written in the filing transaction; a document id can be in only one live filed return (unique `(TenantId, DocumentType, DocumentId) WHERE "Superseded" = false`).
 - Tax date = the document's issue date in `Africa/Cairo` (`backend/data/time-zones.md`), never the UTC timestamp or the posting date.
-- Output VAT: issued invoices and debit notes minus credit notes in the period; input VAT: supplier tax invoices that carry the supplier's tax registration number and VAT paid on import customs entries, only for categories configured as deductible.
+- A return counts the documents with a tax date in the period plus late documents with an earlier tax date that were posted in this period and are in no live filed return. Output VAT: issued invoices and debit notes minus credit notes; input VAT: supplier tax invoices that carry the supplier's tax registration number and VAT paid on import customs entries, only for categories configured as deductible.
 - Proof before filing: return output = movement of `VatOutput`, return input = movement of `VatInput` for the period, excluding settlement entries; any difference → 409 `VAT_RETURN_UNRECONCILED` with the documents and entries that explain it.
-- Filing posts one entry dated the period end: debit `VatOutput` (output), credit `VatInput` (input), credit `VatPayable` (net payable) or debit `VatCredit` (net credit), with the brought-forward credit cleared from `VatCredit`; `SourceType = 'VatReturn'`, `SourceId` = return id.
+- Filing posts one entry dated the filing day (an open period; the month itself is usually closed by then): debit `VatOutput` (output), credit `VatInput` (input), credit `VatPayable` (net payable) or debit `VatCredit` (net credit), with the brought-forward credit cleared from `VatCredit`; `SourceType = 'VatReturn'`, `SourceId` = return id.
 - Rates, form line mapping, the filing deadline and the late-payment rate are dated rows (`TaxRates`, `VatReturnRules`) confirmed by the accountant; e.g. "monthly, due within the month after the period" is a row with `EffectiveFrom`, not code.
 - Tenant filter on every query; a return id of another tenant → 404.
 
@@ -37,7 +37,7 @@
 
 ### Advanced — adds
 
-- Amendment: a new version `Prepared` with `SupersedesId`; the filed version stays; the amendment posts only the difference entry.
+- Amendment: a new version `Prepared` with `SupersedesId`; filing it marks the earlier version and its document rows `Superseded` in the same transaction (both stay stored) and posts only the difference entry.
 - Imported services from non-residents: self-assessed output and input per the accountant's rules, both lines on the return.
 - Several companies file separately; each company's return reads only its own documents and accounts.
 
@@ -61,7 +61,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function FileVatReturn(Tx: TTx, TenantId: string, ReturnId: string, UserId: string, FilingReference: string) {
+export async function FileVatReturn(Tx: TTx, TenantId: string, ReturnId: string, UserId: string, FilingReference: string, FiledOn: string) {
   const [R] = await Tx.update(VatReturns).set({ Status: "Filed", FiledAt: new Date(), FiledBy: UserId, FilingReference })
     .where(and(eq(VatReturns.TenantId, TenantId), eq(VatReturns.Id, ReturnId), eq(VatReturns.Status, "Prepared"), ne(VatReturns.PreparedBy, UserId)))
     .returning()
@@ -77,7 +77,7 @@ export async function FileVatReturn(Tx: TTx, TenantId: string, ReturnId: string,
     ...(R.CreditCarriedForwardMinor > 0n ? [{ AccountId: M.VatCredit, DebitMinor: R.CreditCarriedForwardMinor, CreditMinor: 0n }] : []),
   ]
   if (Lines.length >= 2) {
-    const { EntryId } = await PostDocument(Tx, TenantId, { Type: "VatReturn", Id: R.Id, Purpose: "Settle", Date: R.PeriodEnd }, Lines)
+    const { EntryId } = await PostDocument(Tx, TenantId, { Type: "VatReturn", Id: R.Id, Purpose: "Settle", Date: FiledOn }, Lines)
     await Tx.update(VatReturns).set({ EntryId }).where(and(eq(VatReturns.TenantId, TenantId), eq(VatReturns.Id, R.Id)))
   }
   await LockVatPeriod(Tx, TenantId, R.PeriodStart, R.PeriodEnd)
@@ -85,11 +85,11 @@ export async function FileVatReturn(Tx: TTx, TenantId: string, ReturnId: string,
 }
 ```
 
-The `CHECK` on the return guarantees the five lines balance. `VatLedgerMovement` sums the period's posted lines on the two VAT accounts excluding `SourceType = 'VatReturn'`, in the same transaction. `LockVatPeriod` sets the filed-VAT lock on the period rows (`domains/accounting/period-close.md` Advanced), which the posting service checks for VAT-bearing documents. `FilingReference` is validated at the edge (at most 64 characters); the preparer cannot file.
+The `CHECK` on the return guarantees the five lines balance (the indexes and the `CHECK` were run on PostgreSQL 16, including filing an amendment over a filed version). `FiledOn` is today's date in `Africa/Cairo`. `MappedAccounts` reads `AccountMappings` for the roles with the tenant filter and throws 422 `ACCOUNT_MAPPING_MISSING`. `VatLedgerMovement` sums the period's posted lines on the two VAT accounts excluding `SourceType = 'VatReturn'`, in the same transaction. `LockVatPeriod` sets the filed-VAT lock on the period rows (`domains/accounting/period-close.md` Advanced), which the posting service checks for VAT-bearing documents. `FilingReference` is validated at the edge (at most 64 characters); the preparer cannot file.
 
 ## Verify
 
-- [ ] `[M]` For a test month, return output and input equal the VAT ledger movement, and the settlement entry leaves `VatOutput` and `VatInput` at zero for that period.
+- [ ] `[M]` For a test month, return output and input equal the VAT ledger movement, and after the settlement entry the `VatOutput` and `VatInput` balances hold only movements of months not yet filed.
 - [ ] `[M]` A VAT-bearing document dated in a filed month is rejected through every path.
 - [ ] `[S]` April's brought-forward credit equals March's carried-forward credit exactly.
 - [ ] `[S]` A bill without a valid e-invoice on the portal is excluded from input and listed.
