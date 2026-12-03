@@ -56,11 +56,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export const OrderContacts = pgTable("OrderContacts", { OrderId: uuid("OrderId").primaryKey(), TenantId: uuid("TenantId").notNull(), Phone: text("Phone").notNull(), Email: text("Email"), Name: text("Name").notNull() })
+export const OrderContacts = pgTable("OrderContacts", { OrderId: uuid("OrderId").primaryKey(), TenantId: uuid("TenantId").notNull(), Phone: text("Phone").notNull(), Email: text("Email"), Name: text("Name").notNull() }, (T) => [index("OrderContactsPhone").on(T.TenantId, T.Phone)])
 
 export async function FindGuestOrder(TenantId: string, Number: string, PhoneInput: string) {
   const Phone = NormalizePhone(PhoneInput)
-  if (!Phone || !/^ORD-\d{4}-\d{6}$/.test(Number)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: Phone ? "Number" : "Phone", Code: "invalid" }])
+  if (!Phone || !/^ORD-\d{4}-\d{6,9}$/.test(Number)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: Phone ? "Number" : "Phone", Code: "invalid" }])
   const [Row] = await db.select({ Number: Orders.Number, Status: Orders.Status, TotalMinor: Orders.TotalMinor, Token: Orders.TrackingToken })
     .from(Orders)
     .innerJoin(OrderContacts, and(eq(OrderContacts.OrderId, Orders.Id), eq(OrderContacts.TenantId, TenantId)))

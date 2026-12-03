@@ -84,7 +84,7 @@ export async function SetDefaultAddress(Tx: TTx, TenantId: string, CustomerId: s
 export async function RecordCodRefusal(Tx: TTx, TenantId: string, CustomerId: string, Threshold: number, Now: Date) {
   const [Row] = await Tx.update(Customers).set({
     CodRefusals: sql`${Customers.CodRefusals} + 1`,
-    CodBlockedAt: sql`CASE WHEN ${Customers.CodRefusals} + 1 >= ${Threshold} THEN COALESCE(${Customers.CodBlockedAt}, ${Now}) ELSE ${Customers.CodBlockedAt} END`,
+    CodBlockedAt: sql`CASE WHEN ${Customers.CodRefusals} + 1 >= ${Threshold} THEN COALESCE(${Customers.CodBlockedAt}, ${Now.toISOString()}::timestamptz) ELSE ${Customers.CodBlockedAt} END`,
   }).where(and(eq(Customers.TenantId, TenantId), eq(Customers.Id, CustomerId)))
     .returning({ CodRefusals: Customers.CodRefusals, CodBlockedAt: Customers.CodBlockedAt })
   return Row ?? null

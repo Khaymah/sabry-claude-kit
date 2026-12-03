@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Invoice lines and totals are copied from `OrderLines` and the order's stored totals; nothing is repriced, and the invoice totals equal the order's (`domains/commerce/checkout-tax-shipping-totals.md`).
+- Invoice lines are copied from the `OrderLines` snapshot; nothing is repriced. Units cancelled before issue (`CancelledQuantity`: unshipped cancel, refused parcel, `domains/commerce/split-shipments-fulfilment.md`) are not billed: each line bills `Quantity − CancelledQuantity` with its discount share floored and VAT recomputed by the checkout `Vat` helper; with nothing cancelled the invoice totals equal the order's (`domains/commerce/checkout-tax-shipping-totals.md`).
 - An issued invoice is never edited or deleted; a change of amounts, buyer name or tax id is a credit note plus, when needed, a new invoice (`domains/billing/vat-egypt.md`).
 - Issuing locks the order row (tenant-filtered), returns the existing invoice if one exists for the scope, and only then takes the number, so a retry or a parallel call never burns a number or issues twice.
 - Download routes load the invoice with `TenantId` and the caller's `CustomerId` (or the order's tracking token); any other id → `404 INVOICE_NOT_FOUND`.
@@ -42,7 +42,8 @@
 | Case | Expected behaviour |
 |---|---|
 | COD order refused at the door, `InvoiceAt = Delivery` | No invoice was issued; no credit note needed; the order ends cancelled |
-| COD order with `InvoiceAt = Payment` requested at placement | `409 INVOICE_NOT_ISSUABLE` until the status allows it |
+| COD order with `InvoiceAt = Payment` requested at placement | `409 INVOICE_NOT_ISSUABLE`: COD is paid at the door, so it is issuable from `Delivered` |
+| COD order of 3 units, the second parcel (1 unit) refused, `InvoiceAt = Delivery` | Invoice bills 2 units of that line with 2/3 of its discount (floored) and VAT recomputed on that base, plus shipping as charged; the refused unit is never on an invoice, no credit note |
 | "Issue invoice" clicked twice, or the payment webhook and the admin both trigger it | Order row lock serialises them; the second returns the first invoice; one number used |
 | Customer asks to add the company tax id after issue | Credit note for the whole invoice and a new B2B invoice; the old number stays in the sequence |
 | Order paid fully with a gift card | Invoice issued with the full goods and VAT; the gift card shows as the payment method |
@@ -72,27 +73,38 @@ export const OrderInvoices = pgTable("OrderInvoices", {
   IssuedAt: timestamp("IssuedAt", { withTimezone: true }).notNull(),
 }, (T) => [unique("OrderInvoicesOnePerScope").on(T.TenantId, T.OrderId, T.ShipmentId).nullsNotDistinct(), unique("OrderInvoicesNumber").on(T.TenantId, T.Number)])
 
-const IssuableFrom: Record<string, string[]> = { Prepaid: ["Paid", "Processing", "Shipped", "Delivered", "Completed"], COD: ["Delivered", "Completed"] }
+const IssuableFrom = { Payment: ["Paid", "Processing", "Shipped", "Delivered", "Completed"], Delivery: ["Delivered", "Completed"] }
+type TLine = { Id: string; Sku: string; Name: string; Billed: number; UnitPriceMinor: string; DiscountMinor: string; VatRateBps: number }
 
-export async function IssueOrderInvoice(Tx: TTx, TenantId: string, OrderId: string, Zone: string, Now: Date) {
+export async function IssueOrderInvoice(Tx: TTx, TenantId: string, OrderId: string, InvoiceAt: "Payment" | "Delivery", Zone: string, Now: Date) {
   const [Order] = await Tx.select().from(Orders).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId))).for("update")
   if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
   const [Existing] = await Tx.select({ Id: OrderInvoices.Id, Number: OrderInvoices.Number }).from(OrderInvoices)
     .where(and(eq(OrderInvoices.TenantId, TenantId), eq(OrderInvoices.OrderId, OrderId), isNull(OrderInvoices.ShipmentId)))
   if (Existing) return Existing
-  const Policy = Order.PaymentMethod === "COD" ? "COD" : "Prepaid"
-  if (!IssuableFrom[Policy].includes(Order.Status)) throw new AppError("INVOICE_NOT_ISSUABLE", 409, { Status: Order.Status })
+  const At = Order.PaymentMethod === "COD" ? "Delivery" : InvoiceAt
+  if (!IssuableFrom[At].includes(Order.Status)) throw new AppError("INVOICE_NOT_ISSUABLE", 409, { Status: Order.Status })
+  const Rows = await Tx.execute<TLine>(sql`
+    SELECT "Id", "Sku", "Name", ("Quantity" - "CancelledQuantity") AS "Billed", "UnitPriceMinor"::text AS "UnitPriceMinor",
+      ("DiscountMinor" * ("Quantity" - "CancelledQuantity") / "Quantity")::text AS "DiscountMinor", "VatRateBps"
+    FROM "OrderLines" WHERE "TenantId" = ${TenantId} AND "OrderId" = ${OrderId} AND "Quantity" > "CancelledQuantity" ORDER BY "Id"`)
+  if (Rows.length === 0) throw new AppError("INVOICE_NOT_ISSUABLE", 409, { Status: Order.Status })
+  const Lines = Rows.map((R) => {
+    const Gross = BigInt(R.UnitPriceMinor) * BigInt(R.Billed)
+    const DiscountMinor = BigInt(R.DiscountMinor)
+    return { ...R, Gross, DiscountMinor, TaxMinor: Vat(Gross - DiscountMinor, BigInt(R.VatRateBps), Order.PricesIncludeVat) }
+  })
+  const Sum = (F: (L: (typeof Lines)[number]) => bigint) => Lines.reduce((S, L) => S + F(L), 0n)
+  const SubtotalMinor = Sum((L) => L.Gross), DiscountMinor = Sum((L) => L.DiscountMinor), TaxMinor = Sum((L) => L.TaxMinor) + Order.ShippingTaxMinor
+  const TotalMinor = SubtotalMinor - DiscountMinor + Order.ShippingMinor + (Order.PricesIncludeVat ? 0n : TaxMinor)
   const [Buyer] = await Tx.execute<{ BuyerTaxId: string | null }>(sql`SELECT "BuyerTaxId" FROM "OrderContacts" WHERE "TenantId" = ${TenantId} AND "OrderId" = ${OrderId}`)
   const Year = TenantYear(Now, Zone)
   const Seq = await NextNumber(Tx, TenantId, "Invoice", Year)
   const [Invoice] = await Tx.insert(OrderInvoices).values({
     TenantId, OrderId, Number: `INV-${Year}-${String(Seq).padStart(6, "0")}`, Kind: Buyer?.BuyerTaxId ? "EInvoice" : "EReceipt", BuyerTaxId: Buyer?.BuyerTaxId ?? null,
-    SubtotalMinor: Order.SubtotalMinor, DiscountMinor: Order.DiscountMinor, ShippingMinor: Order.ShippingMinor, TaxMinor: Order.TaxMinor, TotalMinor: Order.TotalMinor, IssuedAt: Now,
+    SubtotalMinor, DiscountMinor, ShippingMinor: Order.ShippingMinor, TaxMinor, TotalMinor, IssuedAt: Now,
   }).returning({ Id: OrderInvoices.Id, Number: OrderInvoices.Number })
-  await Tx.execute(sql`
-    INSERT INTO "OrderInvoiceLines" ("TenantId", "InvoiceId", "OrderLineId", "Sku", "Name", "Quantity", "UnitPriceMinor", "DiscountMinor", "VatRateBps", "TaxMinor")
-    SELECT "TenantId", ${Invoice.Id}, "Id", "Sku", "Name", "Quantity", "UnitPriceMinor", "DiscountMinor", "VatRateBps", "TaxMinor"
-    FROM "OrderLines" WHERE "TenantId" = ${TenantId} AND "OrderId" = ${OrderId} AND "Quantity" > 0`)
+  await Tx.insert(OrderInvoiceLines).values(Lines.map((L) => ({ TenantId, InvoiceId: Invoice.Id, OrderLineId: L.Id, Sku: L.Sku, Name: L.Name, Quantity: L.Billed, UnitPriceMinor: BigInt(L.UnitPriceMinor), DiscountMinor: L.DiscountMinor, VatRateBps: L.VatRateBps, TaxMinor: L.TaxMinor })))
   await EnqueueMany(Tx, TenantId, [
     { Name: "Invoice.RenderPdf", Data: { InvoiceId: Invoice.Id }, DedupeKey: `pdf:${Invoice.Id}` },
     { Name: "Invoice.SubmitToAuthority", Data: { InvoiceId: Invoice.Id }, DedupeKey: `eta:${Invoice.Id}` },
@@ -101,7 +113,7 @@ export async function IssueOrderInvoice(Tx: TTx, TenantId: string, OrderId: stri
 }
 ```
 
-`OrderInvoiceLines` mirrors the order line snapshot columns. `NextNumber` is called after every check that can fail, so a rollback cannot leave a gap that matters; the unique scope index backs up the lock.
+`OrderInvoiceLines` mirrors the order line snapshot columns; `Vat` is the helper of `domains/commerce/checkout-tax-shipping-totals.md`, so a line billed in full gets exactly the order line's `TaxMinor`, and `Orders.ShippingTaxMinor` is the stored shipping VAT. A COD order's payment is its delivery, so it is never issuable before `Delivered`. `NextNumber` is called after every check that can fail, so a rollback cannot leave a gap that matters; the unique scope index backs up the lock.
 
 Other stacks: the same order: lock, check existing, number last, copy snapshot, enqueue.
 

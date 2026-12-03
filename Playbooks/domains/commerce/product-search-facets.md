@@ -49,7 +49,7 @@
 | Price range 100–50 (min above max) | `400 VALIDATION_FAILED` (`Field: "MinPrice"`, `Code: "min_above_max"`) |
 | Draft or deleted product carrying the filtered value | Not counted, not listed |
 | Data at 100× (1M products, 15M value rows, 50 filter requests/s) | Index `(TenantId, AttributeId, OptionId, ProductId)`; base set from the category path prefix index; one facet query under 200 ms p95 on a 50k-product category, else cache per `CatalogVersion` or move to a search engine |
-| Twice / parallel: the same filter page requested by 500 visitors after a campaign | Canonical key → one cache fill (single-flight per key), the rest read it; no 500 identical count queries |
+| Twice / parallel: the same filter page requested by 500 visitors after a campaign | Standard: 500 read-only facet queries, each one statement, same counts, no locks or writes; Advanced: canonical key → one cache fill (single-flight per key), the rest read it |
 | Stock changes between facet count and the click | Count is a hint; the list query is the truth and may show one fewer item; never block on it |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Per-buyer limit: `FlashSaleClaims(TenantId, SaleItemId, BuyerKey, Units)` upserted with `ON CONFLICT DO UPDATE … WHERE "Units" + $n <= limit`; no row → `409 FLASH_SALE_LIMIT_REACHED`. `BuyerKey` is the customer id, or for guests a UUIDv5 of tenant + `NormalizePhone(phone)` (`domains/egypt/phone-numbers.md`), so a fresh account or guest checkout per order does not reset the limit.
+- Per-buyer limit: `FlashSaleClaims(TenantId, SaleItemId, BuyerKey, Units)` upserted with `ON CONFLICT DO UPDATE … WHERE "Units" + $n <= limit`; no row → `409 FLASH_SALE_LIMIT_REACHED`. `BuyerKey` is a UUIDv5 of tenant + `NormalizePhone(phone)` (`domains/egypt/phone-numbers.md`) for every buyer: the account's verified phone, or the guest's checkout phone; never the customer id, so a fresh account or a guest checkout with the same phone does not reset the limit.
 - Codes: before or after the window → `409 FLASH_SALE_NOT_ACTIVE`; cap reached → `409 FLASH_SALE_SOLD_OUT`; if the owner lets the item continue at its normal price, checkout returns `409 PRICE_CHANGED` with new totals instead (`domains/commerce/cart-checkout.md`).
 - Reservations during a sale are short (default 10 minutes); an expired or cancelled unpaid order gives units back to the cap and the buyer's claim with guarded decrements, only while the sale is still running; after it ends, units return to stock only.
 - COD during a sale is a tenant setting: default allowed only after confirmation (`domains/commerce/cod-order-confirmation.md`), and sale items feed the risk rules (`domains/commerce/order-fraud-risk.md`), because fake COD orders lock the capped units and are refused at the door; an unconfirmed order's units return to the cap at its deadline.
@@ -80,12 +80,12 @@ export async function ClaimFlashUnits(Tx: TTx, TenantId: string, VariantId: stri
   if (!Number.isSafeInteger(Units) || Units < 1 || Units > 10) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "out_of_range", Params: { Max: 10 } }])
   const [Item] = await Tx.update(FlashSaleItems).set({ UnitsSold: sql`${FlashSaleItems.UnitsSold} + ${Units}` })
     .where(and(eq(FlashSaleItems.TenantId, TenantId), eq(FlashSaleItems.VariantId, VariantId),
-      sql`${FlashSaleItems.StartsAt} <= ${Now} AND ${Now} < ${FlashSaleItems.EndsAt}`,
+      sql`${FlashSaleItems.StartsAt} <= ${Now.toISOString()}::timestamptz AND ${Now.toISOString()}::timestamptz < ${FlashSaleItems.EndsAt}`,
       sql`${FlashSaleItems.UnitsSold} + ${Units} <= ${FlashSaleItems.UnitsCap}`))
     .returning({ Id: FlashSaleItems.Id, SalePriceMinor: FlashSaleItems.SalePriceMinor, PerCustomerLimit: FlashSaleItems.PerCustomerLimit })
   if (!Item) {
     const [Live] = await Tx.select({ Id: FlashSaleItems.Id }).from(FlashSaleItems)
-      .where(and(eq(FlashSaleItems.TenantId, TenantId), eq(FlashSaleItems.VariantId, VariantId), sql`${FlashSaleItems.StartsAt} <= ${Now} AND ${Now} < ${FlashSaleItems.EndsAt}`))
+      .where(and(eq(FlashSaleItems.TenantId, TenantId), eq(FlashSaleItems.VariantId, VariantId), sql`${FlashSaleItems.StartsAt} <= ${Now.toISOString()}::timestamptz AND ${Now.toISOString()}::timestamptz < ${FlashSaleItems.EndsAt}`))
     throw new AppError(Live ? "FLASH_SALE_SOLD_OUT" : "FLASH_SALE_NOT_ACTIVE", 409)
   }
   if (Units > Item.PerCustomerLimit) throw new AppError("FLASH_SALE_LIMIT_REACHED", 409, { Limit: Item.PerCustomerLimit })

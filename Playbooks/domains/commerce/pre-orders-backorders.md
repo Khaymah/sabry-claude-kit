@@ -27,7 +27,7 @@
 - Checkout per line: reserve what stock covers with the guarded reserve, take the remainder from the policy, write one `Backorders(TenantId, OrderLineId, VariantId, Quantity, AllocatedQuantity, Status)` row; all in the order transaction.
 - The receiving transaction (`domains/inventory/purchase-orders-receiving.md`) calls `AllocateIncoming`: the stock row is locked, waiting backorders are locked in `(CreatedAt, Id)` order and filled oldest first, partial fills allowed, and the allocated units are added to `Reserved` in the same transaction, so walk-in sales never take them.
 - A backorder becomes `Allocated` when fully covered; its order line then follows normal fulfilment. Mixed carts ship per the owner's rule: `ShipTogether` (hold the order) or `ShipAvailable` (split, shipping charged once; `domains/commerce/split-shipments-fulfilment.md`).
-- Customer cancels a waiting backorder: guarded `Status = 'Waiting' → 'Cancelled'`, `SoldUnits` lowered by the unallocated units, allocated units released from `Reserved`, then `AllocateIncoming` runs for the next in line; refund through `domains/billing/refunds.md`.
+- Customer cancels a backorder not yet shipped: lock the stock row first (the order `AllocateIncoming` uses, so the two cannot deadlock), then guarded `Status IN ('Waiting', 'Allocated') → 'Cancelled'`, `SoldUnits` lowered by the unallocated units, allocated units released from `Reserved`, then `AllocateIncoming` runs for the next in line; refund through `domains/billing/refunds.md`.
 - `ExpectedShipDate` passing with units still waiting triggers a job that notifies the customer with a new date and a one-click cancel-with-full-refund (consumer protection rules: confirm wording with the owner's lawyer).
 - The tax point of prepaid pre-orders (invoice at payment or at delivery) is the accountant's decision, stored as a dated tenant setting (`domains/commerce/order-invoices.md`).
 
@@ -49,7 +49,7 @@
 | Customer cancels after units were allocated to them | Units released from `Reserved` and allocated to the next waiting order in the same transaction |
 | Staff edits the policy of another tenant's variant | `404 VARIANT_NOT_FOUND`; nothing changes |
 | Data at 100× (8,000 waiting backorders, 5,000 units received) | Allocation in batches of 500 waiting rows per transaction on index `(TenantId, VariantId, CreatedAt, Id) WHERE "Status" = 'Waiting'`, one `UPDATE … FROM (VALUES …)` per batch, the job repeats until stock or queue is exhausted |
-| Twice / parallel: two receipts for the same variant committed at once | The stock row lock serialises `AllocateIncoming`; no unit allocated twice, no order skipped |
+| Twice / parallel: two receipts for the same variant committed at once | Same warehouse: the stock row lock serialises `AllocateIncoming`; different warehouses: the second waits on the backorder row locks and re-reads their latest `AllocatedQuantity`; no unit allocated twice, no order skipped |
 | Twice / parallel: 2,000 buyers at a launch on 500 pre-order slots | The guarded `SoldUnits` update admits exactly 500 units |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -70,17 +70,17 @@ export async function TakeBackorderUnits(Tx: TTx, TenantId: string, VariantId: s
   const Taken = await Tx.update(BackorderPolicies).set({ SoldUnits: sql`${BackorderPolicies.SoldUnits} + ${Units}` })
     .where(and(eq(BackorderPolicies.TenantId, TenantId), eq(BackorderPolicies.VariantId, VariantId),
       sql`${BackorderPolicies.SoldUnits} + ${Units} <= ${BackorderPolicies.LimitUnits}`,
-      sql`${BackorderPolicies.StartsAt} <= ${Now} AND ${Now} < ${BackorderPolicies.EndsAt}`))
+      sql`${BackorderPolicies.StartsAt} <= ${Now.toISOString()}::timestamptz AND ${Now.toISOString()}::timestamptz < ${BackorderPolicies.EndsAt}`))
     .returning({ SoldUnits: BackorderPolicies.SoldUnits })
   if (Taken.length === 0) throw new AppError("OUT_OF_STOCK", 409, { VariantIds: [VariantId] })
 }
 
 export async function AllocateIncoming(Tx: TTx, TenantId: string, BranchId: string, VariantId: string) {
-  const [Level] = await Tx.select({ Free: sql<number>`${StockLevels.Quantity} - ${StockLevels.Reserved}` }).from(StockLevels)
+  const [Level] = await Tx.select({ Free: sql<number>`(${StockLevels.Quantity} - ${StockLevels.Reserved})::int` }).from(StockLevels)
     .where(and(eq(StockLevels.TenantId, TenantId), eq(StockLevels.BranchId, BranchId), eq(StockLevels.ProductId, VariantId))).for("update")
   let Free = Level?.Free ?? 0
   if (Free <= 0) return []
-  const Waiting = await Tx.select({ Id: Backorders.Id, Need: sql<number>`${Backorders.Quantity} - ${Backorders.AllocatedQuantity}` }).from(Backorders)
+  const Waiting = await Tx.select({ Id: Backorders.Id, Need: sql<number>`(${Backorders.Quantity} - ${Backorders.AllocatedQuantity})::int` }).from(Backorders)
     .where(and(eq(Backorders.TenantId, TenantId), eq(Backorders.VariantId, VariantId), eq(Backorders.Status, "Waiting")))
     .orderBy(asc(Backorders.CreatedAt), asc(Backorders.Id)).limit(500).for("update")
   const Plan: { Id: string; Units: number }[] = []
@@ -104,7 +104,7 @@ export async function AllocateIncoming(Tx: TTx, TenantId: string, BranchId: stri
 }
 ```
 
-`BackorderPolicies(TenantId, VariantId, Mode, LimitUnits, SoldUnits, StartsAt, EndsAt)` carries the `CHECK` from the rules. `StockLevels.ProductId` holds the variant id, as in `domains/inventory/multi-warehouse-allocation.md`. `AllocateIncoming` runs in the receiving transaction after the receipt raised `Quantity`; a remaining queue is drained by the same function from a job.
+`BackorderPolicies(TenantId, VariantId, Mode, LimitUnits, SoldUnits, StartsAt, EndsAt)` carries the `CHECK` from the rules. `StockLevels.ProductId` holds the variant id, as in `domains/inventory/multi-warehouse-allocation.md`. `AllocateIncoming` runs in the receiving transaction after the receipt raised `Quantity`; units it adds to `Reserved` belong to `Backorders.AllocatedQuantity`, so any job that recomputes `Reserved` from holds counts allocated, unshipped backorders too; a remaining queue is drained by the same function from a job.
 
 Other stacks: the same two guarded statements in any ORM; never `if (Stock < 0) allow` in application code.
 

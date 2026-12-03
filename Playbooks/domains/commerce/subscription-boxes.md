@@ -61,13 +61,14 @@ export const SubscriptionCycles = pgTable("SubscriptionCycles", {
   SubscriptionId: uuid("SubscriptionId").notNull(),
   CycleDate: date("CycleDate").notNull(),
   Outcome: text("Outcome").$type<"Pending" | "Ordered" | "Skipped" | "Failed">().notNull(),
+  Reason: text("Reason").$type<"Customer" | "Missed">(),
   OrderId: uuid("OrderId"),
 }, (T) => [primaryKey({ columns: [T.SubscriptionId, T.CycleDate] })])
 
-type TDue = { Id: string; TenantId: string; NextShipDate: string; IntervalDays: number }
+type TDue = { Id: string; TenantId: string; NextShipDate: string }
 type TCreateOrder = (Tx: TTx, Sub: TDue) => Promise<{ OrderId: string } | { Failed: string }>
 
-export async function GenerateDueCycles(CutoffDate: string, CreateOrder: TCreateOrder) {
+export async function GenerateDueCycles(CutoffDate: string, OldestShippable: string, CreateOrder: TCreateOrder) {
   const Due = await db.execute<{ Id: string }>(sql`
     SELECT "Id" FROM "BoxSubscriptions"
     WHERE "Status" = 'Active' AND "NextShipDate" <= ${CutoffDate}::date
@@ -76,7 +77,7 @@ export async function GenerateDueCycles(CutoffDate: string, CreateOrder: TCreate
   for (const { Id } of Due) {
     await db.transaction(async (Tx) => {
       const [Sub] = await Tx.execute<TDue>(sql`
-        SELECT "Id", "TenantId", "NextShipDate"::text AS "NextShipDate", "IntervalDays" FROM "BoxSubscriptions"
+        SELECT "Id", "TenantId", "NextShipDate"::text AS "NextShipDate" FROM "BoxSubscriptions"
         WHERE "Id" = ${Id} AND "Status" = 'Active' AND "NextShipDate" <= ${CutoffDate}::date
         FOR UPDATE SKIP LOCKED`)
       if (!Sub) return
@@ -85,13 +86,16 @@ export async function GenerateDueCycles(CutoffDate: string, CreateOrder: TCreate
         .onConflictDoNothing().returning({ CycleDate: SubscriptionCycles.CycleDate })
       if (Claimed.length > 0) {
         const [Skip] = await Tx.execute(sql`SELECT 1 FROM "SubscriptionSkips" WHERE "TenantId" = ${Sub.TenantId} AND "SubscriptionId" = ${Sub.Id} AND "CycleDate" = ${Sub.NextShipDate}::date`)
-        const Result = Skip ? null : await CreateOrder(Tx, Sub)
+        const Missed = Sub.NextShipDate < OldestShippable
+        const Result = Skip || Missed ? null : await CreateOrder(Tx, Sub)
         const Outcome = !Result ? "Skipped" : "OrderId" in Result ? "Ordered" : "Failed"
-        await Tx.update(SubscriptionCycles).set({ Outcome, OrderId: Result && "OrderId" in Result ? Result.OrderId : null })
+        await Tx.update(SubscriptionCycles).set({ Outcome, Reason: Missed ? "Missed" : Skip ? "Customer" : null, OrderId: Result && "OrderId" in Result ? Result.OrderId : null })
           .where(and(eq(SubscriptionCycles.TenantId, Sub.TenantId), eq(SubscriptionCycles.SubscriptionId, Sub.Id), eq(SubscriptionCycles.CycleDate, Sub.NextShipDate)))
-        if (Outcome === "Failed") await Enqueue(Tx, Sub.TenantId, "Subscription.NotifyCycleFailed", { SubscriptionId: Sub.Id, CycleDate: Sub.NextShipDate })
+        if (Outcome === "Failed" || Missed) await Enqueue(Tx, Sub.TenantId, "Subscription.NotifyCycleNotShipped", { SubscriptionId: Sub.Id, CycleDate: Sub.NextShipDate })
       }
-      await Tx.execute(sql`UPDATE "BoxSubscriptions" SET "NextShipDate" = "NextShipDate" + "IntervalDays"
+      await Tx.execute(sql`UPDATE "BoxSubscriptions" SET "NextShipDate" = CASE WHEN "IntervalDays" IS NOT NULL THEN "NextShipDate" + "IntervalDays"
+          ELSE (date_trunc('month', "NextShipDate") + interval '1 month')::date
+            + (LEAST("AnchorDay", EXTRACT(DAY FROM date_trunc('month', "NextShipDate") + interval '2 month' - interval '1 day')::int) - 1) END
         WHERE "TenantId" = ${Sub.TenantId} AND "Id" = ${Sub.Id} AND "NextShipDate" = ${Sub.NextShipDate}::date`)
       Done++
     })
@@ -100,7 +104,7 @@ export async function GenerateDueCycles(CutoffDate: string, CreateOrder: TCreate
 }
 ```
 
-`CreateOrder` builds the cycle's order through the normal pricing and reservation code inside a savepoint and returns `{ Failed }` instead of throwing on `OUT_OF_STOCK` or a missed cycle, so the cycle row and the date advance still commit. `CutoffDate` is today in Cairo plus the lead days.
+`CreateOrder` builds the cycle's order through the normal pricing and reservation code inside a savepoint and returns `{ Failed }` instead of throwing on `OUT_OF_STOCK`, so the cycle row and the date advance still commit. `CutoffDate` is today in Cairo plus the lead days; `OldestShippable` is today in Cairo minus the grace days (`YYYY-MM-DD` strings compare correctly). Weekly plans set `IntervalDays`; monthly plans leave it `NULL` and keep `AnchorDay` (1–31), clipped to the month's last day. A subscription behind by several cycles moves one cycle per run; the job repeats until the due list is empty.
 
 Other stacks: the same unique cycle row works with any scheduler; a cron that "creates orders for subscriptions due today" without it double-ships on every rerun.
 

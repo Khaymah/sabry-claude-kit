@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Bundle 1,000.00 EGP of A (list 700), 2 × B (list 150 each), C (list 333.33) | Shares 525.00, 225.00, 250.00 by weight, remainder on C; sum exactly 1,000.00 |
-| Bundle of a 14% item and a 0% exempt item, inclusive price 500.00 | VAT extracted only from the taxed component's share; the parent `TaxMinor` is the sum, not 500 × 14/114 |
+| Bundle of a 14% item (list 300) and a 0% exempt item (list 200), inclusive price 500.00 | Shares 300.00 and 200.00; VAT 36.84 extracted from the taxed share only (net 263.16); parent `TaxMinor` 36.84, not 61.40 (500 × 14/114) |
 | Customer returns one B of two in a bundle | Refund = B's `NetMinor + VatMinor` ÷ 2 for that unit (allocation remainder on the last unit returned); B stock +1 if resellable |
 | `BundleReturnWholeOnly = true` and a component return requested | `409 RETURN_NOT_ALLOWED`; whole-bundle return still allowed |
 | Category offer "20% off skincare" while a skincare bundle is in the cart | Not applied to the bundle line; the bundle's own price is the offer |
@@ -71,20 +71,21 @@ export const BundleLines = pgTable("BundleLines", {
 
 type TComponent = { ComponentVariantId: string; Sku: string; Quantity: number; WeightMinor: bigint; VatRateBps: number }
 
-export function AllocateBundleNet(NetMinor: bigint, Components: TComponent[]) {
+export function AllocateBundleAmount(AmountMinor: bigint, Components: TComponent[], PricesIncludeVat: boolean) {
   const Total = Components.reduce((S, C) => S + C.WeightMinor, 0n)
   const Weights = Total > 0n ? Components.map((C) => C.WeightMinor) : Components.map((C) => BigInt(C.Quantity))
   const WeightSum = Weights.reduce((S, W) => S + W, 0n)
   let Given = 0n
   return Components.map((C, I) => {
-    const Share = I === Components.length - 1 ? NetMinor - Given : (NetMinor * Weights[I]) / WeightSum
+    const Share = I === Components.length - 1 ? AmountMinor - Given : (AmountMinor * Weights[I]) / WeightSum
     Given += Share
-    const VatMinor = (Share * BigInt(C.VatRateBps) + 5_000n) / 10_000n
-    return { ...C, NetMinor: Share, VatMinor }
+    const Bps = BigInt(C.VatRateBps)
+    const VatMinor = PricesIncludeVat ? (Share * Bps + (10_000n + Bps) / 2n) / (10_000n + Bps) : (Share * Bps + 5_000n) / 10_000n
+    return { ...C, NetMinor: PricesIncludeVat ? Share - VatMinor : Share, VatMinor }
   })
 }
 
-export async function ExplodeBundleLine(Tx: TTx, TenantId: string, Line: { Id: string; VariantId: string; Quantity: number; NetMinor: bigint }, RateOf: (VariantId: string) => number) {
+export async function ExplodeBundleLine(Tx: TTx, TenantId: string, Line: { Id: string; VariantId: string; Quantity: number; AmountMinor: bigint }, PricesIncludeVat: boolean, RateOf: (VariantId: string) => number) {
   const Rows = await Tx.select({ BomId: Boms.Id, ComponentVariantId: BomLines.ComponentVariantId, Per: BomLines.QuantityPerUnit, Sku: ProductVariants.Sku, PriceMinor: ProductVariants.PriceMinor })
     .from(Boms)
     .innerJoin(BomLines, and(eq(BomLines.BomId, Boms.Id), eq(BomLines.TenantId, TenantId)))
@@ -93,13 +94,13 @@ export async function ExplodeBundleLine(Tx: TTx, TenantId: string, Line: { Id: s
     .orderBy(asc(BomLines.ComponentVariantId))
   if (Rows.length === 0) throw new AppError("BUNDLE_HAS_NO_COMPONENTS", 409, { VariantId: Line.VariantId })
   const Components = Rows.map((R) => ({ ComponentVariantId: R.ComponentVariantId, Sku: R.Sku, Quantity: R.Per * Line.Quantity, WeightMinor: R.PriceMinor * BigInt(R.Per * Line.Quantity), VatRateBps: RateOf(R.ComponentVariantId) }))
-  const Allocated = AllocateBundleNet(Line.NetMinor, Components)
+  const Allocated = AllocateBundleAmount(Line.AmountMinor, Components, PricesIncludeVat)
   await Tx.insert(BundleLines).values(Allocated.map((A) => ({ TenantId, ParentLineId: Line.Id, ComponentVariantId: A.ComponentVariantId, BomId: Rows[0].BomId, Quantity: A.Quantity, Sku: A.Sku, NetMinor: A.NetMinor, VatRateBps: A.VatRateBps, VatMinor: A.VatMinor })))
   return Allocated
 }
 ```
 
-`AllocateBundleNet` is pure and is the unit-test target (the 1,000.00 split above is its test). The sample explodes one line; at checkout the BOM query takes every bundle variant of the cart with `inArray` and groups in memory.
+`AllocateBundleAmount` is pure and is the unit-test target (the 1,000.00 and 500.00 rows above are its tests). `Line.AmountMinor` is the line's amount after order-level discounts: gross when `PricesIncludeVat`, else net; the inclusive branch is `VatInclusive` of `domains/billing/vat-egypt.md`. The sample explodes one line; at checkout the BOM query takes every bundle variant of the cart with `inArray` and groups in memory.
 
 Other stacks: the same snapshot table in any ORM; never derive component shares at return time from the current BOM.
 

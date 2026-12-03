@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Push absolute quantities read at send time, never deltas and never the value captured when the job was queued; a lost or repeated push is then harmless.
-- Pushed quantity = `max(0, Σ (Quantity − Reserved − OnlineBuffer) over the channel's warehouses − BufferUnits)`, computed in SQL (`domains/inventory/reservations.md`).
+- Pushed quantity = `max(0, Σ max(0, Quantity − Reserved − OnlineBuffer) over the channel's warehouses − BufferUnits)`, computed in SQL; each warehouse is floored at 0 first, so one over-reserved warehouse never hides another's stock (`domains/inventory/reservations.md`).
 - `ChannelListings(TenantId, ConnectionId, VariantId, ExternalSku)` unique on `(ConnectionId, VariantId)` and on `(ConnectionId, ExternalSku)`; an imported line with an unmapped SKU makes the order `NeedsAttention`, never guessed by name.
 - Imported orders: `ChannelOrders` unique `(TenantId, ConnectionId, ExternalOrderId)`; a re-delivered order is a no-op. Order lines keep the channel's price and fees as received (in minor units), not our catalog price, because the marketplace charged the buyer.
 - Channel credentials are per connection, encrypted at rest, never in logs, URLs or error bodies; the tenant comes from the connection, never from the payload.
@@ -27,7 +27,7 @@
 
 - Every stock movement transaction calls `MarkChannelsDirty` for the affected variants: an upsert that bumps `ChannelSyncState.Version`. A job per connection pushes dirty rows in batches of the channel's maximum (default 200), then sets `PushedVersion` only if it is still lower than the version it read.
 - One pusher per connection at a time, by a lease column (`SyncLeaseUntil`, longer than the HTTP timeout) taken with a conditional `UPDATE`; two pushers could send an older read after a newer one.
-- Order import reserves stock in a savepoint inside the import transaction; `OUT_OF_STOCK` keeps the order with `Status = 'NeedsAttention'` and `Reason = 'OVERSOLD'`, pushes 0 for that variant at once, and alerts staff to cancel on the channel before its deadline.
+- Order import reserves stock in a savepoint inside the import transaction; `OUT_OF_STOCK` keeps the `ChannelOrders` row with `Status = 'NeedsAttention'` (an import status, not an order-state-machine status) and `Reason = 'OVERSOLD'`, pushes 0 for that variant at once, and alerts staff to cancel on the channel before its deadline.
 - Channel webhooks are verified on the raw body and deduplicated in `ProcessedWebhooks (Provider, ConnectionId, EventId)` (`security/incoming-webhook-verification.md`); polling (every 5 min, overlapping window by `UpdatedAt`) backs up missed webhooks and goes through the same idempotent import.
 - Channel status changes (cancelled by buyer, shipped by the marketplace's courier) go through `ChangeStatus` (`domains/commerce/order-state-machine.md`); an event for an earlier state is ignored and logged.
 - A daily drift job pulls each channel's quantities and compares them with what we would push; a difference marks the row dirty and is counted on a dashboard. Sync lag (oldest dirty row age) alerts above 15 minutes.
@@ -80,13 +80,13 @@ type TChannelClient = { SetQuantities(Items: TPush[]): Promise<void> }
 export async function PushDirtyStock(TenantId: string, ConnectionId: string, Client: TChannelClient, Now: Date) {
   const LeaseUntil = new Date(Now.getTime() + 120_000)
   const [Lease] = await db.update(ChannelConnections).set({ SyncLeaseUntil: LeaseUntil })
-    .where(and(eq(ChannelConnections.TenantId, TenantId), eq(ChannelConnections.Id, ConnectionId), sql`("SyncLeaseUntil" IS NULL OR "SyncLeaseUntil" < ${Now})`))
+    .where(and(eq(ChannelConnections.TenantId, TenantId), eq(ChannelConnections.Id, ConnectionId), sql`("SyncLeaseUntil" IS NULL OR "SyncLeaseUntil" < ${Now.toISOString()}::timestamptz)`))
     .returning({ BufferUnits: ChannelConnections.BufferUnits })
   if (!Lease) return 0
   try {
     const Rows = await db.execute<{ VariantId: string; ExternalSku: string; Version: string; Quantity: number }>(sql`
       SELECT S."VariantId", L."ExternalSku", S."Version"::text AS "Version",
-        GREATEST(0, COALESCE(SUM(K."Quantity" - K."Reserved" - K."OnlineBuffer"), 0) - ${Lease.BufferUnits})::int AS "Quantity"
+        GREATEST(0, COALESCE(SUM(GREATEST(0, K."Quantity" - K."Reserved" - K."OnlineBuffer")), 0) - ${Lease.BufferUnits})::int AS "Quantity"
       FROM "ChannelSyncState" S
       JOIN "ChannelListings" L ON L."ConnectionId" = S."ConnectionId" AND L."VariantId" = S."VariantId" AND L."TenantId" = ${TenantId}
       LEFT JOIN "ChannelWarehouses" W ON W."ConnectionId" = S."ConnectionId" AND W."TenantId" = ${TenantId}
@@ -108,7 +108,7 @@ export async function PushDirtyStock(TenantId: string, ConnectionId: string, Cli
 }
 ```
 
-`ChannelConnections` carries `BufferUnits` and `SyncLeaseUntil`; `ChannelWarehouses(TenantId, ConnectionId, WarehouseId)` lists which warehouses feed a channel. The lease is released only if it is still ours, so a slow run that lost its lease never frees a newer one.
+`ChannelConnections` carries `BufferUnits` and `SyncLeaseUntil`; `ChannelWarehouses(TenantId, ConnectionId, WarehouseId)` lists which warehouses feed a channel. `StockLevels.ProductId` holds the variant id and `BranchId` the warehouse (the names `domains/inventory/reservations.md` uses). A `Date` in a raw `sql` template goes in as `toISOString()` with `::timestamptz`; the postgres driver rejects a bare `Date` there. The lease is released only if it is still ours, so a slow run that lost its lease never frees a newer one.
 
 Other stacks: any queue works; what matters is the version guard, absolute values and one pusher per connection.
 

@@ -236,3 +236,13 @@
 - (rv:hr) OWNER: Whether recovering paid commission (clawback) and training-bond repayment are lawful and their caps: lawyer
 - (rv:hr) OWNER: Tax and social insurance on retro pay differences and on weekly daily-worker pay (month of pay date vs annualised): accountant
 - (rv:hr) OWNER: Universal Health Insurance contribution rows and whether medical benefits are taxable in kind: accountant
+- (rv:comm1) domains/commerce/order-state-machine.md: add Pending -> Processing for confirmed COD (followup comm1/comm2, still open); split-shipments and order-invoices depend on it
+- (rv:comm1) domains/inventory/reservations.md: state once that StockLevels.ProductId holds the variant id, and that Reserved also includes Backorders.AllocatedQuantity (pre-orders) for any job that recomputes Reserved
+- (rv:comm1) domains/commerce/order-editing.md: say cancellation of unshipped units after Processing is split-shipments-fulfilment.md, not an edit
+- (rv:comm1) domains/saas/white-label.md: TenantDomains could carry a nullable StoreId so multi-store does not need its own host table
+- (rv:comm1) cart-checkout.md / order-state-machine.md Orders schema: list ShippingTaxMinor (stored by checkout totals, read by order-invoices)
+- (rv:comm1) No playbook defines a product image table (product-feeds-seo uses ProductImages as a placeholder)
+- (rv:comm1) OWNER: Accountant: tax point for prepaid pre-orders and COD invoices (InvoiceAt), VAT on shipping and COD fees, VAT on gift card sale vs redemption, VAT on promotional store credit, length/format of B2B tax registration numbers
+- (rv:comm1) OWNER: Accountant: on a refused second COD parcel, the shipping share not collected — write off or charge; invoice bills shipping as charged
+- (rv:comm1) OWNER: Lawyer: whether refund store credit may expire; notice period before a subscription price change; consumer-protection wording for late pre-orders and cancel-with-refund
+- (rv:comm1) OWNER: Owner: per-customer flash-sale limit keyed on phone (also for logged-in customers) — confirm

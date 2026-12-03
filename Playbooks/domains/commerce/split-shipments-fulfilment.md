@@ -26,7 +26,7 @@
 
 - COD split: each shipment stores `CodAmountMinor` = the order's remaining COD × (this shipment's paid value ÷ paid value of all units still open), floored; the shipment that closes the last open units takes the exact remainder, so `Σ shipments = Orders.CodAmountMinor`. The owner may choose "shipping on the first parcel"; the sum rule stays.
 - Order status from shipments, in one function: any open unit not handed to the courier → stays `Processing`; all handed over → `Shipped`; all non-cancelled shipments delivered → `Delivered`; the line view shows "2 of 3 shipped" from the quantities.
-- Cancelling unshipped units: guarded `CancelledQuantity + n <= Quantity - ShippedQuantity`, stock released in the same transaction, refund or COD reduction through `domains/commerce/order-editing.md`; if nothing open remains, status derives as above.
+- Cancelling unshipped units: guarded `CancelledQuantity + n <= Quantity - ShippedQuantity`; in the same transaction stock is released and the units' paid share (line paid amount × n ÷ `Quantity`, remainder on the last unit) lowers `Orders.CodAmountMinor` for COD, or becomes a refund row for prepaid orders with the gateway call after commit (`domains/billing/refunds.md`). This is not an order edit: `domains/commerce/order-editing.md` stops at `Processing`. If nothing open remains, status derives as above.
 - A shipment cancelled before handover (label voided) lowers `ShippedQuantity` by its lines and drops out of the COD sum (`Status <> 'Cancelled'`), in one transaction.
 - A COD parcel refused at the door: courier status `ReturnToSender`; on receipt its units become `CancelledQuantity` (restock by condition, `domains/logistics/reverse-logistics.md`); nothing was collected, so no refund; the order derives from the remaining shipments.
 - Shipment numbers come from `NextNumber(Tx, TenantId, "Shipment", Year)` (`backend/data/ids-and-numbers.md`), taken last in the transaction.
@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Line of 3, shipment of 2 then another of 2 | Second shipment → `409 SHIPMENT_QUANTITY_EXCEEDED`; `ShippedQuantity` stays 2 |
-| COD order 1,000.00 split into parcels worth 600.00 and 400.00 of goods, with shipping 60.00 | First parcel collects its proportional share; the second takes the exact remainder; the two sum to 1,060.00 |
+| COD order 1,060.00 (goods 600.00 + 400.00, shipping 60.00) in two parcels | First parcel collects 636.00 (1,060.00 × 600 ÷ 1,000, floored); the second, closing the last units, the remainder 424.00; sum exactly 1,060.00 |
 | Second COD parcel refused | Its units become cancelled on receipt; the first parcel's collection stands; order ends `Delivered` for what was delivered, with the cancelled lines shown |
 | Customer cancels the backordered item while the rest shipped | Guarded cancel of the open units; COD or refund reduced by that line's paid share; status derives `Shipped` or `Delivered` |
 | Two packers create shipments for the same order at once | The order row lock serialises them; the second sees the updated `ShippedQuantity` and fails if over |

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Store resolution: normalised host (lower-case, port stripped, 1–253 chars of `[a-z0-9.-]`) looked up in `Stores` with a unique host index; unknown or inactive host → `404 STORE_NOT_FOUND`. `TenantId` comes from the store row, never from a header or query parameter.
+- Store resolution: normalised host (lower-case, port and trailing dot stripped, 1–253 chars of `[a-z0-9.-]`) looked up with a unique host index; unknown or inactive host → `404 STORE_NOT_FOUND`, cached negatively like `domains/saas/white-label.md`. `TenantId` comes from the store row, never from a header or query parameter. When the project already resolves hosts through white-label's `TenantDomains`, the store is a `StoreId` on that row, not a second host table.
 - Prices: `PriceListItems(TenantId, PriceListId, VariantId, PriceMinor)` with `PRIMARY KEY (PriceListId, VariantId)`; the store's currency defines the unit; exponents from the table in `backend/data/money.md` (`KWD` has 3 decimals, `JPY` 0).
 - A cart line is priced from the current store's list at checkout; a variant missing from it → `409 CART_INVALID` with `Reason: "NOT_SOLD_IN_STORE"`, never a fallback conversion of the EGP price.
 - Orders store `StoreId` and `Currency`; every amount on the order, its lines, refunds and invoices is in that currency, and different currencies are never added together (`backend/data/money.md`).
@@ -73,7 +73,7 @@ export const PriceListItems = pgTable("PriceListItems", {
 }, (T) => [primaryKey({ columns: [T.PriceListId, T.VariantId] })])
 
 export async function ResolveStore(Host: string) {
-  const Clean = Host.trim().toLowerCase().replace(/:\d+$/, "")
+  const Clean = Host.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
   if (!/^[a-z0-9.-]{1,253}$/.test(Clean)) throw new AppError("STORE_NOT_FOUND", 404)
   const [Store] = await db.select().from(Stores).where(and(eq(Stores.Host, Clean), eq(Stores.IsActive, true)))
   if (!Store) throw new AppError("STORE_NOT_FOUND", 404)

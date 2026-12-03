@@ -47,7 +47,7 @@
 | Same return, but the promotional grant expired yesterday | Its part comes back as a new grant expiring in 30 days (owner's setting) |
 | COD order 300 with 100 credit, refused at the door | Usage reversed, wallet back to its previous balance; courier collected nothing, `CodAmountMinor` was 200 |
 | Staff grants 5,000 goodwill credit above the daily limit | Request goes to approval; no credit until approved |
-| Customer calls the spend route with another customer's wallet id | `404 WALLET_NOT_FOUND` |
+| Customer sends another customer's wallet or customer id to the spend or balance route | Spend ignores it: the wallet is found by the session's `CustomerId`; a balance or history route with a foreign wallet id → `404 WALLET_NOT_FOUND` |
 | Old "credit" kept as one number on the customer row | Migrated into one `Refund` grant per customer with no expiry and an opening ledger entry; the column dropped after the balances match |
 | Data at 100× (500k wallets, monthly expiry of 80k grants) | Expiry job on partial index `(ExpiresAt) WHERE "RemainingMinor" > 0`, 500 per batch, one transaction per wallet; checkout reads only that customer's live grants by `(TenantId, WalletId)` |
 | Twice / parallel: two checkouts spend the same credit at the same moment | Wallet row lock serialises them; the second sees the reduced grants and gets `409 INSUFFICIENT_FUNDS` if short |

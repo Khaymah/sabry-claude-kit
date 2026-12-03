@@ -48,7 +48,7 @@
 | Gift card 500 EGP on a 400 EGP order | 400 held from the card, `AmountDueMinor = 0`, VAT unchanged, order paid without the gateway |
 | Owner wants COD amounts in whole pounds | Round shelf prices in the catalog; the computed total is never rounded again (a hidden rounding line breaks VAT and the `CHECK`) |
 | VAT rate row changes at midnight Cairo during checkout | The rate is taken at place-order `Now`; a total differing from the preview → `409 PRICE_CHANGED` |
-| Client posts `TaxMinor`, `ShippingMinor` or `TotalMinor` | Ignored; another tenant's coupon or zone id → treated as not found, total recomputed without it |
+| Client posts `TaxMinor`, `ShippingMinor` or `TotalMinor`, or another tenant's coupon code or zone | Amounts ignored and recomputed; a coupon code of another tenant is `404 COUPON_NOT_FOUND` like an unknown one (`domains/billing/coupons.md`); a governorate with no zone row of this tenant is `409 SHIPPING_UNAVAILABLE` (`domains/commerce/shipping.md`), never a zero fee |
 | Data at 100× (200-line cart, 200 checkouts/s) | One pass over lines in memory, rates and zones from a per-tenant cache (60 s, keyed by version); no query per line; under 5 ms per call |
 | Twice / parallel: preview and place-order computed at the same instant | Same inputs, same pure function, same result; place-order's own computation is the one stored |
 
@@ -58,7 +58,7 @@
 type TLineIn = { UnitPriceMinor: bigint; Quantity: number; ItemDiscountMinor: bigint; VatRateBps: bigint }
 type TTotalsIn = { Lines: TLineIn[]; OrderDiscountMinor: bigint; ZoneFeeMinor: bigint; FreeShippingFromMinor: bigint | null; CodFeeMinor: bigint; ShippingVatBps: bigint; PricesIncludeVat: boolean }
 
-const Vat = (Amount: bigint, Bps: bigint, Inclusive: boolean) =>
+export const Vat = (Amount: bigint, Bps: bigint, Inclusive: boolean) =>
   Inclusive ? (Amount * Bps + (10_000n + Bps) / 2n) / (10_000n + Bps) : (Amount * Bps + 5_000n) / 10_000n
 
 export function ComputeTotals(I: TTotalsIn) {

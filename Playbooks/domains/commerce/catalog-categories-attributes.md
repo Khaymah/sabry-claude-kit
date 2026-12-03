@@ -28,7 +28,7 @@
 - `ProductAttributeValues(TenantId, ProductId, AttributeId, OptionId, NumberValue, TextValue)` with exactly one value column set (`CHECK num_nonnulls(...) = 1`) and unique `(ProductId, AttributeId, OptionId) NULLS NOT DISTINCT`; index `(TenantId, AttributeId, OptionId, ProductId)` for filters and facets (`domains/commerce/product-search-facets.md`).
 - Saving attributes replaces the product's set in one transaction under the product's `Version` guard (`backend/data/concurrency.md`); a stale version → `409 EDIT_CONFLICT`.
 - Required attributes are checked when the product is activated, not on every draft save: activating with any missing → `409 PRODUCT_INCOMPLETE` with the missing attribute ids.
-- Renaming an option changes one row and every product shows the new label; merging two options rewrites `OptionId` in one `UPDATE … WHERE "TenantId" = $t AND "OptionId" = $from` then deactivates the old one, in one transaction.
+- Renaming an option changes one row and every product shows the new label; merging two options, in one transaction, first deletes the `$from` rows of products that already have `$to` (a multi-enum product with both would break the unique key), then `UPDATE … SET "OptionId" = $to WHERE "TenantId" = $t AND "OptionId" = $from`, then deactivates the old option.
 - Deleting an attribute or option in use → `409 ATTRIBUTE_IN_USE { ProductCount }`; deactivate instead (hidden from new products, kept on old ones).
 - Order lines snapshot what the customer saw (name, option labels), so later catalog edits never change a past order (`domains/commerce/cart-checkout.md`).
 
@@ -50,6 +50,7 @@
 | Activating a product missing a required attribute | `409 PRODUCT_INCOMPLETE { MissingAttributeIds }`; it stays a draft |
 | Category deleted while products use it as primary | `409 CATEGORY_IN_USE { ProductCount }`; the admin moves them first (bulk move as one job) |
 | Legacy products with attributes as free text in `jsonb` | One-off migration maps distinct folded values to options, unmapped ones go to a review list; the old column stays read-only until the list is empty |
+| Merging "احمر" into "أحمر" when some products carry both (multi-enum) | Those products keep one row for "أحمر" (the duplicate is deleted before the `UPDATE`), no unique-key error; facet count = distinct products |
 | Two admins edit the same product's specs | The second save carries an old `Version` → `409 EDIT_CONFLICT` with current values; no merge of half-sets |
 | Data at 100× (1M products, 200 attributes, 40k options) | Values table about 15M rows; filters use `(TenantId, AttributeId, OptionId, ProductId)`; a product page reads its values with one join on `(ProductId)`; option lists cached per `CatalogVersion` |
 | Twice / parallel: the same attribute save submitted twice (double click) | Same `Version` in both: the first commits, the second gets `409 EDIT_CONFLICT`; the client shows the saved state |
