@@ -28,7 +28,7 @@
 ### Standard — adds
 
 - A list row is one focusable element with a combined label ("طلب رقم ١٢٣، قيد التوصيل، ٤٥٠ جنيه") and its children hidden from the reader; actions inside the row (call, delete) are exposed as `accessibilityActions` or separate buttons.
-- Form errors are announced when they appear (`AccessibilityInfo.announceForAccessibility`) and focus moves to the first invalid field on submit; async results ("تم الحفظ", "فشل الإرسال") are announced, not only toasted.
+- Form errors are announced once when they appear (`accessibilityLiveRegion` on Android, `AccessibilityInfo.announceForAccessibility` on iOS; both on Android reads it twice) and focus moves to the first invalid field on submit; async results ("تم الحفظ", "فشل الإرسال") are announced, not only toasted.
 - After navigation, focus starts at the screen title; modals and bottom sheets trap focus and return it on close (use the navigation and sheet library's accessible modes).
 - Reduce motion: when `isReduceMotionEnabled()` is true, replace slides, parallax and auto-playing animations with fades or none; carousels never auto-advance.
 - Arabic labels read with the Arabic voice: the app language is set before render (`mobile/rtl-localisation-mobile.md`); mixed Latin terms inside a label keep their isolates; on iOS `accessibilityLanguage` is set when a label's language differs from the app's.
@@ -60,7 +60,7 @@
 
 ```tsx
 import React, { useEffect, useState } from "react"
-import { AccessibilityInfo, ActivityIndicator, I18nManager, Pressable, Text, TextInput, View } from "react-native"
+import { AccessibilityInfo, ActivityIndicator, I18nManager, Platform, Pressable, Text, TextInput, View } from "react-native"
 
 export function OrderRow({ Order, OnOpen }: { Order: TOrder; OnOpen: (Id: string) => void }) {
   return (
@@ -97,7 +97,7 @@ export function SubmitButton({ Label, Pending, OnPress }: { Label: string; Pendi
 }
 
 export function PhoneField({ Error, Value, OnChange }: { Error: string | null; Value: string; OnChange: (V: string) => void }) {
-  useEffect(() => { if (Error) AccessibilityInfo.announceForAccessibility(Error) }, [Error])
+  useEffect(() => { if (Error && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(Error) }, [Error])
   return (
     <View>
       <Text nativeID="PhoneLabel">{T("Customer.Phone")}</Text>
@@ -118,7 +118,7 @@ export function UseReduceMotion() {
 }
 ```
 
-Typechecked against React Native 0.81 types (`T`, `FormatMoney`, `Chevron` and `TOrder` are the app's own). `accessibilityLabelledBy` is Android; iOS reads `accessibilityLabel`. `accessibilityLiveRegion` is Android; the `announceForAccessibility` call covers iOS.
+Typechecked against React Native 0.81 types (`T`, `FormatMoney`, `Chevron` and `TOrder` are the app's own). `accessibilityLabelledBy` is Android; iOS reads `accessibilityLabel`. `accessibilityLiveRegion` announces the error on Android; the `announceForAccessibility` call runs on iOS only, so TalkBack does not read it twice.
 
 Other stacks: Flutter uses `Semantics(label:, button: true)`, `MergeSemantics` for rows, `MediaQuery.textScalerOf` with a clamp, and `MediaQuery.disableAnimationsOf` for reduce motion.
 
@@ -133,7 +133,7 @@ Other stacks: Flutter uses `Semantics(label:, button: true)`, `MergeSemantics` f
 
 ## Pitfalls
 
-- **`allowFontScaling={false}` everywhere** → unreadable for low-vision users and an App Review risk → cap with `maxFontSizeMultiplier`.
+- **`allowFontScaling={false}` everywhere** → unreadable for low-vision users → cap with `maxFontSizeMultiplier`.
 - **Every text in a row focusable** → 6 swipes per row → one element with a combined label.
 - **Toast-only feedback** → screen-reader users never learn the result → announce it.
 - **English labels in an Arabic app** → read with the wrong voice → catalog labels in the active language.

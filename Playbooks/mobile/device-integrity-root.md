@@ -28,13 +28,13 @@
 - iOS: an App Attest key is attested once per install (server verifies Apple's chain, app id and stores the public key); each protected action sends an assertion over the same hash with the counter strictly greater than the stored one.
 - Policy per action in a table (`IntegrityPolicies`): for example withdrawal → device integrity required, else step-up; coupon redeem → app recognised required; browse → none. Outcomes: Allow, `403 STEP_UP_REQUIRED` (OTP, `backend/auth/step-up-auth.md`), `403 INTEGRITY_FAILED`.
 - Attestation unavailable (Huawei without Google services, old Android, iOS without App Attest support) is its own outcome, mapped to step-up, never to Deny by default (`mobile/huawei-no-gms.md`).
-- The provider call happens before any database transaction and with a 5 s timeout; provider `5xx` or timeout maps to step-up for actions that allow it, else `503` with `Retry-After`.
+- The provider call runs with no database transaction open and a 5 s timeout; provider `5xx`, `429` or timeout is "unavailable": step-up for actions that allow it, else `503 OVERLOADED` with `Retry-After`.
 - Verdicts are logged per action (`security/security-events.md`) without the raw token; a sudden rise in failures by build or region is an alert.
 
 ### Advanced — adds
 
 - Attestation at sign-in and at device registration, binding the session to the attested key (`backend/auth/trusted-devices.md`); a session used from a different key is revoked.
-- Daily quota of the Play Integrity API watched (confirm the current default in Play Console and request more before launch); low-risk verdicts cached per device for up to an hour, never for money actions.
+- Daily quota of the Play Integrity API watched: the documented default was 10,000 token requests and 10,000 decryptions a day per Cloud project when checked (Dec 2026; confirm in Play Console), and an increase needs the project linked in Play Console and can take a week. Low-risk verdicts cached per device for up to an hour, never for money actions.
 - Code obfuscation (R8, Hermes bytecode) and certificate pinning are friction for attackers, not controls; they never replace server checks.
 
 ## Edge cases
@@ -50,7 +50,7 @@
 | Huawei phone without Google Play services | Attestation unavailable → step-up by OTP; never a silent deny |
 | Google API times out | No database transaction is open; step-up where allowed, else `503 OVERLOADED` with `Retry-After` |
 | Body with a 2 MB token or a malformed `ChallengeId` | `400 VALIDATION_FAILED`: token length capped (8,000 chars), id must be a UUID |
-| Data at 100×: 50,000 withdrawals a day | One attestation per money action only; challenges table indexed on `Id` and purged daily of rows older than a day; quota sized before launch |
+| Data at 100×: 50,000 withdrawals a day | Over the default Play Integrity quota (10,000 decodes a day when checked), so the increase is requested before launch; one attestation per money action only; challenges looked up by primary key `Id` and purged daily in batches of 10,000 rows older than a day |
 | Twice / parallel: the same token and challenge submitted twice at once | The conditional `UPDATE` lets one claim win; the other gets `404 CHALLENGE_NOT_FOUND`; the withdrawal itself is also idempotent by key |
 
 ## Example — Standard, Bun + Hono + Drizzle (Android verdict)
@@ -77,16 +77,19 @@ export async function VerifyAndroid(User: TUser, Action: string, Fields: string[
       isNull(IntegrityChallenges.UsedAt), gt(IntegrityChallenges.ExpiresAt, sql`now()`),
     ))
     .returning({ Nonce: IntegrityChallenges.Nonce })
-  if (!Claimed) throw new AppError(404, "CHALLENGE_NOT_FOUND")
+  if (!Claimed) throw new AppError("CHALLENGE_NOT_FOUND", 404)
 
+  const AccessToken = await GoogleAuthClient.getAccessToken().catch(() => null)
+  if (!AccessToken) return "Unavailable"
   const Res = await fetch(`https://playintegrity.googleapis.com/v1/${encodeURIComponent(Config.AndroidPackage)}:decodeIntegrityToken`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${await GoogleAuthClient.getAccessToken()}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${AccessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ integrityToken: Token }),
     signal: AbortSignal.timeout(5_000),
-  })
-  if (!Res.ok) return Res.status >= 500 ? "StepUp" : "Deny"
-  const Parsed = Decoded.safeParse(await Res.json())
+  }).catch(() => null)
+  if (!Res || Res.status === 429 || Res.status >= 500) return "Unavailable"
+  if (!Res.ok) return "Deny"
+  const Parsed = Decoded.safeParse(await Res.json().catch(() => null))
   if (!Parsed.success) return "Deny"
   const P = Parsed.data.tokenPayloadExternal
   const AgeMs = Date.now() - Number(P.requestDetails.timestampMillis)
@@ -99,7 +102,7 @@ export async function VerifyAndroid(User: TUser, Action: string, Fields: string[
 }
 ```
 
-Typechecked with `drizzle-orm` 0.45, `zod` 4 and `google-auth-library` 10 (`db`, `Config`, `AppError`, `TUser`, `TVerdict` and the `IntegrityChallenges` table are the project's own). The service account comes from `GOOGLE_APPLICATION_CREDENTIALS` on the server, never the app. `Config.PlaySigningCertDigests` is copied from a decoded verdict of a release build, so its format matches what Play returns. The route maps `Deny` to `403 INTEGRITY_FAILED` and `StepUp` through the action's row in `IntegrityPolicies`; the claim is its own short statement, and the provider call runs with no transaction open. The app gets the token from a native module (Play Integrity Standard API) with `requestHash` computed the same way.
+Typechecked with `drizzle-orm` 0.45, `zod` 4 and `google-auth-library` 10 (`db`, `Config`, `AppError`, `TUser`, `TVerdict` and the `IntegrityChallenges` table are the project's own). The service account comes from `GOOGLE_APPLICATION_CREDENTIALS` on the server, never the app. `Config.PlaySigningCertDigests` holds the Play app-signing certificate's SHA-256 in the format Play returns (URL-safe base64, per Google's verdict docs); copy it from a decoded verdict of a release build rather than from the hex fingerprint in Play Console. `TVerdict` is `"Allow" | "StepUp" | "Deny" | "Unavailable"`. The route maps `Deny` to `403 INTEGRITY_FAILED`, `StepUp` through the action's row in `IntegrityPolicies`, and `Unavailable` (Google timeout, `429` or `5xx`) to step-up where the action allows it, else `503 OVERLOADED` with `Retry-After`; a consumed challenge is not reused, the app asks for a new one; the claim is its own short statement, and the provider call runs with no transaction open. The app gets the token from a native module (Play Integrity Standard API) with `requestHash` computed the same way.
 
 Other stacks: iOS App Attest verification follows Apple's "Validating apps that connect to your server" steps; Flutter uses a platform channel or a maintained plugin for both APIs with the same server code.
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Terms acceptance is a row `TermsAcceptances (UserId, TenantId, Version, AcceptedAt, AppBuild)` with key `(UserId, Version)`; a new terms version (a dated `SystemSettings` value set with the owner's lawyer) puts `AcceptTerms` back in the pending steps for everyone at the next request.
+- Terms acceptance is a row `TermsAcceptances (TenantId, UserId, Version, AcceptedAt, AppBuild)` with key `(TenantId, UserId, Version)`; a new terms version (a dated `SystemSettings` value set with the owner's lawyer) puts `AcceptTerms` back in the pending steps for everyone at the next request.
 - `PendingSteps` is part of the bootstrap response (`/me`), so the app needs no extra request on start; the step order is fixed by the server.
 - Guest browse when the owner wants it: catalogue screens work signed out; sign-up is asked at the first action that needs an account (add to cart, book), and the user returns to that action afterwards.
 - A deep link opened on first launch is kept (`mobile/push-deep-links.md` pending link) through intro, sign-in and required steps, then opened.
@@ -50,8 +50,8 @@
 | User denies notification permission at the first booking | Booking completes; a banner later offers settings; no repeated system prompts |
 | Attacker posts another user's id or tenant in the step body | Ignored: user and tenant come from the session; the body has no such fields (`security/mass-assignment.md`) |
 | Old rows: users created before terms acceptance was stored | No acceptance row → `AcceptTerms` pending at their next request; they accept once and continue |
-| Data at 100×: 100,000 sign-ups on a campaign day | `PendingSteps` is one primary-key lookup on `(UserId, Version)` plus fields already loaded with the user, folded into `/me`; the terms version setting is cached in memory; intro slides are bundled images, no server cost |
-| Twice / parallel: "accept" tapped twice, or sent from two devices | Primary key on `(UserId, Version)` with `ON CONFLICT DO NOTHING`; one row; both requests return the same pending steps |
+| Data at 100×: 100,000 sign-ups on a campaign day | `PendingSteps` is one primary-key lookup on `(TenantId, UserId, Version)` plus fields already loaded with the user, folded into `/me`; the terms version setting is cached in memory; intro slides are bundled images, no server cost |
+| Twice / parallel: "accept" tapped twice, or sent from two devices | Primary key on `(TenantId, UserId, Version)` with `ON CONFLICT DO NOTHING`; one row; both requests return the same pending steps |
 
 ## Example — Standard, Bun + Hono + Drizzle (server-derived steps)
 
@@ -89,7 +89,7 @@ export const OnboardingRoutes = new Hono<TEnv>()
   })
 ```
 
-Typechecked with `hono` 4, `@hono/zod-validator`, `drizzle-orm` 0.45 and `zod` 4; `db`, `GetSetting`, `RequireAuth`, `ErrorBody`, `TUser`, `TEnv` and the `TermsAcceptances` table (primary key `(UserId, Version)`) are the project's own. `RequireOnboarded` is mounted after `RequireAuth` on every business route group, not on `/me`, the step routes, sign-out or account deletion. `RequireAuth` loads `PhoneVerifiedAt` and `BranchId` with the user, so the middleware adds one primary-key lookup. On the app, the API client maps `403 ONBOARDING_REQUIRED` to a navigation to the first step in `Details.Steps`.
+Typechecked with `hono` 4, `@hono/zod-validator`, `drizzle-orm` 0.45 and `zod` 4; `db`, `GetSetting`, `RequireAuth`, `ErrorBody`, `TUser`, `TEnv` and the `TermsAcceptances` table (primary key `(TenantId, UserId, Version)`) are the project's own. `RequireOnboarded` is mounted after `RequireAuth` on every business route group, not on `/me`, the step routes, sign-out or account deletion. `RequireAuth` loads `PhoneVerifiedAt` and `BranchId` with the user, so the middleware adds one primary-key lookup. On the app, the API client maps `403 ONBOARDING_REQUIRED` to a navigation to the first step in `Details.Steps`.
 
 Other stacks: Flutter with `go_router` `redirect` reading the same `PendingSteps`; Laravel middleware with the same codes.
 

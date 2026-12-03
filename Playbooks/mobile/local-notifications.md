@@ -18,7 +18,7 @@
 
 - Every scheduled notification has an identifier derived from the reminder (`Reminder:<Id>:<Version>`); scheduling the same reminder twice replaces or skips, never duplicates.
 - Cancelling or rescheduling the underlying record cancels its notification on the next reconcile; a cancelled appointment never reminds.
-- Logout and account switch cancel every scheduled reminder and clear delivered ones; nothing of user A fires for user B.
+- Logout and account switch cancel every scheduled notification (server reminders and the user's own habits) and clear delivered ones; nothing of user A fires for user B.
 - Notification permission is requested when the user turns on a reminder or books something (Android 13+ needs `POST_NOTIFICATIONS` at runtime); denial keeps the feature working without reminders and shows how to enable it in settings.
 - Lock-screen text is generic by default ("لديك موعد غدًا"); names, diagnoses, amounts and addresses appear only if the user opted in, and never for records marked sensitive (health, finance).
 - The payload carries a route path only (`data.Link`), opened through the allow-list of `mobile/push-deep-links.md`; the screen loads the record from the API, which re-checks tenant and permission.
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Server reminders have an absolute UTC `FireAt` computed on the server in the tenant's zone (`backend/data/time-zones.md`); the app schedules a `DATE` trigger for that instant and never recomputes it from local wall-clock time.
-- Device-local habits ("every day at 8:00 wherever I am") use `DAILY` / `CALENDAR` triggers in the device zone, stored locally with the user id.
+- Device-local habits ("every day at 8:00 wherever I am") use `DAILY` / `CALENDAR` triggers in the device zone, stored locally with the user id and rescheduled from that store when the same user signs in again.
 - Reconcile runs on open, after each sync, and after a time-zone or locale change: compute the wanted set (future, inside 30 days, soonest 50), cancel scheduled `Reminder:` ids not in it, schedule missing ones. iOS keeps only the soonest 64 pending local notifications per app; 50 leaves room for habits.
 - Android: create channels (`Reminders`, `Habits`) before scheduling; importance and sound are fixed by the user once created, so new behaviour needs a new channel id.
 - The reminder list comes from one endpoint (`GET /me/reminders?From=&To=`, at most 31 days, at most 200 rows, tenant from the session), not one request per record.
@@ -47,7 +47,7 @@
 | User flies from Cairo to Dubai | Server appointment reminder fires at the same instant (absolute trigger); the body shows the time in the clinic's zone; daily habits follow the new local time |
 | Cairo DST switch between scheduling and the appointment | `FireAt` was computed by the server with zone rules, so the instant is right; no fixed +02:00 offset anywhere |
 | User has 300 future appointments (a clinic staff account) | Only the soonest 50 within 30 days are scheduled; reconcile tops up as they fire |
-| User A logs out, user B logs in on a shared tablet | All `Reminder:` notifications cancelled and delivered ones cleared at logout; B gets only B's reminders after the first sync |
+| User A logs out, user B logs in on a shared tablet | All scheduled notifications (reminders and A's habits) cancelled and delivered ones cleared at logout; B gets only B's reminders after the first sync |
 | Notification permission denied | Feature works; a banner offers settings; nothing is scheduled silently |
 | Attacker edits the local reminder link to `/t/other-tenant/appointments/<id>` | The link passes the route allow-list but the API returns `404` for another tenant's id; the "not available" screen shows |
 | `GET /me/reminders` with `To` 2 years ahead or 10,000 ids requested | `400 VALIDATION_FAILED`: range at most 31 days, at most 200 rows |
@@ -98,8 +98,7 @@ export async function ReconcileReminders(Reminders: TReminder[], ShowDetails: bo
 }
 
 export async function ClearRemindersOnLogout() {
-  const Pending = await Notifications.getAllScheduledNotificationsAsync()
-  await Promise.all(Pending.filter((P) => P.identifier.startsWith(PREFIX)).map((P) => Notifications.cancelScheduledNotificationAsync(P.identifier)))
+  await Notifications.cancelAllScheduledNotificationsAsync()
   await Notifications.dismissAllNotificationsAsync()
 }
 ```
@@ -111,7 +110,7 @@ Other stacks: `@notifee/react-native` for bare apps (same identifiers and reconc
 ## Verify
 
 - [ ] `[M]` Cancel an appointment on the web, open the app: its reminder is gone from `getAllScheduledNotificationsAsync()`.
-- [ ] `[M]` Logout leaves zero `Reminder:` notifications scheduled.
+- [ ] `[M]` Logout leaves zero notifications scheduled.
 - [ ] `[M]` The lock screen shows the generic text for a sensitive reminder.
 - [ ] `[S]` Reconcile run twice in a row schedules nothing new the second time.
 - [ ] `[S]` Change the phone's time zone: the appointment reminder fires at the same UTC instant.

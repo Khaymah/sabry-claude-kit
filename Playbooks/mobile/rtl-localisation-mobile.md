@@ -21,7 +21,7 @@
 - Directional icons (back, chevrons, progress arrows, "send") flip with `transform: [{ scaleX: I18nManager.isRTL ? -1 : 1 }]`; logos, media controls, clocks and checkmarks do not.
 - Phone numbers, order codes, plate numbers, emails and Latin brand names inside Arabic text are wrapped in First Strong Isolate / Pop Directional Isolate (`⁨ … ⁩`), so `+20 101 234 5678` and `ORD-2026-000123` never reorder.
 - Numbers, amounts and dates are formatted with `Intl` for the active locale at display time; the wire keeps integers, minor units and ISO UTC timestamps (`backend/data/money.md`, `backend/data/time-zones.md`). Digit style (Arabic-Indic `١٢٣` or Latin `123` via `ar-EG-u-nu-latn`) is one setting, used everywhere, and checked in a release build on both platforms.
-- Input accepts both digit styles: Arabic-Indic and Persian digits are normalised at the edge before validation (amounts per `backend/data/money.md`, phones with `NormalizePhone` from `domains/egypt/phone-numbers.md`).
+- Input accepts both digit styles: Arabic-Indic and Persian digits, the Arabic decimal separator `٫` and thousands separator `٬` are normalised at the edge before validation (amounts per `backend/data/money.md`, phones with `NormalizePhone` from `domains/egypt/phone-numbers.md`).
 - An Arabic font (bundled with `expo-font`) with each weight registered as its own family; Arabic text gets a larger `lineHeight` than Latin (default 1.5× font size) so diacritics and descenders are not clipped.
 - No user-facing string in components: everything goes through the catalog, keys in English, Arabic and English files kept in sync by a CI check.
 
@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- Per-app language in Android 13+ and iOS settings (`supportedLocales` in the plugin config); a change there restarts the app, which re-reads the locale on start.
+- Per-app language in Android 13+ and iOS settings (`supportedLocales` in the plugin config); a change there may restart the app or only recreate the screen (check your Expo version and `allowDynamicLocaleChangesAndroid`), so the locale is re-read on start and on resume.
 - Screenshot or visual tests per language and direction for the main screens (`quality/testability/visual-regression.md`).
 - Per-tenant overrides of wording live on the server, cached with the catalog version; the bundled catalog is the fallback.
 
@@ -86,12 +86,15 @@ let Switching = false
 export async function SwitchLanguage(Lang: TLang) {
   if (Switching) return
   Switching = true
-  await AsyncStorage.setItem("Language", Lang)
-  await Api.Patch("/me/preferences", { Language: Lang }).catch(() => undefined)
-  const NeedsReload = await ApplyDirection(Lang)
-  if (!NeedsReload) { Switching = false; return }
-  if (__DEV__) DevSettings.reload()
-  else await Updates.reloadAsync()
+  try {
+    await AsyncStorage.setItem("Language", Lang)
+    await Api.Patch("/me/preferences", { Language: Lang }).catch(() => undefined)
+    if (!(await ApplyDirection(Lang))) return
+    if (__DEV__) DevSettings.reload()
+    else await Updates.reloadAsync()
+  } finally {
+    Switching = false
+  }
 }
 
 export const Isolate = (Text: string) => `⁨${Text}⁩`

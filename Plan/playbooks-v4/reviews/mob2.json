@@ -1,0 +1,110 @@
+{
+ "changed": [
+  "mobile/crash-reporting.md",
+  "mobile/analytics-mobile.md",
+  "mobile/rtl-localisation-mobile.md",
+  "mobile/accessibility-mobile.md",
+  "mobile/background-tasks.md",
+  "mobile/local-notifications.md",
+  "mobile/device-integrity-root.md",
+  "mobile/bluetooth-printers.md",
+  "mobile/onboarding-screens.md",
+  "mobile/mobile-e2e-tests.md",
+  "mobile/flutter-architecture.md",
+  "mobile/kiosk-tablets.md",
+  "mobile/driver-app.md",
+  "mobile/poor-network-handling.md",
+  "mobile/huawei-no-gms.md"
+ ],
+ "fixes": [
+  {
+   "file": "mobile/flutter-architecture.md",
+   "was": "queued interceptor called refresh() for every queued 401 and retried through the same Dio (deadlock risk on a failed retry)",
+   "now": "refresh only if the request was sent with the current token; retry through a separate _retryDio; edge row matches (one refresh)"
+  },
+  {
+   "file": "mobile/background-tasks.md",
+   "was": "lease keyed by Owner 'Background' with WHERE Expiry<now OR Owner=?, so two headless runs both took it",
+   "now": "lease keyed by a random RunId per run; acquire only when expired; release WHERE Owner=RunId"
+  },
+  {
+   "file": "mobile/device-integrity-root.md",
+   "was": "new AppError(404, code) (kit-wide signature is (Code, Status)); fetch timeout/throw uncaught; 5xx mapped to StepUp even for deny-only actions; quota unverified",
+   "now": "AppError('CHALLENGE_NOT_FOUND', 404); getAccessToken/fetch failures, 429, 5xx -> 'Unavailable' verdict -> step-up where allowed else 503 OVERLOADED; default quota 10,000/day confirmed from Google docs, 100x row says request increase; digest format = URL-safe base64 per docs"
+  },
+  {
+   "file": "mobile/driver-app.md",
+   "was": "ordering by server receive time; cancel while on the way -> queued Delivered 409; offer expiry plain 409",
+   "now": "matches tracking-status.md: OccurredAt clamped (>5 min future -> ReceivedAt) and used for history; cancel only before PickedUp -> 409 DELIVERY_FINAL; 409 OFFER_EXPIRED; COD partial row matches cod-settlement.md"
+  },
+  {
+   "file": "mobile/accessibility-mobile.md",
+   "was": "error announced by both live region and announceForAccessibility on Android (read twice)",
+   "now": "announceForAccessibility on iOS only, live region on Android"
+  },
+  {
+   "file": "mobile/poor-network-handling.md",
+   "was": "pull-to-refresh x5 claimed one request in flight, but refetch() defaults to cancelRefetch:true; 20 s timeout vs 15 s rule",
+   "now": "refetch({ cancelRefetch: false }) in the row; client default timeout"
+  },
+  {
+   "file": "mobile/bluetooth-printers.md",
+   "was": "double tap guard claimed but not in code; 60-line Arabic raster 'a few seconds'; invented Stations.PrinterKind",
+   "now": "InFlight set in Print(); ~130 KB raster = 13-26 s at BLE rates; routing defers to kitchen-tickets.md"
+  },
+  {
+   "file": "mobile/local-notifications.md",
+   "was": "logout cancelled only Reminder: ids, habits of user A kept firing for B",
+   "now": "cancelAllScheduledNotificationsAsync at logout; habits rescheduled from the local store on that user's sign-in"
+  },
+  {
+   "file": "mobile/onboarding-screens.md",
+   "was": "TermsAcceptances key (UserId, Version)",
+   "now": "(TenantId, UserId, Version)"
+  },
+  {
+   "file": "mobile/kiosk-tablets.md",
+   "was": "401 UNAUTHENTICATED",
+   "now": "401 AUTH_INVALID (kit code)"
+  },
+  {
+   "file": "mobile/analytics-mobile.md",
+   "was": "queue could send events the server rejects as EVENT_TOO_OLD",
+   "now": "events older than 7 days dropped on device before sending"
+  },
+  {
+   "file": "mobile/huawei-no-gms.md",
+   "was": "cached HMS OAuth token kept after 401; invented MinBuild key",
+   "now": "401 clears cache, 429 retried; App.MinBuild.AndroidAppGallery in force-update's gate"
+  },
+  {
+   "file": "mobile/rtl-localisation-mobile.md",
+   "was": "Switching flag stuck on error; Arabic decimal/thousand separators not normalised; per-app language 'restarts the app'",
+   "now": "try/finally; ٫ ٬ normalised; softened to check version/allowDynamicLocaleChangesAndroid"
+  },
+  {
+   "file": "mobile/mobile-e2e-tests.md",
+   "was": "Maestro Arabic inputText 'unreliable'",
+   "now": "supported from Maestro 2.7.0 per docs; pin CLI version"
+  },
+  {
+   "file": "mobile/crash-reporting.md",
+   "was": "twice row claimed error boundary dedupes per session",
+   "now": "grouping into one issue, gate pauses rollout"
+  }
+ ],
+ "ran": [
+  "tsc --strict on all 15 TS/TSX examples against Expo SDK 54 packages (@sentry/react-native 7.13, expo-notifications 0.32, expo-background-task 1.0, expo-localization 17, expo-updates 29, react-native 0.81, react-native-ble-plx 3.5, netinfo 11, react-query 5.108) and server examples against hono 4, drizzle-orm 0.45, zod 4, google-auth-library 10: all pass",
+  "bun + local PostgreSQL 16: IntegrityChallenges claim (foreign tenant 0 rows, 3 parallel claims -> 1 wins), kiosk enrolment 3 parallel -> 1 device, TermsAcceptances double accept -> 1 row",
+  "node Intl: ar plural categories (11 -> many) and ar-EG-u-nu-latn digits; contrast ratio #7A7A7A/#1C1C1E = 3.96",
+  "Checked in installed packages: Sentry maxCacheItems default 30, enableAppHangTracking default true, sentry-expo-upload-sourcemaps bin; expo-localization plugin keys supportsRTL/forcesRTL/supportedLocales; expo-background-task minimumInterval floor 15 min, processing mode, addExpirationListener; expo-build-properties enableMinifyInReleaseBuilds/enableShrinkResourcesInReleaseBuilds; RN announceForAccessibilityWithOptions, accessibilityLanguage; TanStack cancelRefetch default true",
+  "Official docs: Play Integrity verdict format (certificateSha256Digest URL-safe base64, requestHash, timestampMillis string) and default quota 10,000/day; Maestro inputText non-ASCII on Android from 2.7.0",
+  "dio 5.11.1 and riverpod 3.5.0 sources from pub.dev for the APIs used (Dart not compiled: Dart SDK download was refused)",
+  "Not run: Maestro flow, bundletool commands, HMS Push Kit endpoints/codes (Huawei docs not readable; file keeps 'confirm against current docs')"
+ ],
+ "outside": [
+  "domains/restaurants/kitchen-tickets.md: printer jobs 'retry' generally; a Bluetooth job that failed after bytes were sent must not auto-retry (bluetooth-printers.md) - consider a pointer"
+ ],
+ "owner": [],
+ "routes": []
+}

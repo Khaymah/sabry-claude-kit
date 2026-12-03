@@ -52,7 +52,7 @@
 | Attacker on public Wi-Fi intercepts traffic | HTTPS only, cleartext disabled; no downgrade to HTTP; no token in any URL or log |
 | ISP outage ends, 100,000 devices reconnect within a minute | Jittered 0–10 s start plus backoff spreads the load; the server's `503 OVERLOADED` with `Retry-After` slows the rest; conditional requests turn most refetches into `304` |
 | Data at 100×: product list grows from 500 to 50,000 items | The app never asks for more than one page; server caps `Limit` at 100 and uses keyset pagination; cached pages stay bounded |
-| Twice / parallel: pull-to-refresh pulled five times on a slow network | The same query key has one request in flight; the spinner stays until it ends; no five parallel downloads |
+| Twice / parallel: pull-to-refresh pulled five times on a slow network | Pull-to-refresh calls `refetch({ cancelRefetch: false })` (TanStack's default `true` would cancel and restart the request on every pull), so the query key keeps its one request in flight; the spinner stays until it ends |
 
 ## Example — Standard, Expo + TanStack Query + NetInfo
 
@@ -90,7 +90,7 @@ export function UseProductSearch(Query: string) {
   const Quality = UseNetworkQuality()
   const Result = useQuery({
     queryKey: ["ProductSearch", Term, Quality === "Constrained" ? 20 : 50],
-    queryFn: ({ signal, queryKey }) => ApiFetch(`/products?Q=${encodeURIComponent(Term)}&Limit=${queryKey[2]}`, ProductPage, { Signal: signal, TimeoutMs: 20_000 }),
+    queryFn: ({ signal, queryKey }) => ApiFetch(`/products?Q=${encodeURIComponent(Term)}&Limit=${queryKey[2]}`, ProductPage, { Signal: signal }),
     enabled: Term.length >= 2,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
@@ -106,7 +106,7 @@ export function NetworkLine({ Quality, Slow, Stale }: { Quality: TQuality; Slow:
 }
 ```
 
-Typechecked with `@react-native-community/netinfo` 11, `@tanstack/react-query` 5 and React Native 0.81. `ApiFetch` and `ProductPage` (a zod schema) come from `mobile/api-client-mobile.md`; `UseDebounced` is a 5-line `setTimeout` hook; `T` is the catalog. A project that already uses `expo-network` for `onlineManager` keeps it for online state and reads NetInfo only for the cellular generation and the expensive-connection flag. `Stale` comes from the query's `isPlaceholderData` or a cached `dataUpdatedAt` older than `staleTime`.
+Typechecked with `@react-native-community/netinfo` 11, `@tanstack/react-query` 5 and React Native 0.81. `ApiFetch` and `ProductPage` (a zod schema) come from `mobile/api-client-mobile.md`; `UseDebounced` is a 5-line `setTimeout` hook; `T` is the catalog; the 15 s timeout is the client default. A project that already uses `expo-network` for `onlineManager` keeps it for online state and reads NetInfo only for the cellular generation and the expensive-connection flag. `Stale` comes from the query's `isPlaceholderData` or a cached `dataUpdatedAt` older than `staleTime`.
 
 Other stacks: Flutter `connectivity_plus` for the hint plus request outcomes for the truth, `dio` `CancelToken` per screen.
 

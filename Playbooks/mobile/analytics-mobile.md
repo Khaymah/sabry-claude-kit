@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Queue persisted per user (`Analytics:<UserId>` key, `anon` before login), capped at 1,000 events with the oldest dropped and the drop counted; flushed on app background, every 30 s while active, and after reconnect, one flush at a time.
+- Queue persisted per user (`Analytics:<UserId>` key, `anon` before login), capped at 1,000 events with the oldest dropped and the drop counted; events older than 7 days are dropped before sending (the server rejects them as `EVENT_TOO_OLD`); flushed on app background, every 30 s while active, and after reconnect, one flush at a time.
 - Sign-out flushes the current user's queue (5 s budget) and then deletes what is left; events are never sent under the next user's session.
 - Consent: where the tenant or the law requires it, nothing is queued before "accept"; "decline" deletes the queue; the choice is stored on the server as a user preference so it follows the user to a new phone.
 - Screen views come from the navigator's state change, with the route name only (never params that may hold search text or tokens).
@@ -43,7 +43,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Phone offline for 3 days, 400 events queued | Sent as 8 batches of 50 on reconnect; each `EventId` stored once; the server corrects time by `SentAt` skew |
+| Phone offline for 3 days, 400 events queued | Sent as 8 batches of 50 on reconnect; each `EventId` stored once; the server corrects time by `SentAt` skew. After 10 days offline, events older than 7 days are dropped on the device, matching the server's `EVENT_TOO_OLD` rule |
 | App killed after the batch was sent but before the queue was saved | Same batch resent with the same `EventId`s; server dedupes; no double count |
 | User A signs out with 30 queued events, user B signs in | A's queue flushed under A's session or deleted; B starts with an empty queue; nothing of A's reaches B's session |
 | Tenant requires consent and the user declines | No event queued or sent; existing queue deleted; the server drops anything marked `Consent=false` |
@@ -96,6 +96,8 @@ export function Flush(AnonymousId: string) {
 }
 
 async function SendAll(AnonymousId: string) {
+  const MinTime = Date.now() - 7 * 86_400_000
+  Queue = Queue.filter((E) => Date.parse(E.OccurredAt) > MinTime)
   while (Consent && Queue.length > 0) {
     const Batch = Queue.slice(0, BATCH)
     const Res = await Api.Post("/events", { AnonymousId, SentAt: new Date().toISOString(), Events: Batch }, { TimeoutMs: 10_000 }).catch(() => null)

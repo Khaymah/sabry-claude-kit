@@ -30,7 +30,7 @@
 - BLE writes are chunked to `MTU − 3` bytes (request MTU 185 on Android; iOS negotiates its own) with a short pause between chunks; classic SPP printers on Android take larger chunks. A 576-dot-wide raster receipt is about 72 bytes per line, so keep receipts compact and send raster in bands.
 - Connect per job and disconnect after (cheap printers accept one connection at a time); a busy printer is retried with backoff for up to 30 s before the job becomes `Failed`.
 - Where the printer supports real-time status (`DLE EOT`), check paper and cover before sending and show "paper out" instead of losing the job.
-- Kitchen and receipt printers are configured per station on the server (`Stations.PrinterKind`), so a new tablet picks up the right routing after sign-in; the Bluetooth address itself stays on the device.
+- Which printer prints what is configured per station on the server (station routing of `domains/restaurants/kitchen-tickets.md`), so a new tablet picks up the right routing after sign-in; the Bluetooth address itself stays on the device.
 
 ### Advanced — adds
 
@@ -49,7 +49,7 @@
 | Bluetooth permission denied on Android 14 | Settings screen explains and links to app settings; orders keep working with "not printed" badges |
 | Item name contains raw control bytes (`\x1B\x70\x00` to open the drawer) | Rendered as text in the raster image; no command reaches the printer |
 | Attacker: a modified app calls the reprint endpoint for another tenant's order | Server reprint endpoint filters by tenant → `404`; reprints need the permission and are audited |
-| Arabic receipt of 60 lines at 576 dots over BLE | Raster in bands; at a typical 5–10 KB/s BLE rate it prints in a few seconds; long receipts are a template problem, not a retry problem |
+| Arabic receipt of 60 lines at 576 dots over BLE | About 130 KB of raster (60 lines × ~30 dot rows × 72 bytes); at a typical 5–10 KB/s BLE rate that is 13–26 s, sent in bands with a progress bar; the fix is a compact template (fewer lines, 384-dot width, smaller line height), never a retry |
 | Data at 100×: a branch with 20 tablets and 4 printers at lunch peak (300 tickets/hour) | Per-printer serial queues, connect-print-disconnect, kitchen tickets routed by station config; no tablet holds a printer connection open |
 | Twice / parallel: the cashier taps "print" twice quickly | The second tap finds the job already `Queued`/`Sending` and does nothing; a later tap is a stamped reprint |
 
@@ -63,12 +63,15 @@ type TPrintJob = { Id: string; Bytes: Uint8Array }
 
 const Ble = new BleManager()
 let Queue: Promise<unknown> = Promise.resolve()
+const InFlight = new Set<string>()
 
 const ToBase64 = (Chunk: Uint8Array) => btoa(String.fromCharCode(...Chunk))
 const Sleep = (Ms: number) => new Promise((R) => setTimeout(R, Ms))
 
 export function Print(Printer: TPrinter, Job: TPrintJob) {
-  const Run = Queue.then(() => SendJob(Printer, Job))
+  if (InFlight.has(Job.Id)) return Promise.resolve()
+  InFlight.add(Job.Id)
+  const Run = Queue.then(() => SendJob(Printer, Job)).finally(() => InFlight.delete(Job.Id))
   Queue = Run.catch(() => undefined)
   return Run
 }
@@ -96,7 +99,7 @@ async function SendJob(Printer: TPrinter, Job: TPrintJob) {
 }
 ```
 
-Typechecked against `react-native-ble-plx` 3.5 (React Native 0.81; `btoa` is built into Hermes). `LocalDb.MarkJob` persists the status so a restart shows `Unknown` jobs. The example holds one app-wide queue, which also serialises jobs to different printers; per-printer queues are a `Map` of the same chain. `Sent` means the bytes left the phone, not that paper came out; the status check (`DLE EOT`) narrows that gap where supported. Printer service and characteristic UUIDs come from the model's documentation and are stored with the saved printer.
+Typechecked against `react-native-ble-plx` 3.5 (React Native 0.81; `btoa` is built into Hermes). `InFlight` makes a second tap on a queued or sending job a no-op; the caller checks the stored status first, so a job already `Sent` or `Unknown` is printed again only through the reprint path. `LocalDb.MarkJob` persists the status so a restart shows `Unknown` jobs. The example holds one app-wide queue, which also serialises jobs to different printers; per-printer queues are a `Map` of the same chain. `Sent` means the bytes left the phone, not that paper came out; the status check (`DLE EOT`) narrows that gap where supported. Printer service and characteristic UUIDs come from the model's documentation and are stored with the saved printer.
 
 Other stacks: classic SPP on Android via `react-native-bluetooth-classic`; vendor SDKs (Sunmi, Xprinter) through their native modules; Flutter `flutter_blue_plus` for BLE.
 

@@ -47,7 +47,7 @@
 | Two CI runs at once against the same test backend | Each seeds its own tenant with its run id; no flow sees the other's orders |
 | A flow fails after creating an order | Next run starts from a fresh tenant; the leftover is removed by the nightly cleanup |
 | Arabic run, button text changed from "اطلب" to "اطلب الآن" | Flow still passes: it taps by `testID`; only user-facing messages are asserted as text |
-| Typing Arabic text into a field on Android | Maestro's `inputText` has been unreliable for non-ASCII on Android; seed data with Latin SKUs for search, or check that your Maestro version handles it |
+| Typing Arabic text into a field on Android | Maestro 2.7.0 and later type Arabic with `inputText` (older versions fail with "Unicode character input is not supported"); pin the CLI version in CI, and a text field must be focused first |
 | Notification permission dialog on first launch | Permission set in `launchApp`; the deny flow asserts the in-app fallback banner |
 | Attacker finds the seed endpoint on the staging URL | Not mounted unless `APP_ENV=test`; without the correct `X-Test-Seed-Key` it answers `404`; the staging data is fake |
 | User B opens user A's order link | "Not available" screen; the API logs a `404` |

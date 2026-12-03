@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - One periodic task (`registerTaskAsync(Name, { minimumInterval: 30 })`, minutes; 15 is the floor and the OS treats the value as a minimum), defined at module top level with `TaskManager.defineTask` in a file imported by the entry point, so a headless start finds it.
-- A lease row in the local database (`Sync`, owner, expiry 2 minutes) taken before work and released in `finally`; a second runner (foreground plus background, or two headless starts) returns `Busy` instead of sending the same queue.
+- A lease row in the local database (`Sync`, a random run id per run, expiry 2 minutes) taken before work and released in `finally` by that run id only; a second runner (foreground plus background, or two headless starts) returns `Busy` instead of sending the same queue.
 - Budget: stop starting new items after 23 s and abort in-flight requests at 25 s (iOS may stop the process at any time; `addExpirationListener` saves state there); requests have their own 10 s timeouts.
 - Push before pull; a run with items left over records `Remaining` and the next run continues.
 - The token the task uses is written and read with `keychainAccessible: AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, because the task may run while the phone is locked; a token that requires biometrics or `WHEN_UNLOCKED` is not used in the background (the run ends quietly).
@@ -59,12 +59,14 @@
 import * as BackgroundTask from "expo-background-task"
 import * as TaskManager from "expo-task-manager"
 import * as SecureStore from "expo-secure-store"
+import * as Crypto from "expo-crypto"
 
 export const SYNC_TASK = "OutboxSync"
 const BUDGET_MS = 25_000
 
 export async function RunSync(Owner: "Foreground" | "Background") {
-  if (!(await LocalDb.AcquireLease("Sync", Owner, 120_000))) return "Busy"
+  const RunId = `${Owner}:${Crypto.randomUUID()}`
+  if (!(await LocalDb.AcquireLease("Sync", RunId, 120_000))) return "Busy"
   const Controller = new AbortController()
   const Timer = setTimeout(() => Controller.abort(), BUDGET_MS)
   try {
@@ -75,7 +77,7 @@ export async function RunSync(Owner: "Foreground" | "Background") {
     return "Done"
   } finally {
     clearTimeout(Timer)
-    await LocalDb.ReleaseLease("Sync", Owner)
+    await LocalDb.ReleaseLease("Sync", RunId)
   }
 }
 
@@ -102,7 +104,7 @@ export async function DisableBackgroundSync() {
 }
 ```
 
-Typechecked against `expo-background-task` 1.0, `expo-task-manager` 14 and `expo-secure-store` 15. `LocalDb.AcquireLease` is one conditional `UPDATE` on a local SQLite row (`WHERE Expiry < now OR Owner = ?`), so two JS runtimes cannot both take it. `FlushOutbox` and `PullChanges` are the sync functions of `mobile/offline-sync.md` and check `Deadline` before each batch. `RunSync("Foreground")` is called on open, resume and reconnect. `BackgroundTask.triggerTaskWorkerForTestingAsync()` runs the task in debug builds.
+Typechecked against `expo-background-task` 1.0, `expo-task-manager` 14, `expo-secure-store` 15 and `expo-crypto` 15. `LocalDb.AcquireLease` is one conditional `UPDATE` on a local SQLite row (`SET Owner = RunId, Expiry = now + 2 min WHERE Name = 'Sync' AND Expiry < now`, the row created once at install) and reports whether it changed a row, so two runs, even two background runs, cannot both take it; `ReleaseLease` clears it only `WHERE Owner = RunId`. `FlushOutbox` and `PullChanges` are the sync functions of `mobile/offline-sync.md` and check `Deadline` before each batch. `RunSync("Foreground")` is called on open, resume and reconnect. `BackgroundTask.triggerTaskWorkerForTestingAsync()` runs the task in debug builds.
 
 Other stacks: bare React Native with `react-native-background-fetch`; Flutter with `workmanager`; native Android `WorkManager` with `PeriodicWorkRequest` and network constraints.
 
@@ -118,7 +120,7 @@ Other stacks: bare React Native with `react-native-background-fetch`; Flutter wi
 
 - **Background task as the only sync** → data stuck on iPhones and Xiaomis → sync on open, resume and reconnect too.
 - **`defineTask` inside a component** → headless start finds no task → module top level, imported by the entry file.
-- **In-memory "isSyncing" flag** → two runtimes both sync → lease in the local database.
+- **In-memory "isSyncing" flag, or a lease keyed by "Background"** → two runs both sync → lease in the local database keyed by a random run id.
 - **Token with `WHEN_UNLOCKED` read in the task** → silent failures at night → `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` for the background token.
 
 ## Related

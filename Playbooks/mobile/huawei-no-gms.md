@@ -19,7 +19,7 @@
 - Detect capabilities at start (`DeviceInfo.hasGms()` / `hasHms()` or the native availability checks) and keep the result in app state; never call a Google Play services API on a device without it (crashes or silent no-ops).
 - Sign-in never depends on Google alone: phone OTP or email is always available (`backend/auth/otp.md`); the Google button is hidden when GMS is missing.
 - Maps: `react-native-maps` with the Google provider is blank without GMS; use a provider that works without it (MapLibre with an OSM-based tile service, Huawei Map Kit, or a static map image plus "open in maps") for the screens that need a map (`mobile/maps-mobile.md` for the rest of the map rules).
-- The update screen and store links follow the install's store (`X-App-Store: AppGallery`), with an AppGallery link and its own `MinBuild` (`mobile/force-update.md`).
+- The update screen and store links follow the install's store: the AppGallery build sends `X-App-Store: AppGallery` next to `X-App-Build`, and `GET /app-config` returns the AppGallery link and its own minimum (`App.MinBuild.AndroidAppGallery`, in the same gate as `mobile/force-update.md`).
 - Anything the server enforces (auth, tenant, amounts) is unchanged; a Huawei device gets no weaker checks, only different providers. Play Integrity "unavailable" maps to step-up, never Deny (`mobile/device-integrity-root.md`).
 - HMS app secrets (Push Kit client secret, AppGallery Connect credentials) live on the server or in CI secrets; `agconnect-services.json` holds only public ids and is treated like `google-services.json`.
 
@@ -45,7 +45,7 @@
 | Huawei P40 (no GMS) installs the APK from our site | App starts; Google features hidden; OTP sign-in; map screen uses the non-Google provider |
 | Push sent to a user with one Pixel and one Huawei | Two sends: FCM for the Pixel, Push Kit for the Huawei; one notification each, deduped per device |
 | Push Kit reports a token invalid (app uninstalled) | Token row deleted, scoped by tenant, as for FCM's `UNREGISTERED` |
-| Push Kit OAuth token expired during a fan-out | One refresh shared by all senders (single-flight); sends retried once; no per-message token request |
+| Push Kit OAuth token expired during a fan-out | The first `401` clears the cached token; one refresh shared by all senders (single-flight); sends retried once; no per-message token request |
 | Old rows: device tokens registered before `Provider` existed | Treated as `Fcm`; a Huawei app on its next start re-registers with `Hms`, replacing the row by token |
 | Huawei user taps "update" | Opens the AppGallery page, never a dead Play link |
 | Attacker registers a token with `Provider: "Hms"` for another user's id | User and tenant come from the session; the body only carries `Token` (1–4096 chars) and `Provider` from the allow-list, else `400 VALIDATION_FAILED` |
@@ -89,7 +89,8 @@ export async function HmsSendOne(DeviceToken: string, Message: PushMessage): Pro
     }),
     signal: AbortSignal.timeout(10_000),
   })
-  if (Res.status === 401 || Res.status >= 500) return { Ok: false, Code: "RETRY" }
+  if (Res.status === 401) Cached = null
+  if (Res.status === 401 || Res.status === 429 || Res.status >= 500) return { Ok: false, Code: "RETRY" }
   const Json = (await Res.json().catch(() => ({}))) as { code?: string }
   if (Json.code === "80000000") return { Ok: true }
   if (Json.code === "80300007") return { Ok: false, Code: "UNREGISTERED" }

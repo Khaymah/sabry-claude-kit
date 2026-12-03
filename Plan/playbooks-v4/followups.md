@@ -220,3 +220,4 @@
 - (rv:comm2) domains/restaurants/pos-orders.md vs retail: change stored on the payment there, ChangeMinor on the order in retail; OrderLines active filter ne Voided vs Status = 'Active'
 - (rv:comm2) OWNER: Lawyer: must shelf prices include VAT (pos-sale-flow), the 30-day reference ('was') price rule (sale-price-display), whether an expired layaway deposit may be forfeited
 - (rv:comm2) OWNER: Accountant: VAT tax point on layaway deposits (advance vs pickup)
+- (rv:mob2) domains/restaurants/kitchen-tickets.md: printer jobs 'retry' generally; a Bluetooth job that failed after bytes were sent must not auto-retry (bluetooth-printers.md) - consider a pointer

@@ -54,7 +54,7 @@
 | Attacker extracts the DSN from the APK and floods fake events | Tracker rate limits and spike protection drop the flood; the DSN can only send, never read; the auth token was never in the app |
 | Shared phone: user A signs out, user B signs in, app crashes | Event carries B's opaque id only; A's id was cleared at sign-out |
 | Data at 100×: 1M daily sessions, a bug crashes 20% of them | Crashes grouped into one issue with a user count; tracing at 0.05 keeps quota; the crash-free gate halts the staged rollout automatically |
-| Twice / parallel: the app crash-loops on every launch | One issue, event count per launch; the error boundary does not report the same error twice in one session; rollout paused |
+| Twice / parallel: the app crash-loops on every launch | One issue (same stack groups together) with one event per launch and a user count; repeated taps on the boundary's retry add events to that issue, not new issues; the crash-free gate pauses the rollout |
 | Device clock set to 2030 | Tracker uses its own receive time for ordering; the event's device time is kept as context only |
 
 ## Example — Standard, Expo + `@sentry/react-native`

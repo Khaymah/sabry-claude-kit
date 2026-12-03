@@ -20,7 +20,7 @@
 - A device token is accepted only on its kind's routes (`RequireDevice(["Kiosk"])`) and only for its own tenant and branch; another branch's id returns `404`; it can never call admin or user-account endpoints.
 - Customer kiosks hold no personal data between customers: cart, phone number and name are cleared on order completion and after inactivity (default 90 s with a 15 s "still there?" prompt).
 - Staff actions on a shared tablet (void, discount, clock-in for someone) need the staff member's PIN for that action; the PIN is verified on the server per tenant, rate limited per device and per staff member, locked after 5 failures (`security/brute-force-lockout.md`), and every action records both the device and the staff id (`backend/data/audit-log.md`).
-- Revoking a device (admin console, lost or stolen) takes effect on its next request: `401`, the app wipes its local data and returns to the enrolment screen.
+- Revoking a device (admin console, lost or stolen) takes effect on its next request: `401 AUTH_INVALID`, the app wipes its local data and returns to the enrolment screen.
 - The app never opens arbitrary URLs, a browser or a webview to outside sites; links in content are inert on kiosks.
 
 ### Standard — adds
@@ -45,7 +45,7 @@
 | Customer walks away with items in the cart | "Still there?" at 75 s; cart and any phone number cleared at 90 s; start screen shown |
 | Customer swipes down for settings or presses home | Lock task / single-app mode blocks it; nothing outside the app opens |
 | Enrolment code used twice (photo of the QR) | The second exchange finds it used → `404 ENROLLMENT_INVALID`; one device enrolled |
-| Tablet stolen from a branch | Admin revokes it; next request `401`; local data wiped; the token is useless elsewhere |
+| Tablet stolen from a branch | Admin revokes it; next request `401 AUTH_INVALID`; local data wiped; the token is useless elsewhere |
 | Attacker extracts the kiosk's device token and calls `/admin/users` or another branch's orders | Token accepted only on kiosk routes of its tenant and branch: admin route `401`, other branch's ids `404` |
 | Staff PIN guessed on a shared cashier tablet | Locked after 5 failures for that staff member and device; manager alerted; each attempt audited |
 | Attendance tablet clock set two hours back | Server time stamps the punch; offline punches show the device time flagged for review |
@@ -84,10 +84,10 @@ export const KioskEnroll = new Hono().post(
 export const RequireDevice = (Kinds: string[]): MiddlewareHandler<TEnv> => async (c, next) => {
   const Header = c.req.header("Authorization") ?? ""
   const Token = Header.startsWith("Device ") ? Header.slice(7) : ""
-  if (Token.length < 20 || Token.length > 100) return c.json(ErrorBody("UNAUTHENTICATED"), 401)
+  if (Token.length < 20 || Token.length > 100) return c.json(ErrorBody("AUTH_INVALID"), 401)
   const [Device] = await db.select({ Id: Devices.Id, TenantId: Devices.TenantId, BranchId: Devices.BranchId, Kind: Devices.Kind, LastSeenAt: Devices.LastSeenAt })
     .from(Devices).where(and(eq(Devices.TokenHash, Sha256(Token)), isNull(Devices.RevokedAt))).limit(1)
-  if (!Device || !Kinds.includes(Device.Kind)) return c.json(ErrorBody("UNAUTHENTICATED"), 401)
+  if (!Device || !Kinds.includes(Device.Kind)) return c.json(ErrorBody("AUTH_INVALID"), 401)
   if (!Device.LastSeenAt || Date.now() - Device.LastSeenAt.getTime() > 5 * 60_000) {
     await db.update(Devices).set({ LastSeenAt: sql`now()` }).where(and(eq(Devices.Id, Device.Id), eq(Devices.TenantId, Device.TenantId)))
   }

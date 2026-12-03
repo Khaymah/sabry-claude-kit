@@ -46,7 +46,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Five requests get `401` at the same moment | The queued interceptor runs one refresh; the other four wait and retry with the new token |
+| Five requests get `401` at the same moment | Queued `onError` runs them one by one: the first refreshes; the other four see their token is already replaced and retry with the new one; one refresh call |
 | Refresh call fails with no network | Session kept; requests fail as network errors; the user is not signed out |
 | User A signs out, user B signs in | Secure storage cleared, user-scoped providers disposed and rebuilt; no frame of A's data under B |
 | Deep link `/orders/abc'--` | Route validation fails; "not available" screen; no request sent |
@@ -63,8 +63,8 @@
 enum RefreshResult { ok, rejected, networkError }
 
 class AuthInterceptor extends QueuedInterceptorsWrapper {
-  AuthInterceptor(this._dio, this._session);
-  final Dio _dio;
+  AuthInterceptor(this._retryDio, this._session);
+  final Dio _retryDio;
   final SessionStore _session;
 
   @override
@@ -76,16 +76,20 @@ class AuthInterceptor extends QueuedInterceptorsWrapper {
 
   @override
   Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
-    final retried = err.requestOptions.extra['Retried'] == true;
-    if (err.response?.statusCode != 401 || retried) return handler.next(err);
-    final result = await _session.refresh();
-    if (result == RefreshResult.rejected) await _session.signOut();
-    if (result != RefreshResult.ok) return handler.next(err);
-    final options = err.requestOptions
+    final options = err.requestOptions;
+    if (err.response?.statusCode != 401 || options.extra['Retried'] == true) return handler.next(err);
+    if (options.headers['Authorization'] == 'Bearer ${_session.accessToken}') {
+      final result = await _session.refresh();
+      if (result == RefreshResult.rejected) await _session.signOut();
+      if (result != RefreshResult.ok) return handler.next(err);
+    }
+    final token = _session.accessToken;
+    if (token == null) return handler.next(err);
+    options
       ..extra['Retried'] = true
-      ..headers['Authorization'] = 'Bearer ${_session.accessToken}';
+      ..headers['Authorization'] = 'Bearer $token';
     try {
-      handler.resolve(await _dio.fetch(options));
+      handler.resolve(await _retryDio.fetch(options));
     } on DioException catch (e) {
       handler.next(e);
     }
@@ -100,7 +104,7 @@ final ordersProvider = FutureProvider.autoDispose.family<OrdersPage, String?>((r
 });
 ```
 
-`SessionStore.refresh()` calls the refresh endpoint on a second `Dio` without this interceptor, rotates the refresh token in `flutter_secure_storage`, and returns `rejected` only on a `401` from that endpoint. `OrdersPage.fromJson` validates required fields. Not compiled here (no Flutter SDK in this environment); the APIs used are `dio` 5 (`QueuedInterceptorsWrapper`, `handler.resolve`, `Dio.fetch`) and Riverpod 2/3 (`FutureProvider.autoDispose.family`, `select`): check them against the project's versions.
+Queued `onError` calls run one at a time, so the first `401` refreshes and the others see a token different from the one they were sent with and only retry. The retry goes through `_retryDio` (same base options, no auth interceptor): retrying through the `Dio` that owns a queued interceptor can deadlock when the retry fails, because its error waits behind the running `onError`. `SessionStore.refresh()` calls the refresh endpoint on a second `Dio` without this interceptor, rotates the refresh token in `flutter_secure_storage`, and returns `rejected` only on a `401` from that endpoint. `OrdersPage.fromJson` validates required fields. Not compiled (no Dart SDK where this was reviewed); the APIs used were checked in the published sources of `dio` 5.11 (`QueuedInterceptorsWrapper`, `handler.resolve`, `Dio.fetch`) and `riverpod` 3.5 (`FutureProvider.autoDispose.family`, `select`): compile it once against the project's versions.
 
 Other stacks: Bloc / Cubit with the same layers (`application` holds the blocs); `auto_route` instead of `go_router` with the same guard rules.
 
