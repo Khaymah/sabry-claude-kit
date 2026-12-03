@@ -18,7 +18,7 @@
 
 - `WasteEntries (TenantId, BranchId, BusinessDate, EnteredBy, Status, ReviewStatus, SheetKey)` and `WasteLines (EntryId, Kind, RefId, Quantity, Reason, RecipeId, CostMinor)`, `Kind` in `Ingredient`, `Prepared`, `MenuItem`; reasons `Spoiled`, `Expired`, `Dropped`, `Overproduction`, `Returned`, `StaffMeal`, `Training`, `Other` (with a note).
 - Quantities are positive integers in base units for ingredients and prepared items, whole portions for menu items, under a per-line ceiling; 1–100 lines per entry; note ≤ 200 characters plain text.
-- Posting writes one `StockMovements` row per ingredient with `Reason = 'Waste'`, `ReferenceType = 'WasteLine'`, `ReferenceId` = the line id, in the same transaction as the entry (`domains/inventory/stock-ledger.md`); the ledger's unique key makes a retried post a no-op.
+- Posting writes one `StockMovements` row per ingredient with `Reason = 'Waste'`, `ReferenceType = 'WasteLine'`, `ReferenceId` = the line id, in the same transaction as the entry (`domains/inventory/stock-ledger.md`); the ledger's unique key makes a replayed line a no-op, and an ad-hoc entry takes an `Idempotency-Key` so a double tap does not create a second entry (`backend/reliability/idempotency.md`).
 - Manual waste keeps the stock guard: wasting more than on hand → `409 OUT_OF_STOCK` with the ingredient; a negative row (sales-first) means a count is due first (`domains/inventory/stock-counts.md`), never a silent negative from waste.
 - The branch comes from the user's scope; another branch's or tenant's ingredient or entry id → `404`.
 - Posted entries are never edited or deleted; corrections are a reversing `Adjustment` movement referencing the line, with actor and reason (`backend/data/audit-log.md`).
@@ -27,7 +27,7 @@
 
 - Menu-item waste ("3 burgers made and not sold") expands through the item's current recipe version plus no modifiers; the `RecipeId` used is stored on the line (`domains/restaurants/recipes-stock.md`).
 - Prepared items (sauces, dough, cooked rice) are ingredients produced by `Production` movements; wasting them removes the prepared item, not its raw inputs.
-- Cost: `CostMinor` = quantity × the branch moving average at posting, snapshotted on the line; reports never revalue past waste.
+- Cost: `CostMinor` = quantity × the branch moving average at posting, rounded half-up once per line and snapshotted; reports never revalue past waste. With stock valuation on, waste issues through `IssueAtAverage` of `domains/inventory/inventory-valuation.md` instead of `MoveStock`.
 - Review: an entry whose total cost exceeds the branch threshold (default 500.00 EGP) gets `ReviewStatus = 'Pending'`; a manager (not the person who entered it) approves or rejects with a note; rejection posts a reversing adjustment only if the manager confirms the goods still exist, otherwise it records the loss as disputed.
 - End-of-day sheet: one entry per branch and business date with `SheetKey = 'EOD'`, unique `(TenantId, BranchId, BusinessDate, SheetKey)`, so closing the day twice does not double the overproduction waste.
 - `StaffMeal` lines post as their own reason so food-cost reports show staff meals apart from waste.

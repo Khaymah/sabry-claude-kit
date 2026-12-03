@@ -51,7 +51,7 @@
 | Body posts `BranchId` of a closed branch or `DeliveryFeeMinor: 0` | Ignored; branch and fee resolved by the server |
 | Saved address id belonging to another customer or tenant | `404 ADDRESS_NOT_FOUND` |
 | Data at 100×: 200 branches, 1,500 zone polygons, 50 quotes/s at iftar | One indexed `ST_Covers` query filtered by tenant per quote; routing distance cached per (origin cell, destination cell); branch states cached for seconds |
-| Twice / parallel: the app submits the same order twice | Unique `(QuoteId)` on orders plus `Idempotency-Key`: the second returns the first order |
+| Twice / parallel: the app submits the same order twice | Unique `(TenantId, QuoteId)` on orders plus `Idempotency-Key`: the second returns the first order |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,7 +64,7 @@ export async function ResolveServingBranch(TenantId: string, Lat: number, Lng: n
     FROM "BranchDeliveryZones" Z
     JOIN "Branches" B ON B."Id" = Z."BranchId" AND B."TenantId" = Z."TenantId"
     WHERE Z."TenantId" = ${TenantId} AND Z."Active" AND ST_Covers(Z."Area", ${Point})
-      AND B."DeliveryAccepting" AND ${Now} < B."TodayClosesAt" - make_interval(mins => Z."MaxPromiseMin")
+      AND B."DeliveryAccepting" AND ${Now.toISOString()}::timestamptz < B."TodayClosesAt" - make_interval(mins => Z."MaxPromiseMin")
     ORDER BY Z."Priority" DESC, ST_Distance(B."Location", ${Point}), Z."Id"
     LIMIT 1`)
   const Hit = Rows[0]

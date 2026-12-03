@@ -24,8 +24,8 @@
 
 ### Standard — adds
 
-- Capacity: `CateringCapacity (KitchenId, ProductionDate, MaxCovers, BookedCovers)`; confirmation takes covers with `"BookedCovers" + $n <= "MaxCovers"`; count changes apply the difference the same way; cancellation releases it in the same transaction; full → `409 KITCHEN_FULL_FOR_DATE`.
-- Payment schedule: `CateringInstallments (OrderId, Seq, DueAt, WeightBps, AmountMinor, Status)`; default 50% deposit at confirmation and the balance before the event; amounts split in integer piasters with the remainder on the last open row, re-split over open rows when the total changes, never touching paid rows.
+- Capacity: `CateringCapacity (TenantId, KitchenId, ProductionDate, MaxCovers, BookedCovers)` unique `(TenantId, KitchenId, ProductionDate)` with `CHECK ("BookedCovers" BETWEEN 0 AND "MaxCovers")`; confirmation takes covers with `"BookedCovers" + $n <= "MaxCovers"`; count changes apply the difference the same way; cancellation releases it in the same transaction; full → `409 KITCHEN_FULL_FOR_DATE`.
+- Payment schedule: `CateringInstallments (TenantId, OrderId, Seq, DueAt, WeightBps, AmountMinor, Status)` unique `(TenantId, OrderId, Seq)`; default 50% deposit at confirmation and the balance before the event; amounts split in integer piasters with the remainder on the last open row, re-split over open rows when the total changes, never touching paid rows; an increase with no open row left adds a new balance row.
 - Final count: before `FinalCountDueAt` (default 72 h before `EventAt`) the count moves freely; after it, increases are accepted only if capacity allows and the kitchen confirms, decreases still bill the final count; the billed count is `max(final count, GuaranteedCount)`.
 - Edits are optimistic: `UPDATE … WHERE "Version" = $v` → `409 EDIT_CONFLICT` with the current order (`backend/data/concurrency.md`).
 - Cancellation tiers from the snapshot by hours before `EventAt` (for example ≥ 7 days: deposit refunded; 3–7 days: deposit kept; < 72 h: full total); refunds through `CreateRefund` of `domains/billing/refunds.md` after commit.
@@ -52,7 +52,7 @@
 | Quote accepted after its expiry date | `409 QUOTE_EXPIRED` with a re-priced quote |
 | Event at 01:00 after a wedding, delivery window 23:30–00:30 | `EventAt` and windows are instants; capacity day is the kitchen's production date stored on the order, not the calendar date of `EventAt` |
 | Sales user of branch A opens branch B's catering order | `404`; branch scope in the `WHERE` |
-| Data at 100×: 3,000 iftar box deliveries a day in Ramadan | Delivery rows indexed `(KitchenId, DeliveryDate)`; capacity per date is one row; prep lists aggregate one date with `GROUP BY` |
+| Data at 100×: 3,000 iftar box deliveries a day in Ramadan | Delivery rows indexed `(TenantId, KitchenId, DeliveryDate)`; capacity per date is one row; prep lists aggregate one date with `GROUP BY` |
 | Twice / parallel: deposit payment callback and a manual cash entry for the same installment | Guarded `UPDATE "CateringInstallments" … WHERE "Status" = 'Open'`: one marks it paid; the other is recorded and refunded as an overpayment |
 
 ## Example — Standard, Bun + Hono + Drizzle

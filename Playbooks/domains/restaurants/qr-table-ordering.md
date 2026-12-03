@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - The QR holds a random public code per table (`Tables.PublicCode`, 16+ characters), never the table's database id; the menu page is public and cached per branch menu version (`domains/restaurants/multi-branch-menus.md`).
-- `TableSessions (TenantId, BranchId, TableId, OrderId, PinHash, Status, OpenedBy, OpenedAt, ExpiresAt)` with partial unique `(TableId) WHERE "Status" = 'Open'`; only staff open a session (seating the table), and it closes in the same transaction as the order's close or after `ExpiresAt` (default 4 h).
+- `TableSessions (TenantId, BranchId, TableId, OrderId, PinHash, Status, OpenedBy, OpenedAt, ExpiresAt)` with partial unique `(TenantId, TableId) WHERE "Status" = 'Open'`; only staff open a session (seating the table), and it closes in the same transaction as the order's close or after `ExpiresAt` (default 4 h).
 - Ordering without an open session → `409 TABLE_SESSION_CLOSED`; the guest sees "ask the waiter to open the table".
 - `SessionDevices (SessionId, TokenHash, Approved, CreatedAt)`; the device token is random, sent as an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, stored hashed, valid only for that session; at most 12 devices per session.
 - Guests send item ids, modifiers, quantities (1–20) and a note; prices, 86 checks and modifier rules are the server's (`domains/restaurants/menu-modifiers.md`); totals are recomputed from lines (`domains/restaurants/pos-orders.md`).
@@ -56,7 +56,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const ControlChars = /[\u0000-\u001F\u007F-\u009F‎‏‪-‮⁦-⁩]/g
+const ControlChars = /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
 
 export function CleanNote(Note: string | undefined) {
   const Clean = (Note ?? "").replace(ControlChars, " ").trim()

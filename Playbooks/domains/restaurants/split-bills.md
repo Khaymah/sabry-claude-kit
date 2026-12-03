@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `SplitSets (TenantId, OrderId, Version, Mode, Status)` with one `Active` set per order (partial unique `(OrderId) WHERE "Status" = 'Active'`), `SplitShares (TenantId, SetId, OrderId, ShareNo, Label, AmountMinor, Status, PaymentId)`, statuses `Open`, `Paid`, `Superseded`.
+- `SplitSets (TenantId, OrderId, Version, Mode, Status)` with one `Active` set per order (partial unique `(TenantId, OrderId) WHERE "Status" = 'Active'`), `SplitShares (TenantId, SetId, OrderId, ShareNo, Label, AmountMinor, Status, PaymentId)`, statuses `Open`, `Paid`, `Superseded`.
 - The split base is `Remaining = Order.TotalMinor − already paid`, read with the order row locked; service charge and VAT are already inside `TotalMinor` (`domains/restaurants/pos-orders.md`), so shares never recompute tax.
 - Equal: `floor(Remaining ÷ N)` per share and the remainder on the last (owner may pick the first); custom amounts must be positive integers summing exactly to `Remaining`, else `400 SPLIT_SUM_MISMATCH`; 2–20 shares.
 - The set is written only if `SUM(AmountMinor) = Remaining`, checked in the same transaction; a mismatch is a bug and aborts.
@@ -43,14 +43,14 @@
 | Case | Expected behaviour |
 |---|---|
 | Bill 1,000.00 split equally in 3 | 333.33, 333.33, 333.34; sum 1,000.00 |
-| Custom 500.00 + 300.00 on a 900.00 bill | `400 SPLIT_SUM_MISMATCH` with the remaining 100.00 in `Details` |
+| Custom 500.00 + 300.00 on a 900.00 bill | `400 SPLIT_SUM_MISMATCH`; `Details` carries `RemainingMinor` 900.00 and `MissingMinor` 100.00 |
 | Shisha 150.00 shared by 3 plus own items | Each of the 3 shares gets 50.00 of the shisha; a 100.00 shisha gives 33.33, 33.33, 33.34 |
 | Two of three shares paid, waiter adds a dessert 60.00 | Set superseded; remaining = old third share + 60.00; new split among the unpaid guests |
 | Two shares paid, a 90.00 item voided with approval | Remaining becomes −90.00 → refund flow for 90.00 to one paid share's tender; paid shares unchanged |
 | Card share of 333.34 declined at the terminal | Share stays `Open`; no payment row; another tender can pay it |
 | Order discount 10% with split by items | Discount allocated over lines by net, remainder on the last line; shares still sum to the total |
 | Waiter of branch A pays a share id of branch B | `404 SHARE_NOT_FOUND`; nothing paid |
-| Data at 100×: 400 split orders an hour per branch, 20 shares max each | One set and ≤ 20 share rows per split, read by `(OrderId)`; no history scan; superseded sets kept for audit and archived with the order |
+| Data at 100×: 400 split orders an hour per branch, 20 shares max each | One set and ≤ 20 share rows per split, read by `(TenantId, OrderId)`; no history scan; superseded sets kept for audit and archived with the order |
 | Twice / parallel: two terminals take payment for share 2 at once | Guarded `Open → Paid`: one succeeds, the other gets `409 SHARE_ALREADY_PAID` and the second terminal voids its card charge or hands the cash back |
 | Twice / parallel: a share is paid while another waiter re-splits | Both lock the order row first; whichever is second sees the other's result (new set or new paid amount) |
 
@@ -80,7 +80,8 @@ export async function CreateSplit(Ctx: TPosCtx, OrderId: string, Mode: "Equal" |
     const N = Mode === "Equal" ? Input.N ?? 0 : Input.Amounts?.length ?? 0
     if (!Number.isInteger(N) || N < 2 || N > 20) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Shares", Code: "out_of_range", Params: { Min: 2, Max: 20 } }])
     const Parts = Mode === "Equal" ? SplitEqual(Remaining, N) : Input.Amounts!
-    if (Parts.some((P) => P <= 0n) || Parts.reduce((S, P) => S + P, 0n) !== Remaining) throw new AppError("SPLIT_SUM_MISMATCH", 400, { RemainingMinor: Remaining.toString() })
+    const Sum = Parts.reduce((S, P) => S + P, 0n)
+    if (Parts.some((P) => P <= 0n) || Sum !== Remaining) throw new AppError("SPLIT_SUM_MISMATCH", 400, [{ Field: "Amounts", Code: "sum_mismatch", Params: { RemainingMinor: Remaining.toString(), MissingMinor: (Remaining - Sum).toString() } }])
     const Old = await Tx.update(SplitSets).set({ Status: "Superseded" })
       .where(and(eq(SplitSets.TenantId, Ctx.TenantId), eq(SplitSets.OrderId, OrderId), eq(SplitSets.Status, "Active"))).returning({ Id: SplitSets.Id, Version: SplitSets.Version })
     if (Old.length) await Tx.update(SplitShares).set({ Status: "Superseded" })

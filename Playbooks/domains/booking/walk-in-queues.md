@@ -16,9 +16,10 @@
 
 ### Minimum — always, never cut
 
-- `QueueDays (TenantId, LocationId, BusinessDate, LastTicketNo, Waiting, MaxWaiting, IsOpen)` unique `(LocationId, BusinessDate)`; `QueueEntries (TenantId, LocationId, BusinessDate, TicketNo, PhoneE164, DisplayName, PartySize, ServiceId, Channel, Status, CalledAt, CallCount)` with statuses `Waiting`, `Called`, `Serving`, `Done`, `Skipped`, `Left`.
+- `QueueDays (TenantId, LocationId, BusinessDate, LastTicketNo, Waiting, MaxWaiting, IsOpen)` unique `(TenantId, LocationId, BusinessDate)`; `QueueEntries (TenantId, LocationId, BusinessDate, TicketNo, PhoneE164, DisplayName, PartySize, ServiceId, Channel, Status, CalledAt, CallCount)` with statuses `Waiting`, `Called`, `Serving`, `Done`, `Skipped`, `Left`.
 - Join = `UPDATE "QueueDays" SET "LastTicketNo" = "LastTicketNo" + 1, "Waiting" = "Waiting" + 1 WHERE … AND "IsOpen" AND "Waiting" < "MaxWaiting" RETURNING "LastTicketNo"` then insert the entry in the same transaction; no row → `409 QUEUE_FULL` (or `409 QUEUE_CLOSED` after re-reading the day row). Never count waiting rows and then insert.
-- One active entry per phone per location: unique `(LocationId, PhoneE164) WHERE "Status" IN ('Waiting','Called')`; a second join returns the existing ticket.
+- One active entry per phone per location: unique `(TenantId, LocationId, PhoneE164) WHERE "Status" IN ('Waiting','Called')`; a second join returns the existing ticket.
+- Ticket numbers are display numbers, not documents: they come from the `QueueDays` row (which also enforces `MaxWaiting` in the same statement), not from `DocumentCounters` (`backend/data/ids-and-numbers.md`).
 - Every status change that leaves `Waiting`/`Called` decrements `Waiting` in the same transaction, guarded by the entry's current status.
 - `BusinessDate` is the location's local date (or the open shift's date for a restaurant open past midnight), never the UTC date.
 - Input bounds: name 1–40 characters plain text, party size 1–20, phone normalised by `NormalizePhone`; every staff action filters `TenantId` and the user's allowed locations (other ids → `404`).
@@ -76,7 +77,7 @@ export async function JoinQueue(TenantId: string, LocationId: string, BusinessDa
 
 export async function CallNext(TenantId: string, LocationId: string, BusinessDate: string, ServiceIds: string[], Now: Date) {
   const Rows = await db.execute<{ Id: string; TicketNo: number }>(sql`
-    UPDATE "QueueEntries" SET "Status" = 'Called', "CalledAt" = ${Now}, "CallCount" = "CallCount" + 1
+    UPDATE "QueueEntries" SET "Status" = 'Called', "CalledAt" = ${Now.toISOString()}::timestamptz, "CallCount" = "CallCount" + 1
     WHERE "Id" = (
       SELECT "Id" FROM "QueueEntries"
       WHERE "TenantId" = ${TenantId} AND "LocationId" = ${LocationId} AND "BusinessDate" = ${BusinessDate}
@@ -87,7 +88,7 @@ export async function CallNext(TenantId: string, LocationId: string, BusinessDat
 }
 ```
 
-A concurrent first join for the same phone hits the partial unique index; the handler catches `23505` and returns the existing ticket (the `QueueDays` increment rolls back with it). `Called` still counts as waiting for `MaxWaiting`; moving to `Serving`, `Skipped`, `Left` or `Done` decrements `Waiting` in the same guarded transaction. The `QueueDays` row for a date is created ahead by the daily job or on first join with `ON CONFLICT DO NOTHING`.
+A concurrent first join for the same phone hits the partial unique index; the handler reads `23505` from `err.cause.code` (drizzle 0.44+ wraps driver errors), logs only that code, and returns the existing ticket (the `QueueDays` increment rolls back with it). `Called` still counts as waiting for `MaxWaiting`; moving to `Serving`, `Skipped`, `Left` or `Done` decrements `Waiting` in the same guarded transaction. The `QueueDays` row for a date is created ahead by the daily job or on first join with `ON CONFLICT DO NOTHING`.
 
 ## Verify
 

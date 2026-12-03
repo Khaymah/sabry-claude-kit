@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Force: with `Booking.ForceBlock`, the same transaction locks the overlapping `Held`/`Confirmed` bookings `FOR UPDATE` in id order, cancels each with a guarded update as business-initiated (full refund through `CreateRefund` of `domains/billing/refunds.md`, no fee, notification and reschedule offer via the outbox), then inserts the block; a booking created in between makes the insert fail and the whole force retries or returns `409 BLOCK_CONFLICTS`.
+- Force: with `Booking.ForceBlock`, the same transaction locks the overlapping `Held`/`Confirmed` bookings `FOR UPDATE` in id order, refuses with `409 BLOCK_CONFLICTS` if any of them already started, else cancels them as business-initiated (full refund through `CreateRefund` of `domains/billing/refunds.md`, no fee, notification and reschedule offer via the outbox), then inserts the block; a booking created in between makes the insert fail and the whole force retries or returns `409 BLOCK_CONFLICTS`.
 - The force request carries the conflict list the user saw (`ExpectedBookingIds`); if the locked set differs, abort with `409 BLOCK_CONFLICTS_CHANGED` so nobody cancels a booking they never saw.
 - Expired holds in the range are set `Expired` in the same transaction before the insert, exactly like the booking insert.
 - Extend a block with one `UPDATE` of its range (the constraint checks the new part); end early with `UPDATE … SET "EndsAt" = $now`, which frees the rest and writes a `SlotFreed` outbox row for waitlists (`domains/booking/waitlists.md`).
@@ -44,34 +44,36 @@
 | Manager forces the same block | 10:00 booking cancelled by the business, full refund row, customer notified with alternatives, block inserted, all in one transaction |
 | A new booking is inserted between the conflict list and the force | Locked set differs from `ExpectedBookingIds` → `409 BLOCK_CONFLICTS_CHANGED`; nothing cancelled |
 | Block over a hold whose payment is in flight | Hold is a conflict like a booking; forcing cancels it and a later payment follows the late-payment refund path (`domains/booking/deposits-prepayment.md`) |
-| Device breaks at 13:20 with a session running until 14:00 | Block starts now; the running session is a conflict handled by staff (finish, move or cancel), never auto-cancelled mid-service |
+| Device breaks at 13:20 with a session running until 14:00 | Even a forced block returns `409 BLOCK_CONFLICTS` naming the running session; staff finish it (shorten to now), move or cancel it, then block; never auto-cancelled mid-service |
 | Maintenance ends at 11:00 instead of 12:00 | `EndsAt` set to now; 11:00–12:00 offered again; waitlist matcher runs |
 | Monday maintenance series meets an existing booking on one Monday | That occurrence is reported as conflicting; other Mondays are blocked |
 | Reason text `<script>…` | Stored as plain text, rendered escaped on staff screens (`security/xss-user-content.md`) |
 | Staff of tenant A posts a block on tenant B's resource id | `404 RESOURCE_NOT_FOUND`; no row |
-| Data at 100×: floor block on 60 rooms with 400 bookings | Conflicts read in one query with `inArray` on the gist index; forced cancellations batched in one transaction; refunds and notifications go to the outbox, never sent inline |
-| Twice / parallel: two managers force overlapping blocks on one resource | The bookings' row locks serialise them; the second block insert hits `23P01` against the first block → `409 BLOCK_CONFLICTS` |
+| Data at 100×: floor block on 60 rooms with 400 bookings | Conflicts read in one query with `inArray` on the gist index; forced cancellations are one `UPDATE … WHERE "Id" IN (…)` in one transaction; refunds and notifications go to the outbox, never sent inline |
+| Twice / parallel: two managers force overlapping blocks on one resource | The bookings' row locks serialise them: the second finds its listed bookings already cancelled → `409 BLOCK_CONFLICTS_CHANGED`, or (nothing listed) its insert hits `23P01` against the first block → `409 BLOCK_CONFLICTS`; one block, each booking cancelled and refunded once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export async function ForceBlock(Ctx: TStaffCtx, ResourceId: string, From: Date, To: Date, Reason: string, ExpectedBookingIds: string[], Now: Date) {
   try {
     return await db.transaction(async (Tx) => {
       await Tx.update(Bookings).set({ Status: "Expired" })
         .where(and(eq(Bookings.TenantId, Ctx.TenantId), eq(Bookings.ResourceId, ResourceId), eq(Bookings.Status, "Held"), lte(Bookings.HoldExpiresAt, Now)))
-      const Hit = await Tx.select({ Id: Bookings.Id, PaidMinor: Bookings.PaidMinor, PaymentId: Bookings.PaymentId }).from(Bookings)
+      const Hit = await Tx.select({ Id: Bookings.Id, StartsAt: Bookings.StartsAt, PaidMinor: Bookings.PaidMinor, PaymentId: Bookings.PaymentId }).from(Bookings)
         .where(and(eq(Bookings.TenantId, Ctx.TenantId), eq(Bookings.ResourceId, ResourceId), eq(Bookings.Kind, "Booking"), inArray(Bookings.Status, ["Held", "Confirmed"]),
           lt(Bookings.OccupiedFrom, To), gt(Bookings.OccupiedUntil, From)))
         .orderBy(Bookings.Id).for("update")
       const Seen = new Set(ExpectedBookingIds)
       if (Hit.length !== Seen.size || Hit.some((B) => !Seen.has(B.Id))) throw new AppError("BLOCK_CONFLICTS_CHANGED", 409, { BookingIds: Hit.map((B) => B.Id) })
-      for (const B of Hit) {
-        await Tx.update(Bookings).set({ Status: "Cancelled", CancelledAt: Now, CancelledBy: Ctx.UserId, Reason: "BusinessBlock" })
-          .where(and(eq(Bookings.TenantId, Ctx.TenantId), eq(Bookings.Id, B.Id)))
-        if (B.PaidMinor > 0n && B.PaymentId) await CreateRefund(Tx, Ctx.TenantId, B.PaymentId, B.PaidMinor, { Type: "Booking", Id: B.Id })
-        await Enqueue(Tx, Ctx.TenantId, "Booking.CancelledByBusiness", { BookingId: B.Id })
-      }
+      const Running = Hit.filter((B) => B.StartsAt <= Now)
+      if (Running.length) throw new AppError("BLOCK_CONFLICTS", 409, { BookingIds: Running.map((B) => B.Id) })
+      if (Hit.length) await Tx.update(Bookings).set({ Status: "Cancelled", CancelledAt: Now, CancelledBy: Ctx.UserId, Reason: "BusinessBlock" })
+        .where(and(eq(Bookings.TenantId, Ctx.TenantId), inArray(Bookings.Id, Hit.map((B) => B.Id))))
+      for (const B of Hit) if (B.PaidMinor > 0n && B.PaymentId) await CreateRefund(Tx, Ctx.TenantId, B.PaymentId, B.PaidMinor, { Type: "Booking", Id: B.Id })
+      await EnqueueMany(Tx, Ctx.TenantId, Hit.map((B) => ({ Name: "Booking.CancelledByBusiness", Data: { BookingId: B.Id } })))
       const [Block] = await Tx.insert(Bookings).values({
         TenantId: Ctx.TenantId, Kind: "Block", ResourceId, StartsAt: From, EndsAt: To, OccupiedFrom: From, OccupiedUntil: To,
         Status: "Confirmed", PriceMinor: 0n, DepositMinor: 0n, PaidMinor: 0n, Currency: "EGP", Reason, CreatedBy: Ctx.UserId,
@@ -80,13 +82,13 @@ export async function ForceBlock(Ctx: TStaffCtx, ResourceId: string, From: Date,
       return Block
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("BLOCK_CONFLICTS", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("BLOCK_CONFLICTS", 409)
     throw Err
   }
 }
 ```
 
-The caller has verified the resource through the tenant and location scope, `From < To`, a range of at most 31 days and the `Booking.ForceBlock` permission. Bookings locked here cannot change status underneath; a booking inserted after the `SELECT` makes the block insert fail with `23P01`, rolling back every cancellation. `PaidMinor` is what the booking collected, so the refund is the full amount.
+The caller has verified the resource through the tenant and location scope, `From < To`, a range of at most 31 days, at most 500 `ExpectedBookingIds` and the `Booking.ForceBlock` permission. A booking that already started is never cancelled by a force: it comes back as a conflict for staff to finish (shorten to now), move or cancel by hand. Bookings locked here cannot change status underneath; a booking inserted after the `SELECT` makes the block insert fail with `23P01`, rolling back every cancellation. `PaidMinor` is what the booking collected, so the refund is the full amount.
 
 ## Verify
 

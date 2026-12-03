@@ -17,14 +17,14 @@
 ### Minimum — always, never cut
 
 - Mark is `UPDATE "Bookings" SET "Status" = 'NoShow', "NoShowAt" = $now WHERE "TenantId" = $t AND "Id" = $id AND "Status" = 'Confirmed' AND "StartsAt" + grace <= $now RETURNING`; earlier than the grace → `409 TOO_EARLY_FOR_NO_SHOW`.
-- Grace and fee come from the booking's `PolicySnapshot`, never from today's policy.
+- Grace and fee come from the booking's `PolicySnapshot` (`GraceMinutes`, `NoShowFeePercentBps` of `domains/booking/cancellations.md`, a percentage of `PriceMinor`), never from today's policy.
 - A no-show never deletes the booking and never frees the past slot for reports; it does free the rest of the range for a walk-in when the booking is still running.
 - Only staff with the permission may mark or reverse (`backend/auth/rbac.md`); the customer can never set their own status. Every mark and reversal is audited with actor and reason (`backend/data/audit-log.md`).
 - Strikes are per tenant and per customer identity: the phone normalised by `NormalizePhone` (`domains/egypt/phone-numbers.md`), so `01xxxxxxxxx`, `+201…` and Arabic digits count as one person.
 
 ### Standard — adds
 
-- A job marks overdue bookings each few minutes in batches by id over the index `("Status", "EndsAt")`; staff marking earlier wins by the same guard.
+- A job every 5 minutes marks overdue bookings in batches of 1,000 over the partial index `("StartsAt") WHERE "Status" = 'Confirmed'`, calling the same guarded function; staff marking earlier wins by the same guard. A snapshot without `GraceMinutes` uses 15.
 - Fee: with a deposit, the forfeited part is a `Forfeits (BookingId, PaymentId, AmountMinor)` row and any refundable remainder a `CreateRefund` row (`domains/billing/refunds.md`); without a deposit, the fee is a `CustomerCharges` row the customer pays at the next visit or through a link, never an automatic card charge unless the customer gave a stored-card consent for it (`domains/payments-egypt/saved-cards-tokenization.md`).
 - `NoShowStrikes (TenantId, PhoneE164, BookingId, StruckAt, ReversedAt)` with unique `(TenantId, BookingId)`, written in the mark transaction.
 - Booking-time rule: count active strikes for the phone in the last 90 days (default); 1 → reminder with confirm (`domains/booking/reminders-confirmations.md`), 2 → deposit required, 3+ → full prepayment (`domains/booking/deposits-prepayment.md`). The rule applied is stored on the booking.
@@ -50,8 +50,8 @@
 | Reversal after the forfeit was posted | Forfeit row reversed by a refund row, strike `ReversedAt` set, audit entry; no row edited |
 | Booking cancelled by the business, job runs later | Status is `Cancelled`; the guard matches nothing; no strike |
 | Staff of tenant A posts a no-show on tenant B's booking id | `404 BOOKING_NOT_FOUND` from the tenant filter in the `WHERE`; no strike, no money |
-| Data at 100×: 2M bookings a day, nightly sweep | Batches of 1,000 by id over `("Status", "EndsAt")`; strikes counted with index `(TenantId, PhoneE164, StruckAt) WHERE "ReversedAt" IS NULL` at booking time, one query |
-| Twice / parallel: job and staff mark the same booking at once | One guarded `UPDATE` returns a row; the other affects 0 rows and does nothing; the unique `(TenantId, BookingId)` keeps one strike |
+| Data at 100×: 2M bookings a day | The 5-minute job reads only `Confirmed` rows past `StartsAt` through the partial index `("StartsAt") WHERE "Status" = 'Confirmed'`, 1,000 per batch; strikes counted with index `(TenantId, PhoneE164, StruckAt) WHERE "ReversedAt" IS NULL` at booking time, one query |
+| Twice / parallel: job and staff mark the same booking at once | One guarded `UPDATE` returns a row; the other affects 0 rows and gets `409 BOOKING_NOT_CONFIRMED` (the job skips it); one forfeit, and the unique `(TenantId, BookingId)` keeps one strike |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,14 +62,14 @@ export async function MarkNoShow(TenantId: string, BookingId: string, ActorId: s
     const [Row] = await Tx.update(Bookings)
       .set({ Status: "NoShow", NoShowAt: Now })
       .where(and(eq(Bookings.TenantId, TenantId), eq(Bookings.Id, BookingId), eq(Bookings.Status, "Confirmed"),
-        sql`${Bookings.StartsAt} + make_interval(mins => (${Bookings.PolicySnapshot} ->> 'GraceMinutes')::int) <= ${Now}`))
+        sql`${Bookings.StartsAt} + make_interval(mins => coalesce((${Bookings.PolicySnapshot} ->> 'GraceMinutes')::int, 15)) <= ${Now.toISOString()}::timestamptz`))
       .returning()
     if (!Row) {
       const [Seen] = await Tx.select({ Status: Bookings.Status }).from(Bookings).where(and(eq(Bookings.TenantId, TenantId), eq(Bookings.Id, BookingId)))
       if (!Seen) throw new AppError("BOOKING_NOT_FOUND", 404)
       throw new AppError(Seen.Status === "Confirmed" ? "TOO_EARLY_FOR_NO_SHOW" : "BOOKING_NOT_CONFIRMED", 409)
     }
-    const FeeMinor = (Row.PriceMinor * BigInt(Row.PolicySnapshot!.NoShowFeeBps) + 5_000n) / 10_000n
+    const FeeMinor = (Row.PriceMinor * BigInt(Row.PolicySnapshot?.NoShowFeePercentBps ?? 0) + 5_000n) / 10_000n
     const Forfeit = FeeMinor < Row.PaidMinor ? FeeMinor : Row.PaidMinor
     if (Forfeit > 0n) await Tx.insert(Forfeits).values({ TenantId, BookingId, PaymentId: Row.PaymentId!, AmountMinor: Forfeit })
     if (Row.PaidMinor > Forfeit) await CreateRefund(Tx, TenantId, Row.PaymentId!, Row.PaidMinor - Forfeit, { Type: "BookingNoShow", Id: BookingId })

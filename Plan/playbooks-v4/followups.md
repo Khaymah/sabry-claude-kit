@@ -422,3 +422,9 @@
 - (rv:fin1) OWNER: Compliance officer: CBE wallet/P2P/card/agent limits, FRA microfinance ceilings and crowdfunding caps and licence per campaign type, EMLCU reporting thresholds and STR deadlines, list set for screening, bank calendar
 - (rv:fin1) OWNER: Accountant: VAT on fees and MDR, provisioning rates, guarantee-fund presentation net of member receivables, cashback accounting
 - (rv:fin1) OWNER: Owner + Sharia/legal adviser: interest vs fee vs margin, gameya position fees/bonuses, late charges, MDR returned on refund
+- (rv:book-rest) domains/booking/cancellations.md: no-show 'after EndsAt + grace' and its 100x row index (Status, EndsAt) contradict no-show-policies.md (StartsAt + GraceMinutes from the snapshot); also add GraceMinutes to its PolicySnapshot field list
+- (rv:book-rest) domains/booking/double-booking.md: reads err.code for 23P01 (drizzle 0.44+ puts it on err.cause.code)
+- (rv:book-rest) integrations/delivery-aggregators-talabat.md: should link to an existing hand-typed Orders row with the same (TenantId, ConnectionId, AggregatorOrderId) instead of creating a second order
+- (rv:book-rest) domains/billing/refunds.md vs domains/payments-egypt/gateway-checkout.md: Payments 'captured' vs PaymentAttempts 'Paid' (followup item, not in this group)
+- (rv:book-rest) OWNER: VAT treatment of booking deposits and forfeited deposits, VAT on service charge and tips, staff income tax on tips/service, who issues e-receipts for aggregator orders and per split share (accountant)
+- (rv:book-rest) OWNER: Consumer-protection display rules for peak prices (lawyer)

@@ -57,6 +57,7 @@
 
 ```ts
 const WeekdayIndex: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
+const Formats = new Map<string, Intl.DateTimeFormat>()
 
 function LocalAt(F: Intl.DateTimeFormat, At: Date) {
   const P = Object.fromEntries(F.formatToParts(At).map((X) => [X.type, X.value]))
@@ -66,10 +67,11 @@ function LocalAt(F: Intl.DateTimeFormat, At: Date) {
 export function PriceRange(Rules: TPriceRule[], BaseHourlyMinor: bigint, StartsAt: Date, EndsAt: Date, Zone: string) {
   const Minutes = (EndsAt.getTime() - StartsAt.getTime()) / 60_000
   if (!Number.isInteger(Minutes) || Minutes <= 0 || Minutes > 1440) throw new AppError("VALIDATION_FAILED", 400)
-  const F = new Intl.DateTimeFormat("en-GB", { timeZone: Zone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+  const F = Formats.get(Zone) ?? Formats.set(Zone, new Intl.DateTimeFormat("en-GB", { timeZone: Zone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })).get(Zone)!
   const Segments: { RuleId: string | null; Rate: bigint; Minutes: number }[] = []
+  let L = LocalAt(F, StartsAt)
   for (let I = 0; I < Minutes; I++) {
-    const L = LocalAt(F, new Date(StartsAt.getTime() + I * 60_000))
+    if (I > 0) L = (L.Minute + 1) % 15 === 0 ? LocalAt(F, new Date(StartsAt.getTime() + I * 60_000)) : { ...L, Minute: L.Minute + 1 }
     const Hit = Rules
       .filter((R) => R.Weekdays.includes(L.Weekday) && L.Minute >= R.FromLocalMin && L.Minute < R.ToLocalMin && L.Day >= R.ValidFrom && (R.ValidTo === null || L.Day <= R.ValidTo))
       .sort((A, B) => B.Priority - A.Priority || B.Specificity - A.Specificity || A.Id.localeCompare(B.Id))[0]
@@ -83,7 +85,7 @@ export function PriceRange(Rules: TPriceRule[], BaseHourlyMinor: bigint, StartsA
 }
 ```
 
-Pure and deterministic: tests feed rules and instants (the 17:30–19:00 split, the 45-minute rounding, the DST night). `Specificity` is set when rules are loaded (resource 3, service 2, location 1, tenant 0). Rules come from one tenant- and location-filtered query of `Status = 'Published'` rows; a minute walk of at most 1,440 steps per booking is cheap, and slot lists price each slot length once per band pattern.
+Pure and deterministic: tests feed rules and instants (the 17:30–19:00 split, the 45-minute rounding, the DST night). Local time is re-read from the zone at every local quarter hour, where every offset change and midnight fall, and counted forward in between, so a 90-minute booking costs 7 zone conversions, not 90. `Specificity` is set when rules are loaded (resource 3, service 2, location 1, tenant 0). Rules come from one tenant- and location-filtered query of `Status = 'Published'` rows; a minute walk of at most 1,440 steps per booking is cheap, and slot lists price each slot length once per band pattern.
 
 ## Verify
 

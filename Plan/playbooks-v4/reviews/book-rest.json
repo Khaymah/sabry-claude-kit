@@ -1,0 +1,139 @@
+{
+ "changed": [
+  "domains/booking/deposits-prepayment.md",
+  "domains/booking/embed-booking-widget.md",
+  "domains/booking/group-bookings.md",
+  "domains/booking/maintenance-blocks.md",
+  "domains/booking/multi-location.md",
+  "domains/booking/no-show-policies.md",
+  "domains/booking/peak-pricing.md",
+  "domains/booking/walk-in-queues.md",
+  "domains/restaurants/aggregator-orders.md",
+  "domains/restaurants/catering-orders.md",
+  "domains/restaurants/central-kitchen-transfers.md",
+  "domains/restaurants/delivery-orders-zones.md",
+  "domains/restaurants/multi-branch-menus.md",
+  "domains/restaurants/qr-table-ordering.md",
+  "domains/restaurants/split-bills.md",
+  "domains/restaurants/tips-service-charge.md",
+  "domains/restaurants/waste-kitchen-inventory.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/booking/deposits-prepayment.md",
+   "was": "catch read (Err).code !== '23P01' and rethrew: with drizzle 0.45 a paid-after-slot-taken payment threw instead of creating the refund row (verified)",
+   "now": "PgCode helper reads err.cause.code first; slot-taken path returns Refunding with one Pending refund (ran)"
+  },
+  {
+   "file": "domains/booking/group-bookings.md",
+   "was": "err.code (never matched); insert did not expire stale holds, so an expired Held row blocked the whole group; Currency hardcoded EGP",
+   "now": "PgCode; expires stale holds on the group's resources first in the same tx; Currency from the priced plan"
+  },
+  {
+   "file": "domains/booking/multi-location.md",
+   "was": "err.code; Currency hardcoded EGP (wrong for Riyadh/Dubai branches)",
+   "now": "PgCode; Currency from input; shift/booking race ran 30x, never both committed"
+  },
+  {
+   "file": "domains/booking/maintenance-blocks.md",
+   "was": "err.code; force cancelled running sessions (contradicting its own edge row); per-row UPDATE+Enqueue loop; parallel row claimed 23P01 always",
+   "now": "PgCode; started bookings return 409 BLOCK_CONFLICTS; one UPDATE IN(...) + EnqueueMany; parallel row says BLOCK_CONFLICTS_CHANGED or BLOCK_CONFLICTS (both observed)"
+  },
+  {
+   "file": "domains/booking/no-show-policies.md",
+   "was": "JS Date in raw sql (throws); snapshot field NoShowFeeBps (cancellations.md defines NoShowFeePercentBps); missing GraceMinutes made the guard NULL forever; job index (Status, EndsAt) and 'nightly sweep' contradicted 'every few minutes' from StartsAt",
+   "now": "toISOString()::timestamptz; NoShowFeePercentBps; coalesce grace 15; partial index (StartsAt) WHERE Confirmed, 5-minute job; parallel loser gets 409 BOOKING_NOT_CONFIRMED"
+  },
+  {
+   "file": "domains/booking/walk-in-queues.md",
+   "was": "JS Date in raw sql in CallNext; unique keys without TenantId",
+   "now": "toISOString()::timestamptz; (TenantId, LocationId, BusinessDate) and (TenantId, LocationId, PhoneE164); 23505 from err.cause.code; rule why tickets are not DocumentCounters"
+  },
+  {
+   "file": "domains/booking/peak-pricing.md",
+   "was": "Intl formatter built per call and formatToParts per minute: 0.44 ms per 90-min booking, 5,000 slot prices = 2.2 s",
+   "now": "formatter cached per zone, zone re-read each local quarter hour: 0.05 ms, same results incl. both Cairo DST nights (ran)"
+  },
+  {
+   "file": "domains/restaurants/delivery-orders-zones.md",
+   "was": "JS Date in raw sql; unique (QuoteId) without TenantId",
+   "now": "toISOString()::timestamptz (ran on PostGIS); (TenantId, QuoteId)"
+  },
+  {
+   "file": "domains/restaurants/multi-branch-menus.md",
+   "was": "JS Date in raw INSERT...SELECT; BranchMenuItems/Snapshots keys without TenantId; hash could include version",
+   "now": "toISOString()::timestamptz (ran); TenantId in keys; hash over payload without version"
+  },
+  {
+   "file": "domains/restaurants/split-bills.md",
+   "was": "edge row promised 'remaining 100.00' but code returned the 900.00 remaining in a non-array Details; unique (OrderId)",
+   "now": "Details array with RemainingMinor and MissingMinor; (TenantId, OrderId)"
+  },
+  {
+   "file": "domains/restaurants/tips-service-charge.md",
+   "was": "tips 'never in the VAT base' stated as an absolute fact; TipPools/TipShares without TenantId or unique keys",
+   "now": "out of VAT base by default, treatment is the accountant's dated rule; unique (TenantId, BranchId, BusinessDate) and (TenantId, PoolId, StaffId)"
+  },
+  {
+   "file": "domains/restaurants/qr-table-ordering.md",
+   "was": "control-character regex contained literal invisible bidi characters; session unique (TableId)",
+   "now": "\\u escapes (CleanNote ran); (TenantId, TableId)"
+  },
+  {
+   "file": "domains/restaurants/waste-kitchen-inventory.md",
+   "was": "ad-hoc entries had no retry guard (new line ids each tap); cost rounding unstated; valuation path missing",
+   "now": "Idempotency-Key on ad-hoc entries; half-up once per line; IssueAtAverage when valuation is on"
+  },
+  {
+   "file": "domains/restaurants/catering-orders.md",
+   "was": "capacity/installment tables without TenantId keys; increase after all rows paid had nowhere to go",
+   "now": "TenantId keys + CHECK; new balance row when no open row"
+  },
+  {
+   "file": "domains/restaurants/central-kitchen-transfers.md",
+   "was": "text keys without TenantId (code had them)",
+   "now": "aligned to (TenantId, ...)"
+  },
+  {
+   "file": "domains/restaurants/aggregator-orders.md",
+   "was": "silent on how the integration's AggregatorOrders row meets the Orders unique key",
+   "now": "23505 on Orders (err.cause.code) means the other path won: link"
+  },
+  {
+   "file": "domains/booking/embed-booking-widget.md",
+   "was": "origins with uppercase rejected",
+   "now": "trimmed and lowercased before the strict pattern"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 + PostGIS + btree_gist, drizzle-orm 0.45.4 + postgres 3.4 under bun: deposits ApplyVerifiedDeposit (revive, replay, second payment, slot taken via savepoint 23P01, mismatch, parallel)",
+  "no-show MarkNoShow (early 409, parallel job+staff, foreign tenant 404, snapshot without grace)",
+  "group CreateGroup (taken slot rolls back all, stale hold, double tap) and CancelMember parallel at min+1",
+  "multi-location shift exclusion, BookAtLocation, ShrinkShift, 30-run booking vs shrink race",
+  "maintenance ForceBlock (changed set, parallel forces, running session, empty parallel)",
+  "walk-in JoinQueue 50 parallel joins MaxWaiting 20 (tickets 1-20, no gaps), CallNext 8 parallel SKIP LOCKED",
+  "embed ConfirmWidgetBooking 6 parallel at cap 3, ValidateOrigins",
+  "delivery ResolveServingBranch (ST_Covers, cut-off, box)",
+  "aggregator ImportStatementLines (in-batch dup, re-import)",
+  "cloud-kitchen SetIngredientAvailability (parallel switches, manual reason, foreign id)",
+  "central-kitchen SubmitRequisition/LockProductionPlan (cut-off, double run)",
+  "multi-branch SetBranchPrice INSERT...SELECT band check",
+  "split CreateSplit (mismatch, parallel re-split)",
+  "tips ClosePool parallel",
+  "catering ChangeGuestCount (after cut-off, stale version, capacity)",
+  "pure: CheckTiming/OccupiedRange across both 2026 Cairo DST nights, PriceRange (band split, 333.33x45, Thu/Fri midnight, DST nights, perf), AllocateCombo, SplitEqual/SplitByWeights, DistributePool, SplitSchedule (20,000 random sum checks), CleanNote",
+  "verified a JS Date in a raw sql template throws with postgres-js",
+  "not run: waste PostWasteEntry and qr GuestOrder DB paths (depend on MoveStock/PriceSelections from other playbooks; reviewed by reading)"
+ ],
+ "outside": [
+  "domains/booking/cancellations.md: no-show 'after EndsAt + grace' and its 100x row index (Status, EndsAt) contradict no-show-policies.md (StartsAt + GraceMinutes from the snapshot); also add GraceMinutes to its PolicySnapshot field list",
+  "domains/booking/double-booking.md: reads err.code for 23P01 (drizzle 0.44+ puts it on err.cause.code)",
+  "integrations/delivery-aggregators-talabat.md: should link to an existing hand-typed Orders row with the same (TenantId, ConnectionId, AggregatorOrderId) instead of creating a second order",
+  "domains/billing/refunds.md vs domains/payments-egypt/gateway-checkout.md: Payments 'captured' vs PaymentAttempts 'Paid' (followup item, not in this group)"
+ ],
+ "owner": [
+  "VAT treatment of booking deposits and forfeited deposits, VAT on service charge and tips, staff income tax on tips/service, who issues e-receipts for aggregator orders and per split share (accountant)",
+  "Consumer-protection display rules for peak prices (lawyer)"
+ ],
+ "routes": []
+}

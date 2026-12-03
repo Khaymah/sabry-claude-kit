@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- The master menu (`Items`, `ModifierGroups`, combos) is tenant-wide; a branch never copies items. Branch differences are rows: `BranchMenuItems (BranchId, ItemId, Listed, DaypartId)` and the dated `BranchItemPrices` of `domains/restaurants/menu-modifiers.md`.
+- The master menu (`Items`, `ModifierGroups`, combos) is tenant-wide; a branch never copies items. Branch differences are rows: `BranchMenuItems (TenantId, BranchId, ItemId, Listed, DaypartId)` unique `(TenantId, BranchId, ItemId)` and the dated `BranchItemPrices` of `domains/restaurants/menu-modifiers.md`.
 - A line for an item not listed in the branch, outside its daypart or not in the branch's current published version is rejected on the server: `409 ITEM_NOT_ON_BRANCH_MENU` or `409 MENU_CHANGED`; the terminal's view is never trusted.
 - Branch users edit only their own branch's rows (`backend/auth/scoped-access.md`); another branch's id is `404`. Head-office edits need the menu admin permission and are audited.
 - Prices are integer piasters; an override that is already effective is never edited, only superseded by a new dated row (`domains/retail/branch-pricing.md`).
@@ -25,7 +25,7 @@
 
 - Price bands: `Items.PriceFloorMinor` and `PriceCeilMinor` set by head office; a branch override outside the band → `409 PRICE_OUT_OF_BAND`, checked in the same `INSERT … SELECT … WHERE` that writes the row.
 - Dayparts per branch in its local zone (`MenuDayparts (BranchId, Name, Weekdays, FromLocalMin, ToLocalMin)`); Ramadan dayparts are dated rows per date (suhoor, iftar) entered by the owner, never computed.
-- Publish: head office edits a draft; "publish" bumps `MenuVersion` with a guarded increment and enqueues one build job per affected branch; each job writes `BranchMenuSnapshots (BranchId, Version, Hash, Payload, EffectiveFrom)` with everything resolved (names in Arabic and English, prices per channel, modifiers, combos, dayparts).
+- Publish: head office edits a draft; "publish" bumps `MenuVersion` with a guarded increment and enqueues one build job per affected branch; each job writes `BranchMenuSnapshots (TenantId, BranchId, Version, Hash, Payload, EffectiveFrom)` with everything resolved (names in Arabic and English, prices per channel, modifiers, combos, dayparts).
 - Unchanged branches are skipped by comparing `Hash`; a publish never rewrites a branch whose resolved menu did not change.
 - Terminals, QR pages and the aggregator publisher fetch the snapshot by `(BranchId, Version)` with an ETag; the server accepts lines priced against the current version only.
 - 86 (`BranchAvailability`) is live and not versioned: toggling it is immediate and pushes to aggregators from the outbox (`integrations/delivery-aggregators-talabat.md`).
@@ -60,7 +60,7 @@ export async function SetBranchPrice(Ctx: TPosCtx, BranchId: string, ItemId: str
   if (PriceMinor <= 0n || PriceMinor > 100_000_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "PriceMinor", Code: "out_of_range" }])
   const Rows = await db.execute<{ Id: string }>(sql`
     INSERT INTO "BranchItemPrices" ("TenantId", "BranchId", "ItemId", "Channel", "PriceMinor", "ValidFrom", "CreatedBy")
-    SELECT ${Ctx.TenantId}, ${BranchId}, I."Id", ${Channel}, ${PriceMinor}, ${EffectiveFrom}, ${Ctx.UserId}
+    SELECT ${Ctx.TenantId}, ${BranchId}, I."Id", ${Channel}, ${PriceMinor}, ${EffectiveFrom.toISOString()}::timestamptz, ${Ctx.UserId}
     FROM "Items" I
     WHERE I."TenantId" = ${Ctx.TenantId} AND I."Id" = ${ItemId}
       AND ${PriceMinor} BETWEEN I."PriceFloorMinor" AND I."PriceCeilMinor"
@@ -86,7 +86,7 @@ export async function BuildBranchSnapshot(TenantId: string, BranchId: string, Ve
 }
 ```
 
-`FOR SHARE OF I` and the head-office band edit (`FOR UPDATE` on the item) serialise, so a price can never be written against a band that is being narrowed. `ResolveBranchMenu` reads assortment, dayparts, modifiers and the prices effective at the snapshot's `EffectiveFrom` with one query per table filtered by tenant and branch, and serialises bigints as strings. The unique `(BranchId, Version)` makes a retried build harmless; a branch with no change keeps serving its previous version, which the server treats as current for that branch.
+`FOR SHARE OF I` and the head-office band edit (`FOR UPDATE` on the item) serialise, so a price can never be written against a band that is being narrowed. `ResolveBranchMenu` reads assortment, dayparts, modifiers and the prices effective at the snapshot's `EffectiveFrom` with one query per table filtered by tenant and branch, and serialises bigints as strings. `Hash` is taken over the resolved payload without the version number, so an unchanged branch hashes the same. The unique `(TenantId, BranchId, Version)` makes a retried build harmless; a branch with no change keeps serving its previous version, which the server treats as current for that branch.
 
 ## Verify
 

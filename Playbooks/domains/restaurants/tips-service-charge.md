@@ -2,7 +2,7 @@
 
 - **Situation:** the 12% service on dine-in bills (خدمة), whether VAT is on the service, removing the service for an unhappy table, "التيبس" left in cash or added on the card machine, a tip of 1,000 instead of 100.00, sharing tips and service between waiters, kitchen and runners (البقشيش والخدمة بتتوزع ازاي), the end-of-day tip payout, tips on a refunded bill.
 - **Skip when:** hotel outlets that post to the room folio (`domains/hospitality/taxes-service-charge.md`, `domains/hospitality/room-charge-pos.md`); salon tips paid with commission (`domains/memberships/salon-services-commissions.md`).
-- **Decision:** service charge is a bill line computed from dated per-branch, per-channel rule rows confirmed by the owner's accountant and snapshotted on the order at open; a tip is never a bill line, never sales and never in the VAT base: it is a `Tips` row attached to the payment that carried it, held as money owed to staff until a pool distribution, computed once per business date in integer piasters with the remainder assigned explicitly, is paid out. Rates, bases, whether service is in the VAT base, waiver approval and the distribution scheme are the owner's and the accountant's; dated rules, tips outside sales and VAT, approvals on the server and exact sums are absolute.
+- **Decision:** service charge is a bill line computed from dated per-branch, per-channel rule rows confirmed by the owner's accountant and snapshotted on the order at open; a tip is never a bill line and never sales, and stays out of the VAT base (the default; its tax treatment is the accountant's dated rule): it is a `Tips` row attached to the payment that carried it, held as money owed to staff until a pool distribution, computed once per business date in integer piasters with the remainder assigned explicitly, is paid out. Rates, bases, whether service is in the VAT base, waiver approval and the distribution scheme are the owner's and the accountant's; dated rules, tips as their own rows outside sales and order totals, approvals on the server and exact sums are absolute.
 
 ## Levels
 
@@ -27,7 +27,7 @@
 
 - Cash tips handed to the cashier for the pool are a `PayIn` cash movement with `ReferenceType = 'Tip'`; payouts to staff are `PayOut` movements with `ReferenceType = 'TipPayout'` (`domains/restaurants/cash-drawer-shifts.md`), so the drawer still balances.
 - Card tips are owed to staff but sit in the merchant settlement; payout comes from cash or payroll, never by reducing sales.
-- Pool per branch and business date: `TipPools (BranchId, BusinessDate, Status, TotalMinor)` and `TipShares (PoolId, StaffId, Points, Minutes, AmountMinor)`; weights = role points × minutes clocked that day, shares floored, the remainder to the last staff by id (or the owner's named rule); `SUM(TipShares) = TotalMinor` asserted in the closing transaction.
+- Pool per branch and business date: `TipPools (TenantId, BranchId, BusinessDate, Status, TotalMinor)` unique `(TenantId, BranchId, BusinessDate)` and `TipShares (TenantId, PoolId, StaffId, Points, Minutes, AmountMinor)` unique `(TenantId, PoolId, StaffId)`; weights = role points × minutes clocked that day, shares floored, the remainder to the last staff by id (or the owner's named rule); `SUM(TipShares) = TotalMinor` asserted in the closing transaction.
 - A pool is computed once, by a guarded `Open → Distributed` update after the day's shifts close; tips arriving later (a delayed card batch) go to the next open pool, never rewrite a distributed one.
 - Split bills: each share's payment carries its own tip (`domains/restaurants/split-bills.md`); service charge is already inside the shares.
 - Refund of a check with a card tip: the tip is refunded only when the customer asks; a refund after payout creates a negative adjustment in the next pool by the owner's rule.
@@ -49,7 +49,7 @@
 | Pool 1,000.00 for 3 staff with equal weights | 333.33, 333.33, 333.34 (remainder on the last by id); sum 1,000.00 |
 | Card tip arrives in a batch after the pool was distributed | Goes to the next open pool; the distributed pool and its payouts are untouched |
 | Cashier of branch A posts a tip on branch B's order id | `404 ORDER_NOT_FOUND`; no tip row |
-| Data at 100×: 300 branches, 2,000 tipped payments a day each | Tips indexed `(BranchId, BusinessDate)`; pools aggregate one day per branch in one `GROUP BY`; nothing scans payments history |
+| Data at 100×: 300 branches, 2,000 tipped payments a day each | Tips indexed `(TenantId, BranchId, BusinessDate) WHERE "Status" = 'Held'`; pools aggregate one day per branch in one `GROUP BY`; nothing scans payments history |
 | Twice / parallel: "distribute pool" pressed on two devices | Guarded `UPDATE … WHERE "Status" = 'Open'`: one computes and writes shares; the other returns the stored result |
 
 ## Example — Standard, Bun + Hono + Drizzle

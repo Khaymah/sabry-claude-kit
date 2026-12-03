@@ -58,7 +58,8 @@
 ```ts
 const OriginPattern = /^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/
 
-export function ValidateOrigins(Origins: string[]) {
+export function ValidateOrigins(Input: string[]) {
+  const Origins = Input.map((O) => O.trim().toLowerCase())
   if (Origins.length < 1 || Origins.length > 10 || !Origins.every((O) => OriginPattern.test(O))) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AllowedOrigins", Code: "invalid_origin" }])
   return Origins
 }

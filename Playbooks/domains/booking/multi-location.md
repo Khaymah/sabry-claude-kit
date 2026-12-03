@@ -54,7 +54,9 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function BookAtLocation(Ctx: TStaffCtx, Input: TSlotPlan & { LocationId: string; CustomerId: string; PriceMinor: bigint }) {
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
+export async function BookAtLocation(Ctx: TStaffCtx, Input: TSlotPlan & { LocationId: string; CustomerId: string; PriceMinor: bigint; Currency: string }) {
   if (!Ctx.LocationIds.includes(Input.LocationId)) throw new AppError("LOCATION_NOT_FOUND", 404)
   try {
     return await db.transaction(async (Tx) => {
@@ -66,12 +68,12 @@ export async function BookAtLocation(Ctx: TStaffCtx, Input: TSlotPlan & { Locati
       const [Row] = await Tx.insert(Bookings).values({
         TenantId: Ctx.TenantId, Kind: "Booking", LocationId: Input.LocationId, ResourceId: Input.ResourceId, ServiceId: Input.ServiceId, CustomerId: Input.CustomerId,
         StartsAt: Input.StartsAt, EndsAt: Input.EndsAt, OccupiedFrom: Input.OccupiedFrom, OccupiedUntil: Input.OccupiedUntil,
-        Status: "Confirmed", PriceMinor: Input.PriceMinor, DepositMinor: 0n, PaidMinor: 0n, Currency: "EGP", CreatedBy: Ctx.UserId,
+        Status: "Confirmed", PriceMinor: Input.PriceMinor, DepositMinor: 0n, PaidMinor: 0n, Currency: Input.Currency, CreatedBy: Ctx.UserId,
       }).returning()
       return Row
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("SLOT_TAKEN", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("SLOT_TAKEN", 409)
     throw Err
   }
 }

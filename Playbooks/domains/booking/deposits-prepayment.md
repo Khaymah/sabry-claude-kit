@@ -50,12 +50,14 @@
 | Body posts `DepositMinor: 0` or `PriceMinor: 1` | Ignored; amounts come from the service row |
 | Final bill 300.00, deposit paid 500.00 | 200.00 refunded or kept as credit per owner rule; balance due 0 |
 | Customer starts payment on another tenant's or customer's booking id | `404 BOOKING_NOT_FOUND`; no attempt created |
-| Data at 100×: 5,000 Ramadan evening bookings with deposits, 80 callbacks/s | Handler records and enqueues; confirmation touches one payment row and one booking by primary key; expiry job uses the partial index `(ResourceId, HoldExpiresAt) WHERE "Status" = 'Held'` |
+| Data at 100×: 5,000 Ramadan evening bookings with deposits, 80 callbacks/s | Handler records and enqueues; confirmation touches one payment row and one booking by primary key; expiry job uses the partial index `(TenantId, ResourceId, HoldExpiresAt) WHERE "Status" = 'Held'` |
 | Twice / parallel: "pay" tapped twice, or callback and our status inquiry land together | Same `Idempotency-Key` returns the same attempt; the unique payment row and the conditional `UPDATE` let one confirm, the other returns `AlreadyRecorded` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export async function ApplyVerifiedDeposit(R: TVerifiedPayment, Clock: TClock) {
   const Now = Clock.Now()
   return db.transaction(async (Tx) => {
@@ -81,7 +83,7 @@ export async function ApplyVerifiedDeposit(R: TVerifiedPayment, Clock: TClock) {
         return Rows.length === 1
       })
     } catch (Err) {
-      if ((Err as { code?: string }).code !== "23P01") throw Err
+      if (PgCode(Err) !== "23P01") throw Err
     }
     if (!Confirmed) {
       await CreateRefund(Tx, R.TenantId, Pay.Id, R.AmountMinor, { Type: "Booking", Id: Booking.Id })

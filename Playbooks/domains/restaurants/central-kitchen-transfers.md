@@ -18,14 +18,14 @@
 
 - The central kitchen is a branch (`Branches.Kind = 'CentralKitchen'`) with its own stock ledger; its prepared items are ingredients for the branches (`domains/restaurants/recipes-stock.md`).
 - Goods move only through `Transfers`: send writes `TransferOut` at the kitchen, receive writes `TransferIn` at the branch, both through the ledger's guards (`domains/inventory/transfers.md`); never a manual increase at the branch and a manual decrease at the kitchen.
-- `Requisitions (TenantId, BranchId, KitchenId, DeliveryDate, CutoffAt, Status)` and `RequisitionLines (RequisitionId, ItemId, RequestedQty, ConfirmedQty)`, one per branch, kitchen and delivery date (unique); quantities are positive integers in base units under a per-item ceiling; only items in the kitchen's catalogue.
+- `Requisitions (TenantId, BranchId, KitchenId, DeliveryDate, CutoffAt, Status)` and `RequisitionLines (RequisitionId, ItemId, RequestedQty, ConfirmedQty)`, unique `(TenantId, BranchId, KitchenId, DeliveryDate)`; quantities are positive integers in base units under a per-item ceiling; only items in the kitchen's catalogue.
 - Branch users submit and edit only their branch's requisitions (`backend/auth/scoped-access.md`); edits after `CutoffAt` (server clock) → `409 REQUISITION_CUTOFF_PASSED`.
 - A franchise branch owned by another company receives goods by a sales invoice with VAT and its own receivable, never a stock transfer; the owner's accountant confirms which branches are separate entities.
 
 ### Standard — adds
 
 - Cut-off per branch and delivery date (default 18:00 Cairo the day before), stored as an instant on the requisition; submitting is a guarded `Draft → Submitted` with `"CutoffAt" > now()`.
-- At cut-off a job locks the kitchen's plan for that delivery date and inserts `ProductionPlans (KitchenId, DeliveryDate, ItemId, PlannedQty)` from one `GROUP BY` over submitted lines, unique per `(KitchenId, DeliveryDate, ItemId)`; requisitions become `Confirmed`.
+- At cut-off a job locks the kitchen's plan for that delivery date and inserts `ProductionPlans (KitchenId, DeliveryDate, ItemId, PlannedQty)` from one `GROUP BY` over submitted lines, unique `(TenantId, KitchenId, DeliveryDate, ItemId)`; requisitions become `Confirmed`.
 - Production writes `Production` movements: raw ingredients out, prepared item in, with the recipe's yield, into a batch with `PreparedAt` and `UseBy` from the item's shelf life (`domains/inventory/batches-expiry.md`).
 - Short production: the kitchen confirms less than requested per line (`ConfirmedQty`), allocated across branches by the owner's rule (default proportional to requested, remainder to the largest requester), shown to branches before dispatch.
 - One transfer per branch and delivery date from the confirmed quantities, carrying batch ids; the transfer value is frozen at send at the kitchen's moving average cost.
@@ -49,8 +49,8 @@
 | Raw chicken short at the kitchen during production | Production movement fails `409 OUT_OF_STOCK` for that batch; plan shows unproduced quantity; no prepared stock invented |
 | Franchise branch orders 50 kg | Sales invoice from the kitchen's company with VAT; no transfer document |
 | Branch user requests for another branch id | `404`; branch scope in the `WHERE` |
-| Cut-off job runs twice | Unique `(KitchenId, DeliveryDate, ItemId)` and the guarded `Submitted → Confirmed`: one plan |
-| Data at 100×: 120 branches, 300 prepared items, daily | Plan is one `GROUP BY` over the day's submitted lines with index `(KitchenId, DeliveryDate, Status)`; 120 transfers of ≤ 300 lines each created in one job, each its own transaction |
+| Cut-off job runs twice | Unique `(TenantId, KitchenId, DeliveryDate, ItemId)` and the guarded `Submitted → Confirmed`: one plan |
+| Data at 100×: 120 branches, 300 prepared items, daily | Plan is one `GROUP BY` over the day's submitted lines with index `(TenantId, KitchenId, DeliveryDate, Status)`; 120 transfers of ≤ 300 lines each created in one job, each its own transaction |
 | Twice / parallel: branch submits while the cut-off job runs | The guarded submit (`"CutoffAt" > now()`) and the job's lock on the plan make the requisition either in the plan or rejected, never half |
 
 ## Example — Standard, Bun + Hono + Drizzle

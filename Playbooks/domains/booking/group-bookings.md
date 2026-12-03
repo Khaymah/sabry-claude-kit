@@ -45,7 +45,7 @@
 | Tour of 30 seats, 25 taken, group of 6 | Conditional increment fails: `409 SLOT_FULL`; no partial seats |
 | Group of 10 with minimum 8, third member cancels | Size 8 → 7 rejected: `409 GROUP_BELOW_MINIMUM`; the member stays booked |
 | Deposit 1,000.00 for 3 members, one cancels in the free window | Shares 333.33, 333.33, 333.34; the cancelling member's 333.33 is refunded; sum always 1,000.00 |
-| Request for 120 people online | `400 VALIDATION_FAILED` with `Details` on `Size` (max 50) and a "request a quote" path |
+| Request for 120 people online | `400 VALIDATION_FAILED` with `Details` on `Members` (`out_of_range`, max 50) and a "request a quote" path |
 | Member name `<img src=x onerror=…>` | Stored as plain text, rendered escaped in staff screens and exports (`security/xss-user-content.md`, `security/csv-formula-injection.md`) |
 | Member link token used to cancel the whole group | Member tokens reach one booking only: `404` for the group action |
 | Organiser posts another tenant's resource id inside the member list | `404 RESOURCE_NOT_FOUND` before any insert; the whole request fails |
@@ -56,6 +56,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export async function CreateGroup(TenantId: string, OrganizerId: string, Plan: TGroupPlan, Clock: TClock) {
   if (Plan.Members.length < 2 || Plan.Members.length > 50) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Members", Code: "out_of_range", Params: { Min: 2, Max: 50 } }])
   const Priced = await PriceGroup(TenantId, Plan, Clock.Now())
@@ -67,15 +69,17 @@ export async function CreateGroup(TenantId: string, OrganizerId: string, Plan: T
         HoldExpiresAt: Priced.HoldExpiresAt, PolicySnapshot: Priced.Policy, Version: 1,
       }).returning()
       const Rows = [...Priced.Slots].sort((A, B) => A.ResourceId.localeCompare(B.ResourceId) || A.StartsAt.getTime() - B.StartsAt.getTime())
+      await Tx.update(Bookings).set({ Status: "Expired" })
+        .where(and(eq(Bookings.TenantId, TenantId), inArray(Bookings.ResourceId, [...new Set(Rows.map((S) => S.ResourceId))]), eq(Bookings.Status, "Held"), lte(Bookings.HoldExpiresAt, Clock.Now())))
       await Tx.insert(Bookings).values(Rows.map((S) => ({
         TenantId, GroupId: Group.Id, Kind: "Booking", ResourceId: S.ResourceId, ServiceId: S.ServiceId, CustomerId: OrganizerId,
         StartsAt: S.StartsAt, EndsAt: S.EndsAt, OccupiedFrom: S.OccupiedFrom, OccupiedUntil: S.OccupiedUntil,
-        Status: "Held", HoldExpiresAt: Priced.HoldExpiresAt, PriceMinor: Priced.PerHeadMinor, DepositMinor: 0n, PaidMinor: 0n, Currency: "EGP",
+        Status: "Held", HoldExpiresAt: Priced.HoldExpiresAt, PriceMinor: Priced.PerHeadMinor, DepositMinor: 0n, PaidMinor: 0n, Currency: Priced.Currency,
       })))
       return Group
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("GROUP_SLOT_TAKEN", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("GROUP_SLOT_TAKEN", 409)
     throw Err
   }
 }
