@@ -45,7 +45,7 @@
 | Only 6 on hand when submitting 10 | `409 OUT_OF_STOCK` at submit; nothing reserved |
 | Average cost changes between submit (estimate 4,200) and posting (4,350) | Posted at 4,350 from the ledger; the approver's estimate is kept for the audit trail |
 | Requester tries to approve their own write-off | `403 SELF_APPROVAL_FORBIDDEN` (`backend/workflows/approvals.md`); status unchanged |
-| Approval window lapses with no decision | The hold expires and stock is sellable again; approving later re-reserves in the approval transaction, or fails with `409 OUT_OF_STOCK` if the goods are gone |
+| Approval window lapses with no decision | The hold expires and stock is sellable again; approving later re-reserves in the approval transaction, or fails with `409 OUT_OF_STOCK` if the goods are gone; a hold that expires between approval and posting makes the post fail with `409 OUT_OF_STOCK`, nothing posted |
 | Write-off id of another tenant, or a branch outside the user's list | `404`, no existence leak |
 | Quantity `0`, `-3`, `2.5`, 900 lines, a 5,000-character note | `400 VALIDATION_FAILED` at the edge, every failing field in `Details` |
 | Item with zero cost (free sample) written off | Movements written, no journal lines for it; listed with value 0 |
@@ -64,6 +64,10 @@ export async function PostWriteOff(Db: Db, Ctx: Ctx, WriteOffId: string, Posting
     if (!Doc) throw new AppError("INVALID_STATE", 409)
     const Lines = await Tx.select({ Id: WriteOffLines.Id, VariantId: WriteOffLines.VariantId, Quantity: WriteOffLines.Quantity, Reason: WriteOffLines.Reason })
       .from(WriteOffLines).where(and(eq(WriteOffLines.TenantId, Ctx.TenantId), eq(WriteOffLines.WriteOffId, WriteOffId))).orderBy(asc(WriteOffLines.VariantId))
+    const Held = await Tx.update(Reservations).set({ Status: "Converted" })
+      .where(and(eq(Reservations.TenantId, Ctx.TenantId), eq(Reservations.OwnerType, "WriteOff"), eq(Reservations.OwnerId, WriteOffId), eq(Reservations.Status, "Active")))
+      .returning({ Id: Reservations.Id })
+    if (Held.length !== Lines.length) throw new AppError("OUT_OF_STOCK", 409, { Reason: "HoldExpired" })
     const ByRole = new Map<string, bigint>()
     for (const L of Lines) {
       const { TotalCostMinor } = await IssueAtAverage(Tx, { TenantId: Ctx.TenantId, BranchId: Doc.BranchId, VariantId: L.VariantId, Quantity: L.Quantity, FromReserved: L.Quantity,
@@ -71,20 +75,19 @@ export async function PostWriteOff(Db: Db, Ctx: Ctx, WriteOffId: string, Posting
       const Role = L.Reason === "Theft" ? "InventoryShrinkage" : "InventoryWriteOff"
       ByRole.set(Role, (ByRole.get(Role) ?? 0n) + TotalCostMinor)
     }
-    await Tx.update(Reservations).set({ Status: "Converted" })
-      .where(and(eq(Reservations.TenantId, Ctx.TenantId), eq(Reservations.OwnerType, "WriteOff"), eq(Reservations.OwnerId, WriteOffId), eq(Reservations.Status, "Active")))
     const Total = [...ByRole.values()].reduce((S, V) => S + V, 0n)
     if (Total === 0n) return { TotalCostMinor: "0" }
-    const Debits = await Promise.all([...ByRole].filter(([, V]) => V > 0n).map(async ([Role, V]) => ({ AccountId: await AccountFor(Tx, Ctx.TenantId, Role), DebitMinor: V, CreditMinor: 0n })))
+    const M = await MappedAccounts(Tx, Ctx.TenantId, ["Inventory", ...ByRole.keys()])
+    const Debits = [...ByRole].filter(([, V]) => V > 0n).map(([Role, V]) => ({ AccountId: M[Role], DebitMinor: V, CreditMinor: 0n }))
     await PostDocument(Tx, Ctx.TenantId, { Type: "WriteOff", Id: WriteOffId, Purpose: "WriteOff", Date: PostingDate }, [
-      ...Debits, { AccountId: await AccountFor(Tx, Ctx.TenantId, "Inventory"), DebitMinor: 0n, CreditMinor: Total },
+      ...Debits, { AccountId: M.Inventory, DebitMinor: 0n, CreditMinor: Total },
     ])
     return { TotalCostMinor: String(Total) }
   })
 }
 ```
 
-The guarded status update is the first statement, so a second post finds no row. Lines are issued in `VariantId` order so two write-offs touching the same items cannot deadlock. If the reservation already expired, `IssueAtAverage` fails on `Reserved < FromReserved` with `409 OUT_OF_STOCK` and the whole post rolls back. `PostingDate` is today's `Africa/Cairo` date from the server clock. Typechecked against drizzle-orm 0.44.7.
+The guarded status update is the first statement, so a second post finds no row. Lines are issued in `VariantId` order so two write-offs touching the same items cannot deadlock. The holds are converted before any issue, with the `Status = 'Active'` guard: a hold the expiry job already released matches no row, so the post fails with `409 OUT_OF_STOCK` and rolls back instead of subtracting `Reserved` twice (one hold per line, `domains/inventory/reservations.md`). `PostingDate` is today's `Africa/Cairo` date from the server clock. `MappedAccounts` reads `AccountMappings` by role with the tenant filter and throws `ACCOUNT_MAPPING_MISSING` (`domains/accounting/chart-of-accounts.md`).
 
 Other stacks: Odoo "scrap orders" and ERPNext "Material Issue" with a write-off account do the same; keep the approval and the hold, which they leave to configuration.
 

@@ -71,11 +71,11 @@ export async function ReceiveIntoNegative(Tx: Tx, M: { TenantId: string; BranchI
       ReferenceType: "NegativeCatchUp", ReferenceId: M.ReferenceId, TotalCostMinor: -Variance, CreatedBy: M.UserId })
     await Tx.update(StockLevels).set({ ValueMinor: sql`${StockLevels.ValueMinor} - ${Variance}` })
       .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
-    const [Cogs, Inventory] = await Promise.all([AccountFor(Tx, M.TenantId, "CostOfSales"), AccountFor(Tx, M.TenantId, "Inventory")])
+    const A = await MappedAccounts(Tx, M.TenantId, ["CostOfSales", "Inventory"])
     const Abs = Variance < 0n ? -Variance : Variance
     await PostDocument(Tx, M.TenantId, { Type: "GoodsReceiptLine", Id: M.ReferenceId, Purpose: "NegativeCatchUp", Date: M.Date }, [
-      { AccountId: Variance > 0n ? Cogs : Inventory, DebitMinor: Abs, CreditMinor: 0n },
-      { AccountId: Variance > 0n ? Inventory : Cogs, DebitMinor: 0n, CreditMinor: Abs },
+      { AccountId: Variance > 0n ? A.CostOfSales : A.Inventory, DebitMinor: Abs, CreditMinor: 0n },
+      { AccountId: Variance > 0n ? A.Inventory : A.CostOfSales, DebitMinor: 0n, CreditMinor: Abs },
     ])
   }
   await Receive()
@@ -83,7 +83,7 @@ export async function ReceiveIntoNegative(Tx: Tx, M: { TenantId: string; BranchI
 }
 ```
 
-The row is locked before the read that decides the variance. The variance is applied before the receipt: the row stays at a negative quantity with a value ≤ 0 throughout, so the value `CHECK` (checked per statement, not deferrable) holds even when the receipt lands exactly on 0. `ValueMinor` is negative on a negative row, so `-L.ValueMinor` is the provisional cost of all short units; shares are half-up on non-negative integers. The receipt also updates `LastUnitCostMinor` (omitted). Typechecked against drizzle-orm 0.44.7.
+The row is locked before the read that decides the variance. The variance is applied before the receipt: the row stays at a negative quantity with a value ≤ 0 throughout, so the value `CHECK` (checked per statement, not deferrable) holds even when the receipt lands exactly on 0. `ValueMinor` is negative on a negative row, so `-L.ValueMinor` is the provisional cost of all short units; shares are half-up on non-negative integers. The receipt also updates `LastUnitCostMinor` (omitted). The zero-quantity `CostAdjustment` row is a direct insert because `MoveStock` rejects `Delta = 0`. The −4 / receive 10 and the exactly-to-zero sequences were run on PostgreSQL 16 against both `CHECK`s.
 
 Other stacks: Odoo and ERPNext both allow "negative stock" as a setting and revalue on the next receipt in a similar way; check which cost they use for the below-zero issue and keep one rule.
 

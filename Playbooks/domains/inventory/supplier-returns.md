@@ -43,6 +43,7 @@
 | Received 20 at 50.00, already returned 15, return 8 | `409 RETURN_EXCEEDS_RECEIVED`; nothing reserved |
 | Return 5 bought at 50.00 when today's average is 46.00 | Claim 25,000; inventory credited 23,000; price variance credit 2,000 |
 | Approved return, but the till sells the last units before pickup | Impossible: approval reserved them; the till sees `Quantity − Reserved` |
+| Pickup deadline passes and the hold expires before dispatch | Goods are sellable again; dispatch fails with `409 OUT_OF_STOCK`, nothing issued, until the hold is extended or the return re-approved |
 | Supplier credits 20,000 of a 25,000 claim | 5,000 stays open on the return; closing it needs an approved write-off entry |
 | Supplier sends 5 replacement units | Received against the return at 25,000; `GoodsReturnedNotCredited` cleared; status `Replaced` |
 | Supplier refuses after dispatch | Goods received back at the dispatch cost; dispatch entry reversed; `ReturnedQuantity` restored |
@@ -63,6 +64,9 @@ export async function DispatchSupplierReturn(Db: Db, Ctx: Ctx, ReturnId: string,
     if (!Doc) throw new AppError("INVALID_STATE", 409)
     const Lines = await Tx.select({ Id: SupplierReturnLines.Id, VariantId: SupplierReturnLines.VariantId, Quantity: SupplierReturnLines.Quantity, ClaimMinor: SupplierReturnLines.ClaimMinor })
       .from(SupplierReturnLines).where(and(eq(SupplierReturnLines.TenantId, Ctx.TenantId), eq(SupplierReturnLines.ReturnId, ReturnId))).orderBy(asc(SupplierReturnLines.VariantId))
+    const Held = await Tx.update(Reservations).set({ Status: "Converted" }).where(and(eq(Reservations.TenantId, Ctx.TenantId),
+      eq(Reservations.OwnerType, "SupplierReturn"), eq(Reservations.OwnerId, ReturnId), eq(Reservations.Status, "Active"))).returning({ Id: Reservations.Id })
+    if (Held.length !== Lines.length) throw new AppError("OUT_OF_STOCK", 409, { Reason: "HoldExpired" })
     let Claim = 0n
     let Cost = 0n
     for (const L of Lines) {
@@ -71,22 +75,20 @@ export async function DispatchSupplierReturn(Db: Db, Ctx: Ctx, ReturnId: string,
       Claim += L.ClaimMinor
       Cost += Issued.TotalCostMinor
     }
-    await Tx.update(Reservations).set({ Status: "Converted" }).where(and(eq(Reservations.TenantId, Ctx.TenantId),
-      eq(Reservations.OwnerType, "SupplierReturn"), eq(Reservations.OwnerId, ReturnId), eq(Reservations.Status, "Active")))
-    const [Grnc, Inventory, Ppv] = await Promise.all(["GoodsReturnedNotCredited", "Inventory", "PurchasePriceVariance"].map((R) => AccountFor(Tx, Ctx.TenantId, R)))
+    const M = await MappedAccounts(Tx, Ctx.TenantId, ["GoodsReturnedNotCredited", "Inventory", "PurchasePriceVariance"])
     const Diff = Claim - Cost
     const Entry: TLine[] = [
-      { AccountId: Grnc, DebitMinor: Claim, CreditMinor: 0n, PartyType: "Supplier", PartyId: Doc.SupplierId },
-      { AccountId: Inventory, DebitMinor: 0n, CreditMinor: Cost },
+      { AccountId: M.GoodsReturnedNotCredited, DebitMinor: Claim, CreditMinor: 0n, PartyType: "Supplier", PartyId: Doc.SupplierId },
+      { AccountId: M.Inventory, DebitMinor: 0n, CreditMinor: Cost },
     ]
-    if (Diff !== 0n) Entry.push(Diff > 0n ? { AccountId: Ppv, DebitMinor: 0n, CreditMinor: Diff } : { AccountId: Ppv, DebitMinor: -Diff, CreditMinor: 0n })
+    if (Diff !== 0n) Entry.push(Diff > 0n ? { AccountId: M.PurchasePriceVariance, DebitMinor: 0n, CreditMinor: Diff } : { AccountId: M.PurchasePriceVariance, DebitMinor: -Diff, CreditMinor: 0n })
     await PostDocument(Tx, Ctx.TenantId, { Type: "SupplierReturn", Id: ReturnId, Purpose: "Dispatch", Date: Today }, Entry.filter((L) => L.DebitMinor > 0n || L.CreditMinor > 0n))
     return { ClaimMinor: String(Claim), CostMinor: String(Cost) }
   })
 }
 ```
 
-`ClaimMinor` was fixed at approval from the receipt line's `UnitCostMinor × Quantity` inside the guarded `ReturnedQuantity` update, so the claim never uses today's cost. The receipt-line cap was taken at approval, so dispatch only converts the hold. Lines are issued in variant order to avoid deadlocks with sales on the same items. Typechecked against drizzle-orm 0.44.7.
+`ClaimMinor` was fixed at approval from the receipt line's `UnitCostMinor × Quantity` inside the guarded `ReturnedQuantity` update, so the claim never uses today's cost. The receipt-line cap was taken at approval, so dispatch only converts the hold. Holds are converted first under the `Status = 'Active'` guard, so a hold the expiry job already released fails the dispatch with `409 OUT_OF_STOCK` instead of subtracting `Reserved` twice. Lines are issued in variant order to avoid deadlocks with sales on the same items. `MappedAccounts` reads `AccountMappings` by role with the tenant filter (`domains/accounting/chart-of-accounts.md`).
 
 Other stacks: ERPNext "Purchase Return" and Odoo "return picking" + vendor credit note map to the same states; add the not-yet-credited account if the setup posts straight to payables.
 

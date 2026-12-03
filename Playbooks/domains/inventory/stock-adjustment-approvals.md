@@ -2,7 +2,7 @@
 
 - **Situation:** "تسوية مخزنية", correcting a quantity outside a full count, found stock, a receipt entered twice by mistake, samples given away, who may adjust stock and up to what value, "the storekeeper keeps adjusting the same item", adjustments that need the manager's approval, auditors asking who changed stock and why.
 - **Skip when:** the difference comes from a physical count (`domains/inventory/stock-counts.md` posts the variance with its own approval); known damage, expiry or theft (`domains/inventory/scrap-write-offs.md`); the wrong document can be reversed by its own reversal (a cancelled receipt reverses its `Receive` movements).
-- **Decision:** a manual adjustment is a document of signed lines with a reason code and a note; its value is estimated at submit from the ledger, and a per-role policy decides whether it posts at once or waits for approval, counting the requester's other adjustments of the same variant that day so splitting cannot dodge the limit; posting writes `Adjustment` movements (`IssueAtAverage` for decreases, `ReceiveAtCost` at the current average for increases) and one journal entry to the adjustment account, in one transaction. Limits, reason codes and the cost rule for increases are defaults when the project has none; movements instead of edits, server-side policy and maker-checker above the limit are absolute.
+- **Decision:** a manual adjustment is a document of signed lines with a reason code and a note; its value is estimated at submit from the ledger, and a per-role policy decides whether it posts at once or waits for approval, counting the requester's other adjustments submitted in that branch the same Cairo day so splitting cannot dodge the limit; posting writes `Adjustment` movements (`IssueAtAverage` for decreases, `ReceiveAtCost` at the current average for increases) and one journal entry to the adjustment account, in one transaction. Limits, reason codes and the cost rule for increases are defaults when the project has none; movements instead of edits, server-side policy and maker-checker above the limit are absolute.
 
 ## Levels
 
@@ -24,8 +24,8 @@
 
 ### Standard — adds
 
-- Estimated value per line at submit: `|Delta| × ValueMinor ÷ Quantity` half-up from `StockLevels`; when `Quantity` is 0, the last receipt's unit cost (`TotalCostMinor ÷ Delta` of the latest `Receive` movement); with neither, the line needs a cost entered by a role with `Inventory.ViewCost`, else `409 ADJUSTMENT_COST_UNKNOWN`.
-- `AdjustmentPolicies(TenantId, Role, MaxLineValueMinor, MaxDailyValueMinor)`: the document posts at once only if every line is within `MaxLineValueMinor` and the requester's same-day total for the branch (posted plus pending, by Cairo day via `DayBounds`) stays within `MaxDailyValueMinor`; otherwise it goes to approval (`backend/workflows/approvals.md`), requester ≠ approver, approver sends the `SubjectVersion` they saw.
+- Estimated value per line at submit: `|Delta| × ValueMinor ÷ Quantity` half-up from `StockLevels`, computed in `numeric` (a `bigint` product overflows at large values); when `Quantity` is 0, the last receipt's unit cost (`TotalCostMinor ÷ Delta` of the latest `Receive` movement); with neither, the line needs a cost entered by a role with `Inventory.ViewCost`, else `409 ADJUSTMENT_COST_UNKNOWN`.
+- `AdjustmentPolicies(TenantId, Role, MaxLineValueMinor, MaxDailyValueMinor)`: the document posts at once only if every line is within `MaxLineValueMinor` and the requester's same-day total for the branch (posted plus pending, by `SubmittedAt` in the Cairo day via `DayBounds`, never `CreatedAt`, or drafts made yesterday escape today's total) stays within `MaxDailyValueMinor`; otherwise it goes to approval (`backend/workflows/approvals.md`), requester ≠ approver, approver sends the `SubjectVersion` they saw.
 - Increases post at the current average (`ReceiveAtCost` with `|Delta| × average`), so found stock never changes the item's average; an entered cost (when the average does not exist) is shown to the approver.
 - Posting recomputes cost from the ledger at that moment; the estimate is kept for the record. The journal entry debits or credits `InventoryAdjustment` against `Inventory` through `PostDocument` (`SourceType = 'StockAdjustment'`, `Purpose = 'Adjustment'`, `domains/accounting/general-ledger.md`).
 - `Migration` adjustments (opening stock) are allowed only for a role with `Inventory.Migrate` and post against the opening-balance account (`domains/accounting/opening-balances-migration.md`).
@@ -41,15 +41,15 @@
 | Case | Expected behaviour |
 |---|---|
 | Storekeeper limit 1,000.00 a line; adjustment −3 at average 200.00 | 60,000 ≤ 100,000: posts at once |
-| Same storekeeper submits five adjustments of −3 on the same item in one day | The third crosses `MaxDailyValueMinor`; it and later ones go to approval |
+| Daily limit 1,500.00; the same storekeeper submits five adjustments of −3 at average 200.00 in one day | 60,000, then 120,000; the third would reach 180,000 > 150,000, so it and later ones go to approval |
 | Increase +5 of an item with no stock and no receipt history | `409 ADJUSTMENT_COST_UNKNOWN` until a permitted role enters a cost |
 | Approver approves after the requester changed the quantity | `409 SUBJECT_CHANGED` with the current lines (`backend/workflows/approvals.md`) |
 | Decrease of 8 when 10 on hand and 4 reserved | `409 OUT_OF_STOCK`; reserved units are not adjusted away silently |
 | Average changes between submit and posting | Posted at the cost at posting; the estimate stays on the document |
 | Adjustment id of another tenant, or variant of another branch | `404` |
 | `Delta` `0`, `1.5`, `"10"` as text, 2^53 | `400 VALIDATION_FAILED` at the edge |
-| Adjustment posted at 23:58 Cairo, counted in tomorrow's limit? | Day bucket is the Cairo date of submission, via `DayBounds`, DST-aware; it counts today |
-| Data at 100× (300 branches, 20,000 adjustments a day) | Same-day total reads index `(TenantId, BranchId, CreatedBy, CreatedAt)`; one estimate query per document joins lines to `StockLevels` by primary key |
+| Draft created yesterday, submitted at 23:58 Cairo today | Counts in today's total: the bucket is the Cairo day of `SubmittedAt`, via `DayBounds`, DST-aware |
+| Data at 100× (300 branches, 20,000 adjustments a day) | Same-day total reads index `(TenantId, BranchId, CreatedBy, SubmittedAt)`; one estimate query per document joins lines to `StockLevels` by primary key |
 | Twice / parallel: two approvers approve the last step together | Guarded step update lets one decide; one posting, one set of movements |
 | Twice / parallel: requester submits two documents at once to stay under the daily limit | Submissions lock the requester's policy row (`FOR UPDATE`) before summing, so the second sees the first and goes to approval |
 
@@ -62,10 +62,10 @@ export async function RouteAdjustment(Tx: Tx, Ctx: Ctx & { Role: string }, Adjus
   if (!Policy) throw new AppError("FORBIDDEN", 403)
   const Lines = await Tx.execute<{ LineId: string; EstimateMinor: string | null }>(sql`
     SELECT L."Id" AS "LineId",
-      CASE WHEN S."Quantity" > 0 THEN (ABS(L."Delta") * S."ValueMinor" * 2 + S."Quantity") / (S."Quantity" * 2)
+      (CASE WHEN S."Quantity" > 0 THEN ROUND(ABS(L."Delta")::numeric * S."ValueMinor" / S."Quantity")
            ELSE ABS(L."Delta") * COALESCE(L."EnteredUnitCostMinor", (SELECT M."TotalCostMinor" / M."Delta" FROM "StockMovements" M
              WHERE M."TenantId" = L."TenantId" AND M."BranchId" = ${BranchId} AND M."ProductId" = L."VariantId" AND M."Reason" = 'Receive'
-             ORDER BY M."CreatedAt" DESC LIMIT 1)) END AS "EstimateMinor"
+             ORDER BY M."CreatedAt" DESC LIMIT 1)) END)::text AS "EstimateMinor"
     FROM "StockAdjustmentLines" L
     LEFT JOIN "StockLevels" S ON S."TenantId" = L."TenantId" AND S."BranchId" = ${BranchId} AND S."ProductId" = L."VariantId"
     WHERE L."TenantId" = ${Ctx.TenantId} AND L."AdjustmentId" = ${AdjustmentId}`)
@@ -76,9 +76,9 @@ export async function RouteAdjustment(Tx: Tx, Ctx: Ctx & { Role: string }, Adjus
   const [Day] = await Tx.execute<{ Sum: string }>(sql`
     SELECT COALESCE(SUM("EstimatedValueMinor"), 0) AS "Sum" FROM "StockAdjustments"
     WHERE "TenantId" = ${Ctx.TenantId} AND "BranchId" = ${BranchId} AND "CreatedBy" = ${Ctx.UserId}
-      AND "Status" IN ('PendingApproval', 'Approved', 'Posted') AND "CreatedAt" >= ${Start} AND "CreatedAt" < ${End} AND "Id" <> ${AdjustmentId}`)
+      AND "Status" IN ('PendingApproval', 'Approved', 'Posted') AND "SubmittedAt" >= ${Start} AND "SubmittedAt" < ${End} AND "Id" <> ${AdjustmentId}`)
   const AutoPost = Estimates.every((V) => V <= Policy.MaxLine) && BigInt(Day.Sum) + Total <= Policy.MaxDaily
-  const Moved = await Tx.update(StockAdjustments).set({ EstimatedValueMinor: Total, Status: AutoPost ? "Approved" : "PendingApproval", SubjectVersion: sql`${StockAdjustments.SubjectVersion} + 1` })
+  const Moved = await Tx.update(StockAdjustments).set({ EstimatedValueMinor: Total, Status: AutoPost ? "Approved" : "PendingApproval", SubmittedAt: sql`now()`, SubjectVersion: sql`${StockAdjustments.SubjectVersion} + 1` })
     .where(and(eq(StockAdjustments.TenantId, Ctx.TenantId), eq(StockAdjustments.Id, AdjustmentId), eq(StockAdjustments.Status, "Draft"), eq(StockAdjustments.CreatedBy, Ctx.UserId)))
     .returning({ Id: StockAdjustments.Id })
   if (Moved.length === 0) throw new AppError("INVALID_STATE", 409)
@@ -86,7 +86,7 @@ export async function RouteAdjustment(Tx: Tx, Ctx: Ctx & { Role: string }, Adjus
 }
 ```
 
-The policy row lock serialises one role's submissions per tenant, so two parallel documents cannot both see the old daily total; it is held only for this short transaction. When `AutoPost` is true the caller posts in the same transaction; otherwise it creates the approval steps. Signed `Delta` is used with `ABS` for the estimate only; posting uses the sign. Typechecked against drizzle-orm 0.44.7.
+The policy row lock serialises one role's submissions per tenant, so two parallel documents cannot both see the old daily total; it is held only for this short transaction. When `AutoPost` is true the caller posts in the same transaction; otherwise it creates the approval steps. Signed `Delta` is used with `ABS` for the estimate only; posting uses the sign. `ROUND` on a positive `numeric` is half-up; the result travels as text into `BigInt`. `Today` is the server's Cairo date, so `SubmittedAt` (set to `now()` here) falls inside the summed day.
 
 Other stacks: the same policy check fits any ERP-style "stock reconciliation" document; keep the daily sum, which off-the-shelf approval rules rarely have.
 

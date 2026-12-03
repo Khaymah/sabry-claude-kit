@@ -59,7 +59,7 @@
 
 ```ts
 export async function MoveBetweenBins(Db: Db, Ctx: Ctx, M: { MoveId: string; BranchId: string; VariantId: string; FromBinId: string; ToBinId: string; Quantity: number }) {
-  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000 || M.FromBinId === M.ToBinId) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "invalid" }])
+  if (!IsUuid(M.MoveId) || !Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000 || M.FromBinId === M.ToBinId) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "invalid" }])
   if (!Ctx.BranchIds.includes(M.BranchId)) throw new AppError("BRANCH_NOT_FOUND", 404)
   return Db.transaction(async (Tx) => {
     const Valid = await Tx.select({ Id: Bins.Id }).from(Bins)
@@ -85,7 +85,7 @@ export async function MoveBetweenBins(Db: Db, Ctx: Ctx, M: { MoveId: string; Bra
 }
 ```
 
-The two bin rows are written in `BinId` order whatever the direction, so opposite moves cannot deadlock. The movement insert comes first: a retry hits the unique `(TenantId, MoveId)` and changes nothing; a short source rolls the insert back. Capacity (`MaxUnits`) is the Advanced check and is omitted here. Typechecked against drizzle-orm 0.44.7.
+The two bin rows are written in `BinId` order whatever the direction, so opposite moves cannot deadlock. The movement insert comes first: a retry hits the unique `(TenantId, MoveId)` and changes nothing; a short source rolls the insert back. Capacity (`MaxUnits`) is the Advanced check and is omitted here. Every other writer of `BinStock` (picks, putaway, counts) sorts its rows by `BinId` the same way.
 
 Other stacks: Odoo sub-locations and ERPNext "warehouse" trees model bins as child locations with their own stock; that also works, but keep valuation at the branch so a bin move never posts to the ledger.
 

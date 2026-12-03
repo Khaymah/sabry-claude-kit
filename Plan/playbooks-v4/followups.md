@@ -282,3 +282,14 @@
 - (rv:acct) OWNER: Accountant: cheque policy default OnClearance vs OnReceipt (notes receivable on receipt)
 - (rv:acct) OWNER: Lawyer: presenting a post-dated cheque before its date (Egyptian Commercial Law treats cheques as payable on sight)
 - (rv:acct) OWNER: Owner: petty-cash receipt threshold 200.00 EGP, expense-claim window 90 days and receipt threshold 100.00 EGP, small-difference tolerance 5.00 EGP
+- (rv:inv) domains/accounting/chart-of-accounts.md: register roles Inventory, CostOfSales, InventoryWriteOff, InventoryShrinkage, InventoryAdjustment, ConsignmentPayable, GoodsReturnedNotCredited, PurchasePriceVariance, GoodsReceivedNotBilled, InventoryProvision(Expense); define MappedAccounts (used by many playbooks, defined nowhere)
+- (rv:inv) domains/inventory/stock-ledger.md: add reasons RepackOut/RepackIn, ConsignmentIn/ConsignmentReturn, SupplierReturn, CostAdjustment (zero-quantity, direct insert since MoveStock rejects Delta 0)
+- (rv:inv) domains/inventory/purchase-orders-receiving.md: over-receipt guard counts ReceivedQuantity - RejectedQuantity when inspection is on; supplier-return section should defer to supplier-returns.md (approval hold, GoodsReceiptLines.ReturnedQuantity)
+- (rv:inv) domains/inventory/inventory-valuation.md: IssueAtAverage relies on callers converting holds first; mention the convert-then-issue order
+- (rv:inv) OWNER: Consignment: VAT on consignment sales and commission; who bears shrinkage by default
+- (rv:inv) OWNER: Repack normal-loss absorbed into output cost: accountant to confirm
+- (rv:inv) OWNER: Write-off tax deductibility, input-VAT treatment and destruction-minutes requirements
+- (rv:inv) OWNER: Obsolescence provision rates and tax treatment
+- (rv:inv) OWNER: Supplier return credit notes VAT treatment
+- (rv:inv) OWNER: Title passage per Incoterm per shipment
+- (rv:inv) OWNER: Shelf-price vs till-price display rule (consumer protection) and GS1 Egypt GTIN reuse rule

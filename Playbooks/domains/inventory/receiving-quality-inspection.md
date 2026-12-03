@@ -85,7 +85,7 @@ export async function DecideInspection(Db: Db, Ctx: Ctx, LineId: string, Input: 
 }
 ```
 
-The quantity check sits in the `UPDATE`'s `WHERE`, so a wrong split decides nothing; the follow-up `SELECT` only chooses the error. `RejectReason` is validated against the closed list at the edge (schema omitted). `UnitCostMinor` is `bigint` copied from the receipt line. Typechecked against drizzle-orm 0.44.7.
+The quantity check sits in the `UPDATE`'s `WHERE`, so a wrong split decides nothing; the follow-up `SELECT` only chooses the error. `RejectReason` is validated against the closed list at the edge (schema omitted). `UnitCostMinor` is `bigint` copied from the receipt line.
 
 Other stacks: Odoo's 3-step receipt (input → quality → stock) models the inspection area as a location; that works too, as long as the location is never sellable and is valued as the accountant decides.
 

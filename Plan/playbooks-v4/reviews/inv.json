@@ -1,0 +1,114 @@
+{
+ "changed": [
+  "domains/inventory/barcode-labels.md",
+  "domains/inventory/pack-unit-conversions.md",
+  "domains/inventory/consignment-stock.md",
+  "domains/inventory/scrap-write-offs.md",
+  "domains/inventory/stock-adjustment-approvals.md",
+  "domains/inventory/negative-stock-policy.md",
+  "domains/inventory/supplier-returns.md",
+  "domains/inventory/demand-forecast-simple.md",
+  "domains/inventory/bin-locations.md",
+  "domains/inventory/dead-stock-aging.md",
+  "domains/inventory/branch-replenishment.md",
+  "domains/inventory/receiving-quality-inspection.md",
+  "domains/inventory/dropshipping.md",
+  "domains/inventory/stock-card-reports.md",
+  "domains/inventory/supplier-price-lists.md",
+  "domains/inventory/landed-stock-in-transit.md"
+ ],
+ "fixes": [
+  {
+   "file": "scrap-write-offs.md",
+   "was": "Holds marked Converted after IssueAtAverage, unguarded; an expiry job between them subtracts Reserved twice",
+   "now": "Holds converted first with Status='Active' RETURNING; count must equal lines or 409 OUT_OF_STOCK, then issue"
+  },
+  {
+   "file": "supplier-returns.md",
+   "was": "Same hold-conversion race at dispatch",
+   "now": "Convert holds first with the guard and count check; new edge row for an expired pickup hold"
+  },
+  {
+   "file": "stock-adjustment-approvals.md",
+   "was": "Daily anti-splitting total filtered by CreatedAt (drafts made yesterday escape) and bigint estimate (|Delta|*Value*2) overflowed (reproduced in PG)",
+   "now": "SubmittedAt set on submit and summed by Cairo day; estimate ROUND(numeric); Decision says branch/day not same variant; edge row has the daily limit numbers"
+  },
+  {
+   "file": "consignment-stock.md",
+   "was": "Two parallel statement runs could split rows across two statements/bills despite the 'one bill' row",
+   "now": "ConsignmentStatements unique (TenantId, ConsignorId, PeriodEnd) inserted first; loser stops"
+  },
+  {
+   "file": "dropshipping.md",
+   "was": "Committed reset counted orders by SentAt set at confirmation, so a feed taken between commit and send released units; Decision said one row per supplier",
+   "now": "SentAt set by the send job on acknowledgement, reset counts SentAt IS NULL or after ReportedAt (CommittedAt added); one row per order line"
+  },
+  {
+   "file": "demand-forecast-simple.md",
+   "was": "Window included the run day (partial day of sales) and no SaleDays for the slow-mover pass",
+   "now": "56 full days before RunDate; SaleDays column; edge row recomputed: 3,143 vs 4,357 uncapped"
+  },
+  {
+   "file": "stock-card-reports.md",
+   "was": "Cursor precision unstated: a JS Date round-trip drops microseconds and repeats/skips rows",
+   "now": "States drizzle postgres-js returns timestamptz as text (verified 0.45.4), never via Date; node-postgres uses ::text"
+  },
+  {
+   "file": "supplier-price-lists.md",
+   "was": "23P01 mapping did not say drizzle wraps driver errors",
+   "now": "Read err.cause?.code first; never log the raw error"
+  },
+  {
+   "file": "landed-stock-in-transit.md",
+   "was": "Edge row said OVER_SHIPMENT 'remaining 20' (limit is 1,020); batched receipt movement key would collide for two lines of one variant",
+   "now": "Remaining 1,020; batched version keys movements by receipt line; AtPort receiving only when the owner allows"
+  },
+  {
+   "file": "barcode-labels.md",
+   "was": "Twice/parallel label-run row had no code; first matching scale prefix (not longest); price-embedded could give 0 g",
+   "now": "RequestLabelRun example with unique insert + Enqueue; longest prefix; QuantityBase >= 1"
+  },
+  {
+   "file": "pack-unit-conversions.md",
+   "was": "Loss-above-tolerance said 'write off the extra kilogram' (impossible on an unopened sack, and wrong amount)",
+   "now": "Manager re-posts with the loss above tolerance approved as a write-off"
+  },
+  {
+   "file": "(5 files)",
+   "was": "AccountFor(...) helper defined nowhere",
+   "now": "MappedAccounts(Tx, TenantId, [roles]) as used by the accounting playbooks"
+  },
+  {
+   "file": "(16 files)",
+   "was": "'Typechecked against drizzle-orm 0.44.7' claims unverifiable",
+   "now": "Removed; all 16 examples typechecked by me against drizzle-orm 0.45.4 + postgres 3.4.7 + TS 5.9.3; SQL runs stated where done"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port, stopped): demand-forecast INSERT..SELECT with untyped params (3143 milli, retry idempotent)",
+  "dead-stock AgingLayers CTE (20@7d,10@730d; 35 + 15 unknown)",
+  "branch-replenishment allocation (60 vs 48/36/24 pack 12 -> 24/24/12; 4-store case)",
+  "supplier-price exclusion constraint + close/insert import + same-day 23P01",
+  "stock-adjustment estimate SQL (old formula overflow reproduced; numeric fix)",
+  "negative-stock CHECKs with catch-up -4/+10 and exact-to-zero sequences, floor guard",
+  "bun + drizzle-orm 0.45.4 postgres-js: timestamptz returned as text with microseconds, keyset cursor round-trip, DayBounds July end 21:00 UTC",
+  "tsc 5.9.3 on all 16 examples with a typed prelude: 0 errors",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "domains/accounting/chart-of-accounts.md: register roles Inventory, CostOfSales, InventoryWriteOff, InventoryShrinkage, InventoryAdjustment, ConsignmentPayable, GoodsReturnedNotCredited, PurchasePriceVariance, GoodsReceivedNotBilled, InventoryProvision(Expense); define MappedAccounts (used by many playbooks, defined nowhere)",
+  "domains/inventory/stock-ledger.md: add reasons RepackOut/RepackIn, ConsignmentIn/ConsignmentReturn, SupplierReturn, CostAdjustment (zero-quantity, direct insert since MoveStock rejects Delta 0)",
+  "domains/inventory/purchase-orders-receiving.md: over-receipt guard counts ReceivedQuantity - RejectedQuantity when inspection is on; supplier-return section should defer to supplier-returns.md (approval hold, GoodsReceiptLines.ReturnedQuantity)",
+  "domains/inventory/inventory-valuation.md: IssueAtAverage relies on callers converting holds first; mention the convert-then-issue order"
+ ],
+ "owner": [
+  "Consignment: VAT on consignment sales and commission; who bears shrinkage by default",
+  "Repack normal-loss absorbed into output cost: accountant to confirm",
+  "Write-off tax deductibility, input-VAT treatment and destruction-minutes requirements",
+  "Obsolescence provision rates and tax treatment",
+  "Supplier return credit notes VAT treatment",
+  "Title passage per Incoterm per shipment",
+  "Shelf-price vs till-price display rule (consumer protection) and GS1 Egypt GTIN reuse rule"
+ ],
+ "routes": []
+}

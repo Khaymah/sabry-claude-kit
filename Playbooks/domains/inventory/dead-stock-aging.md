@@ -77,7 +77,7 @@ export async function AgingLayers(Tx: Tx, TenantId: string, BranchId: string, As
 }
 ```
 
-`AgeDays = null` is the "unknown age" remainder. The caller maps ages to the tenant's buckets (`backend/reporting/aging-buckets.md`) and splits each item's value as of D across them with the floor-plus-remainder rule. This full-history form runs in the nightly job for one branch at a time; the `OnHand` sum starts from the nearest `StockSnapshots` row when the ledger has them. Typechecked against drizzle-orm 0.44.7; the SQL was run on PostgreSQL 16.
+`AgeDays = null` is the "unknown age" remainder. The caller maps ages to the tenant's buckets (`backend/reporting/aging-buckets.md`) and splits each item's value as of D across them with the floor-plus-remainder rule. This full-history form runs in the nightly job for one branch at a time; the `OnHand` sum starts from the nearest `StockSnapshots` row when the ledger has them. The SQL was run on PostgreSQL 16 with untyped parameters: the 100-two-years-ago / 20-last-week item gives 20 at 7 days and 10 at 730 days, and the migrated item gives 35 dated plus 15 with `AgeDays = null`.
 
 Other stacks: ERPNext's "Stock Ageing" report uses the same FIFO-assumed queue over stock ledger entries; Odoo computes it from valuation layers. Both match this when the costing is FIFO.
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Loss: `Nominal = InputQuantity × OutputPerInput`; when `(Nominal − Output) × 10000 > Nominal × MaxLossBps` → `409 REPACK_LOSS_ABOVE_TOLERANCE`; the excess is first written off (`domains/inventory/scrap-write-offs.md`) or the rule changed by a permitted role. Within tolerance (25 kg sack → 24.8 kg of bags at 200 bps), the lost grams' cost stays in the output, which is the normal-loss treatment accountants expect; confirm with the owner's accountant.
+- Loss: `Nominal = InputQuantity × OutputPerInput`; when `(Nominal − Output) × 10000 > Nominal × MaxLossBps` → `409 REPACK_LOSS_ABOVE_TOLERANCE`, nothing moves; a manager re-posts it with the loss above tolerance approved as a write-off (`domains/inventory/scrap-write-offs.md`), or a permitted role changes the rule. Within tolerance (25 kg sack → 24.8 kg of bags at 200 bps), the lost grams' cost stays in the output, which is the normal-loss treatment accountants expect; confirm with the owner's accountant.
 - Automatic break at the till (owner setting per branch): when a sale needs pieces and pieces are short, the sale transaction first runs a repack of `ceil(Short ÷ OutputPerInput)` cartons, then sells; if the carton issue fails, the whole sale gets `409 OUT_OF_STOCK`. Never let the piece stock go negative because cartons exist.
 - Lock both `StockLevels` rows in `ProductId` order before issuing, so a break (carton → piece) and a re-seal (piece → carton) of the same pair cannot deadlock (`backend/data/concurrency.md`).
 - The repack id is client-generated (`Idempotency-Key`); `Repacks` has it as primary key, so a retry returns the first result and moves nothing (`backend/reliability/idempotency.md`).
@@ -44,7 +44,7 @@
 |---|---|
 | Break 1 carton (cost 100.00) into 24 pieces | Piece `ValueMinor` + 10,000 exactly; carton `ValueMinor` − 10,000; first 23 piece issues cost 417 or 416 by the half-up average, the last takes the rest |
 | Sack of 25,000 g into 24 bags of 1,000 g, rule 25 per sack, `MaxLossBps` 500 | Loss 400 bps ≤ 500: allowed; the 24 bags carry the sack's full cost |
-| Same sack gives 23 bags (800 bps loss) | `409 REPACK_LOSS_ABOVE_TOLERANCE`; nothing moves until the extra kilogram is written off |
+| Same sack gives 23 bags (800 bps loss) | `409 REPACK_LOSS_ABOVE_TOLERANCE`; nothing moves until a manager approves the loss above 500 bps as a write-off |
 | Output 26 bags from one sack of 25 | `400 VALIDATION_FAILED`, `Code: "too_big"`, `Params: { Max: 25 }` |
 | Till sells 30 pieces, 10 pieces and 2 cartons of 24 in stock | One carton broken in the sale transaction, 30 sold, 4 pieces left; one `Repack` and one `Sale` reference |
 | Till sells 60 pieces, 10 pieces and 1 carton in stock | `409 OUT_OF_STOCK`; no carton is broken, no partial sale |
@@ -78,7 +78,7 @@ export async function PostRepack(Tx: Tx, Ctx: Ctx, R: { RepackId: string; Branch
 }
 ```
 
-The caller opens the transaction (alone, or inside the sale for an automatic break). `IssueAtAverage` throws `409 OUT_OF_STOCK` when the input is short, which rolls back the `Repacks` row too. `Nominal × MaxLossBps` stays below 2^53 because both inputs are capped (10^6 × 10^5 × 10^4 = 10^15). Typechecked against drizzle-orm 0.44.7 with `RepackRules.OutputPerInput` and `MaxLossBps` as `integer` columns.
+The caller opens the transaction (alone, or inside the sale for an automatic break). `IssueAtAverage` throws `409 OUT_OF_STOCK` when the input is short, which rolls back the `Repacks` row too. `Replayed: true` means nothing moved; the idempotency layer returns the first response's body (`backend/reliability/idempotency.md`). `Nominal × MaxLossBps` stays below 2^53 because both inputs are capped (10^6 × 10^5 × 10^4 = 10^15). `RepackRules.OutputPerInput` and `MaxLossBps` are `integer` columns.
 
 Other stacks: ERPNext "Repack" stock entries and Odoo "unbuild"/"repack" do the same pairing; keep their valuation so the output takes the input's cost.
 

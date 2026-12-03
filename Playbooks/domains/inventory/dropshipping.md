@@ -2,7 +2,7 @@
 
 - **Situation:** selling items the supplier ships straight to the customer ("المورد بيشحن للعميل مباشرة", dropshipping), a supplier stock feed that is hours old, the supplier rejects the order after the customer paid, tracking numbers from the supplier, cost of sales with no stock, cash on delivery when the supplier's courier delivers, returns that go back to the supplier, "the site sold it but the supplier ran out".
 - **Skip when:** we hold the goods ourselves, even briefly (normal receiving and selling); consignment goods kept in our shop (`domains/inventory/consignment-stock.md`); a marketplace where the vendor owns the sale and invoices the customer (`domains/marketplace/multi-vendor-orders.md`).
-- **Decision:** a drop-shipped order line never touches `StockLevels` or the stock ledger: its availability is the supplier's latest feed minus what we already committed since that feed (a guarded relative update on `SupplierAvailability`, with a staleness limit), and confirming the order creates, in the same transaction, one `DropShipOrders` row per supplier (a purchase order with the customer as ship-to) and an outbox job that sends it after commit; cost of sales is posted from that purchase order's cost when the supplier confirms shipment. Feed staleness, SLA hours and codes are defaults when the project has none; no stock movement for goods we never held, one supplier order per order line and minimal customer data to the supplier are absolute.
+- **Decision:** a drop-shipped order line never touches `StockLevels` or the stock ledger: its availability is the supplier's latest feed minus what we already committed since that feed (a guarded relative update on `SupplierAvailability`, with a staleness limit), and confirming the order creates, in the same transaction, one `DropShipOrders` row per order line (a purchase order to that line's supplier with the customer as ship-to) and an outbox job that sends it after commit; cost of sales is posted from that purchase order's cost when the supplier confirms shipment. Feed staleness, SLA hours and codes are defaults when the project has none; no stock movement for goods we never held, one supplier order per order line and minimal customer data to the supplier are absolute.
 
 ## Levels
 
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `SupplierAvailability(TenantId, SupplierId, VariantId, Quantity, Committed, ReportedAt)`: a sale is `UPDATE … SET "Committed" = "Committed" + $q WHERE … AND "Quantity" - "Committed" >= $q AND "ReportedAt" > $now - interval '6 hours' RETURNING`; no row → `409 OUT_OF_STOCK`. A new feed sets `Quantity` and `ReportedAt` and resets `Committed` to the units of our orders sent after the new `ReportedAt` (the feed already counts the older ones).
+- `SupplierAvailability(TenantId, SupplierId, VariantId, Quantity, Committed, ReportedAt)`: a sale is `UPDATE … SET "Committed" = "Committed" + $q WHERE … AND "Quantity" - "Committed" >= $q AND "ReportedAt" > $now - interval '6 hours' RETURNING`; no row → `409 OUT_OF_STOCK`. A new feed sets `Quantity` and `ReportedAt` and resets `Committed` to the units of our drop-ship orders not yet sent (`SentAt IS NULL`) or sent after the new `ReportedAt` (the feed already counts the older ones). `SentAt` is set by the send job when the supplier acknowledges the order, never at confirmation.
 - Acceptance SLA: the supplier accepts or rejects within the owner's hours (default 24, `backend/workflows/sla-timers.md`); a rejection or a missed SLA re-routes to the next supplier of that item if one exists, else cancels the line and starts the refund (`domains/billing/refunds.md`) and tells the customer.
 - Shipment confirmation (portal, API or verified webhook with `ProcessedWebhooks`, `security/incoming-webhook-verification.md`) stores carrier and tracking and raises the order line's `ShippedQuantity` (`domains/commerce/split-shipments-fulfilment.md`).
 - At shipment confirmation, post cost of sales through `PostDocument` (`SourceType = 'DropShipOrder'`, `Purpose = 'DropShipCost'`): debit `CostOfSales`, credit `GoodsReceivedNotBilled` with the supplier as party; the supplier's bill later clears it (`domains/accounting/accounts-payable.md`).
@@ -43,7 +43,7 @@
 |---|---|
 | Feed says 5, we already sent 4 since that feed, customer orders 2 | `409 OUT_OF_STOCK` (5 − 4 < 2) |
 | Feed last updated 9 hours ago | Item not sellable until a fresh feed arrives; storefront shows out of stock |
-| New feed reports 10 at 14:00; our orders of 3 were sent at 13:50 and 2 at 14:05 | `Quantity` 10, `Committed` 2 (only orders after the feed time) |
+| New feed reports 10 at 14:00; our orders of 3 were sent at 13:50, 2 at 14:05, and 1 confirmed but not sent yet | `Quantity` 10, `Committed` 3 (the 2 sent after the feed plus the 1 unsent) |
 | Supplier rejects the order after payment | Re-route to the next supplier, or cancel the line and refund; the customer is told; no stock was ever touched |
 | Supplier misses the 24-hour acceptance SLA | Same as a rejection; the late acceptance after re-routing is refused by the portal (`409 INVALID_STATE`) |
 | Supplier portal user opens another supplier's order id | `404` |
@@ -67,14 +67,14 @@ export async function ConfirmDropShipLines(Tx: Tx, Ctx: Ctx, OrderId: string, Li
   }
   const Inserted = await Tx.insert(DropShipOrders).values(Lines.map((L) => ({
     TenantId: Ctx.TenantId, OrderId, OrderLineId: L.OrderLineId, SupplierId: L.SupplierId, VariantId: L.VariantId,
-    Quantity: L.Quantity, CostMinor: L.UnitCostMinor * BigInt(L.Quantity), Status: "PendingSend", SentAt: Now,
+    Quantity: L.Quantity, CostMinor: L.UnitCostMinor * BigInt(L.Quantity), Status: "PendingSend", CommittedAt: Now,
   }))).onConflictDoNothing().returning({ Id: DropShipOrders.Id, SupplierId: DropShipOrders.SupplierId })
   await EnqueueMany(Tx, Ctx.TenantId, Inserted.map((D) => ({ Name: "SendDropShipOrder", Data: { DropShipOrderId: D.Id, SupplierId: D.SupplierId }, DedupeKey: "DropShip:" + D.Id })))
   return Inserted.length
 }
 ```
 
-Runs inside the order-confirmation transaction, after payment or COD confirmation. Lines are held in a fixed order so two orders for the same items cannot deadlock. A retried confirmation inserts nothing (unique `OrderLineId`) and enqueues nothing; it also must not hold twice, so the caller's idempotency key stops the retry before this function (`backend/reliability/idempotency.md`). `SentAt` is the commitment time compared with the next feed's `ReportedAt`. Typechecked against drizzle-orm 0.44.7.
+Runs inside the order-confirmation transaction, after payment or COD confirmation. Lines are held in a fixed order so two orders for the same items cannot deadlock. A retried confirmation inserts nothing (unique `OrderLineId`) and enqueues nothing; it also must not hold twice, so the caller's idempotency key stops the retry before this function (`backend/reliability/idempotency.md`). `SentAt` stays null until the send job gets the supplier's acknowledgement, so a feed taken between commit and send cannot release those units. `UnitCostMinor` comes from `supplier-price-lists.md` on the server, never from the client.
 
 Other stacks: Shopify and WooCommerce dropship apps keep supplier stock as a separate "location"; the same rules apply, especially no stock movement and feed staleness.
 

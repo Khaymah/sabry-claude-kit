@@ -47,7 +47,7 @@
 | Branch id outside the user's list, or a variant of another tenant | `404` |
 | Closing for a range ending today differs from `StockLevels.Quantity` | Card shows a warning with both numbers and the reconcile job alerts; the card is not adjusted |
 | Page 3 requested with a cursor | Opening of page 3 = range opening + sum of rows before the cursor, computed on the server |
-| Two movements with the same `CreatedAt` | Ordered by `Id` as tiebreaker; running balance stable across pages |
+| Two movements with the same `CreatedAt`, or 1 µs apart at a page edge | Ordered by `Id` as tiebreaker; the cursor keeps microseconds; running balance stable across pages, no row repeated or skipped |
 | Data at 100× (hot item with 400,000 movements a year in one branch) | Index `StockMovements (TenantId, BranchId, ProductId, CreatedAt, Id)`; opening from the nearest monthly snapshot; each page one range scan of ≤ 500 rows plus one `SUM` from the snapshot date to the cursor |
 | Twice / parallel: a sale is posted while the card is paged | Each page reads one snapshot; a new movement appears in later pages or a refresh, never duplicated, because order is by `(CreatedAt, Id)` |
 
@@ -81,7 +81,7 @@ export async function StockCard(Tx: Tx, Ctx: Ctx, Q: { BranchId: string; Variant
 }
 ```
 
-The page opening is every movement up to the cursor (or before `Start` on the first page), so the window starts from the right balance on every page; the cursor is validated as a timestamp and a UUID at the edge. Without snapshots the opening sum scans the index from the first movement; Advanced adds the snapshot start. Numbers come back as strings from `bigint` columns and stay strings on the wire. `Rows` is the array `postgres-js` returns for `execute`. Typechecked against drizzle-orm 0.44.7 with the postgres-js driver.
+The page opening is every movement up to the cursor (or before `Start` on the first page), so the window starts from the right balance on every page; the cursor is validated as a timestamp and a UUID at the edge. Without snapshots the opening sum scans the index from the first movement; Advanced adds the snapshot start. Numbers come back as strings from `bigint` columns and stay strings on the wire. Drizzle's postgres-js driver leaves `timestamptz` unparsed, so `CreatedAt` is PostgreSQL's text with microseconds and the cursor round-trips exactly (checked on drizzle-orm 0.45.4); never pass it through a JS `Date`, which drops the microseconds and repeats or skips rows at page edges. With node-postgres, select `"CreatedAt"::text` for the cursor.
 
 Other stacks: the same window-function query in any SQL database with window functions (MySQL 8+, SQL Server); never compute running balances in a loop in the application.
 

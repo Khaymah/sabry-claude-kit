@@ -84,7 +84,7 @@ export async function AllocateRoute(Tx: Tx, TenantId: string, SourceBranchId: st
 }
 ```
 
-`ReplenishmentPosition` is a tenant-filtered view per `(SourceBranchId, DestBranchId, VariantId)` of target, reorder point, covered (available + in transit + unsent transfer lines), ship pack and days of cover, built like `ReorderPosition` in `reorder-points.md`. Leftover packs go one per store, lowest cover first; this assumes one pack size per variant on the route, which the ship-pack rule guarantees. The caller writes the rows with `Allocated > 0` as draft transfer lines with the unique run key. Typechecked against drizzle-orm 0.44.7; the allocation SQL was run on PostgreSQL 16 with the 60 / 48-36-24 case above.
+`ReplenishmentPosition` is a tenant-filtered view per `(SourceBranchId, DestBranchId, VariantId)` of target, reorder point, covered (available + in transit + unsent transfer lines), ship pack and days of cover, built like `ReorderPosition` in `reorder-points.md`. Leftover packs go one per store, lowest cover first; this assumes one pack size per variant on the route, which the ship-pack rule guarantees. The caller writes the rows with `Allocated > 0` as draft transfer lines with the unique run key. The allocation SQL was run on PostgreSQL 16: available 60 with needs 48, 36, 24 and pack 12 gives 24, 24 (lowest cover) and 12.
 
 Other stacks: retail ERPs call this "DC replenishment" or "store allocation"; whatever computes it, keep the netting of in-transit and draft transfers and the whole-pack fair share.
 

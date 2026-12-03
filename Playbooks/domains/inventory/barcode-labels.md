@@ -51,7 +51,7 @@
 | String of 5,000 characters, or binary bytes, from a faulty scanner | `400 VALIDATION_FAILED` before any query |
 | Goods receipt of 3,000 pieces with labels per piece | One run of 3,000 labels, rendered by a job in chunks; the request returns the run id |
 | Data at 100× (2M barcodes, 400 scans/s across tills) | One indexed point lookup per scan on `(TenantId, Code)`; layouts and scale items cached per tenant for 60 s; no `LIKE` or prefix scan |
-| Twice / parallel: label run for the same receipt requested twice | Unique `(TenantId, SourceType, SourceId, Kind)` returns the existing run; labels print once |
+| Twice / parallel: label run for the same receipt requested twice | Unique `(TenantId, SourceType, SourceId, Kind)`: the second gets `Created: false` and the first run's id; one render job, labels print once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,7 +70,7 @@ export async function ResolveScan(Tx: Tx, TenantId: string, Raw: string) {
   const [Hit] = await Tx.select({ VariantId: VariantBarcodes.VariantId, PackSize: VariantBarcodes.PackSize }).from(VariantBarcodes)
     .where(and(eq(VariantBarcodes.TenantId, TenantId), eq(VariantBarcodes.Code, Key), isNull(VariantBarcodes.RetiredAt))).limit(1)
   if (Hit) return { VariantId: Hit.VariantId, QuantityBase: Hit.PackSize, LineAmountMinor: null }
-  const Layout = /^\d{13}$/.test(Code) ? (await LayoutsFor(Tx, TenantId)).find((L) => Code.startsWith(L.Prefix)) : undefined
+  const Layout = /^\d{13}$/.test(Code) ? (await LayoutsFor(Tx, TenantId)).filter((L) => Code.startsWith(L.Prefix)).sort((A, B) => B.Prefix.length - A.Prefix.length)[0] : undefined
   if (!Layout) throw new AppError("UNKNOWN_BARCODE", 422)
   if (!Ean13Ok(Code)) throw new AppError("BARCODE_INVALID", 400)
   const ItemCode = Code.slice(Layout.Prefix.length, Layout.Prefix.length + Layout.ItemDigits)
@@ -79,11 +79,24 @@ export async function ResolveScan(Tx: Tx, TenantId: string, Raw: string) {
     .where(and(eq(ScaleItems.TenantId, TenantId), eq(ScaleItems.ItemCode, ItemCode))).limit(1)
   if (!Item || Value <= 0) throw new AppError("UNKNOWN_BARCODE", 422)
   if (Layout.ValueKind === "Grams") return { VariantId: Item.VariantId, QuantityBase: Value, LineAmountMinor: null }
-  return { VariantId: Item.VariantId, QuantityBase: Math.round((Value * 1000) / Item.PricePerKgMinor), LineAmountMinor: Value }
+  return { VariantId: Item.VariantId, QuantityBase: Math.max(1, Math.round((Value * 1000) / Item.PricePerKgMinor)), LineAmountMinor: Value }
+}
+
+export async function RequestLabelRun(Tx: Tx, Ctx: Ctx, Run: { SourceType: string; SourceId: string; Kind: string; LabelCount: number }) {
+  if (!Number.isSafeInteger(Run.LabelCount) || Run.LabelCount < 1 || Run.LabelCount > 10_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "LabelCount", Code: "out_of_range", Params: { Max: 10_000 } }])
+  const [Created] = await Tx.insert(LabelRuns).values({ TenantId: Ctx.TenantId, ...Run, Status: "Queued", CreatedBy: Ctx.UserId })
+    .onConflictDoNothing({ target: [LabelRuns.TenantId, LabelRuns.SourceType, LabelRuns.SourceId, LabelRuns.Kind] }).returning({ Id: LabelRuns.Id })
+  if (Created) {
+    await Enqueue(Tx, Ctx.TenantId, "Labels.Render", { LabelRunId: Created.Id })
+    return { LabelRunId: Created.Id, Created: true }
+  }
+  const [Existing] = await Tx.select({ Id: LabelRuns.Id }).from(LabelRuns).where(and(eq(LabelRuns.TenantId, Ctx.TenantId),
+    eq(LabelRuns.SourceType, Run.SourceType), eq(LabelRuns.SourceId, Run.SourceId), eq(LabelRuns.Kind, Run.Kind)))
+  return { LabelRunId: Existing.Id, Created: false }
 }
 ```
 
-`LayoutsFor` reads `ScaleBarcodeLayouts` for the tenant through a 60-second cache. The value digits sit just before the check digit in the layouts this example assumes; a layout with a price check digit in the middle adds an offset column. `PricePerKgMinor` is the effective price `CHECK (> 0)`. Typechecked against drizzle-orm 0.44.7.
+`LayoutsFor` reads `ScaleBarcodeLayouts` for the tenant through a 60-second cache; the longest matching prefix wins, so `21` and `2` can coexist. The value digits sit just before the check digit in the layouts this example assumes; a layout with a price check digit in the middle adds an offset column. `PricePerKgMinor` is the effective price `CHECK (> 0)`. The caller checks that `SourceId` belongs to the tenant (`404` otherwise) and computes `LabelCount` from the source document on the server; the render job is idempotent on the run id (`backend/reliability/background-jobs.md`).
 
 Other stacks: the same resolution order works anywhere; keep it on the server even when the till is offline-first, and re-resolve queued scans on sync (`mobile/offline-sync.md`).
 

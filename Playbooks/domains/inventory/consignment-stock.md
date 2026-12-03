@@ -27,7 +27,7 @@
 
 - Agreement kinds: `FixedCost` (we owe the agreed amount per unit) or `Commission` (we owe the line's net sales value minus `CommissionBps`, rounded half-up once per line, `backend/data/money.md`). VAT treatment of consignment sales and of the commission differs by contract; confirm with the owner's accountant and keep it in the agreement row.
 - Customer return of a consigned item inserts a negative `ConsignmentSales` row referencing the original and posts the reversal; the item re-enters consigned stock at zero value.
-- Statement: once per period per consignor, a job claims unsettled rows with `UPDATE "ConsignmentSales" SET "StatementId" = $s WHERE "TenantId" = $t AND "ConsignorId" = $c AND "StatementId" IS NULL AND "SoldOn" < $periodEnd RETURNING`, and creates one supplier bill whose lines debit `ConsignmentPayable` (`domains/accounting/accounts-payable.md`). A row is claimed once, so it is paid once.
+- Statement: once per period per consignor, a job first inserts `ConsignmentStatements` with unique `(TenantId, ConsignorId, PeriodEnd)` and `ON CONFLICT DO NOTHING` (no row back → another run owns it, stop), then claims unsettled rows with `UPDATE "ConsignmentSales" SET "StatementId" = $s WHERE "TenantId" = $t AND "ConsignorId" = $c AND "StatementId" IS NULL AND "SoldOn" < $periodEnd RETURNING`, and creates one supplier bill whose lines debit `ConsignmentPayable` (`domains/accounting/accounts-payable.md`). A row is claimed once, so it is paid once.
 - Unsold goods returned to the consignor leave with `Reason = 'ConsignmentReturn'` at zero value; no journal entry.
 - Shrinkage of consigned stock found by a count: the agreement says who bears it; by default we do, so the shortfall posts like a sale to `InventoryShrinkage` / `ConsignmentPayable` and appears on the statement as "lost".
 - The quantity report shows consigned stock in its own column ("امانة"); stock value excludes it.
@@ -50,7 +50,7 @@
 | Count finds 2 consigned units missing | Two rows marked lost on the next statement at the agreed price; no value change in stock |
 | Consignor portal user asks for another consignor's statement id | `404` |
 | Data at 100× (300 consignors, 2M consigned sale lines a year) | Statement claim uses index `(TenantId, ConsignorId, SoldOn) WHERE "StatementId" IS NULL` in batches of 5,000; sale-time insert is one row and one entry |
-| Twice / parallel: statement job runs twice for the same consignor and period | Both claim with `StatementId IS NULL`; each row lands on one statement only; one bill |
+| Twice / parallel: statement job runs twice for the same consignor and period | Unique `(TenantId, ConsignorId, PeriodEnd)` on the statement: the second run inserts nothing and stops; rows claimed with `StatementId IS NULL` land on one statement; one bill |
 | Twice / parallel: sale retried after a timeout | Unique `(TenantId, SaleLineId)` and the journal source key absorb the retry; owed once |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -68,15 +68,15 @@ export async function RecordConsignedSale(Tx: Tx, Ctx: Ctx, L: { SaleLineId: str
   const Inserted = await Tx.insert(ConsignmentSales).values({ TenantId: Ctx.TenantId, SaleLineId: L.SaleLineId, ConsignorId: L.ConsignorId, VariantId: L.VariantId, Quantity: L.Quantity, AmountMinor: Owed, SoldOn: L.SoldOn })
     .onConflictDoNothing().returning({ Id: ConsignmentSales.Id })
   if (Inserted.length === 0 || Owed === 0n) return
-  const [Cogs, Payable] = await Promise.all([AccountFor(Tx, Ctx.TenantId, "CostOfSales"), AccountFor(Tx, Ctx.TenantId, "ConsignmentPayable")])
+  const M = await MappedAccounts(Tx, Ctx.TenantId, ["CostOfSales", "ConsignmentPayable"])
   await PostDocument(Tx, Ctx.TenantId, { Type: "ConsignmentSale", Id: Inserted[0].Id, Purpose: "ConsignmentCost", Date: L.SoldOn }, [
-    { AccountId: Cogs, DebitMinor: Owed, CreditMinor: 0n },
-    { AccountId: Payable, DebitMinor: 0n, CreditMinor: Owed, PartyType: "Supplier", PartyId: L.ConsignorId },
+    { AccountId: M.CostOfSales, DebitMinor: Owed, CreditMinor: 0n },
+    { AccountId: M.ConsignmentPayable, DebitMinor: 0n, CreditMinor: Owed, PartyType: "Supplier", PartyId: L.ConsignorId },
   ])
 }
 ```
 
-Called inside the sale transaction right after the sale movement of the consigned variant (whose issue cost is 0). `ConsignmentPrices` rows are non-overlapping per `(TenantId, ConsignorId, VariantId)` by an exclusion constraint (needs `btree_gist`), so `limit(1)` is exact. The commission formula rounds half-up on a non-negative net. `Promise.all` on one transaction is two sequential round trips on one connection, not parallel work. Typechecked against drizzle-orm 0.44.7.
+Called inside the sale transaction right after the sale movement of the consigned variant (whose issue cost is 0). `ConsignmentPrices` rows are non-overlapping per `(TenantId, ConsignorId, VariantId)` by an exclusion constraint (needs `btree_gist`), so `limit(1)` is exact. The commission formula rounds half-up on a non-negative net; a return's negative row copies the original row's amount instead. `SoldOn` is the sale's `Africa/Cairo` date computed on the server. `MappedAccounts` reads `AccountMappings` by role with the tenant filter and throws `ACCOUNT_MAPPING_MISSING` (`domains/accounting/chart-of-accounts.md`).
 
 Other stacks: SAP calls this special stock "K" (vendor consignment) with a withdrawal posting the liability; Odoo uses a consignment owner on quants. Both keep the goods out of the valued stock, as here.
 

@@ -43,7 +43,7 @@
 | PO 1,000, two containers of 600 and 400, first arrives | Receive 600 against container 1's line; 400 still in transit; shipment `PartiallyReceived` |
 | Packing list 1,000, counted 980 at the warehouse | Receive 980, close 20 short with `Short`; their value stays in clearing until a claim or expense entry |
 | Receive 610 against a line of 600 | `409 RECEIVE_EXCEEDS_SHIPPED`; nothing written |
-| Supplier ships 1,050 on a PO of 1,000 with 2% tolerance | `409 OVER_SHIPMENT` with the remaining 20; the buyer agrees the extra by PO revision first |
+| Supplier ships 1,050 on a PO of 1,000 with 2% tolerance, nothing shipped yet | Limit 1,020 → `409 OVER_SHIPMENT` with the remaining 1,020; the line is entered as 1,020 or the buyer revises the PO first |
 | Goods bill in USD booked at 48.50; received when the rate is 50.10 | Inventory at the 48.50-based functional cost; clearing nets to zero for the goods; the rate difference sits in payables |
 | Month end with a shipment `Shipped`, title on shipment | In-transit report lists it as owned at the bill value; stock reports do not include it |
 | Shipment id of another tenant, or a line of another shipment in the receipt | `404`; the line update filters `TenantId` and `ShipmentId` |
@@ -74,7 +74,7 @@ export async function ReceiveShipmentLine(Db: Db, Ctx: Ctx, R: { ReceiptId: stri
     await ReceiveAtCost(Tx, { TenantId: Ctx.TenantId, BranchId: R.BranchId, VariantId: Line.VariantId, Quantity: R.Quantity, TotalCostMinor: Cost,
       Reason: "Receive", ReferenceType: "ShipmentReceipt", ReferenceId: R.ReceiptId, UserId: Ctx.UserId })
     await PostDocument(Tx, Ctx.TenantId, { Type: "ShipmentReceipt", Id: R.ReceiptId, Purpose: "Receive", Date: R.Date }, [
-      { AccountId: await AccountFor(Tx, Ctx.TenantId, "Inventory"), DebitMinor: Cost, CreditMinor: 0n },
+      { AccountId: (await MappedAccounts(Tx, Ctx.TenantId, ["Inventory"])).Inventory, DebitMinor: Cost, CreditMinor: 0n },
       { AccountId: Ship.ClearingAccountId, DebitMinor: 0n, CreditMinor: Cost },
     ])
     await RefreshShipmentStatus(Tx, Ctx.TenantId, R.ShipmentId)
@@ -83,7 +83,7 @@ export async function ReceiveShipmentLine(Db: Db, Ctx: Ctx, R: { ReceiptId: stri
 }
 ```
 
-One line per call keeps the example short; a container receipt applies all its lines with one `UPDATE … FROM (VALUES …)` as `purchase-orders-receiving.md` shows, then one batched movement insert and one entry. The shipment row lock serialises receipts against cancellation and status changes. `UnitCostMinor` is the functional cost per base unit booked with the goods bill (`bigint`); `R.Date` is the Cairo business date. A zero-cost line would post an empty entry, so lines with `UnitCostMinor = 0` skip `PostDocument` in the full version. Typechecked against drizzle-orm 0.44.7.
+One line per call keeps the example short; a container receipt applies all its lines with one `UPDATE … FROM (VALUES …)` as `purchase-orders-receiving.md` shows, then one batched movement insert and one entry. The shipment row lock serialises receipts against cancellation and status changes; drop `AtPort` from the allowed list unless the owner receives before clearance is booked. `UnitCostMinor` is the functional cost per base unit booked with the goods bill (`bigint`); `R.Date` is the Cairo business date. A zero-cost line would post an empty entry, so lines with `UnitCostMinor = 0` skip `PostDocument` in the full version. In the batched version key each movement by its receipt line (`ReferenceType = 'ShipmentReceiptLine'`): two shipment lines of one variant in one receipt would otherwise collide on the movement's unique key.
 
 Other stacks: ERPNext and Odoo model in-transit as a transit warehouse with its own stock; that works when the accountant wants owned in-transit goods valued in stock, but keep it out of every sellable or reorder availability figure.
 

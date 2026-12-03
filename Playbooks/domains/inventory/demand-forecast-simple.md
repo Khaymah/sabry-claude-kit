@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Baseline: last 56 days; days in the last 28 weigh 2, older days 1; each day's quantity capped at `GREATEST(3 × median, p95, 1)` of that item's sellable days in the window. Sales lines from B2B quotes or bulk orders above the owner's bulk threshold are excluded from `DailySales` demand at rollup time and listed separately.
+- Baseline: the 56 full days before the run date (never the run day itself); days in the last 28 weigh 2, older days 1; each day's quantity capped at `GREATEST(3 × median, p95, 1)` of that item's sellable days in the window. Sales lines from B2B quotes or bulk orders above the owner's bulk threshold are excluded from `DailySales` demand at rollup time and listed separately.
 - Fewer than 14 sellable days → no computed row; the item is flagged "new" (Advanced: forecast from an analog item the planner picks).
 - Slow movers (fewer than 8 sale days in 56) use a 180-day plain average instead; their reorder logic should be min/max, not a coverage formula.
 - `DemandEvents(TenantId, Name, FromDate, ToDate, CategoryId null, FactorBps)` entered by the owner each year (Ramadan and Eid dates move; never computed in code): past event days are excluded from the baseline; for future days inside an event, consumers multiply demand by `FactorBps ÷ 10000`.
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Item sells ~3/day; one day a customer bought 60 | Day capped at max(3 × 3, p95) ≈ 9; forecast stays ≈ 3/day |
+| Item sells 3/day for 56 days; one day (in the last 28) a customer bought 60 | Day capped at max(3 × 3, p95 = 3) = 9; forecast 3,143 milli-units a day (4,357 without the cap) |
 | Out of stock 20 of the last 56 days | Only the 36 sellable days count |
 | Item sold on 5 days in 56, 2 units each | Slow mover: 180-day average; flagged for min/max |
 | New item with 9 sellable days | No computed row; "new" flag; reorder uses manual min/max |
@@ -58,30 +58,30 @@
 ```ts
 export async function ForecastBranch(Tx: Tx, TenantId: string, BranchId: string, RunDate: string) {
   await Tx.execute(sql`
-    INSERT INTO "DemandForecasts" ("TenantId", "BranchId", "VariantId", "RunDate", "DailyDemandMilli", "Method", "SellableDays")
+    INSERT INTO "DemandForecasts" ("TenantId", "BranchId", "VariantId", "RunDate", "DailyDemandMilli", "Method", "SellableDays", "SaleDays")
     SELECT ${TenantId}, ${BranchId}, D."VariantId", ${RunDate}::date,
-      ROUND(1000 * SUM(LEAST(D."Quantity", C."Cap") * CASE WHEN D."Day" > ${RunDate}::date - 28 THEN 2 ELSE 1 END)
-        / SUM(CASE WHEN D."Day" > ${RunDate}::date - 28 THEN 2 ELSE 1 END))::bigint,
-      'WeightedMA56', COUNT(*)
+      ROUND(1000 * SUM(LEAST(D."Quantity", C."Cap") * CASE WHEN D."Day" >= ${RunDate}::date - 28 THEN 2 ELSE 1 END)
+        / SUM(CASE WHEN D."Day" >= ${RunDate}::date - 28 THEN 2 ELSE 1 END))::bigint,
+      'WeightedMA56', COUNT(*), COUNT(*) FILTER (WHERE D."Quantity" > 0)
     FROM "DailySales" D
     JOIN (
       SELECT "VariantId", GREATEST(3 * percentile_cont(0.5) WITHIN GROUP (ORDER BY "Quantity"),
         percentile_cont(0.95) WITHIN GROUP (ORDER BY "Quantity"), 1) AS "Cap"
       FROM "DailySales"
       WHERE "TenantId" = ${TenantId} AND "BranchId" = ${BranchId} AND "WasSellable"
-        AND "Day" > ${RunDate}::date - 56 AND "Day" <= ${RunDate}::date
+        AND "Day" >= ${RunDate}::date - 56 AND "Day" < ${RunDate}::date
       GROUP BY "VariantId") C ON C."VariantId" = D."VariantId"
     WHERE D."TenantId" = ${TenantId} AND D."BranchId" = ${BranchId} AND D."WasSellable"
-      AND D."Day" > ${RunDate}::date - 56 AND D."Day" <= ${RunDate}::date
+      AND D."Day" >= ${RunDate}::date - 56 AND D."Day" < ${RunDate}::date
       AND NOT EXISTS (SELECT 1 FROM "DemandEvents" E WHERE E."TenantId" = ${TenantId} AND E."CategoryId" IS NULL AND D."Day" BETWEEN E."FromDate" AND E."ToDate")
     GROUP BY D."VariantId"
     HAVING COUNT(*) >= 14
     ON CONFLICT ("TenantId", "BranchId", "VariantId", "RunDate")
-    DO UPDATE SET "DailyDemandMilli" = EXCLUDED."DailyDemandMilli", "Method" = EXCLUDED."Method", "SellableDays" = EXCLUDED."SellableDays"`)
+    DO UPDATE SET "DailyDemandMilli" = EXCLUDED."DailyDemandMilli", "Method" = EXCLUDED."Method", "SellableDays" = EXCLUDED."SellableDays", "SaleDays" = EXCLUDED."SaleDays"`)
 }
 ```
 
-The cap is computed over the same sellable window, so it moves with the item's normal level; event days are left in the cap's sample on purpose and removed from the average. Category-level events join the variant's category the same way (omitted). The slow-mover pass is a second statement with a 180-day window for items this one marks with fewer than 8 non-zero days. Typechecked against drizzle-orm 0.44.7; the SQL was run on PostgreSQL 16 with the "one bulk day" case.
+The cap is computed over the same sellable window, so it moves with the item's normal level; event days are left in the cap's sample on purpose and removed from the average. Category-level events join the variant's category the same way (omitted). The window is the 56 full days before `RunDate` (the run day is still selling, so it is never in the sample). The slow-mover pass is a second statement with a 180-day window for rows this one wrote with `SaleDays < 8`. Run on PostgreSQL 16 with untyped parameters: 56 days of 3 with one day of 60 gives 3143 (cap 9), a retry writes the same row.
 
 Other stacks: Python with pandas or statsmodels reads the same rollup when a model needs it; keep the same storage, overrides and accuracy table so consumers do not change.
 
