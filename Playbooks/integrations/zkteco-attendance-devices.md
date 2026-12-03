@@ -22,12 +22,12 @@
 - `ExternalId` is built from what the device sends, since attendance lines carry no unique id: `SerialNo|PIN|LocalTime|Status`. A re-sent log inserts nothing (`Punches` unique `(TenantId, Source, ExternalId)`).
 - PIN mapping: `DevicePins (TenantId, Pin, EmployeeId, EffectiveFrom, EffectiveTo)`; a punch maps to the employee who held that PIN at the punch time, because a PIN freed by a leaver is reused for a new hire. An unmapped PIN goes to `UnmatchedPunches` with the raw line, never dropped and never guessed.
 - Acknowledge a batch only after its transaction commits; a timeout before commit lets the device resend, and the unique key absorbs it.
-- Bounds per request: body ≤ 2 MB, at most 5,000 lines processed per transaction (larger bodies in chunks), PIN ≤ 20 digits, times inside the last 400 days and at most 5 minutes ahead of the corrected device clock; out-of-range lines go to `UnmatchedPunches` with a reason.
+- Bounds per request: body ≤ 4 MB (`413` above it), at most 5,000 lines processed per transaction (larger bodies in chunks), PIN ≤ 20 digits, times inside the last 400 days and at most 5 minutes ahead of the corrected device clock; out-of-range lines go to `UnmatchedPunches` with a reason.
 
 ### Standard — adds
 
 - Push listener on its own host name or port, exposing only the protocol paths (`/iclock/cdata`, `/iclock/getrequest` and those the firmware's protocol document lists), with its own rate limit and bulkhead (`quality/reliability/bulkheads.md`); no admin or user API on that host. Protocol details (handshake options, table names, field order, acknowledgement text) differ by firmware: build from ZKTeco's push protocol document for the models in use and keep recorded real requests as fixtures.
-- A request from an unknown serial is recorded in `PendingDevices (SerialNo, FirstSeenAt, LastSeenIp)` with no data stored; a tenant admin claims it by serial plus a code shown on the device or entered by our installer, never by serial alone.
+- A request from an unknown serial is upserted into `PendingDevices (SerialNo, FirstSeenAt, LastSeenIp)` (unique `SerialNo`, serial ≤ 64 characters, at most 20 new serials per IP per hour, rows unclaimed after 30 days deleted) with no data stored; a tenant admin claims it by serial plus a code shown on the device or entered by our installer, never by serial alone.
 - Branch agent (pull mode) for devices without push: talks to the device on the LAN (TCP/UDP 4370 with the device's comm key, through ZKTeco's SDK or a maintained library), keeps its own outbox, and posts batches to `POST /devices/punches` with a per-agent key in a header, stored hashed (`backend/auth/api-keys.md`).
 - Clock: store the offset between device time and server time at each handshake or pull; correct punch times by it only when the tenant enables correction, and send a time-sync command when the offset passes 2 minutes. A device reporting a year like 2000 (dead clock battery) is flagged and its lines quarantined.
 - Health: `LastSeenAt` older than three sync intervals during working hours alerts the branch manager, so a dead device is not read as a branch of absentees.
@@ -43,7 +43,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Push from a serial no tenant registered | `PendingDevices` row, no punches stored, a neutral protocol reply; nothing leaks about other tenants |
+| Push from a serial no tenant registered | One `PendingDevices` row per serial (upsert), no punches stored, a neutral protocol reply; nothing leaks about other tenants |
+| Attacker sprays 100,000 random serials at `/iclock/cdata` | Per-IP limit of 20 new serials an hour, then `429`; `PendingDevices` stays bounded and old unclaimed rows are deleted |
 | Attacker replays push requests with a known serial from the internet | IP or VPN binding rejects it where configured; otherwise anomaly event for a new IP and the punches still need approval before payroll |
 | Device sold or moved from tenant A to tenant B | Admin releases it in A (`Status = Released`, end time) and B claims it; punches after the claim go to B only |
 | Device offline for a month sends 60,000 lines | Processed in chunks of 5,000, each its own transaction; acknowledged once all chunks commit; recompute jobs batched |
@@ -57,7 +58,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-IclockRoutes.post("/iclock/cdata", bodyLimit({ maxSize: 2 * 1024 * 1024 }), async (C) => {
+IclockRoutes.post("/iclock/cdata", bodyLimit({ maxSize: 4 * 1024 * 1024 }), async (C) => {
   const SerialNo = (C.req.query("SN") ?? "").slice(0, 64)
   const Device = await DeviceBySerial(SerialNo)
   if (!Device) {

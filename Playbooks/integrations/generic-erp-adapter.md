@@ -20,7 +20,7 @@
 - Never insert or update the ERP's own business tables directly: it bypasses their posting logic, numbering and audit, and usually voids their support contract. Use their API, the vendor's import procedure, or interface tables their own job processes.
 - Reads use a dedicated read-only login on views created for us, with only the columns agreed; the login cannot read payroll or other tables we do not need.
 - Every document we send carries our reference (`InvoiceNo` or our uuid) in a field the ERP keeps and can search; before creating, the job looks it up, so a retry after a timeout never creates a second invoice. The ERP's own number is read back and stored in `ExternalRefs` (`architecture/anti-corruption-layer.md`).
-- `ErpExchange (Id, TenantId, ConnectionId, Direction, EntityType, InternalId, Version, PayloadHash, Status, ErpRef, Attempts, NextAttemptAt, LastError, SentAt, ConfirmedAt)` unique `(ConnectionId, Direction, EntityType, InternalId, Version)`; rows are created from the Outbox in the business transaction, and the ERP call happens after commit.
+- `ErpExchange (Id, TenantId, ConnectionId, Direction, EntityType, InternalId, Version, PayloadHash, Status, ErpRef, Attempts, NextAttemptAt, LastError, SentAt, ConfirmedAt)` unique `(TenantId, ConnectionId, Direction, EntityType, InternalId, Version)`; rows are created from the Outbox in the business transaction, and the ERP call happens after commit.
 - All values sent are parameters, never concatenated SQL or XML (`security/injection.md`); amounts convert from minor units to the ERP's decimal scale once in the adapter (`backend/data/money.md`), and text fits the agreed lengths or the row is quarantined, never silently cut.
 
 ### Standard — adds

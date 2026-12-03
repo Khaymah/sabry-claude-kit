@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `PaymentBatches (Id, TenantId, DebitBankAccountId, Kind, Status, RequestedExecutionDate, LineCount, ControlSumMinor, Currency, FileFormat, FileHash, MessageId, CreatedBy, ApprovedBy, ApprovedAt)` and `PaymentBatchLines (Id, TenantId, BatchId, SourceType, SourceId, AmountMinor, BeneficiaryName, BeneficiaryIbanEnc, BankCode, Reference, EndToEndId, Status, RejectReason)`.
-- A source item (payslip, bill, payout) is in at most one live batch: partial unique `(TenantId, SourceType, SourceId) WHERE "Status" NOT IN ('Rejected', 'Cancelled')` on lines; a second batch with the same payslip is `409 PAYMENT_ALREADY_BATCHED`.
+- A source item (payslip, bill, payout) is in at most one live batch: partial unique `(TenantId, SourceType, SourceId) WHERE "Status" NOT IN ('Rejected', 'Cancelled', 'Returned')` on lines (cancelling a batch sets its lines `Cancelled` in the same transaction, freeing them); a second batch with the same payslip is `409 PAYMENT_ALREADY_BATCHED`.
 - Maker-checker: the creator cannot approve (`backend/workflows/approvals.md`); after approval, lines and amounts are frozen (`409 BATCH_LOCKED` on any edit), and a change means cancelling and building a new batch.
 - Beneficiary details are copied from verified, cooled-down bank details at batch creation (`domains/fintech/payouts.md`); IBANs pass the ISO 13616 mod-97 check and the country length (Egypt: `EG` + 27 characters, 29 in total) → else the line is refused with `400 VALIDATION_FAILED`.
 - Amounts are positive integers in minor units; the file's control sum is the integer sum converted once to the bank's decimal format (`backend/data/money.md`).
@@ -29,7 +29,7 @@
 - `MsgId`, `PmtInfId` and `EndToEndId` are at most 35 characters: a UUID with hyphens is 36, so ids are written as 32 hex characters without hyphens.
 - Characters: many banks accept only a Latin subset in names and remittance text; beneficiaries keep a bank-name field in Latin letters entered once, and the generator rejects characters outside the bank's set instead of sending `?`.
 - XML is built with escaping of `&`, `<`, `>`, quotes; the generator is pure and deterministic, so re-downloading gives the same hash, and a changed hash at upload time means the file was altered.
-- Execution date: the next banking day on or after the requested date in the bank's calendar, after the bank's cut-off rule (`backend/data/working-days-holidays-calendar.md`); Friday and holidays move it, and the payroll screen shows the real date.
+- Execution date: the next banking day on or after the requested date in the bank's calendar, after the bank's cut-off rule (`backend/data/working-days-holidays-calendar.md`); bank weekends (Friday and Saturday in Egypt; confirm the bank's calendar) and holidays move it, and the payroll screen shows the real date.
 - Status import: `pain.002` (or the bank's result file) maps group and transaction statuses to lines by `EndToEndId`; rejected lines carry the bank's reason code (account closed, invalid account, name mismatch) and go back to their source as unpaid, through the payout failure path that credits the balance once.
 - Accepted is not paid: lines become `Paid` when the statement line with that end-to-end id or reference is matched (`domains/accounting/bank-reconciliation.md`); a return days later moves them to `Returned`.
 - Batch statuses only move forward with conditional updates: `Draft → Approved → Generated → Submitted → Processed`, plus `Cancelled` before `Submitted`.
@@ -81,7 +81,7 @@ export function CreditTransferTx(L: TFrozenLine, Currency: string) {
 }
 ```
 
-`TFrozenLine` is read from the approved batch, with the IBAN decrypted only inside the generator. The surrounding `GrpHdr` and `PmtInf` are built the same way; `CtrlSum` is `MinorToDecimalString` of the batch's `ControlSumMinor`, and `NbOfTxs` its `LineCount`, both checked against the lines before writing. The generator writes to a stream for large batches and records the file hash on the batch.
+`TFrozenLine` is read from the approved batch, with the IBAN decrypted only inside the generator; `MinorToDecimalString` is the formatter of `integrations/meta-conversions-api.md` (`125050n` → `1250.50`). The surrounding `GrpHdr` and `PmtInf` are built the same way; `CtrlSum` is `MinorToDecimalString` of the batch's `ControlSumMinor`, and `NbOfTxs` its `LineCount`, both checked against the lines before writing. The generator writes to a stream for large batches and records the file hash on the batch.
 
 Other stacks: ISO 20022 libraries generate `pain.001` in Java, .NET and Python; validate their output against the bank's XSD and sample file before the first real run.
 

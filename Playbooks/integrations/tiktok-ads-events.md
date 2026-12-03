@@ -19,8 +19,8 @@
 - Endpoint and version from one adapter setting: `https://business-api.tiktok.com/open_api/v1.3/event/track/`; the body names `event_source` (`web`, `app`, `offline`, `crm`) and `event_source_id` (the pixel code for web). Check TikTok's current Events API 2.0 reference for exact casing and required fields before go-live.
 - Auth is the Events API access token generated in TikTok Events Manager, kept in the connection's `SecretsEnc` (`integrations/per-tenant-connections-credentials.md`) and sent in the request header the reference names (`Access-Token` in the Business API; confirm), never in the URL or logs.
 - The standard event name comes from TikTok's list (purchase is `CompletePayment` in the pixel's standard events; confirm the current name), never a translated or free-text name, or optimisation ignores it.
-- `event_id` is ours and stable (`Purchase:<OrderId>`), sent by the browser pixel and the server; TikTok keeps the first event with the same source id, event and `event_id` (integrators document a 48-hour window; confirm in TikTok's docs).
-- Hash before storing: email trimmed and lower-cased, then SHA-256; phone in E.164 **with** the `+` (`+201012345678`) then SHA-256, the opposite of Meta's digits-only rule, so each platform has its own normaliser; `external_id` hashed. `ip`, `user_agent` and `ttclid` are not hashed.
+- `event_id` is ours and stable (`Purchase:<OrderId>`), sent by the browser pixel and the server; TikTok records the first event received with the identical `event` and `event_id` and drops repeats within 48 hours of it; a pixel/server pair is merged when the second arrives after 5 minutes and within those 48 hours (TikTok Ads help centre, "About event deduplication").
+- Hash before storing: email trimmed and lower-cased, then SHA-256; phone in E.164 (`+201012345678`, the format TikTok's partner docs show; confirm in TikTok's Events API reference whether the `+` is kept before hashing) then SHA-256, which differs from Meta's digits-only rule, so each platform has its own normaliser; `external_id` hashed. `ip`, `user_agent` and `ttclid` are not hashed.
 - Consent gate as in `integrations/meta-conversions-api.md`: no marketing consent → no row.
 - `value` from minor units once (`backend/data/money.md`) with `currency`; `order_id` is our order number.
 
@@ -43,14 +43,14 @@
 | Case | Expected behaviour |
 |---|---|
 | Visitor declined marketing consent | No row; the pixel did not load |
-| Same purchase reported by pixel and server | Same `event_id`: TikTok keeps one |
+| Same purchase reported by pixel and server | Same `event` and `event_id` within 48 hours: TikTok records the first received |
 | Phone hashed with Meta's normaliser (`201012345678`) | No match at TikTok; per-platform normalisers, tested with a known hash for `+201012345678` |
 | Response HTTP `200` with a non-zero error `code` in the body | Treated as a failure by the adapter and mapped by code; never `Sent` |
 | Customer lands from a TikTok ad, browses three days, then buys | `ttclid` read from the first-party cookie set at landing and stored on the order |
 | Token removed in Events Manager | Auth error code → `NeedsAttention`, one notification; rows wait and send after reconnect if still inside the window |
 | Cross-tenant: a job with tenant A and tenant B's `ConnectionId` | `404 CONNECTION_NOT_FOUND`; nothing sent |
 | Data at 100×: 50,000 purchases a day | Batched per connection from index `(Status, ConnectionId, NextAttemptAt)`, concurrency capped under TikTok's rate limit (`integrations/provider-quotas.md`) |
-| Twice / parallel: order-paid transaction replayed | Outbox `DedupeKey` and unique `(TenantId, ConnectionId, Platform, EventId)`: one row, one send |
+| Twice / parallel: order-paid transaction replayed | Unique `(TenantId, ConnectionId, Platform, EventId)` with `ON CONFLICT DO NOTHING`: one row, one send |
 
 ## Example — Standard, Bun
 
@@ -83,7 +83,7 @@ export function ReadTikTokResult(Json: unknown) {
 }
 ```
 
-`O.Phone` is the E.164 value from `NormalizePhone`, hashed as is. The sender wraps rows into `{ event_source: "web", event_source_id: PixelCode, data, test_event_code? }` and maps the non-zero codes through a table checked against TikTok's current error-code list. Field names above follow TikTok's Events API 2.0 as documented by integrators; confirm each against the official reference when building the adapter.
+`O.Phone` is the E.164 value from `NormalizePhone`, hashed as is; `MinorToDecimalString` is the formatter of `integrations/meta-conversions-api.md`. The sender wraps rows into `{ event_source: "web", event_source_id: PixelCode, data, test_event_code? }` and maps the non-zero codes through a table checked against TikTok's current error-code list. Field names above follow TikTok's Events API 2.0 as documented by integrators; confirm each against the official reference when building the adapter.
 
 Other stacks: TikTok's Business API SDKs wrap the same call; normalisation and ids stay ours.
 

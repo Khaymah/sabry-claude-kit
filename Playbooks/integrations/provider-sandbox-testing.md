@@ -49,7 +49,7 @@
 | Sandbox auto-approves every payment, live requires 3-D Secure | Listed in the difference register; the go-live real transaction exercises the 3-D Secure redirect |
 | Attacker with tenant admin rights sets the provider base URL to their server | No such setting exists; the base URL comes from the mode in code |
 | Cross-tenant: tenant A's sandbox external id equals tenant B's live id | `ExternalRefs` keyed by connection and tenant: each resolves only inside its own connection |
-| Data at 100×: load test of 500 checkouts/s | Never against a provider sandbox (they throttle and may ban): against the stub server of `quality/testability/mocking-providers.md` |
+| Data at 100×: 10 million payments, 2% of them test | Revenue, VAT and payout queries filter `IsTest = false` through partial indexes `… WHERE NOT "IsTest"`; load tests at 500 checkouts/s run against the stub server of `quality/testability/mocking-providers.md`, never a provider sandbox (they throttle and may ban) |
 | Twice / parallel: go-live checklist run twice, two live connections created | Unique `(TenantId, Provider, Mode, ExternalAccountId)` keeps one live connection per provider account |
 
 ## Example — Standard, Bun

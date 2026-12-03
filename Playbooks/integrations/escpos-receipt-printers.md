@@ -18,8 +18,8 @@
 
 - Printers are never exposed to the internet: no port-forward of 9100 to the cloud, no server-side `connect()` to a branch IP. Anyone reaching an open 9100 can print or feed garbage; a server that connects to user-supplied addresses is an SSRF hole (`security/ssrf.md`).
 - The agent authenticates with a per-agent key in a header, stored hashed (`backend/auth/api-keys.md`), scoped to one tenant and branch; it can read and acknowledge only that branch's jobs, any other id is `404`.
-- `PrintJobs (Id, TenantId, BranchId, PrinterId, Kind, DocumentRef, Payload, Status, Attempts, ClaimedBy, ClaimedAt, SentAt, LastError, CreatedAt)`; jobs are created after the business transaction commits (or through the Outbox), never printed from the HTTP handler.
-- Claiming is a conditional update (`WHERE "Status" = 'Queued'` or a stale `Claimed`), so two agents in one branch never take the same job.
+- `PrintJobs (Id, TenantId, BranchId, PrinterId, Kind, DocumentRef, IsReprint, Payload, Status, Attempts, ClaimedBy, ClaimedAt, SentAt, LastError, CreatedAt)` with partial unique `(TenantId, DocumentRef, Kind, PrinterId) WHERE NOT "IsReprint"` (one original per document and printer; a kitchen order still prints on each station's printer); jobs are created after the business transaction commits (or through the Outbox), never printed from the HTTP handler.
+- Claiming is a conditional update (`WHERE "Status" = 'Queued'`, or a stale `Claimed` by the same agent, whose journal decides), so two agents in one branch never take the same job and a job one agent may have printed never goes to another; a claim stale for 5 minutes becomes `NeedsDecision` on the POS.
 - A successful socket write means `Sent`, not printed: a printer on 9100 accepts bytes with the cover open or no paper.
 - Payload carries what the printer needs (rendered bitmap or text lines), never the customer's phone, card data or anything the paper does not show.
 
@@ -44,15 +44,15 @@
 | Case | Expected behaviour |
 |---|---|
 | Printer out of paper; socket write succeeds | Status check shows paper-out → job `Failed` with `PAPER_OUT` and retried after paper change; models without status show `Sent` and rely on staff |
-| Agent crashes after sending bytes, before acknowledging | Journal says `Printing`; on restart the POS asks before reprinting; no silent duplicate |
+| Agent crashes after sending bytes, before acknowledging | Journal says `Printing`; on restart the POS asks before reprinting; another agent never re-claims it (stale claims return only to the same agent, then `NeedsDecision`); no silent duplicate |
 | Two agents in one branch poll at the same moment | Conditional claim: one gets the job, the other gets nothing |
 | Agent key of branch A asks for a job id of branch B | `404 PRINT_JOB_NOT_FOUND` |
 | Printer's IP changed after a router reboot | Connection refused → `Failed` with `PRINTER_UNREACHABLE`, POS alert after 30 s; the fix is the DHCP reservation, not a server change |
 | Kitchen ticket stuck while the agent was offline for 40 minutes | Older than the 15-minute limit → held as `Stale` for a person to print or discard |
 | Long receipt (3,000 rows of raster) on a printer with a small buffer | Sent in bands of 256 rows; no garbage or truncated output |
 | Attacker submits a printer address `169.254.169.254` or a public IP | `400 VALIDATION_FAILED`: only private LAN ranges or local device paths; the server never connects anyway |
-| Data at 100×: Friday rush, 300 jobs a minute in one branch, 500 branches | Claims by index `(BranchId, Status, CreatedAt)`; agents fetch at most 20 jobs per call; rendering happens before the job is queued or in the agent, never per request in the API |
-| Twice / parallel: the POS sends "print" twice for the same receipt | Two jobs only when reprint is explicit; an accidental double submit carries the same `DocumentRef` and `Kind` and hits the unique `(TenantId, DocumentRef, Kind) WHERE Kind = 'Original'` |
+| Data at 100×: Friday rush, 300 jobs a minute in one branch, 500 branches | Claims by index `(TenantId, BranchId, Status, CreatedAt)`; agents fetch at most 20 jobs per call; rendering happens before the job is queued or in the agent, never per request in the API |
+| Twice / parallel: the POS sends "print" twice for the same receipt | The second insert hits the partial unique `(TenantId, DocumentRef, Kind, PrinterId) WHERE NOT "IsReprint"` with `ON CONFLICT DO NOTHING`: one job; a second copy needs an explicit reprint (`IsReprint = true`, marked copy) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,7 +64,7 @@ AgentRoutes.post("/agent/print-jobs/claim", async (C) => {
     .where(and(eq(PrintJobs.TenantId, Agent.TenantId), eq(PrintJobs.BranchId, Agent.BranchId),
       inArray(PrintJobs.Id, db.select({ Id: PrintJobs.Id }).from(PrintJobs)
         .where(and(eq(PrintJobs.TenantId, Agent.TenantId), eq(PrintJobs.BranchId, Agent.BranchId),
-          sql`("Status" = 'Queued' OR ("Status" = 'Claimed' AND "ClaimedAt" < now() - interval '2 minutes'))`))
+          sql`("Status" = 'Queued' OR ("Status" = 'Claimed' AND "ClaimedBy" = ${Agent.Id} AND "ClaimedAt" < now() - interval '2 minutes'))`))
         .orderBy(PrintJobs.CreatedAt).limit(20).for("update", { skipLocked: true }))))
     .returning({ Id: PrintJobs.Id, PrinterId: PrintJobs.PrinterId, Payload: PrintJobs.Payload })
   return C.json({ Jobs: Claimed })

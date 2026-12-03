@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ChannelListings (TenantId, ConnectionId, VariantId, ChannelSku, ChannelItemId, Status, PriceMinor, Currency, PublishedQty, DesiredVersion, PushedVersion, LastErrorCode)` unique `(ConnectionId, ChannelSku)` and `(ConnectionId, VariantId)`; `ChannelItemId` is the marketplace's id (ASIN on Amazon, the marketplace SKU on noon and Jumia), stored as text.
+- `ChannelListings (TenantId, ConnectionId, VariantId, ChannelSku, ChannelItemId, Status, PriceMinor, Currency, PublishedQty, DesiredVersion, PushedVersion, LastErrorCode)` unique `(TenantId, ConnectionId, ChannelSku)` and `(TenantId, ConnectionId, VariantId)`; `ChannelItemId` is the marketplace's id (ASIN on Amazon, the marketplace SKU on noon and Jumia), stored as text.
 - Push absolute quantities, never deltas: a lost or repeated "−1" corrupts the marketplace's stock, while "set to 7" is safe to repeat.
 - Available to a channel = on hand − reserved − the channel's buffer (default 1 unit, or a percentage the owner sets), never below zero (`domains/inventory/reservations.md`).
 - Orders: `ChannelOrders` unique `(TenantId, ConnectionId, ChannelOrderId)`; import upserts, and the first insert reserves stock for its lines in the same transaction. The same order seen by a notification and by the poller is one order.
@@ -53,7 +53,7 @@
 | Marketplace cancels an order after we handed it to the carrier | Operations alert to intercept or process as a return; stock not released automatically |
 | Settlement pays 4,320.15 EGP for orders we recorded as 5,000.00 | Commission, fees and shipping lines explain the difference; an unexplained remainder is `Mismatched` |
 | Cross-tenant: two tenants are both sellers with the same `ChannelOrderId` format | Keys include `ConnectionId` and the tenant; an import job only writes into its connection's tenant |
-| Data at 100×: 60,000 SKUs on three marketplaces after a stock count | Bulk feed per connection (thousands of SKUs per submission) instead of 180,000 single calls, built from one set-based query of available quantities |
+| Data at 100×: 60,000 SKUs on three marketplaces after a stock count | Bulk feed per connection (thousands of SKUs per submission) instead of 180,000 single calls, built from one set-based query of available quantities; due listings found through the partial index `(TenantId, ConnectionId) WHERE "PushedVersion" < "DesiredVersion"`, 2,000 per run |
 | Twice / parallel: two pusher jobs for the same connection | `SingletonKey` on a `stately` queue plus the version check: an older read never overwrites a newer quantity |
 
 ## Example — Standard, Bun + Drizzle
@@ -65,7 +65,7 @@ export async function PushStock(TenantId: string, ConnectionId: string, Channel:
       GREATEST(S."Quantity" - S."Reserved" - C."StockBufferUnits", 0)::int AS "Available"
     FROM "ChannelListings" L
     JOIN "ChannelSettings" C ON C."TenantId" = L."TenantId" AND C."ConnectionId" = L."ConnectionId"
-    JOIN "StockLevels" S ON S."TenantId" = L."TenantId" AND S."VariantId" = L."VariantId" AND S."WarehouseId" = C."WarehouseId"
+    JOIN "StockLevels" S ON S."TenantId" = L."TenantId" AND S."BranchId" = C."BranchId" AND S."ProductId" = L."VariantId"
     WHERE L."TenantId" = ${TenantId} AND L."ConnectionId" = ${ConnectionId} AND L."Status" = 'Active'
       AND L."PushedVersion" < L."DesiredVersion"
     ORDER BY L."Id" LIMIT 2000`)
@@ -80,7 +80,7 @@ export async function PushStock(TenantId: string, ConnectionId: string, Channel:
 }
 ```
 
-`ChannelSettings` holds the connection's buffer and the warehouse it sells from. The batch update passes one JSON parameter read with `jsonb_to_recordset`, because a JS array inside `` sql`…` `` would expand into `($1, $2, …)`. `TChannelPort.SetQuantities` is the marketplace adapter: Amazon through its listings or feeds API, noon and Jumia through their seller APIs, each returning the SKUs it rejected. A listing whose `DesiredVersion` moved during the push stays due and goes in the next run.
+`ChannelSettings` holds the connection's buffer and the branch (stock location) it sells from; `StockLevels` is keyed `(TenantId, BranchId, ProductId)` with `ProductId` holding the variant id (`domains/inventory/stock-ledger.md`). The batch update passes one JSON parameter read with `jsonb_to_recordset`, because a JS array inside `` sql`…` `` would expand into `($1, $2, …)`. `TChannelPort.SetQuantities` is the marketplace adapter: Amazon through its listings or feeds API, noon and Jumia through their seller APIs, each returning the SKUs it rejected. A listing whose `DesiredVersion` moved during the push stays due and goes in the next run.
 
 Other stacks: the same listing table and coalescing; Amazon publishes SP-API client libraries generated from its models.
 

@@ -2,7 +2,7 @@
 
 - **Situation:** online consultations, classes, interviews or sales calls booked in our app need a Zoom, Google Meet or Microsoft Teams link, "every booking should get its own meeting link", "two patients ended up in the same Zoom room", the link changed after rescheduling and the client has the old one, the meeting was created twice, a doctor's Zoom account can host only one meeting at a time, "who actually attended".
 - **Skip when:** one fixed meeting room link per staff member is acceptable and nothing is private (store it on the staff profile), or a scheduling product (Calendly, Cal.com) creates the links. Putting the booking in the staff calendar: `domains/booking/calendar-sync.md`.
-- **Decision:** each booking that needs a meeting gets one `MeetingLinks` row and its own meeting, created by a job after the booking commits through the provider adapter of the tenant's connection, with an idempotency guard per provider (Google: a `requestId` derived from the booking; Zoom: no key, so an uncertain create is resolved by listing the host's meetings for our marker before retrying); a reschedule updates the same meeting, a cancellation deletes it, and join links are shown only to the booking's participants and never logged. Names and statuses are defaults when the project has none; one meeting per booking, participant-only access and no secrets in logs are absolute.
+- **Decision:** each booking that needs a meeting gets one `MeetingLinks` row and its own meeting, created by a job after the booking commits through the provider adapter of the tenant's connection, with an idempotency guard per provider (Google: the calendar event's own `id` derived from the booking, read first and inserted only when absent; Zoom: no key, so an uncertain create is resolved by listing the host's meetings for our marker before retrying); a reschedule updates the same meeting, a cancellation deletes it, and join links are shown only to the booking's participants and never logged. Names and statuses are defaults when the project has none; one meeting per booking, participant-only access and no secrets in logs are absolute.
 
 ## Levels
 
@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Google Meet: create the calendar event with `conferenceData.createRequest` carrying `requestId = <BookingId>:<Version>` and `conferenceSolutionKey.type = "hangoutsMeet"`, with the `conferenceDataVersion=1` parameter; creation is asynchronous, so a `pending` status is re-read until `success` before the link is sent.
+- Google Meet: insert the calendar event with a client-chosen `id` (the `MeetingLinks.Id` uuid without hyphens: lowercase hex fits Google's base32hex rule of `a`–`v` and `0`–`9`, 5–1024 characters), and the job first `GET`s that id and inserts only when it is not found (a duplicate insert usually answers `409`, but Google's reference says collisions are not guaranteed to be detected); add `conferenceData.createRequest` with a `requestId` and `conferenceSolutionKey.type = "hangoutsMeet"`, and pass `conferenceDataVersion=1`; conference creation is asynchronous, so a `pending` status is re-read until `success` before the link is sent.
 - Zoom: create the meeting for the chosen host user with our booking reference in a field we can read back (topic or agenda); on a timeout or `5xx`, mark `Uncertain`, list that host's upcoming meetings, adopt the one carrying our reference, and create only if none exists. An orphan found later (ours, but not linked) is deleted.
 - Microsoft Teams: create through Microsoft Graph (an online meeting, or a calendar event marked as an online meeting) using the call shape in Graph's current docs, with the same uncertain-create handling where no idempotency key exists.
 - Reschedule updates the same meeting (time, duration) so the link already sent stays valid; every booking change bumps `Version` and the job moves `SyncedVersion` up to it with a conditional update, like `domains/booking/calendar-sync.md`, so an older update never overwrites a newer one.
@@ -83,7 +83,7 @@ export async function EnsureMeeting(TenantId: string, BookingId: string, Port: T
 }
 ```
 
-`TMeetingPort` has one adapter per provider: for Google, `FindByMarker` returns null and `Create` relies on `RequestId`; for Zoom, `FindByMarker` lists the host's upcoming meetings and matches the marker in the agenda. A row left in `Creating` by a crash is reset to `Uncertain` by a sweeper after 5 minutes. The job is retried by the queue with backoff; auth errors are mapped to `NeedsAttention` on the connection instead.
+`TMeetingPort` has one adapter per provider: for Google, `FindByMarker` gets the event whose `id` is `Row.Id` without hyphens and `Create` inserts with that `id`; for Zoom, `FindByMarker` lists the host's upcoming meetings and matches the marker in the agenda. A row left in `Creating` by a crash is reset to `Uncertain` by a sweeper after 5 minutes. The job is retried by the queue with backoff; auth errors are mapped to `NeedsAttention` on the connection instead.
 
 Other stacks: Zoom, Google and Microsoft publish SDKs for each language; the row, marker and uncertain-create handling stay ours.
 

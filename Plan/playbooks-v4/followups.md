@@ -222,3 +222,8 @@
 - (rv:comm2) OWNER: Accountant: VAT tax point on layaway deposits (advance vs pickup)
 - (rv:mob2) domains/restaurants/kitchen-tickets.md: printer jobs 'retry' generally; a Bluetooth job that failed after bytes were sent must not auto-retry (bluetooth-printers.md) - consider a pointer
 - (util-iot) UNVERIFIED: Google Places request fields and storage terms (route tested with a mocked provider only); MQTT broker auth follows EMQX 5; RADIUS handling checked in SQL only. Table changes to list in owning files: `TariffClass` on the utility tariffs table; `CollectorCashEntries` copies the cash ledger of `cod-settlement.md` (decide: reuse one ledger or keep the copy). Regulator: tariff tiers and fees are placeholders.
+- (rv:integ2) domains/messaging/broadcast-throttling.md: defines TakeTokens/SendBuckets, a second token bucket next to integrations/provider-quotas.md ProviderBuckets; decide whether broadcasts use ProviderBuckets or keep their own
+- (rv:integ2) backend/data/money.md: has ToMinor but no minor-to-decimal formatter; MinorToDecimalString now lives in integrations/meta-conversions-api.md and could move to money.md
+- (rv:integ2) quality/reliability/timeouts-retries.md: OutboundFetch 'Retries' means attempts (Retries: 1 = no retry); naming is misleading
+- (rv:integ2) OWNER: provider-switching.md: default 180-day card chargeback window before retiring a gateway: confirm with the acquirer contract
+- (rv:integ2) OWNER: corporate-bank-payment-files.md: bank weekend days and cut-off times per bank

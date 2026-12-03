@@ -17,11 +17,11 @@
 ### Minimum — always, never cut
 
 - Send only for visitors whose marketing consent allows it, as recorded at checkout (`security/privacy-law-egypt.md`); no consent → no row.
-- `event_id` is derived from our record (`Purchase:<OrderId>`), never random per attempt; the pixel in the browser fires with the same value as `eventID`. Meta keeps the first event with the same `event_name` and `event_id`.
+- `event_id` is derived from our record (`Purchase:<OrderId>`), never random per attempt; the pixel in the browser fires with the same value as `eventID`. Meta keeps the first event received with the same `event_name` and `event_id` and discards repeats received within 48 hours of it (Meta's deduplication docs).
 - Hash before storing: `em` is SHA-256 hex of the trimmed, lower-cased email; `ph` is SHA-256 of the digits only with the country code and no `+` or leading zeros (`NormalizePhone` → `+201012345678` → `201012345678`); `external_id` (our customer id) hashed too. `client_ip_address`, `client_user_agent`, `fbp` and `fbc` are sent unhashed, per Meta's customer information parameters.
 - `value` is our minor units converted once with the currency exponent (`backend/data/money.md`): `125050` EGP → `1250.50`; `currency` is the ISO code of the order.
 - `event_time` is Unix seconds of the business moment; Meta rejects the whole request if any event in it is older than 7 days (62 days for physical-store events), so the sender drops expired rows before batching and marks them `Expired`.
-- The access token is a connection secret (`integrations/per-tenant-connections-credentials.md`), sent as the `access_token` body parameter and never in a URL that a proxy or logger can record.
+- The access token is a connection secret (`integrations/per-tenant-connections-credentials.md`), sent as the `access_token` parameter in the POST body (Graph accepts it there as well as in the query string) and never in a URL that a proxy or logger can record.
 - `test_event_code` is set only on `Sandbox` connections; a `Live` connection never sends it (those events are still counted).
 
 ### Standard — adds
@@ -30,7 +30,7 @@
 - `ConversionDeliveries (Id, TenantId, ConnectionId, Platform, EventName, EventId, OccurredAt, Payload jsonb, Status, Attempts, NextAttemptAt, LastErrorCode, ProviderTraceId, SentAt)` unique `(TenantId, ConnectionId, Platform, EventId)`; `Payload` holds only hashed or allowed fields. The same table serves GA4 and TikTok (`integrations/ga4-server-events.md`, `integrations/tiktok-ads-events.md`).
 - The row is written in the same transaction as the business change with `Enqueue(Tx, TenantId, "Conversions.Send", { ConnectionId }, ...)`; the call happens after commit.
 - The sender takes up to 500 due rows per connection (`FOR UPDATE SKIP LOCKED`), posts them as one `data` array (Meta accepts up to 1,000), and stores `events_received` and `fbtrace_id`.
-- Response handling: `2xx` → `Sent`; a `4xx` for an invalid parameter → the batch is re-sent once without the rows Meta names, the rest `Failed` with the code and never retried; auth errors → connection `NeedsAttention`; `429`/`5xx`/timeout → retry with backoff (`quality/reliability/timeouts-retries.md`). Re-sending a whole batch is safe because every row keeps its `event_id`.
+- Response handling: `2xx` → `Sent`; a `4xx` for an invalid parameter → Meta still keeps the valid events that carry an `event_id`, so the sender re-sends the batch once without the rows the error names (or split in halves once when it names none), and the bad rows become `Failed` with the code, never retried; auth errors → connection `NeedsAttention`; `429`/`5xx`/timeout → retry with backoff (`quality/reliability/timeouts-retries.md`). Re-sending a whole batch is safe because every row keeps its `event_id`.
 - COD stores: the send moment is a tenant setting (`OnConfirmed` default, or `OnDelivered`); delivery later than 7 days after `event_time` becomes `Expired`, so `OnDelivered` uses the delivery time as `event_time`.
 - Refunds and cancellations are not retracted at Meta; they stay in our own reports.
 
@@ -46,9 +46,9 @@
 |---|---|
 | Visitor declined marketing consent, then paid | No `ConversionDeliveries` row; the pixel did not load either |
 | Browser pixel and server both report the purchase | Same `event_name` and `event_id`: Meta keeps one |
-| Payment webhook redelivered, order marked paid twice in parallel | Outbox `DedupeKey = Conversion:Purchase:<OrderId>` and the unique `(TenantId, ConnectionId, Platform, EventId)`: one row, one send |
+| Payment webhook redelivered, order marked paid twice in parallel | Unique `(TenantId, ConnectionId, Platform, EventId)` with `ON CONFLICT DO NOTHING`: one row, one send; the extra `Conversions.Send` job finds nothing due |
 | COD order confirmed on day 1, delivered on day 9, tenant sends `OnDelivered` with `event_time` = order time | Older than 7 days → row `Expired`, never sent; the setting help explains the choice |
-| One event in a batch of 500 has an invalid parameter | Meta returns an error for the request; the sender re-sends the batch once without that row; the row is `Failed` with the code, no infinite retry |
+| One event in a batch of 500 has an invalid parameter | Meta returns an error but keeps the valid events with an `event_id`; the sender re-sends once without that row (repeats are dropped by `event_id`); the row is `Failed` with the code, no infinite retry |
 | Token revoked by the client's business admin | Auth error → connection `NeedsAttention`, rows wait; after reconnect they send if still inside 7 days |
 | Phone stored as `01012345678` | Hashed from `201012345678`; a hash of the local form would never match |
 | Cross-tenant: a job payload names tenant B's `ConnectionId` with tenant A | Connection lookup with A's tenant → `404 CONNECTION_NOT_FOUND`; nothing sent |
@@ -59,6 +59,14 @@
 
 ```ts
 const Sha256 = (V: string) => createHash("sha256").update(V).digest("hex")
+
+export function MinorToDecimalString(Minor: bigint, Currency: string) {
+  const Exp = CURRENCY_EXPONENT[Currency]
+  if (Exp === undefined) throw new AppError("MONEY_CURRENCY_UNSUPPORTED", 400)
+  const Digits = (Minor < 0n ? -Minor : Minor).toString().padStart(Exp + 1, "0")
+  const Body = Exp === 0 ? Digits : `${Digits.slice(0, -Exp)}.${Digits.slice(-Exp)}`
+  return Minor < 0n ? `-${Body}` : Body
+}
 
 export function MetaUserData(O: TOrderForConversion) {
   return {
@@ -86,7 +94,7 @@ export async function QueuePurchase(Tx: TTx, O: TOrderForConversion, ConnectionI
 }
 ```
 
-`O.Phone` is the stored E.164 value from `NormalizePhone`. `MinorToDecimalString` uses the exponent table of `backend/data/money.md`; the sender converts it with `Number()` only when building the JSON body, never for arithmetic. The sender job loads the connection with the payload's `TenantId`, posts to `https://graph.facebook.com/<version>/<PixelId>/events` with `{ data, access_token }` through `OutboundFetch`, and the Graph version is one adapter setting.
+`O.Phone` is the stored E.164 value from `NormalizePhone`. `MinorToDecimalString` (the one formatter GA4, TikTok and bank files reuse) reads `CURRENCY_EXPONENT` of `backend/data/money.md`: `125050n` EGP → `"1250.50"`, `5n` → `"0.05"`; the sender converts it with `Number()` only when building the JSON body, never for arithmetic. The sender job loads the connection with the payload's `TenantId`, posts to `https://graph.facebook.com/<version>/<PixelId>/events` with `{ data, access_token }` through `OutboundFetch`, and the Graph version is one adapter setting.
 
 Other stacks: Meta's Business SDKs hash the fields for you; the deterministic id, consent gate and outbox stay ours.
 

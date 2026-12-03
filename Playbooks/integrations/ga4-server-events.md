@@ -49,8 +49,8 @@
 | Partial refund of one line | `refund` with the same `transaction_id`, the refunded `value` and that item |
 | `api_secret` rotated in GA4 admin | Requests still `2xx` but data stops; the daily comparison alerts; the tenant updates the secret |
 | Cross-tenant: tenant A's job names tenant B's `ConnectionId` | Loaded with A's tenant → `404 CONNECTION_NOT_FOUND`; nothing sent |
-| Data at 100×: 100,000 events a day for one property | Batches of 25 per request, concurrency capped per connection, rows read by `(Status, ConnectionId, NextAttemptAt)`; far under GA4's hourly per-property ceiling |
-| Twice / parallel: the order-paid transaction runs twice (webhook redelivery) | Outbox dedupe and unique `(TenantId, ConnectionId, Platform, EventId)`: one row, one send |
+| Data at 100×: 100,000 events a day for one property | One request per visitor (`client_id` is per request; up to 25 of that visitor's events), concurrency capped per connection (default 10), due rows read 500 at a time by `(Status, ConnectionId, NextAttemptAt)`; check GA4's current per-property limits before raising concurrency |
+| Twice / parallel: the order-paid transaction runs twice (webhook redelivery) | Unique `(TenantId, ConnectionId, Platform, EventId)` with `ON CONFLICT DO NOTHING`: one row, one send; the extra send job finds nothing due |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -82,7 +82,7 @@ export async function ValidateGa4(Body: unknown, MeasurementId: string, ApiSecre
 }
 ```
 
-The sender is the one of `integrations/meta-conversions-api.md` with `Platform = "Ga4"`; it groups due rows per connection into requests of at most 25 events that share a `client_id` (the `client_id` is per request, so different visitors go in different requests). `ValidateGa4` runs in CI and on the "test connection" button of a `Sandbox` connection.
+The sender and `MinorToDecimalString` are those of `integrations/meta-conversions-api.md`, with `Platform = "Ga4"`; it groups due rows per connection into requests of at most 25 events that share a `client_id` (the `client_id` is per request, so different visitors go in different requests). `ValidateGa4` runs in CI and on the "test connection" button of a `Sandbox` connection.
 
 Other stacks: no official server SDK is needed; any HTTP client with the same mapper and debug check works.
 

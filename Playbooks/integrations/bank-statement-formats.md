@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- **MT940:** fields `:20:` reference, `:25:` account, `:28C:` statement/sequence number, `:60F:`/`:60M:` opening (first or intermediate), `:61:` line, `:86:` narrative, `:62F:`/`:62M:` closing, `:64:` available balance. A `:61:` carries value date `YYMMDD`, optional entry date `MMDD`, mark `C`/`D` or reversal `RC`/`RD`, amount with a comma decimal, transaction type (`N` or `F` + 3 characters), the account owner's reference (`NONREF` when none) and `//` bank reference. Narrative structure in `:86:` is bank-specific: parse known sub-fields per bank, keep the rest raw. A statement split across messages (`:60M:` … `:62M:`) is joined before the balance check.
+- **MT940:** fields `:20:` reference, `:25:` account, `:28C:` statement/sequence number, `:60F:`/`:60M:` opening (first or intermediate), `:61:` line, `:86:` narrative, `:62F:`/`:62M:` closing, `:64:` available balance. A `:61:` carries value date `YYMMDD`, optional entry date `MMDD`, mark `C`/`D` or reversal `RC`/`RD`, amount with a comma decimal, transaction type (`N`, `F` or `S` + 3 characters), the account owner's reference (`NONREF` when none) and `//` bank reference. Narrative structure in `:86:` is bank-specific: parse known sub-fields per bank, keep the rest raw. A statement split across messages (`:60M:` … `:62M:`) is joined before the balance check.
 - MT940 uses the SWIFT character set: Arabic names arrive transliterated or as `?`; matching uses references, never names.
 - **CAMT.053:** the namespace gives the version (`camt.053.001.02` and later); balances by `Bal/Tp/CdOrPrtry/Cd` (`OPBD` opening, `CLBD` closing); entries `Ntry` with `Amt@Ccy`, `CdtDbtInd` (`CRDT`/`DBIT`), `RvslInd`, `Sts` (a plain value in older versions, `Sts/Cd` in newer), `BookgDt` and `ValDt` (`Dt` or `DtTm`), `AcctSvcrRef`; details in `NtryDtls/TxDtls` (`Refs/EndToEndId`, `RmtInf/Ustrd`, related parties). Only `BOOK` entries are lines; `PDNG` is ignored until booked.
 - Batch entries: one `Ntry` with many `TxDtls` (or an MT940 line with a batch count) is stored as one statement line plus child details whose sum must equal the entry; matching can then use the details (`domains/accounting/bank-reconciliation.md`).
@@ -59,15 +59,15 @@
 ## Example — Standard, TypeScript
 
 ```ts
-const Line61 = /^(\d{6})(\d{4})?(R?[CD])([A-Z])?(\d{1,12},\d{0,3})([NF][A-Z0-9]{3})(.{1,16}?)(?:\/\/(.{1,16}))?(?:\r?\n(.{1,34}))?$/s
+const Line61 = /^(\d{6})(\d{4})?(R?[CD])([A-Z])?(\d{1,12},\d{0,3})([NFS][A-Z0-9]{3})([^\r\n]{1,16}?)(?:\/\/([^\r\n]{1,16}))?(?:\r?\n([^\r\n]{1,34}))?$/
 
-export function ParseMt940Line(Body: string, Currency: string, StatementYear: number) {
+export function ParseMt940Line(Body: string, Currency: string) {
   const M = Line61.exec(Body.trim())
   if (!M) throw new AppError("STATEMENT_LINE_INVALID", 422)
   const [, ValueDate, EntryDate, Mark, , Amount, TxType, OwnerRef, BankRef] = M
   const Value = ParseYyMmDd(ValueDate)
   const Booking = EntryDate ? EntryDateNear(Value, EntryDate) : Value
-  const Minor = ToMinor(Amount.replace(",", "."), Currency)
+  const Minor = ToMinor(Amount.replace(/,$/, "").replace(",", "."), Currency)
   const Credit = Mark === "C" || Mark === "RD"
   return { ValueDate: Value, BookingDate: Booking, AmountMinor: Credit ? Minor : -Minor, IsReversal: Mark.startsWith("R"), TxType, OwnerRef: OwnerRef === "NONREF" ? null : OwnerRef, BankRef: BankRef ?? null }
 }
@@ -78,7 +78,7 @@ export function CheckBalances(OpeningMinor: bigint, ClosingMinor: bigint, Lines:
 }
 ```
 
-`ToMinor` is the function of `backend/data/money.md`, so `"1250,5"` becomes `125050` and more decimals than the currency allows is rejected. `ParseYyMmDd` reads `20YY`; `EntryDateNear` picks the year that puts the entry date within six months of the value date. The `:86:` narrative is joined from its continuation lines before parsing. CAMT parsing uses a streaming XML parser with entities off, mapping each namespace version through its own small table.
+`ToMinor` is the function of `backend/data/money.md`, so `"1250,5"` becomes `125050`, `"1250,"` (comma with no decimals, valid in MT940) becomes `125000`, and more decimals than the currency allows is rejected. `ParseYyMmDd` reads `20YY`; `EntryDateNear` picks the year that puts the entry date within six months of the value date. The `:86:` narrative is joined from its continuation lines before parsing. CAMT parsing uses a streaming XML parser with entities off, mapping each namespace version through its own small table.
 
 Other stacks: libraries exist (`mt940` parsers in Python and Java, ISO 20022 bindings); keep the account check, balance check and minor-unit conversion ours.
 

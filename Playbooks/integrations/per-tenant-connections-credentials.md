@@ -19,7 +19,7 @@
 - `Connections (Id, TenantId, Provider, Mode, ExternalAccountId, DisplayName, Config jsonb, SecretsEnc, Status, Version, AccessTokenExpiresAt, RefreshLeaseUntil, LastOkAt, LastErrorCode, CreatedBy, CreatedAt, UpdatedAt)`; unique `(TenantId, Provider, Mode, ExternalAccountId)`.
 - `Mode` is `Sandbox` or `Live`, chosen when the connection is created and never changed in place; switching mode is a new connection (`integrations/provider-sandbox-testing.md`).
 - Every secret (API key, OAuth access and refresh token, webhook secret, SFTP private key, PGP key) lives inside `SecretsEnc`, one JSON object encrypted with `EncryptField(TenantId, "Connections.SecretsEnc", Id, Json)`; `Config` holds only non-secret values (merchant id, page id, base URL, integration id).
-- The `Id` is generated in the app (uuidv7) before the insert, because the AAD needs it.
+- The `Id` is generated in the app (uuidv7) before the insert, because the AAD needs it; a reconnect that hits the unique key keeps the stored row's `Id`, so secrets are always encrypted with the `Id` of the row they are written to (upsert the row first, read its `Id` back, then encrypt and update).
 - The API never returns a secret: reads show `HasSecret`, the provider's key prefix or last 4 characters, `Status` and `LastOkAt`. Updating a secret replaces the whole blob; an empty field in the form means "keep", never "clear".
 - Every read and write goes through the tenant filter; another tenant's `ConnectionId` is `404 CONNECTION_NOT_FOUND`, in the API, in jobs and in webhook routes.
 - Secrets never appear in logs, URLs, error bodies, job payloads or the audit diff; jobs carry `ConnectionId` and load the secret when they run.
@@ -56,7 +56,7 @@
 | Tenant disconnects while jobs for that connection are queued | Jobs load the row, see `Disconnected`, finish as skipped; no call with a wiped secret |
 | Old rows: single-tenant keys still in `SystemSettings` from before multi-tenancy | A migration creates one `Connections` row for the first tenant, encrypts, verifies a test call, then deletes the settings key |
 | Data at 100×: 10,000 tenants × 5 connections, tokens expiring hourly | Sweep reads due rows by `(Status, AccessTokenExpiresAt)` in batches of 200 with a per-provider concurrency cap; decrypted keys cached minutes per tenant |
-| Twice / parallel: the tenant clicks "Connect" twice and both OAuth callbacks return | Unique `(TenantId, Provider, Mode, ExternalAccountId)`: the second upserts the same row with new tokens, never a duplicate connection |
+| Twice / parallel: the tenant clicks "Connect" twice and both OAuth callbacks return | Unique `(TenantId, Provider, Mode, ExternalAccountId)`: the second upserts the same row (same `Id`), encrypts its tokens with that `Id` and bumps `Version`; never a duplicate connection, never a blob bound to a discarded `Id` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -73,7 +73,7 @@ export async function LoadConnection(TenantId: string, ConnectionId: string) {
 export async function FreshAccessToken(TenantId: string, ConnectionId: string, Refresh: (RefreshToken: string) => Promise<TTokenSet>) {
   for (let Attempt = 0; Attempt < 5; Attempt++) {
     const Conn = await LoadConnection(TenantId, ConnectionId)
-    if (Conn.AccessTokenExpiresAt && Conn.AccessTokenExpiresAt.getTime() > Date.now() + 60_000) return Conn.Secrets.AccessToken as string
+    if (!Conn.AccessTokenExpiresAt || Conn.AccessTokenExpiresAt.getTime() > Date.now() + 60_000) return Conn.Secrets.AccessToken as string
     const [Lease] = await db.update(Connections).set({ RefreshLeaseUntil: sql`now() + interval '30 seconds'` })
       .where(and(eq(Connections.Id, ConnectionId), eq(Connections.TenantId, TenantId), eq(Connections.Version, Conn.Version),
         sql`("RefreshLeaseUntil" IS NULL OR "RefreshLeaseUntil" < now())`))

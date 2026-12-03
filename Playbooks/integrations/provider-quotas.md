@@ -56,7 +56,7 @@
 ## Example — Standard, Bun + Drizzle
 
 ```ts
-export async function TakeTokens(Scope: string, Count = 1, Interactive = false) {
+export async function TakeProviderTokens(Scope: string, Count = 1, Interactive = false) {
   const Floor = Interactive ? 0 : 0.2
   const Rows = await db.execute<{ Tokens: number }>(sql`
     UPDATE "ProviderBuckets" SET
@@ -77,7 +77,7 @@ export async function PauseScope(Scope: string, RetryAfterHeader: string | null)
 }
 
 export async function CallWithQuota<T>(Scope: string, Job: TJobContext, Call: () => Promise<Response>, Read: (R: Response) => Promise<T>) {
-  if (!(await TakeTokens(Scope))) return Job.RescheduleIn(1 + Math.random() * 2)
+  if (!(await TakeProviderTokens(Scope))) return Job.RescheduleIn(1 + Math.random() * 2)
   const Res = await Call()
   if (Res.status === 429) {
     await PauseScope(Scope, Res.headers.get("Retry-After"))
@@ -87,7 +87,7 @@ export async function CallWithQuota<T>(Scope: string, Job: TJobContext, Call: ()
 }
 ```
 
-`ParseRetryAfter` accepts seconds or an HTTP date and returns seconds, bounded to one hour. `Job.RescheduleIn` sends a new job with `startAfter` and the same data and attempt count, then completes the current one. `Call` uses `OutboundFetch` with `Retries: 1` for `429`, so the retry policy and the bucket do not both wait. Each `TakeTokens` is its own short statement, outside any transaction that would wait on the provider.
+`ParseRetryAfter` accepts seconds or an HTTP date and returns seconds, bounded to one hour. `Job.RescheduleIn` sends a new job with `startAfter` and the same data and attempt count, then completes the current one. `Call` uses `OutboundFetch` with `Retries: 1` (a single attempt), so the `429` response reaches this function instead of `OutboundFetch` sleeping or throwing `RATE_LIMITED_UPSTREAM`. Bulk message sends keep the per-sender `SendBuckets` of `domains/messaging/broadcast-throttling.md`; this bucket is for every other provider scope. Each `TakeProviderTokens` is its own short statement, outside any transaction that would wait on the provider.
 
 Other stacks: Redis-based limiters (`rate-limiter-flexible`, Bottleneck with Redis) implement the same shared bucket; keep the pause-on-429 and the reserved share.
 

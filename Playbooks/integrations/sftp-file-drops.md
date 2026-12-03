@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - Completeness, in the order the partner supports: the partner uploads as `*.tmp` (or `*.part`) and renames; or a marker file (`<name>.done`) follows the data file; or the size and modification time are unchanged across two listings at least one poll interval apart. Never read a file that is still growing.
-- Lease per connection: `UPDATE "FileDropPollers" SET "LeaseUntil" = now() + interval '10 minutes' WHERE "ConnectionId" = $1 AND "LeaseUntil" < now() RETURNING`; the SFTP session runs outside any database transaction, so a transaction-scoped advisory lock would hold a transaction open across the network.
+- Lease per connection: `UPDATE "FileDropPollers" SET "LeaseUntil" = now() + interval '10 minutes', "Holder" = $3 WHERE "ConnectionId" = $1 AND "TenantId" = $2 AND ("LeaseUntil" IS NULL OR "LeaseUntil" < now()) RETURNING`; renewal and release match `"Holder"`, renewal runs before each file and stops the poll if the lease was lost; the SFTP session runs outside any database transaction, so a transaction-scoped advisory lock would hold a transaction open across the network.
 - Streaming: download to a staging file through a hash stream with a size cap per connection (default 500 MB) and a free-disk check; never buffer whole files in memory.
 - PGP: decrypt and verify the partner's signature with keys from the connection; a file that fails verification is `Rejected` and alerted, never imported. Outbound files are encrypted to the partner's key and signed with ours.
 - Outbound: upload as `<name>.tmp`, check the remote size equals the local size, rename to the final name; a name collision on the partner side is an error, never an overwrite.
@@ -59,8 +59,10 @@
 
 ```ts
 export async function PollInbox(TenantId: string, ConnectionId: string) {
-  const [Lease] = await db.update(FileDropPollers).set({ LeaseUntil: sql`now() + interval '10 minutes'` })
-    .where(and(eq(FileDropPollers.ConnectionId, ConnectionId), eq(FileDropPollers.TenantId, TenantId), lt(FileDropPollers.LeaseUntil, sql`now()`)))
+  const Holder = crypto.randomUUID()
+  const Mine = and(eq(FileDropPollers.ConnectionId, ConnectionId), eq(FileDropPollers.TenantId, TenantId), eq(FileDropPollers.Holder, Holder))
+  const [Lease] = await db.update(FileDropPollers).set({ LeaseUntil: sql`now() + interval '10 minutes'`, Holder })
+    .where(and(eq(FileDropPollers.ConnectionId, ConnectionId), eq(FileDropPollers.TenantId, TenantId), sql`("LeaseUntil" IS NULL OR "LeaseUntil" < now())`))
     .returning()
   if (!Lease) return
   const Conn = await LoadConnection(TenantId, ConnectionId)
@@ -68,12 +70,14 @@ export async function PollInbox(TenantId: string, ConnectionId: string) {
   try {
     await Sftp.connect({
       host: Conn.Config.Host, port: Conn.Config.Port, username: Conn.Config.User, privateKey: Conn.Secrets.PrivateKey, readyTimeout: 15_000,
-      hostVerifier: (Key: Buffer) => createHash("sha256").update(Key).digest("base64") === Conn.Config.HostKeySha256,
+      hostVerifier: (Key: Buffer) => createHash("sha256").update(Key).digest("base64").replace(/=+$/, "") === Conn.Config.HostKeySha256,
     })
     const Pattern = new RegExp(Conn.Config.NamePattern)
     const Listing = (await Sftp.list(Conn.Config.InboxDir)).filter((F) => F.type === "-" && Pattern.test(F.name))
     for (const F of Listing.slice(0, 50)) {
       if (!(await IsComplete(Conn, F))) continue
+      const Renewed = await db.update(FileDropPollers).set({ LeaseUntil: sql`now() + interval '10 minutes'` }).where(and(Mine, sql`"LeaseUntil" > now()`)).returning({ Holder: FileDropPollers.Holder })
+      if (Renewed.length === 0) return
       const Staged = await DownloadHashed(Sftp, `${Conn.Config.InboxDir}/${F.name}`, Conn.Config.MaxBytes)
       await db.transaction(async (Tx) => {
         const [Drop] = await Tx.insert(FileDrops).values({ Id: uuidv7(), TenantId, ConnectionId, Direction: "In", RemoteName: F.name, Size: Staged.Size, Sha256: Staged.Sha256, Status: "Received" })
@@ -84,12 +88,12 @@ export async function PollInbox(TenantId: string, ConnectionId: string) {
     }
   } finally {
     await Sftp.end().catch(() => undefined)
-    await db.update(FileDropPollers).set({ LeaseUntil: sql`now()` }).where(and(eq(FileDropPollers.ConnectionId, ConnectionId), eq(FileDropPollers.TenantId, TenantId)))
+    await db.update(FileDropPollers).set({ LeaseUntil: sql`now()` }).where(Mine)
   }
 }
 ```
 
-`IsComplete` applies the connection's completeness rule (marker present, or size and time equal to the previous listing stored on the poller row). `DownloadHashed` streams to a staging path named by a new uuid, never the remote name, hashing as it writes and aborting past `MaxBytes`. The fingerprint compare uses the same base64 SHA-256 form OpenSSH prints, without the `SHA256:` prefix. `ssh2-sftp-client` is built on `ssh2`; confirm it runs under the project's runtime, or run the poller as a Node process.
+`IsComplete` applies the connection's completeness rule (marker present, or size and time equal to the previous listing stored on the poller row). `DownloadHashed` streams to a staging path named by a new uuid, never the remote name, hashing as it writes and aborting past `MaxBytes`. The fingerprint compare uses the form OpenSSH prints (`ssh-keygen -lf`): base64 SHA-256 without the `SHA256:` prefix and without `=` padding, which Node's `digest("base64")` adds, hence the `replace`. `NamePattern` is an anchored pattern validated when the connection is saved (`security/regex-dos.md`). `ssh2-sftp-client` is built on `ssh2`; confirm it runs under the project's runtime, or run the poller as a Node process.
 
 Other stacks: Python `paramiko`, .NET `SSH.NET`, Java `JSch`/`sshj` offer host-key verification callbacks; never set their "auto add policy" in production.
 

@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `2100123012508` on a store whose template is prefix `21`, 5-digit PLU, 5-digit weight in grams | PLU `00123`, weight 1,250 g; price per kg × 1.25 rounded once |
+| `2100123012503` on a store whose template is prefix `21`, 5-digit PLU, 5-digit weight in grams | Check digit `3` valid; PLU `00123`, weight 1,250 g; price per kg × 1.25 rounded once |
 | Same store, label from a scale configured with price instead of weight | Template for that prefix says `Price`; quantity derived from price ÷ price per kg; a prefix with two possible layouts is a configuration error refused at save |
 | EAN-13 with a wrong check digit (misread) | `422 BARCODE_INVALID`; POS beeps, nothing added |
 | GS1 DataMatrix scanned without the `GS` separator | Batch `(10)` swallows the following `(17)`; the parser rejects the string as ambiguous (`422 GS1_AMBIGUOUS`) instead of storing a wrong batch |

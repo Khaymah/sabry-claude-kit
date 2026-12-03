@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Every provider-created record (payment, refund, shipment, message, saved card, subscription) stores `ConnectionId` and `Provider` at creation; follow-up actions load the connection from the record, never "the current provider".
-- New work is routed by `ProviderRoutes (TenantId NULL, Capability, ConnectionId, EffectiveFrom, Percent, Priority)`, read through one function `RouteFor(TenantId, Capability, Key)`; a tenant row overrides the global one, and the effective date is checked against server time, not set by a deploy.
+- New work is routed by `ProviderRoutes (TenantId NULL, Capability, ConnectionId, EffectiveFrom, Percent, Priority, CreatedAt)`, read through one function `RouteFor(TenantId, Capability, Key)`; a tenant row overrides the global one, and the effective date is checked against server time, not set by a deploy.
 - Money already in flight stays put: a payment pending on the old gateway is confirmed, refunded or voided only there; a checkout started before the switch finishes on the provider it started on.
 - The old provider's webhook route and secrets stay active until the retire checklist passes; late events (refunds, chargebacks, delivery updates) still verify and process.
 - Amount, currency and status mapping of the new adapter is tested against the same port contract tests as the old one (`quality/testability/mocking-providers.md`), and live-tested with the go-live checklist of `integrations/provider-sandbox-testing.md` before any traffic.
@@ -50,17 +50,18 @@
 | Cross-tenant: tenant admin creates a route for capability `Payments` pointing at another tenant's connection | Connection lookup with the tenant filter → `404 CONNECTION_NOT_FOUND`; route not saved |
 | Old credentials deleted before the last refund | Prevented by the retire checklist query (open objects per connection); if it happens, refunds fail with `CONNECTION_NOT_ACTIVE` and alert |
 | Data at 100×: switching 1,500 tenants over a month | Routes written in batches per wave; `RouteFor` reads a cached snapshot of routes refreshed on change; no per-request query of the routes table |
-| Twice / parallel: two admins change the route for the same tenant and capability at once | Route rows are inserted with their effective date; the read takes the latest effective row by `(EffectiveFrom, CreatedAt)`; both changes are audited |
+| Twice / parallel: two admins change the route for the same tenant and capability at once | Each save inserts its own group; the read takes only the latest group by `(EffectiveFrom, CreatedAt)`, so the two groups never mix into 200%; both changes are audited |
 
 ## Example — Standard, Bun + Drizzle
 
 ```ts
 export function RouteFor(Routes: TRouteSnapshot, TenantId: string, Capability: string, Key: string, Now = new Date()) {
-  const Candidates = (Routes.get(`${TenantId}:${Capability}`) ?? Routes.get(`*:${Capability}`) ?? [])
-    .filter((R) => R.EffectiveFrom <= Now)
+  const Due = (Scope: string) => (Routes.get(`${Scope}:${Capability}`) ?? []).filter((R) => R.EffectiveFrom <= Now)
+  const Candidates = Due(TenantId).length > 0 ? Due(TenantId) : Due("*")
   if (Candidates.length === 0) throw new AppError("PROVIDER_ROUTE_MISSING", 503)
-  const Latest = Candidates.reduce((A, B) => (B.EffectiveFrom > A.EffectiveFrom ? B : A)).EffectiveFrom
-  const Active = Candidates.filter((R) => R.EffectiveFrom.getTime() === Latest.getTime()).sort((A, B) => A.Priority - B.Priority)
+  const Newer = (A: TRoute, B: TRoute) => +B.EffectiveFrom > +A.EffectiveFrom || (+B.EffectiveFrom === +A.EffectiveFrom && +B.CreatedAt > +A.CreatedAt)
+  const Top = Candidates.reduce((A, B) => (Newer(A, B) ? B : A))
+  const Active = Candidates.filter((R) => +R.EffectiveFrom === +Top.EffectiveFrom && +R.CreatedAt === +Top.CreatedAt).sort((A, B) => A.Priority - B.Priority)
   const Bucket = createHash("sha256").update(`${Capability}:${Key}`).digest().readUInt32BE(0) % 100
   let Cumulative = 0
   for (const R of Active) {
@@ -79,7 +80,7 @@ export async function RefundPayment(TenantId: string, PaymentId: string, AmountM
 }
 ```
 
-`TRouteSnapshot` is built at boot and rebuilt on change like the settings snapshot of `backend/data/system-settings-table.md`; percentages of one effective group sum to 100, checked when routes are saved. `LoadConnectionForFollowUp` loads the record's own connection and accepts a connection that is being retired but not yet `Disconnected`, unlike `LoadConnection` for new work. The refund's idempotency key and the refundable-amount lock are those of `domains/payments-egypt/gateway-refunds-voids.md`; this example only shows that the connection comes from the payment.
+`TRouteSnapshot` is built at boot and rebuilt on change like the settings snapshot of `backend/data/system-settings-table.md`; one save inserts its whole group in one statement, so its rows share `CreatedAt`, and their percentages sum to 100 (checked on save); a tenant's rules that are not yet effective fall back to the global ones. `LoadConnectionForFollowUp` loads the record's own connection and accepts a connection that is being retired but not yet `Disconnected`, unlike `LoadConnection` for new work. The refund's idempotency key and the refundable-amount lock are those of `domains/payments-egypt/gateway-refunds-voids.md`; this example only shows that the connection comes from the payment.
 
 Other stacks: the same route table and stored connection per record; feature-flag services can hold the percentage, but the record must still store its connection.
 
