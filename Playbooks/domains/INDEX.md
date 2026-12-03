@@ -180,6 +180,16 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Chat between users inside the app, groups, unread counts, messages duplicated or out of order after reconnect | `messaging/in-app-chat.md` |
 | Online now, last seen, "is typing…", stuck online after the phone died | `messaging/presence-typing.md` |
 | Customer replies by email should land on the ticket, support@ creates tickets, auto-reply loops | `messaging/inbound-email.md` |
+| Sending one message to tens of thousands of recipients within provider rate limits, with approval, pause and no duplicates | `messaging/broadcast-throttling.md` |
+| Recording marketing consent per channel, handling STOP and unsubscribe, and never sending promotions at night in the recipient's zone | `messaging/consent-quiet-hours.md` |
+| Tracking whether each SMS, WhatsApp or email was sent, delivered, read or bounced from late or out-of-order provider webhooks | `messaging/delivery-status.md` |
+| Grouping many notifications into one daily or weekly digest sent at a local time instead of dozens of messages | `messaging/digests-batching.md` |
+| Making order and ticket emails stay in one conversation in Gmail and Outlook with Message-ID, In-Reply-To and References | `messaging/email-threading.md` |
+| Sending verification codes by SMS, WhatsApp or voice with a fallback when the code does not arrive, without double sends or cost blowups | `messaging/otp-channel-fallback.md` |
+| Message templates in Arabic and English with variables, plurals, EGP amounts and versioned edits for email, SMS and WhatsApp | `messaging/templates-localisation.md` |
+| Keeping OTPs, receipts and alerts on a separate sender from promotions so a campaign never pushes codes into spam | `messaging/transactional-vs-marketing.md` |
+| Automated phone calls that read an Arabic message and take a key press to confirm or cancel an order or appointment | `messaging/voice-ivr.md` |
+| Getting WhatsApp templates approved, sending outside the 24-hour window, and building WhatsApp Flows forms with the encrypted endpoint | `messaging/whatsapp-templates-flows.md` |
 
 ## Accounting
 
@@ -502,6 +512,15 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 |---|---|
 | Invite-a-friend rewards, referral codes, affiliate links and commission, self-referral fraud | `growth/referrals-affiliates.md` |
 | Badges, daily streaks, XP and levels, weekly leaderboards (points that buy discounts: loyalty-points) | `growth/gamification-badges.md` |
+| Defining activation, showing a setup checklist from real milestones and measuring activation rate by signup cohort | `growth/activation-checklists.md` |
+| Running A/B tests with stable assignment, one exposure per subject, the right sample size and checks for SRM and peeking | `growth/experiments-ab-tests.md` |
+| Automated welcome and onboarding journeys that stop when the user converts, respect caps and local send times, and survive edits | `growth/lifecycle-messaging.md` |
+| Testing prices or plan presentation on the pricing page while charging exactly what each visitor was shown | `growth/pricing-page-experiments.md` |
+| Generating thousands of service-by-city or category pages that get indexed, with a quality gate, redirects and no empty pages | `growth/programmatic-seo-pages.md` |
+| Asking every eligible customer for a review and showing only real, computed purchase counts, ratings and testimonials with consent | `growth/social-proof-reviews.md` |
+| Recording which campaign, ad or link brought each signup and keeping it through OAuth redirects without trusting client values | `growth/utm-attribution.md` |
+| A pre-launch waitlist with confirmed emails, positions, referral bumps and single-use invite codes for early access | `growth/waitlist-early-access.md` |
+| Bringing back customers who stopped ordering with personal lapse windows, a bound coupon, a holdout to measure lift and a sunset policy | `growth/win-back.md` |
 
 ## Content (CMS, forms, user posts)
 
