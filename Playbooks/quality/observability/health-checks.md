@@ -22,7 +22,7 @@
 
 - `GET /ready` checks the database (`SELECT 1`) and other **critical** dependencies (Redis if sessions live there) with a 1-second timeout each, in parallel; `503` if any fails.
 - Non-critical dependencies (email provider, payment gateway) are not in readiness: their failure degrades a feature, it doesn't take the instance out.
-- The deploy script waits for `/ready` on the new process before switching traffic or finishing (`quality/availability/zero-downtime-deploy.md`).
+- The deploy script waits for `/ready` on the new process before switching traffic or finishing (`devops/deploy-zero-downtime.md`).
 - An external uptime monitor (UptimeRobot, Better Stack, Uptime Kuma on another machine) checks the public `/health` every minute and a key page or API through the full stack.
 - During graceful shutdown `/ready` returns `503` first, so traffic drains before the process exits.
 - The `/ready` result is cached in memory for 2 seconds and concurrent calls share one in-flight check, so a flood of probes costs at most one `SELECT 1` per instance every 2 seconds.
@@ -93,4 +93,4 @@ Both routes are registered before the auth, rate-limit and access-log middleware
 
 ## Related
 
-`quality/observability/alerting.md` · `quality/reliability/graceful-shutdown.md` · `quality/availability/zero-downtime-deploy.md`
+`quality/observability/alerting.md` · `quality/reliability/graceful-shutdown.md` · `devops/deploy-zero-downtime.md`

@@ -84,4 +84,4 @@ The second block is the barrel left in the original file, so existing imports ke
 
 ## Related
 
-`quality/maintainability/tech-debt.md` · `quality/testability/test-strategy.md` · `practices/feature-flags.md`
+`quality/maintainability/tech-debt.md` · `quality/testability/test-strategy.md` · `domains/saas/feature-flags.md`

@@ -44,7 +44,7 @@
 | One user triggers 100 exports, 20 of them in parallel | Per-user in-flight limit (e.g. 2) enforced under the advisory lock; the rest get `429 TOO_MANY_JOBS` with a clear message |
 | Webhook storm from a provider | Webhook route has its own bulkhead; events recorded and processed by jobs |
 | Retry storm after an outage | Clients and jobs use jitter; rate limits apply to retries too |
-| 100×: sustained growth, not a spike (300 → 30,000 requests/min) | Shedding is a stopgap; capacity is added (`quality/scalability/horizontal-scaling.md`); the in-flight cap and pool size are per process, so they scale with instances while the database `max_connections` is checked against instances × pool |
+| 100×: sustained growth, not a spike (300 → 30,000 requests/min) | Shedding is a stopgap; capacity is added (a second instance behind Nginx, `devops/deploy-zero-downtime.md`); the in-flight cap and pool size are per process, so they scale with instances while the database `max_connections` is checked against instances × pool |
 | Attacker: 2,000 sign-in attempts/min from rotating IPs | Per-IP `limit_req` stops single sources; the per-account limit in `backend/reliability/rate-limit.md` stops the spread; the shed check rejects before any password hash runs |
 | Twice / parallel: the same expensive request from many users | Coalesced or cached (`quality/performance/round-trips.md`) |
 
@@ -94,4 +94,4 @@ location /api/v1/auth/ { limit_req zone=auth burst=5 nodelay; proxy_pass http://
 
 ## Related
 
-`backend/reliability/rate-limit.md` · `quality/reliability/timeouts-retries.md` · `quality/performance/memory.md` · `quality/scalability/horizontal-scaling.md`
+`backend/reliability/rate-limit.md` · `quality/reliability/timeouts-retries.md` · `quality/performance/memory.md`

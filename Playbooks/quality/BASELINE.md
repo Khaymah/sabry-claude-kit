@@ -27,7 +27,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Batching:** bulk writes chunked, `Promise.all` over dynamic lists bounded, query-count tests on list endpoints, exports streamed, caches LRU-bounded. → `quality/performance/round-trips.md` · `quality/performance/memory.md`
 - **Slow work:** anything over ~1 s or scheduled runs in a background job. → `backend/reliability/background-jobs.md`
 - **Tests:** each endpoint has an integration test for its happy path and main failure, on a real database, in CI. → `quality/testability/integration-db.md`
-- **Deploys:** zero-downtime reload; backups with a rehearsed restore. → `quality/availability/zero-downtime-deploy.md` · `devops/INDEX.md`
+- **Deploys:** zero-downtime reload; backups with a rehearsed restore. → `devops/deploy-zero-downtime.md` · `devops/INDEX.md`
 - **CI:** typecheck, lint and tests block the merge; lint uses the kit preset (`Templates/eslint/`) or carries its rules. → `practices/code-review.md` · `Templates/eslint/README.md`
 
 ## Advanced — adds (scale, sensitive data, SLA)
@@ -35,7 +35,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Metrics and SLOs:** rate, errors and duration per endpoint and job; SLOs with burn-rate alerts. → `quality/observability/metrics.md` · `quality/observability/alerting.md`
 - **Tracing:** distributed traces across services and queues. → `quality/observability/tracing.md`
 - **Resilience:** circuit breakers on dependencies, load shedding, backpressure on queues. → `quality/reliability/backpressure.md`
-- **Scale:** stateless processes proven with two instances; shared state in Redis; replicas only when measured. → `quality/scalability/stateless.md` · `quality/scalability/horizontal-scaling.md`
+- **Scale:** stateless processes proven with two instances; shared state in Redis; replicas only when measured.
 - **Tests:** load test before launch, concurrency tests on races, contract tests for public APIs. → `quality/testability/concurrency-tests.md` · `quality/testability/e2e.md`
 - **Debt:** a debt register reviewed each month; dependency updates on a schedule. → `quality/maintainability/tech-debt.md` · `practices/dependency-management.md`
 

@@ -99,4 +99,4 @@ Deploy 1 ships the first migration plus code that writes both columns; deploy 2 
 
 ## Related
 
-`quality/availability/zero-downtime-deploy.md` · `quality/maintainability/refactoring.md` · `Stacks/Database.md` §6
+`devops/deploy-zero-downtime.md` · `quality/maintainability/refactoring.md` · `Stacks/Database.md` §6

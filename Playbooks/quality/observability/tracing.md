@@ -20,7 +20,7 @@
 
 ### Standard
 
-- Nothing to add. If a single service is slow, use `quality/performance/profiling.md` and `pg_stat_statements` first.
+- Nothing to add. If a single service is slow, use `quality/performance/event-loop-cpu.md` and `pg_stat_statements` first.
 
 ### Advanced — adds
 

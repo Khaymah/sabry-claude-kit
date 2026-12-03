@@ -97,4 +97,4 @@ module.exports = { apps: [{ name: "api", script: "Src/Server.ts", interpreter: "
 
 ## Related
 
-`quality/observability/health-checks.md` · `quality/availability/zero-downtime-deploy.md` · `backend/reliability/background-jobs.md`
+`quality/observability/health-checks.md` · `devops/deploy-zero-downtime.md` · `backend/reliability/background-jobs.md`
