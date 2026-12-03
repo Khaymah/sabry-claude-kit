@@ -29,6 +29,22 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Several warehouses: which one ships the order, split shipments, availability across warehouses | `inventory/multi-warehouse-allocation.md` |
 | What to buy this week: reorder points, safety stock, lead times, suggested purchase orders | `inventory/reorder-points.md` |
 | Tracking units by serial or IMEI, warranty from the delivery date, claims and replacements | `inventory/serial-numbers-warranty.md` |
+| Scanning barcodes at the till, receiving or counts: carton codes, scale (weight) barcodes, unknown codes, printing labels for a delivery or after a price change | `inventory/barcode-labels.md` |
+| Stock per shelf or bin in a warehouse: putaway, moving between bins, quarantine area, keeping bins equal to branch stock | `inventory/bin-locations.md` |
+| Refilling stores from a central warehouse: nightly suggestions, in-transit netting, full cartons, fair share when the warehouse is short | `inventory/branch-replenishment.md` |
+| Supplier's goods held on consignment and paid when sold, monthly consignor statements, our goods placed at a dealer | `inventory/consignment-stock.md` |
+| Finding dead and slow-moving stock, aging what is on the shelf, value tied up, obsolescence provision | `inventory/dead-stock-aging.md` |
+| Forecasting daily demand per item and branch: bulk-order outliers, Ramadan and Eid factors, slow movers, overrides, measuring accuracy | `inventory/demand-forecast-simple.md` |
+| Selling items the supplier ships directly to the customer: stale stock feeds, supplier rejection, tracking, cost of sales without stock | `inventory/dropshipping.md` |
+| Imported goods on the sea or at the port: shipment lines against POs, partial container arrival, shortages, receiving at the booked cost | `inventory/landed-stock-in-transit.md` |
+| Whether to allow selling below zero, per branch with a floor, and fixing cost when the receipt finally arrives | `inventory/negative-stock-policy.md` |
+| Carton and piece stocked separately: breaking cartons, repacking a sack into bags, cost carried over, automatic break at the till | `inventory/pack-unit-conversions.md` |
+| Inspecting goods before they become sellable: accept and reject quantities, shelf-life minimum, rejections back to the supplier | `inventory/receiving-quality-inspection.md` |
+| Writing off damaged, expired, stolen or obsolete stock with approval, holding it from sale, and the accounting entry | `inventory/scrap-write-offs.md` |
+| Manual stock adjustments outside a count: reason codes, who may adjust up to what value, approval above limits, stopping split adjustments | `inventory/stock-adjustment-approvals.md` |
+| Stock card for an item: opening balance, every movement with its document, running balance and value for a date range | `inventory/stock-card-reports.md` |
+| Supplier price lists with dates and quantity breaks, importing the supplier's Excel, the price a PO takes, comparing suppliers | `inventory/supplier-price-lists.md` |
+| Returning stocked goods to a supplier: approval and hold, dispatch, waiting for the credit note or replacement, supplier refuses | `inventory/supplier-returns.md` |
 
 ## Booking
 
@@ -62,6 +78,28 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Wholesale/trader prices, quantity breaks, buying on credit with a credit limit and due dates | `commerce/b2b-price-lists-credit-terms.md` |
 | Selling files or license keys: download after payment, download limits, key given twice, refunds | `commerce/digital-products.md` |
 | Reminding customers about carts they left, recovery link, not reminding after they ordered | `commerce/abandoned-cart-recovery.md` |
+| Bundles sold at one price: splitting the price across components, VAT when components differ, returning one item of a bundle, mix-and-match boxes, editing bundle contents | `commerce/bundles-kits.md` |
+| Store categories, specs/attributes per category, dropdown values instead of free text, required specs before publishing, duplicate colour names | `commerce/catalog-categories-attributes.md` |
+| Same stock sold on our site and Noon/Amazon/Jumia/Facebook: pushing quantities, importing channel orders, oversold marketplace orders, sync lag | `commerce/channel-inventory-sync.md` |
+| How the order total is built: discounts, governorate shipping, COD fee, VAT inclusive or exclusive, gift card or credit on the same order, one-piastre differences | `commerce/checkout-tax-shipping-totals.md` |
+| Confirming cash-on-delivery orders before shipping: WhatsApp buttons, agent calls, auto-confirm, deadline cancel | `commerce/cod-order-confirmation.md` |
+| Shopper accounts on the store: phone OTP login, customers separate from staff, address book with default, my orders, blocking COD after refusals, deleting an account with orders | `commerce/customer-accounts.md` |
+| Customer tiers that change prices: VIP, members, staff discount with a monthly cap, automatic tiers by spend | `commerce/customer-groups.md` |
+| Online customer swaps size, colour or product: reserve the replacement, price difference, ship after the return arrives | `commerce/exchanges.md` |
+| Flash sale with a unit cap and countdown: exactly N units at the sale price, max per customer, start/end at the exact minute, traffic spike, bots and fake COD orders | `commerce/flash-sales.md` |
+| Buying without an account: guest tracking link, find my order by number and phone, OTP for guest COD, attaching guest orders to an account later safely | `commerce/guest-checkout.md` |
+| Several storefronts or currencies under one company: store from the domain, price list per currency, exchange-rate changes, coupons per currency, reports across currencies | `commerce/multi-store-multi-currency.md` |
+| Fake or abusive online orders: refusal history, velocity per phone and address, coupon abuse, review before shipping | `commerce/order-fraud-risk.md` |
+| Turning orders into tax invoices: when to issue for COD vs prepaid, B2B tax id vs B2C e-receipt, PDF download, changes after issue, returns as credit notes | `commerce/order-invoices.md` |
+| Telling customers about their order by WhatsApp, SMS and email: shipped, out for delivery with COD amount, no duplicates | `commerce/order-notifications.md` |
+| Pre-orders before launch or backorders after stock runs out: cap on units, expected date, who gets the first units on arrival, delays, COD on pre-orders | `commerce/pre-orders-backorders.md` |
+| Google Merchant/Facebook catalog feeds: price mismatch disapprovals, availability, sale dates, variants as items, renamed or discontinued product URLs | `commerce/product-feeds-seo.md` |
+| Filter sidebar with counts per value, multi-select brands, size plus in stock, "ticking Red hid other colours", slow filter queries | `commerce/product-search-facets.md` |
+| Showing was/now prices, percent badges and 'from' prices that match checkout and a real previous price | `commerce/sale-price-display.md` |
+| One order shipped in several parcels: shipped quantities per line, order status from parcels, COD amount split across parcels, refused second parcel, cancelling unshipped items | `commerce/split-shipments-fulfilment.md` |
+| Store credit balance: refunds as credit, goodwill and expiring promotional credit, paying part of an order with credit, refunds and COD refusals on credit-paid orders | `commerce/store-credit.md` |
+| Boxes or refills shipped every week or month: one order per cycle, skip/pause/swap before cutoff, failed card renewals, COD subscriptions, out-of-stock items, missed cycles | `commerce/subscription-boxes.md` |
+| Shops and the online store on one system: shared stock and customers, click and collect, in-store returns of online orders | `commerce/unified-pos-ecommerce.md` |
 
 ## Payments (Egypt)
 
@@ -122,6 +160,24 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Import a bank statement, match it to the books, unmatched lines, a line matched twice | `accounting/bank-reconciliation.md` |
 | Asset register, monthly depreciation, asset bought mid-month, sale or scrap of an asset | `accounting/fixed-assets.md` |
 | Withholding tax on supplier payments, rates and thresholds, exemptions, certificates | `accounting/withholding-tax-egypt.md` |
+| Yearly budget per account or cost centre, budget vs actual and variance, revising the budget, blocking spend over budget | `accounting/budgets.md` |
+| Cash flow statement (operating, investing, financing) from the books that must reconcile to the cash balance | `accounting/cash-flow-statement.md` |
+| Customer post-dated cheques: in hand, deposit, clear, bounce, endorse to a supplier; our own issued cheques | `accounting/cheques-post-dated.md` |
+| Group statements for a holding and subsidiaries: chart mapping, eliminations, translating a USD subsidiary, minority interest | `accounting/consolidation.md` |
+| Expenses and P&L per branch, department or project, splitting a bill, distributing shared costs, wrong cost centre | `accounting/cost-centres.md` |
+| Customer statement of account with opening and running balance, monthly sending, balance confirmation letters | `accounting/customer-statements.md` |
+| Yearly subscriptions or contracts paid upfront recognised month by month, cancellations and credit notes | `accounting/deferred-revenue-recognition.md` |
+| Employees claiming back expenses they paid with receipts, line approval, settling trip advances, paying with salary | `accounting/expense-claims.md` |
+| Several companies in one group: one pays for another, recharges, intercompany invoices, balances that must mirror | `accounting/intercompany.md` |
+| Adding freight, customs and clearance costs of an import to item cost, late customs bills after part was sold | `accounting/landed-cost.md` |
+| Moving the books from another system: opening trial balance, open invoices and bills, stock, assets, mid-year go-live | `accounting/opening-balances-migration.md` |
+| Allocating receipts to invoices automatically or by remittance, unapply, small differences, withholding, netting | `accounting/payment-allocation.md` |
+| Custodian petty cash fund: expense vouchers with receipts, replenishing the float, cash count shortages, handover | `accounting/petty-cash.md` |
+| Yearly rent or insurance paid upfront spread over months, accruing bills not received yet with automatic reversal | `accounting/prepayments-accruals.md` |
+| The same journal entry every month from a template, posting once per date, catching up missed dates, closed months | `accounting/recurring-journals.md` |
+| Paying a supplier before the bill, deducting the advance from bills, refunds, withholding and USD advances | `accounting/supplier-advances.md` |
+| Monthly Egyptian VAT return: output minus input, carried-forward credit, settlement entry, late invoices after filing | `accounting/vat-return-filing-egypt.md` |
+| Closing the fiscal year: closing entry to retained earnings, year-end adjustments, audit entries after close, profit distribution | `accounting/year-end-closing.md` |
 
 ## HR and payroll
 
@@ -138,6 +194,23 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Resignation or termination: final settlement, unused leave, pro-rata last month | `hr/end-of-service.md` |
 | Job applicants, pipeline stages, duplicate candidates, offer approvals, hiring | `hr/recruitment-pipeline.md` |
 | Employee documents with expiry reminders and restricted access | `hr/employee-documents.md` |
+| Sales commissions and bonuses: tiers, splits, clawback on refunds, approval and payment through payroll | `hr/bonuses-commissions.md` |
+| Employment contracts, renewals and expiry, amendments, probation end review and its legal limits | `hr/contracts-probation.md` |
+| Workers paid by the day or hour: weekly pay, day rates by date, cash or wallet pay, insurance and tax rules | `hr/daily-part-time-workers.md` |
+| New hire's first days and a leaver's last days: employee record, checklists, accounts on and off, assets, rehires | `hr/employee-onboarding-offboarding.md` |
+| Employee portal or app: own payslips, leave, requests, data changes, bank account change, manager team view | `hr/employee-self-service.md` |
+| Salary certificates, employment and experience letters requested by employees, approved, numbered, verifiable | `hr/hr-letters-requests.md` |
+| Private medical insurance and other benefits: tiers, dependents, employee share in payroll, renewals, insurer list | `hr/medical-insurance-benefits.md` |
+| Paid public holidays in Egypt for payroll: who gets them, working on a holiday, late Eid announcements | `hr/official-holidays-egypt.md` |
+| Departments, positions and headcount, who reports to whom, vacancies, acting managers, transfers from a date | `hr/org-chart-positions.md` |
+| Paying salaries by bank file, cards, wallets or cash: formats, totals, account changes, rejected rows | `hr/payroll-bank-files.md` |
+| Disciplinary penalties and pay deductions: penalty schedule, investigation, monthly legal cap, appeals | `hr/penalties-deductions.md` |
+| Yearly or half-yearly appraisals: self and manager review, goals with weights, calibration, who sees which review | `hr/performance-reviews.md` |
+| Hours per project and task, weekly timesheet approval, billable hours invoiced to clients, project cost | `hr/project-timesheets.md` |
+| Basic salary and allowances by date, grades and bands, raises and retro pay, who may see salaries | `hr/salary-structures-grades.md` |
+| Planning and publishing weekly or monthly shift rosters, swaps, coverage, changes after publishing | `hr/shift-rosters.md` |
+| Courses, sessions and attendance, certificates that expire, mandatory training per job, training bonds | `hr/training-records.md` |
+| Legal working-time limits in Egypt: daily and weekly hours, breaks, rest, Ramadan hours, checking rosters | `hr/working-hours-labour-law-egypt.md` |
 
 ## Egypt essentials (national ID, phones, addresses, Arabic text)
 
@@ -161,6 +234,15 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Lab orders, results with units and normal ranges, high/low flags, amended results | `healthcare/lab-results.md` |
 | Clinic pharmacy dispensing against a prescription, boxes vs tablets, procedure consumables, controlled drugs | `healthcare/medical-inventory.md` |
 | Signed consent forms, form versions, guardian signing, withdrawal of consent | `healthcare/consent-forms.md` |
+| Inpatient admission, bed assignment and transfer without double-booking a bed, daily room charges, deposit, discharge | `healthcare/admissions-beds.md` |
+| Dental clinic: tooth chart by FDI number, treatment plan with accepted prices, multi-session procedures, lab work | `healthcare/dental-charts-treatment-plans.md` |
+| Doctor's percentage of collected fees: rules per service, discounts, insured visits, refunds after payout, monthly statement | `healthcare/doctor-revenue-share.md` |
+| Track each lab tube from collection to result: barcode, identity check, transit, rejection for stability, recollection, aliquots | `healthcare/lab-sample-tracking.md` |
+| Patients and parents see their own results and records online: verified links, release delays, no clinical data in notifications | `healthcare/patient-portal.md` |
+| Emergency room queue by urgency: triage levels, re-triage, next patient for two doctors at once, wait-time escalation | `healthcare/patient-queue-triage.md` |
+| Imaging orders: scheduling on a device, safety checklist before the scan, radiologist report and amendments, PACS image links | `healthcare/radiology-orders.md` |
+| Online video consultations: room per appointment, short-lived join tokens, join window, payment first, no-shows, recording consent | `healthcare/telemedicine.md` |
+| Vaccination records with batch and expiry, schedule as data, due and too-early doses, multi-dose vials, reminders | `healthcare/vaccinations.md` |
 
 ## Education
 
@@ -174,6 +256,21 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Timed online exam, server timer, auto-save, disconnects, attempts, auto-submit | `education/exams-online.md` |
 | Parents with several children, access only to their own child, custody restrictions | `education/parent-portal.md` |
 | Issuing certificates, public verification code, reissue, revocation | `education/certificates.md` |
+| Closing the school year: promotion decisions from results, retention, second round, applying to next year, carried-forward fees | `education/academic-years-promotion.md` |
+| New-student applications: age rule, application fee, assessment, seat offers with deposit and expiry, converting to a student | `education/admissions-applications.md` |
+| Homework and assignments: student uploads, deadline and late penalty, extensions, resubmission, teacher grading | `education/assignments-submissions.md` |
+| School buses: routes, boarding and drop-off events, parent notices, child left on the bus, authorised pickup adults | `education/bus-transport.md` |
+| Course marketplace: platform share by sale channel, co-instructors, bundles, refund window, instructor payouts and negative balances | `education/instructor-payouts-course-marketplace.md` |
+| School or university library: lending copies by barcode, limits, due dates in school days, holds, fines, lost books | `education/library-loans.md` |
+| Live online classes on Zoom or Meet: per-student join, attendance from who joined, recordings for enrolled students | `education/live-classes.md` |
+| Online course with modules and lessons, drip release, video progress, completion that triggers a certificate | `education/lms-courses-lessons.md` |
+| Question bank: tagged versioned questions, review, blueprints drawing different exams per student, key fixes and regrade | `education/question-banks.md` |
+| Term report cards: snapshot of published grades and attendance, class release, PDFs for parents, corrections as versions | `education/report-cards.md` |
+| Behaviour and discipline notes: incidents with several students, what each parent may see, confidential notes, escalation | `education/student-behaviour-notes.md` |
+| Prepaid student wallet for the canteen: guardian top-ups, card payments, daily limit, blocked items, refunds on leaving | `education/student-wallet-canteen.md` |
+| Paying teachers per session, per hour, per student or by revenue share; substitutes; monthly teacher statements | `education/teacher-session-payroll.md` |
+| Tutoring centre with teachers' groups, pay per session or monthly at the door, makeups, debt limits, parent messages | `education/tutoring-centres-groups.md` |
+| Paid course videos leaking or shared: encrypted HLS keys, one active session, device limits, watermark, DRM | `education/video-content-protection.md` |
 
 ## Real estate
 
@@ -187,6 +284,14 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Residents' maintenance tickets, technician assignment, SLA timers, who pays (warranty, owner, renter) | `real-estate/maintenance-requests.md` |
 | Property portal listings: moderation, edits after publishing, price history, duplicate listings, expiry | `real-estate/property-listings.md` |
 | Unit handover inspection, snag list, contractor fixes, buyer sign-off, warranty start | `real-estate/handover-snagging.md` |
+| Coworking: hot desks, dedicated desks, meeting rooms with monthly credits and overage, company seats, access ends with membership | `real-estate/coworking-spaces.md` |
+| Buyer hands all post-dated cheques at signing: match them to installments, keep custody, deposit batches, bounces, pull or return cheques | `real-estate/developer-sales-cheques.md` |
+| Facility management: assets, preventive maintenance plans generating work orders, checklists, parts, vendor contracts, statutory inspections | `real-estate/facility-work-orders.md` |
+| Match buyer leads to available units by budget, down payment and monthly capacity; alert agents when a matching unit frees up | `real-estate/lead-unit-matching.md` |
+| Yearly rent increases (fixed, compounding, index-linked), renewal offers with notice and expiry, deposit top-up, hold-over, old-rent units | `real-estate/lease-renewals-escalations.md` |
+| Paid unit reservation: deposit clears, deadline to sign, extension, expiry, refund or forfeiture, launch EOIs with queue numbers | `real-estate/reservations-deposits.md` |
+| Yearly compound service charges split by unit area, quarterly bills to owners, developer pays unsold units, clearance before resale, true-up | `real-estate/service-charges-owners.md` |
+| Bill units from sub-meter readings: roll-over, multipliers, dated tiered tariffs, estimated readings, meter replacement, move-out | `real-estate/utility-meter-billing.md` |
 
 ## Restaurants and POS
 
@@ -215,6 +320,21 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Driver profiles and documents (national ID, driving licence, vehicle licence, criminal record certificate), expiry dates, shifts, driver goes online or offline, availability for jobs, vehicles assigned to drivers, "a driver with an expired licence is still taking orders" | `logistics/fleet-drivers.md` |
 | Picking up returns from the customer, failed-delivery parcels coming back to the hub, inspection at the warehouse, grading (resellable, refurbish, damaged), restock or write-off, return to the vendor, "the return arrived but stock didn't change" | `logistics/reverse-logistics.md` |
 | Creating shipments and printing labels (AWB) with third-party carriers (Bosta, Aramex, Mylerz, J&T, DHL), label creation failed or timed out, retrying without creating two shipments, cancelling a label, several carriers behind one interface, tracking webhooks or polling per carrier | `logistics/carrier-labels.md` |
+| Merchants upload an Excel or CSV of many shipments: area and phone normalisation, duplicates, batch pricing | `logistics/bulk-shipment-upload.md` |
+| Delivering medicines or chilled and frozen goods: temperature loggers, excursions, quality hold and release | `logistics/cold-chain.md` |
+| Delivery success, first-attempt and on-time rates, RTO rate, driver scorecards and rankings | `logistics/courier-performance-kpis.md` |
+| Failed delivery attempts, customer reschedules to another day, how many attempts before returning to the merchant, fake attempts | `logistics/delivery-attempts-rescheduling.md` |
+| Customer picks a delivery window at checkout, slot capacity per area, cut-off times, slots filling up | `logistics/delivery-time-slots.md` |
+| Gig drivers keep cash and earn per trip: cash limit, daily netting, deposits by Fawry or InstaPay | `logistics/driver-cash-wallets.md` |
+| Dispatching riders for restaurant orders timed to the kitchen, batching, waits at the restaurant, iftar rush | `logistics/food-delivery-dispatch.md` |
+| Freight forwarder jobs: sea and air shipments, HBL/MBL, demurrage, buy and sell lines and real job profit | `logistics/freight-forwarding.md` |
+| Moving parcels between hubs and cities, bags and seals, manifests, missing or extra parcels on arrival, who holds the parcel now | `logistics/hubs-line-haul-manifests.md` |
+| International shipments through Egyptian customs: HS codes, documents, ACID, holds, duties and release before delivery | `logistics/international-customs.md` |
+| Delivering to pickup points or parcel lockers, compartment sizes, pickup codes, uncollected parcels | `logistics/pickup-points-lockers.md` |
+| Ride-hailing: matching riders to the nearest driver, offers that expire, surge, upfront fares, cancellation fees | `logistics/ride-hailing-dispatch.md` |
+| Optimising drivers' multi-stop routes with capacities, time windows and cash limits, then publishing them as assignments | `logistics/route-optimisation.md` |
+| Declared value and insurance fee, lost or damaged parcel claims, compensation caps and deadlines | `logistics/shipment-insurance-claims.md` |
+| Chargeable weight from dimensions, re-weighing at the hub and weight adjustment charges to merchants | `logistics/volumetric-weight-pricing.md` |
 
 ## Marketplaces
 
@@ -228,6 +348,20 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Customers rate and review products or vendors, "verified purchase" badge, one review per order item, edit or delete a review, average rating and count on the product page, fake reviews, vendor replies, rating recalculated after removal, "the average is wrong" | `marketplace/reviews-ratings.md` |
 | A buyer opens a dispute against a vendor (item not received, not as described, damaged, wrong item), both sides upload evidence, deadlines to respond, platform decides, refund full or partial, vendor payout held meanwhile, escalation, card chargebacks from the bank | `marketplace/disputes.md` |
 | Ordering marketplace search results: text relevance plus business rules (in stock first, vendor quality, rating, sales), sponsored or promoted listings, Arabic and Franco-Arabic queries ("ايفون", "iphone", "موبايل" vs "تليفون"), "why is this product first", "out-of-stock products at the top", "ads look like normal results" | `marketplace/search-ranking.md` |
+| Timed auctions on a marketplace: bids at the same moment, minimum increment, reserve and buy-it-now, last-second sniping, seller bidding on his own item, winner who never pays | `marketplace/auctions-bidding.md` |
+| The marketplace guarantees buyers a refund when an order never arrives or is not as described: eligibility window and cap, only on-platform payments, platform pays when the vendor can't, recovering from the vendor, serial claimers and collusion | `marketplace/buyer-protection.md` |
+| An OLX-style classifieds site: free and paid ads per category, bumps and featured ads, ads expiring, show-phone with scraping limits, duplicate ads, scam messages, mark as sold | `marketplace/classifieds.md` |
+| Marketplace-wide offers spanning vendors: cart thresholds, campaigns vendors join and co-fund, who pays the discount, vendor earnings, returns that break the threshold, inflated prices before the sale | `marketplace/cross-vendor-cart-promotions.md` |
+| A freelance marketplace where the client funds a milestone up front, the money is held until approval or auto-release, revisions, partial release or refund, stolen-card fund-and-approve fraud | `marketplace/freelance-escrow-milestones.md` |
+| A Wuzzuf-style job board: paid job posts, one application per job with a CV snapshot, CV database unlocks, candidates hiding from employers, fake jobs asking for fees, CV harvesting | `marketplace/job-boards.md` |
+| Who issues the tax invoice or e-receipt to the buyer on a marketplace: one document per vendor order in the vendor's name, VAT-registered and unregistered vendors, per-vendor numbering, submission under the vendor's credentials, credit notes | `marketplace/marketplace-tax-invoicing.md` |
+| Shipping a cart from vendors in different cities: fee per vendor parcel, free-shipping thresholds per vendor, platform carrier account vs vendor self-ship, label costs and re-weigh charges to vendors, pickups, return shipping fees | `marketplace/multi-vendor-shipping.md` |
+| Vendors pay to promote listings: campaigns with bid per click and daily budget, prepaid ad balance, charging each click once, invalid or competitor clicks, monthly ad-spend invoice with VAT | `marketplace/promoted-listings-ads.md` |
+| A B2B marketplace where a buyer posts a request for quotation, vendors send priced quotes before a deadline, sealed quotes, versioned quotes, awarding all or some lines, linked vendors faking competition | `marketplace/rfq-b2b.md` |
+| A marketplace where many providers sell time slots (cleaning, tutors, salons, technicians): booking and paying on the platform, provider accepts or cancels, no-shows, paying the provider after the service, providers taking customers off-platform | `marketplace/service-bookings-marketplace.md` |
+| Marketplace vendors uploading thousands of products or daily price and stock files: scoped to the vendor, sensitive fields to moderation, price and stock applied directly, image links fetched safely, fairness between vendors | `marketplace/vendor-catalog-bulk-upload.md` |
+| Measuring marketplace vendors (late shipment, cancellations, lost disputes), warnings, fines, search demotion, longer payout holding, suspension, appeals, excluding courier-caused delays | `marketplace/vendor-performance-penalties.md` |
+| Charging vendors a monthly plan, listing and other fees, netting fees from earnings or charging a card, and issuing the monthly platform tax invoice to each vendor with VAT | `marketplace/vendor-subscriptions-fees.md` |
 
 ## CRM and sales
 
@@ -284,3 +418,142 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Situation | File |
 |---|---|
 | Address to map point, nearest branch or driver, distance for delivery fees, service area, swapped lat/lng | `maps/geocoding-distance.md` |
+
+## Automotive (workshops, dealers, rentals)
+
+| Situation | File |
+|---|---|
+| Car showroom sales: reserve a chassis with a deposit, importer price changes before delivery, trade-in, bank loan or in-house installments with cheques, deliver only when paid, release the lien | `automotive/car-sales-installments.md` |
+| A workshop repairing cars paid by an insurer: approved amounts per line, depreciation and deductible the customer pays, supplementary approval for hidden damage, insurer paying less | `automotive/insurance-repair-claims.md` |
+| Spare parts that fit which car model, year and engine, OEM numbers typed many ways, replaced part numbers, aftermarket equivalents, wrong part issued to a job | `automotive/parts-compatibility.md` |
+| Remind customers their car is due for service by km or months, estimate when the car reaches the km, stop after a sale or a visit, recall campaigns | `automotive/service-reminders-mileage.md` |
+| Car records by VIN or chassis number, plate changes and owners over time, odometer readings and rollback, the same car entered twice | `automotive/vehicle-history.md` |
+| Workshop or service-centre job cards: estimate the customer approves, extra work found during repair, flat-rate labour, parts issued from the store to the job, release the car only when paid | `automotive/workshop-job-cards.md` |
+
+## Construction and contracting
+
+| Situation | File |
+|---|---|
+| Daily equipment hours from hour meters, hire billing with minimums, supplier invoice matching, fuel, charging owned equipment to projects | `construction/equipment-hours.md` |
+| Bill the client by progress claims: claimed vs engineer-certified amounts, client deductions, one invoice and e-invoice per certificate | `construction/progress-invoices-certificates.md` |
+| Construction project cost control: budget per cost code, commitments, actuals from the books, forecast at completion, margin, POC | `construction/project-costing-budget-actual.md` |
+| Construction BOQ: items, units, quantities and rates, Excel import, frozen contract version, lump-sum vs remeasured, overruns | `construction/projects-boq.md` |
+| Retention held and released at handover stages; bank letters of guarantee with expiry, extension, reduction and calling | `construction/retention-bonds.md` |
+| Site engineer's daily report: manpower, equipment, progress, delays, photos, offline capture, approval, locked evidence | `construction/site-daily-reports.md` |
+| Site asks for materials against budgeted quantities: approval, store transfer or purchase to site, issue to crews or subcontractors | `construction/site-material-requests.md` |
+| Certify subcontractor progress claims: cumulative quantities, retention, advance recovery, back-charges, statutory deductions, posting to payables | `construction/subcontractor-progress-claims.md` |
+| Price tenders we submit, and run sealed subcontractor bid packages: deadline, opening, comparison and award | `construction/tenders-bids.md` |
+| Contract changes after signing: priced quantity additions and omissions, new rates, approval, incorporation into the BOQ, time extension | `construction/variation-orders.md` |
+
+## Hotels and hospitality
+
+| Situation | File |
+|---|---|
+| Selling rooms on Booking.com or Expedia through a channel manager, OTA bookings when the hotel is full, walking a guest | `hospitality/channel-manager-overbooking.md` |
+| Front desk check-in, assigning room numbers, room not ready, check-out with an open balance, early departure | `hospitality/check-in-check-out.md` |
+| Group blocks for conferences, weddings or tour groups, rooming lists, cutoff release, attrition, master bill | `hospitality/group-bookings.md` |
+| Registering hotel guests' passports or national IDs, who may see them, the daily authority guest report, how long to keep scans | `hospitality/guest-registration-id.md` |
+| Housekeeping room status board, attendants on phones, inspection, out-of-order rooms, daily cleaning lists | `hospitality/housekeeping.md` |
+| Night audit: the hotel date did not change, posting room charges nightly, no-shows, end-of-day occupancy and revenue reports | `hospitality/night-audit.md` |
+| Hotel reservations and the guest bill (folio): posting charges, company pays room and guest pays extras, correcting a wrong charge | `hospitality/reservations-folio.md` |
+| Restaurant, bar or spa bill charged to the guest's room, room and name check, credit limit, charge after check-out | `hospitality/room-charge-pos.md` |
+| Hotel rooms per night by room type, rate plans and seasons, stop sell and minimum stay, a room sold twice | `hospitality/room-inventory-rates.md` |
+| Hotel service charge and VAT on room and restaurant bills, "++" vs inclusive prices, a tax rate change from a date | `hospitality/taxes-service-charge.md` |
+
+## Insurance
+
+| Situation | File |
+|---|---|
+| Insurance brokerage commission from insurers per line of business, on collected net premium, split with sub-agents, clawed back on cancellation, matching the insurer statement | `insurance/broker-commissions.md` |
+| Insurer or TPA claims: register the loss, check cover on the loss date, reserves and payments, payment limits per adjuster, suspicious claims, recoveries, reopen | `insurance/claims-workflow.md` |
+| Health insurer or TPA side: provider network and price lists, pre-approval requests, member eligibility, annual and category limits, waiting periods, approvals that expire | `insurance/medical-network-approvals.md` |
+| Insurer side car accident claims: surveyor report and photos, depreciation by part and car age, deductible, underinsurance, total loss and salvage, supplementary damage | `insurance/motor-claims-surveys.md` |
+| Insurance quote with an expiry, issuing the policy, premium with taxes, stamp duty and fees, cover start and end dates, the price changed after the quote | `insurance/policies-quotes.md` |
+| Insurance premium paid in installments, grace and notice, cancelling the policy for non-payment, earned vs paid premium, a claim or total loss with unpaid installments | `insurance/premium-installments.md` |
+| Change a policy mid-term (add driver, change car, raise sum insured), pro-rata premium, cancellation refund, renewal next year, back-dated changes | `insurance/renewals-endorsements.md` |
+| Which risks we accept, load, refer or decline, loadings and no-claims discount, underwriter authority limits and the referral queue | `insurance/underwriting-rules.md` |
+
+## Manufacturing
+
+| Situation | File |
+|---|---|
+| Process manufacturing by weight: formulas, scaling to the tank size, assay-adjusted actives, weighing tolerances, yield, QA release of the batch | `manufacturing/batch-process-recipes.md` |
+| Which finished batches used a supplier lot and who received them: multi-level genealogy, forward and backward trace, recall, mock recall drills | `manufacturing/lot-traceability-recall.md` |
+| Preventive maintenance by calendar or running hours, breakdown work orders, meter readings, spare parts, downtime that reduces capacity | `manufacturing/maintenance-cmms.md` |
+| What to make and buy for upcoming orders: MRP run, multi-level BOM explosion, lot sizes, lead times, planned orders and expedite messages | `manufacturing/material-requirements-planning.md` |
+| Cost of a manufactured unit, WIP account, labour and overhead from confirmations, closing an order whose cost differs from plan, variances | `manufacturing/production-costing.md` |
+| Production or work orders in a factory: release, issuing materials, backflush, partial receipts, over-production, cancelling after material went out | `manufacturing/production-orders.md` |
+| Load vs capacity per machine and day, shifts including night shifts, holidays, Gantt moves, finite slots without overlap, breakdowns pushing the plan | `manufacturing/production-scheduling-capacity.md` |
+| Inspecting produced batches before release, holding stock in quarantine, partial accept/reject, non-conformance reports and dispositions, CAPA | `manufacturing/quality-control-ncr.md` |
+| Normal vs abnormal production scrap, sellable scrap, rework loops, by-products at NRV and splitting joint cost between co-products | `manufacturing/scrap-rework-byproducts.md` |
+| Operators reporting good and scrap per step on tablets, offline shifts, night shifts, downtime, live production boards, OEE | `manufacturing/shop-floor-tracking.md` |
+| Sending material to an outside workshop to be made or processed, stock held at the vendor, per-piece service cost, shortages at the vendor, toll processing | `manufacturing/subcontract-manufacturing.md` |
+| Defining machines and lines, the steps a product goes through, setup vs run time, hourly machine and labour rates, routing versions | `manufacturing/work-centres-routing.md` |
+
+## Pharmacy
+
+| Situation | File |
+|---|---|
+| Controlled/narcotic drug register: every box in and out with prescription and patient, running balance, witness, daily count | `pharmacy/controlled-drugs-register.md` |
+| Pharmacy counter: Rx-only drugs need a prescription and the pharmacist's check, partial and monthly repeat fills, delivery orders | `pharmacy/dispensing.md` |
+| Drug list with active ingredients, finding exact substitutes, printed box price vs new price, importing a drug database | `pharmacy/drug-catalog-substitutes.md` |
+| Returning expired or short-dated medicines to the distributor: return window, credit percentage, partial acceptance, credit note | `pharmacy/expiry-returns-to-supplier.md` |
+| Insured customer at the pharmacy: copay at the counter, covered vs not covered drugs, contract discount, monthly limits, claims | `pharmacy/insurance-copay.md` |
+| Warn about drug interactions, allergies and duplicate ingredients from a licensed source, with pharmacist overrides and reasons | `pharmacy/interaction-warnings.md` |
+| Distributor bonus (10+1, free goods): receiving paid plus bonus units, real unit cost, missing bonus, returns with bonus | `pharmacy/purchase-bonus-items.md` |
+| Selling strips or single ampoules from a box: strip price from the box price, box-first pricing, non-splittable packs | `pharmacy/strip-box-unit-sales.md` |
+
+## Retail and branches
+
+| Situation | File |
+|---|---|
+| Different prices per branch or area, scheduled price changes, bulk rises, branch managers setting prices | `retail/branch-pricing.md` |
+| Closing the day: X and Z reports, Z numbers, reprints, late offline sales after the Z | `retail/cashier-shift-z-report.md` |
+| Regular customers buy on account at the shop: credit limit, pay at any branch, statement, freeze, charge notifications | `retail/customer-credit-ledger.md` |
+| Customer pays a deposit and the shop holds the goods until the rest is paid; part payments, cancel, expiry | `retail/layaway-deposits.md` |
+| Offers applied at the till: multi-buy, mix and match, time and branch windows, member prices, returns of promo items | `retail/pos-promotions.md` |
+| Customer returns or swaps goods at the shop counter: by receipt, refund to the original tender, exchange difference | `retail/pos-returns-exchanges.md` |
+| Shop or supermarket cashier: scan barcodes, split cash and card, park a basket, close the sale with stock and drawer | `retail/pos-sale-flow.md` |
+| Cashier changes a price or gives a manual discount: limits per role, manager PIN, below-cost guard, override report | `retail/price-override-permissions.md` |
+| Items sold by weight: scale labels with barcodes starting with 2, weight or price in the barcode, stock in grams | `retail/weighted-barcode-items.md` |
+
+## Travel and tours
+
+| Situation | File |
+|---|---|
+| Partner travel agencies booking on credit with a limit, net or commissionable prices, commission earned after travel and reversed on cancel | `travel/agent-b2b-commission.md` |
+| Tour operator hotel allotments and contracts: release days, season net rates, child policy, gala dinners, markup, selling on request | `travel/allotments-pricing.md` |
+| Hajj or Umrah programmes: quota, pilgrim files and passports, mahram and family rooming in Makkah and Madinah, visa status | `travel/hajj-umrah-groups.md` |
+| Booking hotels, transfers and cruises with suppliers for a customer's trip, on request vs confirmed, supplier API timeouts, vouchers | `travel/supplier-bookings.md` |
+| Supplier cancellation deadlines and penalties, "free until 18:00 hotel time", unpaid options to cancel in time, disputed penalty invoices | `travel/supplier-cancellation-penalties.md` |
+| Selling tour packages with fixed departure dates, seats and rooms, prices by room occupancy and child age, deposits and minimum group size | `travel/tour-packages-departures.md` |
+| Sending passenger lists and rooming lists to airlines, buses and hotels, last-minute changes, which fields each supplier sees | `travel/traveller-manifests.md` |
+| Handling customers' visa applications: document checklist per embassy, appointments, tracking passports held by the agency, refusals | `travel/visa-documents.md` |
+
+## Field service and maintenance
+
+| Situation | File |
+|---|---|
+| Walk-in phone, laptop or appliance repair: receiving the device, accessories and photos, lock code, diagnosis fee, estimate approval, pickup, uncollected devices | `field-service/repair-shop-intake.md` |
+| Annual maintenance contracts: covered assets, contract types, preventive visits, breakdown-call limits, parts caps, exclusions, renewals | `field-service/service-contracts-amc.md` |
+| The technician's end-of-visit report: work done, parts, photos, customer signature, refusal or absent customer, signing by link, PDF on WhatsApp | `field-service/service-reports-signature.md` |
+| Contracts promising on-site arrival or fix times: when clocks start and stop, GPS-verified arrival, customer-caused pauses, compliance reports, penalties | `field-service/sla-response-times.md` |
+| Planning technicians' days: customer visit windows, zone capacity, skills and certificates, travel time, leave, urgent jobs, double-booking | `field-service/technician-scheduling.md` |
+| Spare parts carried in technicians' vans: use at the site offline, negative van stock, refills from the store, returns, van counts, custody shortages | `field-service/van-stock-parts.md` |
+| Deciding if a call is free under manufacturer or workmanship warranty, exclusions, then claiming labour and parts back from the brand | `field-service/warranty-claims.md` |
+| Field service companies opening work orders from calls, dispatching technicians, the app sending on-the-way and arrived offline, second visits | `field-service/work-orders-dispatch.md` |
+
+## Memberships (gyms, clubs)
+
+| Situation | File |
+|---|---|
+| Members entering through a turnstile, card, QR, fingerprint or reception; expired or frozen members, passing the card back, gate working offline | `memberships/access-check-in.md` |
+| Gym or studio group classes with limited spots, booking windows, waitlist, late cancellation and no-show penalties, attendance, cancelled classes | `memberships/class-bookings.md` |
+| Renting padel, tennis or football courts by the hour with peak prices, member and guest prices, lights fee, players splitting, fixed weekly bookings | `memberships/court-rentals.md` |
+| One subscription for a family: primary plus spouse and children, prices per relation, age limits, adding or removing members mid-term | `memberships/family-memberships.md` |
+| Gym or club memberships with start and end dates, freezing for travel or injury, freeze limits, early return from a freeze, upgrading mid-term | `memberships/plans-freezes.md` |
+| Renewals paid in cash or InstaPay at reception, reminders before expiry, grace days, early or late renewal start, deposits and balances | `memberships/renewal-dunning.md` |
+| Salon or spa visits with several services by different staff, commission per service, discounts split across lines, tips, product sales, payouts | `memberships/salon-services-commissions.md` |
+| Prepaid packs of sessions or visits, which pack is used first, expiry, refunding a credit for a cancelled session, unused-part refunds | `memberships/session-credit-packages.md` |
+| Kids' football, swimming or martial-arts academies: groups by age and level, monthly fees, sibling discount, make-up sessions, cancellations | `memberships/sports-academies.md` |
+| Personal-training packages with one trainer, booking and confirming sessions, trainer paid per delivered session, trainer leaving mid-package | `memberships/training-packages-sessions.md` |
