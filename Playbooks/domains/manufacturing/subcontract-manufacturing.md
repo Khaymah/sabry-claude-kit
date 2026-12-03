@@ -20,13 +20,13 @@
 - Each vendor location is a `BranchId` the planner can read but nobody can sell from; sales and picking queries exclude locations of kind `Subcontractor`.
 - Receipt quantities are integers 1–10,000,000; the order's `ReceivedQuantity` rises by a guarded update `WHERE "ReceivedQuantity" + $q <= "OrderedQuantity" + "OverTolerance"` → else `409 OVER_RECEIPT`.
 - Orders, components, vendor locations and suppliers load through the tenant filter; another tenant's order id → `404`.
-- A component missing at the vendor location when a receipt consumes it → `409 OUT_OF_STOCK` naming it: record the missing shipment or the reconciliation first; the vendor location never goes negative.
+- A component missing at the vendor location when a receipt consumes it → `409 OUT_OF_STOCK` and the whole receipt rolls back: record the missing shipment or the reconciliation first; the vendor location never goes negative.
 
 ### Standard — adds
 
 - Component consumption per receipt is cumulative: target `ceil(QuantityPerUnit × Received × (10,000 + AllowedScrapBps) ÷ 10,000)` minus already consumed, so ten partial receipts consume exactly the allowance.
-- Output value = consumed components' cost (from the movements) + `ServicePriceMinor × quantity`; journal: debit `FinishedGoods`, credit `RawMaterials` (component cost) and `GoodsReceivedNotInvoiced` (service), posted once per receipt with `Purpose = 'SubcontractReceipt'` (`domains/accounting/general-ledger.md`).
-- The vendor's bill matches received quantity × agreed price; it clears `GoodsReceivedNotInvoiced`; a price difference goes to the purchase price variance, never back into stock already sold (`domains/inventory/inventory-valuation.md`). Withholding tax on the service follows `domains/accounting/withholding-tax-egypt.md` (confirm the rate with the accountant).
+- Output value = consumed components' cost (from the movements) + `ServicePriceMinor × quantity`; journal: debit `FinishedGoods`, credit `RawMaterials` (component cost) and `GoodsReceivedNotBilled` (service), posted once per receipt with `Purpose = 'SubcontractReceipt'` (`domains/accounting/general-ledger.md`).
+- The vendor's bill matches received quantity × agreed price; it clears `GoodsReceivedNotBilled`; a price difference is split as in `domains/inventory/inventory-valuation.md`: the share of units still on hand goes into the output's `ValueMinor` by a zero-quantity `CostAdjustment`, the share of units already sold to the COGS variance. Withholding tax on the service follows `domains/accounting/withholding-tax-egypt.md` (confirm the rate with the accountant).
 - Vendor stock statement: sent − consumed − returned = expected on hand at the vendor, per component; the vendor's count is entered as a reconciliation document; a shortage is charged back to the vendor (a debit note) or written off with approval (`domains/inventory/scrap-write-offs.md`); an excess is investigated, never auto-received.
 - Leftover material comes back by a transfer at cost; closing an order with material still at the vendor needs an explicit choice: return, keep for the next order, or reconcile.
 - Received goods may go to inspection first (`domains/manufacturing/quality-control-ncr.md`); rejected units are returned to the vendor for rework at no service charge, tracked on the same order.
@@ -43,14 +43,14 @@
 |---|---|
 | 1,000 m of fabric sent (base unit cm), 250 cm per shirt, 2% allowance; vendor returns 390 shirts | Consumes `ceil(250 × 390 × 10,200 ÷ 10,000)` = 99,450 cm (994.5 m); 5.5 m expected back or reconciled |
 | Second partial receipt of 10 shirts | Cumulative target 102,000 cm minus 99,450 consumed → consumes 2,550 cm |
-| Receipt of 420 shirts with fabric for 392 at the vendor | `409 OUT_OF_STOCK` on fabric; record a missing shipment or a reconciliation first |
+| Receipt of 420 shirts with fabric for 392 at the vendor (420 × 255 = 107,100 cm needed, 100,000 there) | `409 OUT_OF_STOCK`; nothing moves; record a missing shipment or a reconciliation first |
 | Receipt above ordered quantity plus tolerance | `409 OVER_RECEIPT`; nothing moves |
 | Vendor reports 3 m on hand when 5 m are expected | Reconciliation document: 2 m charged back or written off with approval; no silent adjustment |
-| Vendor bill at 26.00 per shirt, order at 25.00 | Bill posts; 1.00 × units to purchase price variance, not to stock already sold |
+| Vendor bill at 26.00 per shirt for 400 shirts, order at 25.00, 100 shirts still on hand | Difference 400.00: 100.00 into the shirts' `ValueMinor` (zero-quantity `CostAdjustment`), 300.00 to the COGS variance |
 | Picker tries to sell stock held at a subcontractor location | Not offered by availability; direct request → `409 OUT_OF_STOCK` |
 | Subcontract order id of another tenant | `404`; nothing received |
 | Data at 100× (300 vendors, 20,000 open orders, vendor statement for one vendor with 900 components) | Statement grouped in SQL by component over movements at that vendor location, indexed `(TenantId, BranchId, ProductId, CreatedAt)`; one query, not one per component |
-| Twice / parallel: receipt retried with the same `Idempotency-Key` | Receipt row unique; the replay returns the first result; no second consumption or output |
+| Twice / parallel: receipt retried with the same `Idempotency-Key` | Receipt row unique on `(TenantId, IdempotencyKey)`; the replay returns the first receipt id, no second consumption or output; same key with another order or quantity → `422 IDEMPOTENCY_KEY_REUSED` |
 | Twice / parallel: two receivers book the last 50 shirts | Guarded update on `ReceivedQuantity`: one succeeds, the other `409 OVER_RECEIPT` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -61,7 +61,11 @@ export async function ReceiveFromSubcontractor(Ctx: TCtx, OrderId: string, In: {
   return db.transaction(async (Tx) => {
     const [Receipt] = await Tx.insert(SubcontractReceipts).values({ TenantId: Ctx.TenantId, SubcontractOrderId: OrderId, Quantity: In.Quantity, IdempotencyKey: In.IdempotencyKey, CreatedBy: Ctx.UserId })
       .onConflictDoNothing().returning({ Id: SubcontractReceipts.Id })
-    if (!Receipt) return { Replayed: true }
+    if (!Receipt) {
+      const [Prior] = await Tx.select().from(SubcontractReceipts).where(and(eq(SubcontractReceipts.TenantId, Ctx.TenantId), eq(SubcontractReceipts.IdempotencyKey, In.IdempotencyKey)))
+      if (Prior.SubcontractOrderId !== OrderId || Prior.Quantity !== In.Quantity) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
+      return { Replayed: true, ReceiptId: Prior.Id }
+    }
     const [Order] = await Tx.update(SubcontractOrders).set({ ReceivedQuantity: sql`${SubcontractOrders.ReceivedQuantity} + ${In.Quantity}` })
       .where(and(eq(SubcontractOrders.TenantId, Ctx.TenantId), eq(SubcontractOrders.Id, OrderId), eq(SubcontractOrders.Status, "Open"), inArray(SubcontractOrders.ReceiveBranchId, Ctx.BranchIds),
         sql`${SubcontractOrders.ReceivedQuantity} + ${In.Quantity} <= ${SubcontractOrders.OrderedQuantity} + ${SubcontractOrders.OverTolerance}`))
@@ -86,18 +90,18 @@ export async function ReceiveFromSubcontractor(Ctx: TCtx, OrderId: string, In: {
     }
     const Service = Order.ServicePriceMinor * BigInt(In.Quantity)
     await ReceiveAtCost(Tx, { TenantId: Ctx.TenantId, BranchId: Order.ReceiveBranchId, VariantId: Order.OutputVariantId, Quantity: In.Quantity, TotalCostMinor: ComponentCost + Service, Reason: "Production", ReferenceType: "SubcontractReceipt", ReferenceId: Receipt.Id, UserId: Ctx.UserId })
-    const A = await MappedAccounts(Tx, Ctx.TenantId, ["FinishedGoods", "RawMaterials", "GoodsReceivedNotInvoiced"])
-    await PostDocument(Tx, Ctx.TenantId, { Type: "SubcontractReceipt", Id: Receipt.Id, Purpose: "SubcontractReceipt", Date: In.Today }, [
+    const A = await MappedAccounts(Tx, Ctx.TenantId, ["FinishedGoods", "RawMaterials", "GoodsReceivedNotBilled"])
+    if (ComponentCost + Service > 0n) await PostDocument(Tx, Ctx.TenantId, { Type: "SubcontractReceipt", Id: Receipt.Id, Purpose: "SubcontractReceipt", Date: In.Today }, [
       { AccountId: A.FinishedGoods, DebitMinor: ComponentCost + Service, CreditMinor: 0n },
       ...(ComponentCost > 0n ? [{ AccountId: A.RawMaterials, DebitMinor: 0n, CreditMinor: ComponentCost }] : []),
-      ...(Service > 0n ? [{ AccountId: A.GoodsReceivedNotInvoiced, DebitMinor: 0n, CreditMinor: Service }] : []),
+      ...(Service > 0n ? [{ AccountId: A.GoodsReceivedNotBilled, DebitMinor: 0n, CreditMinor: Service }] : []),
     ])
     return { Replayed: false, ReceiptId: Receipt.Id, ComponentCost, Service }
   })
 }
 ```
 
-The receipt insert is the idempotency guard; the guarded update locks the order row so parallel receipts compute the cumulative target in turn. Components are issued from the vendor location in variant order; a shortage there throws `409 OUT_OF_STOCK` and rolls back the receipt, the counter and the claim. Zero lines are skipped so `PostDocument` never sees a zero-amount line. `In.Today` is the tenant's local date; `GoodsReceivedNotInvoiced` is a mapping role the accountant assigns.
+The receipt insert is the idempotency guard; the guarded update locks the order row so parallel receipts compute the cumulative target in turn. Components are issued from the vendor location in variant order; a shortage there throws `409 OUT_OF_STOCK` and rolls back the receipt, the counter and the claim. Zero lines are skipped, and a receipt worth zero posts no journal, so `PostDocument` never sees a zero-amount line. `In.Today` is the tenant's local date; `GoodsReceivedNotBilled` is a mapping role the accountant assigns.
 
 Other stacks: ERPs call this "subcontracting PO with components provided"; whatever the tool, keep the vendor location as our stock and the consumption tied to receipts.
 

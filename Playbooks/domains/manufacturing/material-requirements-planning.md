@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- One run at a time per plant: `MrpRuns(Id, TenantId, BranchId, Status, InputsAsOf)` with a partial unique index `WHERE "Status" = 'Running'`; a second request → `409 MRP_RUN_IN_PROGRESS` (`backend/reliability/single-runner-leader.md`).
+- One run at a time per plant: `MrpRuns(Id, TenantId, BranchId, Status, InputsAsOf)` with a partial unique index on `(TenantId, BranchId) WHERE "Status" = 'Running'` and a `HeartbeatAt` the run refreshes each minute (a `Running` row silent for 10 minutes is set `Failed` before the next start); a second request → `409 MRP_RUN_IN_PROGRESS` (`backend/reliability/single-runner-leader.md`).
 - The run never writes `ProductionOrders`, `PurchaseOrders` or stock; it writes `MrpPlannedOrders` and `MrpMessages` with its `RunId`. Screens read the latest `Completed` run only, so a failed run shows nothing half-done.
 - Supply = on hand minus stock in `Quarantine` (`domains/manufacturing/quality-control-ncr.md`) + open purchase lines (ordered − received) + open production orders (planned − completed − scrapped) + transfers in transit. Demand = every open sales order line, forecast, and dependent demand. Reservations are not subtracted again: they are the same sales demand.
 - Quantities are integers in base units; dependent demand = `ceil((QuantityPerUnit × Qty × (10,000 + ScrapBps)) ÷ 10,000)`, using the BOM version active on the planned start date.
@@ -26,7 +26,7 @@
 
 - Low-level code: the deepest level at which an item appears in any active BOM, computed at the start of the run; a cycle fails the run with `BOM_CYCLE` naming the items (`backend/data/hierarchies-trees.md`).
 - Netting walks the planner's working days (`backend/data/working-days-holidays-calendar.md`) from today to the horizon (max 366 days); demand dated before today or on a non-working day falls on the next working day bucket that is not in the past.
-- Lot sizing per item: `LotForLot` (default), `Fixed` quantity, or minimum plus multiple (MOQ and pack size); the result is never below the net need.
+- Lot sizing per item: `LotForLot` (default), `Fixed` quantity, or minimum plus multiple (MOQ raised to the next pack multiple); the result is never below the net need.
 - Release date = need date minus lead time in working days (make: routing or fixed days; buy: the supplier's lead time); a release date before today is set to today with a `PastDue` / `Expedite` message, never silently in the past.
 - Messages compare real supply with need: `RescheduleIn`, `RescheduleOut`, `Cancel` (supply with no demand), `PastDue`.
 - Pegging: each planned order stores the top-level demands it covers (sales order line or forecast id), so the planner sees why it exists.
@@ -59,28 +59,40 @@
 
 ```ts
 type TLotRule = { Kind: "LotForLot" } | { Kind: "Fixed"; Quantity: number } | { Kind: "MinMultiple"; Min: number; Multiple: number }
-type TItemInput = { OnHand: number; SafetyStock: number; LeadDays: number; Rule: TLotRule; Gross: Map<string, number>; Receipts: Map<string, number> }
+type TSupply = { SupplyId: string; Day: number; Quantity: number }
+type TItemInput = { OnHand: number; SafetyStock: number; LeadDays: number; Rule: TLotRule; Gross: Map<string, number>; Supply: TSupply[] }
 type TPlanned = { NeedOn: string; ReleaseOn: string; Quantity: number; Expedite: boolean }
 
 export function LotSize(Net: number, R: TLotRule) {
   if (R.Kind === "LotForLot") return Net
   if (R.Kind === "Fixed") return Math.ceil(Net / R.Quantity) * R.Quantity
-  return Math.max(R.Min, Math.ceil(Net / R.Multiple) * R.Multiple)
+  return Math.ceil(Math.max(R.Min, Net) / R.Multiple) * R.Multiple
 }
 
 export function NetItem(WorkDays: string[], P: TItemInput) {
   const Planned: TPlanned[] = []
+  const Messages: { Kind: "RescheduleIn"; SupplyId: string; From: string; To: string }[] = []
+  const Due = [...P.Supply].sort((A, B) => A.Day - B.Day)
+  const Pulled = new Set<string>()
   let Projected = P.OnHand
+  let Next = 0
   for (let I = 0; I < WorkDays.length; I++) {
     const Day = WorkDays[I]
-    Projected += (P.Receipts.get(Day) ?? 0) - (P.Gross.get(Day) ?? 0)
+    for (; Next < Due.length && Due[Next].Day <= I; Next++) if (!Pulled.has(Due[Next].SupplyId)) Projected += Due[Next].Quantity
+    Projected -= P.Gross.get(Day) ?? 0
+    for (let J = Next; Projected < P.SafetyStock && J < Due.length; J++) {
+      if (Pulled.has(Due[J].SupplyId)) continue
+      Pulled.add(Due[J].SupplyId)
+      Projected += Due[J].Quantity
+      Messages.push({ Kind: "RescheduleIn", SupplyId: Due[J].SupplyId, From: WorkDays[Due[J].Day], To: Day })
+    }
     if (Projected >= P.SafetyStock) continue
     const Quantity = LotSize(P.SafetyStock - Projected, P.Rule)
     Projected += Quantity
     const Release = I - P.LeadDays
     Planned.push({ NeedOn: Day, ReleaseOn: WorkDays[Math.max(Release, 0)], Quantity, Expedite: Release < 0 })
   }
-  return { Planned, Projected }
+  return { Planned, Messages, Projected }
 }
 
 export function ExplodeDemand(Planned: TPlanned[], Lines: { ComponentId: string; QuantityPerUnit: number; ScrapBps: number }[], Into: Map<string, Map<string, number>>) {
@@ -93,7 +105,7 @@ export function ExplodeDemand(Planned: TPlanned[], Lines: { ComponentId: string;
 }
 ```
 
-`WorkDays[0]` is today's local date and the list holds only working days, so lead-time offsetting is an index subtraction. The run sorts items by low-level code, calls `NetItem` for each, and `ExplodeDemand` adds each make item's planned orders to its components' gross requirements before those components are netted. Inputs are validated when the planner saves them (lot quantities 1–10,000,000, lead days 0–366, `ScrapBps` 0–5,000); the pure functions get unit tests for every rule. Components' demand lands on the parent's release date, which is when material must be staged.
+`WorkDays[0]` is today's local date and the list holds only working days, so lead-time offsetting is an index subtraction; `Supply[].Day` is the index of the open order's due day in that list (past-due supply at 0, supply past the horizon left out). A shortage is covered first by pulling in later open supply (`RescheduleIn`), and only then by a new planned order. The run sorts items by low-level code, calls `NetItem` for each, and `ExplodeDemand` adds each make item's planned orders to its components' gross requirements before those components are netted. Inputs are validated when the planner saves them (lot quantities 1–10,000,000, lead days 0–366, `ScrapBps` 0–5,000); the pure functions get unit tests for every rule. Components' demand lands on the parent's release date, which is when material must be staged.
 
 Other stacks: commercial planners offer the same run; whatever computes it, keep the run id, the "suggestions only" rule and the snapshot of inputs.
 

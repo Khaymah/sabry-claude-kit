@@ -51,9 +51,9 @@
 | Tablet offline for 3 hours sends 60 events, two of them twice | Batch sorted by `Seq` and device time; duplicates return the first result; each event its own short transaction |
 | Device clock set to next year | `400 VALIDATION_FAILED` on `EndedAt`; event kept on the tablet for the operator to fix |
 | Barcode of another tenant's production order scanned | `404`; no hint the order exists |
-| Data at 100× (300 tablets, 20 events/s, 40 million confirmations a year) | Each event touches one order row and two operation rows by primary key; confirmations indexed `(TenantId, ProductionOrderOperationId)` and `(TenantId, WorkCentreId, ShiftDate)`; partitioned by month at Advanced; boards read counters |
+| Data at 100× (300 tablets, peaks of 20 events/s, 40 million confirmations a year) | Each event touches one order row and two operation rows by primary key; confirmations indexed `(TenantId, ProductionOrderOperationId)` and `(TenantId, WorkCentreId, ShiftDate)`; partitioned by month at Advanced; boards read counters |
 | Twice / parallel: two operators confirm the last 50 units of step 20 at once | Order row lock serialises them; the second sees 0 available and gets `409 QUANTITY_EXCEEDS_PREVIOUS` |
-| Twice / parallel: the same `ClientEventId` sent from two retries at once | Unique index lets one insert win; the other returns `Replayed` with no counter change |
+| Twice / parallel: the same `ClientEventId` sent from two retries at once, or again after the order completed | Unique index on `(TenantId, ClientEventId)` lets one insert win; the other returns `Replayed` with the first confirmation's id and no counter change |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -68,13 +68,18 @@ export async function ConfirmOperation(Ctx: TCtx, OperationId: string, In: TConf
       .from(ProductionOrders).where(and(eq(ProductionOrders.TenantId, Ctx.TenantId), eq(ProductionOrders.Id, Op.OrderId), inArray(ProductionOrders.BranchId, Ctx.BranchIds)))
       .for("update") : []
     if (!Op || !Order) throw new AppError("OPERATION_NOT_FOUND", 404)
-    if (Order.Status !== "Released" && Order.Status !== "InProgress") throw new AppError("ORDER_NOT_RELEASED", 409)
     const [Claim] = await Tx.insert(OperationConfirmations).values({
       TenantId: Ctx.TenantId, ProductionOrderOperationId: OperationId, EmployeeId: In.EmployeeId, WorkCentreId: Op.WorkCentreId,
       GoodQuantity: In.Good, ScrapQuantity: In.Scrap, ScrapReasonCode: In.ScrapReasonCode, SetupMinutes: In.SetupMinutes, RunMinutes: In.RunMinutes,
       StartedAt: In.StartedAt, EndedAt: In.EndedAt, ShiftDate: In.ShiftDate, ClientEventId: In.ClientEventId,
     }).onConflictDoNothing().returning({ Id: OperationConfirmations.Id })
-    if (!Claim) return { Replayed: true }
+    if (!Claim) {
+      const [Prior] = await Tx.select({ Id: OperationConfirmations.Id, OperationId: OperationConfirmations.ProductionOrderOperationId }).from(OperationConfirmations)
+        .where(and(eq(OperationConfirmations.TenantId, Ctx.TenantId), eq(OperationConfirmations.ClientEventId, In.ClientEventId)))
+      if (Prior.OperationId !== OperationId) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
+      return { Replayed: true, ConfirmationId: Prior.Id }
+    }
+    if (Order.Status !== "Released" && Order.Status !== "InProgress") throw new AppError("ORDER_NOT_RELEASED", 409)
     const [Prev] = await Tx.select({ Good: ProductionOrderOperations.GoodQuantity }).from(ProductionOrderOperations)
       .where(and(eq(ProductionOrderOperations.TenantId, Ctx.TenantId), eq(ProductionOrderOperations.ProductionOrderId, Op.OrderId),
         lt(ProductionOrderOperations.Seq, Op.Seq), eq(ProductionOrderOperations.IsReportingPoint, true)))
@@ -95,7 +100,7 @@ export async function ConfirmOperation(Ctx: TCtx, OperationId: string, In: TConf
 }
 ```
 
-Input bounds, the scrap reason and the device-time checks run at the edge before this call; `ShiftDate` is computed server-side from the work centre's calendar. The order row lock comes before the reads that decide the write, and all neighbouring-step changes take the same lock, so the guard sees committed counts. A thrown `409` rolls back the claim, so the tablet can retry the same `ClientEventId` after fixing it. Cost entries and the SSE event are written in the same transaction (omitted).
+Input bounds, the scrap reason and the device-time checks run at the edge before this call; `ShiftDate` is computed server-side from the work centre's calendar. The order row lock comes before the reads that decide the write, and all neighbouring-step changes take the same lock, so the guard sees committed counts. A resent event is answered from the stored claim before the status check, so a tablet syncing after the order completed still gets its replay. A thrown `409` rolls back the claim, so the tablet can retry the same `ClientEventId` after fixing it. Cost entries and the SSE event are written in the same transaction (omitted).
 
 Other stacks: MES products expose the same "confirmation" object; integrate per confirmation id, never per order total.
 

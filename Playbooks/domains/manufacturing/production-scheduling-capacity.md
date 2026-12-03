@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Night shift 22:00–06:00 on the last Thursday of October (DST ends) | 9 hours of capacity (minus breaks); on the April change night, 7 hours |
-| Shift starting 00:30 on the night clocks jump to 01:00 | The local time does not exist; Postgres resolves it forward; the shift shows 30 minutes shorter, never an error |
+| Shift 00:30–08:30 on the night clocks jump from 00:00 to 01:00 | 00:30 does not exist; Postgres reads it with the pre-change offset (= 01:30 summer time), so the shift is 7 real hours, never an error |
 | 2 machines, two 8-hour shifts with 30-minute breaks, utilisation 9,000 bps | `(450 + 450) × 2 × 0.9` = 1,620 minutes on that day |
 | Operation of 14 hours on a work centre with 8-hour shifts | Split into slot parts across shifts; parts share the order operation id |
 | Eid declared after the schedule was built | Operations on those days flagged `NeedsReschedule`; capacity report shows zero for them |
@@ -78,12 +78,13 @@ export async function MoveSlot(Tx: TTx, TenantId: string, SlotId: string, Versio
   if (!(EndAt > StartAt) || EndAt.getTime() - StartAt.getTime() > 7 * 86_400_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "EndAt", Code: "invalid_range" }])
   try {
     const Rows = await Tx.execute(sql`
-      UPDATE "ScheduledOperations" SET "Slot" = tstzrange(${StartAt}, ${EndAt}, '[)'), "Version" = "Version" + 1
+      UPDATE "ScheduledOperations" SET "Slot" = tstzrange(${StartAt.toISOString()}::timestamptz, ${EndAt.toISOString()}::timestamptz, '[)'), "Version" = "Version" + 1
       WHERE "TenantId" = ${TenantId} AND "Id" = ${SlotId} AND "Version" = ${Version} AND NOT "IsFrozen"
       RETURNING "Version"`)
     if (Rows.length > 0) return Rows[0]
   } catch (E) {
-    if ((E as { code?: string }).code === "23P01") throw new AppError("SLOT_TAKEN", 409)
+    const Pg = E as { code?: string; cause?: { code?: string } }
+    if ((Pg.cause?.code ?? Pg.code) === "23P01") throw new AppError("SLOT_TAKEN", 409)
     throw E
   }
   const Current = await Tx.execute(sql`SELECT "Slot", "Version", "IsFrozen" FROM "ScheduledOperations" WHERE "TenantId" = ${TenantId} AND "Id" = ${SlotId}`)
@@ -92,7 +93,7 @@ export async function MoveSlot(Tx: TTx, TenantId: string, SlotId: string, Versio
 }
 ```
 
-`From`–`To` is validated to at most 366 days and `Zone` comes from the tenant row, not the request. A failed statement aborts the transaction in Postgres, so `MoveSlot` runs in its own transaction (or a savepoint) when the caller wants to continue after `SLOT_TAKEN`. Downtime is subtracted from these minutes in the load report by a second grouped query on the downtime table.
+`From`–`To` is validated to at most 366 days and `Zone` comes from the tenant row, not the request. drizzle-orm 0.44+ wraps driver errors, so the PostgreSQL code is read from `cause` first; dates are passed as ISO strings with `::timestamptz` because the postgres driver rejects a raw `Date` in a `sql` template. A failed statement aborts the transaction in Postgres, so `MoveSlot` runs in its own transaction (or a savepoint) when the caller wants to continue after `SLOT_TAKEN`. Downtime is subtracted from these minutes in the load report by a second grouped query on the downtime table.
 
 Other stacks: APS tools do finite scheduling better at scale; keep the exclusion constraint as the last guard even when an external solver proposes the plan.
 

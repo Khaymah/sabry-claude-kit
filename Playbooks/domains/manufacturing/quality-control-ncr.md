@@ -2,7 +2,7 @@
 
 - **Situation:** in-process and final inspection of what the factory makes ("مراقبة الجودة", "QC"), holding a batch until the lab approves it, sampling, results out of spec, rejecting part of a lot, non-conformance reports ("تقرير عدم مطابقة"), use-as-is / rework / scrap / return-to-supplier decisions, corrective actions (CAPA), certificates of analysis, "the warehouse shipped a batch QC had not released".
 - **Skip when:** inspecting purchased goods at the door before they become stock: `domains/inventory/receiving-quality-inspection.md` (its rejections can still open an NCR here); nobody inspects formally and defects are just scrapped at the machine (`domains/manufacturing/scrap-rework-byproducts.md`); customer complaints with no product disposition are support tickets (`domains/support/helpdesk-tickets.md`).
-- **Decision:** produced stock that needs inspection lands in a hold state that picking and MRP cannot use (a `Quarantine` batch status for lot-tracked items, a quarantine location in the plant for the rest), an inspection lot records results per characteristic against the plan's limits, and a usage decision by a QA user who did not produce the lot moves the accepted quantity to usable stock and opens an NCR for the rejected quantity; every NCR disposition is executed through ordinary stock documents and the NCR closes only when dispositions cover its quantity and any required CAPA is verified. Sampling tables, limits, severities and who may decide come from the owner's QA manager.
+- **Decision:** produced stock that needs inspection lands in a quarantine location of the plant that picking and MRP cannot use (lot-tracked output keeps its `BatchId` there), an inspection lot records results per characteristic against the plan's limits, and a usage decision by a QA user who did not produce the lot moves the accepted quantity to usable stock and opens an NCR for the rejected quantity; every NCR disposition is executed through ordinary stock documents and the NCR closes only when dispositions cover its quantity and any required CAPA is verified. Sampling tables, limits, severities and who may decide come from the owner's QA manager.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Held stock is never sellable or issuable: lot-tracked items use `Batches.Status = 'Quarantine'`, which the FEFO pick already excludes (`domains/inventory/batches-expiry.md`); other items are received into a quarantine location (a `BranchId` of kind `Quarantine` in the plant) and released by a transfer at cost.
+- Held stock is never sellable or issuable: output needing inspection is received into a quarantine location (a `BranchId` of kind `Quarantine` in the plant) and released by a transfer at cost, so a lot can be split 940 accepted / 60 rejected. A whole batch held after release (complaint, recall) is flagged `Batches.Status = 'Quarantine'`, which the FEFO pick already excludes (`domains/inventory/batches-expiry.md`).
 - The usage decision is a guarded `Open → Decided` update; accepted + rejected must equal the lot quantity → else `400 VALIDATION_FAILED`; a decided lot → `409 LOT_ALREADY_DECIDED`.
 - The user who produced or received the lot cannot decide it → `403 SELF_APPROVAL_FORBIDDEN` (`backend/workflows/approvals.md`); the QA role is checked on the server (`backend/auth/rbac.md`).
 - Lots, NCRs and plans load through the tenant filter; an NCR or lot id of another tenant → `404`.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Picker tries to pick a batch still in `Quarantine` | Not offered by the FEFO query; a forced pick by id → `409 OUT_OF_STOCK` |
+| Picker tries to pick an uninspected batch, or one flagged `Quarantine` | It sits in the quarantine location or is excluded by the FEFO query; a forced pick by id at the selling branch → `409 OUT_OF_STOCK` |
 | Lot of 1,000: 940 accepted, 60 rejected | 940 transferred at cost to usable stock; NCR for 60 opened; lot `Decided` |
 | Accepted 900 + rejected 60 on a lot of 1,000 | `400 VALIDATION_FAILED`: decisions must cover 1,000 |
 | The operator who produced the batch tries to accept it | `403 SELF_APPROVAL_FORBIDDEN` |
@@ -58,7 +58,7 @@
 
 ```ts
 export async function DecideLot(Ctx: TCtx, LotId: string, In: { Accepted: number; Rejected: number; DefectCode?: string; Today: string }) {
-  if (![In.Accepted, In.Rejected].every((N) => Number.isSafeInteger(N) && N >= 0 && N <= 10_000_000) || (In.Rejected > 0 && !In.DefectCode)) throw new AppError("VALIDATION_FAILED", 400)
+  if (![In.Accepted, In.Rejected].every((N) => Number.isSafeInteger(N) && N >= 0 && N <= 10_000_000) || (In.Rejected > 0 && !In.DefectCode)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Accepted", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
     const [Lot] = await Tx.update(InspectionLots).set({ Status: "Decided", AcceptedQuantity: In.Accepted, RejectedQuantity: In.Rejected, DecidedBy: Ctx.UserId, DecidedAt: sql`now()` })
       .where(and(eq(InspectionLots.TenantId, Ctx.TenantId), eq(InspectionLots.Id, LotId), eq(InspectionLots.Status, "Open"),

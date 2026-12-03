@@ -261,3 +261,11 @@
 - (rv:perf1) TRAPS.md candidates: pg-boss poll-bound worker throughput; GIN bitmap scan ignores LIMIT (reads every match); JS Date keyset cursor on microsecond timestamptz loops
 - (rv:perf1) TRAPS candidates: pg-boss worker throughput is capped by `pollingIntervalSeconds`; a GIN bitmap scan reads every match before `LIMIT`; a JS `Date` keyset cursor on a microsecond `timestamptz` never advances (use `timestamptz(3)`). Two cache key formats in use (`v1:t:…` vs `<Env>:<Version>:t:…`): pick one.
 - (rv:devops2) `Stacks/Database.md` and `backend/reliability/kill-switches.md` disagree on the NOTIFY channel (`"SystemSettings"` vs `system_settings`). TRAPS candidates: Next.js exits 143 on SIGTERM (`SuccessExitStatus=143`); `live-restore` does not keep systemd-supervised containers up.
+- (rv:manuf) domains/inventory/stock-ledger.md: add reasons MaterialReturn and zero-quantity CostAdjustment (used by production-orders, production-costing, subcontract)
+- (rv:manuf) domains/inventory/assembly-bom.md: production order statuses InProgress and Closed added by production-orders.md
+- (rv:manuf) domains/accounting/chart-of-accounts.md: register roles WorkInProgress, RawMaterials, FinishedGoods, AbsorbedLabour, AbsorbedOverhead, ProductionVariance, ScrapLoss (GoodsReceivedNotBilled already in the inv followup)
+- (rv:manuf) domains/inventory/inventory-valuation.md: IssueAtAverage's OUT_OF_STOCK carries no variant id; adding Details {VariantId} would let production show which component is short
+- (rv:manuf) OWNER: Accountant: actual (planned-cost receipts + settlement at close) vs standard costing default for production
+- (rv:manuf) OWNER: Accountant: withholding tax rate on subcontract services
+- (rv:manuf) OWNER: Accountant: rename of the new production AccountMappings roles if the chart uses other names
+- (rv:manuf) OWNER: Lawyer/QA: recall notification duties and mock-recall time targets

@@ -28,7 +28,7 @@
 - Weighing tolerance per ingredient (`TolerancePlusBps`, `ToleranceMinusBps`, default ±100 = 1%); a weight outside → `409 OUT_OF_TOLERANCE`; a supervisor other than the weigher can accept it with a reason, audited (`backend/data/audit-log.md`).
 - Liquids are stored by weight; volume input converts with the lot's density as an integer (grams per litre): 100 L at 920 g/L = 92,000 g.
 - Expected yield range per formula (e.g. 9,700–10,000 bps of input weight); output outside it puts the batch in quarantine and opens a deviation NCR (`domains/manufacturing/quality-control-ncr.md`).
-- The output batch is received with `Batches.Status = 'Quarantine'`, a manufacture date (the local date the batch started, unless the owner states another rule) and an expiry = manufacture date + shelf-life months, end-of-month clamped; QA release makes it `Active`.
+- The output batch is received into the plant's quarantine location with its `BatchId` (`domains/manufacturing/quality-control-ncr.md`), a manufacture date (the local date the batch started, unless the owner states another rule) and an expiry = manufacture date + shelf-life months, end-of-month clamped; QA release transfers it to usable stock.
 - Genealogy: every ingredient lot and the output lot are linked through the order (`domains/manufacturing/lot-traceability-recall.md`).
 
 ### Advanced — adds
@@ -44,7 +44,7 @@
 | Formula of 500,000 g scaled to 730,000 g | Non-QS ingredients scaled half-up; QS takes the difference; lines sum to exactly 730,000 g |
 | Formula without a QS ingredient scaled to an odd total | Largest remainder; sum exact; no ingredient off by more than 1 g from its exact share |
 | Active needs 10,000 g at 100%, lot assay 9,850 bps | Weigh `ceil(10,000 × 10,000 ÷ 9,850)` = 10,153 g; QS reduced by 153 g; total unchanged |
-| Active weighed from two lots with different assays | Each lot's line adjusted by its own assay; potency adds up to the target |
+| Active of 10,000 g at 100% weighed from two lots: 6,000 g of active from a 9,850 bps lot, 4,000 g from a 9,900 bps lot | Each weighing line converted by its own lot's assay: 6,092 g + 4,041 g; QS reduced by 133 g |
 | Weighed 10,240 g against target 10,000 g with ±1% | `409 OUT_OF_TOLERANCE`; supervisor (not the weigher) may accept with a reason |
 | Recipe still `Draft` when the order is released | `409 RECIPE_NOT_APPROVED` |
 | Output 9,400 bps of input, range 9,700–10,000 | Batch received in `Quarantine`; deviation NCR opened; not sellable |

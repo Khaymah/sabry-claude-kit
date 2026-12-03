@@ -59,7 +59,7 @@
 
 ```ts
 export async function RecordMeterReading(Ctx: TCtx & { Zone: string }, AssetId: string, In: { ReadingTenths: number; ReadAt: Date }) {
-  if (!Number.isSafeInteger(In.ReadingTenths) || In.ReadingTenths < 0 || In.ReadingTenths > 10_000_000_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "ReadingTenths", Code: "out_of_range" }])
+  if (!Number.isSafeInteger(In.ReadingTenths) || In.ReadingTenths < 0 || In.ReadingTenths > 1_000_000_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "ReadingTenths", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
     const [Asset] = await Tx.select().from(MaintenanceAssets)
       .where(and(eq(MaintenanceAssets.TenantId, Ctx.TenantId), eq(MaintenanceAssets.Id, AssetId), inArray(MaintenanceAssets.BranchId, Ctx.BranchIds)))

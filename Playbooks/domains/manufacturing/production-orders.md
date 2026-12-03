@@ -21,7 +21,7 @@
 - Stock moves only through `IssueAtAverage` / `ReceiveAtCost` (`domains/inventory/inventory-valuation.md`) with `Reason` `Consumption` (issue), `MaterialReturn` (back to store) or `Production` (receipt); `ReferenceType` names the document line that caused it, so two partial issues of one component are two movements under the unique key of `domains/inventory/stock-ledger.md`.
 - Quantities are integers in base units (`backend/data/units-of-measure.md`); good and scrap quantities 0–10,000,000 each, not both 0 → else `400 VALIDATION_FAILED`.
 - Order, line, component and branch ids load through the tenant filter and the user's allowed branches; a foreign id → `404`.
-- A component short at issue or backflush → `409 OUT_OF_STOCK` naming it; the whole document rolls back, never a silent partial issue.
+- A component short at issue or backflush → `409 OUT_OF_STOCK`; the whole document rolls back, never a silent partial issue.
 
 ### Standard — adds
 
@@ -48,13 +48,13 @@
 | Release of an order whose BOM is `Draft` or `Obsolete` | `409 BOM_NOT_ACTIVE`; order stays `Draft` |
 | Receipt of 400 on an order of 1,000 | `CompletedQuantity` 400, status `InProgress`, backflush for 400 units; output stock +400 at planned cost |
 | Receipt of 1,030 total with `OverTolerance` 20 | The receipt that crosses 1,020 gets `409 OVER_COMPLETION`; nothing moves |
-| Backflush component short at a receipt | `409 OUT_OF_STOCK` with the component id; no receipt, no output, no other consumption |
+| Backflush component short at a receipt | `409 OUT_OF_STOCK`; the transaction rolls back: no receipt, no output, no other consumption |
 | 3 receipts of 333, 333, 334 with a component of 1 g per unit plus 10 g planned scrap | Backflushed 337, 336, 337 g; total 1,010 g exactly |
 | Cancel an order after 200 kg of flour were issued | `409 ORDER_HAS_ISSUES` until a material return brings the net issue to 0 |
 | Material return of more than was issued for that line | `409 RETURN_EXCEEDS_ISSUED`; guarded update matched no row |
 | Production order id of another tenant, or a branch outside the user's list | `404`; nothing read or written |
 | Data at 100× (5,000 open orders, BOMs of 300 lines, 50 receipts/min) | Backflush selects only that order's `Backflush` lines on `(TenantId, ProductionOrderId)`, components issued in id order; order list keyset-paginated on `(TenantId, Status, DueDate, Id)`, max 100 per page |
-| Twice / parallel: tablet retries a receipt with the same `Idempotency-Key` | Receipt insert hits the unique key; the existing receipt is returned; no second movement |
+| Twice / parallel: tablet retries a receipt with the same `Idempotency-Key` | Receipt insert hits the unique key; the existing receipt id is returned, no second movement; the same key with another order or quantity → `422 IDEMPOTENCY_KEY_REUSED` |
 | Twice / parallel: two receipts of 600 on an order of 1,000 | Order row locked by the first guarded update; the second re-checks and gets `409 OVER_COMPLETION` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,7 +66,11 @@ export async function RecordReceipt(Ctx: TCtx, OrderId: string, In: { Good: numb
   return db.transaction(async (Tx) => {
     const [Receipt] = await Tx.insert(ProductionReceipts).values({ TenantId: Ctx.TenantId, ProductionOrderId: OrderId, GoodQuantity: In.Good, ScrapQuantity: In.Scrap, IdempotencyKey: In.IdempotencyKey, CreatedBy: Ctx.UserId })
       .onConflictDoNothing().returning({ Id: ProductionReceipts.Id })
-    if (!Receipt) return { Replayed: true }
+    if (!Receipt) {
+      const [Prior] = await Tx.select().from(ProductionReceipts).where(and(eq(ProductionReceipts.TenantId, Ctx.TenantId), eq(ProductionReceipts.IdempotencyKey, In.IdempotencyKey)))
+      if (Prior.ProductionOrderId !== OrderId || Prior.GoodQuantity !== In.Good || Prior.ScrapQuantity !== In.Scrap) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
+      return { Replayed: true, ReceiptId: Prior.Id }
+    }
     const [Order] = await Tx.update(ProductionOrders).set({
       CompletedQuantity: sql`${ProductionOrders.CompletedQuantity} + ${In.Good}`,
       ScrappedQuantity: sql`${ProductionOrders.ScrappedQuantity} + ${In.Scrap}`, Status: "InProgress",

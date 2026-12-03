@@ -54,7 +54,7 @@
 | Confirmation of 7 minutes at 95.00/hour | `7 × 60 × 9500 ÷ 3600` = 1,108.33 → 1,108 piastres half-up, posted once |
 | Component average changed between issue and close | Issue cost stays as recorded on the movement; close uses entries, not today's average |
 | Order closed in May for production in April (April closed) | Settlement dated in May; April's WIP and COGS unchanged |
-| Close requested while a receipt is still being posted | Close locks the order row; it runs after the receipt commits and includes it |
+| Close requested while a material return or labour confirmation is still being posted | Both lock the order row; close waits for the commit, and its WIP sum (a new statement) includes that entry |
 | Mapping for `WorkInProgress` missing | `422 ACCOUNT_MAPPING_MISSING`; the issue or close does not happen |
 | User without `Inventory.ViewCost`, or another tenant's order id | Cost fields removed / `404` |
 | Data at 100× (20,000 open orders, 30 million cost entries) | WIP per order from entries indexed `(TenantId, ProductionOrderId)`; month-end check groups by order once; posting batches summary rows per account |

@@ -66,6 +66,7 @@ export async function RecallForward(Ctx: TCtx, RootBatchId: string, Reason: stri
         .where(and(eq(Recalls.TenantId, Ctx.TenantId), eq(Recalls.RootBatchId, RootBatchId), eq(Recalls.Status, "Active")))
       return { RecallId: Existing.Id, Existing: true }
     }
+    await Tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     const Hit = await Tx.execute(sql`
       WITH RECURSIVE T("BatchId") AS (
         SELECT "Id" FROM "Batches" WHERE "TenantId" = ${Ctx.TenantId} AND "Id" = ${RootBatchId}
@@ -87,7 +88,7 @@ export async function RecallForward(Ctx: TCtx, RootBatchId: string, Reason: stri
 }
 ```
 
-The trace and the status change are one statement, so no batch made from the root can be picked between "find" and "block". The insert of the active recall is the idempotency guard; a missing or foreign root rolls it back with `404`. Reservations are released by a job because picks already ignore recalled batches; correctness does not wait for it. A recall that must also hold everything made from an input still in WIP relies on the open-order flag, not on this statement. The `= ANY` cycle guard is unnecessary because `UNION` drops rows already produced.
+The trace and the status change are one statement, so no batch made from the root can be picked between "find" and "block". The insert of the active recall is the idempotency guard; a missing or foreign root rolls it back with `404`. Reservations are released by a job because picks already ignore recalled batches; correctness does not wait for it. A recall that must also hold everything made from an input still in WIP relies on the open-order flag, not on this statement. No path array or cycle guard is needed: `UNION` drops batches already produced (tested with a rework loop X → X2 → X).
 
 Other stacks: graph databases are not needed; two indexed link tables and a recursive CTE trace millions of rows in Postgres.
 

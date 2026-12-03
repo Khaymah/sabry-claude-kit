@@ -44,14 +44,14 @@
 | Actual scrap 10 when 20 were expected | Abnormal 0, never negative; the saving shows in the order's variance |
 | 40 kg of aluminium offcuts recovered, NRV 85.00/kg on that date | Scrap item +40 kg at 3,400.00; WIP credited 3,400.00 |
 | By-product with no NRV row for the receipt date | `409 NRV_PRICE_MISSING`; nothing received |
-| By-product credit 12,000.00 on an order whose WIP is 10,000.00 | Credit capped at 10,000.00, 2,000.00 to `ProductionVariance`, order flagged |
+| By-product credit 12,000.00 on an order whose WIP is 10,000.00 | By-product stock at 12,000.00; WIP credited 10,000.00 (to zero), 2,000.00 credited to `ProductionVariance`; main output at zero cost, order flagged |
 | Co-product keys 6,000 + 3,000 bps | `400 VALIDATION_FAILED`: shares must sum to 10,000 |
 | Joint cost 1,000.01 split 3,333 / 3,333 / 3,334 bps (main last) | 333.30 + 333.30 + 333.41 = 1,000.01 exactly |
 | A unit reworked twice fails again | `409 REWORK_LIMIT`; scrap it or open an NCR |
 | Reworked units confirmed as good, then counted again at the final receipt | Good count at the operation rose once per unit; the receipt cap (`OVER_COMPLETION`) blocks double counting |
 | Scrap reason code or by-product variant of another tenant | `404`; nothing saved |
 | Data at 100× (2 million scrap confirmations a year, scrap Pareto by reason and machine) | Nightly rollup into `(TenantId, WorkCentreId, ReasonCode, ShiftDate)` totals; the report reads the rollup, never raw confirmations |
-| Twice / parallel: by-product receipt retried with the same receipt id | Movement unique key `(ProductionReceipt, ReceiptId, Variant, Branch, Production)` absorbs it; one NRV credit |
+| Twice / parallel: by-product receipt retried after a timeout | The receipt's `(TenantId, IdempotencyKey)` returns the stored receipt before any movement; a movement re-sent anyway hits the unique key `(ProductionReceipt, ReceiptId, Variant, Branch, Production)` → `409 MOVEMENT_CONFLICT`, rolled back; one NRV credit |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -73,7 +73,7 @@ export function AllocateJointCost(WipMinor: bigint, Outputs: TOutput[]) {
   const Joint = WipMinor - Credit + Excess
   let Given = 0n
   for (const O of Shares.filter((O) => O.Kind === "CoProduct")) {
-    const Part = (Joint * BigInt(O.ShareBps)) / 10_000n
+    const Part = O.Quantity > 0 ? (Joint * BigInt(O.ShareBps)) / 10_000n : 0n
     Result.set(O.VariantId, Part)
     Given += Part
   }
@@ -91,7 +91,7 @@ export async function ReceiveOutputs(Tx: TTx, Ctx: TCtx, Order: { BranchId: stri
 }
 ```
 
-`AllocateJointCost` is pure, so the 10,000-bps rule, the NRV cap and the exact-sum property each get a unit test. When by-products exceed WIP the main and co-products share zero joint cost, and the excess is returned for the `ProductionVariance` line of the same journal. Outputs are received in variant-id order so two receipts lock levels rows in the same order. Quantities are validated at the edge (integers 0–10,000,000); NRV comes from the dated table, never from the request body.
+A co-product order receives all its outputs in one final receipt with `WipMinor` = the order's WIP balance read under the order row lock, which takes WIP to zero; a co-product with zero output gets no share, so the main product absorbs it. `AllocateJointCost` is pure, so the 10,000-bps rule, the NRV cap and the exact-sum property each get a unit test. When by-products exceed WIP the main and co-products share zero joint cost, and the excess is returned for the `ProductionVariance` line of the same journal. Outputs are received in variant-id order so two receipts lock levels rows in the same order. Quantities are validated at the edge (integers 0–10,000,000); NRV comes from the dated table, never from the request body.
 
 Other stacks: ERPs model by-products as negative BOM lines; the valuation rule (NRV credit, capped, joint cost by key) is the part to keep.
 

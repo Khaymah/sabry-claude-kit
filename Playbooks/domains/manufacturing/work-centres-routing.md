@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `Routings(Id, TenantId, ProductVariantId, BranchId, Version, Status)` with one `Active` version per product and plant (partial unique index `WHERE "Status" = 'Active'`); editing creates a new version, like BOMs.
+- `Routings(Id, TenantId, ProductVariantId, BranchId, Version, Status)` with one `Active` version per product and plant (partial unique index on `(TenantId, ProductVariantId, BranchId) WHERE "Status" = 'Active'`; its violation → `409 ROUTING_ALREADY_ACTIVE`); editing creates a new version, like BOMs.
 - Release copies operations into `ProductionOrderOperations` with `StdSetupSeconds`, `StdRunSeconds` for the order quantity, `Status = 'Pending'`, and good/scrap counters; later routing edits never change an open order.
 - BOM lines name the operation that consumes them (`OperationSeq`), so material is staged and backflushed at the right step (`domains/manufacturing/production-orders.md`).
 - Rates are effective-dated rows `WorkCentreRates(WorkCentreId, ValidFrom, ValidTo, LabourPerHourMinor, MachinePerHourMinor, OverheadPerHourMinor)` with an exclusion constraint (`backend/data/effective-dating.md`); planned cost uses the rate valid at release, actual cost the rate valid on the confirmation's local date.
