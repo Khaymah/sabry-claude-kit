@@ -27,7 +27,7 @@
 - Update flow: the new worker installs and waits; the app shows "New version available, reload" and calls `skipWaiting` only when the user accepts (or at the next cold start). Never `skipWaiting` + `clientsClaim` silently mid-form.
 - On `activate`, the worker deletes every cache whose name is not in its current allow-list, so a cache added by a buggy release does not outlive it.
 - Cached reads for the signed-in user (for example today's price list or route sheet) live in a cache or IndexedDB store named with the `UserId` and `TenantId`, have a max age (default 24 h) and show their age on screen.
-- Outbox: each queued write is `{ Id, IdempotencyKey, Url, Body, CreatedAt, Attempts }` in IndexedDB; replay is sequential in creation order, stops on a `4xx` other than `408`/`429` and shows that item for the user to fix; `409` and `422` are not retried blindly.
+- Outbox: each queued write is `{ Id, IdempotencyKey, Url, Body, CreatedAt, Attempts }` in IndexedDB; replay is sequential in creation order; `5xx`, `408`, `429` and a `409` with `Retry-After` (the same key still processing) wait for the next trigger; any other `4xx` stops the queue and shows that item for the user to fix. A fixed item gets a new `IdempotencyKey`, because the server replays the stored `4xx` for the old key and rejects a changed body under it with `422`.
 - The server treats replayed writes like any request: session check, tenant filter, validation and the idempotency key; a replay of an already applied item returns the stored result (`backend/reliability/idempotency.md`).
 - Replay triggers: the `online` event, app focus and a timer (every 30 s while items are pending); Background Sync is a bonus on Chromium only, never the only trigger (Safari and Firefox lack it).
 - Ask for `navigator.storage.persist()` for shop devices; handle `QuotaExceededError` by dropping cached reads before outbox items, and never drop the outbox silently.
@@ -47,8 +47,8 @@
 | Attacker on the same device edits an outbox item to another tenant's `CustomerId` | Server validates on replay: the customer is looked up under the session's tenant and returns `404`; the item is shown as failed |
 | Service worker caches `/api/orders` by mistake in an old release | New release's worker deletes caches not in its allow-list on `activate`; API routes are network-only from then on |
 | Deploy while a user is in the middle of a form | Update banner waits; the form keeps working on the old version until the user reloads |
-| 20 orders queued offline, connection returns | Replayed one by one in order with their keys; each server result replaces the pending marker; a `422` stops the queue at that item with a fix prompt |
-| The same item replayed twice (tab crash after send, before delete) | Server returns the first result by idempotency key; one order exists |
+| 20 orders queued offline, connection returns | Replayed one by one in order with their keys; each server result replaces the pending marker; a `400 VALIDATION_FAILED` stops the queue at that item with a fix prompt, and the fixed item is resent under a new key |
+| The same item replayed twice (tab crash after send, before delete) | Server returns the first result by idempotency key (or `409` with `Retry-After` while the first is still running, retried on the next trigger); one order exists |
 | Captive portal Wi-Fi: `navigator.onLine` is true but requests fail | Failed fetches mark the app offline; replay waits for a successful health check |
 | Storage quota hit on a 16 GB phone | Cached reads evicted first; outbox kept; the user is told when the outbox itself cannot be written |
 | Data at 100×: shop tablet offline for a full day with 600 queued sales | Outbox holds 600 small records (well under 5 MB); replay is sequential at about 10 per second with the server deduping; the UI shows "312 of 600 sent" |
@@ -86,7 +86,7 @@ export function ReplayOutbox(Db: IDBPDatabase<OutboxDb>) {
     const Items = (await Db.getAllFromIndex("Outbox", "ByCreatedAt")).filter((I) => I.State === "Pending")
     for (const Item of Items) {
       const Response = await fetch(Item.Url, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": Item.IdempotencyKey }, body: JSON.stringify(Item.Body) }).catch(() => null)
-      if (!Response || Response.status >= 500 || Response.status === 408 || Response.status === 429) {
+      if (!Response || Response.status >= 500 || [408, 429].includes(Response.status) || (Response.status === 409 && Response.headers.has("Retry-After"))) {
         await Db.put("Outbox", { ...Item, Attempts: Item.Attempts + 1 })
         return
       }

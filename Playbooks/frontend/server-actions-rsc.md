@@ -45,8 +45,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Attacker replays the action POST with another tenant's `OrderId` | Query scoped by the session's tenant finds nothing; result `{ Ok: false, Code: "NOT_FOUND" }`, same as a missing id |
-| Attacker adds `TenantId` or `Role` to the form data | Ignored: the schema strips unknown keys; tenant and role come from the session |
+| Attacker replays the action POST with another tenant's `OrderId` | Query scoped by the session's tenant finds nothing; result `{ Ok: false, Code: "ORDER_NOT_FOUND" }`, same as a missing id |
+| Attacker adds `TenantId` or `Role` to the form data, or sends `AmountMinor: "1e30"` | Extra keys ignored: the schema strips them, tenant and role come from the session; the amount fails the 15-digit rule → `VALIDATION_FAILED`, nothing written |
 | Staff user without `Orders.Refund` calls the refund action directly | `{ Ok: false, Code: "FORBIDDEN" }`; nothing written |
 | Server component passes the full `Users` row to a client avatar | Caught in review: the DTO carries `Name` and `AvatarUrl` only; `PasswordHash` and `Email` never appear in the page source |
 | Comment text `<img src=x onerror=…>` returned by an action and rendered | Rendered as text by React; never `dangerouslySetInnerHTML` without a sanitiser |
@@ -64,7 +64,7 @@ import "server-only"
 
 const RefundInput = z.object({
   OrderId: z.string().uuid(),
-  AmountMinor: z.coerce.bigint().positive().max(10_000_000_000n),
+  AmountMinor: z.string().regex(/^[1-9]\d{0,14}$/).transform(BigInt),
   IdempotencyKey: z.string().uuid(),
 })
 
@@ -74,22 +74,22 @@ export function Action<S extends z.ZodTypeAny, R>(Schema: S, Permission: string,
     if (!Session) return { Ok: false, Code: "UNAUTHENTICATED" }
     if (!Session.Permissions.includes(Permission)) return { Ok: false, Code: "FORBIDDEN" }
     const Parsed = Schema.safeParse(Raw)
-    if (!Parsed.success) return { Ok: false, Code: "VALIDATION", FieldErrors: Parsed.error.flatten().fieldErrors }
+    if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED", FieldErrors: Parsed.error.flatten().fieldErrors }
     try {
       return { Ok: true, Data: await Handler(Parsed.data, Session) }
-    } catch (Error) {
-      if (Error instanceof AppError) return { Ok: false, Code: Error.Code }
-      Logger.error({ Permission, TenantId: Session.TenantId, Err: Error }, "action failed")
+    } catch (Err) {
+      if (Err instanceof AppError) return { Ok: false, Code: Err.Code }
+      Logger.error({ Permission, TenantId: Session.TenantId, Err }, "action failed")
       return { Ok: false, Code: "INTERNAL" }
     }
   }
 }
 
 export const RefundOrder = Action(RefundInput, "Orders.Refund", async (Input, Session) => {
-  const [Order] = await Db.select({ Id: Orders.Id, TotalMinor: Orders.TotalMinor })
+  const [Order] = await Db.select({ Id: Orders.Id })
     .from(Orders)
     .where(and(eq(Orders.Id, Input.OrderId), eq(Orders.TenantId, Session.TenantId)))
-  if (!Order) throw new AppError("NOT_FOUND")
+  if (!Order) throw new AppError("ORDER_NOT_FOUND")
   const Refund = await CreateRefund({ ...Input, TenantId: Session.TenantId, ActorId: Session.UserId })
   revalidateTag(`Orders:${Session.TenantId}`)
   return { RefundId: Refund.Id }
@@ -103,7 +103,7 @@ export const RefundOrder = Action(RefundInput, "Orders.Refund", async (Input, Se
 - [ ] `[M]` Call an action with `curl` and no cookie: `UNAUTHENTICATED`, nothing written.
 - [ ] `[M]` Search the HTML and RSC payload of a page for `PasswordHash`, `Email` of other users, or any secret: none.
 - [ ] `[S]` A test enumerates exported actions and fails on any not built by `Action(…)`.
-- [ ] `[S]` Tenant A's session with tenant B's id on every write action: `NOT_FOUND`.
+- [ ] `[S]` Tenant A's session with tenant B's id on every write action: the `*_NOT_FOUND` code of a missing id.
 - [ ] `[S]` Two users of different tenants load the same cached page: each sees only their own data.
 - [ ] `[A]` Passing a tainted user object to a client component fails in development.
 

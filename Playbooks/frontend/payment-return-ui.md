@@ -18,14 +18,14 @@
 
 - The Pay request sends the order id and the chosen method only, never an amount, currency or line prices; the server reads them from the order (`domains/payments-egypt/gateway-checkout.md`).
 - The return URL carries our order id (or attempt id) only; `success=true`, `txn_response_code`, `hmac` and every other gateway query parameter are never used to show "Paid". The page shows what `GET /orders/:Id/payment-status` says.
-- The Pay button is disabled while the start request is pending and the handler ignores re-entry; the request carries an `Idempotency-Key` created once per checkout view (`backend/reliability/idempotency.md`).
+- The Pay button is disabled while the start request is pending and the handler ignores re-entry; the request carries an `Idempotency-Key` created once per checkout view and replaced after a 4xx answer or a method change, since the server replays a stored 4xx and rejects a different body under the same key (`backend/reliability/idempotency.md`).
 - The return page and status endpoint check that the order belongs to the session (or a guest checkout token), through the tenant filter; another person's order id is 404.
 - No card data ever touches our pages unless the provider's hosted fields or iframe collect it (PCI scope); we never log the payment key, client secret or redirect URL with its token.
 - The success state is shown only for `Paid`; `Pending` shows "We are confirming your payment" with the order number and what happens next, never "Failed".
 
 ### Standard — adds
 
-- Starting payment for an order with a live `Pending` attempt of the same method and amount reuses it (same redirect) instead of creating a second; a changed total creates a new attempt server-side.
+- Starting payment for an order with a live `Pending` attempt of the same method and amount reuses it (same redirect) instead of creating a second; a changed total creates a new attempt server-side. The server takes `SELECT … FOR UPDATE` on the order row before looking for a live attempt, inserts and commits, then calls the gateway outside the transaction, so two tabs cannot both create one.
 - Polling: every 2 s for the first 20 s, then every 5 s up to 2 minutes, then stop with "Still processing. We'll notify you; you can safely close this page" and a link to the order page. Use `refetchInterval` that returns `false` once the status is final.
 - 3-D Secure runs in the gateway's full-page redirect or its own iframe; never wrap the bank's OTP page in our own iframe (banks block framing).
 - The return page replaces history (`router.replace`) so Back does not go to the gateway or resubmit; Back from the gateway to our checkout shows the order's current status, not a fresh Pay form for an already paid order.
@@ -48,7 +48,7 @@
 | Gateway redirects back with `success=true` but the callback has not arrived | Page shows "Confirming your payment" and polls; flips to Paid when our status changes |
 | Callback says failed, gateway redirect said success | Our status (`Failed`) wins; page offers retry; no "Paid" was ever shown |
 | No final status after 2 minutes of polling | Polling stops; "Still processing, we'll notify you"; the reconciliation job settles it server-side |
-| Customer presses Pay twice, or on two tabs | One attempt: the second request returns the same attempt and redirect by idempotency key or attempt reuse |
+| Customer presses Pay twice, or on two tabs | One attempt: a double click repeats the same `Idempotency-Key`; a second tab has its own key but the server finds the live attempt under the order row lock and returns the same redirect |
 | Customer pays, then presses Back to the checkout page | Checkout loads the order status; already `Paid` redirects to the order page; no second Pay button |
 | 3-D Secure abandoned, customer returns hours later | Attempt `Expired` server-side; checkout offers a fresh Pay that creates a new attempt |
 | Fawry code shown at 23:50, expires "tomorrow 23:50" | Expiry rendered from the server's instant in `Africa/Cairo` with the date; DST handled by `Intl`, never a fixed +02:00 |
@@ -59,10 +59,11 @@
 
 ```tsx
 export function PayButton({ OrderId, Method }: { OrderId: string; Method: "Card" | "Wallet" | "Fawry" }) {
-  const [IdempotencyKey] = useState(() => crypto.randomUUID())
+  const [IdempotencyKey, SetIdempotencyKey] = useState(() => crypto.randomUUID())
   const Start = useMutation({
     mutationFn: () => PostJson<{ RedirectUrl: string }>(`/api/orders/${OrderId}/payments`, { Method }, { "Idempotency-Key": IdempotencyKey }),
     onSuccess: (R) => window.location.assign(R.RedirectUrl),
+    onError: (E) => { if (E instanceof ApiError && E.Status >= 400 && E.Status < 500) SetIdempotencyKey(crypto.randomUUID()) },
   })
   return (
     <button disabled={Start.isPending || Start.isSuccess} onClick={() => !Start.isPending && Start.mutate()}>

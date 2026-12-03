@@ -91,6 +91,8 @@ export function useUi<T>(Selector: (S: UiState) => T) {
 const OrderFilters = z.object({
   Status: z.enum(["All", "Pending", "Paid", "Cancelled"]).catch("All"),
   Page: z.coerce.number().int().min(1).max(10_000).catch(1),
+  Size: z.coerce.number().int().min(1).max(100).catch(20),
+  Sort: z.enum(["CreatedAt", "-CreatedAt", "Total", "-Total"]).catch("-CreatedAt"),
 })
 ```
 

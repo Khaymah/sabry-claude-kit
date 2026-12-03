@@ -51,7 +51,7 @@
 | User cancels at 40% | Transfer aborted, server row `Cancelled`, multipart aborted so storage holds no orphan parts; the form no longer references it |
 | File of 0 bytes, or above the purpose's limit (5 MB for avatars) | Refused in the browser with the limit shown; the server also rejects with `400 FILE_NOT_ALLOWED` if the client check is bypassed |
 | Data at 100×: 500 photos in one batch upload page | Concurrency 3, thumbnails generated lazily with `createImageBitmap` for visible rows only, the list virtualised; memory stays under a few hundred MB |
-| Twice / parallel: user drops the same file twice | Second one is flagged "already added" by fingerprint and skipped; if both reach `complete`, the server's conditional update makes the second a no-op |
+| Twice / parallel: user drops the same file twice | Second one is flagged "already added" by fingerprint (`name + size + lastModified`) and never gets its own `FileId`; a retried `complete` for one `FileId` changes nothing on the server (conditional update from `Pending` only) |
 | `complete` succeeds but the record save fails | File stays `Ready` but unlinked; the form keeps the file id and retries the save; the orphan job removes it if never linked |
 
 ## Example — Standard, React + TanStack Query
@@ -68,6 +68,7 @@ export async function UploadOne(File: File, Purpose: string, OnProgress: (Percen
 
 export function PutWithProgress(Url: string, Headers: Record<string, string>, Body: Blob, OnProgress: (Percent: number) => void, Signal: AbortSignal) {
   return new Promise<void>((Resolve, Reject) => {
+    if (Signal.aborted) return Reject(new DOMException("Aborted", "AbortError"))
     const Xhr = new XMLHttpRequest()
     Xhr.open("PUT", Url)
     Object.entries(Headers).forEach(([K, V]) => Xhr.setRequestHeader(K, V))

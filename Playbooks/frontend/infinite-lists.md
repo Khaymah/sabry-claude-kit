@@ -44,7 +44,7 @@
 |---|---|
 | Attacker sends a crafted cursor (`eyJJZCI6Ii0xIn0=`, SQL text, 10 KB string) | Server decodes and validates it with a schema; malformed or oversized cursor returns `400 INVALID_CURSOR`; values are bound as parameters |
 | Cursor built from tenant A's row replayed with tenant B's session | Query still filters by the session's tenant; the cursor only positions the scan, so no tenant A row is returned |
-| `Limit=100000` in the request | Rejected with `400` (or capped at 100) by the server schema; the client always asks for 20 |
+| `Limit=100000` in the request | Rejected by the server schema with `400 VALIDATION_FAILED` (or capped at 100 where the project caps); the client always asks for 20 |
 | Ten new items inserted while the user is on page 4 | Cursor continues from the last seen key: no duplicates, no skips; the pill shows "10 new" at the top |
 | An item on screen is deleted on the server | Next refetch removes it; dedupe prevents a ghost duplicate from a later page |
 | Sentinel visible on first render because the first page is short | Next page loads once, then stops when `hasNextPage` is false; no request loop on an empty page |
@@ -63,8 +63,8 @@ export function useFeed(Filters: FeedFilters) {
     queryKey: FeedKeys.List(Scope, Filters),
     queryFn: ({ pageParam, signal }) => GetFeed({ ...Filters, Cursor: pageParam, Limit: 20 }, signal),
     initialPageParam: null as string | null,
-    getNextPageParam: (Last) => Last.NextCursor,
-    getPreviousPageParam: (First) => First.PrevCursor,
+    getNextPageParam: (Last) => Last.Meta.NextCursor,
+    getPreviousPageParam: (First) => First.Meta.PrevCursor ?? null,
     maxPages: 10,
     gcTime: 5 * 60_000,
   })
@@ -72,7 +72,7 @@ export function useFeed(Filters: FeedFilters) {
 
 export function Feed({ Filters }: { Filters: FeedFilters }) {
   const Query = useFeed(Filters)
-  const Rows = useMemo(() => [...new Map((Query.data?.pages ?? []).flatMap((P) => P.Items).map((I) => [I.Id, I])).values()], [Query.data])
+  const Rows = useMemo(() => [...new Map((Query.data?.pages ?? []).flatMap((P) => P.Data).map((I) => [I.Id, I])).values()], [Query.data])
   const ParentRef = useRef<HTMLDivElement>(null)
   const Virtualizer = useVirtualizer({ count: Rows.length, getScrollElement: () => ParentRef.current, estimateSize: () => 96, overscan: 5 })
   const SentinelRef = useRef<HTMLDivElement>(null)
@@ -104,7 +104,7 @@ export function Feed({ Filters }: { Filters: FeedFilters }) {
 }
 ```
 
-The server side uses a keyset `WHERE ("CreatedAt", "Id") < ($1, $2)` with the tenant filter and `LIMIT $3 + 1` to know whether a next page exists (`backend/api/pagination.md`). Other stacks: SWR `useSWRInfinite` and React Native `FlatList` (`onEndReached`) follow the same cursor, dedupe and end-state rules.
+The response is `{ Data, Meta: { Limit, HasMore, NextCursor } }` as in `backend/api/pagination.md`. The server side uses a keyset `WHERE ("CreatedAt", "Id") < ($1, $2)` with the tenant filter and `LIMIT $3 + 1` to know whether a next page exists (`backend/api/pagination.md`). Other stacks: SWR `useSWRInfinite` and React Native `FlatList` (`onEndReached`) follow the same cursor, dedupe and end-state rules.
 
 ## Verify
 

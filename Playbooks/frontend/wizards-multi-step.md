@@ -19,7 +19,7 @@
 - One form instance above the steps (`FormProvider`); steps are views over it. Unmounting a step never loses its values (`shouldUnregister: false`, the default).
 - Next validates only the current step's fields (`trigger(StepFields)`); Back never validates and never loses input.
 - The final submit sends the whole object; the server validates everything again with the full schema and answers `400 VALIDATION_FAILED` with `Details: [{ Field, Code }]` (`backend/api/error-format.md`); the wizard maps each field to its step through the step list and jumps to the first step with an error (`forms.md`).
-- Submit is single-flight with an `Idempotency-Key` created when the wizard opens; a double click or a retry creates one record (`backend/reliability/idempotency.md`).
+- Submit is single-flight with an `Idempotency-Key` created when the wizard opens; a double click or a network retry reuses it and creates one record (`backend/reliability/idempotency.md`). After any 4xx answer the wizard takes a new key: the server replays a stored 4xx for the old key and rejects a corrected body under it with `422`.
 - Prices, totals, eligibility and stock shown on a review step come from the server for the current answers, never computed only in the browser.
 
 ### Standard — adds
@@ -50,7 +50,7 @@
 | Autosave fails while offline | Values stay in the form and in memory; status "Not saved"; retries on reconnect with the same `Version` |
 | Price changed on the server between the review step and submit | Server returns `409 PRICE_CHANGED` with the new total; the review step shows it and asks to confirm |
 | Data at 100×: a 12-step wizard with 300 fields and a 200-line items step | Each step renders only its fields; the items step virtualises rows past 100; validation runs per step, not the whole schema on every keystroke |
-| Twice / parallel: Submit clicked twice, or wizard open in two tabs | One record by idempotency key; the second tab's autosave gets `409 DRAFT_SUBMITTED` and shows "already submitted" |
+| Twice / parallel: Submit clicked twice, or wizard open in two tabs | Double click: one record by idempotency key. Second tab (its own key): the draft is already `Submitted`, so its submit returns `200` with the same `SubmittedRecordId` and its autosave gets `409 DRAFT_SUBMITTED`; still one record |
 
 ## Example — Standard, Next.js + react-hook-form + Zod
 
@@ -68,7 +68,7 @@ export function OnboardingWizard({ Draft }: { Draft: { Id: string; Version: numb
   const Form = useForm<Onboarding>({ resolver: zodResolver(OnboardingSchema), defaultValues: Draft.Data, mode: "onTouched" })
   const Params = useSearchParams()
   const Router = useRouter()
-  const [IdempotencyKey] = useState(() => crypto.randomUUID())
+  const [IdempotencyKey, SetIdempotencyKey] = useState(() => crypto.randomUUID())
   const FirstIncomplete = Steps.findIndex((S) => S.Fields.some((F) => !OnboardingSchema.shape[F].safeParse(Form.getValues(F)).success))
   const Requested = Steps.findIndex((S) => S.Id === Params.get("Step"))
   const Index = Requested === -1 || (FirstIncomplete !== -1 && Requested > FirstIncomplete) ? Math.max(FirstIncomplete, 0) : Requested
@@ -88,6 +88,7 @@ export function OnboardingWizard({ Draft }: { Draft: { Id: string; Version: numb
   const Submit = Form.handleSubmit(async (Values) => {
     const Result = await PostJson<SubmitResult>("/api/onboarding", Values, { "Idempotency-Key": IdempotencyKey })
     if (!Result.Success) {
+      SetIdempotencyKey(crypto.randomUUID())
       const Details = Result.Error.Details ?? []
       Details.forEach((D) => Form.setError(D.Field as keyof Onboarding, { type: "server", message: T(D.Code) }))
       if (!Details.length) Form.setError("root", { message: T(Result.Error.Code) })
@@ -103,7 +104,7 @@ export function OnboardingWizard({ Draft }: { Draft: { Id: string; Version: numb
       <ol aria-label={T("Progress")}>{Steps.map((S, I) => <li key={S.Id} aria-current={I === Index ? "step" : undefined}>{T(`Step.${S.Id}`)}</li>)}</ol>
       <h2 ref={HeadingRef} tabIndex={-1}>{T("StepOf", { N: Index + 1, Total: Steps.length })}: {T(`Step.${Step.Id}`)}</h2>
       <StepView Id={Step.Id as StepId} />
-      {Index > 0 && <button type="button" onClick={() => Router.back()}>{T("Back")}</button>}
+      {Index > 0 && <button type="button" onClick={() => Router.push(`?Step=${Steps[Index - 1].Id}`)}>{T("Back")}</button>}
       {Step.Id === "review"
         ? <button type="button" disabled={Form.formState.isSubmitting} onClick={Submit}>{T("Submit")}</button>
         : <button type="button" onClick={Next}>{T("Next")}</button>}
