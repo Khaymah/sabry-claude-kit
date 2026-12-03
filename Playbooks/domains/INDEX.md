@@ -553,6 +553,9 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Situation | File |
 |---|---|
 | Address to map point, nearest branch or driver, distance for delivery fees, service area, swapped lat/lng | `maps/geocoding-distance.md` |
+| Address autocomplete through a places provider: server proxy with session tokens, per-tenant budget, degraded manual entry, confirmed pin stored instead of provider text | `maps/address-autocomplete.md` |
+| Dispatcher live map of drivers or vehicles and trip replay: viewport reads of latest positions, coalesced SSE hints, staleness, downsampled audited replay | `maps/live-tracking-map.md` |
+| Public branch or store locator: nearest branches by point, open-now with after-midnight and Ramadan hours in the branch zone, no stored visitor location | `maps/store-locator-nearby.md` |
 
 ## Automotive (workshops, dealers, rentals)
 
@@ -766,3 +769,23 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Monthly or weekly donations by card, Fawry, standing order or collector: one charge per period, no back-charging missed months, receipts, donor cancels | `nonprofit/recurring-donations.md` |
 | Donors sponsoring a specific orphan, student or family monthly: no over-sponsoring, stipend from the fund, lapses and endings, minimal child profile for sponsors | `nonprofit/sponsorships.md` |
 | Charity collecting zakat, sadaqa and campaign donations: keep each fund separate, spend only on allowed uses, no zakat for admin costs, campaign targets | `nonprofit/zakat-campaigns.md` |
+
+## IoT and devices
+
+| Situation | File |
+|---|---|
+| Sending commands and OTA firmware to devices: acknowledged commands with expiry, superseding setpoints, late results, signed staged firmware rollouts | `iot/device-commands-ota.md` |
+| Registering and provisioning IoT devices: per-device revocable credentials, MQTT broker auth and topic ACL, claim codes, transfer and revocation | `iot/device-registry-provisioning.md` |
+| GPS trackers and geofences: band plus two-fix hysteresis, enter, exit and dwell events, device-time order, retention and audited location history | `iot/gps-geofences.md` |
+| Ingesting device telemetry: batched validated samples, idempotent by device and timestamp, time-partitioned storage, forward-only latest values | `iot/telemetry-ingest.md` |
+| Threshold alerts on device readings: trigger and clear values with hysteresis, hold durations, one open alert per rule and series, no-data alerts, notification caps | `iot/threshold-alerts.md` |
+
+## Utilities and metering
+
+| Situation | File |
+|---|---|
+| Field collectors taking cash at the door: issued receipt ranges, offline sync, collector cash ledger reconciled to the piaster, handovers and shortages | `utilities/field-collectors.md` |
+| ISP or internet package subscriptions with data quotas: RADIUS accounting counters, forward-only usage deltas, throttling on quota end, renewals and CoA | `utilities/isp-subscriptions-quota.md` |
+| Meter readings and tiered utility tariffs: forward-only readings, rollover and replacement rows, suspect jumps, dated tier rows confirmed with the regulator | `utilities/meter-readings-tariffs.md` |
+| Postpaid utility or service accounts billed on a cycle: half-open statement periods, cut-off instant, numbered statements, reruns, late fees and disconnection notices | `utilities/postpaid-billing-cycles.md` |
+| Prepaid recharge vouchers or scratch-card PINs: batch generation, hashed PINs, one atomic redemption, blocking stolen serial ranges, brute-force limits | `utilities/prepaid-recharge-vouchers.md` |
