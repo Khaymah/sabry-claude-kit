@@ -19,13 +19,13 @@
 - `WorkOrders (TenantId, Number, CustomerId, SiteId, AssetId, ContractId, Type, Priority, Status, Coverage, ReportedAt, Version)`; `Number` from `DocumentCounters` / `NextNumber` (`WO-2026-000123`, `backend/data/ids-and-numbers.md`), taken last in the creating transaction.
 - The site and asset are loaded with `TenantId` and must belong to the work order's customer; a foreign or mismatched id → `404 SITE_NOT_FOUND` / `404 ASSET_NOT_FOUND`.
 - Work order status: `New → Scheduled → InProgress → (OnHoldParts | OnHoldCustomer) → InProgress → Completed → Closed`, plus `Cancelled` before `Completed`; each change is `UPDATE … WHERE "Status" = <expected> RETURNING`; an illegal move → `409 INVALID_TRANSITION` (`backend/workflows/state-machines.md`).
-- Partial unique `WorkOrderVisits (WorkOrderId) WHERE "Status" IN ('Scheduled','Dispatched','EnRoute','OnSite')`: a second live visit → `409 VISIT_ALREADY_OPEN`.
+- Partial unique `WorkOrderVisits (TenantId, WorkOrderId) WHERE "Status" IN ('Unassigned','Scheduled','Dispatched','EnRoute','OnSite')`: a second live visit → `409 VISIT_ALREADY_OPEN`.
 - A technician reads and posts events only for visits assigned to him (technician id from the session, never the body); another technician's or tenant's visit → `404 VISIT_NOT_FOUND`.
 - Edits by dispatchers carry `Version`; a stale save → `409 EDIT_CONFLICT` with the current row (`backend/data/concurrency.md`).
 
 ### Standard — adds
 
-- Visit ranks: `Scheduled 1 → Dispatched 2 → EnRoute 3 → OnSite 4 → Completed | Incomplete 5`, `Cancelled` final. App events (`Dispatched` acknowledgement, `EnRoute`, `OnSite`, `Departed`) are applied with `WHERE "StatusRank" < $rank AND "Status" NOT IN (finals)`; a late or repeated event is stored and ignored for status (`domains/logistics/tracking-status.md`).
+- Visit ranks: `Unassigned 0 → Scheduled 1 → Dispatched 2 → EnRoute 3 → OnSite 4 → Completed | Incomplete 5`, `Cancelled` final. App events (`Dispatched` acknowledgement, `EnRoute`, `OnSite`) are applied with `WHERE "StatusRank" < $rank AND "Status" NOT IN (finals)`; `Departed` is stored for history and moves no status; a late or repeated event is stored and ignored for status (`domains/logistics/tracking-status.md`).
 - `OccurredAt` comes from the device, clamped to the server time when more than 5 minutes ahead; both times are stored.
 - `Completed` and `Incomplete` are set only by submitting the service report (`domains/field-service/service-reports-signature.md`); `Incomplete` carries an outcome (`NeedsParts`, `CustomerAbsent`, `NoAccess`, `NeedsQuote`) that moves the work order to the matching hold and lets the dispatcher open the next visit.
 - First `OnSite` of a work order moves it `Scheduled → InProgress`; side effects (customer SMS "the technician arrived", SLA response stop) go through the Outbox keyed by the event (`architecture/events-side-effects.md`, `domains/field-service/sla-response-times.md`).
@@ -53,18 +53,18 @@
 | Device clock 2 hours ahead | `OccurredAt` clamped to server time; the original kept for audit |
 | Same AC unit reported twice in 3 days | Agent sees the open work order and links the call to it; no automatic merge |
 | Work order created with a site of another customer | `404 SITE_NOT_FOUND`, nothing created, no number consumed (rolled back) |
-| Data at 100×: 3,000 visits a day, 400 technicians, board open on 30 screens | Board reads index `(TenantId, Status, WindowStart)` for today's Cairo day bounds; updates by SSE, no polling of full lists; events table partitioned by month |
+| Data at 100×: 3,000 visits a day, 400 technicians, board open on 30 screens | Board reads index `(TenantId, Status, WindowStart)` for today's Cairo day bounds; updates by SSE, no polling of full lists; `VisitEvents` (about 15k rows a day) stays one table on its unique `(TenantId, ClientEventId)` and `(VisitId, OccurredAt)`, since a month-partitioned table could not keep that unique key |
 | Twice / parallel: two dispatchers cancel and reschedule the same work order at once | `Version` check: one wins, the other gets `409 EDIT_CONFLICT` with the current data |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const Rank: Record<string, number> = { Dispatched: 2, EnRoute: 3, OnSite: 4 }
+const Rank: Record<string, number> = { Dispatched: 2, EnRoute: 3, OnSite: 4, Departed: 0 }
 const Finals = ["Completed", "Incomplete", "Cancelled"]
 
 export async function ApplyVisitEvent(TenantId: string, TechnicianId: string, VisitId: string, Ev: { ClientEventId: string; Kind: string; OccurredAt: Date }, Now: Date) {
   const R = Rank[Ev.Kind]
-  if (!R) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Kind", Code: "invalid_enum" }])
+  if (R === undefined) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Kind", Code: "invalid_enum" }])
   const At = Ev.OccurredAt.getTime() > Now.getTime() + 5 * 60_000 ? Now : Ev.OccurredAt
   return db.transaction(async (Tx) => {
     const [Visit] = await Tx.select({ Id: WorkOrderVisits.Id, WorkOrderId: WorkOrderVisits.WorkOrderId }).from(WorkOrderVisits)
@@ -72,7 +72,7 @@ export async function ApplyVisitEvent(TenantId: string, TechnicianId: string, Vi
     if (!Visit) throw new AppError("VISIT_NOT_FOUND", 404)
     const Fresh = await Tx.insert(VisitEvents).values({ TenantId, VisitId, ClientEventId: Ev.ClientEventId, Kind: Ev.Kind, OccurredAt: At, ActorId: TechnicianId })
       .onConflictDoNothing().returning({ Id: VisitEvents.Id })
-    if (Fresh.length) {
+    if (Fresh.length && R > 0) {
       const [Moved] = await Tx.update(WorkOrderVisits).set({
         Status: Ev.Kind, StatusRank: R, Version: sql`${WorkOrderVisits.Version} + 1`,
         ArrivedAt: Ev.Kind === "OnSite" ? sql`COALESCE(${WorkOrderVisits.ArrivedAt}, ${At.toISOString()}::timestamptz)` : WorkOrderVisits.ArrivedAt,

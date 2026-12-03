@@ -2,7 +2,7 @@
 
 - **Situation:** football, swimming, gymnastics, tennis or martial-arts academies (اكاديمية كورة، سباحة، جمباز، كاراتيه) for kids: groups by age and level, fixed weekly sessions with a coach, monthly fees (اشتراك شهري 8 حصص), sibling discount, missed sessions and make-ups (تعويض), sessions cancelled for weather or pool maintenance, level tests and belts, medical certificates, who may pick the child up.
 - **Skip when:** school or university courses with terms and grades (`domains/education/enrollment.md`, `domains/education/grading.md`); adult gym classes booked one by one (`domains/memberships/class-bookings.md`).
-- **Decision:** a child is enrolled in one group (sport, level, age band, coach, weekly slots, `Capacity`) by a guarded seat increment; fees are one row per enrollment per calendar month, unique on `(EnrollmentId, Month)` and generated set-based by an idempotent monthly job with sibling discounts as dated rules; attendance is per session, absences are not refunded, and make-ups are dated credits for academy-cancelled or notified absences that take a free seat in another session of the same level. Fees, bands, make-up rules and codes are the academy's when stated and defaults otherwise; seat guards, unique fee rows, guardian scoping and the tenant filter stay absolute.
+- **Decision:** a child is enrolled in one group (sport, level, age band, coach, weekly slots, `Capacity`) by a guarded seat increment; fees are one row per enrollment per calendar month, unique on `(TenantId, EnrollmentId, Month)` and generated set-based by an idempotent monthly job with sibling discounts as dated rules; attendance is per session, absences are not refunded, and make-ups are dated credits for academy-cancelled or notified absences that take a free seat in another session of the same level. Fees, bands, make-up rules and codes are the academy's when stated and defaults otherwise; seat guards, unique fee rows, guardian scoping and the tenant filter stay absolute.
 
 ## Levels
 
@@ -18,7 +18,7 @@
 
 - `AcademyGroups (TenantId, Sport, Level, BirthYearFrom, BirthYearTo, CoachId, BranchId, Capacity, Enrolled, MonthlyFeeMinor)` with `CHECK ("Enrolled" BETWEEN 0 AND "Capacity")`; joining is `UPDATE … SET "Enrolled" = "Enrolled" + 1 WHERE "Enrolled" < "Capacity" RETURNING` with the enrollment insert; no row → `409 GROUP_FULL` (or the waitlist of `domains/education/enrollment.md`).
 - One active enrollment per child per sport: partial unique `(TenantId, PlayerId, Sport) WHERE "Status" = 'Active'`; `23505` → `409 ALREADY_ENROLLED`.
-- Fees: unique `AcademyFees (EnrollmentId, Month)` where `Month` is the first day of the local month; the monthly job inserts with `ON CONFLICT DO NOTHING`, so a rerun creates nothing.
+- Fees: unique `AcademyFees (TenantId, EnrollmentId, Month)` where `Month` is the first day of the local month; the monthly job inserts with `ON CONFLICT DO NOTHING`, so a rerun creates nothing.
 - A guardian sees and pays only for children linked to him (`domains/education/parent-portal.md`); a coach sees only his groups; another tenant's or another family's child → `404 PLAYER_NOT_FOUND`.
 - Children's data is minimal: name, birth date, guardian phone, medical notes for staff with need; photos and videos only with the guardian's recorded consent.
 
@@ -45,7 +45,7 @@
 | Group of 15 with 15 enrolled, two parents register at once | Guarded increment passes for none; both `409 GROUP_FULL`, offered the waitlist |
 | Child joins on the 20th; 12 sessions in the month, 3 left; fee 1,200 EGP | First fee 300 EGP; full fee from next month |
 | Three siblings enrolled; the first leaves in March | April: the remaining two are first and second, discount 10% on the second only; March unchanged |
-| Monthly fee job runs twice on 1 May, or crashes after 4,000 of 9,000 rows | Unique `(EnrollmentId, Month)`: rerun inserts only the missing rows |
+| Monthly fee job runs twice on 1 May, or crashes after 4,000 of 9,000 rows | Unique `(TenantId, EnrollmentId, Month)`: rerun inserts only the missing rows |
 | Thursday session cancelled for rain, 14 children | Status `Cancelled`, 14 make-up credits, one notification per guardian |
 | Two children use make-up credits for the last free seat in one session | Guarded seat increment lets one in; the other gets `409 SESSION_FULL`, credit unused |
 | Make-up credit expired on 30 April, used on 2 May | `409 MAKEUP_EXPIRED` (local date) |
@@ -70,7 +70,7 @@ export async function GenerateMonthlyFees(Tx: TTx, TenantId: string, BranchId: s
           FROM "AcademyEnrollments" E2 JOIN "Members" P ON P."TenantId" = E2."TenantId" AND P."Id" = E2."PlayerId"
           WHERE E2."TenantId" = ${TenantId} AND E2."Status" = 'Active') S ON S."Id" = E."Id"
     WHERE E."TenantId" = ${TenantId} AND G."BranchId" = ${BranchId} AND E."Status" = 'Active' AND E."StartsOn" < (${Month}::date + interval '1 month')
-    ON CONFLICT ("EnrollmentId", "Month") DO NOTHING
+    ON CONFLICT ("TenantId", "EnrollmentId", "Month") DO NOTHING
     RETURNING "EnrollmentId"`)
 }
 ```

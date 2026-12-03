@@ -83,7 +83,13 @@ export async function AssignVisit(TenantId: string, VisitId: string, Version: nu
       }).where(and(eq(WorkOrderVisits.TenantId, TenantId), eq(WorkOrderVisits.Id, VisitId), eq(WorkOrderVisits.Version, Version),
         inArray(WorkOrderVisits.Status, ["Unassigned", "Scheduled"]), lte(WorkOrderVisits.WindowStart, PlannedStart), gt(WorkOrderVisits.WindowEnd, PlannedStart)))
         .returning()
-      if (!V) throw new AppError("EDIT_CONFLICT", 409)
+      if (!V) {
+        const [Cur] = await Tx.select({ WindowStart: WorkOrderVisits.WindowStart, WindowEnd: WorkOrderVisits.WindowEnd }).from(WorkOrderVisits)
+          .where(and(eq(WorkOrderVisits.TenantId, TenantId), eq(WorkOrderVisits.Id, VisitId)))
+        if (!Cur) throw new AppError("VISIT_NOT_FOUND", 404)
+        if (PlannedStart < Cur.WindowStart || PlannedStart >= Cur.WindowEnd) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "PlannedStart", Code: "outside_window" }])
+        throw new AppError("EDIT_CONFLICT", 409)
+      }
       return V
     })
   } catch (Err) {
@@ -93,7 +99,7 @@ export async function AssignVisit(TenantId: string, VisitId: string, Version: nu
 }
 ```
 
-`BookWindow` runs in the transaction that creates the visit with its `ZoneWindowId` and window. `AssignVisit` answers `EDIT_CONFLICT` for a stale version and also for a planned start outside the window; a handler that wants `400 outside_window` checks the window from the row it already showed the dispatcher before calling. `PgCode` reads the SQLSTATE from `cause`, because drizzle-orm 0.44+ wraps driver errors in `DrizzleQueryError`. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16: five parallel assignments of one technician at one time gave one success and four `TECHNICIAN_BUSY`; a certificate ending 30 June refused a 1 July visit; a window with 60 free minutes took one of two 60-minute bookings and refused a 90-minute one.
+`BookWindow` runs in the transaction that creates the visit with its `ZoneWindowId` and window. When the guarded update matches nothing, `AssignVisit` re-reads the visit only to explain the refusal: `404 VISIT_NOT_FOUND`, `400 outside_window`, else `409 EDIT_CONFLICT` (stale version or a visit already past `Scheduled`). `PgCode` reads the SQLSTATE from `cause`, because drizzle-orm 0.44+ wraps driver errors in `DrizzleQueryError`. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16: five parallel assignments of one technician at one time gave one success and four `TECHNICIAN_BUSY`; a certificate ending 30 June refused a 1 July visit; a window with 60 free minutes took one of two 60-minute bookings and refused a 90-minute one.
 
 Other stacks: the same constraint and conditional capacity update; an optimiser (OR-Tools, a vendor API) only proposes, the database decides.
 

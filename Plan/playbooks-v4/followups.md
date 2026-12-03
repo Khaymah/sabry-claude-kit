@@ -365,3 +365,12 @@
 - (rv:egypt-mena) OWNER: UAE e-invoicing phase dates (MD 243/244 of 2025) and B2C scope; Bahrain 10%, Oman 5%, no VAT in Kuwait/Qatar: accountant
 - (rv:egypt-mena) OWNER: Gulf ID lengths/prefixes (Emirates ID 784, Oman length): KYC provider or authority
 - (rv:egypt-mena) OWNER: InstaPay address characters and wallet limits/fees: bank/provider
+- (rv:member-field) domains/booking/double-booking.md: CreateBooking catches (Err as {code}).code === '23P01' -> never matches under drizzle-orm 0.44+ (code is on err.cause.code); court-rentals and training-packages rely on it
+- (rv:member-field) domains/inventory/stock-ledger.md: 'Partition StockMovements by month' conflicts with its global unique index (TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason): PostgreSQL refuses a unique index on a partitioned table without the partition column; either drop partitioning or add the partition column and accept per-month dedupe
+- (rv:member-field) backend/workflows/sla-timers.md: SlaClocks columns EntityType/EntityId are used by field-service and others but not listed in the table definition; sla-response-times adds StopVerified
+- (rv:member-field) OWNER: Workmanship warranty default 90 days and diagnosis fee 100 EGP (repair shop, field service): confirm defaults; legal minimum warranty and repair periods under consumer protection rules: lawyer
+- (rv:member-field) OWNER: Abandonment period and notice procedure for uncollected devices; storage grace 30 days: lawyer
+- (rv:member-field) OWNER: Monthly cap on custody deductions from a technician's pay for missing van stock (LabourRules row): labour lawyer
+- (rv:member-field) OWNER: Sporting-club bylaws for family members (adult sons, dependants, conversion fees): club legal office
+- (rv:member-field) OWNER: SLA penalty default cap 10% of the monthly fee: owner/contract
+- (rv:member-field) OWNER: Tax treatment of card tips in salons: accountant

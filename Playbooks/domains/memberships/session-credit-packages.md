@@ -19,6 +19,7 @@
 - `CreditPacks (TenantId, MemberId | FamilyGroupId, Scope, TrainerId, Purchased, Remaining, ExpiresOn date, PriceMinor, SingleSessionPriceMinor, Currency, Status)` with `CHECK ("Remaining" BETWEEN 0 AND "Purchased")`; price, count and expiry are copied from the product at sale.
 - A pack is usable only when `Status = 'Active'` (fully paid, or the owner's partial-payment rule allows it), `Remaining > 0` and `ExpiresOn >= today` in the tenant zone; the expiry day itself is usable.
 - Debit: one guarded relative `UPDATE … SET "Remaining" = "Remaining" - 1 … RETURNING` on the earliest-expiring usable pack of the right scope, then the ledger insert in the same transaction; no pack → `409 NO_CREDITS`.
+- The sale writes a `Purchase` row of `+Purchased` (key `('Pack', PackId, 'Purchase')`) with the pack, so `SUM("Delta")` always equals `Remaining`.
 - The ledger key is the business event: `('CheckIn', CheckInId, 'CheckIn')`, `('ClassBooking', BookingId, 'NoShow')`; a repeat returns the first debit and changes nothing.
 - Ledger rows are never updated or deleted; a mistake or a cancelled session is a `Reversal` row (+1) referencing the debit, itself unique per debit.
 - Every query carries `TenantId`; a pack or member id from another tenant → `404`. Counts are validated at the edge: `Purchased` 1–500, adjustments −500 to 500 and not zero.
@@ -53,8 +54,8 @@
 | Pack paid only partly at reception | `PendingPayment`: not debited; check-in denied `UNPAID_BALANCE` unless the owner allows partial |
 | Old packs imported with a remaining count but no ledger | Migration writes one `Adjustment` row per pack equal to `Remaining`, so the nightly check balances from day one |
 | Client posts `Delta: -1000`, `Purchased: 0` or another tenant's pack id | `400 VALIDATION_FAILED` for the numbers; `404` for the foreign pack |
-| Data at 100×: 2M packs, 30M ledger rows, 50 debits per second at peak | Partial index `CreditPacks (TenantId, MemberId, Scope, ExpiresOn) WHERE "Remaining" > 0 AND "Status" = 'Active'`; ledger partitioned by month; debits touch one pack row |
-| Twice / parallel: two debits race and the first empties the earliest pack | The second's locked subquery re-checks and finds nothing; the loop tries once more and takes the next pack |
+| Data at 100×: 2M packs, 30M ledger rows, 50 debits per second at peak | Partial index `CreditPacks (TenantId, MemberId, Scope, ExpiresOn) WHERE "Remaining" > 0 AND "Status" = 'Active'`; the ledger stays one table (a partitioned table cannot keep the global unique key without the partition column) and is read through that key and `(PackId)`; the nightly check sums only packs with rows since its last run; debits touch one pack row |
+| Twice / parallel: two debits race and the first empties the earliest pack | The second waits on the row lock, PostgreSQL re-checks the emptied pack, skips it and locks the next pack by expiry; each debit takes one credit, none goes below 0 |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,36 +63,34 @@
 class AlreadyDebited extends Error {}
 
 export async function DebitCredit(TenantId: string, MemberId: string, Scope: string, Ref: { Type: string; Id: string; Reason: "CheckIn" | "LateCancel" | "NoShow" }, Today: string) {
-  const Earlier = () => db.select({ PackId: CreditLedger.PackId }).from(CreditLedger)
+  const Earlier = (Q: Pick<typeof db, "select"> = db) => Q.select({ PackId: CreditLedger.PackId }).from(CreditLedger)
     .where(and(eq(CreditLedger.TenantId, TenantId), eq(CreditLedger.ReferenceType, Ref.Type), eq(CreditLedger.ReferenceId, Ref.Id), eq(CreditLedger.Reason, Ref.Reason)))
   try {
     return await db.transaction(async (Tx) => {
-      const [Done] = await Earlier()
+      const [Done] = await Earlier(Tx)
       if (Done) return { PackId: Done.PackId, Remaining: null, Repeated: true }
-      for (let Attempt = 0; Attempt < 2; Attempt++) {
-        const [Pack] = await Tx.update(CreditPacks).set({ Remaining: sql`${CreditPacks.Remaining} - 1` })
-          .where(and(eq(CreditPacks.TenantId, TenantId), gt(CreditPacks.Remaining, 0), eq(CreditPacks.Id, sql`(
-            SELECT "Id" FROM "CreditPacks" WHERE "TenantId" = ${TenantId} AND "MemberId" = ${MemberId} AND "Scope" = ${Scope}
-              AND "Status" = 'Active' AND "Remaining" > 0 AND "ExpiresOn" >= ${Today}::date
-            ORDER BY "ExpiresOn", "Id" LIMIT 1 FOR UPDATE)`)))
-          .returning({ Id: CreditPacks.Id, Remaining: CreditPacks.Remaining })
-        if (!Pack) continue
-        const Row = await Tx.insert(CreditLedger).values({ TenantId, PackId: Pack.Id, MemberId, Delta: -1, Reason: Ref.Reason, ReferenceType: Ref.Type, ReferenceId: Ref.Id })
-          .onConflictDoNothing().returning({ Id: CreditLedger.Id })
-        if (!Row.length) throw new AlreadyDebited()
-        return { PackId: Pack.Id, Remaining: Pack.Remaining, Repeated: false }
-      }
-      throw new AppError("NO_CREDITS", 409)
+      const [Pack] = await Tx.update(CreditPacks).set({ Remaining: sql`${CreditPacks.Remaining} - 1` })
+        .where(and(eq(CreditPacks.TenantId, TenantId), gt(CreditPacks.Remaining, 0), eq(CreditPacks.Id, sql`(
+          SELECT "Id" FROM "CreditPacks" WHERE "TenantId" = ${TenantId} AND "MemberId" = ${MemberId} AND "Scope" = ${Scope}
+            AND "Status" = 'Active' AND "Remaining" > 0 AND "ExpiresOn" >= ${Today}::date
+          ORDER BY "ExpiresOn", "Id" LIMIT 1 FOR UPDATE)`)))
+        .returning({ Id: CreditPacks.Id, Remaining: CreditPacks.Remaining })
+      if (!Pack) throw new AppError("NO_CREDITS", 409)
+      const Row = await Tx.insert(CreditLedger).values({ TenantId, PackId: Pack.Id, MemberId, Delta: -1, Reason: Ref.Reason, ReferenceType: Ref.Type, ReferenceId: Ref.Id })
+        .onConflictDoNothing().returning({ Id: CreditLedger.Id })
+      if (!Row.length) throw new AlreadyDebited()
+      return { PackId: Pack.Id, Remaining: Pack.Remaining, Repeated: false }
     })
   } catch (Err) {
-    if (!(Err instanceof AlreadyDebited)) throw Err
+    if (!(Err instanceof AlreadyDebited) && !(Err instanceof AppError && Err.Code === "NO_CREDITS")) throw Err
     const [Old] = await Earlier()
+    if (!Old) throw Err
     return { PackId: Old.PackId, Remaining: null, Repeated: true }
   }
 }
 ```
 
-A repeated event is answered from the ledger before any decrement, so it succeeds even when the packs are now empty; a parallel duplicate that slips past that read hits the unique key, rolls back its own decrement (the `AlreadyDebited` throw) and answers with the first debit's pack. The second loop pass covers PostgreSQL's `LIMIT` plus `FOR UPDATE` behaviour: a row that stops matching after the lock wait is dropped, not replaced by the next one. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16: five parallel check-ins on packs holding 1 and 2 credits gave three debits in expiry order and two `NO_CREDITS`; replays returned the first debit.
+A repeated event is answered from the ledger before any decrement, so it succeeds even when the packs are now empty; a parallel duplicate that slips past that read hits the unique key, rolls back its own decrement (the `AlreadyDebited` throw) and answers with the first debit's pack, and a duplicate that lost the last credit to its twin answers the same way instead of `NO_CREDITS`. After a lock wait PostgreSQL re-checks the locked pack, skips it when it no longer matches and locks the next one in `ExpiresOn` order (checked on PostgreSQL 16 with two sessions: the waiting debit took the second pack in the same statement). Typechecked against drizzle-orm 0.45 (`tsc --strict`).
 
 Other stacks: the same ledger with a unique key and a conditional decrement; check the affected-row count where there is no `RETURNING`.
 

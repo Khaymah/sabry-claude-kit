@@ -17,10 +17,10 @@
 ### Minimum — always, never cut
 
 - `ServiceContracts (TenantId, Number, CustomerId, Kind, Status, StartsOn, EndsOn, BreakdownCallsLimit, BreakdownCallsUsed, PartsCapMinor, PartsUsedMinor, ExcludedCategories, Version)` with inclusive local `date`s; terms are copied from the template at signing and never follow later template edits.
-- `ContractAssets (ContractId, AssetId, FromDate, ToDate, Status)` with `EXCLUDE USING gist ("TenantId" WITH =, "AssetId" WITH =, daterange("FromDate", "ToDate", '[]') WITH &&) WHERE ("Status" = 'Active')`; `23P01` → `409 ASSET_ALREADY_UNDER_CONTRACT`.
+- `ContractAssets (TenantId, ContractId, AssetId, FromDate, ToDate, Status)` with `EXCLUDE USING gist ("TenantId" WITH =, "AssetId" WITH =, daterange("FromDate", "ToDate", '[]') WITH &&) WHERE ("Status" = 'Active')`; `23P01` → `409 ASSET_ALREADY_UNDER_CONTRACT`.
 - An asset joins a contract only if it belongs to the contract's customer (both loaded with `TenantId`); otherwise `404 ASSET_NOT_FOUND`.
 - Coverage (`Contract`, `ContractOverLimit`, `Warranty`, `Chargeable`) and `ContractId` are stored on the work order when it is created, for its reported local date (`Africa/Cairo`); later contract edits never change a past work order.
-- Breakdown calls: `UPDATE … SET "BreakdownCallsUsed" = "BreakdownCallsUsed" + 1 WHERE "BreakdownCallsLimit" IS NULL OR "BreakdownCallsUsed" < "BreakdownCallsLimit" RETURNING`, plus a `ContractUsage` row unique per `(Kind, ReferenceId)`; no row → `ContractOverLimit`, charged at the contract's extra-call rate.
+- Breakdown calls: `UPDATE … SET "BreakdownCallsUsed" = "BreakdownCallsUsed" + 1 WHERE "BreakdownCallsLimit" IS NULL OR "BreakdownCallsUsed" < "BreakdownCallsLimit" RETURNING`, plus a `ContractUsage` row unique per `(TenantId, Kind, ReferenceId)`; no row → `ContractOverLimit`, charged at the contract's extra-call rate.
 - Preventive visits are not breakdown calls and never consume the limit.
 
 ### Standard — adds
@@ -52,7 +52,7 @@
 | Preventive generation job runs twice or crashes midway | Unique `(ContractId, AssetId, DueOn)`: rerun inserts only what is missing |
 | Another tenant's contract id or an asset of a different customer | `404 CONTRACT_NOT_FOUND` / `404 ASSET_NOT_FOUND` |
 | Data at 100×: 20k contracts, 300k covered assets, coverage check on every new work order | One indexed lookup on the gist index of `ContractAssets` by asset and date, then one guarded update; no scan of contracts |
-| Twice / parallel: a retried work-order creation resolves coverage again | The usage row's unique key rolls the second attempt back; the call is counted once |
+| Twice / parallel: a retried work-order creation resolves coverage again | The usage row's unique key `(TenantId, Kind, ReferenceId)` fails the second attempt and rolls back its increment; the call is counted once, and the creation's `Idempotency-Key` returns the first work order |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

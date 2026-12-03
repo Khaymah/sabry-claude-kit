@@ -2,7 +2,7 @@
 
 - **Situation:** gym or studio group classes (spinning, CrossFit, yoga, Zumba, aerobics للسيدات): a timetable with limited spots, booking opens a few days before, "الكلاس اتملى", waitlist, late cancellation and no-show penalties, coach marks attendance, the gym cancels a class, women-only classes.
 - **Skip when:** one-to-one appointments with a trainer (`domains/memberships/training-packages-sessions.md`, `domains/booking/double-booking.md`); school or course enrollment for a term (`domains/education/enrollment.md`).
-- **Decision:** each class occurrence is a `ClassSessions` row with `Capacity` and `Booked`; a spot is taken by one conditional `UPDATE … SET "Booked" = "Booked" + 1 WHERE "Booked" < "Capacity"` in the same transaction as the `ClassBookings` insert, which is unique per `(SessionId, MemberId)` among live statuses; a full class puts the member on the waitlist, and a freed spot becomes a time-limited offer that holds the spot. Entitlement (membership or credit) is checked at booking, the credit is debited once at attendance. Limits, windows, penalties and codes are defaults when the project has none; the owner's rules win, while the conditional update, the unique index and the tenant filter stay absolute.
+- **Decision:** each class occurrence is a `ClassSessions` row with `Capacity` and `Booked`; a spot is taken by one conditional `UPDATE … SET "Booked" = "Booked" + 1 WHERE "Booked" < "Capacity"` in the same transaction as the `ClassBookings` insert, which is unique per `(TenantId, SessionId, MemberId)` among live statuses; a full class puts the member on the waitlist, and a freed spot becomes a time-limited offer that holds the spot. Entitlement (membership or credit) is checked at booking, the credit is debited once at attendance. Limits, windows, penalties and codes are defaults when the project has none; the owner's rules win, while the conditional update, the unique index and the tenant filter stay absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `ClassSessions (TenantId, ClassTypeId, BranchId, CoachId, StartsAt, EndsAt, LocalDate, Capacity, Booked, Status, BookingOpensAt)` with `CHECK ("Booked" BETWEEN 0 AND "Capacity")`; sessions are materialised from the timetable for a rolling horizon (`domains/booking/recurring.md`).
-- Partial unique index `ClassBookings (SessionId, MemberId) WHERE "Status" IN ('Booked','Waitlisted','Offered','Attended')`; `23505` → `409 ALREADY_BOOKED`, which also rolls back the spot increment.
+- Partial unique index `ClassBookings (TenantId, SessionId, MemberId) WHERE "Status" IN ('Booked','Waitlisted','Offered','Attended')`; `23505` → `409 ALREADY_BOOKED`, which also rolls back the spot increment.
 - The member comes from the session (or the receptionist picks one of the tenant's members); session and member are loaded with `TenantId`; another tenant's session → `404 CLASS_NOT_FOUND`.
 - Before taking a spot: `409 BOOKING_NOT_OPEN` before `BookingOpensAt`, `409 CLASS_STARTED` at or after `StartsAt`, `409 NO_ENTITLEMENT` when no membership covers the session's local date (not frozen, class type included in the plan) and no usable `Class` credit exists.
 - Cancelling a `Booked` or `Offered` booking decrements `Booked` by one in the same transaction as its status change (`WHERE "Status" IN ('Booked','Offered')`), so a double cancel frees one spot.
@@ -48,7 +48,7 @@
 | Membership frozen on the class date | `409 NO_ENTITLEMENT`; booking for a date after the freeze is allowed |
 | Cancel 3 hours before (cutoff 2 hours) | `Cancelled`, spot freed, no penalty; first waitlisted member gets an offer |
 | Cancel 30 minutes before | `LateCancelled`, spot freed, one `LateCancel` debit or one strike per the policy |
-| Offer made 40 minutes before the class with a 30-minute offer | `OfferExpiresAt` capped at `StartsAt`; an unaccepted offer expires and the spot stays empty or goes to the next member |
+| Offer made 20 minutes before the class with a 30-minute offer | `OfferExpiresAt` = `StartsAt` (capped), not 10 minutes after it; an unaccepted offer expires at the start and the spot stays empty |
 | Gym cancels the 19:00 class | All live bookings `Cancelled`, credits reversed once each, one notification per member even if the job reruns |
 | Member books two classes at 18:00 in different rooms | `409 CLASS_OVERLAP` from the check under the member lock |
 | Another tenant's session id or member id | `404 CLASS_NOT_FOUND` / `404 MEMBER_NOT_FOUND`, nothing incremented |

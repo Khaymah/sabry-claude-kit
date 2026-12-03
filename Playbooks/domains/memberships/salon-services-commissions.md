@@ -2,7 +2,7 @@
 
 - **Situation:** salons, barbers, spas and beauty centres (كوافير، صالون، سبا): a visit with several services by different stylists, an assistant helping, retail products sold at the chair, a ticket discount, packages paid by credits, tips, hair colour used from the back bar, "عمولة الاسطى"، staff commission per service, refunds and redos, weekly cash payout to staff.
 - **Skip when:** staff are on salary only with no per-service pay; booking the chair or stylist time alone (`domains/booking/staff-resources-skills.md`); sales commission on invoices for a sales team (`domains/hr/bonuses-commissions.md`).
-- **Decision:** a visit is a ticket whose lines snapshot service, performing staff (plus an optional assistant with a share), price and discount; commission rows are written once, when the ticket closes fully paid, from the line's net after its share of the ticket discount and after the service's back-bar cost, at the most specific dated rule (staff + service, then staff + category, then staff default), each row unique per `(TicketLineId, StaffId, Role, Kind)`; refunds write negative rows in the current period. The base, rates and split rules are the owner's when stated and defaults otherwise; closed tickets are immutable, and the tenant filter and once-only rows stay absolute.
+- **Decision:** a visit is a ticket whose lines snapshot service, performing staff (plus an optional assistant with a share), price and discount; commission rows are written once, when the ticket closes fully paid, from the line's net after its share of the ticket discount and after the service's back-bar cost, at the most specific dated rule (staff + service, then staff + category, then staff default), each row unique per `(TenantId, TicketLineId, StaffId, Role, Kind)`; refunds write negative rows in the current period. The base, rates and split rules are the owner's when stated and defaults otherwise; closed tickets are immutable, and the tenant filter and once-only rows stay absolute.
 
 ## Levels
 
@@ -27,7 +27,7 @@
 
 - Commission base (default): line net − its share of the ticket discount − `BackBarMinor` (the owner's product charge for colour or treatments), excluding VAT and tips; never below zero.
 - The ticket discount is allocated across lines in proportion to their net, remainder on the largest line, so shares sum to the discount exactly.
-- Rules are dated rows `CommissionRules (StaffId, Kind, ServiceId?, Category?, RateBps, ActiveFrom, ActiveTo)`; rows of one key never overlap in dates (exclusion constraint); the ticket's local date picks the rule.
+- Rules are dated rows `CommissionRules (StaffId, Kind, ServiceId?, Category?, RateBps, ActiveFrom, ActiveTo)`; rows of one key never overlap in dates: `EXCLUDE USING gist ("TenantId" WITH =, "StaffId" WITH =, "Kind" WITH =, (COALESCE("ServiceId"::text, '')) WITH =, (COALESCE("Category", '')) WITH =, daterange("ActiveFrom", "ActiveTo", '[]') WITH &&)` with `btree_gist` (a bare nullable column never conflicts, because `NULL = NULL` is not true); the ticket's local date picks the rule.
 - Assistant share: `AssistantBps` on the line (0–10,000), main gets the rest; both rows come from the same base.
 - A service paid by a package credit uses the credit's value (`domains/memberships/session-credit-packages.md`) as its net, never the menu price.
 - Refund of a line writes `Kind = 'Reversal'` rows of the negative original amount in the refund's period; a free redo for a complaint reverses the original stylist's row only when the owner's rule says so.
@@ -120,7 +120,7 @@ Other stacks: the same close-time calculation in a service; the unique key on co
 - **Commission on the menu price** → the salon pays commission on discounts it gave away → net after allocated discount.
 - **Recomputing last month from current rules** → reports change after a rate edit → rows written at close with the rule's rate.
 - **Editing the stylist on a closed ticket** → paid commissions no longer match → refund line and new line.
-- **Tips mixed into revenue** → VAT and commission charged on tips → separate liability.
+- **Tips mixed into revenue** → commission paid on tips and sales overstated → separate liability; their tax treatment is the accountant's call.
 
 ## Related
 

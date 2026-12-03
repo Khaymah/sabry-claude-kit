@@ -35,7 +35,7 @@
 
 - Min/max per van and product; a nightly job proposes refill transfers for vans below min.
 - Serial-numbered parts move their `SerialUnits` row with the movement (`domains/inventory/serial-numbers-warranty.md`).
-- Custody shortages charged to the technician become payroll deductions within the legal cap (`domains/hr/penalties-deductions.md`); the cap and the procedure are confirmed with the owner's labour lawyer.
+- Custody shortages charged to the technician become payroll deductions within the legal cap, a dated `LabourRules` row (`domains/hr/penalties-deductions.md`); the cap and the procedure are confirmed with the owner's labour lawyer.
 - A technician leaving or changing van triggers a full count and handover before final settlement (`domains/hr/end-of-service.md`).
 
 ## Edge cases
@@ -51,7 +51,7 @@
 | Job cancelled after a part was logged but not fitted | `Return` movement to the van referencing the line; the line is marked returned |
 | Faulty compressor replaced under warranty, not handed in after 14 days | `DefectiveReturns` row overdue: flagged to the storekeeper, claim marked at risk |
 | Weekly count finds 3 filters missing, tolerance 1 | `Count` movement of −3; custody charge waits for manager approval |
-| Data at 100×: 500 vans, 2,000 products, 20k consumptions a day | Each consumption touches one `StockLevels` primary key; van stock screens read one location; movements partitioned by month |
+| Data at 100×: 500 vans, 2,000 products, 20k consumptions a day | Each consumption touches one `StockLevels` primary key; van stock screens read one location; movement history is keyset-paginated on `(TenantId, BranchId, ProductId, CreatedAt)` |
 | Twice / parallel: two technicians share a van on the same shift and use the last unit | Both consumptions are recorded (van may go to −1) and flagged; nothing is lost |
 
 ## Example — Standard, Bun + Hono + Drizzle

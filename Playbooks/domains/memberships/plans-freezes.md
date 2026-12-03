@@ -16,9 +16,9 @@
 
 ### Minimum — always, never cut
 
-- `Memberships (TenantId, MemberId, PlanId, Category, Status, StartsOn date, EndsOn date, PriceMinor, PaidMinor, Currency, FrozenDays, FreezeCount, MinFreezeDays, MaxFreezeDays, MaxFreezes, PreviousMembershipId, Version)`; the plan's price and freeze limits are copied at sale, so editing the plan never changes sold memberships.
+- `Memberships (TenantId, MemberId, PlanId, Category, Status, StartsOn date, EndsOn date, PeriodMonths, PeriodDays, PriceMinor, PaidMinor, ActivationMinor, BalanceDueOn, Currency, FrozenDays, FreezeCount, MinFreezeDays, MaxFreezeDays, MaxFreezes, PreviousMembershipId, Version)`; the plan's length, price and freeze limits are copied at sale, so editing the plan never changes sold memberships.
 - Dates are local calendar dates, both ends inclusive; "today" is the tenant's local date from one injected clock (`backend/data/time-zones.md`), never `CURRENT_DATE` of a UTC server.
-- Month plans: `EndsOn = StartsOn + N months - 1 day` in SQL (`("StartsOn" + make_interval(months => N))::date - 1`; without the cast, `date + interval` is a timestamp and `- 1` fails), which clamps short months; day plans: `StartsOn + N - 1`. One rule, in one function.
+- Period end, one rule for month and day plans: `EndsOn = ("StartsOn" + make_interval(months => "PeriodMonths", days => "PeriodDays"))::date - 1` (without the cast, `date + interval` is a timestamp and `- 1` fails); month addition clamps short months. Renewals and re-dated periods use the same expression.
 - `Status` holds only `PendingPayment`, `Active`, `Cancelled`; frozen (a freeze row covers today) and expired (today after `EndsOn`) are computed where they are read, so no job has to run at midnight for the gate to be right.
 - One member, one category, no overlapping periods: `EXCLUDE USING gist ("TenantId" WITH =, "MemberId" WITH =, "Category" WITH =, daterange("StartsOn", "EndsOn", '[]') WITH &&) WHERE ("Status" <> 'Cancelled') DEFERRABLE INITIALLY IMMEDIATE`, with `CREATE EXTENSION btree_gist`, in a hand-written migration.
 - Freezes never overlap on one membership: `EXCLUDE USING gist ("MembershipId" WITH =, daterange("FromDate", "ToDate", '[]') WITH &&) WHERE ("Status" = 'Active')`; SQLSTATE `23P01` → `409 FREEZE_OVERLAP`.
@@ -53,16 +53,17 @@
 | Another tenant's membership id | `404 MEMBERSHIP_NOT_FOUND`; the update matched nothing because `TenantId` is in its `WHERE` |
 | Memberships imported from Excel with no freeze columns | Migration fills `FrozenDays` from imported history and the limits from the plan; `NOT NULL` with no default, so a missing value fails the import instead of granting unlimited freezes |
 | Data at 100×: 300k members, gate asks "frozen today?" 20 times a second | One probe on index `MembershipFreezes (MembershipId, FromDate) WHERE "Status" = 'Active'`; no job and no scan |
-| Twice / parallel: two receptionists submit the same freeze | One commits; the other's insert hits `23P01` → `409 FREEZE_OVERLAP`, and its allowance update rolls back with it |
+| Twice / parallel: two receptionists submit the same freeze | One commits; the other waits on the membership row, then its insert hits `23P01` → `409 FREEZE_OVERLAP` (or its guarded update fails → `409 FREEZE_LIMIT_REACHED` when the first used up the allowance); its allowance update rolls back with it |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
 
-export async function FreezeMembership(TenantId: string, MembershipId: string, Input: { FromDate: string; Days: number; Reason: string }, UserId: string, Today: string) {
-  if (!Number.isInteger(Input.Days) || Input.Days < 1 || Input.Days > 180) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Days", Code: "out_of_range", Params: { Min: 1, Max: 180 } }])
-  if (Input.FromDate < Today) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "FromDate", Code: "in_past" }])
+export const FreezeBody = z.object({ FromDate: z.iso.date(), Days: z.number().int().min(1).max(180), Reason: z.enum(["Travel", "Medical", "Other"]), Note: z.string().max(500).optional() })
+
+export async function FreezeMembership(TenantId: string, MembershipId: string, Input: z.infer<typeof FreezeBody>, UserId: string, Today: string) {
+  if (Input.FromDate < Today || Input.FromDate > AddDays(Today, 60)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "FromDate", Code: "out_of_range" }])
   try {
     return await db.transaction(async (Tx) => {
       await Tx.execute(sql`SET CONSTRAINTS "MembershipsNoOverlap" DEFERRED`)
@@ -100,7 +101,7 @@ async function FreezeRefusal(Tx: TTx, TenantId: string, MembershipId: string, Fr
 }
 ```
 
-`Today` comes from the tenant-zone clock. `FreezeRefusal` runs only after the guarded update failed, so it explains a refusal and never decides one; a `Days` below the plan's minimum also lands on `FREEZE_LIMIT_REACHED`. Early resume locks the freeze row (`FOR UPDATE`), sets `ToDate` to yesterday, and applies the negative of the unused days with the same two relative updates. `PgCode` reads the SQLSTATE from `cause`, because drizzle-orm 0.44+ wraps driver errors in `DrizzleQueryError` (a bare `Err.code` check never matches). Run against PostgreSQL 16: five parallel freezes of one membership gave one freeze and four `FREEZE_OVERLAP`, and the queued renewal moved with the current period. Typechecked against drizzle-orm 0.45 with `postgres` 4.2 (`tsc --strict`).
+`FreezeBody` is validated at the edge (`backend/api/request-validation.md`; `z.iso.date()` rejects `2026-02-30`); `AddDays` is the calendar-date helper of `domains/memberships/renewal-dunning.md`; `Today` comes from the tenant-zone clock. `FreezeRefusal` runs only after the guarded update failed, so it explains a refusal and never decides one; a `Days` below the plan's minimum also lands on `FREEZE_LIMIT_REACHED`. Early resume locks the freeze row (`FOR UPDATE`), sets `ToDate` to yesterday, and applies the negative of the unused days with the same two relative updates. `PgCode` reads the SQLSTATE from `cause`, because drizzle-orm 0.44+ wraps driver errors in `DrizzleQueryError` (a bare `Err.code` check never matches). Run against PostgreSQL 16: five parallel freezes of one membership gave one freeze and four `FREEZE_OVERLAP`, and the queued renewal moved with the current period. Typechecked against drizzle-orm 0.45 with `postgres` 4.2 (`tsc --strict`).
 
 Other stacks: any SQL database with the same conditional update; without exclusion constraints, lock the membership row and check overlap in the same transaction.
 

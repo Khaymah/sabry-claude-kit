@@ -85,7 +85,7 @@ export function SplitShares(TotalMinor: bigint, Players: number) {
 }
 ```
 
-`Rates` are the rows in force on the booking's local date for the court's type; the booking insert itself is `CreateBooking` of `domains/booking/double-booking.md` with `EndsAt = StartsAt + Minutes` and the quoted price. Index 0 of the shares is the organiser. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run with Bun: the 16:30 and Ramadan midnight rows above give 650 EGP and the two weekday bands.
+`Rates` are the rows in force on the booking's local date for the court's type; the booking insert follows `CreateBooking` of `domains/booking/double-booking.md` (expire stale holds of the court, insert, `23P01` → `409 SLOT_TAKEN`) with `OccupiedFrom = StartsAt`, `OccupiedUntil = StartsAt + Minutes` and the quoted price. Index 0 of the shares is the organiser. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run with Bun: the 16:30 and Ramadan midnight rows above give 650 EGP and the two weekday bands.
 
 Other stacks: the same pure quote function; Luxon or `Temporal` for local parts where available.
 

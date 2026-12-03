@@ -58,7 +58,7 @@
 ```ts
 export function Canonical(V: unknown): string {
   if (Array.isArray(V)) return `[${V.map(Canonical).join(",")}]`
-  if (V && typeof V === "object") return `{${Object.keys(V).sort().map((K) => `${JSON.stringify(K)}:${Canonical((V as Record<string, unknown>)[K])}`).join(",")}}`
+  if (V && typeof V === "object") return `{${Object.keys(V).filter((K) => (V as Record<string, unknown>)[K] !== undefined).sort().map((K) => `${JSON.stringify(K)}:${Canonical((V as Record<string, unknown>)[K])}`).join(",")}}`
   return JSON.stringify(V)
 }
 
@@ -69,11 +69,11 @@ const Holds: Record<string, string> = { NeedsParts: "OnHoldParts", CustomerAbsen
 export async function SignReport(TenantId: string, TechnicianId: string, ReportId: string, Input: { Version: number; ContentHash: string; SignatureFileId: string; SignerName: string }) {
   return db.transaction(async (Tx) => {
     const [R] = await Tx.update(ServiceReports).set({ Status: "Signed", SignStatus: "Signed", SignerName: Input.SignerName, SignatureFileId: Input.SignatureFileId, SignedAt: sql`now()` })
-      .where(and(eq(ServiceReports.TenantId, TenantId), eq(ServiceReports.Id, ReportId), eq(ServiceReports.Status, "Submitted"),
+      .where(and(eq(ServiceReports.TenantId, TenantId), eq(ServiceReports.Id, ReportId), eq(ServiceReports.TechnicianId, TechnicianId), eq(ServiceReports.Status, "Submitted"),
         eq(ServiceReports.Version, Input.Version), eq(ServiceReports.ContentHash, Input.ContentHash)))
       .returning()
     if (!R) {
-      const [Now] = await Tx.select().from(ServiceReports).where(and(eq(ServiceReports.TenantId, TenantId), eq(ServiceReports.Id, ReportId)))
+      const [Now] = await Tx.select().from(ServiceReports).where(and(eq(ServiceReports.TenantId, TenantId), eq(ServiceReports.Id, ReportId), eq(ServiceReports.TechnicianId, TechnicianId)))
       if (!Now) throw new AppError("REPORT_NOT_FOUND", 404)
       if (Now.Status === "Signed" && Now.ContentHash === Input.ContentHash && Now.SignatureFileId === Input.SignatureFileId) return Now
       if (Now.Version !== Input.Version || Now.ContentHash !== Input.ContentHash) throw new AppError("DOCUMENT_CHANGED", 409)
@@ -94,7 +94,7 @@ export async function SignReport(TenantId: string, TechnicianId: string, ReportI
 }
 ```
 
-The report row also carries the technician id; the visit update re-checks it, so a colleague's session cannot end someone else's visit even with a leaked report id. The signature file was validated when uploaded. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: a signature for a stale hash got `DOCUMENT_CHANGED`, a repeated signature returned the same report, and the visit and work order moved once.
+The report row carries the technician id and both the signing update and the re-read filter by it, so a colleague with a leaked report id gets `404 REPORT_NOT_FOUND`; the visit update re-checks it too. Keys with `undefined` values are dropped by `Canonical`, as `JSON.stringify` does, so the text stays valid JSON. The signature file was validated when uploaded. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: a signature for a stale hash got `DOCUMENT_CHANGED`, a repeated signature returned the same report, and the visit and work order moved once.
 
 Other stacks: the same canonical text and hash (Node `crypto.createHash("sha256")`), and a conditional update on version and hash.
 

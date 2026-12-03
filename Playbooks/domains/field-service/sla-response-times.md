@@ -63,11 +63,11 @@ export function DistanceMeters(A: { Lat: number; Lng: number }, B: { Lat: number
 
 export async function StopResponseOnArrival(Tx: TTx, TenantId: string, WorkOrderId: string, Site: { Lat: number; Lng: number } | null, Fix: { At: Date; Lat: number; Lng: number; AccuracyM: number; IsMock: boolean }) {
   const Verified = Site !== null && !Fix.IsMock && Fix.AccuracyM <= 100 && DistanceMeters(Site, Fix) <= 150
-  const [Clock] = await Tx.update(SlaClocks).set({ StoppedAt: Fix.At, StopVerified: Verified })
+  const [Clock] = await Tx.update(SlaClocks).set({ StoppedAt: sql`GREATEST(${SlaClocks.StartedAt}, ${Fix.At.toISOString()}::timestamptz)`, StopVerified: Verified })
     .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityType, "WorkOrder"), eq(SlaClocks.EntityId, WorkOrderId),
-      eq(SlaClocks.Metric, "Response"), isNull(SlaClocks.StoppedAt), isNull(SlaClocks.PausedAt), lte(SlaClocks.StartedAt, Fix.At)))
-    .returning({ DueAt: SlaClocks.DueAt, StopVerified: SlaClocks.StopVerified })
-  return Clock ? { Met: Fix.At <= Clock.DueAt, Verified: Clock.StopVerified } : null
+      eq(SlaClocks.Metric, "Response"), isNull(SlaClocks.StoppedAt), isNull(SlaClocks.PausedAt)))
+    .returning({ DueAt: SlaClocks.DueAt, StoppedAt: SlaClocks.StoppedAt, StopVerified: SlaClocks.StopVerified })
+  return Clock ? { Met: Clock.StoppedAt! <= Clock.DueAt, Verified: Clock.StopVerified } : null
 }
 
 export function MonthlyPenalty(FeeMinor: bigint, Breaches: number, PerBreachBps: number, CapBps: number) {
@@ -77,7 +77,7 @@ export function MonthlyPenalty(FeeMinor: bigint, Breaches: number, PerBreachBps:
 }
 ```
 
-`StopResponseOnArrival` runs in the transaction of `ApplyVisitEvent` when a visit first reaches `OnSite`; a paused clock is resumed first (`ResumeClock` of `backend/workflows/sla-timers.md`), then stopped. A `null` return means the clock was already stopped, so a duplicate arrival does nothing. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: two parallel arrivals stopped the clock once; a fix 2 km away stopped it unverified; the penalty row above gave 3,000 and 5,000 EGP.
+`StopResponseOnArrival` runs in the transaction of `ApplyVisitEvent` when a visit first reaches `OnSite`; a paused clock is resumed first (`ResumeClock` of `backend/workflows/sla-timers.md`), then stopped. `Fix.At` is already clamped to the server time by `ApplyVisitEvent`; `GREATEST` keeps the stop from falling before `StartedAt`. A `null` return means the clock was already stopped, so a duplicate arrival does nothing. `StopVerified` is a column this file adds to `SlaClocks`. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: two parallel arrivals stopped the clock once; a fix 2 km away stopped it unverified; the penalty row above gave 3,000 and 5,000 EGP.
 
 Other stacks: PostGIS `ST_DWithin` replaces `DistanceMeters` when sites live in a spatial column (`domains/maps/geocoding-distance.md`).
 

@@ -1,0 +1,102 @@
+{
+ "changed": [
+  "domains/memberships/plans-freezes.md",
+  "domains/memberships/access-check-in.md",
+  "domains/memberships/session-credit-packages.md",
+  "domains/memberships/class-bookings.md",
+  "domains/memberships/training-packages-sessions.md",
+  "domains/memberships/salon-services-commissions.md",
+  "domains/memberships/renewal-dunning.md",
+  "domains/memberships/sports-academies.md",
+  "domains/memberships/court-rentals.md",
+  "domains/field-service/work-orders-dispatch.md",
+  "domains/field-service/technician-scheduling.md",
+  "domains/field-service/service-contracts-amc.md",
+  "domains/field-service/van-stock-parts.md",
+  "domains/field-service/service-reports-signature.md",
+  "domains/field-service/sla-response-times.md",
+  "domains/field-service/repair-shop-intake.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/memberships/access-check-in.md",
+   "was": "edge row: 23:58 and 00:03 on a one-visit-a-day plan both allowed (5 min apart, inside the 10-minute anti-passback window, so the code denies the second)",
+   "now": "23:50 and 00:05, 15 minutes apart: both allowed"
+  },
+  {
+   "file": "domains/memberships/access-check-in.md",
+   "was": "UNPAID_BALANCE whenever PaidMinor < PriceMinor (denies every deposit-activated renewal immediately, contradicting renewal-dunning); EXISTS on freezes without tenant filter; CheckIns partitioned by month with unique (TenantId, DeviceId, DeviceEventId)",
+   "now": "UNPAID_BALANCE only past BalanceDueOn; freeze subquery tenant-filtered; partitioned unique key includes At (PostgreSQL refuses a partitioned unique index without the partition column, verified)"
+  },
+  {
+   "file": "domains/memberships/session-credit-packages.md",
+   "was": "no Purchase ledger row (SUM(Delta)=Remaining could never hold); ledger partitioned by month (breaks the global unique key); retry loop justified by a wrong claim about LIMIT+FOR UPDATE; ledger pre-check on db outside the transaction; a duplicate losing the last credit to its twin got NO_CREDITS",
+   "now": "Purchase row +Purchased; ledger unpartitioned; single statement (PG16 test: waiting debit skips the emptied pack and locks the next); pre-check on Tx; twin duplicate answers Repeated"
+  },
+  {
+   "file": "domains/memberships/renewal-dunning.md",
+   "was": "activation only at full price (ignored ActivationMinor deposits); late renewal EndsOn by day count (Feb-length renewal paid in March lost days); cash ShiftId trusted from caller",
+   "now": "activation at ActivationMinor with dates fixed on the activating payment; EndsOn from the plans-freezes period rule (PeriodMonths/PeriodDays snapshot); cash through PostCash of cash-drawer-shifts with the session's drawer"
+  },
+  {
+   "file": "domains/memberships/plans-freezes.md",
+   "was": "edge row FromDate 2026-02-30 -> 400 but code only compared strings (would reach SQL as a 500); no 60-day horizon check; month and day period rules separate",
+   "now": "FreezeBody Zod schema with z.iso.date(), 60-day horizon check; one period expression with PeriodMonths/PeriodDays columns; parallel row also names FREEZE_LIMIT_REACHED"
+  },
+  {
+   "file": "domains/memberships/class-bookings.md",
+   "was": "offer made 40 minutes before with 30-minute offer 'capped at StartsAt' (it is not capped)",
+   "now": "20 minutes before -> OfferExpiresAt = StartsAt; unique index includes TenantId"
+  },
+  {
+   "file": "domains/memberships/salon-services-commissions.md",
+   "was": "exclusion constraint on nullable ServiceId/Category (NULL never conflicts, so overlapping default rules were allowed); tips pitfall stated VAT on tips as fact",
+   "now": "COALESCE expressions in the constraint (verified on PG16); tax treatment of tips left to the accountant"
+  },
+  {
+   "file": "domains/field-service/technician-scheduling.md",
+   "was": "edge row says start outside window -> 400 but code returned 409 EDIT_CONFLICT",
+   "now": "refusal re-read: 404 VISIT_NOT_FOUND / 400 outside_window / 409 EDIT_CONFLICT"
+  },
+  {
+   "file": "domains/field-service/work-orders-dispatch.md",
+   "was": "Departed listed as an app event but rejected with 400; VisitEvents partitioned by month with unique ClientEventId; Unassigned visits outside the one-live-visit index",
+   "now": "Departed stored, moves no status; table unpartitioned; Unassigned rank 0 in the partial unique index (TenantId, WorkOrderId)"
+  },
+  {
+   "file": "domains/field-service/service-reports-signature.md",
+   "was": "signing update and re-read had no TechnicianId filter (colleague with a leaked id got 409 or the report, edge row says 404); Canonical emitted invalid JSON for undefined values",
+   "now": "TechnicianId in both; undefined keys dropped"
+  },
+  {
+   "file": "domains/field-service/sla-response-times.md",
+   "was": "arrival before StartedAt silently skipped (returned null like a duplicate)",
+   "now": "StoppedAt = GREATEST(StartedAt, fix time)"
+  },
+  {
+   "file": "domains/field-service/repair-shop-intake.md",
+   "was": "NextNumber taken before EncryptField (counter row locked during key fetch)",
+   "now": "number taken after sealing, last before the inserts"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55871, data dir rv4-member-field/db, stopped after): month-end rule, deferred exclusion constraint with queued renewal shift, partitioned unique index without partition key (refused), nullable exclusion columns vs COALESCE, LIMIT+FOR UPDATE skip behaviour with two sessions, academy fee INSERT…SELECT with sibling ranks (0/10/15%, then 0/10% after a sibling leaves, rerun inserts nothing)",
+  "bun + drizzle-orm 0.45.4 + postgres 4.2.0 + zod 4.6.7 against PG16: FreezeMembership (5 parallel -> 1 ok, 4 FREEZE_OVERLAP; renewal shifted; limit, cross-tenant 404, 61-day 400), DecideAccess (3 parallel -> 1 Allowed 2 ANTI_PASSBACK; replay; FROZEN; deposit before/after BalanceDueOn; foreign card UNKNOWN_CREDENTIAL), DebitCredit (5 parallel over packs of 1+2 -> 3 debits in expiry order; twin duplicate on last credit -> one debit, one Repeated), ApplyMembershipPayment (idempotent replay, key reuse 409, race -> one PAYMENT_EXCEEDS_BALANCE, late renewal 2026-04-20..2026-05-19, deposit activation fixes dates once, NO_OPEN_SHIFT rolls payment back), AssignVisit (400 outside_window, 409 stale, 404 foreign), ApplyVisitEvent (late EnRoute ignored, Departed stored, bad kind 400), StopResponseOnArrival (clamped to StartedAt, second null), SignReport (colleague 404, stale hash 409, repeat returns Signed, visit+WO Completed), IntakeDevice/ReleaseDevice (BALANCE_DUE, parallel release once, 5 wrong then 423, warranty = Cairo date + 90)",
+  "tsc --strict over the 9 changed examples with a test schema: clean",
+  "Not run: family-memberships, training-packages, salon, court, amc, van-stock, warranty-claims, class-bookings examples (code unchanged except names; numbers in their edge rows recomputed by hand)"
+ ],
+ "outside": [
+  "domains/booking/double-booking.md: CreateBooking catches (Err as {code}).code === '23P01' -> never matches under drizzle-orm 0.44+ (code is on err.cause.code); court-rentals and training-packages rely on it",
+  "domains/inventory/stock-ledger.md: 'Partition StockMovements by month' conflicts with its global unique index (TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason): PostgreSQL refuses a unique index on a partitioned table without the partition column; either drop partitioning or add the partition column and accept per-month dedupe",
+  "backend/workflows/sla-timers.md: SlaClocks columns EntityType/EntityId are used by field-service and others but not listed in the table definition; sla-response-times adds StopVerified"
+ ],
+ "owner": [
+  "Workmanship warranty default 90 days and diagnosis fee 100 EGP (repair shop, field service): confirm defaults; legal minimum warranty and repair periods under consumer protection rules: lawyer",
+  "Abandonment period and notice procedure for uncollected devices; storage grace 30 days: lawyer",
+  "Monthly cap on custody deductions from a technician's pay for missing van stock (LabourRules row): labour lawyer",
+  "Sporting-club bylaws for family members (adult sons, dependants, conversion fees): club legal office",
+  "SLA penalty default cap 10% of the monthly fee: owner/contract",
+  "Tax treatment of card tips in salons: accountant"
+ ],
+ "routes": []
+}

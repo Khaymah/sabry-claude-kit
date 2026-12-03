@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Member evidence (default): an `Allowed` gate check-in on the session's local date, or the member's tap on "confirm" in the app within 24 hours. Without either, the session is `PendingConfirmation` and only a manager can complete it, with a reason.
-- Trainer pay: dated `TrainerRates (TrainerId, ActiveFrom, ActiveTo, RateBps | FixedMinor)`; the rate on the session's local date applies. Earnings are summed per month and paid through payroll as `PayrollAdjustments` (`domains/hr/bonuses-commissions.md`).
+- Trainer pay: dated `TrainerRates (TrainerId, ActiveFrom, ActiveTo, RateBps | FixedMinor)` with a `CHECK` that exactly one of the two is set, so a rate row never pays 0 by accident; the rate on the session's local date applies. Earnings are summed per month and paid through payroll as `PayrollAdjustments` (`domains/hr/bonuses-commissions.md`).
 - Cancellation: member cancels before the cutoff (default 12 hours) → session `Cancelled`, no debit; after it → `LateCancelled`, one credit debited, trainer paid at the owner's late-cancel share (default 50%). Trainer cancels or does not show → no debit, an incident row on the trainer.
 - The trainer leaving: remaining sessions are reassigned by a manager to another trainer of the same tier, one `UPDATE` per session (the constraint checks the new calendar); the member's price never changes.
 - Refund of an unused package follows the pack refund formula; earnings already written are never edited; a mistaken completion is reversed by a `Reversal` ledger row and a negative earnings row in the next period.
@@ -76,7 +76,7 @@ export async function CompleteSession(TenantId: string, SessionId: string, Train
         or(isNull(TrainerRates.ActiveTo), gte(TrainerRates.ActiveTo, S.LocalDate))))
       .orderBy(desc(TrainerRates.ActiveFrom)).limit(1)
     if (!Rate) throw new AppError("TRAINER_RATE_MISSING", 409)
-    const Amount = Rate.FixedMinor ?? (Value * BigInt(Rate.RateBps ?? 0) + 5_000n) / 10_000n
+    const Amount = Rate.FixedMinor ?? (Value * BigInt(Rate.RateBps!) + 5_000n) / 10_000n
     await Tx.insert(TrainerEarnings).values({ TenantId, TrainerId, SessionId: S.Id, Kind: "Delivery", Period: S.LocalDate.slice(0, 7), BaseMinor: Value, AmountMinor: Amount, Status: "Pending" })
     return S
   })

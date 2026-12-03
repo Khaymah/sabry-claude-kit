@@ -2,7 +2,7 @@
 
 - **Situation:** gym, club or academy renewals paid mostly in cash or InstaPay at reception (تجديد الاشتراك): WhatsApp reminders before expiry, a few grace days at the gate, renewing early or late and when the new period starts, a deposit now and the rest later (عربون), price increases, two receptionists renewing the same member, lapsed members who never came back.
 - **Skip when:** renewals are charged automatically to a saved card or by a provider (`domains/billing/subscriptions.md`, `domains/billing/dunning.md`, `domains/payments-egypt/saved-cards-tokenization.md`).
-- **Decision:** a renewal is a new `Memberships` row with `PreviousMembershipId` (unique) created `PendingPayment` at a price snapshotted when it is created; each payment is a `MembershipPayments` row unique per idempotency key that raises `PaidMinor` by a guarded relative update never above `PriceMinor`, and the payment that completes it activates it and fixes its dates: continuous from the old `EndsOn` when paid within the lapse window, from the payment date after it. Reminders, grace and lapse days, partial-payment rules and codes are the owner's when stated and defaults otherwise; idempotent payments, the cash shift link and the tenant filter stay absolute.
+- **Decision:** a renewal is a new `Memberships` row with `PreviousMembershipId` (unique) created `PendingPayment` at a price snapshotted when it is created; each payment is a `MembershipPayments` row unique per idempotency key that raises `PaidMinor` by a guarded relative update never above `PriceMinor`, and the payment that reaches `ActivationMinor` (default the full price) activates it and fixes its dates: continuous from the old `EndsOn` when paid within the lapse window, from the payment date after it. Reminders, grace and lapse days, partial-payment rules and codes are the owner's when stated and defaults otherwise; idempotent payments, the cash shift link and the tenant filter stay absolute.
 
 ## Levels
 
@@ -19,13 +19,13 @@
 - Unique index `Memberships (TenantId, PreviousMembershipId) WHERE "PreviousMembershipId" IS NOT NULL AND "Status" <> 'Cancelled'`; a second renewal of the same membership → `409 RENEWAL_EXISTS` with the existing id, so the client opens it instead of creating another.
 - Each payment carries an `Idempotency-Key`; a repeat with the same membership and amount returns the first result, a different one → `409 IDEMPOTENCY_KEY_REUSED` (`backend/reliability/idempotency.md`).
 - `UPDATE … SET "PaidMinor" = "PaidMinor" + $amt WHERE … "PaidMinor" + $amt <= "PriceMinor" RETURNING`; no row → `409 PAYMENT_EXCEEDS_BALANCE`, and the payment row rolls back with it. Never compute the new total in JS.
-- A cash payment needs the receptionist's open drawer shift and writes its cash movement in the same transaction (`domains/restaurants/cash-drawer-shifts.md`); no open shift → `409 NO_OPEN_SHIFT`.
+- A cash payment posts to the open shift of the receptionist's drawer through `PostCash` in the same transaction (`domains/restaurants/cash-drawer-shifts.md`); the drawer comes from the session, never the body; no open shift → `409 NO_OPEN_SHIFT`.
 - The payment time is the server's; staff cannot backdate a payment. Amount: positive integer piasters, at most the remaining balance, validated at the edge.
 - Every lookup and update filters by `TenantId`; another tenant's membership → `404 MEMBERSHIP_NOT_FOUND`.
 
 ### Standard — adds
 
-- Dates are fixed when the renewal becomes fully paid: paid on or before old `EndsOn` + lapse days (default 7) → `StartsOn` = old `EndsOn` + 1 (the grace days the member used are paid for); later → `StartsOn` = payment date. Same length either way.
+- Dates are fixed when the renewal activates: paid on or before old `EndsOn` + lapse days (default 7) → `StartsOn` = old `EndsOn` + 1 (the grace days the member used are paid for); later → `StartsOn` = payment date. `EndsOn` comes from the period rule of `domains/memberships/plans-freezes.md` on the new start, never from a day count.
 - Gate grace after expiry (default 0, often 3 days) admits with a warning (`domains/memberships/access-check-in.md`); grace never extends the paid period.
 - Reminders at −7, −3, 0 and +3 days of `EndsOn` (local dates) by WhatsApp template, each claimed once per `(MembershipId, Step)` and skipped when a paid renewal exists (`backend/workflows/reminders-escalations.md`, `domains/messaging/whatsapp.md`).
 - Deposit: when the owner allows it, a renewal becomes active at `ActivationMinor` (default the full price) with `BalanceDueOn`; after that date the gate denies `UNPAID_BALANCE` until paid.
@@ -62,11 +62,11 @@ export const AddDays = (Day: string, N: number) => new Date(Date.parse(`${Day}T0
 export const RenewalStart = (PrevEndsOn: string, PaidOn: string, LapseDays: number) =>
   PaidOn <= AddDays(PrevEndsOn, LapseDays) ? AddDays(PrevEndsOn, 1) : PaidOn
 
-export async function ApplyMembershipPayment(TenantId: string, MembershipId: string, P: { AmountMinor: bigint; Method: "Cash" | "Card" | "InstaPay" | "Gateway"; Key: string; ShiftId: string | null; UserId: string }, Today: string, LapseDays: number) {
+export async function ApplyMembershipPayment(TenantId: string, MembershipId: string, P: { AmountMinor: bigint; Method: "Cash" | "Card" | "InstaPay" | "Gateway"; Key: string; DrawerId: string | null; UserId: string }, Today: string, LapseDays: number) {
   if (P.AmountMinor <= 0n || P.AmountMinor > 100_000_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "out_of_range" }])
-  if (P.Method === "Cash" && !P.ShiftId) throw new AppError("NO_OPEN_SHIFT", 409)
+  if (P.Method === "Cash" && !P.DrawerId) throw new AppError("NO_OPEN_SHIFT", 409)
   return db.transaction(async (Tx) => {
-    const [Pay] = await Tx.insert(MembershipPayments).values({ TenantId, MembershipId, AmountMinor: P.AmountMinor, Method: P.Method, ShiftId: P.ShiftId, ReceivedBy: P.UserId, IdempotencyKey: P.Key })
+    const [Pay] = await Tx.insert(MembershipPayments).values({ TenantId, MembershipId, AmountMinor: P.AmountMinor, Method: P.Method, ReceivedBy: P.UserId, IdempotencyKey: P.Key })
       .onConflictDoNothing().returning({ Id: MembershipPayments.Id })
     if (!Pay) {
       const [Old] = await Tx.select({ MembershipId: MembershipPayments.MembershipId, AmountMinor: MembershipPayments.AmountMinor }).from(MembershipPayments)
@@ -76,18 +76,20 @@ export async function ApplyMembershipPayment(TenantId: string, MembershipId: str
     }
     const [M] = await Tx.update(Memberships).set({
       PaidMinor: sql`${Memberships.PaidMinor} + ${P.AmountMinor}::bigint`,
-      Status: sql`CASE WHEN ${Memberships.PaidMinor} + ${P.AmountMinor}::bigint >= ${Memberships.PriceMinor} THEN 'Active' ELSE ${Memberships.Status} END`,
+      Status: sql`CASE WHEN ${Memberships.PaidMinor} + ${P.AmountMinor}::bigint >= ${Memberships.ActivationMinor} THEN 'Active' ELSE ${Memberships.Status} END`,
       Version: sql`${Memberships.Version} + 1`,
     }).where(and(eq(Memberships.TenantId, TenantId), eq(Memberships.Id, MembershipId), inArray(Memberships.Status, ["PendingPayment", "Active"]),
       sql`${Memberships.PaidMinor} + ${P.AmountMinor}::bigint <= ${Memberships.PriceMinor}`))
       .returning()
     if (!M) throw new AppError("PAYMENT_EXCEEDS_BALANCE", 409)
-    if (M.PaidMinor === M.PriceMinor && M.PreviousMembershipId) {
+    if (P.Method === "Cash") await PostCash(Tx, TenantId, P.DrawerId!, "Sale", P.AmountMinor, { Type: "MembershipPayment", Id: Pay.Id }, P.UserId)
+    const JustActivated = M.Status === "Active" && M.PaidMinor - P.AmountMinor < M.ActivationMinor
+    if (JustActivated && M.PreviousMembershipId) {
       const [Prev] = await Tx.select({ EndsOn: Memberships.EndsOn }).from(Memberships)
         .where(and(eq(Memberships.TenantId, TenantId), eq(Memberships.Id, M.PreviousMembershipId)))
       const Start = RenewalStart(Prev.EndsOn, Today, LapseDays)
       if (Start !== M.StartsOn) await Tx.update(Memberships)
-        .set({ StartsOn: Start, EndsOn: sql`${Start}::date + (${Memberships.EndsOn} - ${Memberships.StartsOn})` })
+        .set({ StartsOn: Start, EndsOn: sql`(${Start}::date + make_interval(months => ${Memberships.PeriodMonths}, days => ${Memberships.PeriodDays}))::date - 1` })
         .where(and(eq(Memberships.TenantId, TenantId), eq(Memberships.Id, M.Id)))
     }
     return { Repeated: false, Membership: M }
@@ -95,7 +97,7 @@ export async function ApplyMembershipPayment(TenantId: string, MembershipId: str
 }
 ```
 
-The membership row is locked by the guarded update, so setting its dates in the next statement cannot race. A cash payment also inserts its `CashMovements` row on `ShiftId` in this transaction. `AddDays` works on calendar dates in UTC on purpose: no zone, no DST. Typechecked against drizzle-orm 0.45 (`tsc --strict`). Run against PostgreSQL 16: a cash and an InstaPay payment racing for the same balance gave one success and one `PAYMENT_EXCEEDS_BALANCE`; a replayed key returned `Repeated`; paying the rest 19 days after expiry moved the start to the payment date with the same length.
+The membership row is locked by the guarded update, so setting its dates in the next statement cannot race. `PostCash` (`domains/restaurants/cash-drawer-shifts.md`) locks the drawer's open shift and writes the `CashMovements` row keyed by the payment; its `NO_OPEN_SHIFT` rolls the payment back. `DrawerId` is the receptionist's station from the session. `AddDays` works on calendar dates in UTC on purpose: no zone, no DST. Typechecked against drizzle-orm 0.45 (`tsc --strict`). Run against PostgreSQL 16: a cash and an InstaPay payment racing for the same balance gave one success and one `PAYMENT_EXCEEDS_BALANCE`; a replayed key returned `Repeated`; a 1-month renewal paid 19 days after expiry (2026-04-20) ran to 2026-05-19.
 
 Other stacks: the same guarded `UPDATE` with the affected-row count; the idempotency key is a unique index in any database.
 

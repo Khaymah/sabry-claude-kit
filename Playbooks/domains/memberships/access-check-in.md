@@ -45,14 +45,14 @@
 | Membership ended yesterday (Cairo date), no grace | `Denied NO_ACTIVE_MEMBERSHIP`; with grace 3 days → `Allowed` with `Warning: RENEWAL_DUE` |
 | Member frozen until tomorrow walks in | `Denied FROZEN`; reception may end the freeze early (`domains/memberships/plans-freezes.md`) and retry |
 | Off-peak plan 07:00–15:00, card at 15:05 local | `Denied OUTSIDE_PLAN_HOURS`, recorded |
-| Card at 23:58 and 00:03 Cairo on a one-visit-a-day plan | Two local dates: both allowed |
+| Card at 23:50 and 00:05 Cairo on a one-visit-a-day plan | Two local dates and 15 minutes apart (past the 10-minute anti-passback window): both allowed |
 | Card shown twice within 2 minutes at the entry gate | Second `Denied ANTI_PASSBACK`; the member's photo shows at reception |
 | Card of tenant A at tenant B's gate | `Denied UNKNOWN_CREDENTIAL`; no lookup outside tenant B |
 | Device posts a forged `BranchId`, or no key | Branch ignored (taken from the device row); missing or wrong key → `401` |
 | Body with a 5 KB card string or a date 3 days in the future | `400 VALIDATION_FAILED`; event time accepted only within ±5 minutes of server time unless `Offline = true` |
 | Gate offline for 2 hours, uploads 400 events | Stored with `Offline = true`, each once; credit debits applied at upload in event order |
-| Data at 100×: 40 branches, 2,000 entries per minute at 18:00 | One query per attempt on unique `(TenantId, CardUid)` and index `Memberships (TenantId, MemberId, EndsOn)`; `CheckIns` partitioned by month; p95 under 150 ms |
-| Twice / parallel: the device retries the same event after a timeout | Insert on `(TenantId, DeviceId, DeviceEventId)` conflicts; the stored decision is returned, no second visit, no second credit |
+| Data at 100×: 40 branches, 2,000 entries per minute at 18:00 | One query per attempt on unique `(TenantId, CardUid)` and index `Memberships (TenantId, MemberId, EndsOn)`; `CheckIns` partitioned by month on `At`, so its unique key is `(TenantId, DeviceId, DeviceEventId, At)` (a partitioned table's unique key must hold the partition column; the device resends the same `At`); p95 under 150 ms |
+| Twice / parallel: the device retries the same event after a timeout | Insert on the unique `(TenantId, DeviceId, DeviceEventId, At)` conflicts; the stored decision is returned, no second visit, no second credit |
 | Two turnstiles read the same card at the same second | The anti-passback conditional update lets one pass; the other is `Denied ANTI_PASSBACK` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -72,15 +72,15 @@ export async function DecideAccess(Device: { Id: string; TenantId: string; Branc
     }
     const [M] = await Tx.select({
       MemberId: Members.Id, BlockedAt: Members.BlockedAt, MembershipId: Memberships.Id,
-      PaidMinor: Memberships.PaidMinor, PriceMinor: Memberships.PriceMinor,
-      Frozen: sql<boolean>`EXISTS (SELECT 1 FROM "MembershipFreezes" F WHERE F."MembershipId" = ${Memberships.Id} AND F."Status" = 'Active' AND ${Today}::date BETWEEN F."FromDate" AND F."ToDate")`,
+      Unpaid: sql<boolean>`${Memberships.PaidMinor} < ${Memberships.PriceMinor} AND COALESCE(${Memberships.BalanceDueOn} < ${Today}::date, true)`,
+      Frozen: sql<boolean>`EXISTS (SELECT 1 FROM "MembershipFreezes" F WHERE F."TenantId" = ${Memberships.TenantId} AND F."MembershipId" = ${Memberships.Id} AND F."Status" = 'Active' AND ${Today}::date BETWEEN F."FromDate" AND F."ToDate")`,
     }).from(Members)
       .leftJoin(Memberships, and(eq(Memberships.TenantId, Members.TenantId), eq(Memberships.MemberId, Members.Id), eq(Memberships.Status, "Active"),
         lte(Memberships.StartsOn, Today), gte(Memberships.EndsOn, Today)))
       .where(and(eq(Members.TenantId, Device.TenantId), eq(Members.CardUid, CardUid)))
       .limit(1)
     let Reason: string | null = !M ? "UNKNOWN_CREDENTIAL" : M.BlockedAt ? "MEMBER_BLOCKED" : !M.MembershipId ? "NO_ACTIVE_MEMBERSHIP"
-      : M.Frozen ? "FROZEN" : (M.PaidMinor ?? 0n) < (M.PriceMinor ?? 0n) ? "UNPAID_BALANCE" : null
+      : M.Frozen ? "FROZEN" : M.Unpaid ? "UNPAID_BALANCE" : null
     if (!Reason && M) {
       const Passed = await Tx.update(Members).set({ LastEntryAt: At })
         .where(and(eq(Members.TenantId, Device.TenantId), eq(Members.Id, M.MemberId),
@@ -96,7 +96,7 @@ export async function DecideAccess(Device: { Id: string; TenantId: string; Branc
 }
 ```
 
-The `Pending` row is inserted first, so a parallel retry of the same event waits on the unique index and then reads the committed decision. Branch, plan hours and daily-limit checks slot in before anti-passback in the same order as the rules; `Today` is the Cairo date of `At`. Typechecked against drizzle-orm 0.45 (`tsc --strict`). Run against PostgreSQL 16: three events for one card at once gave one `Allowed` and two `ANTI_PASSBACK`, and a replayed event returned its stored answer.
+The `Pending` row is inserted first, so a parallel retry of the same event waits on the unique index and then reads the committed decision. `UNPAID_BALANCE` fires only for a deposit-activated membership past its `BalanceDueOn` (`domains/memberships/renewal-dunning.md`). Branch, plan hours and daily-limit checks slot in before anti-passback in the same order as the rules; `Today` is the Cairo date of `At`. Typechecked against drizzle-orm 0.45 (`tsc --strict`). Run against PostgreSQL 16: three events for one card at once gave one `Allowed` and two `ANTI_PASSBACK`, and a replayed event returned its stored answer.
 
 Other stacks: the same single query and unique device event key; hardware vendors' SDKs only send the credential and act on the answer.
 

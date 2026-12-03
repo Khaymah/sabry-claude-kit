@@ -67,15 +67,16 @@ const ClaimDigest = (Pepper: string, TicketId: string, Code: string) => createHm
 export async function IntakeDevice(Tx: TTx, TenantId: string, Branch: { Id: string; Code: string }, Zone: string, Pepper: string, Input: {
   CustomerId: string; DeviceKind: string; Brand: string; Model: string; Serial: string | null; Fault: string; Passcode: string | null; Accessories: string[]; DisclaimerVersion: number
 }) {
-  const Year = TenantYear(new Date(), Zone)
-  const Seq = await NextNumber(Tx, TenantId, `Repair-${Branch.Code}`, Year)
   const Id = crypto.randomUUID()
   const ClaimCode = String(randomInt(0, 1_000_000)).padStart(6, "0")
+  const PasscodeSealed = Input.Passcode ? await EncryptField(TenantId, "RepairTickets.Passcode", Id, Input.Passcode) : null
+  const Year = TenantYear(new Date(), Zone)
+  const Seq = await NextNumber(Tx, TenantId, `Repair-${Branch.Code}`, Year)
   const [Ticket] = await Tx.insert(RepairTickets).values({
     Id, TenantId, BranchId: Branch.Id, Number: `${Branch.Code}-${Year}-${String(Seq).padStart(5, "0")}`, CustomerId: Input.CustomerId, Status: "Received",
     DeviceKind: Input.DeviceKind, Brand: Input.Brand, Model: Input.Model, Serial: Input.Serial, Fault: Input.Fault, DisclaimerVersion: Input.DisclaimerVersion,
     ClaimCodeHash: ClaimDigest(Pepper, Id, ClaimCode).toString("hex"),
-    PasscodeSealed: Input.Passcode ? await EncryptField(TenantId, "RepairTickets.Passcode", Id, Input.Passcode) : null,
+    PasscodeSealed,
   }).returning({ Id: RepairTickets.Id, Number: RepairTickets.Number })
   if (Input.Accessories.length) await Tx.insert(RepairIntakeItems).values(Input.Accessories.map((Item) => ({ TenantId, TicketId: Id, Item })))
   return { ...Ticket, ClaimCode }
@@ -107,7 +108,7 @@ export async function ReleaseDevice(TenantId: string, BranchId: string, TicketId
 }
 ```
 
-The attempt is counted in its own statement before the code is checked, so a wrong code cannot roll it back; a right code resets it whether or not the release succeeds. The claim code is returned once for the receipt and the SMS and never stored. `DueMinor` is moved only by the invoice and payment code in the same transactions as those documents. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: a wrong code 5 times then the right one gave `CLAIM_CODE_LOCKED`; a ready ticket with 300 EGP due gave `BALANCE_DUE`; two parallel releases delivered once; the warranty end was the Cairo delivery date plus 90 days and the sealed code was null afterwards.
+The attempt is counted in its own statement before the code is checked, so a wrong code cannot roll it back; a right code resets it whether or not the release succeeds. The number is taken after the sealing, so the branch counter row is locked only for the two inserts. The claim code is returned once for the receipt and the SMS and never stored. `DueMinor` is moved only by the invoice and payment code in the same transactions as those documents. Typechecked against drizzle-orm 0.45 (`tsc --strict`) and run against PostgreSQL 16 and Bun: a wrong code 5 times then the right one gave `CLAIM_CODE_LOCKED`; a ready ticket with 300 EGP due gave `BALANCE_DUE`; two parallel releases delivered once; the warranty end was the Cairo delivery date plus 90 days and the sealed code was null afterwards.
 
 Other stacks: the same HMAC digest and counted attempts; one conditional `UPDATE` for the release in any SQL database.
 
