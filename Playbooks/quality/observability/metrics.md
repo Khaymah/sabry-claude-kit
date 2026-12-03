@@ -89,4 +89,4 @@ InternalApp.get("/metrics", async (c) => c.text(await Metrics.metrics(), 200, { 
 
 ## Related
 
-`quality/observability/alerting.md` · `quality/performance/performance-budget.md` · `devops/INDEX.md`
+`quality/observability/alerting.md` · `quality/performance/slow-query-triage.md` · `devops/INDEX.md`
