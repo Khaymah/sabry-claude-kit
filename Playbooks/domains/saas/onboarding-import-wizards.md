@@ -20,13 +20,13 @@
 - Mapping: headers folded with `NameKeyV2` and matched against known Arabic and English names ("اسم العميل", "Customer Name"); the user confirms every column; unmapped required columns block the step.
 - Rows pass the same Zod schemas as the API; phones through `NormalizePhone`, amounts through `ToMinor`, names keyed with `NameKeyV2`; dates read in a format the user picks once per file (Excel serials converted) and stored as the tenant-zone date (`backend/data/time-zones.md`).
 - Every reference in a file (customer code on an invoice, branch name on a product) resolves through `ExternalRefs` or a natural key inside the session tenant; a raw UUID in a cell is treated as an external code, never as our id, so another tenant's id simply does not resolve.
-- Before apply, counts per limited resource are checked as a batch (`TakeUnit` with the batch count, `domains/saas/plans-limits.md`); short → the preview shows `402 PLAN_LIMIT_REACHED { Key, Limit, Used }` and nothing is written unless the owner allows partial.
+- Before apply, the preview compares the count of new rows (not matched by `ExternalRefs`) per limited resource with `Limit - Used` (`domains/saas/plans-limits.md`); short → the preview shows `402 PLAN_LIMIT_REACHED { Key, Limit, Used }` and nothing is written unless the owner allows partial. Apply then takes the units per chunk (`TakeUnit` with that chunk's new-row count, at most 1,000), so a create elsewhere during the import stops it at a chunk boundary, never mid-chunk.
 - Rows written by an import carry `Source = 'import'` and `ImportId`; outbox topics from import-mode writes are not enqueued, and one audit row records the import.
 
 ### Standard — adds
 
 - Order: settings and branches → products and customers → open documents (invoices, bills, orders) → opening balances; a step is enabled only when the entities it references are applied.
-- Historical documents keep their original number and date; `NextNumber` is not called for them; after the import the counter of a matching series is moved to `GREATEST(current, highest imported + 1)` (`backend/data/ids-and-numbers.md`), or a new prefix is used if the owner prefers.
+- Historical documents keep their original number and date; `NextNumber` is not called for them; after the import the `DocumentCounters` row of a matching series and year is set to `"Last" = GREATEST("Last", highest imported)` (`backend/data/ids-and-numbers.md`), so the next `NextNumber` returns highest + 1, or a new prefix is used if the owner prefers.
 - Historical invoices are never submitted to the e-invoice authority again; they are flagged as submitted by the previous system (`domains/accounting/e-invoice-egypt.md`).
 - Known exports (our template, Odoo, other competitors) are versioned mappers; an unknown layout falls back to manual mapping, saved in `ImportMappings(TenantId, System, EntityType, Mapping, Version)` for the next file.
 - Within-file duplicates (same phone or `NameKey`) are listed in the preview for "merge" or "keep both".
@@ -53,7 +53,8 @@
 | Date `03/04/2025` | Format chosen in the mapping step decides March 4 or April 3; Excel serial `45750` converted, stored as a tenant-zone date |
 | Phone `01001234567` and `+20 100 123 4567` for one customer | Both normalise to the same value; flagged as a within-file duplicate |
 | Data at 100×: 200k customers | Stream parse; chunks of 1,000 with `LastRow`; one `inArray` lookup of `ExternalRefs` per chunk; dispatched under per-tenant fairness (`backend/reliability/tenant-fairness-noisy-neighbour.md`) |
-| Twice / parallel: "Apply" clicked twice | Guarded `Validating → Applying` succeeds once; the second click sees the running import |
+| Same `ExternalId` on two rows of one file | Preview row error on the second; the file never reaches apply with a duplicate key |
+| Twice / parallel: "Apply" clicked twice | Guarded `Previewed → Applying` succeeds once; the second gets `409 IMPORT_ALREADY_STARTED` with the progress (`backend/files/idempotent-imports.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -74,6 +75,7 @@ export async function ApplyCustomerChunk(Tx: TTx, TenantId: string, ImportId: st
   const ById = new Map(Known.map((K) => [K.ExternalId, K.EntityId]))
   const Fresh = Rows.filter((R) => !ById.has(R.ExternalId)).map((R) => ({ ...R, Id: crypto.randomUUID() }))
   if (Fresh.length) {
+    await TakeUnit(Tx, TenantId, "MaxCustomers", Fresh.length)
     await Tx.insert(Customers).values(Fresh.map((R) => ({ Id: R.Id, TenantId, Name: R.Name, NameKey: NameKeyV2(R.Name), Phone: R.Phone, ImportId, Source: "import" })))
     await Tx.insert(ExternalRefs).values(Fresh.map((R) => ({ TenantId, System, EntityType: "Customer", ExternalId: R.ExternalId, EntityId: R.Id })))
   }

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `PlanMigrationItems(MigrationId, TenantId, SubscriptionId, FromVersionId, ToVersionId, NotifiedAt, EffectiveAt, Status)`, unique `(MigrationId, TenantId)`; statuses `scheduled → notified → applying → applied | skipped | failed | rolled_back`.
+- `PlanMigrationItems(MigrationId, TenantId, SubscriptionId, FromVersionId, ToVersionId, NotifiedAt, EffectiveAt, Status)`, unique `(TenantId, MigrationId)`; statuses `scheduled → notified → applying → applied | skipped | failed | rolled_back`.
 - Items are created in batches of 1,000 from tenants on the from-version; notices go through the outbox with `DedupeKey PlanMigration:<MigrationId>` (one email per tenant even on reruns).
 - `PriceLockedUntil` on a subscription (enterprise contracts, promotions) defers the item until the lock ends.
 - Rollback before the next invoice restores `FromVersionId` with the same guarded update in reverse; after an invoice, corrections are credits (`domains/billing/proration.md`).
@@ -47,13 +47,13 @@
 | Annual subscriber renewing in 9 months | Item waits; applied at that renewal, with the notice still on record |
 | Enterprise contract with `PriceLockedUntil` next June | Item deferred until the lock ends; no change before |
 | New version allows 3 branches, tenant uses 8 | Applied; `OverLimit` on `MaxBranches`; all 8 readable and editable; listed in the notice |
-| Campaign batch job crashes after 4,000 of 10,000 items | Rerun inserts the rest; unique `(MigrationId, TenantId)` skips existing ones |
+| Campaign batch job crashes after 4,000 of 10,000 items | Rerun inserts the rest; unique `(TenantId, MigrationId)` skips existing ones |
 | Owner rolls back the price change a week later | Items not yet invoiced restored to the old version; invoiced ones get a credit |
 | Region move, tenant writes during the freeze | `503 TENANT_MIGRATING` with `Retry-After`; reads continue from the source |
 | Client's Okta still posts SAML responses to the old cell host after the move | Avoided by the cell-independent auth host; if the host changed, the old cell answers with a redirect page for the scheduled window and the move checklist was not complete |
 | Tenant admin opens `/billing/plan-change-notice/<Id>` with another tenant's item id | `404`; items are read with the session tenant filter, and staff changes go through console actions with audit |
 | Data at 100×: 50k tenants on the legacy plan | Items created in batches; apply happens inside each tenant's own renewal, so no big-bang update; notices rate-limited by the email provider's quota |
-| Twice / parallel: the renewal run processes the same subscription twice | Item update `WHERE "Status" = 'notified'` succeeds once; the invoice unique key `(SubscriptionId, PeriodStart)` prevents a second invoice |
+| Twice / parallel: the renewal run processes the same subscription twice | Item update `WHERE "Status" = 'notified'` succeeds once; the invoice unique key `(TenantId, SubscriptionId, PeriodStart)` prevents a second invoice |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -69,29 +69,31 @@ export const PlanMigrationItems = pgTable("PlanMigrationItems", {
   EffectiveAt: timestamp("EffectiveAt", { withTimezone: true }),
   Status: text("Status").notNull().default("scheduled"),
   AppliedAt: timestamp("AppliedAt", { withTimezone: true }),
-}, (T) => [uniqueIndex("PlanMigrationItemsTenant").on(T.MigrationId, T.TenantId)])
+}, (T) => [uniqueIndex("PlanMigrationItemsTenant").on(T.TenantId, T.MigrationId)])
 
 export async function ApplyAtRenewal(Tx: TTx, TenantId: string, SubscriptionId: string, PeriodStart: Date) {
+  const [Sub] = await Tx.select({ LockedUntil: Subscriptions.PriceLockedUntil }).from(Subscriptions)
+    .where(and(eq(Subscriptions.Id, SubscriptionId), eq(Subscriptions.TenantId, TenantId)))
+  if (!Sub || (Sub.LockedUntil && Sub.LockedUntil > PeriodStart)) return null
   const [Item] = await Tx.update(PlanMigrationItems).set({ Status: "applying" })
     .where(and(eq(PlanMigrationItems.TenantId, TenantId), eq(PlanMigrationItems.SubscriptionId, SubscriptionId),
-      eq(PlanMigrationItems.Status, "notified"), sql`${PlanMigrationItems.EffectiveAt} <= ${PeriodStart}`))
+      eq(PlanMigrationItems.Status, "notified"), lte(PlanMigrationItems.EffectiveAt, PeriodStart)))
     .returning()
   if (!Item) return null
   const Moved = await Tx.update(Subscriptions).set({ PlanVersionId: Item.ToVersionId })
-    .where(and(eq(Subscriptions.Id, SubscriptionId), eq(Subscriptions.TenantId, TenantId), eq(Subscriptions.PlanVersionId, Item.FromVersionId),
-      sql`(${Subscriptions.PriceLockedUntil} IS NULL OR ${Subscriptions.PriceLockedUntil} <= ${PeriodStart})`))
+    .where(and(eq(Subscriptions.Id, SubscriptionId), eq(Subscriptions.TenantId, TenantId), eq(Subscriptions.PlanVersionId, Item.FromVersionId)))
     .returning({ Id: Subscriptions.Id })
   const Status = Moved.length ? "applied" : "skipped"
   const OverLimit = Moved.length ? await RefreshUsageLimits(Tx, TenantId, Item.ToVersionId) : []
   await Tx.update(PlanMigrationItems).set({ Status, AppliedAt: sql`now()` })
     .where(and(eq(PlanMigrationItems.Id, Item.Id), eq(PlanMigrationItems.TenantId, TenantId)))
-  await WriteAudit(Tx, { TenantId, Action: `PlanMigration.${Status}`, EntityType: "Subscription", EntityId: SubscriptionId,
-    Changes: { PlanVersionId: [Item.FromVersionId, Item.ToVersionId], OverLimit } })
+  await WriteAudit(Tx, { TenantId, ActorType: "System", Action: `PlanMigration.${Status}`, EntityType: "Subscription", EntityId: SubscriptionId,
+    Changes: { PlanVersionId: [Item.FromVersionId, Item.ToVersionId], OverLimit: [[], OverLimit] } })
   return { Status, OverLimit }
 }
 ```
 
-`ApplyAtRenewal` runs inside the billing run's transaction before the period's invoice is priced, so the invoice uses the new version. `RefreshUsageLimits` copies the new limits into `TenantUsage.Limit` and returns the keys now over limit. `EffectiveAt` was set to the first renewal on or after `NotifiedAt + notice` when the notice was sent.
+`ApplyAtRenewal` runs inside the billing run's transaction, after it locked the subscription row, before the period's invoice is priced, so the invoice uses the new version. A price lock returns `null` and leaves the item `notified`, so it applies at the first renewal after the lock ends. Dates go through `lte` (the column maps them); a JS `Date` inside a raw `sql` template makes the postgres driver throw, so raw SQL takes `toISOString()` with `::timestamptz`. `RefreshUsageLimits` copies the new limits into `TenantUsage.Limit` and returns the keys now over limit. `EffectiveAt` was set to the first renewal on or after `NotifiedAt + notice` when the notice was sent.
 
 ## Verify
 

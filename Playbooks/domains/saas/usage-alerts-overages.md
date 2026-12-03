@@ -57,7 +57,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export const CapUnits = (CapMinor: number, P: TMeterPrice) => Math.floor((CapMinor * P.PerUnits) / P.UnitPriceMinor)
+export const CapUnits = (CapMinor: number, P: TMeterPrice) => Number((BigInt(CapMinor) * BigInt(P.PerUnits)) / BigInt(P.UnitPriceMinor))
 
 export const OverageMinor = (Used: number, P: TMeterPrice) => {
   const Over = BigInt(Math.max(0, Used - P.IncludedUnits))
@@ -68,6 +68,8 @@ export const OverageMinor = (Used: number, P: TMeterPrice) => {
 export async function TakeMetered(Tx: TTx, TenantId: string, Meter: string, PeriodKey: string, Amount: number,
   P: TMeterPrice, CapMinor: number | null) {
   if (!Number.isInteger(Amount) || Amount < 1 || Amount > 10_000) throw new AppError("QUOTA_AMOUNT_INVALID", 400)
+  const Limit = CapMinor === null ? null : P.IncludedUnits + CapUnits(CapMinor, P)
+  await Tx.insert(TenantUsage).values({ TenantId, Key: Meter, PeriodKey, Used: 0, Limit }).onConflictDoNothing()
   const Rows = await Tx.execute<{ Used: number }>(sql`
     UPDATE "TenantUsage" SET "Used" = "Used" + ${Amount}
     WHERE "TenantId" = ${TenantId} AND "Key" = ${Meter} AND "PeriodKey" = ${PeriodKey}
@@ -77,19 +79,19 @@ export async function TakeMetered(Tx: TTx, TenantId: string, Meter: string, Peri
   const Used = Number(Rows[0].Used)
   const Before = Used - Amount
   const Marks: { Key: string; Units: number }[] = [{ Key: "Included", Units: P.IncludedUnits }]
-  if (CapMinor !== null) for (const Bps of [5_000, 8_000, 10_000]) {
+  if (CapMinor) for (const Bps of [5_000, 8_000, 10_000]) {
     Marks.push({ Key: `Cap${Bps / 100}`, Units: P.IncludedUnits + Math.floor((CapUnits(CapMinor, P) * Bps) / 10_000) })
   }
   const Crossed = Marks.filter((M) => Before < M.Units && M.Units <= Used)
   await EnqueueMany(Tx, TenantId, Crossed.map((M) => ({
-    Topic: "Usage.OverageAlert", AggregateId: TenantId, Payload: { Meter, PeriodKey, Mark: M.Key, Used },
+    Name: "Usage.OverageAlert", Data: { Meter, PeriodKey, Mark: M.Key, Used },
     DedupeKey: `Overage:${Meter}:${PeriodKey}:${M.Key}`,
   })))
   return Used
 }
 ```
 
-`TakeMetered` runs in the transaction that records the send (and its outbox row). `TenantUsage` holds one row per `(TenantId, Key, PeriodKey)` with `PeriodKey` the tenant-zone month (`2026-12`). `OverageMinor` feeds the billing page; invoices use the same function on `UsageTotals`.
+`TakeMetered` runs in the transaction that records the send (and its outbox row). `TenantUsage` holds one row per `(TenantId, Key, PeriodKey)` with `PeriodKey` the tenant-zone month (`2026-12`), the same counter as `backend/reliability/quotas-soft-limits.md`; the first take of a period creates the row, so a new month never starts refused. The `DedupeKey` carries the period, so each month alerts again. Tiers and invoice rating: `domains/billing/usage-invoices.md`, same `MeterPrices` and the same half-up rounding once per line. `OverageMinor` feeds the billing page; invoices use the same function on `UsageTotals`.
 
 ## Verify
 

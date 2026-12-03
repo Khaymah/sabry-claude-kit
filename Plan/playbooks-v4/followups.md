@@ -388,3 +388,16 @@
 - (rv:bill-pay) OWNER: VAT on deposit/advance invoices and on goodwill credit: separate share per invoice or 'less advance' line?
 - (rv:bill-pay) OWNER: Which EGP fields and rate source the ETA requires on foreign-currency e-invoices?
 - (rv:bill-pay) OWNER: May paid prepaid credits expire, and may late fees be charged on overdue invoices?
+- (rv:saas) backend/data/audit-log.md: AuditLogs has no OnBehalfOf or Reason columns, yet its own edge row and customer-facing-audit-log/support-access-consent/branches/reseller pass Reason; add both
+- (rv:saas) backend/data/audit-log.md vs domains/saas/admin-console.md: staff ActorType Admin vs staff, pick one
+- (rv:saas) domains/billing/subscriptions.md: add Version and PendingPlanVersionId (billing-portal), PlanVersionId and PriceLockedUntil (plan-region-migration)
+- (rv:saas) backend/auth/api-keys.md: ApiKeys.PrincipalId missing from schema (service-accounts, enterprise-sso-scim)
+- (rv:saas) domains/saas/white-label.md line 26/55: plain unique Host should be the partial unique on verified/active plus (TenantId, Host) from custom-domains-ssl
+- (rv:saas) backend/auth/sso-saml-oidc.md: 409 SEATS_EXHAUSTED vs NO_SEATS in seats-licensing
+- (rv:saas) backend/api/error-format.md: add SPEND_CAP_REACHED 402, QUOTE_EXPIRED 409, PAYMENT_METHOD_REQUIRED 409, ADDON_REQUIRES_PLAN 409, BRANCH_NOT_EMPTY 409, OWNER_NOT_SCIM_MANAGED 409, TENANT_INACTIVE 403, SUPPORT_ACCESS_REQUIRED 403, SEND_LIMIT_NEW_ACCOUNT 429
+- (rv:saas) backend/reliability/background-jobs.md: Enqueue has no DedupeKey parameter, so writers keep inventing Enqueue(Tx, TenantId, {..., DedupeKey}); consider an optional DedupeKey or a TRAPS row
+- (rv:saas) quality/TRAPS.md candidates: JS Date in keyset cursor drops microseconds; LIKE $1 || '%' seq scan vs COLLATE C range
+- (rv:saas) OWNER: Notice period before moving existing clients to new prices (default 30 days) - lawyer and contracts
+- (rv:saas) OWNER: Tax registration number format and whether it is required on B2B invoices - accountant
+- (rv:saas) OWNER: Whether emergency support access may skip notifying the tenant under a legal order - lawyer
+- (rv:saas) OWNER: Show staff names to customers in the audit log or keep 'Support' only

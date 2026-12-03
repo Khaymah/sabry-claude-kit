@@ -54,7 +54,7 @@
 | One card fingerprint behind 12 free tenants | Claim allows the first only; the cluster appears in the console; unpaid members suspended after review, data kept |
 | Old tenants created before claims existed | Backfill job inserts their claims with `ON CONFLICT DO NOTHING`; collisions are reported, nobody loses access or credits retroactively |
 | Data at 100×: 20k signups a day from a campaign | Each signup adds 2–3 primary-key inserts; reputation lookups cached and done before the transaction; no table scan on claims |
-| Twice / parallel: the signup form submitted twice | Onboarding idempotency returns the first tenant; the second claim attempt sees its own rows and grants nothing twice |
+| Twice / parallel: the signup form submitted twice | Onboarding idempotency returns the first tenant; if a second tenant slips through, its claim insert waits on the first, conflicts, returns `false`, and that tenant gets no free value |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,6 +77,7 @@ export function CanonicalEmail(Raw: string) {
 
 export async function ClaimFreeTier(Tx: TTx, TenantId: string, Keys: { Kind: TClaimKind; Value: string }[]) {
   const Rows = Keys.map((K) => ({ Kind: K.Kind, KeyHash: HmacKey(`${K.Kind}:${K.Value}`), TenantId }))
+    .sort((A, B) => `${A.Kind}:${A.KeyHash}`.localeCompare(`${B.Kind}:${B.KeyHash}`))
   try {
     await Tx.transaction(async (Sp) => {
       const Inserted = await Sp.insert(FreeTierClaims).values(Rows).onConflictDoNothing().returning({ Kind: FreeTierClaims.Kind })
@@ -90,7 +91,7 @@ export async function ClaimFreeTier(Tx: TTx, TenantId: string, Keys: { Kind: TCl
 }
 ```
 
-`ClaimFreeTier` runs inside the signup transaction after the tenant row exists; it returns `false` instead of failing the signup, and the caller grants credits (ledger entry, `backend/data/money.md`) only on `true`. Drizzle's nested `transaction` is a savepoint, so a conflict undoes only the claims. `HmacKey` uses a secret from `SystemSettings`; rotating it means rehashing claims in a job.
+`ClaimFreeTier` runs inside the signup transaction after the tenant row exists; it returns `false` instead of failing the signup, and the caller grants credits (ledger entry, `backend/data/money.md`) only on `true`. Drizzle's nested `transaction` is a savepoint, so a conflict undoes only the claims; rows are sorted so two signups sharing two identifiers lock them in the same order (no deadlock). `FreeTierClaims` is a platform table on purpose: its key has no `TenantId` because one identity must collide across tenants, and the app reads it only through this function and the staff console. `HmacKey` uses a secret from `SystemSettings`; rotating it means rehashing claims in a job.
 
 ## Verify
 

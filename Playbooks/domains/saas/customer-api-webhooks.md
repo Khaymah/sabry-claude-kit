@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Rate limits from the plan (`ApiRequestsPerMinute`): one bucket per tenant and one per key at half of it, so 50 keys do not multiply the allowance; over → `429 RATE_LIMITED` with `Retry-After` (`backend/reliability/tenant-fairness-noisy-neighbour.md`).
+- Rate limits from the plan (`ApiRequestsPerMinute`): one bucket per tenant and one per principal (key or service account) at half of it, so 50 keys do not multiply the allowance; over → `429 RATE_LIMITED` with `Retry-After` (`backend/reliability/tenant-fairness-noisy-neighbour.md`).
 - Counts are plan limits taken by `TakeUnit`: `MaxApiKeys` (default 25) and `MaxWebhookEndpoints` (default 10); revoking or deleting releases the unit.
 - Downgrade that removes `Feature.Api`: keys answer `403 FEATURE_DISABLED`, endpoints become `paused` and receive nothing; keys and endpoints are kept and resume on upgrade. Events during the pause are not delivered later unless the owner chose a buffer.
 - Suspension pauses deliveries and keeps them pending for up to the 3-day retry window; reactivation resumes them; cancellation disables endpoints and the purge removes everything.
@@ -64,6 +64,7 @@ export const WebhookEndpoints = pgTable("WebhookEndpoints", {
   TenantId: uuid("TenantId").notNull(),
   Url: text("Url").notNull(),
   Scopes: text("Scopes").array().notNull(),
+  ScopeIds: uuid("ScopeIds").array(),
   EventTypes: text("EventTypes").array().notNull(),
   ApiVersion: text("ApiVersion").notNull(),
   Status: text("Status").notNull().default("active"),
@@ -82,7 +83,7 @@ export const PublicApiGate = createMiddleware<TEnv>(async (C, Next) => {
   if (!Ent.Features.has("Feature.Api")) throw new AppError("FEATURE_DISABLED", 403, { Feature: "Feature.Api" })
   const PerMinute = Ent.Limits.get("ApiRequestsPerMinute") ?? 600
   const Tenant = await TakeToken(`Api:Tenant:${P.TenantId}`, PerMinute)
-  const Key = Tenant.Ok ? await TakeToken(`Api:Key:${P.Id}`, Math.ceil(PerMinute / 2)) : Tenant
+  const Key = Tenant.Ok ? await TakeToken(`Api:Principal:${P.Id}`, Math.ceil(PerMinute / 2)) : Tenant
   if (!Key.Ok) {
     C.header("Retry-After", String(Key.RetryAfter))
     throw new AppError("RATE_LIMITED", 429)
@@ -90,16 +91,24 @@ export const PublicApiGate = createMiddleware<TEnv>(async (C, Next) => {
   await Next()
 })
 
-export async function EndpointsFor(Tx: TTx, TenantId: string, EventType: string) {
+export async function CreateEndpoint(Tx: TTx, TenantId: string, Row: TNewEndpoint) {
+  const [Made] = await Tx.insert(WebhookEndpoints).values({ ...Row, TenantId }).onConflictDoNothing().returning()
+  if (!Made) return (await Tx.select().from(WebhookEndpoints).where(and(eq(WebhookEndpoints.TenantId, TenantId), eq(WebhookEndpoints.Url, Row.Url))))[0]
+  await TakeUnit(Tx, TenantId, "MaxWebhookEndpoints")
+  return Made
+}
+
+export async function EndpointsFor(Tx: TTx, TenantId: string, EventType: string, BranchId: string | null) {
   const Scope = EVENT_SCOPES[EventType]
   if (!Scope) throw new AppError("EVENT_TYPE_UNKNOWN", 500)
   return Tx.select({ Id: WebhookEndpoints.Id, ApiVersion: WebhookEndpoints.ApiVersion }).from(WebhookEndpoints)
     .where(and(eq(WebhookEndpoints.TenantId, TenantId), eq(WebhookEndpoints.Status, "active"),
-      arrayContains(WebhookEndpoints.EventTypes, [EventType]), arrayContains(WebhookEndpoints.Scopes, [Scope])))
+      arrayContains(WebhookEndpoints.EventTypes, [EventType]), arrayContains(WebhookEndpoints.Scopes, [Scope]),
+      BranchId ? or(isNull(WebhookEndpoints.ScopeIds), arrayContains(WebhookEndpoints.ScopeIds, [BranchId])) : isNull(WebhookEndpoints.ScopeIds)))
 }
 ```
 
-`PublicApiGate` runs after the API key middleware on the public router only. `TenantStatusCached` and `Entitlements` are cached per tenant for 60 s and invalidated on plan or status change; `TakeToken` is the limiter of `backend/reliability/rate-limit.md`. `EndpointsFor` runs in the fan-out job; branch-scoped endpoints add `ScopeIds` filtering against the event's branch.
+`PublicApiGate` runs after the API key middleware on the public router only. `TenantStatusCached` and `Entitlements` are cached per tenant for 60 s and invalidated on plan or status change; `TakeToken` is the limiter of `backend/reliability/rate-limit.md`. `CreateEndpoint` runs in one transaction with the scope checks already done: the insert comes first, so a double click waits on the first insert's unique key, finds the row and takes no second unit, and a `402 PLAN_LIMIT_REACHED` from `TakeUnit` rolls the insert back. `EndpointsFor` runs in the fan-out job; `ScopeIds` `NULL` means all branches, and an event with no branch reaches only unscoped endpoints.
 
 ## Verify
 

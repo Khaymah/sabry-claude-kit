@@ -102,8 +102,8 @@ export async function ApproveRequest(TenantId: string, AdminId: string, RequestI
       TenantId, Scope: Req.Scope, Source: "request", GrantedBy: AdminId, RequestId: Req.Id,
       ExpiresAt: sql`now() + make_interval(hours => ${Hours})`,
     }).returning({ Id: SupportAccessGrants.Id })
-    await WriteAudit(Tx, { TenantId, Action: "SupportAccess.Granted", EntityType: "SupportAccessGrant", EntityId: Grant.Id,
-      Changes: { Scope: Req.Scope, Hours, StaffRequestId: Req.Id }, Reason: Req.Reason })
+    await WriteAudit(Tx, { TenantId, ActorId: AdminId, Action: "SupportAccess.Granted", EntityType: "SupportAccessGrant", EntityId: Grant.Id,
+      Changes: { Scope: [null, Req.Scope], Hours: [null, Hours] }, Reason: Req.Reason })
     return Grant
   })
 }

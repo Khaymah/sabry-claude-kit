@@ -79,7 +79,7 @@ export async function NextBranchNumber(Tx: TTx, TenantId: string, BranchId: stri
   return `${Kind === "Invoice" ? "INV" : Kind.slice(0, 3).toUpperCase()}-${Branch.Code}-${Year}-${String(Seq).padStart(6, "0")}`
 }
 
-export async function CloseBranch(Tx: TTx, TenantId: string, BranchId: string, Reason: string) {
+export async function CloseBranch(Tx: TTx, TenantId: string, UserId: string, BranchId: string, Reason: string) {
   await LockActiveBranch(Tx, TenantId, BranchId, "update")
   const [Open] = await Tx.execute<{ Docs: number; Stock: number; Shifts: number }>(sql`
     SELECT
@@ -90,7 +90,7 @@ export async function CloseBranch(Tx: TTx, TenantId: string, BranchId: string, R
   await Tx.update(Branches).set({ Status: "closed", ClosedAt: sql`now()` })
     .where(and(eq(Branches.Id, BranchId), eq(Branches.TenantId, TenantId)))
   await ReleaseUnit(Tx, TenantId, "MaxBranches")
-  await WriteAudit(Tx, { TenantId, Action: "Branch.Closed", EntityType: "Branch", EntityId: BranchId, Reason })
+  await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "Branch.Closed", EntityType: "Branch", EntityId: BranchId, Changes: { Status: ["active", "closed"] }, Reason })
 }
 ```
 

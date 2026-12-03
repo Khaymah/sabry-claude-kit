@@ -28,7 +28,7 @@
 - Upsell: only `Kind = 'live'` tenants, only viewers with `Billing.Manage`; other members never see prices or upgrade buttons.
 - `BrandScope = platform` messages are hidden for tenants whose branding hides the platform (`domains/saas/white-label.md`); a reseller may switch off product messages for its whole subtree (`domains/saas/reseller-partner-hierarchies.md`).
 - Frequency cap: at most one modal (launch, upsell, tour start) per user per 24 hours, highest `Priority` first; What's New items never pop up, they sit in the panel.
-- Receipts `ProductMessageReceipts(UserId, MessageId, TenantId, SeenAt, DismissedAt)` with primary key `(UserId, MessageId)`; dismissing on one device dismisses everywhere.
+- Receipts `ProductMessageReceipts(TenantId, UserId, MessageId, SeenAt, DismissedAt)` with primary key `(TenantId, UserId, MessageId)`; dismissing on one device dismisses on all of that user's devices in that tenant (an upsell dismissed in one tenant still shows in another where it applies).
 - The active list (at most 50 published) is cached in process for 60 s; per request one indexed receipts query for the eligible ids only.
 
 ### Advanced — adds
@@ -49,8 +49,8 @@
 | Tenant admin calls `POST /product-messages` | `403`; product messages are platform-only |
 | Sandbox tenant | No upsell; What's New and tours allowed |
 | Targeting references a deleted plan key | `400 VALIDATION_FAILED` at save; published messages with it are re-validated on plan retirement |
-| Data at 100×: 200k users open the app at 09:00 | Active list from the 60 s cache; one receipts query on the primary key for at most 50 ids; one count on `(UserId, SeenAt)` for the cap |
-| Twice / parallel: "Dismiss" clicked on two devices | Upsert on `(UserId, MessageId)`: one receipt |
+| Data at 100×: 200k users open the app at 09:00 | Active list from the 60 s cache; one receipts query on the primary key for at most 50 ids; one count on the index `(UserId, SeenAt)` for the cap |
+| Twice / parallel: "Dismiss" clicked on two devices | Upsert on `(TenantId, UserId, MessageId)`: one receipt |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -72,7 +72,7 @@ export const ProductMessageReceipts = pgTable("ProductMessageReceipts", {
   TenantId: uuid("TenantId").notNull(),
   SeenAt: timestamp("SeenAt", { withTimezone: true }).notNull().defaultNow(),
   DismissedAt: timestamp("DismissedAt", { withTimezone: true }),
-}, (T) => [primaryKey({ columns: [T.UserId, T.MessageId] })])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.UserId, T.MessageId] }), index("ReceiptsUserSeen").on(T.UserId, T.SeenAt)])
 
 const Matches = (T: TTargeting, C: TMsgCtx) =>
   (!T.Plans || T.Plans.includes(C.PlanKey)) && (!T.RequiresFeature || C.Features.has(T.RequiresFeature)) &&
@@ -82,14 +82,14 @@ const Matches = (T: TTargeting, C: TMsgCtx) =>
 export async function MessagesFor(C: TMsgCtx) {
   const Active = await Cache.GetOrLoad("ProductMessages:active", 60, () =>
     db.select().from(ProductMessages).where(and(eq(ProductMessages.Status, "Published"),
-      sql`${ProductMessages.StartsAt} <= now()`, sql`${ProductMessages.EndsAt} > now()`)).limit(50))
+      sql`${ProductMessages.StartsAt} <= now()`, sql`${ProductMessages.EndsAt} > now()`)).orderBy(desc(ProductMessages.Priority)).limit(50))
   const Now = Date.now()
   const Eligible = Active.filter((M) => M.EndsAt.getTime() > Now && Matches(M.Targeting, C)
     && !(M.BrandScope === "platform" && C.HidesPlatformBrand)
     && !(M.Kind === "upsell" && (C.TenantKind !== "live" || !C.Permissions.has("Billing.Manage"))))
-  if (Eligible.length === 0) return []
+  if (Eligible.length === 0) return { Modal: null, WhatsNew: [] }
   const Receipts = await db.select().from(ProductMessageReceipts)
-    .where(and(eq(ProductMessageReceipts.UserId, C.UserId), inArray(ProductMessageReceipts.MessageId, Eligible.map((M) => M.Id))))
+    .where(and(eq(ProductMessageReceipts.TenantId, C.TenantId), eq(ProductMessageReceipts.UserId, C.UserId), inArray(ProductMessageReceipts.MessageId, Eligible.map((M) => M.Id))))
   const Seen = new Map(Receipts.map((R) => [R.MessageId, R]))
   const [Recent] = await db.select({ N: sql<number>`count(*)::int` }).from(ProductMessageReceipts)
     .where(and(eq(ProductMessageReceipts.UserId, C.UserId), gte(ProductMessageReceipts.SeenAt, new Date(Now - 86_400_000))))
@@ -99,7 +99,7 @@ export async function MessagesFor(C: TMsgCtx) {
 }
 ```
 
-`TMsgCtx` is built from the session and cached entitlements, never from the request. The cap counts any product message seen in the last 24 hours; receipts are written when the client reports the modal as shown. `Cache` is an in-process LRU, so `Date` values survive; a shared cache must revive them.
+`TMsgCtx` is built from the session and cached entitlements, never from the request. The cap counts any product message seen in the last 24 hours, in any tenant of that user; receipts are written when the client reports the modal as shown. `Cache` is an in-process LRU, so `Date` values survive; a shared cache must revive them.
 
 ## Verify
 

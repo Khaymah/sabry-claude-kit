@@ -70,22 +70,23 @@ export async function PartnerEnterChild(PartnerTenantId: string, UserId: string,
       .where(and(eq(Child.Id, ChildId), ne(Child.Id, Partner.Id), like(Child.Path, sql`${Partner.Path} || '%'`),
         eq(Child.Kind, "live"), eq(Child.PartnerAccessEnabled, true), inArray(Child.Status, ["active", "suspended"])))
     if (!Row) throw new AppError("NOT_FOUND", 404)
-    await WriteAudit(Tx, { TenantId: Row.Id, Action: "Partner.Entered", EntityType: "Tenant", EntityId: Row.Id, Changes: { PartnerTenantId, UserId }, Reason })
+    await WriteAudit(Tx, { TenantId: Row.Id, ActorId: UserId, Action: "Partner.Entered", EntityType: "Tenant", EntityId: Row.Id, Changes: { PartnerTenantId: [null, PartnerTenantId] }, Reason })
     return { TenantId: Row.Id, ActingForPartner: PartnerTenantId, HierarchyVersion: Row.Version }
   })
 }
 
-export async function PartnerSubtreeIds(PartnerTenantId: string, Limit: number) {
+export async function PartnerSubtreeIds(PartnerTenantId: string, After: string | null) {
   const [P] = await db.select({ Path: Tenants.Path }).from(Tenants).where(eq(Tenants.Id, PartnerTenantId))
   if (!P) throw new AppError("NOT_FOUND", 404)
   const Upper = P.Path.slice(0, -1) + "0"
   return db.select({ Id: Tenants.Id, Name: Tenants.Name, Status: Tenants.Status }).from(Tenants)
-    .where(and(sql`${Tenants.Path} COLLATE "C" > ${P.Path}`, sql`${Tenants.Path} COLLATE "C" < ${Upper}`, eq(Tenants.Kind, "live")))
-    .orderBy(Tenants.Path).limit(Math.min(Limit, 200))
+    .where(and(sql`${Tenants.Path} COLLATE "C" > ${After && After > P.Path && After < Upper ? After : P.Path}`,
+      sql`${Tenants.Path} COLLATE "C" < ${Upper}`, eq(Tenants.Kind, "live")))
+    .orderBy(sql`${Tenants.Path} COLLATE "C"`).limit(200)
 }
 ```
 
-`PartnerTenantId` and `UserId` come from the session. In `PartnerEnterChild` the child is found by primary key, so the `LIKE` runs on one row; listing a subtree uses the range on `Path COLLATE "C"` (`/A/` up to `/A0`), which keeps the index usable with bound parameters where `LIKE $1 || '%'` falls back to a sequential scan. The returned context is turned into a session whose `Tid` is the child and whose role is the partner ceiling role.
+`PartnerTenantId` and `UserId` come from the session. In `PartnerEnterChild` the child is found by primary key, so the `LIKE` runs on one row; listing a subtree uses the range on `Path COLLATE "C"` (`/A/` up to `/A0`), with the last `Path` of a page as the keyset cursor (a cursor outside the subtree falls back to its start), which keeps the index usable with bound parameters where `LIKE $1 || '%'` falls back to a sequential scan. The returned context is turned into a session whose `Tid` is the child and whose role is the partner ceiling role.
 
 ## Verify
 

@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Field masking: the catalog names the permission each sensitive field needs (`Employee.Updated` → `Salary` needs `Payroll.Read`); without it the value is `"[hidden]"` while the row itself still shows that a change happened.
-- Actor display: members by current name, removed members still by name, users erased by a deletion request as "Deleted user" (`security/data-subject-requests.md`), `ApiKey` and `Service` actors as the key or integration name, `System` as "System".
+- Actor display: members by current name, removed members still by name, users erased by a deletion request as "Deleted user" (`security/data-subject-requests.md`), `ApiKey` and `Service` actors as "Integration", `System` as "System".
 - Visible retention is the entitlement `AuditRetentionDays` (default 90; `domains/saas/plans-limits.md`); an earlier `From` is clamped and the response says `RetentionDays`, while the platform keeps rows for its own legal period (`backend/data/data-retention.md`).
 - Index `(TenantId, CreatedAt DESC, Id DESC)` for the feed, plus the actor and entity indexes of `audit-log.md`.
 - Export: an async job producing CSV with formula-injection protection (`security/csv-formula-injection.md`, `backend/reporting/large-exports.md`), delivered by a private short-lived link; the export itself is audited as `Export.Requested`.
@@ -51,7 +51,7 @@
 | Actor erased by a data deletion request | Actor "Deleted user"; the action and time remain |
 | Admin tries `DELETE /audit/<Id>` | No such route: `404` |
 | Data at 100×: 300M rows, one tenant with 20M | Keyset page is one range scan on `(TenantId, CreatedAt DESC, Id DESC)` within the date range; no `COUNT(*)`; actor names joined per page of 50, not per row |
-| Twice / parallel: "Export" clicked twice | One job per tenant and filter hash (outbox `DedupeKey`); the second click returns the same export |
+| Twice / parallel: "Export" clicked twice | Partial unique `(TenantId, FilterHash) WHERE Status IN ('queued','running')` on the export row: the second click gets the same running export; after it finishes, a new click starts a new one (a permanent outbox `DedupeKey` would block that filter forever) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -65,22 +65,24 @@ const VISIBLE = Object.keys(CUSTOMER_ACTIONS)
 const STAFF = new Set(["Admin", "Staff"])
 const DAY = 86_400_000
 
+const Behalf = alias(Users, "Behalf")
+
 const ActorLabel = (Type: string, Name: string | null) =>
   STAFF.has(Type) ? "Support" : Type === "System" ? "System" : Type === "ApiKey" || Type === "Service" ? "Integration" : (Name ?? "Deleted user")
 
 export async function ListTenantAudit(Ctx: { TenantId: string; Permissions: Set<string>; RetentionDays: number },
-  Q: { From: Date; To: Date; ActorId?: string; Cursor?: TAuditCursor }) {
+  Q: { From: Date; To: Date; ActorId?: string; Cursor?: { At: string; Id: string } }) {
   if (!(Q.To > Q.From) || Q.To.getTime() - Q.From.getTime() > 366 * DAY) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "To", Code: "range" }])
   const Floor = new Date(Date.now() - Ctx.RetentionDays * DAY)
   const Rows = await db.select({
     Id: AuditLogs.Id, Action: AuditLogs.Action, ActorType: AuditLogs.ActorType, OnBehalfOf: AuditLogs.OnBehalfOf,
     EntityType: AuditLogs.EntityType, EntityId: AuditLogs.EntityId, Changes: AuditLogs.Changes, Reason: AuditLogs.Reason,
-    Ip: AuditLogs.Ip, CreatedAt: AuditLogs.CreatedAt, ActorName: Users.Name,
-  }).from(AuditLogs).leftJoin(Users, eq(Users.Id, AuditLogs.ActorId))
+    Ip: AuditLogs.Ip, CreatedAt: AuditLogs.CreatedAt, ActorName: Users.Name, BehalfName: Behalf.Name, At: sql<string>`${AuditLogs.CreatedAt}::text`,
+  }).from(AuditLogs).leftJoin(Users, eq(Users.Id, AuditLogs.ActorId)).leftJoin(Behalf, eq(Behalf.Id, AuditLogs.OnBehalfOf))
     .where(and(eq(AuditLogs.TenantId, Ctx.TenantId), inArray(AuditLogs.Action, VISIBLE),
       gte(AuditLogs.CreatedAt, Q.From < Floor ? Floor : Q.From), lt(AuditLogs.CreatedAt, Q.To),
       Q.ActorId ? eq(AuditLogs.ActorId, Q.ActorId) : undefined,
-      Q.Cursor ? or(lt(AuditLogs.CreatedAt, Q.Cursor.CreatedAt), and(eq(AuditLogs.CreatedAt, Q.Cursor.CreatedAt), lt(AuditLogs.Id, Q.Cursor.Id))) : undefined))
+      Q.Cursor ? sql`(${AuditLogs.CreatedAt}, ${AuditLogs.Id}) < (${Q.Cursor.At}::timestamptz, ${Q.Cursor.Id}::uuid)` : undefined))
     .orderBy(desc(AuditLogs.CreatedAt), desc(AuditLogs.Id)).limit(51)
   const Items = Rows.slice(0, 50).map((R) => {
     const IsStaff = STAFF.has(R.ActorType)
@@ -89,16 +91,16 @@ export async function ListTenantAudit(Ctx: { TenantId: string; Permissions: Set<
       .map(([Field, Value]) => [Field, Need[Field] && !Ctx.Permissions.has(Need[Field]) ? "[hidden]" : Value]))
     return {
       Id: R.Id, Action: R.Action, EntityType: R.EntityType, EntityId: R.EntityId, CreatedAt: R.CreatedAt, Changes,
-      Actor: ActorLabel(R.ActorType, R.ActorName), ViaSupport: IsStaff && R.OnBehalfOf !== null,
+      Actor: ActorLabel(R.ActorType, R.ActorName), ViaSignInAs: IsStaff && R.OnBehalfOf ? (R.BehalfName ?? "Deleted user") : null,
       Reason: IsStaff ? R.Reason : null, Ip: IsStaff ? null : R.Ip,
     }
   })
   const Last = Items.at(-1)
-  return { Items, Next: Rows.length > 50 && Last ? { CreatedAt: Last.CreatedAt, Id: Last.Id } : null, RetentionDays: Ctx.RetentionDays }
+  return { Items, Next: Rows.length > 50 && Last ? { At: Rows[49].At, Id: Last.Id } : null, RetentionDays: Ctx.RetentionDays }
 }
 ```
 
-`Ctx` is built by middleware from the session (tenant, current permissions, `AuditRetentionDays` from `Entitlements`), never from the query. The cursor arrives as an opaque base64 string, parsed with Zod (ISO time, uuid); a bad cursor is `400 VALIDATION_FAILED`. The join is safe because `ActorId` values in a tenant's rows are its members, keys or system ids; staff live in `StaffUsers` and never match `Users`.
+`Ctx` is built by middleware from the session (tenant, current permissions, `AuditRetentionDays` from `Entitlements`), never from the query. The cursor arrives as an opaque base64 string, parsed with Zod (timestamp text, uuid); a bad cursor is `400 VALIDATION_FAILED`. It keeps the timestamp as PostgreSQL text because a JS `Date` drops microseconds, and rows written in one transaction share `now()`: a `Date` cursor skipped 12 of 62 rows in a test. The joins are safe because `ActorId` values in a tenant's rows are its members, keys or system ids; staff live in `StaffUsers` and never match `Users`. `OnBehalfOf` and `Reason` are the impersonation columns this page needs on `AuditLogs`; staff rows use `ActorType` `Admin` (`audit-log.md`), and `Staff` is accepted too until the kit settles one name.
 
 ## Verify
 

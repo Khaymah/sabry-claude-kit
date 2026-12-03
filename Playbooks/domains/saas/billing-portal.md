@@ -81,14 +81,14 @@ export async function ConfirmPlanChange(TenantId: string, UserId: string, QuoteI
       .where(and(eq(Subscriptions.Id, Quote.SubscriptionId), eq(Subscriptions.TenantId, TenantId), eq(Subscriptions.Version, Quote.SubscriptionVersion)))
       .returning({ Id: Subscriptions.Id })
     if (!Bumped.length) throw new AppError("QUOTE_EXPIRED", 409)
-    await Enqueue(Tx, TenantId, { Topic: "Billing.ChargePlanChange", AggregateId: Quote.SubscriptionId, Payload: { QuoteId: Quote.Id }, DedupeKey: `PlanChange:${Quote.Id}` })
-    await WriteAudit(Tx, { TenantId, Action: "Plan.ChangeRequested", EntityType: "Subscription", EntityId: Quote.SubscriptionId, Changes: { ToPlanVersionId: Quote.ToPlanVersionId, ByUserId: UserId } })
+    await EnqueueMany(Tx, TenantId, [{ Name: "Billing.ChargePlanChange", Data: { QuoteId: Quote.Id }, DedupeKey: `PlanChange:${Quote.Id}` }])
+    await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "Plan.ChangeRequested", EntityType: "Subscription", EntityId: Quote.SubscriptionId, Changes: { ToPlanVersionId: [null, Quote.ToPlanVersionId] } })
     return { QuoteId: Quote.Id, ChargeMinor: Quote.ChargeMinor.toString(), Currency: Quote.Currency, Status: "PendingPayment" as const }
   })
 }
 ```
 
-The route reads `TenantId` and `UserId` from the session, requires `Billing.Manage` and wraps the call in the idempotency middleware, so a repeated key replays the stored response instead of reaching `QUOTE_EXPIRED`. `Billing.ChargePlanChange` charges the saved token after commit; its webhook applies the new plan version. Amounts leave the API as strings (`backend/data/money.md`).
+The route reads `TenantId` and `UserId` from the session, requires `Billing.Manage` and wraps the call in the idempotency middleware, so a repeated key replays the stored response instead of reaching `QUOTE_EXPIRED`. `Billing.ChargePlanChange` charges the saved token after commit; its webhook applies the new plan version. Amounts leave the API as strings (`backend/data/money.md`). `Version` and `PendingPlanVersionId` are columns this page adds to `domains/billing/subscriptions.md`'s `Subscriptions`; every subscription write bumps `Version`, which is what makes an old quote stale. The `DedupeKey` names one quote, so it never blocks a later plan change.
 
 ## Verify
 

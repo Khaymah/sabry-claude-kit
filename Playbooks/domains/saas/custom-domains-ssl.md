@@ -19,7 +19,7 @@
 - Columns added to `white-label.md`'s `TenantDomains`: `VerifiedAt`, `LastCheckedAt`, `FailedChecks`, `FailureReason`. Statuses stay `pending | verified | active | failed`.
 - Ownership: unique `Host WHERE "Status" IN ('verified', 'active')` plus unique `(TenantId, Host)`. This replaces a plain unique `Host`, which lets any tenant block `portal.bank.com` by adding it first.
 - Each claim gets a new 32-byte random token; re-adding a host after removal issues a new token, so an old TXT record left by a previous tenant proves nothing.
-- Host input: lower-cased, punycode, no port, no trailing dot, at most 253 chars and 63 per label, at least two labels, not an IP literal → else `400 VALIDATION_FAILED`; our own zones, reserved names and brand look-alikes → `422 DOMAIN_RESERVED`.
+- Host input: lower-cased, punycode, no port, no trailing dot, at most 253 chars and 63 per label, at least two labels, not an IP literal → else `400 VALIDATION_FAILED`; our own zones, reserved names and brand look-alikes → `400 VALIDATION_FAILED` with `Details: [{ Field: "Host", Code: "reserved" }]`.
 - The TLS `ask` endpoint answers `200` only for `verified` or `active` hosts, is reachable only from the TLS proxy, and is rate-limited; unknown hosts are cached negatively.
 - DNS lookups and certificate requests run in jobs after commit, never inside a request transaction (`backend/reliability/background-jobs.md`).
 
@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Former client's CNAME still points at us; another tenant adds that host | Claim stays `pending`: the new tenant cannot publish the TXT token; no certificate is ever requested |
-| Tenant A adds `portal.bank.com` it does not own, before the bank's tenant | A's row is `pending` and owns nothing; the bank's tenant adds, proves TXT and becomes `verified`; A's claim later fails with `DOMAIN_TAKEN` |
+| Tenant A adds `portal.bank.com` it does not own, before the bank's tenant | A's row is `pending` and owns nothing; the bank's tenant adds, proves TXT and becomes `verified`; A can never publish the TXT token, so its claim ends `failed` ("TXT not found") after 72 h |
 | Two tenants prove the same host in the same minute | Partial unique index lets one `pending → verified` update win; the other is set `failed` with `DOMAIN_TAKEN` |
 | `Portal.Clinic.COM.`, `portal.clinic.com:443`, `10.0.0.5`, a 300-char host | First two normalise to `portal.clinic.com`; the IP and the long host → `400 VALIDATION_FAILED` |
 | `clinic.com` (apex) | Instructions show A/AAAA or ALIAS, not CNAME; TXT proof is the same |
@@ -53,8 +53,8 @@
 | Random SNI names from scanners hit the TLS port, 1,000/s | `ask` refuses from the negative cache; no ACME orders; rate limit on `ask` |
 | TXT record deleted by the client's IT after go-live | Misses on 3 daily checks → `failed`, certificate removed, admin emailed at the first miss |
 | Tenant B calls `DELETE /domains/<A's DomainId>` | `ForTenant` matches nothing: `404`; A's domain untouched |
-| Data at 100×: 50k custom domains | Re-check spread across the day (about 35 lookups a minute, concurrency capped at 20); partial index on `LastCheckedAt`; certificates renewed by the TLS layer, not one cron per domain |
-| Twice / parallel: verification job runs twice for one claim | Guarded `WHERE "Status" = 'pending'` update succeeds once; the activation job is enqueued with `DedupeKey` `Domain.Activate:<Id>` |
+| Data at 100×: 50k custom domains | A job every minute re-checks the 500 oldest due rows (50k a day is about 35 a minute) through a partial index on `LastCheckedAt` `WHERE Status IN ('verified','active')`; certificates renewed by the TLS layer, not one timer per domain |
+| Twice / parallel: verification job runs twice for one claim | Guarded `WHERE "Status" = 'pending'` update succeeds once and returns `false` to the second; the activation job is enqueued once, in the winner's transaction, with `DedupeKey` `Domain.Activate:<Id>` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,15 +64,19 @@ const HasToken = async (Host: string, Token: string) => {
   return Records.some((Parts) => Parts.join("") === `ourapp-verify=${Token}`)
 }
 
+const IsUniqueViolation = (E: unknown) => ((E as { cause?: { code?: string } })?.cause?.code ?? (E as { code?: string })?.code) === "23505"
+
 export async function VerifyClaim(TenantId: string, DomainId: string) {
   const Mine = and(eq(TenantDomains.Id, DomainId), eq(TenantDomains.TenantId, TenantId), eq(TenantDomains.Status, "pending"))
-  const [Claim] = await db.select().from(TenantDomains).where(Mine)
-  if (!Claim || !(await HasToken(Claim.Host, Claim.VerificationToken))) return false
+  const [Claim] = await db.select({ Id: TenantDomains.Id, Host: TenantDomains.Host, Token: TenantDomains.VerificationToken }).from(TenantDomains).where(Mine)
+  if (!Claim || !(await HasToken(Claim.Host, Claim.Token))) return false
   try {
-    const Won = await db.update(TenantDomains).set({ Status: "verified", VerifiedAt: new Date(), LastCheckedAt: new Date() })
-      .where(Mine).returning({ Id: TenantDomains.Id })
-    if (Won.length) await db.transaction((Tx) => Enqueue(Tx, TenantId, { Topic: "Domain.Activate", AggregateId: Claim.Id, Payload: { DomainId: Claim.Id }, DedupeKey: `Domain.Activate:${Claim.Id}` }))
-    return Won.length > 0
+    return await db.transaction(async (Tx) => {
+      const Won = await Tx.update(TenantDomains).set({ Status: "verified", VerifiedAt: sql`now()`, LastCheckedAt: sql`now()` })
+        .where(Mine).returning({ Id: TenantDomains.Id })
+      if (Won.length) await EnqueueMany(Tx, TenantId, [{ Name: "Domain.Activate", Data: { DomainId }, DedupeKey: `Domain.Activate:${DomainId}` }])
+      return Won.length > 0
+    })
   } catch (E) {
     if (!IsUniqueViolation(E)) throw E
     await db.update(TenantDomains).set({ Status: "failed", FailureReason: "DOMAIN_TAKEN" }).where(Mine)
@@ -80,22 +84,26 @@ export async function VerifyClaim(TenantId: string, DomainId: string) {
   }
 }
 
-export async function RecheckBatch(Now: Date) {
+export async function RecheckBatch() {
   const Due = await db.select({ Id: TenantDomains.Id, TenantId: TenantDomains.TenantId, Host: TenantDomains.Host, Token: TenantDomains.VerificationToken })
     .from(TenantDomains)
-    .where(and(inArray(TenantDomains.Status, ["verified", "active"]), lt(TenantDomains.LastCheckedAt, new Date(Now.getTime() - 86_400_000))))
+    .where(and(inArray(TenantDomains.Status, ["verified", "active"]), lt(TenantDomains.LastCheckedAt, sql`now() - interval '1 day'`)))
     .orderBy(TenantDomains.LastCheckedAt).limit(500)
   for (const D of Due) {
     const Ok = await HasToken(D.Host, D.Token)
-    await db.update(TenantDomains).set(Ok
-      ? { LastCheckedAt: Now, FailedChecks: 0 }
-      : { LastCheckedAt: Now, FailedChecks: sql`"FailedChecks" + 1`, Status: sql`CASE WHEN "FailedChecks" + 1 >= 3 THEN 'failed' ELSE "Status" END` })
-      .where(and(eq(TenantDomains.Id, D.Id), eq(TenantDomains.TenantId, D.TenantId)))
+    await db.transaction(async (Tx) => {
+      const [Row] = await Tx.update(TenantDomains).set(Ok
+        ? { LastCheckedAt: sql`now()`, FailedChecks: 0 }
+        : { LastCheckedAt: sql`now()`, FailedChecks: sql`"FailedChecks" + 1`, Status: sql`CASE WHEN "FailedChecks" + 1 >= 3 THEN 'failed' ELSE "Status" END` })
+        .where(and(eq(TenantDomains.Id, D.Id), eq(TenantDomains.TenantId, D.TenantId), inArray(TenantDomains.Status, ["verified", "active"])))
+        .returning({ Status: TenantDomains.Status })
+      if (Row?.Status === "failed") await EnqueueMany(Tx, D.TenantId, [{ Name: "Domain.Remove", Data: { DomainId: D.Id }, DedupeKey: `Domain.Remove:${D.Id}` }])
+    })
   }
 }
 ```
 
-`resolveTxt` is from `node:dns/promises` (works in Bun); the DNS call happens before the write, outside any transaction. The `failed` transition also enqueues a `Domain.Remove` job that deletes the certificate from the TLS store and invalidates the host cache. `IsUniqueViolation` checks SQLSTATE `23505` on the driver error (Drizzle wraps it in `cause`).
+`resolveTxt` is from `node:dns/promises` (works in Bun); every DNS call happens before its transaction. The status update and its Outbox row commit together, so a crash never leaves a verified claim without its activation job; `Domain.Remove` deletes the certificate from the TLS store and invalidates the host cache. drizzle-orm 0.44+ puts SQLSTATE `23505` on `err.cause.code`; never log the raw error (its message holds the SQL and parameters). Both DedupeKeys name one claim row, and a re-added host is a new row, so they never block a later run. The ownership index is the one deliberately global unique key: a host belongs to one tenant platform-wide.
 
 ## Verify
 

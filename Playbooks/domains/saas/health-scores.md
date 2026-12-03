@@ -73,13 +73,13 @@ export async function SnapshotHealth(Day: string) {
       INSERT INTO "TenantHealthSnapshots" ("TenantId", "Day", "ModelVersion", "Score", "Band", "Components")
       SELECT S."TenantId", S."Day", 3, C."Score",
         CASE WHEN C."Score" >= 70 THEN 'healthy' WHEN C."Score" >= 40 THEN 'watch' ELSE 'at_risk' END,
-        jsonb_build_object('Activity', X."Activity", 'Adoption', X."Adoption", 'Trend', X."Trend", 'Billing', X."Billing", 'Support', X."Support")
+        jsonb_build_object('Activity', X."Activity", 'Adoption', X."Adoption", 'Trend', X."Trend", 'Billing', X."Billing", 'Support', X."Support", 'NoBaseline', P."TenantId" IS NULL)
       FROM "TenantDailyStats" S
       JOIN "Tenants" T ON T."Id" = S."TenantId" AND T."Kind" = 'live' AND T."Status" = 'active' AND T."CreatedAt" < S."Day" - 14
       LEFT JOIN "TenantDailyStats" P ON P."TenantId" = S."TenantId" AND P."Day" = S."Day" - 28
       CROSS JOIN LATERAL (SELECT
         round(LEAST(1, S."ActiveUsers7d"::numeric / GREATEST(S."Seats", 1)), 3) AS "Activity",
-        round(S."KeyFeaturesUsed28d"::numeric / GREATEST(S."KeyFeaturesTotal", 1), 3) AS "Adoption",
+        round(LEAST(1, S."KeyFeaturesUsed28d"::numeric / GREATEST(S."KeyFeaturesTotal", 1)), 3) AS "Adoption",
         CASE WHEN COALESCE(P."ActiveUsers7d", 0) = 0 THEN 1 ELSE round(LEAST(1, S."ActiveUsers7d"::numeric / P."ActiveUsers7d"), 3) END AS "Trend",
         CASE WHEN S."OpenPastDueInvoices" > 0 THEN 0 ELSE 1 END AS "Billing",
         round(GREATEST(0, 1 - S."UrgentTickets30d"::numeric / 5), 3) AS "Support") X

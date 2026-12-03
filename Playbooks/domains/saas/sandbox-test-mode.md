@@ -65,7 +65,7 @@ export async function GetOrCreateSandbox(LiveTenantId: string) {
     if (!Live || Live.Status !== "active") throw new AppError("NOT_FOUND", 404)
     const [Created] = await Tx.insert(Tenants)
       .values({ Name: `${Live.Name} (sandbox)`, Kind: "sandbox", LiveTenantId: Live.Id, Status: "active", SendingTier: "held" })
-      .onConflictDoNothing().returning({ Id: Tenants.Id })
+      .onConflictDoNothing({ target: Tenants.LiveTenantId, where: sql`"Kind" = 'sandbox'` }).returning({ Id: Tenants.Id })
     if (Created) {
       await SeedTenantDefaults(Tx, Created.Id)
       return Created.Id
@@ -90,7 +90,7 @@ export async function SendMail(Tenant: { Id: string; Kind: string }, Message: TM
 }
 ```
 
-`LiveTenantId` passed to `GetOrCreateSandbox` is the session's tenant after a `Sandbox.Use` check, never a body field. The same `Kind` branch as `SendMail` sits in the SMS, WhatsApp, payment and e-invoice adapters, and an adapter test asserts that a sandbox tenant never reaches a live client.
+`LiveTenantId` passed to `GetOrCreateSandbox` is the session's tenant after a `Sandbox.Use` check, never a body field. The conflict target names the partial unique index, so a clash on any other unique key (a slug) still raises instead of returning no id. The same `Kind` branch as `SendMail` sits in the SMS, WhatsApp, payment and e-invoice adapters, and an adapter test asserts that a sandbox tenant never reaches a live client.
 
 ## Verify
 
