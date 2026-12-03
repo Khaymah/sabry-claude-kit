@@ -421,6 +421,22 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Internal back office for our staff, audited actions, approvals, safe "login as" | `saas/admin-console.md` |
 | Each client's logo, colours and own domain, subdomains, branded emails | `saas/white-label.md` |
 | Client cancels, grace period, reactivation, deleting the tenant's data for good | `saas/tenant-offboarding.md` |
+| Let clients manage their subscription: plan change with price preview, invoices, card, cancel, suspended tenants paying | `saas/billing-portal.md` |
+| Client has several branches or several companies: branch numbering, closing a branch, one login and one bill for a group | `saas/branches-sub-accounts.md` |
+| Client wants the app on their own domain, domain stuck pending, HTTPS on custom domains, former client's domain still points at us | `saas/custom-domains-ssl.md` |
+| API and webhooks for clients: access only on some plans, downgrade or suspension, scoped webhooks, integration owner left | `saas/customer-api-webhooks.md` |
+| Client's admin wants to see who changed what, did support touch our data, audit export to SIEM | `saas/customer-facing-audit-log.md` |
+| Client IT wants users created and removed automatically from Entra ID or Okta, fired employee still signing in | `saas/enterprise-sso-scim.md` |
+| Which clients are about to churn: health score per tenant for customer success, why a client is red | `saas/health-scores.md` |
+| What's New panel, announcing a feature to plans that have it, upgrade prompts, product tours, popup fatigue | `saas/in-app-announcements.md` |
+| New client brings thousands of customers and old invoices from another system, column mapping, corrected re-uploads | `saas/onboarding-import-wizards.md` |
+| Raising prices and moving existing clients to new plans with notice, retiring legacy plans, moving a tenant to another region | `saas/plan-region-migration.md` |
+| Agencies or distributors reselling the system to many clients, partner staff managing clients, wholesale billing | `saas/reseller-partner-hierarchies.md` |
+| Client developers need a test environment or Stripe-like test mode; test invoices showing in revenue | `saas/sandbox-test-mode.md` |
+| People open many free accounts, bots signing up, free credits farmed, new tenants sending spam | `saas/signup-fraud-abuse.md` |
+| Selling modules and add-ons separately: extra packs, add-ons that need a plan, suites of several products, bundles | `saas/suite-entitlements-add-ons.md` |
+| Support may only open a client's account when the client allows it, for a limited time, with revocation and emergency access | `saas/support-access-consent.md` |
+| Charge extra usage above the included amount, client-set spend caps, alerts when they start paying extra | `saas/usage-alerts-overages.md` |
 
 ## Support and helpdesk
 
