@@ -12,6 +12,14 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 | List endpoint, "load more", infinite scroll | `api/pagination.md` | ✅ |
 | Error shape, validation errors, error codes | `api/error-format.md` | ✅ |
 | Breaking change to a public or mobile API | `api/versioning.md` | ✅ |
+| Writing request schemas: `IsActive=false` returns active rows, a bad id gives a 500, huge arrays or strings, bigint ids changing | `api/request-validation.md` | ✅ |
+| An endpoint that takes minutes: return 202, show progress, cancel, download the result later | `api/long-running-operations.md` | ✅ |
+| Mobile app re-downloads unchanged records; an API client overwrote someone's change; ETag, 304, If-Match | `api/conditional-requests.md` | ✅ |
+| Edit endpoint that changes some fields: clearing a field, PATCH resetting defaults, null vs absent | `api/partial-updates.md` | ✅ |
+| Download endpoint that streams a CSV or PDF, Arabic file names, memory spikes, half-downloaded files | `api/file-downloads.md` | ✅ |
+| List filters and sortable columns, date ranges, sort injection, sorting by a hidden field | `api/filters-sorting.md` | ✅ |
+| The screen should update by itself: SSE or WebSockets, reconnects, several servers | `api/realtime-sse.md` | ✅ |
+| Response with related data (customer, lines), `?Include=`, N+1 queries, huge nested responses | `api/related-resources.md` | ✅ |
 
 ## Auth
 
@@ -44,6 +52,9 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 | One request changes many rows: order or invoice lines, stocktake, bulk edits | `data/batch-edits.md` | ✅ |
 | Product or category names in Arabic and English, fallback, search and sort per language | `data/i18n-content.md` | ✅ |
 | Category trees or org charts: move a subtree, prevent loops, depth limits | `data/hierarchies-trees.md` | ✅ |
+| Choosing ids, order numbers like ORD-2026-000123, short codes, public tracking links, offline client ids | `data/ids-and-numbers.md` | ✅ |
+| No duplicates allowed: unique email or phone per tenant, case or space twins, soft-deleted rows blocking reuse | `data/unique-business-keys.md` | ✅ |
+| Storing JSON: custom fields, product attributes, settings, slow JSON filters, old JSON shapes breaking | `data/jsonb-columns.md` | ✅ |
 
 ## Reliability
 
@@ -57,6 +68,7 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 | We send webhooks to customers' systems: signing, retries, a customer endpoint that keeps failing | `reliability/webhooks-outgoing.md` | ✅ |
 | Warn the tenant at 80% of their plan, allow a little burst, storage quota during uploads | `reliability/quotas-soft-limits.md` | ✅ |
 | Jobs that keep failing: dead letters, poison messages, replay after a fix | `reliability/retries-dead-letters.md` | ✅ |
+| One action calls several outside systems (stock, payment, courier) and must undo the earlier steps when a later one fails | `reliability/sagas-compensation.md` | ✅ |
 
 ## Files
 

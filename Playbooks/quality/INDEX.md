@@ -40,8 +40,8 @@ Design-time questions for each quality stay in `Quality-Gate.md`; these files ar
 
 | Situation | File | Status |
 |---|---|---|
-| Deploy without downtime, reload, blue-green | `availability/zero-downtime-deploy.md` | planned |
-| Failover, second server, database replica promotion | `availability/failover.md` | planned |
+| Deploy without downtime, reload, blue-green | `../devops/deploy-zero-downtime.md` | ✅ |
+| Failover, second server, database replica promotion | `../devops/disaster-recovery-drill.md` | ✅ |
 
 ## Scalability
 
@@ -61,7 +61,22 @@ Design-time questions for each quality stay in `Quality-Gate.md`; these files ar
 | Exports, uploads, caches, memory growth, OOM | `performance/memory.md` | ✅ |
 | Heavy computation, nested loops, regex, sync APIs, event-loop lag | `performance/event-loop-cpu.md` | ✅ |
 | "It's slow", performance targets | `performance/performance-budget.md` | planned |
-| Finding the slow part, profiling | `performance/profiling.md` | planned |
+| Finding the slow part, profiling | `performance/slow-query-triage.md` | ✅ |
+| Adding or choosing indexes: composite order, partial, covering, unused indexes | `performance/indexing-strategy.md` | ✅ |
+| N+1 hidden in Drizzle `with`, serializers, permission checks per row | `performance/n-plus-one-orm.md` | ✅ |
+| Pool size, "timeout acquiring connection", PgBouncer pitfalls, tenant context leaks | `performance/connection-pooling.md` | ✅ |
+| Polling clients, ETag, 304, `Vary` | `performance/http-caching-etag.md` | ✅ |
+| CDN, static asset headers, old chunks after deploy, fonts | `performance/cdn-static-assets.md` | ✅ |
+| Big JSON responses, gzip/brotli, list DTOs | `performance/payload-size-compression.md` | ✅ |
+| Counters, likes, invoice numbering, lock waits on one row | `performance/hot-rows-contention.md` | ✅ |
+| Materialized views: refresh, staleness, tenant safety | `performance/materialized-views.md` | ✅ |
+| "The database is slow": pg_stat_statements → EXPLAIN → fix | `performance/slow-query-triage.md` | ✅ |
+| Cache expiry spikes, cold start, stale-while-revalidate | `performance/cache-stampede.md` | ✅ |
+| JS bundle too big, `"use client"`, lazy heavy libraries | `performance/frontend-bundle-size.md` | ✅ |
+| Heavy images, next/image, WebP variants, CLS | `performance/image-optimization.md` | ✅ |
+| jsonb columns: filters, GIN, promoting keys | `performance/json-columns-performance.md` | ✅ |
+| Slow date or day filters and reports, seq scans, range caps | `performance/full-table-scans.md` | ✅ |
+| Tables growing on disk, LastSeenAt writes, VACUUM FULL | `performance/vacuum-bloat.md` | ✅ |
 
 ## Testability
 
@@ -80,4 +95,4 @@ Design-time questions for each quality stay in `Quality-Gate.md`; these files ar
 | Situation | File | Status |
 |---|---|---|
 | Server size, monthly bill, "do we need a bigger server?" | `cost/infra-sizing.md` | planned |
-| LLM tokens, model choice by cost | `cost/llm-cost.md` | planned |
+| LLM tokens, model choice by cost | `../ai/cost-limits.md` | ✅ |

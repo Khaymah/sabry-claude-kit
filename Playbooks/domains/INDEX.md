@@ -23,6 +23,12 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Holding stock for a cart or pending payment, hold expiry, last unit sold twice | `inventory/reservations.md` |
 | Physical count (جرد), variance report, counting while selling | `inventory/stock-counts.md` |
 | Lots, expiry dates, FEFO, expired goods, recall | `inventory/batches-expiry.md` |
+| Purchase orders, receiving deliveries in parts, over/short delivery, returning goods to the supplier | `inventory/purchase-orders-receiving.md` |
+| Bundles and kits, bills of materials, production orders, scrap and yield, unbuild | `inventory/assembly-bom.md` |
+| Cost of goods sold, average cost or FIFO, stock value that must match the books, supplier price corrections | `inventory/inventory-valuation.md` |
+| Several warehouses: which one ships the order, split shipments, availability across warehouses | `inventory/multi-warehouse-allocation.md` |
+| What to buy this week: reorder points, safety stock, lead times, suggested purchase orders | `inventory/reorder-points.md` |
+| Tracking units by serial or IMEI, warranty from the delivery date, claims and replacements | `inventory/serial-numbers-warranty.md` |
 
 ## Booking
 
@@ -32,6 +38,12 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Two people booked the same slot, overbooking, hold the slot while paying | `booking/double-booking.md` |
 | Customer cancels, moves, no-shows, or has a deposit and refund | `booking/cancellations.md` |
 | Weekly or repeating appointments or classes, edit one vs all following | `booking/recurring.md` |
+| "Any available staff", skills per staff, staff-specific price or duration, staff plus room, staff absent | `booking/staff-resources-skills.md` |
+| Waitlist for a fully booked time, offer the freed slot to the next person, offer expiry | `booking/waitlists.md` |
+| Reminders before appointments, confirm by link or WhatsApp reply, auto-release unconfirmed, quiet hours | `booking/reminders-confirmations.md` |
+| Event tickets, seat maps, holding seats while paying, QR check-in, ticket used twice, event cancelled | `booking/events-ticketing-seats.md` |
+| Renting cars or equipment by day or hour, any unit of a model, late returns, deposits, damage and mileage | `booking/rentals-equipment-vehicles.md` |
+| Bookings in staff Google or Outlook calendars, busy times block slots, duplicated events, disconnected calendar | `booking/calendar-sync.md` |
 
 ## Commerce
 
@@ -42,6 +54,14 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Shipping fees per governorate, courier integration and status webhooks, COD collection | `commerce/shipping.md` |
 | Customer returns, partial return, restock or damaged, refund amount, return window | `commerce/returns.md` |
 | Loyalty points earn/redeem, expiry, reversal on refund, "points went negative" | `commerce/loyalty-points.md` |
+| Sizes and colours per product, SKU per combination, duplicate combinations or SKUs | `commerce/product-variants-skus.md` |
+| Automatic offers (category %, buy 2 get 1, sale dates), which offer wins, stacking with coupons | `commerce/promotions-pricing-rules.md` |
+| Selling and redeeming gift cards, partial balance, gift card plus card payment, code guessing | `commerce/gift-cards.md` |
+| Wishlist, "notify me when back in stock", price-drop alerts without spamming everyone | `commerce/wishlists-back-in-stock.md` |
+| Customer or support changes a placed order: add/remove items, charge or refund the difference | `commerce/order-editing.md` |
+| Wholesale/trader prices, quantity breaks, buying on credit with a credit limit and due dates | `commerce/b2b-price-lists-credit-terms.md` |
+| Selling files or license keys: download after payment, download limits, key given twice, refunds | `commerce/digital-products.md` |
+| Reminding customers about carts they left, recovery link, not reminding after they ordered | `commerce/abandoned-cart-recovery.md` |
 
 ## Payments (Egypt)
 
@@ -51,6 +71,9 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Fawry-style pay-at-outlet code: expiry, customer paid after the code expired, partial or duplicate notification | `payments-egypt/fawry-reference-pay.md` |
 | Vodafone Cash wallet, InstaPay or bank transfer with a receipt screenshot, staff confirming manually, duplicate receipts | `payments-egypt/wallets-instapay.md` |
 | Refund or void through the payment gateway, partial refund, refund failed or timed out, refund callback | `payments-egypt/gateway-refunds-voids.md` |
+| Save a card, one-click pay, auto-charge renewals or installments with a token, expired cards, delete my card | `payments-egypt/saved-cards-tokenization.md` |
+| Send a payment link by WhatsApp, invoice links, expiry, a link paid twice, multi-use links | `payments-egypt/payment-links.md` |
+| Gateway splits one payment between platform and vendors at source, sub-merchants, refunds on split payments | `payments-egypt/split-payments-gateway.md` |
 
 ## Fintech
 
@@ -60,6 +83,12 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Split a purchase into monthly installments, late fees, early payoff, partial payments, rescheduling | `fintech/installments.md` |
 | Paying merchants or drivers: batches, minimum, holding period, failed payout, bank details change | `fintech/payouts.md` |
 | Matching our payments with the gateway settlement report, mismatches, fees | `fintech/reconciliation.md` |
+| Verify customers' ID, selfie and liveness, KYC levels that unlock limits, screening hits, expired IDs | `fintech/kyc-onboarding.md` |
+| We lend: credit limit per customer, purchases draw it down, repayments restore it, freeze on overdue, limit lowered | `fintech/credit-limits.md` |
+| Offer valU/Sympl-style buy now pay later at checkout, down payment, returns on a BNPL order, merchant fee | `fintech/bnpl-providers.md` |
+| Bank chargeback on a card payment, evidence deadline, won or lost, refund blocked while open | `fintech/chargebacks.md` |
+| Card testing, daily transfer limits, new-beneficiary rules, block list, manual review of risky payments | `fintech/fraud-velocity-rules.md` |
+| Wallet totals don't match the bank, platform float, fee revenue, unknown transfers, safeguarding (double entry) | `fintech/wallet-double-entry.md` |
 
 ## Messaging
 
@@ -70,6 +99,9 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | SMS to Egyptian numbers, E.164, cost and segments, sender name, rate limits | `messaging/sms.md` |
 | WhatsApp Business API, approved templates, 24-hour window, inbound webhook and media | `messaging/whatsapp.md` |
 | Mobile push (FCM/APNs), device tokens, invalid-token cleanup, deep links, silent push | `messaging/push.md` |
+| Chat between users inside the app, groups, unread counts, messages duplicated or out of order after reconnect | `messaging/in-app-chat.md` |
+| Online now, last seen, "is typing…", stuck online after the phone died | `messaging/presence-typing.md` |
+| Customer replies by email should land on the ticket, support@ creates tickets, auto-reply loops | `messaging/inbound-email.md` |
 
 ## Accounting
 
@@ -224,3 +256,31 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Internal back office for our staff, audited actions, approvals, safe "login as" | `saas/admin-console.md` |
 | Each client's logo, colours and own domain, subdomains, branded emails | `saas/white-label.md` |
 | Client cancels, grace period, reactivation, deleting the tenant's data for good | `saas/tenant-offboarding.md` |
+
+## Support and helpdesk
+
+| Situation | File |
+|---|---|
+| Support tickets from web, email and WhatsApp, internal notes, assignment, SLA, reopen and merge | `support/helpdesk-tickets.md` |
+
+## Growth (referrals, loyalty games)
+
+| Situation | File |
+|---|---|
+| Invite-a-friend rewards, referral codes, affiliate links and commission, self-referral fraud | `growth/referrals-affiliates.md` |
+| Badges, daily streaks, XP and levels, weekly leaderboards (points that buy discounts: loyalty-points) | `growth/gamification-badges.md` |
+
+## Content (CMS, forms, user posts)
+
+| Situation | File |
+|---|---|
+| Admins build their own forms or surveys, conditional questions, response limits, results that survive edits | `content/surveys-forms.md` |
+| Blog or articles: drafts, preview, scheduled publishing, Arabic slugs, old links redirect | `content/cms-publishing.md` |
+| Users report comments or posts, auto-hide after reports, new-account spam, bans and appeals | `content/ugc-moderation.md` |
+| Share files or folders with people or by link, expiry and password, revoke, access after moving a file | `content/file-sharing.md` |
+
+## Maps and location
+
+| Situation | File |
+|---|---|
+| Address to map point, nearest branch or driver, distance for delivery fees, service area, swapped lat/lng | `maps/geocoding-distance.md` |
