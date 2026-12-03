@@ -29,7 +29,7 @@
 - Purchase counters come from an hourly rollup of paid order lines per product (`backend/reporting/time-series-rollups.md`), shown floored to buckets (10+, 50+, 100+, 500+) and hidden under 10; the window is stated on the badge ("this week").
 - "Only N left" appears only when the available quantity from the stock ledger is at or below a threshold (default 5), read with a cache of at most 60 seconds, and never for made-to-order or unlimited items.
 - Testimonials store the customer's consent for exactly what is shown (quote, first name, city, photo) with a `Consents` row; withdrawing removes it from pages and purges the CDN cache.
-- Structured data: `aggregateRating` only on product pages that show the same rating and count; never on the homepage for the business itself (search engines ignore self-serving organisation reviews and may treat them as spam).
+- Structured data: `aggregateRating` only on product pages that show the same rating and count; never on the homepage for the business itself (Google does not show review stars for self-serving reviews of a business or organisation on its own site; check its current structured-data guidelines).
 - Incentivised reviews are labelled or not allowed, per the owner (`domains/marketplace/reviews-ratings.md`).
 
 ### Advanced — adds
@@ -75,7 +75,7 @@ export const ScheduleReviewRequests = (Now: Date) => Db.execute(sql`
   INSERT INTO "ReviewRequests" ("TenantId", "OrderId", "Status", "DueAt")
   SELECT O."TenantId", O."Id", 'Pending', O."DeliveredAt" + interval '3 days'
   FROM "Orders" O
-  WHERE O."Status" = 'Delivered'
+  WHERE O."Status" IN ('Delivered', 'Completed')
     AND O."DeliveredAt" >= ${new Date(Now.getTime() - 10 * 86_400_000).toISOString()}::timestamptz
     AND O."DeliveredAt" < ${new Date(Now.getTime() - 3 * 86_400_000).toISOString()}::timestamptz
   ON CONFLICT ("TenantId", "OrderId") DO NOTHING
@@ -83,7 +83,7 @@ export const ScheduleReviewRequests = (Now: Date) => Db.execute(sql`
 
 export async function ReviewEligible(Tx: TTx, TenantId: string, OrderId: string) {
   const [Row] = await Tx.select({ Id: Orders.Id }).from(Orders).where(and(
-    eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId), eq(Orders.Status, "Delivered"),
+    eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId), inArray(Orders.Status, ["Delivered", "Completed"]),
     sql`NOT EXISTS (SELECT 1 FROM "Returns" R WHERE R."TenantId" = ${TenantId}::uuid AND R."OrderId" = ${OrderId}::uuid AND R."Status" <> 'Rejected')`,
     sql`NOT EXISTS (SELECT 1 FROM "Complaints" C WHERE C."TenantId" = ${TenantId}::uuid AND C."OrderId" = ${OrderId}::uuid AND C."ClosedAt" IS NULL)`,
     sql`NOT EXISTS (SELECT 1 FROM "Reviews" V WHERE V."TenantId" = ${TenantId}::uuid AND V."OrderId" = ${OrderId}::uuid)`))
@@ -91,7 +91,7 @@ export async function ReviewEligible(Tx: TTx, TenantId: string, OrderId: string)
 }
 ```
 
-`ScheduleReviewRequests` runs hourly over a 7-day band of deliveries (index `("Status", "DeliveredAt")`), so a missed run catches up and the unique key prevents duplicates; the send job claims rows whose `DueAt` passed, calls `ReviewEligible` in its transaction, marks the row `Skipped` or enqueues the message with a token link. The scheduler is a system job across tenants under the worker role; `ReviewEligible` and the send carry the tenant. `ProductSalesHourly` counts paid orders per product and hour, refreshed by the rollup job. Typechecked against Drizzle 0.45.
+`ScheduleReviewRequests` runs hourly over a 7-day band of deliveries (index `("Status", "DeliveredAt")`), so a missed run catches up and the unique key prevents duplicates; the send job claims rows whose `DueAt` passed, calls `ReviewEligible` in its transaction, marks the row `Skipped` or enqueues the message with a token link. The scheduler is a system job across tenants under the worker role; `ReviewEligible` and the send carry the tenant. `ProductSalesHourly` counts paid orders per product and hour, refreshed by the rollup job. `Completed` is included because `domains/commerce/order-state-machine.md` moves `Delivered` orders on to it. The scheduling insert was run on PostgreSQL 16: a second run inserts nothing, orders delivered under 3 days ago wait.
 
 ## Verify
 

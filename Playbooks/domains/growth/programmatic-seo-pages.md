@@ -45,14 +45,14 @@
 | "Electricians in Shubra" has 0 providers | `Gone`: `404` (or `410` if it was ever indexable); removed from the sitemap; never a `200` empty page |
 | It has 3 providers | `NoIndex`: page works for visitors, `noindex, follow`, not in the sitemap |
 | It goes from 6 to 4 providers | Stays `Indexable` (drops only below 3); no daily flip |
-| `/en/plumbers/Cairo`, `/ar/سباك/القاهره` | One-hop `301` to the canonical slugs |
+| `/en/plumbers/Cairo`, `/ar/سباك/القاهرة` (canonical Arabic slug is the `NameKeyV2` fold `القاهره`) | One-hop `301` to the canonical slugs from `SeoRedirects` |
 | "Nasr City" results are identical to "Cairo" results | Canonical to the Cairo page and `NoIndex` until it differs |
 | Bot requests 50,000 random `/plumbers/<random>` URLs | Each is one unique-index lookup and a `404`; not rendered, not cached as `200`; rate limits apply per IP |
 | A city slug is renamed | New `301` from the old slug; earlier redirects pointing at the old slug are updated to the new one |
 | Arabic page indexable, English version has 2 items | No `hreflang` pair; the Arabic page stands alone until both are indexable |
 | Tenant B's site requests a slug that only tenant A has | `404`; lookups carry B's `TenantId` and B's `SiteUrl` |
-| Data at 100×: 1M possible combinations, 40,000 allow-listed | Only allow-listed rows exist; the gate counts with one grouped query per type; sitemaps are chunked from a keyset query on the unique index |
-| Twice / parallel: the gate job runs twice at once | Status updates are idempotent statements on the same rows; the second run changes nothing |
+| Data at 100×: 1M possible combinations, 40,000 allow-listed | Only allow-listed rows exist; the gate counts with one grouped query per type over index `Listings(TenantId, ServiceId, AreaId) WHERE "Status" = 'Published'` and rewrites only rows whose count or status changed; sitemaps are chunked from a keyset query on the unique index |
+| Twice / parallel: the gate job runs twice at once | The second `UPDATE` waits on the first's row locks, re-checks its `WHERE` and changes nothing; a later run with the same data returns no rows |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -94,7 +94,7 @@ export async function ResolvePage(TenantId: string, Locale: string, Type: string
 }
 ```
 
-The Next.js page (`frontend/seo-technical.md`) calls `ResolvePage` in `generateMetadata` and the page component: `Redirect` → `permanentRedirect`, `NotFound` → `notFound()`, `Gone` → a `410` from middleware or a route handler, `Page` → render with its `Robots` and canonical. The returned rows of `RunQualityGate` feed on-demand revalidation in batches. The duplicate-of-parent check is a second statement per type comparing result sets by hash. Typechecked against Drizzle 0.45; the gate statement was run on PostgreSQL 16 with 0, 3, 4 and 6 items and a page dropping from 6 to 4 (stayed `Indexable`).
+The Next.js page (`frontend/seo-technical.md`) calls `ResolvePage` in `generateMetadata` and the page component: `Redirect` → `permanentRedirect`, `NotFound` → `notFound()`, `Gone` → a `410` from middleware or a route handler, `Page` → render with its `Robots` and canonical. The returned rows of `RunQualityGate` feed on-demand revalidation in batches. The duplicate-of-parent check is a second statement per type comparing result sets by hash. The gate statement was run on PostgreSQL 16 with 0, 3, 4 and 6 items: `Gone`, `NoIndex`, `NoIndex`, `Indexable`; the 6-item page dropping to 4 stayed `Indexable`; a repeat run returned no rows.
 
 ## Verify
 

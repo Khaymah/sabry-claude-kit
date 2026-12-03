@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Customer name is empty for an "order shipped" SMS whose template requires it | The send row is marked `Failed` with `TEMPLATE_DATA_MISSING`; an alert names the template; nothing is sent |
-| Customer name is `"{{OtpCode}}"` or `"‮gnp.exe"` | Rendered literally once (Mustache does not re-expand values); the bidi override is stripped before rendering |
+| Customer name is `"{{OtpCode}}"` or `U+202E` followed by `gnp.exe` | Rendered literally once (Mustache does not re-expand values); the bidi override is stripped before rendering |
 | Recipient locale `en`, only an `ar` version exists for this tenant and platform | The `ar` version is used; a missing-translation metric counts it |
 | Tenant edits the template while 2,000 sends are queued | Queued rows keep their pinned `TemplateVersionId`; new sends use the new version |
 | Arabic SMS with an order number `ORD-2026-000123` and an amount | One UCS-2 text; segment count includes the `U+200E` mark; over 3 segments → `422 SMS_TOO_LONG` at save of the sample and at send |
@@ -60,7 +60,7 @@
 ```ts
 import Mustache from "mustache"
 
-const Unsafe = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F‪-‮⁦-⁩]/g
+const Unsafe = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g
 const PlainChannels = new Set<TChannel>(["Sms", "Push", "InApp"])
 
 export const CleanValue = (Value: string, Max = 100) => Value.replace(Unsafe, "").trim().slice(0, Max)
@@ -100,7 +100,7 @@ export function RenderMessage(Body: string, Channel: TChannel, View: Record<stri
 }
 ```
 
-`Templates` holds one row per `(TenantId, Kind, Channel, Locale)` (unique with `NULLS NOT DISTINCT`, `TenantId` null for platform rows) pointing at its current `TemplateVersions` row. The send job calls `RenderMessage`, then `CountSegments` from `domains/messaging/sms.md` for SMS. Typechecked with TypeScript 5 against `@types/mustache` signatures; money formatting stays in strings and `bigint`.
+`Templates` holds one row per `(TenantId, Kind, Channel, Locale)` (unique with `NULLS NOT DISTINCT`, `TenantId` null for platform rows) pointing at its current `TemplateVersions` row. The send job calls `RenderMessage`, then `CountSegments` from `domains/messaging/sms.md` for SMS. Run in Bun 1.4 with `mustache` 4.2.0 (the `{ escape }` config needs 4.2 or later; check your version): a name `{{OtpCode}} <b>&` plus `U+202E` renders literally in SMS and escaped in email with the override gone; `150050n` gives `1,500.50 ج.م.` with Latin digits and `١٬٥٠٠٫٥٠ ج.م.` with Arabic-Indic, each wrapped in `U+200F` marks; `ar` plural rules give 0 zero, 1 one, 2 two, 5 few, 11 many, 100 other. Money formatting stays in strings and `bigint`; the invisible characters are written as `\u` escapes, never pasted.
 
 ## Verify
 

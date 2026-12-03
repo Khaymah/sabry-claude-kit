@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `Activated` is a row of its own, inserted in the milestone's transaction when the count of the subject's required milestones equals the catalog's, with `ReachedAt` the latest of them.
+- `Activated` is a row of its own, inserted in the milestone's transaction when the count of the subject's required milestones equals the catalog's, with `ReachedAt` the latest of them. The writer first takes `pg_advisory_xact_lock` on the subject, so two transactions completing the last two milestones at once cannot each miss the other's row.
 - Activation rate per signup cohort: cohort = Cairo week of the tenant's `CreatedAt` (`backend/data/time-zones.md`); activated = `Activated.ReachedAt` within 14 days of signup (fixed in the definition, so old cohorts do not keep improving). Time to activate = median of `ReachedAt − CreatedAt`.
 - Breakdowns by first-touch source and campaign (`domains/growth/utm-attribution.md`) and by plan; internal and test tenants excluded.
 - Stalled accounts (signed up, not activated after 2 days) are enrolled in a nudge journey that exits as soon as `Activated` exists (`domains/growth/lifecycle-messaging.md`).
@@ -51,7 +51,7 @@
 | Tenant signed up Sunday 23:30 Cairo | Belongs to the Cairo week of that Sunday, not the UTC day |
 | `GET /me/activation?tenantId=<other tenant>` | The parameter is ignored; the session tenant's rows are returned; another tenant's data is never readable |
 | Data at 100×: 50,000 signups a month, millions of invoices | The conditional upsert writes only on the first fact per milestone; cohort reports read a daily rollup, never scan invoices |
-| Twice / parallel: the outbox handler for one fact runs twice | Same key, conditional upsert: one row, `Activated` inserted once by its own unique key |
+| Twice / parallel: the outbox handler for one fact runs twice, or the last two required milestones land in two transactions at once | Same key, conditional upsert: one row; the subject's advisory lock serialises the two writers, so the second sees the first's milestone and inserts `Activated` exactly once (without the lock neither sees both and `Activated` is never written) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -67,6 +67,7 @@ const RequiredKeys = Object.entries(Milestones).filter(([, M]) => M.Required).ma
 
 export async function RecordMilestone(Tx: TTx, Fact: { TenantId: string; SubjectId: string; Key: TMilestone; At: Date; Source: "App" | "Import" | "Sample"; ActorType: "User" | "Staff" }) {
   if (Fact.Source !== "App" || Fact.ActorType !== "User") return
+  await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`Activation:${Fact.TenantId}:${Fact.SubjectId}`}, 0))`)
   await Tx.insert(ActivationEvents).values({ TenantId: Fact.TenantId, SubjectId: Fact.SubjectId, Key: Fact.Key, ReachedAt: Fact.At })
     .onConflictDoUpdate({
       target: [ActivationEvents.TenantId, ActivationEvents.SubjectId, ActivationEvents.Key],
@@ -85,15 +86,15 @@ export async function RecordMilestone(Tx: TTx, Fact: { TenantId: string; Subject
 
 export const ActivationByCohort = (From: string, To: string) => Db.execute<{ Week: string; Signups: number; Activated: number }>(sql`
   SELECT date_trunc('week', (T."CreatedAt" AT TIME ZONE 'Africa/Cairo'))::date AS "Week",
-         count(*) AS "Signups",
-         count(A."ReachedAt") FILTER (WHERE A."ReachedAt" < T."CreatedAt" + interval '14 days') AS "Activated"
+         count(*)::int AS "Signups",
+         (count(A."ReachedAt") FILTER (WHERE A."ReachedAt" < T."CreatedAt" + interval '14 days'))::int AS "Activated"
   FROM "Tenants" T
   LEFT JOIN "ActivationEvents" A ON A."TenantId" = T."Id" AND A."SubjectId" = T."Id" AND A."Key" = 'Activated'
   WHERE T."IsInternal" = false AND T."CreatedAt" >= ((${From}::date)::timestamp AT TIME ZONE 'Africa/Cairo') AND T."CreatedAt" < ((${To}::date)::timestamp AT TIME ZONE 'Africa/Cairo')
   GROUP BY 1 ORDER BY 1`)
 ```
 
-Tenant-level milestones use the tenant id as `SubjectId`. `date_trunc('week', …)` starts weeks on Monday; an owner who reports Saturday-to-Friday weeks shifts the date before truncating. The cohort query is a platform-staff report across tenants (no tenant filter by design, staff-only route); tenant-facing views add `T."Id" = $tenant`. Typechecked against Drizzle 0.45; the milestone and `Activated` statements were run on PostgreSQL 16 (second milestone inserts `Activated` once; a repeat inserts nothing).
+Tenant-level milestones use the tenant id as `SubjectId`. `date_trunc('week', …)` starts weeks on Monday; an owner who reports Saturday-to-Friday weeks shifts the date before truncating. The cohort query is a platform-staff report across tenants (no tenant filter by design, staff-only route); tenant-facing views add `T."Id" = $tenant`; `From` and `To` are validated dates at most 366 days apart. The milestone and `Activated` statements were run on PostgreSQL 16 with two concurrent transactions recording the last two milestones: without the advisory lock no `Activated` row appeared, with it exactly one.
 
 ## Verify
 

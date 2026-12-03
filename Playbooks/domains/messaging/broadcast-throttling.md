@@ -25,11 +25,11 @@
 
 ### Standard — adds
 
-- Provider limits are settings, read from the provider where it exposes them: WhatsApp throughput per phone number (Meta's default is 80 messages/s, raised on request) and the messaging-limit tier of unique users per rolling 24 hours (read the number's `messaging_limit_tier`; Meta changes the tier scheme, so never hard-code it); SMS transactions per second per account; email provider rate and per-receiving-domain limits.
-- The WhatsApp daily tier is a second, capped counter of distinct recipients per number per rolling day; a broadcast larger than the remaining tier is scheduled over several days, with the plan shown before start.
+- Provider limits are settings, read from the provider where it exposes them: WhatsApp Cloud API throughput per phone number (Meta's throughput page, checked 2026-12: 80 messages/s by default, automatic upgrade to 1,000 for eligible numbers) and the messaging limit of unique users reached outside a customer service window per rolling 24 hours, which Meta's messaging-limits page (checked 2026-12) sets per business portfolio and shares across all its numbers (read `whatsapp_business_manager_messaging_limit` on the phone number; the older `messaging_limit_tier` is deprecated; Meta changes tiers and fields, so confirm on its current page and never hard-code them); SMS transactions per second per account (confirm with the provider); email provider rate and per-receiving-domain limits.
+- The WhatsApp messaging limit is a second, capped counter of distinct recipients per business portfolio per rolling 24 hours, shared by every number and tenant on that portfolio; a broadcast larger than what remains is scheduled over several days, with the plan shown before start.
 - Cost estimate before start: recipients × segments (UCS-2 for Arabic, `domains/messaging/sms.md`) or × the template category price; above the tenant's approval threshold the start returns `409 BROADCAST_APPROVAL_REQUIRED` until an owner approves. The per-tenant daily cap of `security/sms-pumping-otp-fraud.md` still applies.
 - Several tenants on one shared sender are served round-robin, least recently served first, at most N batches in flight per tenant (`backend/reliability/tenant-fairness-noisy-neighbour.md`).
-- Health stops: WhatsApp quality rating drop, a spike of per-user marketing limits (error 131049) or email complaints above threshold pause the marketing bucket (`domains/messaging/transactional-vs-marketing.md`).
+- Health stops: WhatsApp quality rating drop, a spike of error 131049 (Meta's "not delivered to maintain healthy ecosystem engagement"; do not resend to that user for 24 h), error 130429 (throughput reached: treated like a `429`) or email complaints above threshold pause the marketing bucket (`domains/messaging/transactional-vs-marketing.md`).
 - Progress (`sent`, `skipped`, `failed`, `pending`, estimated finish) is computed from recipient row counts by status, not from counters.
 
 ### Advanced — adds
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| 300,000 WhatsApp recipients, number tier 100,000 unique users a day | Plan shows about 3 days; after approval each day sends up to the tier minus the transactional reserve; days 2 and 3 re-check consent and `NotAfter` |
+| 300,000 WhatsApp recipients, portfolio messaging limit 100,000 unique users per 24 h, 20% reserved for transactional templates | 80,000 marketing recipients a day: plan shows 4 days (80k, 80k, 80k, 60k); after approval each day re-checks consent and `NotAfter` |
 | Provider returns `429` on a batch of 50 after 20 were accepted | 20 rows marked `sent` with ids, 30 back to `Pending`; worker waits `Retry-After`; marketing rate halved |
 | OTPs requested during a 1M-recipient broadcast on the same SMS account | OTP takes tokens from the transactional bucket on its own queue; latency unchanged |
 | Two tenants broadcast on the same shared WhatsApp number | Round-robin batches; neither starves; both draw from the same marketing bucket |
@@ -51,7 +51,7 @@
 | Worker crashes after the provider accepted a batch, before marking | Stale `sending` rows re-queued by the sweeper; resend uses the row id as idempotency key; providers without keys are reconciled against their log first |
 | 20 workers ask for 10 tokens each from a bucket holding 100 | Exactly 10 succeed (row lock serialises the conditional update); the rest wait the computed time |
 | Tenant user starts a broadcast to an uploaded list of numbers | Only contacts with recorded consent are in the snapshot; cost above the threshold needs approval; the tenant daily cap stops the rest |
-| Data at 100×: 1M recipients at 80 messages/s | About 3.5 hours; the bucket row is updated once per batch of 50 (about 2 updates/s); recipients read through the partial index `(BroadcastId, Id) WHERE "Status" = 'pending'` |
+| Data at 100×: 1M SMS recipients on an 80/s account, marketing bucket 64/s (80%) | About 4.3 hours (1,000,000 ÷ 64 = 15,625 s); the bucket row is updated once per batch of 50 (about 1.3 updates/s); recipients read through the partial index `(BroadcastId, Id) WHERE "Status" = 'pending'` |
 | Twice / parallel: "Start" pressed twice | The guarded `draft → sending` transition succeeds once; the second gets `409 CAMPAIGN_ALREADY_SENDING` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -95,7 +95,7 @@ export async function BroadcastBatch(Job: { data: { TenantId: string; BroadcastI
 }
 ```
 
-`ClaimRecipients` is the `FOR UPDATE SKIP LOCKED` claim of `domains/crm/email-campaigns.md` (re-checking consent, suppression and the window inside it); `ReleaseRecipients` and `MarkResults` update with `TenantId` and `inArray`; `MarkResults` puts throttled rows back to `pending`. A recovery job raises `RatePerSecond` by 10% per clean minute up to `MaxRatePerSecond`. The `UPDATE` reads `clock_timestamp()` once in the CTE; `GREATEST(0, …)` covers a statement that waited for the row lock behind a newer update. Typechecked against Drizzle 0.45; the bucket statement was run on PostgreSQL 16: refill, burst cap, and 20 parallel takes of 10 from 100 tokens (exactly 10 succeeded).
+`ClaimRecipients` is the `FOR UPDATE SKIP LOCKED` claim of `domains/crm/email-campaigns.md` (re-checking consent, suppression and the window inside it); `ReleaseRecipients` and `MarkResults` update with `TenantId` and `inArray`; `MarkResults` puts throttled rows back to `pending`. A recovery job raises `RatePerSecond` by 10% per clean minute up to `MaxRatePerSecond`. `Burst` must be at least the batch size (50), or `TakeTokens` never succeeds. `SendBuckets` is only for message sending; every other provider scope (syncs, lookups, Graph API calls) uses `ProviderBuckets` of `integrations/provider-quotas.md`, and a `PausedUntil` set there for the same provider account also stops the broadcast. The `UPDATE` reads `clock_timestamp()` once in the CTE; `GREATEST(0, …)` covers a statement that waited for the row lock behind a newer update. The bucket statement was run on PostgreSQL 16: 20 parallel takes of 10 from 100 tokens, exactly 10 succeeded.
 
 ## Verify
 
@@ -115,4 +115,4 @@ export async function BroadcastBatch(Job: { data: { TenantId: string; BroadcastI
 
 ## Related
 
-`domains/crm/email-campaigns.md` · `domains/messaging/transactional-vs-marketing.md` · `domains/messaging/consent-quiet-hours.md` · `backend/reliability/tenant-fairness-noisy-neighbour.md` · `backend/reliability/job-priorities.md` · `backend/reliability/rate-limit.md` · `security/sms-pumping-otp-fraud.md`
+`domains/crm/email-campaigns.md` · `domains/messaging/transactional-vs-marketing.md` · `domains/messaging/consent-quiet-hours.md` · `backend/reliability/tenant-fairness-noisy-neighbour.md` · `backend/reliability/job-priorities.md` · `backend/reliability/rate-limit.md` · `integrations/provider-quotas.md` · `security/sms-pumping-otp-fraud.md`

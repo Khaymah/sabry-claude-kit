@@ -29,7 +29,7 @@
 - Send times: `AfterHours` from enrolment, or "day N at 10:00 local" computed in the subject's zone with `AtLocal` and checked with `EarliestSend` (`domains/messaging/consent-quiet-hours.md`), so a 72-hour delay never lands at 03:00.
 - Versioning: an enrolment runs the version it entered with; editing a journey ships a new version for new enrolments; an old version stays in code until no active enrolment uses it.
 - Catch-up after downtime: an enrolment sends at most one step per runner pass and the next step is re-spaced from now, so nobody gets three messages at once after an outage.
-- Re-entry: `ReEntryDays` null means once ever; otherwise a new enrolment is allowed only if the last one ended more than that many days ago, checked in the insert's `WHERE NOT EXISTS`.
+- Re-entry: `ReEntryDays` null means once ever; otherwise a new enrolment is allowed only if the last one ended (`EndedAt`, set on `Completed` or `Exited`) more than that many days ago, checked in the insert's `WHERE NOT EXISTS (… AND ($Since IS NULL OR "Status" = 'Active' OR "EndedAt" > $Since))`, with `$Since` passed as `toISOString()` and `::timestamptz`; two parallel enrolments still meet the partial unique index.
 
 ### Advanced — adds
 
@@ -78,7 +78,7 @@ export async function RunDueSteps(Now: Date) {
     for (const E of Due) {
       const InRow = and(eq(JourneyEnrollments.TenantId, E.TenantId), eq(JourneyEnrollments.Id, E.Id))
       const Exit = await ExitReason(Tx, E)
-      if (Exit) { await Tx.update(JourneyEnrollments).set({ Status: "Exited", ExitReason: Exit }).where(InRow); continue }
+      if (Exit) { await Tx.update(JourneyEnrollments).set({ Status: "Exited", ExitReason: Exit, EndedAt: Now }).where(InRow); continue }
       const Def = JourneyVersion(E.JourneyKey, E.Version)
       const Step = Def.Steps[E.Step]
       const Subject = await LoadSubject(Tx, E.TenantId, E.SubjectId)
@@ -91,13 +91,13 @@ export async function RunDueSteps(Now: Date) {
       const Next = Def.Steps[E.Step + 1]
       await Tx.update(JourneyEnrollments).set(Next
         ? { Step: E.Step + 1, NextStepAt: ScheduleStep(Now, Next.AfterHours - Step.AfterHours, Next.AtLocal, Subject.TimeZone) }
-        : { Status: "Completed" }).where(InRow)
+        : { Status: "Completed", EndedAt: Now }).where(InRow)
     }
   })
 }
 ```
 
-The runner is a system job over all tenants under the worker role; every statement after the claim uses the row's `TenantId`. The day cap is taken before the week cap; if the week cap is full, the day's count stays taken, which only means no other marketing reaches that subject that day either. `ScheduleStep` adds the gap from the step's actual send time and applies `AtLocal` and the send window. `LocalParts` and `AtLocal` are the helpers of `domains/messaging/consent-quiet-hours.md`. Typechecked against Drizzle 0.45.
+The runner is a system job over all tenants under the worker role; every statement after the claim uses the row's `TenantId`. The day cap is taken before the week cap; if the week cap is full, the day's count stays taken, which only means no other marketing reaches that subject that day either. `ScheduleStep` adds the gap from the step's actual send time and applies `AtLocal` and the send window. `LocalParts` and `AtLocal` are the helpers of `domains/messaging/consent-quiet-hours.md`. Marketing steps still pass `MarketingGate` in `SendLifecycleMessage`; `EnqueueMany` adds `TenantId` to the job data. The capped upsert and the re-entry insert were run on PostgreSQL 16: a day cap of 1 refuses the second take; a completed enrolment blocks re-entry when `ReEntryDays` is null and allows it after the period.
 
 ## Verify
 

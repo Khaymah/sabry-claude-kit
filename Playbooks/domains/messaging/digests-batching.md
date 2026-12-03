@@ -52,8 +52,8 @@
 | Same user in tenants A and B | Two digests with keys `Digest:<A>:…` and `Digest:<B>:…`; each claims only its tenant's items |
 | Item points to a record in another tenant (bad producer) | The build loads sources with the user's tenant filter, finds nothing, drops the item |
 | Security alert while the user has every category on digest | Sent instantly; the category is mandatory and never digested |
-| Data at 100×: 1M users, 20M items a day | Builds spread over users' send hours; each build is one indexed `UPDATE` on the partial index `(TenantId, UserId, Category, CreatedAt) WHERE "DigestNotificationId" IS NULL`; claimed items purged after 30 days by partition drop |
-| Twice / parallel: the build job runs twice, or two workers pick it | The `Notifications` unique index `(UserId, DedupeKey, Channel)` lets one insert win; the other gets no row and returns |
+| Data at 100×: 1M users, 20M items a day | Builds spread over users' send hours; each build is one indexed `UPDATE` on the partial index `(TenantId, UserId, Category, CreatedAt) WHERE "DigestNotificationId" IS NULL`; claimed items deleted after 30 days by a daily job in batches of 10,000 (the table is not partitioned: a unique key on a partitioned table must contain the partition column, and the event key cannot) |
+| Twice / parallel: the build job runs twice, or two workers pick it | The `Notifications` unique index `(UserId, DedupeKey, Channel)` of `domains/messaging/notifications.md` (the key carries `TenantId`) lets one insert win; the other gets no row and returns |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -89,7 +89,7 @@ export async function AddDigestItem(Tx: TTx, Item: TDigestItem, User: { Id: stri
   const W = await NextSendAt(Tx, Now, User.TimeZone, User.DigestAt)
   await EnqueueMany(Tx, Item.TenantId, [{
     Name: "BuildDigest",
-    Data: { UserId: User.Id, Category: Item.Category, WindowKey: W.WindowKey, SendAt: W.SendAt.toISOString() },
+    Data: { TenantId: Item.TenantId, UserId: User.Id, Category: Item.Category, WindowKey: W.WindowKey, SendAt: W.SendAt.toISOString() },
     DedupeKey: `DigestBuild:${User.Id}:${Item.Category}:${W.WindowKey}`,
     StartAfterSeconds: Math.max(0, Math.ceil((W.SendAt.getTime() - Now.getTime()) / 1000)),
   }])
@@ -117,7 +117,7 @@ export async function BuildDigest(D: { TenantId: string; UserId: string; Categor
 }
 ```
 
-`StillVisible` loads the sources by `EntityType` and `inArray` of ids with the tenant and the user's permission filter, one query per type. The local date plus the time is converted `AT TIME ZONE` in SQL; adding `interval '1 day'` to a `timestamptz` would add 24 hours in the session zone and drift by an hour on DST days. Typechecked against Drizzle 0.45.
+`StillVisible` loads the sources by `EntityType` and `inArray` of ids with the tenant and the user's permission filter, one query per type. The local date plus the time is converted `AT TIME ZONE` in SQL; adding `interval '1 day'` to a `timestamptz` would add 24 hours in the session zone and drift by an hour on DST days. `NextSendAt`'s SQL was run on PostgreSQL 16 with the session zone `America/New_York`: 08:00Z on 2026-04-23 gives 06:00Z on the 24th (09:00 Cairo after DST starts), 06:59Z gives 07:00Z the same day, 07:30Z on 2026-10-29 gives 07:00Z on the 30th (DST over). The Outbox `DedupeKey` carries the `WindowKey`, so it is unique per window and never blocks the next day's build.
 
 ## Verify
 

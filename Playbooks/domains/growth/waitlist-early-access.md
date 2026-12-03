@@ -101,11 +101,11 @@ export async function RedeemInvite(Tx: TTx, TenantId: string, Token: string, Sig
   const [Used] = await Tx.update(WaitlistInvites).set({ UsedAt: sql`now()` })
     .where(and(eq(WaitlistInvites.TenantId, TenantId), eq(WaitlistInvites.Id, Invite.Id), isNull(WaitlistInvites.UsedAt), gt(WaitlistInvites.ExpiresAt, sql`now()`)))
     .returning({ Id: WaitlistInvites.Id })
-  if (!Used) throw new AppError(Invite.UsedAt ? "INVITE_USED" : "INVITE_EXPIRED", 409)
+  if (!Used) throw new AppError(Invite.UsedAt || Invite.ExpiresAt > new Date() ? "INVITE_USED" : "INVITE_EXPIRED", 409)
 }
 ```
 
-`EmailKey` runs after edge validation, so the address has exactly one `@`. `HoldBump` is set at join time by the fraud signals. The position query is answered from the partial index; the row comparison `(VerifiedAt, Id) < (…)` keeps the tie-break total. Typechecked against Drizzle 0.45; the position query was run on PostgreSQL 16 against 1,000 seeded entries and matched a `row_number()` ranking.
+`EmailKey` runs after edge validation, so the address has exactly one `@`. `HoldBump` is set at join time by the fraud signals. The position query is answered from the partial index; the row comparison `(VerifiedAt, Id) < (…)` keeps the tie-break total. The position predicate was run on PostgreSQL 16 against 1,000 seeded entries and matched a `row_number()` ranking for all 888 confirmed ones. In `RedeemInvite` the losing parallel redemption read `UsedAt` as null before the winner committed, so a failed update on an unexpired invite means used, not expired.
 
 ## Verify
 

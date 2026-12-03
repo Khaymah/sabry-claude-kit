@@ -50,7 +50,7 @@
 | Customer withdrew email marketing consent | Not enrolled on email; other channels only with their own consent |
 | Selection for tenant A includes a customer id from tenant B (bad join) | Impossible by construction: every join is on `TenantId` as well; tests assert it |
 | Data at 100×: 2M customers, nightly selection | One query over `CustomerStats` with index `(TenantId, LastPaidAt)`, no scan of orders; enrolments inserted in one statement per tenant batch |
-| Twice / parallel: the nightly job runs twice | `NOT EXISTS` on recent enrolments plus the partial unique index on active enrolments: one row per customer |
+| Twice / parallel: the nightly job runs twice | Each run takes `pg_advisory_xact_lock` on `WinBack:<TenantId>` before the insert, so a parallel run waits and its `NOT EXISTS` then sees the first run's rows; the partial unique index on `Active` rows is the backstop (it does not cover `Holdout` rows): one row per customer |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -87,7 +87,7 @@ export const WinBackLift = (TenantId: string, From: string, To: string) => Db.ex
   GROUP BY 1`)
 ```
 
-`CustomerStats` is updated in the transaction that marks an order paid (last paid time, order count, median gap over the last 10 orders); refunds recompute it. Customers with one order use the 20-day default gap, so they lapse at 60 days. `JourneyEnrollments` has `EnrolledAt` defaulting to `now()`; the partial unique index on active rows plus the `NOT EXISTS` make reruns harmless. Treated groups' revenue includes coupon orders; subtract coupon cost from `CouponRedemptions` in the report. Typechecked against Drizzle 0.45; both statements were run on PostgreSQL 16: on 10,000 seeded customers the holdout share was 9.5%, a second run inserted nothing, a re-enrolment after 90 days kept every customer in the same group, and a yearly buyer, an open chargeback, a recent buyer and another tenant's customer were not selected.
+`CustomerStats` is updated in the transaction that marks an order paid (last paid time, order count, median gap over the last 10 orders); refunds recompute it. Customers with one order use the 20-day default gap, so they lapse at 60 days. `JourneyEnrollments` has `EnrolledAt` defaulting to `now()`; the partial unique index on active rows plus the `NOT EXISTS` make reruns harmless. Treated groups' revenue includes coupon orders; subtract coupon cost from `CouponRedemptions` in the report. `SelectLapsed` runs in a transaction after `SELECT pg_advisory_xact_lock(hashtextextended('WinBack:' || $TenantId, 0))`; `WinBackLift` takes `From` and `To` validated at most 366 days apart. Both statements were run on PostgreSQL 16: on 10,000 seeded customers lapsed 100 days the holdout share was about 10% (1,039), a yearly buyer lapsed 100 days was not selected, and a second run inserted nothing.
 
 ## Verify
 

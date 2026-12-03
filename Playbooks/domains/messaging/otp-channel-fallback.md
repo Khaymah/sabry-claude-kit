@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Every send, on every channel and including automatic fallbacks, goes through `GuardSms` (`security/sms-pumping-otp-fraud.md`) in the transaction that writes the `OtpSends` row; the per-destination hourly cap counts all channels together, so switching channels never multiplies the allowance.
+- Every send, on every channel and including automatic fallbacks, goes through `GuardSms` (`security/sms-pumping-otp-fraud.md`) in the transaction that writes the `OtpSends` row, plus a per-destination hourly cap (default 5, `backend/auth/otp.md`) taken with the same capped counter (`Take` of `security/sms-pumping-otp-fraud.md`, scope `Dest:<TenantId>:<sha256 of the phone>`) before `GuardSms`; it counts all channels together, so switching channels never multiplies the allowance.
 - Each send issues a fresh code (CSPRNG, stored as HMAC, `backend/auth/otp.md`) and resets `Attempts`; the previous code stops working at once. The UI says "use the latest code" and names the channel it went to.
 - The cooldown is part of the upsert: `ON CONFLICT … DO UPDATE … WHERE "LastSentAt" < now() - interval '60 seconds'`; no row back → `429 RATE_LIMITED` with `Retry-After`. The whole transaction rolls back, so refused sends take no cap.
 - The channel the client asks for must be in the tenant's allowed list; anything else → `400 VALIDATION_FAILED`.
@@ -44,14 +44,14 @@
 | WhatsApp reports `Failed` "not a WhatsApp user" 3 s after the send | Fallback job inserts the SMS `OtpSends` row, rotates the code, enqueues the SMS once; the screen shows "sent by SMS" |
 | WhatsApp shows no status for 40 s, user taps "send by SMS" | New code by SMS after the cooldown check; the WhatsApp code, if it arrives later, is rejected as not the newest |
 | User taps "send by SMS" twice within a second | The conditional upsert lets one through; the second gets `429 RATE_LIMITED` with `Retry-After`, no second SMS, no cap taken |
-| User cycles WhatsApp, SMS, voice, WhatsApp to get many codes | Each counts against the per-destination hourly cap and the 60 s cooldown; the sixth in an hour → `429` |
+| User cycles WhatsApp, SMS, voice, WhatsApp to get many codes | Each counts against the one `Dest:` hourly cap (5) and the 60 s cooldown; the sixth in an hour → `429 RATE_LIMITED` with `Retry-After` until the next hour |
 | Request asks for `Voice` on a tenant that allows only WhatsApp and SMS | `400 VALIDATION_FAILED` with `Details` on `Channel` |
 | Attacker asks for a voice code to a premium-rate or foreign number | `GuardSms` refuses: `400 VALIDATION_FAILED`, nothing sent or counted |
 | The same delivery-failed webhook is processed twice | Unique `FallbackOf` on `OtpSends`: one fallback, one code rotation |
 | Correct code from tenant A entered at tenant B for the same phone | Invalid at B: codes are per `(TenantId, Destination, Purpose)` |
-| Tenant allows WhatsApp only and the number is not on WhatsApp | `409 OTP_CHANNEL_UNAVAILABLE` after the failure report; the screen offers email or support, nothing else is sent |
-| Data at 100×: 100 OTP requests/s at a launch | One upsert on the unique `(TenantId, Destination, Purpose)` row, three capped counters, one outbox row per request; WhatsApp and SMS jobs run in the `Critical` queue |
-| Twice / parallel: user submits the code while the fallback rotates it | Verification and rotation both update the same row; whichever commits first wins: a verified code stays used, or the old code fails and the user enters the new one |
+| Tenant allows WhatsApp only and the number is not on WhatsApp | No fallback, nothing else is sent; after 30 s the screen offers email or support, the same screen as any code that did not arrive, so it reveals nothing |
+| Data at 100×: 100 OTP requests/s at a launch | One upsert on the unique `(TenantId, Destination, Purpose)` row, four capped counters (destination, tenant, range, global last), one outbox row per request; WhatsApp and SMS jobs run in the `Critical` queue |
+| Twice / parallel: user submits the code while the fallback rotates it | The fallback locks the `OtpCodes` row (`FOR UPDATE`) before deciding; if verification committed first the fallback sees `UsedAt` and sends nothing, otherwise verification waits and checks the new code (the old one fails, the user enters the SMS code) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -71,12 +71,19 @@ async function IssueCode(Tx: TTx, TenantId: string, Destination: string, Purpose
   return { OtpCodeId: Row.Id, Code }
 }
 
+async function TakeDestinationCap(Tx: TTx, TenantId: string, Phone: string, Now: Date) {
+  const Scope = `Dest:${TenantId}:${createHash("sha256").update(Phone).digest("hex")}`
+  if (!(await Take(Tx, Scope, CairoWindows(Now).Hour, GetSetting<number>("Otp.DestinationHourlyCap"))))
+    throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: 3600 - (Math.floor(Now.getTime() / 1000) % 3600) })
+}
+
 export async function RequestOtp(TenantId: string, Body: unknown, Now: Date) {
   const Input = OtpRequest.parse(Body)
   const Allowed = GetSetting<TOtpChannel[]>("Otp.Channels")
   const Channel = Input.Channel ?? Allowed[0]
   if (!Allowed.includes(Channel)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Channel", Code: "not_allowed" }])
   await Db.transaction(async (Tx) => {
+    await TakeDestinationCap(Tx, TenantId, NormalizePhone(Input.Phone).Phone, Now)
     const Guard = await GuardSms(Tx, TenantId, Input.Phone, Now)
     const { OtpCodeId, Code } = await IssueCode(Tx, TenantId, Guard.Phone, Input.Purpose, Now)
     const [Send] = await Tx.insert(OtpSends).values({ TenantId, OtpCodeId, Channel, Prefix: Guard.Prefix, Country: Guard.Country, CodeCipher: SealSecret(Code) })
@@ -91,15 +98,18 @@ export async function OtpAutoFallback(TenantId: string, FailedSendId: string, No
     const [Failed] = await Tx.select({ OtpCodeId: OtpSends.OtpCodeId, Channel: OtpSends.Channel, Destination: OtpCodes.Destination, Purpose: OtpCodes.Purpose })
       .from(OtpSends).innerJoin(OtpCodes, and(eq(OtpCodes.Id, OtpSends.OtpCodeId), eq(OtpCodes.TenantId, OtpSends.TenantId)))
       .where(and(eq(OtpSends.TenantId, TenantId), eq(OtpSends.Id, FailedSendId), eq(OtpSends.Status, "Failed"), isNull(OtpCodes.UsedAt), gt(OtpCodes.ExpiresAt, Now)))
+      .for("update")
     const Allowed = GetSetting<TOtpChannel[]>("Otp.Channels")
-    const Next = Failed && Allowed[Allowed.indexOf(Failed.Channel as TOtpChannel) + 1]
+    const Index = Failed ? Allowed.indexOf(Failed.Channel as TOtpChannel) : -1
+    const Next = Index >= 0 ? Allowed[Index + 1] : undefined
     if (!Failed || !Next || Next === "Voice") return
+    await TakeDestinationCap(Tx, TenantId, Failed.Destination, Now)
     const Guard = await GuardSms(Tx, TenantId, Failed.Destination, Now)
     const [Send] = await Tx.insert(OtpSends).values({ TenantId, OtpCodeId: Failed.OtpCodeId, Channel: Next, Prefix: Guard.Prefix, Country: Guard.Country, FallbackOf: FailedSendId })
-      .onConflictDoNothing({ target: [OtpSends.TenantId, OtpSends.FallbackOf] }).returning({ Id: OtpSends.Id })
+      .onConflictDoNothing({ target: [OtpSends.TenantId, OtpSends.FallbackOf], where: sql`${OtpSends.FallbackOf} IS NOT NULL` }).returning({ Id: OtpSends.Id })
     if (!Send) return
     const Code = NewOtpCode()
-    await Tx.update(OtpCodes).set({ CodeHash: await HmacCode(Code, Failed.Destination), Attempts: 0, LastSentAt: Now })
+    await Tx.update(OtpCodes).set({ CodeHash: await HmacCode(Code, Failed.Destination), Attempts: 0, LastSentAt: Now, ExpiresAt: new Date(Now.getTime() + 300_000) })
       .where(and(eq(OtpCodes.TenantId, TenantId), eq(OtpCodes.Id, Failed.OtpCodeId), isNull(OtpCodes.UsedAt)))
     await Tx.update(OtpSends).set({ CodeCipher: SealSecret(Code) }).where(and(eq(OtpSends.TenantId, TenantId), eq(OtpSends.Id, Send.Id)))
     await EnqueueMany(Tx, TenantId, [{ Name: "SendOtp", Data: { SendId: Send.Id }, DedupeKey: `OtpSend:${Send.Id}` }])
@@ -107,7 +117,7 @@ export async function OtpAutoFallback(TenantId: string, FailedSendId: string, No
 }
 ```
 
-`OtpSends` has a unique index on `("TenantId", "FallbackOf") WHERE "FallbackOf" IS NOT NULL` and keeps the range `Prefix` and `Country` for the pumping monitor, never the full number. `SealSecret` encrypts with the app key; the `SendOtp` job opens it, calls the channel adapter, and clears `CodeCipher` in the update that records `Sent` or `Failed`. `HmacCode` and `NewOtpCode` are the ones in `backend/auth/otp.md`. Voice is never an automatic fallback; the user asks for it. Typechecked against Drizzle 0.45; the cooldown upsert was run on PostgreSQL 16 (second call inside 60 s returns no row).
+`OtpSends` has a unique index on `("TenantId", "FallbackOf") WHERE "FallbackOf" IS NOT NULL` and keeps the range `Prefix` and `Country` for the pumping monitor, never the full number. `SealSecret` encrypts with the app key; the `SendOtp` job opens it, calls the channel adapter, and clears `CodeCipher` in the update that records `Sent` or `Failed`. `HmacCode` and `NewOtpCode` are the ones in `backend/auth/otp.md`. Voice is never an automatic fallback; the user asks for it. The cooldown upsert was run on PostgreSQL 16 (a second call 30 s later returns no row, one 61 s later rotates); the partial unique index on `FallbackOf` is only matched when the `ON CONFLICT` carries its `WHERE` (without it PostgreSQL raises "no unique or exclusion constraint matching"), checked with Drizzle 0.45 `toSQL()` and PostgreSQL 16. A fallback whose failed channel is no longer in the tenant's list stops instead of restarting at the first channel.
 
 ## Verify
 

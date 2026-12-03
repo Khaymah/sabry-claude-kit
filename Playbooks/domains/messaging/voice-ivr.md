@@ -30,7 +30,7 @@
 - Retries for `NoAnswer` and `Busy`: at most 2 more attempts, 30 minutes apart, inside the window and before the record's deadline (an order not confirmed by its cut-off goes to the owner's rule: manual call list or auto-cancel).
 - Answering machine detection on confirmation calls: a machine → hang up without leaving order details, count as `NoAnswer`. Not used for OTP (it delays the code).
 - Prompts: prerecorded Egyptian Arabic audio for fixed phrases, TTS only for variable parts; codes and amounts read digit by digit, twice; an invalid or missing key repeats the menu twice, then ends with `NoInput`.
-- The business effect re-checks state: confirm only an order still `PendingConfirmation`; cancel only one not yet shipped; otherwise record the answer and create a staff task.
+- The business effect re-checks state through the owning playbooks: confirm with `ConfirmCodOrder` (order `Pending`, `ConfirmationStatus = 'Required'`, before `ConfirmDeadline`), cancel with `ChangeStatus(…, "Cancelled")`, which refuses a shipped order; a `409` records the answer and creates a staff task.
 - Dialing respects the provider's calls-per-second and concurrent-channel limits through a shared token bucket (`domains/messaging/broadcast-throttling.md`).
 - Cost per call (provider's billed seconds and price) stored on the row; daily spend per tenant on the dashboard.
 
@@ -55,7 +55,7 @@
 | Request to call `+88213…` or a foreign landline | `GuardSms` → `400 VALIDATION_FAILED`, nothing dialed |
 | Keypad webhook without a valid signature, or for another tenant's call | `401` for a bad signature; a valid one acts only on our row and its tenant; staff of tenant B opening tenant A's call → `404` |
 | Inbound caller whose number matches a customer asks for her order address | Not read out; the IVR asks for the order number and sends an SMS code to the number on file |
-| Data at 100×: 20,000 confirmation calls a day, provider limit 5 calls/s | Calls paced by the shared bucket; `VoiceCalls` indexed on `(ProviderCallId)` and `(TenantId, Status, NextAttemptAt)`; partitioned by month |
+| Data at 100×: 20,000 confirmation calls a day, provider limit 5 calls/s | Calls paced by the shared bucket (20,000 ÷ 5 = about 67 minutes of dialing); `VoiceCalls` unique on `(Provider, ProviderCallId)` and indexed on `(TenantId, Status, NextAttemptAt)`; not partitioned, because the live-call partial unique index could not then exist without the partition column; rows older than 13 months archived in batches of 10,000 |
 | Twice / parallel: the customer presses 1 while the agent cancels the order in the dashboard | Both reach the order through its state transition; whichever commits first wins, the other gets `409` and becomes a staff task |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -88,16 +88,21 @@ App.post("/webhooks/voice/:Provider/gather", async (C) => {
   return C.body(Voice.Thanks(Call.Locale, Result), 200, { "Content-Type": Voice.ContentType })
 })
 
-export async function ApplyCallResult(TenantId: string, CallId: string, Result: "Confirmed" | "Cancelled") {
-  const [Call] = await Db.select({ OrderId: VoiceCalls.Reference }).from(VoiceCalls).where(and(eq(VoiceCalls.TenantId, TenantId), eq(VoiceCalls.Id, CallId)))
+export async function ApplyCallResult(TenantId: string, CallId: string, Result: "Confirmed" | "Cancelled", Now: Date) {
+  const [Call] = await Db.select({ OrderId: VoiceCalls.Reference }).from(VoiceCalls)
+    .where(and(eq(VoiceCalls.TenantId, TenantId), eq(VoiceCalls.Id, CallId), eq(VoiceCalls.Purpose, "CodConfirm")))
   if (!Call) return
-  const To = Result === "Confirmed" ? "Confirmed" : "Cancelled"
-  const Changed = await TransitionOrder(TenantId, Call.OrderId, { From: ["PendingConfirmation"], To, Actor: `Call:${CallId}` })
-  if (!Changed) await CreateStaffTask(TenantId, { Kind: "CallAnswerNotApplied", EntityId: Call.OrderId, Note: Result })
+  try {
+    if (Result === "Confirmed") await ConfirmCodOrder(TenantId, Call.OrderId, "Call", null, Now)
+    else await Db.transaction((Tx) => ChangeStatus(Tx, TenantId, Call.OrderId, "Cancelled", CallId, Now, "CustomerCancelledAtConfirmation"))
+  } catch (E) {
+    if (!(E instanceof AppError) || E.Status !== 409) throw E
+    await CreateStaffTask(TenantId, { Kind: "CallAnswerNotApplied", EntityId: Call.OrderId, Note: `${Result}:${E.Code}` })
+  }
 }
 ```
 
-`Voice` builds the provider's response document (TwiML-style XML or the provider's JSON); the webhook does two short statements and returns, so the caller hears no silence. `TransitionOrder` is the guarded state change of `domains/commerce/order-state-machine.md`. The webhook is the one lookup by provider id without a tenant, under the webhook worker's role; every later statement carries the row's `TenantId`. Typechecked against Drizzle 0.45 and Hono 4.
+`Voice` builds the provider's response document (TwiML-style XML or the provider's JSON); the webhook does two short statements and returns, so the caller hears no silence. `ConfirmCodOrder` (`domains/commerce/cod-order-confirmation.md`) confirms only a `Pending` COD order whose `ConfirmationStatus` is `Required` before its deadline; `ChangeStatus` (`domains/commerce/order-state-machine.md`) cancels only from a status that allows `Cancelled` (never `Shipped`) and returns stock; either one's `409` becomes a staff task. The webhook is the one lookup by provider id without a tenant, under the webhook worker's role; every later statement carries the row's `TenantId`. The keypad guard and the live-call partial unique index were run on PostgreSQL 16 (a replayed keypad update returns no row; a second live call for the same reference fails with `23505`, read from `err.cause.code` in drizzle-orm 0.44+).
 
 ## Verify
 

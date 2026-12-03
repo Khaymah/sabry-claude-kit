@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- A touch is recorded only when the request has campaign parameters or a click id and its `Referer` host is not ours and not in the excluded list: payment gateways (Paymob, Fawry, Kashier and the card 3-D Secure pages), sign-in providers (`accounts.google.com`, `appleid.apple.com`, `facebook.com/dialog`) and our own domains. A UTM on our own internal link is ignored.
+- A touch is recorded only when the request has campaign parameters or a click id and its `Referer` host is not ours and not in the excluded list: payment gateways (Paymob, Fawry, Kashier and the card 3-D Secure pages), sign-in providers (`accounts.google.com`, `appleid.apple.com`) and our own domains; hosts are compared by name or parent domain, never with paths. Never exclude `facebook.com` or `l.facebook.com`: Meta ad clicks arrive from them. A UTM on our own internal link is ignored.
 - First touch: set if absent, 30 days (the landing-page default). Last touch: overwritten by each new external touch, 30 days; a direct visit never overwrites it ("last non-direct").
 - OAuth: the "Continue with Google/Apple" endpoint snapshots both cookies into the `AuthStates` row it creates for the `state` value; the callback reads attribution from that row. Apple's `form_post` callback is a cross-site `POST` on which `SameSite=Lax` cookies are not sent, so the cookies cannot be relied on there.
 - Email or phone verification: the pending signup row already holds the snapshot from the form submit; the link carries only its token, so opening it on another device keeps the source.
@@ -109,7 +109,7 @@ export const SnapshotOnUser = (Tx: TTx, TenantId: string, UserId: string, A: { F
   }).where(and(eq(Users.TenantId, TenantId), eq(Users.Id, UserId)))
 ```
 
-Cookies are re-validated with `TouchSchema` when read, because the browser can send anything; even valid values are only what the visitor's URL said, which is why UTM never pays. Hono's `setCookie` URI-encodes the JSON, the same format the landing-page action decodes. The OAuth callback loads the `AuthStates` row by the hashed `state`, checks expiry, deletes it, and passes its `Attribution` to `SnapshotOnUser` inside the signup transaction. Typechecked against Hono 4 and Drizzle 0.45.
+Cookies are re-validated with `TouchSchema` when read, because the browser can send anything; even valid values are only what the visitor's URL said, which is why UTM never pays. Hono's `setCookie` URI-encodes the JSON, the same format the landing-page action decodes. The OAuth callback loads the `AuthStates` row by the hashed `state`, checks expiry, deletes it, and passes its `Attribution` to `SnapshotOnUser` inside the signup transaction. `ParseTouch` was run in Bun 1.4: a Facebook ad URL with `utm_campaign=<script>` keeps `utm_source=facebook` and `gclid` and drops the campaign; a Paymob return and our own homepage link give `null`; a WhatsApp link with no `Referer` is a touch.
 
 ## Verify
 

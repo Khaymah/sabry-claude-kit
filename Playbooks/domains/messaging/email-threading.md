@@ -21,13 +21,13 @@
 - Same base subject for the whole thread, with a stable reference in it (`[#10234] Delivery delayed`); Gmail splits a conversation when the subject changes, so the thread keeps the subject it started with even if the ticket title is edited.
 - Subject and any header value built from user data have CR, LF and control characters removed, and are encoded by the mail library (RFC 2047 for Arabic), never concatenated into raw headers (`domains/messaging/email.md`).
 - Every query on `EmailThreads` filters by `TenantId`; a reply token or message id that belongs to another tenant is treated as unknown.
-- Some providers (Amazon SES among them) replace the `Message-ID` you set: store the id from the provider's response or sent event as the thread's latest id, not the one you generated.
+- Some providers replace the `Message-ID` you set: Amazon SES's header-fields page (checked 2026-12) says it overrides any `Message-ID` you provide. Store the id the customer actually receives as the thread's latest id, not the one you generated. SES's API returns only the local part; the header is `<that-id@` + an SES domain `>` that depends on the region, so confirm the full form once from a received copy and build it the same way. SES leaves `References` alone, so our own ids there still help.
 
 ### Standard — adds
 
 - `Reply-To: reply+<token>@inbound.<domain>` with the thread's random token (`domains/messaging/inbound-email.md` `ReplyTokens`), so a reply routes to the thread even when the client drops `In-Reply-To`.
 - When the customer replies, the inbound handler stores their `Message-ID` as the thread's latest id and appends it to `References`; our next email answers their message, so it threads under it in their client.
-- Stand-alone emails that share a template (password reset, OTP, "new sign-in") must not group: include something unique in the subject or body preview (time, reference), and add `X-Entity-Ref-ID: <SendId>`, which Gmail is widely reported to use to keep such messages apart; check in a test Gmail account.
+- Stand-alone emails that share a template (password reset, OTP, "new sign-in") must not group: include something unique in the subject or body preview (time, reference), and optionally add `X-Entity-Ref-ID: <SendId>`, which Gmail is widely reported to use to keep such messages apart; Google does not document it, so rely on the unique subject part and check in a test Gmail account.
 - The first email of a thread has no `In-Reply-To`; it becomes the root. If the root send fails permanently, the next successful one becomes the root.
 - Outlook groups by subject and `Thread-Topic`/`Thread-Index` as well; keep the base subject identical and, at Advanced, set `Thread-Topic` to it.
 
@@ -45,8 +45,8 @@
 | Agent renames the ticket title | Emails keep the thread's original base subject; the new title appears in the body |
 | Customer replies from their phone, then we answer | Our answer's `In-Reply-To` is the customer's `Message-ID`; it threads under their reply |
 | Customer's client strips `In-Reply-To` | The reply still routes by the `reply+<token>` address; the thread's latest id updates from the inbound row |
-| Ten password-reset emails to one user in a week | Ten separate conversations: unique subject part and `X-Entity-Ref-ID`; no thread headers |
-| SES rewrites our `Message-ID` | The provider's id is stored from the send response; later `In-Reply-To` points to the id the customer actually received |
+| Ten password-reset emails to one user in a week | Ten separate conversations: unique subject part (and `X-Entity-Ref-ID`), no thread headers |
+| SES rewrites our `Message-ID` | The id SES used, in its full `<…@…>` form, is stored after the send; later `In-Reply-To` points to the id the customer actually received |
 | Thread with 400 messages | `References` holds the root and the last ten ids, folded; the header stays far under line limits |
 | Ticket title `"Hi\r\nBcc: x@y.com"` | CR/LF stripped before it becomes a subject; no injected header |
 | Reply token or message id from tenant A arrives at tenant B's inbound address | Unknown to tenant B: a new thread for the address it was sent to, never attached to A's ticket |
@@ -81,8 +81,9 @@ export function ThreadHeaders(Thread: TEmailThread, SendId: string, Domain: stri
   }
 }
 
-export async function RecordSent(TenantId: string, ThreadId: string, ProviderMessageId: string) {
-  const Id = ProviderMessageId.startsWith("<") ? ProviderMessageId : `<${ProviderMessageId}>`
+export async function RecordSent(TenantId: string, ThreadId: string, SentMessageId: string) {
+  if (!/^<[^<>\s]+@[^<>\s]+>$/.test(SentMessageId)) throw new AppError("EMAIL_MESSAGE_ID_INVALID", 500)
+  const Id = SentMessageId
   await Db.update(EmailThreads).set({
     LatestMessageId: Id,
     RootMessageId: sql`COALESCE(${EmailThreads.RootMessageId}, ${Id})`,
@@ -91,7 +92,7 @@ export async function RecordSent(TenantId: string, ThreadId: string, ProviderMes
 }
 ```
 
-The send job calls `ThreadHeaders` when rendering, passes the headers to the adapter, and calls `RecordSent` with the `Message-ID` the provider reports; the inbound handler calls the same update with the customer's `Message-ID`. `RecentMessageIds` keeps the last ten ids (array slice, 1-based). `X-Entity-Ref-ID` is added only for stand-alone kinds. Typechecked against Drizzle 0.45; the array-trimming update was run on PostgreSQL 16 with 15 appends and kept the newest ten.
+The send job calls `ThreadHeaders` when rendering, passes the headers to the adapter, and calls `RecordSent` with the full `<local@domain>` `Message-ID` the recipient receives (the adapter builds it for providers that return only the local part); the inbound handler calls the same update with the customer's `Message-ID`. `RecentMessageIds` keeps the last ten ids (array slice, 1-based). `X-Entity-Ref-ID` is added only for stand-alone kinds. The array-trimming update was run on PostgreSQL 16 with 15 appends and kept the newest ten.
 
 ## Verify
 

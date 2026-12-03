@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Consent is per channel and per tenant: purposes `Marketing.Email`, `Marketing.Sms`, `Marketing.WhatsApp`, `Marketing.Push` as `Consents` rows (subject, purpose, granted or withdrawn, notice version, collection channel, time); a project that already has `MarketingConsents` or `MarketingOptIn` keeps them with the same rules. A checkbox in a profile table is not evidence.
+- Consent is per channel and per tenant: purposes `Marketing.Email`, `Marketing.Sms`, `Marketing.WhatsApp`, `Marketing.Push` as rows of the `Consents` table defined in `security/privacy-law-egypt.md` (`Id` uuidv7, `TenantId`, `SubjectId`, `Purpose`, `Granted`, `NoticeVersion`, `Channel`, `CreatedAt`, index `(TenantId, SubjectId, Purpose, Id DESC)`); the CRM adds nullable `IdentifierValue`, `Source`, `Evidence`, `RecordedBy` (`domains/crm/consent-unsubscribes.md`); a project that already has `MarketingConsents` or `MarketingOptIn` keeps them with the same rules. A checkbox in a profile table is not evidence.
 - No row, or a latest row that is a withdrawal → no marketing on that channel. Consent on SMS never implies WhatsApp; WhatsApp also needs its channel opt-in (`domains/messaging/whatsapp.md`).
 - The gate runs in the send job for each batch, after the audience was chosen: a withdrawal that arrives after scheduling still stops the message.
 - Opt-out works without sign-in on every channel: one-click unsubscribe in email, STOP keyword in SMS, the "Stop promotions" button or a STOP text in WhatsApp, a toggle for push. It takes effect for the next batch, never "within 10 days".
@@ -103,7 +103,7 @@ const StopWords = new Set(["stop", "unsubscribe", "الغاء", "ايقاف", "�
 export const IsStopKeyword = (Text: string) => Text.length <= 40 && StopWords.has(NameKeyV2(Text.replace(/[^\p{L}\p{N}\s]/gu, "")))
 ```
 
-The send job calls `ConsentedSubjects` for its claimed batch, then `EarliestSend(Now, Zone, [TenantWindow, { Start: QuietEnd, End: QuietStart }])` per distinct zone; a non-null instant later than now re-enqueues the batch rows with that start time, after `NotAfter` marks them `Expired`. User quiet hours are stored as the quiet span and turned into the allowed span by swapping start and end. `NameKeyV2` (`domains/egypt/arabic-text-search.md`) folds alef and ya forms so "إلغاء" matches "الغاء". Typechecked with TypeScript 5 and run with Bun: 21:30 Cairo on 2026-04-23 gives 2026-04-24T07:00Z; 07:00 Cairo gives 10:00 local; two disjoint windows give null.
+The send job calls `ConsentedSubjects` for its claimed batch, then `EarliestSend(Now, Zone, [TenantWindow, { Start: QuietEnd, End: QuietStart }])` per distinct zone; a null instant marks the rows `Skipped` (`NoWindow`), an instant after `NotAfter` marks them `Expired`, any other instant later than now re-enqueues them with that start time. User quiet hours are stored as the quiet span and turned into the allowed span by swapping start and end. `NameKeyV2` (`domains/egypt/arabic-text-search.md`) folds alef and ya forms so "إلغاء" matches "الغاء". Run with Bun 1.4 and `TZ=UTC`: 21:30 Cairo on 2026-04-23 gives 2026-04-24T07:00Z; 07:00 Cairo gives 10:00 local; two disjoint windows give null.
 
 ## Verify
 

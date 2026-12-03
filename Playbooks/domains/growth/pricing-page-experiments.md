@@ -49,7 +49,7 @@
 | Googlebot fetches `/pricing` | Control prices, no exposure; structured data matches the control page |
 | Coupon of 20% used on the cheaper variant | Applied by coupon rules, unless the variant disallows coupons (the coupon flow then answers with its own `COUPON_UNAVAILABLE`) |
 | B converts 12% better but its revenue per visitor is lower | B does not win: the primary metric is revenue per exposed visitor |
-| Quote id from another tenant submitted at checkout | `404`; quotes are read with the session's tenant |
+| Quote id from another tenant submitted at checkout | `404 QUOTE_NOT_FOUND`, the same as a missing id; quotes are read with the session's tenant |
 | Data at 100×: 200,000 pricing-page visitors a month | Assignment is a hash, exposure one insert per anonymous id, quotes expire and are purged daily; analysis is a nightly job over invoices joined to exposures |
 | Twice / parallel: "Subscribe" clicked twice | The quote is consumed by one conditional update; the second request gets `409 QUOTE_USED` and the idempotent subscription returns the first result |
 
@@ -80,12 +80,12 @@ export async function ConsumeQuote(Tx: TTx, TenantId: string, QuoteId: string, N
     .returning({ PlanPriceId: PriceQuotes.PlanPriceId })
   if (Quote) return LoadPlanPrice(Tx, Quote.PlanPriceId)
   const [Existing] = await Tx.select({ UsedAt: PriceQuotes.UsedAt }).from(PriceQuotes).where(and(eq(PriceQuotes.TenantId, TenantId), eq(PriceQuotes.Id, QuoteId)))
-  if (!Existing) throw new AppError("NOT_FOUND", 404)
+  if (!Existing) throw new AppError("QUOTE_NOT_FOUND", 404)
   throw new AppError(Existing.UsedAt ? "QUOTE_USED" : "QUOTE_EXPIRED", 409)
 }
 ```
 
-`PriceBooks` maps each variant to its `PlanPrices` ids (one per plan and billing period); `LoadPlanPrice` returns `PriceMinor` and `Currency`, which the subscription copies. `Assign` is the function of `domains/growth/experiments-ab-tests.md`; the exposure is logged where the pricing page renders the variant, not here. `Tenants` is the root table, so its own id is the tenant filter. Typechecked against Drizzle 0.45.
+`PriceBooks` maps each variant to its `PlanPrices` ids (one per plan and billing period); `LoadPlanPrice` returns `PriceMinor` and `Currency`, which the subscription copies. `Assign` is the function of `domains/growth/experiments-ab-tests.md`; the exposure is logged where the pricing page renders the variant, not here. `Tenants` is the root table, so its own id is the tenant filter. The losing parallel `ConsumeQuote` waits on the winner's row lock, then matches no row and re-reads `UsedAt`, so it answers `QUOTE_USED`, never `QUOTE_EXPIRED`.
 
 ## Verify
 

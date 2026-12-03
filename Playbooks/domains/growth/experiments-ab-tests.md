@@ -18,7 +18,7 @@
 
 - Assignment happens on the server from a stable id: the user id for signed-in features, the tenant id when all users of a company must see the same thing (B2B), an anonymous id from a first-party cookie set by the server for logged-out pages. Never `Math.random()` per request, never a variant from a query parameter, header or client storage.
 - Bucket = first 4 bytes of `sha256("<Key>:<Salt>:<SubjectId>")` mod 10,000; traffic allocation uses a separate hash (`"<Key>:<Salt>:traffic:<SubjectId>"`), so raising traffic adds subjects without moving anyone between variants.
-- Exposure is logged once, where the variant changes what the subject sees or gets, not at assignment: `INSERT … ON CONFLICT ("ExperimentKey", "SubjectId") DO NOTHING`. A subject who never reached the changed screen is not in the test.
+- Exposure is logged once, where the variant changes what the subject sees or gets, not at assignment: `INSERT … ON CONFLICT ("TenantId", "ExperimentKey", "SubjectId") DO NOTHING` on a unique key declared `NULLS NOT DISTINCT` (`TenantId` is null for platform experiments, set for tenant-run ones, so two tenants may reuse an experiment key). A subject who never reached the changed screen is not in the test.
 - While `Running`, variants, weights, salt and unit cannot change (`409 EXPERIMENT_RUNNING`); a fix is a new experiment key.
 - Metrics come from business tables (`Orders.PaidAt`, subscriptions, refunds) joined to exposures, counting only events after `FirstExposedAt` and inside the window (default 14 days); client events are diagnostics, never revenue (`backend/reporting/event-tracking.md`).
 - Staff, test tenants and known bots are excluded at exposure; staff can force a variant only through an override list, and forced subjects are excluded from the analysis.
@@ -52,7 +52,7 @@
 | Customer paid before the first exposure | Not a conversion for this test (only events after `FirstExposedAt`) |
 | Experiment results requested by tenant B's admin for a tenant-run test of tenant A | `404`; exposures and results are read with `TenantId` |
 | Data at 100×: 10M exposures, 2M orders in the window | Nightly job per experiment: exposures by `(ExperimentKey, Variant)`, one join to orders on `(TenantId, CustomerId, PaidAt)`, stored daily results; the dashboard never runs the join live |
-| Twice / parallel: two requests of the same subject hit the changed page together | Unique `(ExperimentKey, SubjectId)`: one exposure row; both see the same variant because the hash decides |
+| Twice / parallel: two requests of the same subject hit the changed page together | Unique `(TenantId, ExperimentKey, SubjectId) NULLS NOT DISTINCT`: one exposure row; both see the same variant because the hash decides |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -74,9 +74,9 @@ export function Assign(E: TExperiment, SubjectId: string): string | null {
   return null
 }
 
-export async function LogExposure(TenantId: string, E: TExperiment, SubjectId: string, Variant: string, Now: Date) {
+export async function LogExposure(TenantId: string | null, E: TExperiment, SubjectId: string, Variant: string, Now: Date) {
   await Db.insert(ExperimentExposures).values({ TenantId, ExperimentKey: E.Key, SubjectId, Variant, FirstExposedAt: Now })
-    .onConflictDoNothing({ target: [ExperimentExposures.ExperimentKey, ExperimentExposures.SubjectId] })
+    .onConflictDoNothing({ target: [ExperimentExposures.TenantId, ExperimentExposures.ExperimentKey, ExperimentExposures.SubjectId] })
 }
 
 const ChiSquareCritical001: Record<number, number> = { 1: 10.828, 2: 13.816, 3: 16.266, 4: 18.467, 5: 20.515 }
@@ -96,7 +96,7 @@ export function SamplePerVariant(Baseline: number, RelativeLift: number) {
 }
 ```
 
-`SamplePerVariant(0.05, 0.10)` is 31,231 subjects per variant: a 5% signup rate needs about 62,000 exposed visitors to detect a 10% relative lift, which tells the owner up front whether the page has the traffic. `Assign` expects weights in basis points that sum to 10,000. The exposure write is skipped once the session remembers it, so a busy page does not write per view. Typechecked with Bun types; `SampleRatioMismatch([10000, 9400], [5000, 5000])` is true (chi-square 18.56) and `[10050, 9950]` is false (0.5).
+`SamplePerVariant(0.05, 0.10)` is 31,231 subjects per variant: a 5% signup rate needs about 62,000 exposed visitors to detect a 10% relative lift, which tells the owner up front whether the page has the traffic. `Assign` expects weights in basis points that sum to 10,000. The exposure write is skipped once the session remembers it, so a busy page does not write per view. Run in Bun 1.4: `SampleRatioMismatch([10000, 9400], [5000, 5000])` is true (chi-square 18.56), `[10050, 9950]` is false (0.5); over 100,000 ids at 20% traffic B got 50.1%, and raising traffic to 50% moved nobody. The exposure upsert on the `NULLS NOT DISTINCT` key (Drizzle `unique().on(…).nullsNotDistinct()`, PostgreSQL 15+) was run on PostgreSQL 16: a repeat with a null `TenantId` inserts nothing.
 
 ## Verify
 

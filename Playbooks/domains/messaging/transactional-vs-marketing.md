@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - SMS: a separate registered sender ID for promotional traffic where the provider and operators require it (Egyptian operators register senders per brand and may treat promotional senders differently; confirm with the provider and keep it as a setting).
-- WhatsApp: utility and authentication templates for transactional kinds, marketing templates for marketing kinds; the category comes from Meta's status webhook (`WhatsAppTemplates.Category`) and is re-read at send time, because Meta can re-categorise a template. A separate phone number for marketing keeps the transactional number's quality rating safe.
+- WhatsApp: utility and authentication templates for transactional kinds, marketing templates for marketing kinds; the category comes from Meta's status webhook (`WhatsAppTemplates.Category`) and is re-read at send time, because Meta can re-categorise a template. A separate phone number for marketing keeps the transactional number's quality rating safe, but Meta's messaging limit (unique users per 24 h) is shared by every number in the business portfolio (Meta's messaging-limits page, checked 2026-12; confirm on its current page), so the transactional reserve of `domains/messaging/broadcast-throttling.md` still applies.
 - Push: Android notification channels per stream (`orders`, `offers`) so a user can mute offers without muting orders; iOS marketing pushes respect the same marketing consent.
 - Per-stream health: complaint rate, bounce rate and (WhatsApp) quality rating per stream and tenant; marketing complaints above 0.1% pause the marketing stream and alert (mailbox providers penalise senders near 0.3%); the transactional stream keeps sending.
 - `Feedback-ID` header (`<kind>:<stream>:<tenant>:<sender>`) on email so mailbox provider dashboards report per stream.
@@ -47,7 +47,7 @@
 | Hard bounce on a marketing email | Address suppressed for both streams; the next receipt to it is skipped and recorded as suppressed |
 | A 1M-recipient campaign is queued while users sign up | OTP and reset jobs run on their reserved workers; their latency does not change |
 | Meta re-categorises our "order update" template to marketing | Status webhook updates `Category`; sends with it now pass the marketing consent gate; an alert asks for a reworded utility template |
-| Android user mutes the "offers" channel | Order pushes still show; marketing pushes are delivered silently by the OS; nothing to do server-side |
+| Android user turns off the "offers" channel | Order pushes still show; the OS does not display offer pushes; nothing to do server-side |
 | Tenant calls the transactional API with free text "50% off today" | `400 VALIDATION_FAILED`: transactional kinds take only catalog fields; free text exists only as a marketing kind |
 | Tenant B's admin requests tenant A's stream health or pause state | `404`; stream health rows are read with the tenant filter |
 | Data at 100×: 5M transactional and 20M marketing messages a month | Two queues with separate concurrency and provider rate budgets; per-stream counters aggregated hourly; suppression check one lookup per recipient batch |
@@ -99,7 +99,7 @@ export async function PauseNoisyMarketing(Tx: TTx, Since: Date) {
 }
 ```
 
-The send job asks `RouteFor` for the sender and queue, checks `StreamPaused` for marketing, and for marketing runs `MarketingGate` from `domains/messaging/consent-quiet-hours.md`. `PauseNoisyMarketing` runs hourly over the last 24 hours on an index `("Stream", "SentAt")`, needs at least 1,000 sends before judging, and alerts with the returned tenants; un-pausing is a staff action with an audit row. Typechecked against Drizzle 0.45.
+The send job asks `RouteFor` for the sender and queue, checks `StreamPaused` for marketing, and for marketing runs `MarketingGate` from `domains/messaging/consent-quiet-hours.md`. `PauseNoisyMarketing` runs hourly over the last 24 hours on an index `("Stream", "SentAt")`, needs at least 1,000 sends before judging, and alerts with the returned tenants; un-pausing is a staff action with an audit row. The statement was run on PostgreSQL 16: a tenant with 2 complaints in 1,000 is paused, one with 1 in 1,000 is not, and a second run returns nothing. The 0.1% and 0.3% figures follow Gmail's sender guidelines; confirm other mailbox providers' current thresholds.
 
 ## Verify
 
@@ -115,7 +115,7 @@ The send job asks `RouteFor` for the sender and queue, checks `StreamPaused` for
 - **One domain and one IP for everything** → a newsletter complaint spike sends receipts to spam → separate subdomains and streams.
 - **"It's transactional because it goes to customers who ordered"** → promos without consent, legal and reputation risk → classify by content.
 - **One queue** → OTPs wait behind a campaign → separate queues with reserved workers.
-- **Using the same WhatsApp number for heavy marketing** → quality drops and order updates get limited → separate number or strict marketing pacing.
+- **Using the same WhatsApp number for heavy marketing** → quality drops and order updates get limited → separate number plus the transactional reserve on the shared portfolio limit.
 
 ## Related
 

@@ -428,3 +428,11 @@
 - (rv:book-rest) domains/billing/refunds.md vs domains/payments-egypt/gateway-checkout.md: Payments 'captured' vs PaymentAttempts 'Paid' (followup item, not in this group)
 - (rv:book-rest) OWNER: VAT treatment of booking deposits and forfeited deposits, VAT on service charge and tips, staff income tax on tips/service, who issues e-receipts for aggregator orders and per split share (accountant)
 - (rv:book-rest) OWNER: Consumer-protection display rules for peak prices (lawyer)
+- (rv:msg-growth) security/sms-pumping-otp-fraud.md: GuardSms takes tenant/range/global caps but no per-destination cap, while backend/auth/otp.md requires 5/h per destination; otp-channel-fallback adds TakeDestinationCap locally
+- (rv:msg-growth) domains/crm/consent-unsubscribes.md: inserts NoticeVersion NULL into Consents, but security/privacy-law-egypt.md declares NoticeVersion and Channel NOT NULL; it also omits Channel
+- (rv:msg-growth) security/privacy-law-egypt.md: Consents schema lacks the CRM columns IdentifierValue, Source, Evidence, RecordedBy
+- (rv:msg-growth) domains/messaging/notifications.md: unique (UserId, DedupeKey, Channel) lacks TenantId (already in followups)
+- (rv:msg-growth) domains/messaging/whatsapp.md and others: any text saying the WhatsApp messaging limit is per phone number or reading messaging_limit_tier should follow Meta's portfolio-level limit and whatsapp_business_manager_messaging_limit
+- (rv:msg-growth) OWNER: Egyptian promotional SMS sending hours and sender-name registration: confirm with the SMS provider and the lawyer (kept as LegalRules/settings rows)
+- (rv:msg-growth) OWNER: Whether review requests count as marketing under Egyptian rules (treated as marketing until the lawyer says otherwise)
+- (rv:msg-growth) OWNER: Price-point tests on the pricing page: lawyer sign-off on consumer rules
