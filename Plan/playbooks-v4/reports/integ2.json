@@ -1,0 +1,328 @@
+{
+ "files": [
+  {
+   "path": "integrations/per-tenant-connections-credentials.md",
+   "lines": 113,
+   "keywords": [
+    "provider credentials per tenant",
+    "store client api key",
+    "connections table",
+    "oauth refresh token",
+    "connect your account",
+    "invalid_grant",
+    "encrypted api keys",
+    "needs attention connection",
+    "مفاتيح الربط لكل عميل",
+    "تخزين api key للعميل",
+    "ربط حساب العميل",
+    "التوكن انتهي"
+   ],
+   "situation": "Each client connects its own provider account (API keys, OAuth tokens, webhook secrets): where to store them, refresh, disconnect"
+  },
+  {
+   "path": "integrations/facebook-lead-ads.md",
+   "lines": 105,
+   "keywords": [
+    "facebook lead ads",
+    "instagram lead form",
+    "leadgen webhook",
+    "meta lead ads",
+    "leads_retrieval",
+    "x-hub-signature-256",
+    "instant forms",
+    "ليدز فيسبوك",
+    "فورم فيسبوك",
+    "الليدز مش بتوصل",
+    "اعلانات ليد فيسبوك"
+   ],
+   "situation": "Leads from Facebook/Instagram lead forms should arrive in our CRM instantly, without duplicates or losses"
+  },
+  {
+   "path": "integrations/meta-conversions-api.md",
+   "lines": 110,
+   "keywords": [
+    "meta conversions api",
+    "facebook capi",
+    "server side pixel",
+    "purchase event facebook",
+    "event_id deduplication",
+    "event match quality",
+    "fbp fbc",
+    "بيكسل فيسبوك من السيرفر",
+    "تحويلات فيسبوك",
+    "المشتريات متكرره في فيسبوك"
+   ],
+   "situation": "Send purchases and leads to Meta from the server (Conversions API) next to the pixel, deduplicated and consent-gated"
+  },
+  {
+   "path": "integrations/ga4-server-events.md",
+   "lines": 106,
+   "keywords": [
+    "ga4 measurement protocol",
+    "google analytics server side",
+    "mp/collect",
+    "api_secret",
+    "ga4 purchase from backend",
+    "client_id _ga cookie",
+    "debug mp collect",
+    "جوجل اناليتكس من السيرفر",
+    "المبيعات مش ظاهره في جوجل اناليتكس",
+    "ga4 مشتريات"
+   ],
+   "situation": "Send purchases and refunds to GA4 from the backend (Measurement Protocol) with the visitor's session"
+  },
+  {
+   "path": "integrations/tiktok-ads-events.md",
+   "lines": 106,
+   "keywords": [
+    "tiktok events api",
+    "tiktok pixel server side",
+    "tiktok conversions",
+    "ttclid",
+    "completepayment event",
+    "event/track",
+    "تيك توك بيكسل",
+    "تحويلات تيك توك",
+    "اعلانات تيك توك مبيعات"
+   ],
+   "situation": "Send purchases to TikTok Ads from the server (Events API) next to the TikTok pixel, deduplicated"
+  },
+  {
+   "path": "integrations/zkteco-attendance-devices.md",
+   "lines": 107,
+   "keywords": [
+    "zkteco",
+    "fingerprint attendance device",
+    "adms push",
+    "iclock",
+    "port 4370",
+    "biotime",
+    "attendance device sync",
+    "جهاز البصمه",
+    "البصمه مش بتبعت",
+    "ربط جهاز الحضور",
+    "ماكينه البصمه"
+   ],
+   "situation": "Connect ZKTeco or other fingerprint/face attendance devices to our HR system (push or pull), safely and without lost punches"
+  },
+  {
+   "path": "integrations/escpos-receipt-printers.md",
+   "lines": 108,
+   "keywords": [
+    "esc/pos",
+    "thermal printer",
+    "print agent",
+    "port 9100",
+    "silent printing",
+    "cash drawer kick",
+    "network printer pos",
+    "طابعه حراريه",
+    "الطباعه من السيستم علي طابعه الفرع",
+    "درج الكاشير",
+    "طابعه الريسيت"
+   ],
+   "situation": "Cloud POS must print to thermal printers in the branch and open the cash drawer, without duplicates or lost tickets"
+  },
+  {
+   "path": "integrations/scales-barcode-scanners.md",
+   "lines": 105,
+   "keywords": [
+    "weighing scale barcode",
+    "weighted item label",
+    "price embedded barcode",
+    "gs1 datamatrix",
+    "gs1-128 batch expiry",
+    "serial scale web serial",
+    "multiple barcodes per product",
+    "ميزان الباركود",
+    "باركود الميزان",
+    "الميزان مش بيقرا",
+    "باركود الوزن"
+   ],
+   "situation": "Supermarket/butcher POS with scales: weighed-item labels, live weight reading, GS1 batch/expiry barcodes, carton barcodes"
+  },
+  {
+   "path": "integrations/bank-statement-formats.md",
+   "lines": 102,
+   "keywords": [
+    "mt940",
+    "camt.053",
+    "iso 20022 statement",
+    "bank statement import",
+    "bank excel statement",
+    "statement parser",
+    "opening closing balance check",
+    "كشف حساب البنك",
+    "استيراد كشف الحساب",
+    "ملف البنك",
+    "كشف حساب cib"
+   ],
+   "situation": "Import bank statements (MT940, CAMT.053, bank Excel/CSV) correctly before reconciliation"
+  },
+  {
+   "path": "integrations/corporate-bank-payment-files.md",
+   "lines": 105,
+   "keywords": [
+    "bulk payment file",
+    "payroll bank file",
+    "pain.001",
+    "pain.002",
+    "host to host bank",
+    "iban validation",
+    "endtoendid",
+    "ملف المرتبات للبنك",
+    "تحويلات جماعيه",
+    "ملف دفع البنك",
+    "صرف المرتبات بنك"
+   ],
+   "situation": "Generate payroll, supplier or payout files for the bank (pain.001 or bank template), approve them, and track rejections"
+  },
+  {
+   "path": "integrations/generic-erp-adapter.md",
+   "lines": 105,
+   "keywords": [
+    "legacy erp integration",
+    "in-house erp",
+    "erp interface tables",
+    "sql server erp",
+    "send invoices to erp",
+    "erp database access",
+    "period closed erp",
+    "ربط مع السيستم المحاسبي",
+    "الربط مع ال erp بتاع العميل",
+    "ارسال الفواتير للحسابات"
+   ],
+   "situation": "Integrate with the client's local or home-grown ERP that has no proper API, without duplicates or direct table writes"
+  },
+  {
+   "path": "integrations/sftp-file-drops.md",
+   "lines": 113,
+   "keywords": [
+    "sftp",
+    "file drop",
+    "host key pinning",
+    "partner file exchange",
+    "done marker file",
+    "pgp encrypted file",
+    "sftp polling",
+    "ملفات sftp",
+    "ملف البنك علي sftp",
+    "تبادل ملفات مع الشريك"
+   ],
+   "situation": "Exchange files with a bank or partner over SFTP: poll, detect complete files, process once, archive, send files back"
+  },
+  {
+   "path": "integrations/marketplace-channels-amazon-noon-jumia.md",
+   "lines": 104,
+   "keywords": [
+    "amazon sp-api",
+    "noon seller",
+    "jumia seller",
+    "marketplace stock sync",
+    "multichannel listings",
+    "marketplace orders import",
+    "settlement report marketplace",
+    "امازون نون جوميا",
+    "ربط المخزون مع نون",
+    "طلبات امازون",
+    "البيع علي المنصات"
+   ],
+   "situation": "Sell the same catalogue on Amazon, noon and Jumia: one stock truth, order import, shipment confirmation, settlement"
+  },
+  {
+   "path": "integrations/delivery-aggregators-talabat.md",
+   "lines": 99,
+   "keywords": [
+    "talabat integration",
+    "delivery aggregator",
+    "delivery hero pos",
+    "aggregator orders pos",
+    "auto accept orders",
+    "menu availability sync",
+    "aggregator settlement",
+    "طلبات طلبات",
+    "ربط طلبات بالكاشير",
+    "اوردرات طلبات",
+    "المنيو علي طلبات"
+   ],
+   "situation": "talabat (and similar) orders should drop into our restaurant POS and kitchen, with menu, availability and weekly statement synced"
+  },
+  {
+   "path": "integrations/video-meeting-links.md",
+   "lines": 107,
+   "keywords": [
+    "zoom meeting link",
+    "google meet link",
+    "teams meeting",
+    "meeting per booking",
+    "zoom webhook x-zm-signature",
+    "online consultation link",
+    "لينك زووم",
+    "لينك الميتنج للحجز",
+    "كشف اونلاين",
+    "جوجل ميت"
+   ],
+   "situation": "Each booking (consultation, class, interview) needs its own Zoom/Meet/Teams link that survives reschedules"
+  },
+  {
+   "path": "integrations/provider-sandbox-testing.md",
+   "lines": 94,
+   "keywords": [
+    "sandbox vs live",
+    "test keys live keys",
+    "go-live checklist",
+    "test mode tenant",
+    "staging real charges",
+    "provider sandbox differences",
+    "live smoke test",
+    "تجربه البوابه sandbox",
+    "النسخه التجريبيه للبوابه",
+    "الانتقال للايف",
+    "مفاتيح التست"
+   ],
+   "situation": "Keep sandbox and live provider accounts apart, give tenants a test mode, and go live safely"
+  },
+  {
+   "path": "integrations/provider-switching.md",
+   "lines": 103,
+   "keywords": [
+    "switch payment gateway",
+    "change sms provider",
+    "migrate provider",
+    "provider routing rule",
+    "gradual rollout provider",
+    "retire old gateway",
+    "refund old gateway",
+    "تغيير بوابه الدفع",
+    "تغيير شركه الرسائل",
+    "نقل من paymob ل kashier",
+    "مزودين مع بعض"
+   ],
+   "situation": "Move from one provider to another (gateway, SMS, courier) gradually, keeping refunds and old records working"
+  },
+  {
+   "path": "integrations/provider-quotas.md",
+   "lines": 111,
+   "keywords": [
+    "429 too many requests",
+    "provider rate limit",
+    "api quota exceeded",
+    "retry-after",
+    "shared token bucket",
+    "daily quota",
+    "app-wide rate limit meta",
+    "الحد المسموح من الـ api",
+    "كوتا جوجل خلصت",
+    "البروفايدر بيرفض الطلبات الكتير"
+   ],
+   "situation": "Providers throttle us (429, daily quotas, app-wide limits): share the limit across servers and tenants and keep OTPs flowing"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "TikTok Events API: auth header name (Access-Token) and the purchase event name (CompletePayment) were confirmed only via integrator docs, written as 'confirm' in the file.",
+  "ZKTeco push protocol: paths /iclock/cdata and /iclock/getrequest and the 'OK' acknowledgement come from the firmware protocol document (not public); file says to build from the protocol doc for the firmware in use.",
+  "talabat: integration details inferred from Delivery Hero POS Integration Middleware docs; talabat-specific onboarding written as 'confirm'. noon and Jumia seller APIs not verified; files name no endpoints for them.",
+  "Card chargeback window default of 180 days in provider-switching is a default to confirm against the contract."
+ ]
+}
