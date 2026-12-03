@@ -135,6 +135,11 @@ class VerifyReminderTest(Base):
             with self.subTest(cmd):
                 self.assertIn("verify-reminder", self.stop([("Bash", {"command": cmd})], session=f"w{i}"))
         self.assertEqual(self.stop([("Bash", {"command": "cat Src/a.ts; grep -n x Src/b.ts"})], session="w9"), "")
+        for i, cmd in enumerate(("python3 hooks/x.py > /dev/null 2>&1",
+                                 "python3 - <<'EOF'\np='Plan/notes.md'\nopen(p,'w').write(open('hooks/a.py').read())\nEOF",
+                                 "python3 hooks/check.py 2>&1 | tee out.log")):
+            with self.subTest(cmd):
+                self.assertEqual(self.stop([("Bash", {"command": cmd})], session=f"r{i}"), "")
 
     def test_naming_a_test_file_is_not_a_check(self):
         out = self.stop([self.edit(), ("Bash", {"command": "sed -n 1,30p Tests/Quotes.test.ts; grep -n Submit Tests/Quotes.test.ts"})])
