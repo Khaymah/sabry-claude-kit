@@ -19,7 +19,7 @@
 - Statuses are a closed set (Postgres enum or `CHECK`); the map is the only place transitions are defined.
 - Status changes only through action endpoints (`POST /tickets/:Id/resolve`); a `PATCH` body containing `Status` → `400 FIELD_NOT_EDITABLE`.
 - The change is one guarded `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" IN (…) RETURNING`; never read the status, check it in JS and save (`backend/data/concurrency.md`).
-- No row back → re-read with the tenant filter: missing → `404`; current status equals the target → `200` with the current record and no new history (idempotent default); otherwise `409 INVALID_TRANSITION { Current, Requested }`.
+- No row back → re-read with the tenant filter: missing → `404 <ENTITY>_NOT_FOUND` (the machine's `NotFound` code, same body as a random id); current status equals the target → `200` with the current record and no new history (idempotent default); otherwise `409 INVALID_TRANSITION { Current, Requested }`.
 - Who may trigger a transition is part of the map entry; a role with no entry to that target → `403 TRANSITION_FORBIDDEN`.
 - Preconditions beyond status ("all subtasks done", "assignee set") are in the same `WHERE` (`AND NOT EXISTS (…)`) or checked under the row lock; failing → `409 PRECONDITION_FAILED` naming the condition.
 
@@ -48,7 +48,7 @@
 | Customer reopens while the agent closes at the same instant | One guarded update wins; the other gets `409` with the winner's status |
 | Expiry job and the approver act at 7 days minus one second | Whichever commits first wins; the job's guarded update skips the row, or the approver gets `409 { Current: "Expired" }` |
 | Old rows hold a status that the new code removed | Migration maps them before the `CHECK` changes; the `CHECK` is added `NOT VALID`, then validated |
-| Ticket id of another tenant | `404`; same response as a missing id |
+| Ticket id of another tenant | `404 TICKET_NOT_FOUND`; same response as a missing id |
 | Data at 100×: expiry job over 2M pending rows | Partial index `("ExpiresAt") WHERE "Status" = 'Pending'`; chunks of 1,000 picked with `FOR UPDATE SKIP LOCKED`, history inserted from `RETURNING` in the same statement |
 | Twice / parallel: user double-clicks "Close" | First: `200`, one history row, one outbox row. Second: no row matched, current equals target → `200` with no new history |
 
@@ -56,10 +56,11 @@
 
 ```ts
 type TEdge<S extends string> = { To: S; Roles: TRole[] }
-type TMachine<S extends string> = { Table: string; Map: Record<S, TEdge<S>[]> }
+type TMachine<S extends string> = { Table: string; NotFound: string; Map: Record<S, TEdge<S>[]> }
 
 export const TicketMachine: TMachine<TTicketStatus> = {
   Table: "Tickets",
+  NotFound: "TICKET_NOT_FOUND",
   Map: {
     Open: [{ To: "InProgress", Roles: ["Agent"] }, { To: "Closed", Roles: ["Agent", "Customer"] }],
     InProgress: [{ To: "Resolved", Roles: ["Agent"] }, { To: "Open", Roles: ["Agent"] }],
@@ -85,13 +86,13 @@ export async function Transition<S extends string>(Tx: TTx, M: TMachine<S>, Acto
     RETURNING "FromStatus"`)
   if (Rows.length) return { Changed: true }
   const [Current] = await Tx.execute<{ Status: S }>(sql`SELECT "Status" FROM ${Table} WHERE "Id" = ${Id} AND "TenantId" = ${Actor.TenantId}`)
-  if (!Current) throw new AppError("NOT_FOUND", 404)
+  if (!Current) throw new AppError(M.NotFound, 404)
   if (Current.Status === To) return { Changed: false }
   throw new AppError("INVALID_TRANSITION", 409, { Current: Current.Status, Requested: To })
 }
 ```
 
-`M.Table` comes from code, never from the request. Drizzle expands an array after `IN` to `($1, $2, …)`. The caller enqueues side effects only when `Changed` is true.
+`M.Table` and `M.NotFound` come from code, never from the request. Drizzle expands an array after `IN` to `($1, $2, …)`. The caller enqueues side effects only when `Changed` is true.
 
 Other stacks: XState for complex client-side flows is fine, but the server still enforces the map with the guarded update.
 

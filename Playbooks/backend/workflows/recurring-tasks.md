@@ -113,7 +113,7 @@ Other stacks: an RRULE library (`rrule` on npm, `dateutil.rrule` in Python) is f
 
 - **Next date from the previous task's date** → day-of-month drift (31 → 28 → 28 forever) → compute from the stored anchor.
 - **`DueAt + interval '1 month'` on `timestamptz`** → wrong local hour after DST and drift at month ends → local date math, then convert.
-- **No occurrence key** → retries and overlapping jobs duplicate tasks → unique `(SeriesId, OccurrenceDate)`.
+- **No occurrence key** → retries and overlapping jobs duplicate tasks → unique `(TenantId, SeriesId, OccurrenceDate)`.
 - **Generating years ahead** → edits and deletes touch thousands of rows → short lead time.
 
 ## Related

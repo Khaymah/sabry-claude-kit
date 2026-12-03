@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- The old address must also approve (two links) unless the user proves a second factor; payouts and withdrawals are held 24 hours after a change.
+- The old address must also approve (two links) unless the user proves a second factor; payouts and withdrawals are held 24 hours after a contact change (the owner's value wins); a bank-details change is a different event with its own 72-hour cooling (`domains/fintech/payouts.md`), and both holds apply when both happened.
 - An email domain covered by a tenant's verified SSO domain cannot be set by hand (`backend/auth/sso-saml-oidc.md`).
 
 ## Edge cases
@@ -70,7 +70,7 @@ export async function ConfirmEmailChange(c: Context<AppEnv>, TenantId: string, R
     if (!Old) throw new AppError("LINK_INVALID", 401)
     await Tx.update(Users).set({ Email: Change.NewValue, EmailVerifiedAt: sql`now()` })
       .where(and(eq(Users.TenantId, TenantId), eq(Users.Id, Change.UserId)))
-      .catch((E) => { if ((E.cause?.code ?? E.code) === "23505") throw new AppError("CONTACT_TAKEN", 409); throw E })
+      .catch((E) => { if (PgCode(E) === "23505") throw new AppError("CONTACT_TAKEN", 409); throw E })
     await Tx.delete(PasswordResetTokens).where(eq(PasswordResetTokens.UserId, Change.UserId))
     await Tx.delete(MagicLinks).where(and(eq(MagicLinks.TenantId, TenantId), eq(MagicLinks.Email, Old.Email)))
     await Tx.update(RefreshTokens).set({ RevokedAt: sql`now()` })
@@ -84,7 +84,7 @@ export async function ConfirmEmailChange(c: Context<AppEnv>, TenantId: string, R
 }
 ```
 
-Drizzle 0.44+ wraps driver errors, so the PostgreSQL code is read from `E.cause` first. The unique violation rolls back the whole transaction, including the token consume, so the user can retry once the conflict is resolved. The notice to the old address is a job in the same transaction (the outbox), so it is sent even if the server crashes right after the commit. Confirming from a device that is not signed in revokes every session, since no current one is kept. `PasswordResetTokens` has no tenant column here because users' reset rows are keyed by the user id.
+Drizzle 0.44+ wraps driver errors, so the PostgreSQL code is read with `PgCode` (`backend/data/advisory-locks.md`), which checks `cause` first. The unique violation rolls back the whole transaction, including the token consume, so the user can retry once the conflict is resolved. The notice to the old address is a job in the same transaction (the outbox), so it is sent even if the server crashes right after the commit. Confirming from a device that is not signed in revokes every session, since no current one is kept. `PasswordResetTokens` has no tenant column here because users' reset rows are keyed by the user id.
 
 Other stacks: Laravel `MustVerifyEmail` verifies but does not hold the old value; add the pending table. Supabase "secure email change" sends to both addresses: keep it on.
 

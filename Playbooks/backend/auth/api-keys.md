@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `ApiKeys`: `TenantId`, `Name`, `KeyPrefix`, `KeyHash`, `Scopes text[]`, `CreatedBy`, `LastUsedAt`, `ExpiresAt`, `RevokedAt`.
+- `ApiKeys`: `TenantId`, `Name`, `KeyPrefix`, `KeyHash`, `Scopes text[]`, `CreatedBy`, `PrincipalId` (nullable, the owning service account of `backend/auth/service-accounts.md`), `LastUsedAt`, `ExpiresAt`, `RevokedAt`. A key with `PrincipalId` acts as that service account and survives its creator leaving; a key without it acts for `CreatedBy` and is revoked when that user leaves the tenant.
 - Scopes map to the same permission strings as users (`backend/auth/rbac.md`); a key can't hold scopes its creator lacks.
 - Rotation: create a new key, both work until the old one is revoked (or auto-expires after the overlap period).
 - `LastUsedAt` updated at most once per minute per key (batched), not on every request.

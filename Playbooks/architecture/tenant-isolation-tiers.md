@@ -81,7 +81,7 @@ export async function InTenantDb<R>(TenantId: string, Write: boolean, Work: (Tx:
     Placement = Row ?? { DatabaseKey: "Pooled", Status: "Active" }
     Placements.set(TenantId, Placement)
   }
-  if (Write && Placement.Status === "Moving") throw new AppError("TENANT_MIGRATING", 503, { RetryAfterSeconds: 60 })
+  if (Write && Placement.Status === "Moving") throw new AppError("TENANT_MIGRATING", 503, { RetryAfter: 60 })
   return DbForKey(Placement.DatabaseKey).transaction(async (Tx) => {
     await Tx.execute(sql`select set_config('app.tenant_id', ${TenantId}, true)`)
     return Work(Tx)
@@ -89,7 +89,7 @@ export async function InTenantDb<R>(TenantId: string, Write: boolean, Work: (Tx:
 }
 ```
 
-`TenantId` here is the session's tenant, never a request field. The error middleware must copy `RetryAfterSeconds` into the `Retry-After` header (`backend/api/error-format.md`: every `503` carries it). A move sets `Status = 'Moving'` and notifies instances to drop the cached placement before copying.
+`TenantId` here is the session's tenant, never a request field. The error middleware must copy `RetryAfter` into the `Retry-After` header (`backend/api/error-format.md`: every `503` carries it). A move sets `Status = 'Moving'` and notifies instances to drop the cached placement before copying.
 
 Other stacks: Laravel or .NET resolve the connection per tenant in middleware from the same directory; the rules do not change.
 

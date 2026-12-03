@@ -461,3 +461,23 @@
 - (rv:crm-sup) OWNER: Lawyer: whether a reminder before auto-renewal is required and how long before (default 30 days before the notice deadline)
 - (rv:crm-sup) OWNER: Lawyer: whether callers must hear a recording notice
 - (rv:crm-sup) OWNER: Confirm current platform policy: Google Play call-log permission, Meta WhatsApp coexistence (app + Cloud API on one number), Messenger/Instagram human-agent window
+
+## Consistency pass: backend-api-auth
+- (cp:backend-api-auth:left) followup 'Designs to unify' event names in older files outside my scope (only my scope aligned)
+- (cp:backend-api-auth:left) rv:api TRAPS candidates, rv:workfl TRAPS candidates, rv:pract TRAPS candidate: TRAPS.md owner
+- (cp:backend-api-auth:left) Unique keys without TenantId kept where the table has no TenantId by design: UserIdentities (Provider, Subject), PasswordResetTokens, ActionChallenges, ImpersonationSessions (platform staff), ProcessedEvents, TenantDirectory slug
+- (cp:backend-api-auth:left) INVALID_CURSOR (pagination, delta-sync) vs VALIDATION_FAILED Cursor/invalid (login-history) left as is: not a field one-off of decision 8; worth one choice later
+- (cp:backend-api-auth:left) Sid design: sessions.md picked ChainId; outside files that use the row id need the change listed under outside
+- (cp:backend-api-auth:outside) security/session-hijack-fixation.md and security/account-takeover-signals.md: Sid is the ChainId (sessions.md), look up the live row by ChainId AND ReplacedById IS NULL, not RefreshTokens.Id = Sid; sign Sid: ChainId
+- (cp:backend-api-auth:outside) security/security-events.md: SubjectUserId column + index, Auth.ContactChanged (followups 12/74)
+- (cp:backend-api-auth:outside) frontend/server-actions-rsc.md, frontend/route-protection-middleware.md: server-action result code UNAUTHENTICATED -> AUTH_REQUIRED (decision 8); Stacks/GraphQL.md extensions code UNAUTHENTICATED
+- (cp:backend-api-auth:outside) RetryAfterSeconds -> RetryAfter in domains/payments-egypt/three-ds-failures-retries.md, domains/messaging/broadcast-throttling.md, domains/messaging/otp-channel-fallback.md, mobile/api-client-mobile.md, security/sms-pumping-otp-fraud.md
+- (cp:backend-api-auth:outside) backend/reliability/sagas-compensation.md: WithTenant -> InTenant
+- (cp:backend-api-auth:outside) frontend/forms.md: ApiError.Fields -> Details (rv:fe4, rv:mob1)
+- (cp:backend-api-auth:outside) frontend/tables-large-data.md / bulk-selection-actions.md: exclusions now exist (ExcludedIds, max 1,000) in bulk-operations.md
+- (cp:backend-api-auth:outside) frontend/tenant-switcher.md: read TenantId from the refresh response (rv:auth 78)
+- (cp:backend-api-auth:outside) domains/support/sla-policies.md: SlaClocks unique keys include EntityType (TenantId, EntityType, EntityId, Metric, Cycle)
+- (cp:backend-api-auth:outside) domains/real-estate/maintenance-requests.md, domains/support/helpdesk-tickets.md: name sla-timers.md as the shared clock; LIMIT subquery (rv:workfl 82)
+- (cp:backend-api-auth:outside) domains/procurement/approval-limits.md note: ResolveApprover now checks ExcludedUserIds in approvals.md (consistent)
+- (cp:backend-api-auth:outside) domains/saas/enterprise-sso-scim.md: consistent with ApiKeys.PrincipalId, no change
+- (cp:backend-api-auth:outside) backend/data/audit-log.md: ActorType Service, OnBehalfOf column (rv:auth 75)

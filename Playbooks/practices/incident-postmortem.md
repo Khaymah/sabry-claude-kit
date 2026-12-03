@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Severity: SEV1 = site down, data loss, data exposed to the wrong party, or money wrong for many users; SEV2 = a core flow broken for some users; SEV3 = degraded, with a workaround.
+- Severity: SEV1 = site down, data loss, data exposed to the wrong party, or money wrong for many users (a money error for a single customer is S1 in `practices/bug-triage-severity.md` and takes the hotfix path, but runs on the SEV2 update cadence); SEV2 = a core flow broken for some users; SEV3 = degraded, with a workaround.
 - One incident owner (the first responder until handed over). Only the owner changes production; others investigate and propose.
 - Mitigate first: roll back (`practices/release-rollback.md`), switch the feature off, scale, block an IP or key. Root cause comes after users are safe.
 - Keep a log while it happens: UTC time with Cairo local time beside it, what was seen, what was done. Memory after the fact is wrong.

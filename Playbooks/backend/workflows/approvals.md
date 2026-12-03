@@ -17,7 +17,8 @@
 ### Minimum — always, never cut
 
 - Steps are materialised at submit from the policy snapshot; a later policy change never alters a request already in flight.
-- Eligibility is checked on the server at decision time: same tenant, holds the step's role or scope (`backend/auth/rbac.md`, `backend/auth/scoped-access.md`), is not the requester, and has not decided an earlier step of the same round.
+- Eligibility is checked on the server at decision time: same tenant, holds the step's role or scope (`backend/auth/rbac.md`, `backend/auth/scoped-access.md`), is not the requester or in the request's `ExcludedUserIds`, and has not decided an earlier step of the same round.
+- Tables: `ApprovalRequests(TenantId, Id, Type, SubjectId, RequesterId, ExcludedUserIds uuid[], AmountMinor, Currency, SubjectVersion, Round, Status, SplitSuspected, RelatedSubjectIds uuid[], PolicyVersionId)` and `ApprovalSteps(TenantId, Id, RequestId, Round, Level, ApproverRole, Status, DecidedBy, OnBehalfOf, DecidedAt, Reason)`, unique `(TenantId, RequestId, Round, Level)`. `ExcludedUserIds` always holds `RequesterId` plus anyone else barred (the buyer and requisitioners of a PO, `domains/procurement/approval-limits.md`); `SplitSuspected` and `RelatedSubjectIds` record a split-purchase check.
 - A decision locks the request (`SELECT … FOR UPDATE` with the tenant filter) and updates the step `WHERE "Status" = 'Pending'`; no pending step → `409 ALREADY_DECIDED`.
 - The approver sends the `SubjectVersion` they saw; a different current version → `409 SUBJECT_CHANGED` with the current data.
 - The gated action (refund, payout, purchase order) runs only from `Approved`, through a guarded `Approved → Executed` update in the same transaction as the action, so an approval is consumed once.
@@ -28,7 +29,7 @@
 - Policy rows per tenant: `ApprovalPolicies(TenantId, Type, MinAmountMinor, Level, ApproverRole)`; the levels for an amount are every row with `MinAmountMinor <= Amount`, ordered by `Level`.
 - Material fields per type (default: amount, currency, lines, payee) are listed in code; editing one after submit increments the integer `SubjectVersion` and sets `Round = Round + 1`, rebuilds the steps for the new amount and notifies approvers. Notes and attachments do not reset.
 - Reject is terminal for the round and needs a reason (validated at the edge); the requester may edit and resubmit, which opens a new round with the old rounds kept.
-- Delegation: `ApprovalDelegations(TenantId, FromUserId, ToUserId, Type, StartsAt, EndsAt)`, resolved at decision time, one hop only (a delegate cannot re-delegate); the step stores `DecidedBy` and `OnBehalfOf`. A delegate who is the requester still cannot approve.
+- Delegation: a `Delegations` row with `Scope = 'Approvals'` (`backend/workflows/out-of-office-delegation.md`, the only delegation table), resolved at decision time, one hop only (a delegate cannot re-delegate); the step stores `DecidedBy` and `OnBehalfOf`. A delegate who is the requester, or who is in `ExcludedUserIds`, still cannot approve.
 - Every decision writes an audit entry (`backend/data/audit-log.md`) and an outbox row that notifies the next step's approvers (`domains/messaging/notifications.md`).
 - A pending step older than the policy's SLA gets one reminder, then escalates to the role above, by a scheduled job (`backend/workflows/scheduled-jobs.md`).
 
@@ -63,14 +64,14 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     const [Request] = await Tx.select().from(ApprovalRequests)
       .where(and(eq(ApprovalRequests.Id, RequestId), eq(ApprovalRequests.TenantId, TenantId))).for("update")
     if (!Request) throw new AppError("APPROVAL_NOT_FOUND", 404)
-    if (Request.RequesterId === ActorId) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
+    if (Request.RequesterId === ActorId || Request.ExcludedUserIds.includes(ActorId)) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
     const Steps = await Tx.select().from(ApprovalSteps)
       .where(and(eq(ApprovalSteps.TenantId, TenantId), eq(ApprovalSteps.RequestId, RequestId), eq(ApprovalSteps.Round, Request.Round))).orderBy(ApprovalSteps.Level)
     const Step = Steps.find((S) => S.Status === "Pending")
     if (Request.Status !== "Pending" || !Step) throw new AppError("ALREADY_DECIDED", 409)
     if (Steps.some((S) => S.DecidedBy === ActorId)) throw new AppError("ALREADY_APPROVED_IN_ROUND", 403)
     const Eligible = await ResolveApprover(Tx, TenantId, ActorId, Step.ApproverRole, Request.Type)
-    if (!Eligible || Eligible.OnBehalfOf === Request.RequesterId) throw new AppError("NOT_AN_APPROVER", 403)
+    if (!Eligible || (Eligible.OnBehalfOf && Request.ExcludedUserIds.includes(Eligible.OnBehalfOf))) throw new AppError("NOT_AN_APPROVER", 403)
     if (Request.SubjectVersion !== SeenVersion) throw new AppError("SUBJECT_CHANGED", 409, { Current: await ApprovalView(Tx, Request) })
     await Tx.update(ApprovalSteps)
       .set({ Status: Approve ? "Approved" : "Rejected", DecidedBy: ActorId, OnBehalfOf: Eligible.OnBehalfOf, DecidedAt: sql`now()`, Reason })
@@ -79,13 +80,13 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     const Next = !Approve ? "Rejected" : IsLast ? "Approved" : "Pending"
     if (Next !== "Pending") await Tx.update(ApprovalRequests).set({ Status: Next }).where(and(eq(ApprovalRequests.Id, RequestId), eq(ApprovalRequests.TenantId, TenantId)))
     await WriteAudit(Tx, { TenantId, ActorId, Action: `Approval.${Approve ? "Approved" : "Rejected"}`, EntityType: "ApprovalRequest", EntityId: RequestId })
-    await Tx.insert(Outbox).values({ TenantId, AggregateId: RequestId, Topic: "approval.decided", DedupeKey: `${RequestId}:${Request.Round}:${Step.Level}`, Payload: { RequestId, Next } }).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: RequestId, Topic: "Approvals.Decided", DedupeKey: `${RequestId}:${Request.Round}:${Step.Level}`, Payload: { RequestId, Next } }).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
     return { Status: Next }
   })
 }
 ```
 
-`ResolveApprover` returns `{ OnBehalfOf: null }` when the actor holds the role, `{ OnBehalfOf: FromUserId }` for an active delegation of that type at `now()`, or `null`. `ApprovalSteps` has a unique index on `(RequestId, Round, Level)`. Eligibility is checked before the version, so `SUBJECT_CHANGED` returns the current data (shaped by `ApprovalView`, the same fields the approver screen shows) only to someone allowed to decide; `Reason` is validated at the edge (required on reject, at most 1,000 characters).
+`ResolveApprover` returns `{ OnBehalfOf: null }` when the actor holds the role, `{ OnBehalfOf: FromUserId }` for an active `Delegations` row with `Scope = 'Approvals'` at `now()` (`ResolveActingFor` of `backend/workflows/out-of-office-delegation.md`), or `null`; it returns `null` for an actor in `ExcludedUserIds`. Eligibility is checked before the version, so `SUBJECT_CHANGED` returns the current data (shaped by `ApprovalView`, the same fields the approver screen shows) only to someone allowed to decide; `Reason` is validated at the edge (required on reject, at most 1,000 characters).
 
 Other stacks: the same lock-then-guarded-update in any ORM; workflow engines (Camunda, Temporal) only when processes are long and many, not for two levels.
 

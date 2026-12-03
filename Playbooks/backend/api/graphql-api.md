@@ -91,7 +91,7 @@ export const Yoga = createYoga<{ User: TUser }>({
   maskedErrors: {
     maskError: (Err, Message, IsDev) => {
       const Original = (Err as GraphQLError).originalError
-      if (Original && !(Original instanceof GraphQLError)) Logger.error({ Code: (Original.cause as { code?: string } | undefined)?.code ?? "UNKNOWN", Path: (Err as GraphQLError).path }, "graphql.unexpected")
+      if (Original && !(Original instanceof GraphQLError)) Logger.error({ Code: PgCode(Original) ?? "UNKNOWN", Name: Original.name, Path: (Err as GraphQLError).path }, "graphql.unexpected")
       return maskError(Err, Message, IsDev)
     },
   },
@@ -113,7 +113,7 @@ export const Yoga = createYoga<{ User: TUser }>({
 App.on(["GET", "POST"], "/graphql", bodyLimit({ maxSize: 100 * 1024 }), Auth, (c) => Yoga.fetch(c.req.raw, { User: c.get("User") }))
 ```
 
-`First` caps live in each list field's argument schema; the armor cost limit is static per field and does not multiply by `First`, so the cap is what bounds rows. `maxBatchSize` splits a 2,000-key batch into chunks the `IN` list can carry. Yoga's default logger prints the raw error message (a Drizzle error carries the SQL and bound values), so it is off and `maskError` logs the code and path only; the project's request logger keeps access logs. Yoga refuses mutations over `GET` (`405`) and batched arrays (`400`) by default. Checked against graphql-yoga 6 and graphql-armor 3; check your versions.
+`maskError` logs only `PgCode(Original)` (`backend/data/advisory-locks.md`, reads `cause` first) and the error class name, never `Original.message`, which for a Drizzle error holds the SQL and every parameter. `First` caps live in each list field's argument schema; the armor cost limit is static per field and does not multiply by `First`, so the cap is what bounds rows. `maxBatchSize` splits a 2,000-key batch into chunks the `IN` list can carry. Yoga's default logger prints the raw error message (a Drizzle error carries the SQL and bound values), so it is off and `maskError` logs the code and path only; the project's request logger keeps access logs. Yoga refuses mutations over `GET` (`405`) and batched arrays (`400`) by default. Checked against graphql-yoga 6 and graphql-armor 3; check your versions.
 
 Other stacks: Apollo Server uses the same armor package (`ApolloArmor`) and `introspection: false`; Pothos resolvers read `ctx.Loaders` exactly as above.
 

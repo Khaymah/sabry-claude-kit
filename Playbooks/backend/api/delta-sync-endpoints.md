@@ -68,6 +68,8 @@ CREATE TRIGGER "OrdersStampChange" BEFORE INSERT OR UPDATE ON "Orders" FOR EACH 
 CREATE INDEX CONCURRENTLY "IdxOrdersChanges" ON "Orders" ("TenantId", "TxId", "ChangeSeq");
 ```
 
+The index is built by its own script outside `drizzle-kit migrate` (which runs pending files in one transaction, where `CONCURRENTLY` fails), and `pg_index.indisvalid` is checked afterwards: an invalid index is dropped and rebuilt.
+
 ```ts
 const CursorSchema = z.object({ V: z.literal(1), T: z.string().regex(/^\d{1,18}$/), S: z.string().regex(/^\d{1,18}$/), At: z.number().int() })
 const RetentionMs = 30 * 86_400_000

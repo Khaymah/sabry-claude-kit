@@ -30,7 +30,7 @@
 ### Advanced — adds
 
 - `PATCH`, `PUT` and `DELETE` on partner APIs require `If-Match`; missing → `428 PRECONDITION_REQUIRED`.
-- `If-Match` is compared the same way (`W/` stripped, since our tag is semantic, not byte-level); the conditional `UPDATE … WHERE "Version" = $v` is the only check that counts; no row back → re-read through the tenant filter → `404` if gone, else `412 PRECONDITION_FAILED` with the current `ETag` header.
+- `If-Match` is compared the same way (`W/` stripped, since our tag is semantic, not byte-level); the conditional `UPDATE … WHERE "Version" = $v` is the only check that counts; no row back → re-read through the tenant filter → `404` if gone, else `412 PRECONDITION_NOT_MET` with the current `ETag` header. The name differs on purpose from `409 PRECONDITION_FAILED`, which is a failed business precondition of a state change (`backend/workflows/state-machines.md`).
 - Lists get a fingerprint only when it is cheap: `count(*)` and `max("Version")` over the same filter, served by an index; otherwise lists have no ETag.
 - Header values are bounded (1 KB, 20 tags); longer headers are ignored, never parsed in a loop.
 
@@ -40,7 +40,7 @@
 |---|---|
 | `GET /products/:Id` with `If-None-Match` equal to the current tag | `304`, empty body, same `ETag` |
 | Attacker: `If-None-Match: *` on another tenant's product id | `404 PRODUCT_NOT_FOUND`, never `304` |
-| Two partner clients `PATCH` with the same `If-Match: "7-en-full"` at once | One gets `200` with `ETag: "8-en-full"`; the other `412 PRECONDITION_FAILED` and the current tag |
+| Two partner clients `PATCH` with the same `If-Match: "7-en-full"` at once | One gets `200` with `ETag: "8-en-full"`; the other `412 PRECONDITION_NOT_MET` and the current tag |
 | `If-Match: W/"7-en-full"` arriving after Nginx gzip | Treated as `"7-en-full"`; matches when the version is 7 |
 | Same product read with `Accept-Language: ar` then `en` | Different tags (`"7-ar-full"`, `"7-en-full"`); the Arabic body is never served as a `304` to the English client |
 | Manager (sees cost) and cashier (does not) share a device cache | Different `View` in the tag; the cashier never revalidates into the manager's body |
@@ -79,7 +79,7 @@ ProductsRoutes.get("/:Id", Auth, zValidator("param", IdParam, ValidationHook), a
 
 export async function UpdateProductIfMatch(Id: string, IfMatch: string, Changes: TProductChanges, Lang: string, View: string) {
   const Version = Number(/^"(\d{1,9})-/.exec(StripWeak(IfMatch))?.[1] ?? NaN)
-  if (!Number.isInteger(Version)) throw new AppError("PRECONDITION_FAILED", 412)
+  if (!Number.isInteger(Version)) throw new AppError("PRECONDITION_NOT_MET", 412)
   const [Row] = await db.update(Products)
     .set({ ...Changes, Version: sql`${Products.Version} + 1` })
     .where(and(ForTenant(Products), eq(Products.Id, Id), eq(Products.Version, Version), NotDeleted(Products)))
@@ -88,7 +88,7 @@ export async function UpdateProductIfMatch(Id: string, IfMatch: string, Changes:
   const [Exists] = await db.select({ Version: Products.Version }).from(Products)
     .where(and(ForTenant(Products), eq(Products.Id, Id), NotDeleted(Products)))
   if (!Exists) throw new AppError("PRODUCT_NOT_FOUND", 404)
-  throw new AppError("PRECONDITION_FAILED", 412, { CurrentETag: ETagFor(Exists.Version, Lang, View) })
+  throw new AppError("PRECONDITION_NOT_MET", 412, { CurrentETag: ETagFor(Exists.Version, Lang, View) })
 }
 ```
 

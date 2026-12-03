@@ -28,7 +28,7 @@
 - Patch and minor PRs merge when the gate is green; majors need the changelog's breaking section read and a note in the PR of what changed for us.
 - Severity clock from the advisory's publication: critical and reachable within 48 hours, high within 7 days, moderate in the next weekly batch, low with the next routine update.
 - Transitive vulnerability with a patched version in the same major: pin it with `overrides` in `package.json`, and remove the override when the parent updates.
-- Licences: MIT, Apache-2.0, BSD and ISC are fine; GPL, AGPL, SSPL or "source available" in a client's closed product goes to the owner before merging.
+- Licences: MIT, Apache-2.0, BSD and ISC are fine; GPL, AGPL, SSPL or "source available" in a client's closed product goes to the owner before merging. The CI gate is the SPDX-expression check of `practices/open-source-licences.md`, not `license-checker --onlyAllow`, which matches substrings and passes `(MIT AND GPL-3.0)`.
 - Every quarter, `knip` (or `depcheck`) lists unused dependencies; remove them with their imports in one PR.
 - GitHub Actions pinned to commit SHAs and updated by the same bot (`devops/ci-cd.md`).
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Row: `Operations(Id, TenantId, ActorId, Type, Status, Input jsonb, InputHash, Processed, Total, Attempts, ResultFileId, ErrorCode, HeartbeatAt, CreatedAt, FinishedAt, ExpiresAt)`.
+- Row: `Operations(Id, TenantId, ActorId, Type, Status, Input jsonb, InputHash, Processed, Total, Cursor jsonb, Attempts, ResultFileId, ErrorCode, HeartbeatAt, CreatedAt, FinishedAt, ExpiresAt)`.
 - Enqueue in the insert's transaction with `Enqueue(Tx, TenantId, …)` (`backend/reliability/background-jobs.md`, an `Outbox` row), so the job exists if and only if the row committed; a sweeper still re-enqueues `Queued` rows older than 2 minutes.
 - Dedup: an `Idempotency-Key` replays the same `202` and `OperationId` (`backend/reliability/idempotency.md`); a partial unique index `("TenantId", "Type", "InputHash") WHERE "Status" IN ('Queued', 'Running')` returns the running operation instead of starting a second.
 - Per-tenant cap on open (`Queued`/`Running`) operations per type (default 3), checked inside the insert's transaction after `pg_advisory_xact_lock` on the tenant and type, so two parallel POSTs cannot both pass a count of 2; over it → `429 OPERATIONS_LIMIT` with `Retry-After`.
@@ -64,7 +64,7 @@ OperationsRoutes.post("/exports/orders", Auth, Require("Orders.Export"), Idempot
   const TenantId = CurrentTenantId()
   const ActorId = c.get("User").Id
   const InputHash = HashJson({ ActorId, Input })
-  const { Id } = await WithTenant(TenantId, async (Tx) => {
+  const { Id } = await InTenant(TenantId, async (Tx) => {
     await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${TenantId}:ExportOrders`}, 0))`)
     const Active = await FindActive(Tx, TenantId, "ExportOrders", InputHash)
     if (Active) return { Id: Active }

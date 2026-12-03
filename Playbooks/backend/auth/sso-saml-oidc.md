@@ -28,7 +28,7 @@
 
 ### Standard — adds
 
-- JIT provisioning creates the membership with the connection's `DefaultRole`, under the tenant's seat limit (`domains/saas/seats-licensing.md`); no free seat → `409 SEATS_EXHAUSTED` and the tenant admin is notified.
+- JIT provisioning creates the membership with the connection's `DefaultRole`, under the tenant's seat limit (`domains/saas/seats-licensing.md`); no free seat → `409 NO_SEATS` and the tenant admin is notified.
 - Enforcement: a tenant setting `SsoRequired` blocks password, magic-link and social sign-in for users on its verified domains (`403 SSO_REQUIRED` with the connection's start URL); the tenant owner keeps a break-glass password + 2FA sign-in that is audited and alerts on each use.
 - Turning on enforcement revokes existing non-SSO sessions of the affected users after a confirmation that lists how many will be signed out.
 - SAML IdP certificate rotation: the connection holds up to two certificates; both validate during the overlap; an expiry job warns the tenant admin 30 and 7 days ahead.

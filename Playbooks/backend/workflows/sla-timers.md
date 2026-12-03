@@ -20,10 +20,11 @@
 - Policies are rows (`SlaPolicies(TenantId, EntityType, Metric, Priority, TargetMinutes, CalendarId)`); `TargetMinutes` is an integer from 1 to 43,200, validated at the edge.
 - A breach is a fact set once by a guarded update (`WHERE "BreachedAt" IS NULL AND "StoppedAt" IS NULL AND "PausedAt" IS NULL AND "DueAt" <= now()`); met-late is `StoppedAt > DueAt`, computed from stored columns.
 - One clock source per operation (`backend/data/time-zones.md`): the event's `Now` is passed into the calendar math and the update.
+- `SlaClocks(TenantId, Id, EntityType, EntityId, Metric, Cycle default 1, PolicyId, CalendarId, StartedAt, TargetMinutes, PausedBusinessMinutes, PausedAt, DueAt, StoppedAt, BreachedAt)`, unique `(TenantId, EntityType, EntityId, Metric, Cycle)` plus a partial unique `(TenantId, EntityType, EntityId, Metric) WHERE "StoppedAt" IS NULL`; domain files add their own columns (`StopVerified` in `domains/field-service/sla-response-times.md`) and never rename these.
 
 ### Standard — adds
 
-- The calendar is tenant data: `WorkingHours(CalendarId, Weekday, Open, Close)` as local `time`, `Holidays(CalendarId, Day date)`, zone from the tenant (default `Africa/Cairo`, weekend Friday and Saturday). Official holidays change yearly and some are announced late: the tenant admin edits them; never a list in code.
+- The calendar is tenant data in the tables of `backend/data/working-days-holidays-calendar.md`: `WorkCalendars(Id, TenantId, Name, Zone)` (the zone comes from this row; new calendars default to `Africa/Cairo`, weekend Friday and Saturday), `WorkingHours(CalendarId, Weekday, Open, Close)` as local `time`, `Holidays(CalendarId, Day, IsProvisional)`, `ExtraWorkingDays(CalendarId, Day)`. A holiday is off (provisional ones too), else an extra working day is open with the hours of the calendar's first working weekday, else the weekday rule. Official holidays change yearly and some are announced late: the tenant admin edits them; never a list in code.
 - A record created outside working hours starts counting at the next opening.
 - Pause only in the statuses the policy names (default: waiting on the customer). Pausing stores `PausedAt`; resuming adds `BusinessMinutesBetween(PausedAt, Now)` to `PausedBusinessMinutes` and recomputes `DueAt`.
 - A priority change takes the new `TargetMinutes` from the policy and recomputes `DueAt` from the original `StartedAt` plus pauses; an already set `BreachedAt` stays (history is not rewritten).
@@ -56,7 +57,8 @@
 ## Example — Standard, Bun + Drizzle
 
 ```ts
-type TCalendar = { Zone: string; Always: boolean; Hours: Record<number, { Open: string; Close: string }>; Holidays: Set<string> }
+type THours = { Open: string; Close: string }
+type TCalendar = { Zone: string; Always: boolean; Hours: Record<number, THours>; ExtraHours: THours; Holidays: Set<string>; Extra: Set<string> }
 
 const LocalDay = (At: Date, Zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: Zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(At)
 const NextDay = (Day: string) => new Date(Date.parse(`${Day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
@@ -72,8 +74,9 @@ function LocalToMs(Day: string, Time: string, Zone: string) {
 }
 
 function Window(Cal: TCalendar, Day: string) {
-  const H = Cal.Hours[new Date(`${Day}T00:00:00Z`).getUTCDay()]
-  if (!H || Cal.Holidays.has(Day)) return null
+  if (Cal.Holidays.has(Day)) return null
+  const H = Cal.Extra.has(Day) ? Cal.ExtraHours : Cal.Hours[new Date(`${Day}T00:00:00Z`).getUTCDay()]
+  if (!H) return null
   return { Open: LocalToMs(Day, H.Open, Cal.Zone), Close: LocalToMs(Day, H.Close, Cal.Zone) }
 }
 
@@ -136,4 +139,4 @@ Other stacks: the same pure calendar functions; Luxon or `Temporal` (where avail
 
 ## Related
 
-`backend/workflows/reminders-escalations.md` · `domains/support/helpdesk-tickets.md` · `domains/real-estate/maintenance-requests.md` · `backend/data/time-zones.md` · `backend/workflows/state-machines.md`
+`backend/workflows/reminders-escalations.md` · `domains/support/helpdesk-tickets.md` · `domains/real-estate/maintenance-requests.md` · `backend/data/working-days-holidays-calendar.md` · `backend/data/time-zones.md` · `backend/workflows/state-machines.md`

@@ -44,7 +44,7 @@
 | Void an invoice that is already `Paid` | `409 INVALID_TRANSITION { Current: "Paid", Requested: "Void" }`; nothing written |
 | Two managers press "approve" at the same moment | The guarded update matches once and writes one history row; the other finds `Approved` already and gets `200` with the record, no second history row or job |
 | Double click on "send invoice" with the same `Idempotency-Key` | One email job; the second request replays the first response |
-| Attacker: `POST /invoices/<another tenant's id>/void` | `404`, byte-for-byte the body of a random id; nothing written |
+| Attacker: `POST /invoices/<another tenant's id>/void` | `404 INVOICE_NOT_FOUND`, byte-for-byte the body of a random id; nothing written |
 | Cashier without `Invoices.Void` | `403 FORBIDDEN` before any query |
 | `Reason` of 10,000 characters, or empty | `400 VALIDATION_FAILED` with `Details` on `Reason` |
 | Void an e-invoice already submitted to the tax authority | Status moves to `VoidPending` and a job sends the cancellation; the final status follows the authority's answer, never assumed |

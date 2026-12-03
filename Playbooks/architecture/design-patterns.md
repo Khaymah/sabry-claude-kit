@@ -55,7 +55,7 @@ export interface PaymentGateway {
 }
 
 const ToProviderNumber = (Minor: bigint) => {
-  if (Minor < 0n || Minor > BigInt(Number.MAX_SAFE_INTEGER)) throw new AppError("AMOUNT_OUT_OF_RANGE", 400)
+  if (Minor < 0n || Minor > BigInt(Number.MAX_SAFE_INTEGER)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "out_of_range" }])
   return Number(Minor)
 }
 

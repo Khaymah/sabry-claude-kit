@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Threads one level deep (`ParentCommentId`), reactions as a unique `(CommentId, UserId, Emoji)`.
+- Threads one level deep (`ParentCommentId`), reactions as a unique `(TenantId, CommentId, UserId, Emoji)`.
 - Live updates over SSE scoped by the same parent-access check.
 
 ## Edge cases
@@ -52,7 +52,7 @@
 | Body of 50,000 characters, or `<script>` in it | Over the cap → `400 VALIDATION_FAILED` (`too_big` on `Body`); script stored as text, escaped on render |
 | Parent record soft-deleted | Comments hidden and not listable; restoring the parent restores them |
 | Data at 100×: one record with 20,000 comments | Keyset paging on `(EntityType, EntityId, CreatedAt, Id)`; author and mention names resolved in one query per page |
-| Twice / parallel: Post clicked twice | Unique `(AuthorId, RequestId)`: the second returns the first comment with `200`; one notification |
+| Twice / parallel: Post clicked twice | Unique `(TenantId, AuthorId, RequestId)`: the second returns the first comment with `200`; one notification |
 | Two edits of the same comment from two tabs | The second gets `409 EDIT_CONFLICT` with the current body |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,7 +66,7 @@ export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
     await AssertCanReadRecord(Tx, Ctx, EntityType, EntityId)
     const [Comment] = await Tx.insert(Comments)
       .values({ TenantId: Ctx.TenantId, EntityType, EntityId, AuthorId: Ctx.UserId, Body, RequestId })
-      .onConflictDoNothing({ target: [Comments.AuthorId, Comments.RequestId] })
+      .onConflictDoNothing({ target: [Comments.TenantId, Comments.AuthorId, Comments.RequestId] })
       .returning()
     if (!Comment) return GetCommentByRequest(Tx, Ctx, RequestId)
     const Wanted = [...new Set([...Body.matchAll(MENTION)].map((M) => M[1]))].filter((Id) => Id !== Ctx.UserId).slice(0, 20)
@@ -74,7 +74,7 @@ export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
     if (Allowed.length) {
       await Tx.insert(CommentMentions).values(Allowed.map((UserId) => ({ CommentId: Comment.Id, UserId }))).onConflictDoNothing()
       await Tx.insert(Outbox).values(Allowed.map((UserId) => ({
-        TenantId: Ctx.TenantId, AggregateId: Comment.Id, Topic: "comment.mentioned", DedupeKey: `Comment:${Comment.Id}:Mention:${UserId}`,
+        TenantId: Ctx.TenantId, AggregateId: Comment.Id, Topic: "Comments.Mentioned", DedupeKey: `Comment:${Comment.Id}:Mention:${UserId}`,
         Payload: { CommentId: Comment.Id, UserId },
       }))).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
     }

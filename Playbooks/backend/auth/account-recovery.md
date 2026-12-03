@@ -21,7 +21,7 @@
 - At creation, every channel on file is notified: email, SMS to the verified phone, push and in-app banner on existing sessions, each with a one-click cancel link (hashed single-use token, valid until `EligibleAt + 7 days`).
 - Any successful full sign-in (password + current second factor or passkey) during the wait cancels the request automatically.
 - Completion after `EligibleAt` requires the password and a fresh email link again; it removes the lost factor, revokes every session, refresh token and trusted device of the user, and starts a setup-only session for a new second factor.
-- One active request per user: partial unique index `(UserId) WHERE Status = 'Waiting'`.
+- One active request per user: partial unique index `(TenantId, UserId) WHERE Status = 'Waiting'`.
 - Responses never confirm that an email has an account or has 2FA: starting recovery answers the same `202` either way.
 - Every step (start, notify, cancel, complete, support action) writes an audit row and a security event (`Auth.MfaChanged`, `security/security-events.md`).
 
@@ -59,7 +59,7 @@ export async function StartRecovery(TenantId: string, UserId: string) {
   return db.transaction(async (Tx) => {
     const [Created] = await Tx.insert(RecoveryRequests)
       .values({ TenantId, UserId, Status: "Waiting", EligibleAt: sql`now() + make_interval(hours => ${GetSetting("Auth.RecoveryWaitHours")})` })
-      .onConflictDoNothing({ target: RecoveryRequests.UserId, where: sql`"Status" = 'Waiting'` })
+      .onConflictDoNothing({ target: [RecoveryRequests.TenantId, RecoveryRequests.UserId], where: sql`"Status" = 'Waiting'` })
       .returning({ Id: RecoveryRequests.Id })
     if (!Created) return
     await WriteAudit(Tx, { TenantId, Action: "Recovery.Started", EntityType: "RecoveryRequest", EntityId: Created.Id, ActorId: UserId })

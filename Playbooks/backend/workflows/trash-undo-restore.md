@@ -93,7 +93,7 @@ export async function RestoreBatch(Ctx: TCtx, BatchId: string) {
 }
 ```
 
-The `Projects.Deleted` handler loads the project with the tenant filter and returns without sending when `IsDeleted` is false or its `DeleteBatchId` is not the payload's `BatchId` (delete, undo, delete again inside 15 s sends one webhook, not two). `PgCode` reads the SQLSTATE from `cause.code` first, then `code` (drizzle-orm 0.44+ wraps driver errors), and `ConstraintField` maps `cause.constraint_name` to the field; the raw error is never returned or logged (its message holds the SQL and bound values). The parent check for restoring a lone task (`PARENT_DELETED`) runs before the updates: a task batch whose `ProjectId` row is deleted is refused. The route validates `BatchId` as a uuid at the edge.
+The `Projects.Deleted` handler loads the project with the tenant filter and returns without sending when `IsDeleted` is false or its `DeleteBatchId` is not the payload's `BatchId` (delete, undo, delete again inside 15 s sends one webhook, not two). `PgCode` reads the SQLSTATE from `cause.code` first, then `code` (drizzle-orm 0.44+ wraps driver errors), and `ConstraintField` maps `cause.constraint_name` to the field; the raw error is never returned or logged (its message holds the SQL and bound values). The parent check for restoring a lone task (`PARENT_DELETED`) runs before the updates: a task batch whose `ProjectId` row is deleted is refused. The route validates `BatchId` as a uuid at the edge. `PgCode` is the helper of `backend/data/advisory-locks.md` (reads `cause` first, since Drizzle wraps driver errors).
 
 Other stacks: Laravel `SoftDeletes` plus a `delete_batch_id` column and `withTrashed()->where('delete_batch_id', $id)->restore()` inside a transaction.
 

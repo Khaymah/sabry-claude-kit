@@ -29,7 +29,7 @@
 - Ordering is per aggregate only: events for one `AggregateId` are delivered in `Sequence` order, one at a time; no global ordering is promised.
 - Retries use exponential backoff with jitter and a max attempts; after that the row goes to `Status = 'Dead'` and alerts. Never retry forever silently.
 - Handlers of different consumers are independent: one failing email never blocks the stock update (separate rows per consumer, or per-handler status).
-- Events are named in the past tense for something that already happened (`OrderCreated`, `PaymentCaptured`), never commands.
+- Events are named in the past tense for something that already happened as `<Module>.<PastTenseFact>` (`Orders.Created`, `Payments.Captured`, `architecture/domain-events-catalog.md`), never commands; names a project already stores are kept.
 
 ### Advanced — adds
 
@@ -44,7 +44,7 @@
 | App crashes after commit, before any delivery | Outbox row exists; the worker delivers it on restart |
 | Handler succeeds, crash before marking delivered | Redelivered; `ProcessedEvents` makes the second run a no-op |
 | Email provider down for an hour | Retries with backoff; the order is unaffected; after max attempts the row is `Dead` and alerted |
-| `OrderCancelled` arrives before `OrderCreated` is handled | Same aggregate is processed in `Sequence` order, so it cannot; across aggregates no order is assumed |
+| `Orders.Cancelled` arrives before `Orders.Created` is handled | Same aggregate is processed in `Sequence` order, so it cannot; across aggregates no order is assumed |
 | The transaction rolls back | The outbox row rolls back with it; no phantom email for an order that does not exist |
 | An old event is replayed after the code changed | The handler reads the payload's own facts and stays idempotent; it does not recompute from today's prices |
 | Data at 100×: millions of outbox rows, 500 events/s | Partial indexes on pending rows only (`(AvailableAt, Sequence)` for the poll, `(AggregateId, Sequence)` for the `NOT EXISTS` ordering check), so `Done` rows cost nothing; delivered rows archived; the worker batches 100 per poll |

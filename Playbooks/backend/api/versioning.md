@@ -23,7 +23,7 @@
 
 - Mobile apps send `X-App-Version` and `X-App-Platform`; the API answers `426 APP_UPGRADE_REQUIRED` below `App.MinVersion.<Platform>` from `SystemSettings`, and the app shows an update screen. `mobile/force-update.md` extends this same `AppVersionGate` with an integer `X-App-Build` header: checked against `App.MinBuild.<Platform>` when present, falling back to the version check otherwise.
 - Old app versions stay supported for a stated window (e.g. 3 months after the replacing release), because store updates are slow.
-- Deprecated endpoints return `Deprecation: true` and `Sunset: <date>` headers; usage of deprecated endpoints is logged per app version so you know when it's safe to remove.
+- Deprecated endpoints return `Deprecation: @<unix seconds>` (RFC 9745) and `Sunset: <HTTP-date>` headers (`backend/api/api-deprecation-sunset.md`); usage of deprecated endpoints is logged per app version so you know when it's safe to remove.
 - New enum values that old apps can't render are mapped to a fallback for old versions, or the app is built to treat unknown values safely.
 
 ### Advanced — adds
@@ -59,9 +59,9 @@ export const AppVersionGate = createMiddleware<AppEnv>(async (c, Next) => {
   await Next()
 })
 
-export const Deprecated = (Sunset: string) => createMiddleware(async (c, Next) => {
+export const Deprecated = (Since: string, Sunset: string) => createMiddleware(async (c, Next) => {
   await Next()
-  c.header("Deprecation", "true")
+  c.header("Deprecation", `@${Math.floor(Date.parse(Since) / 1000)}`)
   c.header("Sunset", new Date(Sunset).toUTCString())
   c.get("Log").info({ Route: routePath(c, -1), AppVersion: (c.req.header("X-App-Version") ?? "").slice(0, 20) }, "deprecated route used")
 })

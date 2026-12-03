@@ -58,6 +58,8 @@
 CREATE INDEX CONCURRENTLY "IdxCustomersPrefix" ON "Customers" ("TenantId", "SearchText" COLLATE "C");
 ```
 
+The index is built by its own script outside `drizzle-kit migrate` (which runs pending files in one transaction, where `CONCURRENTLY` fails), and `pg_index.indisvalid` is checked afterwards: an invalid index is dropped and rebuilt.
+
 ```ts
 const EscapeLike = (S: string) => S.replace(/[\\%_]/g, "\\$&")
 

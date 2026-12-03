@@ -56,7 +56,7 @@
 
 ```markdown
 # <Client> · <Project> — on-call card
-Health: https://app.client.com/health · Uptime: <monitor link> · Errors: <tracker link>
+Health: https://app.client.com/ready (checks the database; `/health` is liveness only) · Uptime: <monitor link> · Errors: <tracker link>
 Coverage: Sun–Thu 09:00–18:00 Cairo (S1, S2) · Weekend: paid, S1 only
 Client contact for incidents: <name, phone> · Decision maker: <name>
 

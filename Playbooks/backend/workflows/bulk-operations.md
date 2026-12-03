@@ -24,8 +24,8 @@
 
 ### Standard — adds
 
-- "Select all by filter": the server counts the filter and returns `{ Count, ConfirmToken }`; the confirm call starts a job. The token binds the filter hash and an upper bound (`MaxId` or `CreatedAt <= StartedAt`) so rows created later are not touched.
-- Jobs: `BulkOperations(Id, TenantId, ActorId, Type, Filter, Status, Total, SucceededCount, FailedCount, LastId, ReportFileId)`; the POST returns `202 { OperationId }`; the client polls progress.
+- "Select all by filter": the server counts the filter and returns `{ Count, ConfirmToken }`; the confirm call starts a job. The token binds the filter hash and an upper bound (`MaxId` or `CreatedAt <= StartedAt`) so rows created later are not touched. Unchecking rows after "select all" sends `ExcludedIds` (uuids, at most 1,000, validated at the edge) with the confirm call; the job adds `"Id" <> ALL(…)` through `notInArray` and the token's count is reported minus the excluded rows that matched. More than 1,000 exclusions → `400 TOO_MANY_ITEMS`; the client falls back to explicit ids or a narrower filter.
+- Jobs: `BulkOperations(Id, TenantId, ActorId, Type, Filter, ExcludedIds uuid[], Status, Total, SucceededCount, FailedCount, LastId, ReportFileId)`; the POST returns `202 { OperationId }`; the client polls progress.
 - Chunks of 500 by keyset on `Id`; each chunk is one transaction that applies the guarded statement, records failures and moves `LastId` and the counters, so a retried chunk resumes after `LastId` and never counts twice.
 - One running operation per tenant and type: partial unique index `BulkOperations(TenantId, Type) WHERE "Status" IN ('Queued', 'Running', 'Cancelling')`; the insert that hits it → `409 BULK_IN_PROGRESS { OperationId }` of the running one.
 - The actor's permission is re-checked per chunk; revoked → remaining items fail `PERMISSION_REVOKED` and the operation ends `Failed`.

@@ -65,21 +65,21 @@ export async function RequestAccountDeletion(TenantId: string, UserId: string) {
     const [Created] = await Tx.insert(DeletionRequests)
       .values({ TenantId, UserId, Status: "Pending", ScheduledFor: sql`now() + make_interval(days => ${GetSetting("Auth.DeletionGraceDays")})` })
       .onConflictDoNothing({ target: DeletionRequests.UserId, where: sql`"Status" = 'Pending'` })
-      .returning({ ScheduledFor: DeletionRequests.ScheduledFor })
+      .returning({ Id: DeletionRequests.Id, ScheduledFor: DeletionRequests.ScheduledFor })
     if (!Created) {
       const [Existing] = await Tx.select({ ScheduledFor: DeletionRequests.ScheduledFor }).from(DeletionRequests)
         .where(and(eq(DeletionRequests.TenantId, TenantId), eq(DeletionRequests.UserId, UserId), eq(DeletionRequests.Status, "Pending")))
       return Existing
     }
     await Tx.update(RefreshTokens).set({ RevokedAt: sql`now()` }).where(and(eq(RefreshTokens.UserId, UserId), isNull(RefreshTokens.RevokedAt)))
-    await Tx.update(ApiKeys).set({ RevokedAt: sql`now()` }).where(and(eq(ApiKeys.TenantId, TenantId), eq(ApiKeys.CreatedBy, UserId), isNull(ApiKeys.RevokedAt)))
+    await Tx.update(ApiKeys).set({ RevokedAt: sql`now()` }).where(and(eq(ApiKeys.TenantId, TenantId), eq(ApiKeys.CreatedBy, UserId), isNull(ApiKeys.PrincipalId), isNull(ApiKeys.RevokedAt)))
     await Tx.update(UserDevices).set({ RevokedAt: sql`now()` }).where(and(eq(UserDevices.UserId, UserId), isNull(UserDevices.RevokedAt)))
     await Tx.update(Invitations).set({ Status: "Revoked" }).where(and(eq(Invitations.TenantId, TenantId), eq(Invitations.InvitedBy, UserId), eq(Invitations.Status, "Pending")))
     await Tx.delete(DeviceTokens).where(and(eq(DeviceTokens.TenantId, TenantId), eq(DeviceTokens.UserId, UserId)))
     await Tx.update(Users).set({ Status: "PendingDeletion", MarketingConsentAt: null }).where(and(eq(Users.TenantId, TenantId), eq(Users.Id, UserId)))
     await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "User.DeletionRequested", EntityType: "User", EntityId: UserId })
     await EnqueueMany(Tx, TenantId, [
-      { Name: "Billing.CancelAtPeriodEnd", Data: { UserId }, DedupeKey: `cancel-sub:${UserId}` },
+      { Name: "Billing.CancelAtPeriodEnd", Data: { UserId }, DedupeKey: `cancel-sub:${Created.Id}` },
       { Name: "Auth.DeletionScheduledEmail", Data: { UserId } },
     ])
     return Created

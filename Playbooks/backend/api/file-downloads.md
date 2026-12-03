@@ -100,7 +100,7 @@ ReportsRoutes.get("/orders.csv", Auth, Require("Orders.Export"), zValidator("que
 })
 ```
 
-The tenant id is captured before the stream starts, because `pull` runs outside the request's context (with RLS, each batch runs in the project's `WithTenant(TenantId, …)` transaction). The keyset is `(CreatedAt, Id)` on index `("TenantId", "CreatedAt", "Id")`, so each batch starts at `From` instead of scanning older rows; the cursor keeps `CreatedAt` as text so microseconds survive. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
+The tenant id is captured before the stream starts, because `pull` runs outside the request's context (with RLS, each batch runs in the project's `InTenant(TenantId, …)` (`backend/data/multi-tenancy.md`) transaction). The keyset is `(CreatedAt, Id)` on index `("TenantId", "CreatedAt", "Id")`, so each batch starts at `From` instead of scanning older rows; the cursor keeps `CreatedAt` as text so microseconds survive. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
 
 Other stacks: Node `res.attachment()` is not enough for Arabic names on old browsers, set `filename*` yourself; Laravel `response()->streamDownload()` with `chunkById`.
 

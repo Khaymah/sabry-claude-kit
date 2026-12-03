@@ -35,7 +35,7 @@
 - Resolution order is one function: tenant override, then global setting, then registry default.
 - A request or job reads its settings once at the start (snapshot), so one checkout never sees two values of one key.
 - Tenant-editable keys are a declared subset; platform keys are editable only by staff with the key's permission.
-- Every change writes history with who, when, old and new value (never the value for secrets) and triggers `NOTIFY` so every instance reloads.
+- Every change writes history with who, when, old and new value (never the value for secrets) and triggers `NOTIFY` on the `system_settings` channel (`pg_notify('system_settings', Key)`, `Stacks/Database.md`) so every instance reloads.
 - Each environment has its own database and so its own settings; a production copy into staging scrubs secrets and sets providers to sandbox mode.
 
 ### Advanced — adds

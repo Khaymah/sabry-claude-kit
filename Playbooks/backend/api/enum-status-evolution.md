@@ -20,7 +20,7 @@
 - Never integer codes whose meaning lives only in code, never translated labels in the column (`backend/data/i18n-content.md`).
 - Adding a value: deploy readers first (switches, mappings, report columns), then the migration that widens the `CHECK`, then the writer. A writer deployed before the migration fails with `23514` as a `500`.
 - Widening a `CHECK` on a big table: drop and add it `NOT VALID` in one migration, `VALIDATE CONSTRAINT` in the next, with `lock_timeout` set (`backend/data/migrations.md`).
-- Every partial index and partial unique index that lists statuses is reviewed when a value is added: decide whether the new value belongs in it, rebuild `CONCURRENTLY` before the first write (`backend/data/unique-business-keys.md`).
+- Every partial index and partial unique index that lists statuses is reviewed when a value is added: decide whether the new value belongs in it, rebuild `CONCURRENTLY` before the first write, in its own script outside `drizzle-kit migrate`'s transaction, with `indisvalid` checked (`backend/data/unique-business-keys.md`).
 - Code that branches on the enum uses an exhaustive `switch` with a `never` default, so adding a value fails the typecheck where a decision is needed.
 - Renaming never runs one `UPDATE … SET "Status" = 'New'` while old clients still send or expect the old value: add the new value, write it, backfill old rows in batches of a few thousand, keep reads mapping the old value, then remove it from the `CHECK` once a count shows zero.
 - Every query that filters by status keeps its tenant filter; status filters accept only allow-listed values.
