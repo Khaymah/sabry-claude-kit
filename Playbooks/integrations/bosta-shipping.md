@@ -27,10 +27,10 @@
 ### Standard — adds
 
 - Dedupe key: `<trackingNumber>:<state>:<timeStamp>` in `ProcessedWebhooks`; `timeStamp` is epoch milliseconds of the change and orders events by real time, not arrival.
-- Map `(type, state)` to our status through an explicit table: the same code means different things per type (41 is "out for delivery" on a deliver order and "heading back to you" on returns). Codes in the docs include 10 created, 20 route assigned, 21 picked up from business, 24 received at warehouse, 30 in transit between hubs, 41 picked up, 45 delivered, 46 returned to business, 47 exception, 48 terminated, 49 cancelled, 100 lost, 101 damaged, 102 investigation, 103 awaiting your action, 105 on hold. Unknown codes go to `IntegrationIssues`, never to a default status.
-- Exceptions (`state` 47) carry `exceptionCode` and `exceptionReason`: address or phone problems (5, 13, 14) open a task to contact the customer and update the address through Bosta; refusals (8) and out-of-coverage (12) start the return path (`domains/logistics/reverse-logistics.md`).
+- Map `(type, state)` to our status through an explicit table: the webhook `type` is a string (`SEND`, `EXCHANGE`, `CUSTOMER_RETURN_PICKUP`, `RTO`, `SIGN_AND_RETURN`, `FXF_SEND`) and a code can mean a different step per type (41 on `SEND` is out with the courier; on `RTO` the parcel is coming back to us). Codes in the docs include 10 pickup requested, 20 route assigned, 21 picked up from business, 24 received at warehouse, 30 in transit between hubs, 41 picked up, 45 delivered, 46 returned to business, 47 exception, 48 terminated, 49 cancelled, 60 returned to stock, 100 lost, 101 damaged, 102 investigation, 103 awaiting your action, 104 archived, 105 on hold. Unknown codes go to `IntegrationIssues`, never to a default status.
+- Exceptions (`state` 47) carry `exceptionCode` and `exceptionReason` (forward codes 1–14, return codes 20–30, plus 100/101): map each code from Bosta's current list to an action; address or phone problems open a task to contact the customer and update the address through Bosta, refusals and out-of-coverage start the return path (`domains/logistics/reverse-logistics.md`).
 - `cod` is reported on the delivered state; the job reads the delivery back (`GET` by tracking number) and compares the collected amount with our expected COD in minor units before writing a COD receivable; a mismatch is flagged.
-- `allowToOpenPackage: true` requires `deliveryImages` with 1–10 product photo URLs (error 2150 otherwise); prepaid parts go in `escrowInfo.amountToBeCollected` and are part of `cod`, not added to it.
+- `allowToOpenPackage: true` requires `deliveryImages` with 1–10 product photo URLs (an `ALLOW_TO_OPEN_THE_PACKAGE` entry; error 2150 otherwise); prepaid parts go in `escrowInfo.amountToBeCollected` and are part of `cod`, not added to it.
 - `deliveryPromiseDate` is a `DD-MM-YYYY` date with no time zone: store it as a Cairo calendar date (`backend/data/time-zones.md`).
 - After an ambiguous create failure, look the delivery up by our `businessReference` if Bosta's search offers it (check the API reference); otherwise stop and send the shipment to review (`domains/logistics/carrier-labels.md`).
 - No public rate limits found in the docs: at most 5 concurrent calls per connection, backoff on `429` and `5xx`.
@@ -53,7 +53,7 @@
 | District not served for drop-off | Refused before calling Bosta: `400 SHIPPING_ZONE_UNSERVED` (default code); the order can choose another carrier |
 | Delivered with `cod` 450 while we expected 500 EGP | Receivable recorded as 450 after the read-back, mismatch flagged for staff; the order is not marked fully paid |
 | Webhook names a `businessReference` of another tenant's shipment | Lookup with the connection's tenant finds nothing → anomaly, `200`, no change |
-| Exception 13 (address not clear) | Customer-contact task created once per delivery and attempt (`numberOfAttempts`), not once per duplicate webhook |
+| Exception whose code Bosta lists as an address problem | Customer-contact task created once per delivery and attempt (`numberOfAttempts`), not once per duplicate webhook |
 | Data at 100×: 30k deliveries in a sale week, 6 state changes each | About 180k webhooks; handler does one header compare, one insert, one enqueue; events table indexed `(TenantId, ShipmentId, OccurredAt)` |
 | Twice / parallel: create job retried after a timeout | Lookup by reference first, or review queue; never a blind second create |
 

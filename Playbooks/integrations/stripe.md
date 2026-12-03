@@ -68,7 +68,7 @@ export async function CreateStripeIntent(Conn: TConnection, Attempt: TPaymentAtt
     amount: Number(Attempt.AmountMinor),
     currency: Attempt.Currency.toLowerCase(),
     automatic_payment_methods: { enabled: true },
-    metadata: { TenantId: Attempt.TenantId, OrderId: Attempt.OrderId, AttemptId: Attempt.Id },
+    metadata: { TenantId: Attempt.TenantId, OrderId: Attempt.OrderId, AttemptId: Attempt.Id, MerchantOrderId: Attempt.MerchantOrderId },
   }, { idempotencyKey: `pi-${Attempt.Id}` })
   await db.update(PaymentAttempts).set({ ProviderOrderId: Intent.id })
     .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId), isNull(PaymentAttempts.ProviderOrderId)))
@@ -77,16 +77,18 @@ export async function CreateStripeIntent(Conn: TConnection, Attempt: TPaymentAtt
 
 export async function ApplyStripeEvent(TenantId: string, WebhookId: string) {
   const Hook = await LoadProcessedWebhook(TenantId, WebhookId)
+  if (!Hook.Type.startsWith("payment_intent.")) return "NotHandledHere"
   const Conn = await LoadConnection(TenantId, Hook.ConnectionId)
   const Intent = await StripeClientFor(Conn).paymentIntents.retrieve(Hook.ObjectId)
-  await ApplyPaymentResult({
-    TenantId, MerchantOrderId: Intent.metadata.AttemptId, TransactionId: Intent.id,
+  if (Intent.status !== "succeeded" && Intent.status !== "canceled") return "StillPending"
+  return ApplyPaymentResult({
+    TenantId, MerchantOrderId: Intent.metadata.MerchantOrderId, TransactionId: Intent.id,
     Success: Intent.status === "succeeded", AmountMinor: BigInt(Intent.amount_received), Currency: Intent.currency.toUpperCase(),
   }, new Date())
 }
 ```
 
-`Number(Attempt.AmountMinor)` is safe only because the attempt amount is validated below Stripe's maximum charge at the edge; the SDK takes a JS number. `StripeClientFor` builds the SDK client with the connection's secret key, pinned `apiVersion`, `maxNetworkRetries: 2` and a timeout; it is cached per connection, and its error mapper turns Stripe's idempotency-key mismatch error into `409 PAYMENT_ATTEMPT_STALE` and auth errors into `NeedsAttention` on the connection. The webhook route verifies with `stripe.webhooks.constructEventAsync(Raw, Header, Secret)` and stores `event.id`, the type and `data.object.id` (`ObjectId`). `ApplyPaymentResult` is the guarded transition of `domains/payments-egypt/gateway-checkout.md`; `metadata.AttemptId` is trusted only because we just read it from Stripe with our own key.
+`Number(Attempt.AmountMinor)` is safe only because the attempt amount is validated below Stripe's maximum charge at the edge; the SDK takes a JS number. `StripeClientFor` builds the SDK client with the connection's secret key, pinned `apiVersion`, `maxNetworkRetries: 2` and a timeout; it is cached per connection, and its error mapper turns Stripe's idempotency-key mismatch error into `409 PAYMENT_ATTEMPT_STALE` and auth errors into `NeedsAttention` on the connection. The webhook route verifies with `stripe.webhooks.constructEventAsync(Raw, Header, Secret)` and stores `event.id`, the type and `data.object.id` (`ObjectId`). `ApplyPaymentResult` is the guarded transition of `domains/payments-egypt/gateway-checkout.md` and looks the attempt up by `(TenantId, MerchantOrderId)`, so `metadata.MerchantOrderId` (trusted only because we just read it from Stripe with our own key) must be the attempt's `MerchantOrderId`, not its row id. A declined card leaves the PaymentIntent in `requires_payment_method` (the customer may retry on it), so only `succeeded` and `canceled` are final here; `processing` and `requires_action` stay `Pending`. Charge, refund and dispute events go to their own handlers.
 
 Other stacks: every official Stripe SDK takes an idempotency key per request and verifies webhooks with the same three inputs.
 

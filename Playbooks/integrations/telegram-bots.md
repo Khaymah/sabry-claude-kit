@@ -20,7 +20,7 @@
 - Webhook: `setWebhook` with `url = https://<our host>/webhooks/telegram/<ConnectionId>`, a random `secret_token` (1–256 chars of `A-Z a-z 0-9 _ -`) stored per connection, and `allowed_updates` listing only the update types we handle. Every request compares `X-Telegram-Bot-Api-Secret-Token` in constant time after a length check; missing or wrong → `401`, nothing stored.
 - Dedupe on `update_id` per connection: insert into `ProcessedWebhooks (Provider, ConnectionId, EventId)` and answer `200` quickly; the job does the work. Telegram retries unacknowledged updates and keeps them for at most 24 hours.
 - Ids (`chat.id`, `from.id`) can exceed 32 bits (up to 52 significant bits per the docs): store as `bigint`, never an `int` column (a JS `number` holds 52 bits exactly).
-- Account linking: we issue a one-time random token (stored hashed, 15-minute expiry, tied to our `UserId` and tenant) and show `https://t.me/<bot>?start=<token>`; the bot's `/start <token>` consumes it with a conditional update and stores `(ConnectionId, ChatId) → UserId`. A chat is never linked by phone or user name typed in the chat.
+- Account linking: we issue a one-time random token (32 random bytes as base64url, 43 chars, inside Telegram's 64-character `A-Z a-z 0-9 _ -` limit for `start`; stored hashed, 15-minute expiry, tied to our `UserId` and tenant) and show `https://t.me/<bot>?start=<token>`; the bot's `/start <token>` consumes it with a conditional update and stores `(ConnectionId, ChatId) → UserId`. A chat is never linked by phone or user name typed in the chat.
 - Text sent with `parse_mode` escapes user data for that mode (MarkdownV2 reserves many characters; HTML needs `&`, `<`, `>`); or send plain text with no `parse_mode`. Messages are 1–4096 characters: longer ones are split or trimmed.
 
 ### Standard — adds
@@ -65,9 +65,10 @@ TelegramRoutes.post("/webhooks/telegram/:ConnectionId", bodyLimit({ maxSize: 256
   const ConnectionId = C.req.param("ConnectionId")
   if (!z.uuid().safeParse(ConnectionId).success) return C.body(null, 404)
   const Conn = await FindActiveConnection("Telegram", ConnectionId)
+  if (!Conn) return C.body(null, 404)
   const Given = Buffer.from(C.req.header("X-Telegram-Bot-Api-Secret-Token") ?? "")
-  const Expected = Buffer.from(Conn?.Secrets.WebhookSecret ?? "")
-  if (!Conn || Given.length !== Expected.length || !timingSafeEqual(Given, Expected)) return C.body(null, 401)
+  const Expected = Buffer.from(Conn.Secrets.WebhookSecret)
+  if (Given.length !== Expected.length || !timingSafeEqual(Given, Expected)) return C.body(null, 401)
   const Parsed = TelegramUpdate.safeParse(await C.req.json().catch(() => null))
   if (!Parsed.success) return C.body(null, 200)
   const [Row] = await db.insert(ProcessedWebhooks)
@@ -78,7 +79,7 @@ TelegramRoutes.post("/webhooks/telegram/:ConnectionId", bodyLimit({ maxSize: 256
 })
 ```
 
-`FindActiveConnection` loads the connection by id and provider and decrypts its secrets; an unknown id gives the same `401` as a wrong secret. A malformed update is acknowledged with `200` and counted, because a non-`200` makes Telegram resend it for 24 hours. Ids of up to 52 significant bits fit exactly in a JS `number`, so parsing is safe; the column is still `bigint`, because an `int` overflows. `HandleUpdate` replies through the paced send queue, never inline.
+`FindActiveConnection` loads the connection by id and provider and decrypts its secrets; an unknown connection id is `404` before the body is read, as in `security/incoming-webhook-verification.md`. A malformed update is acknowledged with `200` and counted, because a non-`200` makes Telegram resend it for 24 hours. Ids of up to 52 significant bits fit exactly in a JS `number`, so parsing is safe; the column is still `bigint`, because an `int` overflows. `HandleUpdate` replies through the paced send queue, never inline.
 
 ## Verify
 

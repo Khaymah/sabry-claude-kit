@@ -1,6 +1,6 @@
 # Aramex and DHL
 
-- **Situation:** international or Gulf shipping with Aramex or DHL Express from Egypt: creating shipments and AWBs through their APIs, "the API said 200 but no shipment was created", tracking without webhooks, DHL's tracking quota of a few hundred calls a day, customs data for exports, test credentials that behave differently from live.
+- **Situation:** international or Gulf shipping with Aramex or DHL Express from Egypt: creating shipments and AWBs through their APIs, "the API said 200 but no shipment was created", tracking by polling or DHL's push subscription, DHL's tracking quota of a few hundred calls a day, customs data for exports, test credentials that behave differently from live.
 - **Skip when:** local Egyptian delivery with Bosta (`integrations/bosta-shipping.md`) or labels made by hand on the carrier portal. Carrier-neutral label lifecycle: `domains/logistics/carrier-labels.md`; tracking state rules: `domains/logistics/tracking-status.md`.
 - **Decision:** each carrier is an adapter behind the carrier port; a carrier response is successful only when its own error flag says so (Aramex returns `HasErrors` and notifications inside a normal HTTP response), our shipment id goes in the carrier's reference field, labels are stored at creation, and tracking is a polling job that spends a per-carrier daily call budget on non-final shipments by priority instead of polling everything. Endpoints, quotas and field names below were checked where the carriers' public pages allowed in late 2026; much of it sits in account-specific manuals, so confirm with the client's carrier account manager and the current docs. Names are defaults when the project has its own.
 
@@ -25,8 +25,8 @@
 
 ### Standard — adds
 
-- Tracking has no push in the standard APIs we checked: a polling job per carrier reads non-final shipments by priority (out for delivery and customs holds first, then older than 24 h silent), at most once per shipment per window, and stops at final states.
-- DHL Shipment Tracking (Unified) API, `https://api-eu.dhl.com/track/shipments`, starts at 250 calls per day and at most one call every 5 seconds per DHL's portal; higher quotas are granted to direct DHL customers on request. The job keeps a daily counter per API key and leaves 10% for on-demand "track now" clicks; `429` stops the run until the next window.
+- DHL offers a Shipment Tracking Unified Push API (subscription, access on request): use it where granted, with the same verify-record-enqueue webhook handler. Otherwise, and for Aramex, a polling job per carrier reads non-final shipments by priority (out for delivery and customs holds first, then older than 24 h silent), at most once per shipment per window, and stops at final states.
+- DHL Shipment Tracking (Unified) API, `https://api-eu.dhl.com/track/shipments` with the key in the `DHL-API-Key` header, starts at 250 calls per day and at most one call every 5 seconds per DHL's portal, a tier DHL calls unsuitable for production; higher quotas are granted per use case on request. The job keeps a daily counter per API key and leaves 10% for on-demand "track now" clicks; `429` stops the run until the next window.
 - The DHL Express test environment also has a small daily cap (500 service calls per the MyDHL docs at the time of writing): CI uses recorded fixtures (`quality/testability/mocking-providers.md`), not the carrier.
 - Customs for exports: every line has an HS code, description in English, quantity, unit value and currency, country of origin; declared value comes from our order lines in minor units, formatted per the carrier; the Incoterm (`DAP` receiver pays duties, `DDP` shipper pays) is chosen per order and shown to the customer.
 - Weights and dimensions in the carrier's units with dimensional weight computed as the carrier's contract states; the rate quote is stored with the shipment and compared with the invoice later.
@@ -53,7 +53,7 @@
 | Scan event `2026-03-27T10:00:00+03:00` from Riyadh | Stored as `07:00Z` with the original string; Cairo display uses `DayBounds` |
 | Test credentials used against the production path | Auth fails → `PROVIDER_CONFIG_INVALID`, connection `NeedsAttention`; no retry storm |
 | Staff of tenant A request the label of tenant B's shipment | `404`; no carrier call |
-| Data at 100×: 50k international shipments a month | Creation jobs at carrier-safe concurrency; tracking needs an upgraded quota or the carrier's bulk tracking; polling reads due shipments from a partial index `(Carrier, NextPollAt) WHERE "Status" NOT IN ('Delivered', 'Cancelled', 'Returned')` |
+| Data at 100×: 50k international shipments a month | Creation jobs at carrier-safe concurrency; tracking needs an upgraded quota or the carrier's bulk tracking; polling reads due shipments from a partial index `("ConnectionId", "NextPollAt") WHERE "Status" NOT IN ('Delivered', 'Cancelled', 'Returned')`, with the status list written as literals in the query so a prepared (generic) plan still matches the index |
 | Twice / parallel: the create job runs twice after a worker crash | `singletonKey = ShipmentId` on an `exclusive` queue plus the guarded `Requested → Creating` update: one carrier call |
 
 ## Example — Standard, TypeScript
@@ -78,15 +78,15 @@ export async function PollDhlTracking(TenantId: string, ConnectionId: string) {
   if (Budget <= 0) return
   const Due = await db.select({ Id: Shipments.Id, TrackingNumber: Shipments.TrackingNumber }).from(Shipments)
     .where(and(eq(Shipments.TenantId, TenantId), eq(Shipments.ConnectionId, ConnectionId), lte(Shipments.NextPollAt, new Date()),
-      notInArray(Shipments.Status, ["Delivered", "Cancelled", "Returned"])))
+      sql`${Shipments.Status} NOT IN ('Delivered', 'Cancelled', 'Returned')`))
     .orderBy(asc(Shipments.PollPriority), asc(Shipments.NextPollAt)).limit(Budget)
-  for (const S of Due) {
-    await Boss.send("Dhl.TrackOne", { TenantId, ShipmentId: S.Id }, { startAfter: 5 })
+  for (const [I, S] of Due.entries()) {
+    await Boss.send("Dhl.TrackOne", { TenantId, ShipmentId: S.Id }, { startAfter: I * 5 })
   }
 }
 ```
 
-`TakeDailyBudget` atomically reserves the calls left for today on the connection (90% for the poller, the rest for on-demand) with a conditional `UPDATE … WHERE "Used" + $n <= "Limit"`; the `Dhl.TrackOne` queue runs with concurrency 1 and a 5-second pace to respect DHL's per-call spacing. `CarrierValidationError` is not retried by the create job (`domains/logistics/carrier-labels.md`). `MapAramexCodes` turns notification codes into our codes; unknown codes keep the carrier's message for staff.
+`TakeDailyBudget` atomically reserves the calls left for today on the connection (90% for the poller, the rest for on-demand) with a conditional `UPDATE … WHERE "Used" + $n <= "Limit"`; jobs are spaced 5 seconds apart by `startAfter` and the `Dhl.TrackOne` queue runs with concurrency 1, respecting DHL's per-call spacing; the status list is a literal because PostgreSQL cannot match a partial index against bound parameters in a generic plan (checked on PG16). `CarrierValidationError` is not retried by the create job (`domains/logistics/carrier-labels.md`). `MapAramexCodes` turns notification codes into our codes; unknown codes keep the carrier's message for staff.
 
 Other stacks: Aramex also offers SOAP endpoints; the same `HasErrors` rule applies to the SOAP response.
 

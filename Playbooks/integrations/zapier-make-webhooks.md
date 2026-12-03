@@ -24,12 +24,12 @@
 
 ### Standard — adds
 
-- REST hooks: `POST /hooks` with `{ Event, TargetUrl }` creates an `IntegrationHooks (Id, TenantId, ApiKeyId, Platform, Event, TargetUrlEnc, Status)` row and returns its id; `DELETE /hooks/:Id` removes it. Zapier calls subscribe each time a Zap is turned on (with a per-Zap target URL) and unsubscribe when it is turned off or deleted; Zap drafts may subscribe too, so unused hooks are cleaned up.
+- REST hooks: `POST /hooks` with `{ Event, TargetUrl }` creates an `IntegrationHooks (Id, TenantId, ApiKeyId, Platform, Event, TargetUrlEnc, Status)` row and returns its id; `DELETE /hooks/:Id` removes it. Zapier calls subscribe when a Zap is turned on (with a per-Zap target URL) and unsubscribe when it is turned off or deleted; hooks with no delivery accepted for 30 days are reviewed and cleaned up.
 - Target URLs are a credential (anyone with them can inject into the Zap): stored encrypted, never logged, never shown back in full.
 - Target URL hosts are restricted to the platforms' webhook hosts from configuration (Zapier's and Make's hook domains), HTTPS only, checked on subscribe and on every send (`security/ssrf.md`); anything else is `400 VALIDATION_FAILED`.
 - Delivery uses the outgoing webhook machinery (outbox row in the business transaction, one delivery per hook, retries with backoff), signed as usual even if the platform ignores signatures.
-- Gone hooks: when the platform answers that the hook no longer exists (`410 Gone` from Zapier's target URLs per its REST hook docs; check the current behaviour), mark the row `Removed` and stop; repeated `404` for a week does the same.
-- Make custom webhooks answer `200 Accepted`, `400 Queue is full` and `429` when rate-limited (Make documents a per-webhook rate of a few hundred requests per 10 seconds) and accept up to 5 MB per payload: treat `400 Queue is full` and `429` as retryable with backoff, cap payloads well below 5 MB, and send ids plus a summary rather than whole documents.
+- Gone hooks: when the platform answers that the hook no longer exists (`410 Gone` from Zapier's target URLs, per its REST hook docs), mark the row `Removed` and stop; repeated `404` for a week does the same.
+- Make custom webhooks answer `200 Accepted`, `400 Queue is full` (the queue size depends on the client's plan) and `429` when rate-limited (Make's help documents up to 300 incoming requests per 10 seconds): treat `400 Queue is full` and `429` as retryable with backoff and pace deliveries per Make host under that rate. Make's payload limit is not stated on its webhook page: keep payloads small (under 1 MB) by sending ids plus a summary rather than whole documents.
 - Deleting or revoking the API key disables its hooks in the same transaction.
 - Sample data for the platform editors comes from a "perform list" call returning the tenant's own latest items, or a static sample when the tenant has none; never another tenant's data.
 
@@ -51,10 +51,10 @@
 | Polling trigger for a tenant with 2 million contacts | Returns the newest 100 by an index on `(TenantId, CreatedAt DESC, Id DESC)`; never a full scan or `COUNT(*)` |
 | Updated-item trigger for a record edited 3 times between polls | Only the latest version is returned (one `id = Id-Version`); earlier versions are not replayed |
 | Make answers `400 Queue is full` | Delivery retried with backoff; after the retry budget it lands in dead letters with the platform's message |
-| Payload would be 7 MB (an order with 3,000 lines) | Trimmed to ids and totals plus a link the platform fetches through the API with the key |
+| Payload would be 7 MB (an order with 3,000 lines), over our 1 MB delivery cap | Trimmed to ids and totals plus a link the platform fetches through the API with the key |
 | Revoked API key, hooks still active | Revocation disables its hooks in the same transaction; next send is skipped |
 | Data at 100×: 5,000 tenants with 3 hooks each, 20 events per second | Fan-out per event is one indexed lookup on `(TenantId, Event) WHERE "Status" = 'Active'`; deliveries are outbox jobs with per-host concurrency, not inline HTTP calls |
-| Twice / parallel: Zapier calls subscribe twice for one Zap (editor and activation) | Unique `(TenantId, Event, TargetUrlHash)`: the second returns the same hook id |
+| Twice / parallel: a subscribe retried after a timeout, or two subscribes for one target URL at once | Unique `(TenantId, Event, TargetUrlHash)`: the second returns the same hook id |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -81,8 +81,10 @@ HooksRoutes.post("/hooks", RequireApiKeyScope("hooks:write"), async (C) => {
 
 HooksRoutes.delete("/hooks/:Id", RequireApiKeyScope("hooks:write"), async (C) => {
   const Key = C.get("ApiKey")
+  const HookId = z.uuid().safeParse(C.req.param("Id"))
+  if (!HookId.success) throw new AppError("HOOK_NOT_FOUND", 404)
   const [Row] = await db.update(IntegrationHooks).set({ Status: "Removed" })
-    .where(and(eq(IntegrationHooks.Id, C.req.param("Id")), eq(IntegrationHooks.TenantId, Key.TenantId))).returning({ Id: IntegrationHooks.Id })
+    .where(and(eq(IntegrationHooks.Id, HookId.data), eq(IntegrationHooks.TenantId, Key.TenantId))).returning({ Id: IntegrationHooks.Id })
   if (!Row) throw new AppError("HOOK_NOT_FOUND", 404)
   return C.body(null, 204)
 })

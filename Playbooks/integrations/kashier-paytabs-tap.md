@@ -19,10 +19,10 @@
 - Kashier order hash (hosted page): HMAC-SHA256, hex, of the path `/?payment=<mid>.<orderId>.<amount>.<currency>` (plus `.<customerReference>` when used) with the Payment API Key, computed on our server from our order; test the implementation with the sample vector in Kashier's hashing docs before going live.
 - Kashier webhooks: sort `data.signatureKeys` alphabetically, build `key=value` pairs from `data` with only the values URL-encoded, join with `&`, HMAC-SHA256 with the Payment API Key (not the Secret Key), compare hex (case-insensitive, constant time) with `x-kashier-signature`. Act on `status`, `amount`, `currency` and `merchantOrderId` only when each is listed in `signatureKeys`.
 - PayTabs: every API call goes to the host of the profile's region (`https://secure-egypt.paytabs.com` for Egypt; other regions have their own); a wrong host fails authentication. The server key goes in the `authorization` header; `profile_id` and `cart_id` in the body.
-- PayTabs IPN and callback: HMAC-SHA256 of the **raw** body with the profile's server key, lowercase hex, compared with the `Signature` header in constant time. The browser return post is signed differently and is a hint only.
-- Tap: `Authorization: Bearer <secret key>`; webhook `hashstring` = HMAC-SHA256 with the secret key over `x_id<id>x_amount<amount>x_currency<currency>x_gateway_reference<ref>x_payment_reference<ref>x_status<status>x_created<created>` for charges, authorizes and refunds (invoices use their own list), with `amount` formatted to 2 decimals for EGP, SAR, AED, USD and 3 for KWD, BHD, OMR, JOD, and an empty value when `gateway_reference` is missing.
+- PayTabs IPN and callback: HMAC-SHA256 of the **raw** body with the profile's server key, lowercase hex, compared with the `Signature` header in constant time. The browser return post is signed differently and is a hint only; PayTabs notes that PayLinks and dashboard invoices may sign with another key than the profile's, so test each channel you use.
+- Tap: `Authorization: Bearer <secret key>`; webhook `hashstring` = HMAC-SHA256 with the secret key over `x_id<id>x_amount<amount>x_currency<currency>x_gateway_reference<ref>x_payment_reference<ref>x_status<status>x_created<created>` for charges, authorizes and refunds (`created` is `transaction.created` for charges and authorizes, the refund's own `created` for refunds; invoices use their own list), with `amount` formatted to 2 decimals for EGP, SAR, AED, USD and 3 for KWD, BHD, OMR, JOD, and an empty value when `gateway_reference` is missing.
 - All three take or return amounts in major units: the adapter formats `TotalMinor` with the currency exponent (`backend/data/money.md`) and parses responses back with `ToMinor`; a value with more decimals than the currency allows is a mismatch, never rounded.
-- Our unique attempt id is the provider's order reference (`merchantOrderId` for Kashier, `cart_id` for PayTabs, 1–64 chars and unique per merchant, our reference fields for Tap); one per attempt, never reused for a changed amount.
+- Our unique attempt id is the provider's order reference (`merchantOrderId` for Kashier, `cart_id` for PayTabs (length limit per its docs), our reference fields for Tap); one per attempt, never reused for a changed amount.
 
 ### Standard — adds
 
@@ -84,7 +84,7 @@ export function TapHashValid(Charge: TTapCharge, Header: string, SecretKey: stri
 
 ## Verify
 
-- [ ] `[M]` Kashier's documented hash sample (`/?payment=mid-0-1.99.20.EGP` with key `11111`) yields the documented digest.
+- [ ] `[M]` Kashier's documented hash sample (`/?payment=mid-0-1.99.20.EGP` with key `11111`) yields `606a8a1307d64caf4e2e9bb724738f115a8972c27eccb2a8acd9194c357e4bec`.
 - [ ] `[M]` A PayTabs IPN with one byte changed returns 401; a Tap webhook with the amount `12.5` instead of `12.500` for KWD fails.
 - [ ] `[S]` A signed success callback whose status API answer is "failed" does not mark the order paid.
 - [ ] `[S]` A test-mode Kashier event sent to a live connection changes nothing.

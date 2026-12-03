@@ -20,13 +20,13 @@
 - Send from a job after the business transaction commits (`architecture/events-side-effects.md`), with the delivery deduplicated per `(EventId, ConnectionId)` so a retried job never posts twice.
 - Message text is built from our data with escaping for the platform's markup (Slack `mrkdwn` `&`, `<`, `>`; Teams Adaptive Card text): user-supplied names cannot inject links or mentions such as `<!channel>`.
 - Send only what the channel's audience may see: amounts and customer names follow the tenant's setting; personal data stays out by default (`security/personal-data.md`).
-- A `4xx` that means the destination is gone (`404`, Slack `channel_not_found`, `invalid_token`, `account_inactive`) sets the connection `NeedsAttention` and stops retries.
+- A `4xx` that means the destination is gone (`404`, Slack `channel_not_found`, `not_in_channel`, `invalid_auth`, `token_revoked`, `account_inactive`; `invalid_token` or `no_service` from an incoming webhook) sets the connection `NeedsAttention` and stops retries.
 
 ### Standard — adds
 
 - Slack Web API with a bot token (`chat.postMessage` to a channel id) when we need to update or thread messages; store the returned `ts` with our record to edit it later (`chat.update`) instead of posting a new message per status.
 - Slack limits: `chat.postMessage` about one message per second per channel with short bursts, incoming webhooks about one request per second; a `429` carries `Retry-After` in seconds and applies to that method and workspace. Queue per channel with concurrency 1, and collapse bursts into a digest ("12 new orders") when a channel's queue grows past a threshold.
-- Microsoft retired Office 365 connectors in Teams in 2026 (Microsoft's message center scheduled the shutdown for May 2026); new Teams posts use a Workflows (Power Automate) webhook that accepts an Adaptive Card, or a bot. Messages show the Workflows bot identity and private-channel support was limited: check the current status before promising either.
+- Microsoft retired Office 365 connectors in Teams in 2026 (message center item MC1181996 scheduled the shutdown for 18–22 May 2026); new Teams posts use a Workflows (Power Automate) webhook that accepts an Adaptive Card, or a bot. Messages show the Workflows bot identity and private-channel support was limited: check the current status before promising either.
 - Teams payloads are Adaptive Cards inside the envelope the workflow expects; keep cards small and test each template in the client's tenant.
 - Slack's `ok: false` responses come with HTTP `200` on the Web API: read `ok` and `error`, map errors to our codes.
 
@@ -50,7 +50,7 @@
 | Tenant A's event routed with tenant B's connection id in a misconfigured rule | Rules and connections both filter by the event's `TenantId`; the cross-tenant rule matches nothing |
 | Slack returns `200` with `ok: false, error: "channel_not_found"` | Connection `NeedsAttention`; no retry loop |
 | Data at 100×: 2,000 tenants, 50 notifications per second overall | One job per message, queue keyed by destination with concurrency 1 each and a global cap; dedupe index `(EventId, ConnectionId)` |
-| Twice / parallel: the same event's job retried after a timeout on Slack's side | Dedupe row exists with the stored `ts` → `chat.update` instead of a second post; without a stored `ts` the delivery is marked `Ambiguous` and not reposted |
+| Twice / parallel: the same event's job retried after a timeout on Slack's side | The delivery row is no longer `Queued`, so the conditional `Queued` → `Sending` update matches nothing and the retry posts nothing; a crash mid-post leaves `Sending`, which the sweeper marks `Ambiguous`, never reposted |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -78,7 +78,7 @@ export async function PostToSlack(TenantId: string, DeliveryId: string) {
   const Reply = SlackReply.parse(await Res.json())
   if (!Reply.ok) {
     await MarkDeliveryFailed(TenantId, D.Id, Reply.error ?? "unknown")
-    if (["channel_not_found", "invalid_auth", "account_inactive", "not_in_channel"].includes(Reply.error ?? "")) await MarkNeedsAttention(TenantId, Conn.Id)
+    if (["channel_not_found", "invalid_auth", "token_revoked", "account_inactive", "not_in_channel"].includes(Reply.error ?? "")) await MarkNeedsAttention(TenantId, Conn.Id)
     return
   }
   await db.update(ChatDeliveries).set({ Status: "Sent", ProviderTs: Reply.ts }).where(and(eq(ChatDeliveries.Id, D.Id), eq(ChatDeliveries.TenantId, TenantId)))

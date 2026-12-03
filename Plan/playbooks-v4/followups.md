@@ -246,3 +246,6 @@
 - (rv:comm1) OWNER: Accountant: on a refused second COD parcel, the shipping share not collected — write off or charge; invoice bills shipping as charged
 - (rv:comm1) OWNER: Lawyer: whether refund store credit may expire; notice period before a subscription price change; consumer-protection wording for late pre-orders and cancel-with-refund
 - (rv:comm1) OWNER: Owner: per-customer flash-sale limit keyed on phone (also for logged-in customers) — confirm
+- (rv:integ1) domains/payments-egypt/gateway-checkout.md: PaymentAttempts status list lacks 'Submitted' (wallet token claimed, used by apple-google-pay.md)
+- (rv:integ1) backend/api/error-format.md: register PAYMENT_ATTEMPT_ALREADY_SUBMITTED (409), WOO_BACKFILL_TOO_LARGE, PAYMENT_ATTEMPT_STALE, PROVIDER_CONFIG_INVALID, CONNECTION_INSECURE_STORE, SHEET_HEADER_MISSING
+- (rv:integ1) security/incoming-webhook-verification.md or backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks Type and ObjectId columns used by stripe.md and shopify-sync.md are not in the shared definition

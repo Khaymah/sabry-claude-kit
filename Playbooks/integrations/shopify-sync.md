@@ -32,7 +32,7 @@
 - Throttling is by query cost per app and store: read `extensions.cost` (`requestedQueryCost`, `actualQueryCost`, `throttleStatus.currentlyAvailable`, `restoreRate`), keep a per-store token bucket below it, and back off when Shopify answers with a throttle error (check the current error code in the docs). Restore rates in late 2026: 100 points/s Standard, 200 Advanced, 1,000 Plus; one query may cost at most 1,000 points.
 - Pages are at most 250 nodes, cursor-based (`pageInfo.hasNextPage`, `endCursor`); arrays stop at 25,000 objects and pagination is not a snapshot, so full scans sort by `ID` and anything larger uses a bulk operation.
 - Backfill job every 15 minutes per store: query orders with `updated_at:>'<watermark minus 5 minutes>'`, sorted by `UPDATED_AT`, and upsert the same way as webhooks; the watermark advances only after the page commits.
-- Stock push: one `InventoryItem` per variant and one level per `Location`; map our warehouses to locations in `ExternalRefs`. Call `inventorySetQuantities` with `@idempotent(key: …)` (required from 2026-04) and `changeFromQuantity` (the value we last read); on a compare mismatch re-read, re-ingest pending orders, recompute and retry once. The idempotency key is derived from our stock movement id, so a retried job never applies twice.
+- Stock push: one `InventoryItem` per variant and one level per `Location`; map our warehouses to locations in `ExternalRefs`. Call `inventorySetQuantities` with `@idempotent(key: …)` (required from 2026-04) and `changeFromQuantity` (the value we last read; it replaced `compareQuantity` in 2026-04); on `CHANGE_FROM_QUANTITY_STALE` re-read, re-ingest pending orders, recompute and retry once. The idempotency key is derived from our stock movement id, so a retried job never applies twice.
 - `app/uninstalled` sets the connection `Disconnected`; the privacy webhooks (`customers/data_request`, `customers/redact`, `shop/redact`) are handled by `security/data-subject-requests.md`.
 
 ### Advanced — adds
@@ -52,7 +52,7 @@
 | Valid webhook whose `X-Shopify-Shop-Domain` is another tenant's store | Anomaly recorded, `200`, no data written; the tenant is the URL's connection |
 | Our endpoint down for 4 hours during a sale | Subscription may be deleted after 8 failures; the backfill poller catches the orders; a daily job re-creates missing subscriptions |
 | Order total `"1250.50"` EGP, presentment in USD | `TotalMinor = 125050` from `shopMoney`; the USD figures are display only |
-| Stock push while Shopify just sold one unit | `changeFromQuantity` mismatch → re-read, ingest the sale, push the recomputed value; never an absolute overwrite of a sale |
+| Stock push while Shopify just sold one unit | `CHANGE_FROM_QUANTITY_STALE` → re-read, ingest the sale, push the recomputed value; never an absolute overwrite of a sale |
 | Pinned version retired, Shopify answers on a newer one | `X-Shopify-API-Version` differs → alert; Zod parsing of the response quarantines changed shapes in `IntegrationIssues` |
 | Data at 100×: 200k variants on first connect | One bulk operation and a JSONL stream, upserts in batches of 500 with one `inArray` lookup of `ExternalRefs` per batch; never 800 paged queries at 250 |
 | Data at 100×: 60 order webhooks/s on a sale day | Handler does HMAC, one insert, one enqueue; jobs per store limited by the cost bucket; p95 handler time under 50 ms |
@@ -92,7 +92,7 @@ export async function PushLevel(Conn: TConnection, Movement: { Id: string; ItemG
 }
 ```
 
-`FindActiveConnection` loads and decrypts the row (`integrations/per-tenant-connections-credentials.md`); a public app uses its one client secret for every store, a custom app has one per store. `ShopifyGraphql` goes through `OutboundFetch` with the pinned version, reads `extensions.cost` into the store's bucket and maps `userErrors` codes to `PROVIDER_REJECTED`; the compare-mismatch code is handled by the caller as described above. `ProcessedWebhooks` here also carries a `Type` column.
+`FindActiveConnection` loads and decrypts the row (`integrations/per-tenant-connections-credentials.md`); a public app uses its one client secret for every store, a custom app has one per store. `ShopifyGraphql` goes through `OutboundFetch` with the pinned version, reads `extensions.cost` into the store's bucket and maps `userErrors` codes to `PROVIDER_REJECTED` except `CHANGE_FROM_QUANTITY_STALE`, which the caller handles by re-reading as described above. `ProcessedWebhooks` here also carries a `Type` column.
 
 Other stacks: the official `@shopify/shopify-api` library verifies webhooks the same way; keep it inside the adapter folder.
 

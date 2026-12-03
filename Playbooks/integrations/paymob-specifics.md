@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - Accounts are per region (Paymob has no global account); each region has its own host (Egypt `accept.paymob.com`; KSA, UAE and Oman have their own). The connection stores the region; test and live share the regional host and differ by keys and integration ids.
-- Credentials and where they go: secret key in `Authorization: Token <secret key>` for intention, refund, void and capture; public key only in the browser (Unified Checkout URL or Pixel); API key only to get an auth token (`POST api/auth/tokens`) for inquiry, QuickLink and subscription APIs; HMAC secret only for verifying callbacks. Only the main dashboard user sees the HMAC secret.
-- Create the intention with `POST v1/intention/`: `amount` in cents (EGP piasters, our `TotalMinor`), `currency` matching the integration, `payment_methods` as **integer** integration ids of the connection's mode, `items` whose amounts sum exactly to `amount` (item `name` ≤ 50 chars), `billing_data` with `phone_number`, `special_reference` = our `PaymentAttempts.MerchantOrderId`, `notification_url` with our connection id in the path.
+- Credentials and where they go: secret key in `Authorization: Token <secret key>` for intention, refund, void and capture; public key only in the browser (Unified Checkout URL or Pixel); API key only to get an auth token (`POST api/auth/tokens`) for inquiry, QuickLink and subscription APIs; HMAC secret only for verifying callbacks.
+- Create the intention with `POST v1/intention/`: `amount` in cents (EGP piasters, our `TotalMinor`), `currency` matching the integration, `payment_methods` as **integer** integration ids of the connection's mode, `items` whose amounts sum exactly to `amount` (item `name` ≤ 50 chars), `billing_data` with `phone_number`, `special_reference` = our `PaymentAttempts.MerchantOrderId`, `notification_url` with our connection id in the path. The docs say `notification_url` applies to card integration ids only: for other methods set the integration's callback URL in the dashboard to the same per-connection path.
 - The browser gets only `clientSecret` and the public key, and goes to `https://accept.paymob.com/unifiedcheckout/?publicKey=…&clientSecret=…` (regional host).
 - The processed callback (`POST`, JSON) is the only server truth; the response callback (`GET` redirect with query parameters) only drives the "processing" page.
 - HMAC: take, in this order, `amount_cents`, `created_at`, `currency`, `error_occured`, `has_parent_transaction`, `obj.id`, `integration_id`, `is_3d_secure`, `is_auth`, `is_capture`, `is_refunded`, `is_standalone_payment`, `is_voided`, `order.id`, `owner`, `pending`, `source_data.pan`, `source_data.sub_type`, `source_data.type`, `success` (the GET variant uses `id` and `order_id`), concatenate their values with no separator (booleans as `true`/`false`), HMAC-SHA512 with the HMAC secret, compare in constant time with the `hmac` **query parameter**, hex-decoded.
@@ -46,7 +46,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `payment_methods: ["4723313"]` (string) or a live id with a test secret key | Paymob `404` → `PROVIDER_CONFIG_INVALID`, alert, checkout shows "payment unavailable"; no retry loop |
+| `payment_methods: ["4723313"]` (string) or a live id with a test secret key | Paymob rejects it (seen as `404` "Integration ID does not exist"; confirm in the sandbox) → `PROVIDER_CONFIG_INVALID`, alert, checkout shows "payment unavailable"; no retry loop |
 | Items sum 9,950 piasters, `amount` 10,000 | Never sent: the adapter builds items from our order lines with the remainder on the last line, or one summary item |
 | HMAC computed over `JSON.stringify` of the body or with `True` instead of `true` | Mismatch → `401`; the verifier reads fields from the parsed body but signs the documented string format |
 | `hmac` query parameter missing or not 128 hex chars | `401 WEBHOOK_SIGNATURE_INVALID`, no exception |

@@ -78,22 +78,26 @@ const WooOrder = z.object({
 
 export async function PollWooOrders(TenantId: string, ConnectionId: string) {
   const Conn = await LoadConnection(TenantId, ConnectionId)
+  const RunStartedAt = Date.now()
   const Since = new Date(Conn.Config.OrdersWatermark - 5 * 60_000).toISOString().slice(0, 19)
-  for (let Page = 1; Page <= 200; Page++) {
+  let TotalPages = 1
+  for (let Page = 1; Page <= TotalPages; Page++) {
     const Url = `${Conn.Config.StoreUrl}/wp-json/wc/v3/orders?modified_after=${Since}&dates_are_gmt=true&orderby=id&order=asc&per_page=100&page=${Page}`
     const Res = await OutboundFetch(Url, { Provider: "WooCommerce", method: "GET", Idempotent: true, TimeoutMs: 10_000,
       headers: { Authorization: `Basic ${btoa(`${Conn.Secrets.ConsumerKey}:${Conn.Secrets.ConsumerSecret}`)}` } })
+    if (!Res.ok) throw new AppError("PROVIDER_REJECTED", 502, { Provider: "WooCommerce", Status: Res.status })
     if (!(Res.headers.get("content-type") ?? "").includes("application/json")) throw new AppError("PROVIDER_BAD_RESPONSE", 502)
     const Rows = z.array(WooOrder).max(100).safeParse(await Res.json())
     if (!Rows.success) throw new AppError("PROVIDER_BAD_RESPONSE", 502)
     await db.transaction((Tx) => UpsertWooOrders(Tx, TenantId, ConnectionId, Rows.data))
-    if (Page >= Number(Res.headers.get("X-WP-TotalPages") ?? 1)) break
+    TotalPages = Number(Res.headers.get("X-WP-TotalPages") ?? 1)
+    if (!Number.isInteger(TotalPages) || TotalPages > 500) throw new AppError("WOO_BACKFILL_TOO_LARGE", 502)
   }
-  await AdvanceWatermark(TenantId, ConnectionId, "OrdersWatermark")
+  await AdvanceWatermark(TenantId, ConnectionId, "OrdersWatermark", RunStartedAt)
 }
 ```
 
-`UpsertWooOrders` translates through `ToMinor` and the GMT date, quarantines bad rows, and upserts through `ExternalRefs` with the newer-than guard. `AdvanceWatermark` stores the start time of this run (taken before the first page), not the newest row seen, so rows modified during the run are read again next time. The job runs under `singletonKey = ConnectionId` on a `singleton`-policy queue so two polls of one store never overlap. A tenant types `StoreUrl`, so the adapter's transport applies the `SafeFetch` checks of `security/ssrf.md` on every call, not only when the URL is saved.
+`UpsertWooOrders` translates through `ToMinor` and the GMT date, quarantines bad rows, and upserts through `ExternalRefs` with the newer-than guard. `AdvanceWatermark` stores `RunStartedAt` (taken before the first page), not the newest row seen, so rows modified during the run are read again next time; it runs only after the last page, so a failed page leaves the watermark where it was. More than 500 changed pages (50,000 orders) in one window stops with an alert instead of advancing past rows it never read; that backfill runs by date windows. The job runs under `singletonKey = ConnectionId` on a `singleton`-policy queue so two polls of one store never overlap. A tenant types `StoreUrl`, so the adapter's transport applies the `SafeFetch` checks of `security/ssrf.md` on every call, not only when the URL is saved.
 
 Other stacks: the official `@woocommerce/woocommerce-rest-api` client works inside the adapter; keep the HTML-response check.
 

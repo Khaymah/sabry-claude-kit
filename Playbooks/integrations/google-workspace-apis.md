@@ -19,7 +19,7 @@
 - Request the narrowest scopes that do the job (`gmail.send` rather than full mail access; `drive.file` for files the app creates or the user picks); sensitive and restricted scopes trigger Google's app verification and, for restricted ones, a security assessment: budget weeks for it before promising a date.
 - An OAuth consent screen left in "Testing" with external users issues refresh tokens that expire after 7 days: move the app to production before go-live and reconnect users created in testing.
 - Tokens are stored per connection encrypted, refreshed single-flight, and `invalid_grant` marks the connection `NeedsAttention` (`integrations/per-tenant-connections-credentials.md`); never retry it.
-- Sync incrementally by Google's cursor, never by "modified since" guesses: Gmail `history.list` from the last `historyId`, Drive `changes.list` from the stored `pageToken`, Calendar `events.list` with `syncToken`. Store the new cursor in the same transaction as the changes it covers.
+- Sync incrementally by Google's cursor, never by "modified since" guesses: Gmail `history.list` from the last `historyId`, Drive `changes.list` from the stored `pageToken`, Calendar `events.list` with `syncToken`. Advance the stored cursor only after every change it covers is recorded (same transaction, or idempotent inbox rows written first), with a conditional update on the old cursor.
 - An expired cursor is normal: Calendar answers `410 Gone` for an old `syncToken`, Gmail `history.list` answers `404` when the start id is too old (per its reference); both trigger a bounded full resync, then a fresh cursor.
 - The tenant is the connection's; a notification or an API result never chooses the tenant.
 
@@ -27,7 +27,7 @@
 
 - Gmail push: `users.watch` on a Pub/Sub topic where `gmail-api-push@system.gserviceaccount.com` has publish rights; renew at least every 7 days (Google recommends daily); each message's base64url `data` carries `emailAddress` and `historyId` only, at most one notification per second per user, extra ones dropped: the job always reads `history.list` from our stored cursor, not from the notification's id.
 - Pub/Sub push to our HTTPS endpoint uses authenticated push: verify the OIDC token's signature, audience (our URL) and service account email before reading the message; or pull from the subscription in a worker instead.
-- Drive and Calendar `watch` channels: we choose a unique channel `id` and a `token` (up to 256 chars) that encodes nothing but a random value stored per channel; each notification carries `X-Goog-Channel-ID`, `X-Goog-Channel-Token`, `X-Goog-Resource-State` (`sync` first, then `exists`, `not_exists`), `X-Goog-Message-Number` and `X-Goog-Resource-ID`, and **no body**. Unknown channel or wrong token → `404`.
+- Drive and Calendar `watch` channels: we choose a unique channel `id` and a `token` (up to 256 chars) that encodes nothing but a random value stored per channel; each notification carries `X-Goog-Channel-ID`, `X-Goog-Channel-Token`, `X-Goog-Resource-State` (`sync` first; then `exists` or `not_exists` for Calendar, `add`, `update`, `remove`, `trash`, `untrash` or `change` for Drive), `X-Goog-Message-Number` and `X-Goog-Resource-ID`, and **no body**. Unknown channel or wrong token → `404`.
 - Channels expire and are not renewed automatically: a job creates a new channel before `Expiration` (overlap is expected, dedupe by message number per channel), then stops the old one with `channels.stop`.
 - Quota errors (`429`, and `403` with reason `rateLimitExceeded` or `userRateLimitExceeded`) are retried with exponential backoff and jitter; other `403`s (permission, domain policy) are not retried and go to `NeedsAttention` or `IntegrationIssues`.
 - Keep per-user and per-project quotas in the client's token bucket; batch reads where the API supports batch requests; ask only for `fields` the job needs.
@@ -53,7 +53,7 @@
 | `403` because the admin disabled the API for the domain | Not retried; connection `NeedsAttention` with the reason |
 | Impersonation requested for `ceo@othercompany.com` on tenant A's delegation | Refused before calling Google: the subject's domain is not A's verified domain → `404 CONNECTION_NOT_FOUND` for that subject |
 | Data at 100×: 5,000 mailboxes with push | Renewal job spreads `watch` calls over the day; notifications only enqueue `(ConnectionId)` jobs deduped by a singleton key; reads paced by per-user quotas |
-| Twice / parallel: two notifications for one mailbox arrive together | One job per connection (`singletonKey = ConnectionId` on a `singleton`-policy queue); the cursor update is conditional on the previous cursor, so a parallel run cannot move it backwards |
+| Twice / parallel: two notifications for one mailbox arrive together | At most one queued and one running job per connection (`singletonKey = ConnectionId` on a `stately`-policy queue, so a notification during a run still causes one more read); the cursor update is conditional on the previous cursor, so a parallel run cannot move it backwards |
 
 ## Example — Standard, Bun + Drizzle
 

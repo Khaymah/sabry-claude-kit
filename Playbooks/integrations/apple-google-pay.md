@@ -29,7 +29,7 @@
 - When we integrate Apple Pay directly, merchant validation is a server-to-server call from our backend with our merchant identity certificate; the certificate and its key live in the secret store and are renewed before expiry with a dated reminder (`devops/cert-renewal.md`).
 - Google Pay request: `apiVersion: 2`, `apiVersionMinor: 0`, `tokenizationSpecification: { type: "PAYMENT_GATEWAY", parameters: { gateway, gatewayMerchantId } }` with the values the gateway documents, `transactionInfo` with `totalPriceStatus: "FINAL"` and `totalPrice` as a decimal string formatted from our minor units.
 - Google Pay environment `TEST` returns test tokens the live gateway rejects; `PRODUCTION` needs the merchant id and approval from Google's Pay & Wallet Console (check Google's current go-live steps). Environment and merchant id come from the connection's mode, never from a front-end constant.
-- Gateways may offer wallets only in live mode (Paymob lists Apple Pay and Google Pay integration ids as live-only): go-live testing uses a small real amount refunded immediately, behind a staff-only flag.
+- Some gateways issue wallet integration ids only in live mode (check yours; Paymob's docs have said so for Apple Pay): go-live testing uses a small real amount refunded immediately, behind a staff-only flag.
 - Card brands, `PAN_ONLY` versus `CRYPTOGRAM_3DS` and whether the gateway adds 3-D Secure for `PAN_ONLY` tokens are the gateway's rules: write them in the adapter's notes, test both on a real device.
 - Refunds go back through the gateway to the underlying card; the refund code path is the card one (`domains/payments-egypt/gateway-refunds-voids.md`).
 
@@ -52,16 +52,18 @@
 | Token logged by an error handler | Never: the route strips the token from error context; a log grep after tests finds none |
 | Cross-tenant: tenant A's checkout page posts a token to tenant B's attempt id | Attempt loaded with A's tenant → `404`; nothing sent to the gateway |
 | Data at 100×: 40% of 10k orders a day paid by wallet | Same path as cards: one attempt row, one gateway call, one callback each; no extra provider calls per wallet |
-| Twice / parallel: double tap on the wallet sheet's pay button | The attempt row is locked and reused (`gateway-checkout.md`); the second token post finds the attempt already `Submitted` → `404 PAYMENT_ATTEMPT_NOT_FOUND`; one gateway call, one charge |
+| Twice / parallel: double tap on the wallet sheet's pay button | The attempt row is locked and reused (`gateway-checkout.md`); the second token post loses the conditional `Pending` → `Submitted` update → `409 PAYMENT_ATTEMPT_ALREADY_SUBMITTED`; one gateway call, one charge |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
-CheckoutRoutes.get("/orders/:OrderId/google-pay-request", async (C) => {
+CheckoutRoutes.post("/orders/:OrderId/google-pay-request", async (C) => {
   const Auth = C.get("Auth")
-  const Attempt = await StartOrReuseAttempt(Auth.TenantId, C.req.param("OrderId"), "GooglePay")
+  const OrderId = z.uuid().safeParse(C.req.param("OrderId"))
+  if (!OrderId.success) throw new AppError("ORDER_NOT_FOUND", 404)
+  const Attempt = await StartOrReuseAttempt(Auth, OrderId.data, "GooglePay")
   const Conn = await LoadConnection(Auth.TenantId, Attempt.ConnectionId)
-  return C.json({
+  const Request = {
     apiVersion: 2,
     apiVersionMinor: 0,
     allowedPaymentMethods: [{
@@ -71,22 +73,25 @@ CheckoutRoutes.get("/orders/:OrderId/google-pay-request", async (C) => {
     }],
     merchantInfo: { merchantId: Conn.Config.GooglePayMerchantId, merchantName: Conn.Config.DisplayName },
     transactionInfo: { totalPriceStatus: "FINAL", totalPrice: FormatMajor(Attempt.AmountMinor, Attempt.Currency), currencyCode: Attempt.Currency, countryCode: "EG" },
-    Environment: Conn.Mode === "Live" ? "PRODUCTION" : "TEST",
-    AttemptId: Attempt.Id,
-  })
+  }
+  return C.json({ Request, Environment: Conn.Mode === "Live" ? "PRODUCTION" : "TEST", AttemptId: Attempt.Id })
 })
 
 CheckoutRoutes.post("/payment-attempts/:AttemptId/wallet-token", bodyLimit({ maxSize: 64 * 1024 }), async (C) => {
   const Auth = C.get("Auth")
+  const AttemptId = z.uuid().safeParse(C.req.param("AttemptId"))
+  if (!AttemptId.success) throw new AppError("PAYMENT_ATTEMPT_NOT_FOUND", 404)
   const Body = z.object({ Token: z.string().min(1).max(32_000) }).parse(await C.req.json())
-  const Attempt = await LockPendingAttempt(Auth.TenantId, C.req.param("AttemptId"))
+  const Attempt = await LoadOwnAttempt(Auth, AttemptId.data)
   if (!Attempt) throw new AppError("PAYMENT_ATTEMPT_NOT_FOUND", 404)
+  const Claimed = await ClaimPendingAttempt(Auth.TenantId, Attempt.Id)
+  if (!Claimed) throw new AppError("PAYMENT_ATTEMPT_ALREADY_SUBMITTED", 409)
   const Result = await Gateways[Attempt.Provider].PayWithWalletToken(Attempt, Body.Token)
   return C.json({ Status: Result.Pending ? "Processing" : "Submitted" })
 })
 ```
 
-`StartOrReuseAttempt` is the locked attempt logic of `domains/payments-egypt/gateway-checkout.md`; `LockPendingAttempt` marks the attempt `Submitted` with a conditional update, so a second token for the same attempt finds nothing and gets `404`. `countryCode` is the merchant's country from configuration in a multi-country project. The adapter's `PayWithWalletToken` uses the gateway's documented wallet endpoint; the response is never treated as "paid", which still waits for the callback. `FormatMajor` is the inverse of `ToMinor`.
+The request is a `POST` because it creates or reuses an attempt; the front end passes `Request` to the Google Pay client and keeps `AttemptId`. `StartOrReuseAttempt` is the locked attempt logic of `domains/payments-egypt/gateway-checkout.md` and checks the order belongs to the caller's tenant and customer; `LoadOwnAttempt` does the same for the attempt (another tenant's id → `404`). `ClaimPendingAttempt` is `UPDATE … SET "Status" = 'Submitted' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Pending' RETURNING`, committed before the gateway call, so a second token gets `409`; a `Submitted` attempt is resolved by the callback or the 15-minute inquiry, and a new tap starts a new attempt. `countryCode` is the merchant's country from configuration in a multi-country project. The adapter's `PayWithWalletToken` uses the gateway's documented wallet endpoint; the response is never treated as "paid", which still waits for the callback. `FormatMajor` is the inverse of `ToMinor`.
 
 Other stacks: Nginx serves the Apple file with `location = /.well-known/apple-developer-merchantid-domain-association { alias /srv/apple/<domain>.txt; default_type text/plain; }` per server block, no redirect.
 
