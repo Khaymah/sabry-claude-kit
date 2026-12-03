@@ -1,0 +1,269 @@
+{
+ "files": [
+  {
+   "path": "security/sms-pumping-otp-fraud.md",
+   "lines": 130,
+   "keywords": [
+    "sms pumping",
+    "otp fraud",
+    "sms bill spike",
+    "toll fraud",
+    "premium rate numbers",
+    "sms budget cap",
+    "otp abuse",
+    "فاتورة الرسايل",
+    "رسايل otp كتير",
+    "احتيال الرسائل"
+   ],
+   "situation": "SMS bill jumped, thousands of OTPs nobody verifies, codes to strange countries or sequential numbers"
+  },
+  {
+   "path": "security/oauth-flow-attacks.md",
+   "lines": 118,
+   "keywords": [
+    "oauth attack",
+    "account pre-hijacking",
+    "link google account",
+    "login csrf oauth",
+    "oauth mix-up",
+    "microsoft email claim",
+    "google hd domain",
+    "state parameter",
+    "ثغرة تسجيل جوجل",
+    "ربط حساب جوجل"
+   ],
+   "situation": "Pentest on Sign in with Google/Microsoft/Apple, account linking by email, Connect Google button, workspace-only sign-in"
+  },
+  {
+   "path": "security/dns-subdomain-takeover.md",
+   "lines": 126,
+   "keywords": [
+    "subdomain takeover",
+    "dangling cname",
+    "dns records audit",
+    "custom domain verification",
+    "dangling dns",
+    "released ip",
+    "tenant custom domain left",
+    "استيلاء على دومين فرعي",
+    "سجلات dns"
+   ],
+   "situation": "Someone took over staging.example.com, old CNAME to a deleted site, tenant custom domains after they leave"
+  },
+  {
+   "path": "security/email-spoofing-spf-dkim-dmarc.md",
+   "lines": 117,
+   "keywords": [
+    "spf",
+    "dkim",
+    "dmarc",
+    "email spoofing",
+    "fake email from our domain",
+    "bulk sender requirements",
+    "send on behalf of user",
+    "parked domain",
+    "ايميل مزيف باسمنا",
+    "الايميلات بتروح سبام"
+   ],
+   "situation": "Fake emails sent as our domain, set up SPF/DKIM/DMARC, Gmail bulk-sender rules, sending on behalf of users"
+  },
+  {
+   "path": "security/secret-rotation-runbook.md",
+   "lines": 106,
+   "keywords": [
+    "rotate secrets",
+    "secret rotation runbook",
+    "key leaked",
+    "developer left rotate keys",
+    "database password rotation",
+    "jwt key rotation",
+    "kid",
+    "تغيير الباسوردات",
+    "مفتاح اتسرب"
+   ],
+   "situation": "A developer left or a key leaked: rotate DB password, JWT keys and provider keys without downtime"
+  },
+  {
+   "path": "security/least-privilege-db-roles.md",
+   "lines": 115,
+   "keywords": [
+    "least privilege",
+    "database roles",
+    "app connects as postgres",
+    "grant revoke",
+    "read only role",
+    "report role",
+    "default privileges",
+    "security definer",
+    "صلاحيات قاعدة البيانات",
+    "يوزر الداتابيز"
+   ],
+   "situation": "App connects as postgres or owner; separate roles for app, migrations, reports and backups"
+  },
+  {
+   "path": "security/tamper-evident-audit.md",
+   "lines": 124,
+   "keywords": [
+    "tamper evident",
+    "hash chain",
+    "immutable audit log",
+    "prove audit not edited",
+    "audit anchoring",
+    "worm audit",
+    "سجل تدقيق لا يتعدل",
+    "اثبات ان السجل متعدلش"
+   ],
+   "situation": "Prove nobody (even a DBA) edited the audit log; hash chain and external anchor"
+  },
+  {
+   "path": "security/log-scrubbing-pii.md",
+   "lines": 125,
+   "keywords": [
+    "pii in logs",
+    "scrub logs",
+    "phone numbers in logs",
+    "national id in logs",
+    "nginx query string logs",
+    "log redaction patterns",
+    "canary test logs",
+    "بيانات العملا في اللوجز",
+    "تنضيف اللوجز"
+   ],
+   "situation": "Phone numbers, national ids or emails found in logs, Sentry or Nginx access logs"
+  },
+  {
+   "path": "security/backup-security.md",
+   "lines": 110,
+   "keywords": [
+    "backup security",
+    "ransomware backups",
+    "object lock",
+    "immutable backups",
+    "backup encryption key",
+    "who can access backups",
+    "restore one tenant",
+    "حماية الباك اب",
+    "فيروس الفدية"
+   ],
+   "situation": "Can a hacker who owns the server delete or read our backups; who holds the key; restoring safely"
+  },
+  {
+   "path": "security/csp-deep.md",
+   "lines": 133,
+   "keywords": [
+    "content security policy",
+    "csp nonce",
+    "strict-dynamic",
+    "csp report",
+    "csp broke analytics",
+    "unsafe-inline",
+    "csp nextjs",
+    "trusted types",
+    "سياسة csp"
+   ],
+   "situation": "Enforcing CSP with nonces, third parties breaking under CSP, too many violation reports"
+  },
+  {
+   "path": "security/cookie-security.md",
+   "lines": 119,
+   "keywords": [
+    "cookie security",
+    "cached page leaked session",
+    "cookie too large",
+    "signed cookies",
+    "cart cookie",
+    "tenant cookie",
+    "partitioned cookie",
+    "clear cookies logout",
+    "الكوكيز",
+    "الكاش بيعرض صفحة مستخدم تاني"
+   ],
+   "situation": "Non-session cookies (cart, tenant, locale), CDN caching personal pages, cookie too large, sign-out leftovers"
+  },
+  {
+   "path": "security/threat-modelling.md",
+   "lines": 102,
+   "keywords": [
+    "threat model",
+    "stride",
+    "security review of feature",
+    "abuse cases",
+    "what could go wrong",
+    "security questionnaire",
+    "تحليل المخاطر الامنية",
+    "ايه اللي ممكن يحصل غلط"
+   ],
+   "situation": "Is this feature secure? write a threat model before building money, auth, data or integration features"
+  },
+  {
+   "path": "security/privacy-law-egypt.md",
+   "lines": 132,
+   "keywords": [
+    "law 151 of 2020",
+    "egypt data protection law",
+    "pdpc",
+    "consent records",
+    "marketing consent",
+    "cross-border transfer",
+    "data protection officer",
+    "قانون حماية البيانات",
+    "قانون 151",
+    "موافقة العميل"
+   ],
+   "situation": "Are we compliant with Egypt's data protection law: consent, marketing, sensitive data, transfers abroad"
+  },
+  {
+   "path": "security/data-subject-requests.md",
+   "lines": 106,
+   "keywords": [
+    "data subject request",
+    "access my data",
+    "delete my data request",
+    "correct my data",
+    "dsr deadline",
+    "privacy request",
+    "طلب حذف بياناتي",
+    "عايز نسخة من بياناتي"
+   ],
+   "situation": "A person asks for, corrects or deletes their data by email or WhatsApp; verify and meet the deadline"
+  },
+  {
+   "path": "security/breach-response-runbook.md",
+   "lines": 111,
+   "keywords": [
+    "data breach",
+    "breach notification",
+    "leaked customer data",
+    "who to notify",
+    "affected users count",
+    "72 hours",
+    "تسريب بيانات",
+    "اختراق البيانات",
+    "نبلغ مين"
+   ],
+   "situation": "Customer data leaked or another tenant saw it: contain, scope affected people, notify on time"
+  },
+  {
+   "path": "security/websocket-graphql-security.md",
+   "lines": 107,
+   "keywords": [
+    "graphql subscriptions security",
+    "graphql-ws",
+    "websocket graphql auth",
+    "subscription authorization",
+    "connectionParams token",
+    "live updates after access removed",
+    "اشتراكات graphql"
+   ],
+   "situation": "GraphQL subscriptions over WebSocket or SSE: auth, limits on the socket, revoked users still getting updates"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "privacy-law-egypt: all Law 151/2020 values (72h regulator notice, subject notice days, DSR working days, sensitive list, CBE exemption, executive regulation status) are written as 'confirm with counsel' dated rows, not facts",
+  "email-spoofing: Gmail/Yahoo bulk-sender threshold (~5,000/day) and 0.3% spam rate written as 'confirm the current rule'",
+  "websocket-graphql-security narrowed to GraphQL subscriptions and transport parity, because backend/api/websockets.md (api group) now covers plain WebSocket security",
+  "sms-pumping, csp-deep, cookie-security, log-scrubbing-pii, backup-security, secret-rotation-runbook narrowed to what otp.md/sms.md, headers-cors-csrf.md, session-hijack-fixation.md, logging.md, backups-restore.md and secrets.md lack",
+  "oauth-flow-attacks: Entra xms_edov optional claim and Apple string email_verified are from memory of provider docs; worth a quick check against current docs"
+ ]
+}

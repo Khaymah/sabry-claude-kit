@@ -27,3 +27,4 @@
 ## TRAPS.md candidates
 - Postgres rejects a parameterised expression repeated in `SELECT` and `GROUP BY` (use a subquery).
 - (test) Cairo DST dates in `clock-time-tests.md` (2026-04-24 23 h, 2026-10-29 25 h): confirm with `zdump`. `/ready` returning the release SHA is not defined in `health-checks.md`. Drizzle migrator single transaction vs `CREATE INDEX CONCURRENTLY`: state the answer in `migrations.md`.
+- (sec2) Law 151/2020 deadlines and sensitive-data list in `security/privacy-law-egypt.md`, `breach-response-runbook.md`: dated rows, counsel to confirm. Gmail/Yahoo bulk-sender thresholds. Microsoft `xms_edov`, Apple `email_verified` as string in `oauth-flow-attacks.md`.
