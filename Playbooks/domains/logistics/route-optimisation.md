@@ -28,7 +28,7 @@
 - Constraints sent: vehicle capacity in grams, volume and parcel count (`domains/logistics/volumetric-weight-pricing.md`), time windows from `domains/logistics/delivery-time-slots.md` in seconds from the route start (converted from Cairo time once), service time per stop (default 6 min; buildings without lifts more), shift end, vehicle skills (cold box, van), and the driver's cash headroom (`CashLimitMinor − CashInHandMinor`) as a capacity on the COD amounts (`domains/logistics/driver-cash-wallets.md`).
 - Planned durations use a time-of-day factor per hub band (Cairo morning and evening peaks) when the routing engine has no live traffic; the factors are stored rows, tuned from actual trips.
 - The dispatcher may move, swap or pin stops in the draft; each edit bumps the draft version and a job recomputes ETAs; publishing a stale draft version → `409 EDIT_CONFLICT`.
-- Publish in one transaction: guarded `Draft → Published`; per route (drivers in `Id` order) one set-based `UPDATE "Deliveries" … WHERE "Id" IN (…) AND "Status" = 'Unassigned'` returning what it took, one conditional capacity and cash increment on the driver, one insert of `DeliveryAssignments` with `RouteId`; stops not taken are marked `Dropped` with the reason and listed to the dispatcher.
+- Publish in one transaction: guarded `Draft → Published`; per route (drivers in `Id` order) one set-based `UPDATE "Deliveries" … WHERE "Id" IN (…) AND ("Status" = 'Unassigned' OR` a failed parcel due today with no driver`)` returning what it took (a failed parcel keeps `Failed` until `OutForDelivery`), one conditional capacity and cash increment on the driver, one insert of `DeliveryAssignments` with `RouteId`; stops not taken are marked `Dropped` with the reason and listed to the dispatcher.
 - Failed parcels due today join the snapshot through the rule of `domains/logistics/delivery-attempts-rescheduling.md` (`Status = 'Failed'`, no driver, `NextAttemptOn <= Today`).
 - Customers get a narrowed window from the planned ETA (e.g. 2 hours inside their slot) after publish, through the outbox.
 
@@ -45,7 +45,7 @@
 |---|---|
 | 1,800 stops for one hub | Clustered by zone into solves of ≤ 300 stops each, run in parallel jobs; one draft per hub with all routes |
 | A delivery is cancelled after the solve, before publish | Its guarded update matches no row; stop `Dropped` with reason `NoLongerOpen`; the other stops keep their order |
-| A dispatcher assigned one stop by hand while the draft was open | Publish skips it (`Status` no longer `Unassigned`); dropped and listed, never reassigned |
+| A dispatcher assigned one stop by hand while the draft was open | Publish skips it (no longer `Unassigned`, or a failed parcel that already has a driver); dropped and listed, never reassigned |
 | Driver's route COD total 9,000.00, cash headroom 6,000.00 | The solver capacity keeps it under 6,000.00; if cash changed before publish, the conditional driver update fails and publish returns `409 DRIVER_NOT_AVAILABLE` with `{ DriverId }` (capacity or cash headroom gone) |
 | Time window 10:00–12:00 Cairo on the day clocks change for summer time | Windows converted with the zone rules of that date (`backend/data/time-zones.md`), never a fixed `+02:00` |
 | A stop with a pin 40 km into the desert | Matrix returns no route; stop unassigned with `Unroutable`; the customer is asked to re-pin |
@@ -57,7 +57,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function PublishRoutePlan(Ctx: TCtx, PlanId: string, Version: number, Now: Date) {
+export async function PublishRoutePlan(Ctx: TCtx, PlanId: string, Version: number, Today: string, Now: Date) {
   RequirePermission(Ctx, "Dispatch.PublishRoutes")
   return db.transaction(async (Tx) => {
     const [Plan] = await Tx.update(RoutePlans).set({ Status: "Published", PublishedAt: Now, PublishedBy: Ctx.UserId })
@@ -71,10 +71,13 @@ export async function PublishRoutePlan(Ctx: TCtx, PlanId: string, Version: numbe
     const Dropped: string[] = []
     for (const R of RouteList) {
       const Ids = Stops.filter((S) => S.RouteId === R.Id).map((S) => S.DeliveryId)
-      const Taken = await Tx.update(Deliveries).set({ DriverId: R.DriverId, Status: "Assigned", Version: sql`${Deliveries.Version} + 1` })
-        .where(and(eq(Deliveries.TenantId, Ctx.TenantId), inArray(Deliveries.Id, Ids), eq(Deliveries.Status, "Unassigned")))
+      const Taken = await Tx.update(Deliveries)
+        .set({ DriverId: R.DriverId, Status: sql`CASE WHEN ${Deliveries.Status} = 'Unassigned' THEN 'Assigned' ELSE ${Deliveries.Status} END`, Version: sql`${Deliveries.Version} + 1` })
+        .where(and(eq(Deliveries.TenantId, Ctx.TenantId), inArray(Deliveries.Id, Ids), or(eq(Deliveries.Status, "Unassigned"),
+          and(eq(Deliveries.Status, "Failed"), isNull(Deliveries.DriverId), lte(Deliveries.NextAttemptOn, Today)))))
         .returning({ Id: Deliveries.Id, Cod: Deliveries.CodAmountMinor })
-      Dropped.push(...Ids.filter((Id) => !Taken.some((T) => T.Id === Id)))
+      const TakenIds = new Set(Taken.map((T) => T.Id))
+      Dropped.push(...Ids.filter((Id) => !TakenIds.has(Id)))
       if (Taken.length === 0) continue
       const Cash = Taken.reduce((Sum, T) => Sum + T.Cod, 0n)
       const [Ok] = await Tx.update(Drivers)
@@ -94,7 +97,7 @@ export async function PublishRoutePlan(Ctx: TCtx, PlanId: string, Version: numbe
 }
 ```
 
-Drivers are updated in `Id` order, so two publishes for neighbouring hubs sharing a driver never deadlock; a driver over capacity or cash rolls back the whole publish with his id, and the dispatcher edits the draft. Statements grow with routes (about 40 a hub), not stops. The open-shift check of delivery-assignment's `AssignDelivery` belongs in the driver update too (left out for length). Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+Drivers are updated in `Id` order, so two publishes for neighbouring hubs sharing a driver never deadlock; a driver over capacity or cash rolls back the whole publish with his id, and the dispatcher edits the draft. Statements grow with routes (about 40 a hub), not stops. `Today` is the hub's Cairo date, so failed parcels due for re-attempt are taken and keep `Failed` until the driver posts `OutForDelivery`. The open-shift check of delivery-assignment's `AssignDelivery` belongs in the driver update too (left out for length). Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
 
 Other stacks: same transaction shape; VROOM and OSRM are HTTP services usable from any language.
 

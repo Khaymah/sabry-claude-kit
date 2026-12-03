@@ -54,7 +54,7 @@
 | `NotAttempted` on 30 parcels because the route was overloaded | Attributed `Ops`, excluded from the driver's score; shown against the plan |
 | Hub manager of hub A requests hub B's stats or another tenant's | Scope filter returns nothing for B → `404` on a direct hub id; the tenant filter blocks the rest |
 | Range of 2 years requested | `400 VALIDATION_FAILED` with `Params: { MaxDays: 366 }` |
-| Data at 100×: 1M attempts a day, 20M events | Summary rows by `(TenantId, Day, HubId, DriverId, MerchantId)`; a dirty day rebuild reads one day's attempts on index `(TenantId, OccurredAt)`; dashboards read summaries only |
+| Data at 100×: 1M attempts a day, 20M events | Summary rows by `(TenantId, Day, HubId, ZoneId, DriverId, MerchantId)`; a dirty day rebuild reads one day's attempts on index `(TenantId, OccurredAt)`; dashboards read summaries only |
 | Twice / parallel: the rebuild job runs twice for the same day | Each rebuild is delete-and-insert for `(TenantId, Day)` in one transaction under an advisory lock per tenant and day; the result is identical |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,8 +66,8 @@ export async function RebuildCourierDay(TenantId: string, Day: string) {
     await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`CourierDay:${TenantId}:${Day}`}))`)
     await Tx.delete(CourierDailyStats).where(and(eq(CourierDailyStats.TenantId, TenantId), eq(CourierDailyStats.Day, Day)))
     await Tx.execute(sql`
-      INSERT INTO "CourierDailyStats" ("TenantId", "Day", "HubId", "DriverId", "MerchantId", "RealAttempts", "FirstRealAttempts", "FirstAttemptDelivered", "Delivered", "DriverFailures", "CustomerFailures")
-      SELECT ${TenantId}, ${Day}::date, D."HubId", A."DriverId", D."MerchantId",
+      INSERT INTO "CourierDailyStats" ("TenantId", "Day", "HubId", "ZoneId", "DriverId", "MerchantId", "RealAttempts", "FirstRealAttempts", "FirstAttemptDelivered", "Delivered", "DriverFailures", "CustomerFailures")
+      SELECT ${TenantId}::uuid, ${Day}::date, D."HubId", D."ZoneId", A."DriverId", D."MerchantId",
         count(*) FILTER (WHERE A."Reason" IS DISTINCT FROM 'NotAttempted'),
         count(*) FILTER (WHERE A."IsFirstReal"),
         count(*) FILTER (WHERE A."IsFirstReal" AND A."Outcome" = 'Delivered'),
@@ -83,12 +83,12 @@ export async function RebuildCourierDay(TenantId: string, Day: string) {
       ) A
       JOIN "Deliveries" D ON D."Id" = A."DeliveryId" AND D."TenantId" = ${TenantId}
       LEFT JOIN "AttemptReasonAttribution" R ON R."TenantId" = ${TenantId} AND R."Reason" = A."Reason"
-      GROUP BY D."HubId", A."DriverId", D."MerchantId"`)
+      GROUP BY D."HubId", D."ZoneId", A."DriverId", D."MerchantId"`)
   })
 }
 ```
 
-One set-based statement per day, whatever the volume; the `NOT EXISTS` probe uses the unique `(DeliveryId, AttemptNo)` index. Rows hold counts; rates are divided when read. `AttributedTo` is stamped by the dispute review of `domains/logistics/delivery-attempts-rescheduling.md` (Advanced): an upheld "nobody came" dispute sets `Counts = false` for the customer and `AttributedTo = 'Driver'` for the score. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the statement was run on PostgreSQL 16 against sample attempts (a `NotAttempted` before a delivery still counts as a first-attempt success).
+One set-based statement per day, whatever the volume; the `NOT EXISTS` probe uses the unique `(DeliveryId, AttemptNo)` index. Rows hold counts; rates are divided when read. `AttributedTo` is stamped by the dispute review of `domains/logistics/delivery-attempts-rescheduling.md` (Advanced): an upheld "nobody came" dispute sets `Counts = false` for the customer and `AttributedTo = 'Driver'` for the score. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 with sample attempts, twice per day with identical results (a `NotAttempted` before a delivery still counts as a first-attempt success; a 22:10 UTC delivery in March lands on the next Cairo day).
 
 Other stacks: the same SQL; any scheduler that drains dirty days.
 

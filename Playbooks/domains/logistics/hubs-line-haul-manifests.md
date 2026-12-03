@@ -28,7 +28,7 @@
 - Bags: `Bags(Id, Code, OriginHubId, DestHubId, SealNo, Status)` moving `Open → Sealed → InTransit → Received → Opened` by guarded updates; adding to a bag that is not `Open` → `409 BAG_SEALED`; a parcel whose next hub differs from the bag's destination → `409 WRONG_ROUTE` before it goes in (the scanner beeps).
 - Dispatch closes a manifest in one transaction: guarded `Open → Dispatched`, snapshot of `ManifestItems(ManifestId, DeliveryId, BagId)`, `ParcelCount`, `CodTotalMinor`, `DeclaredValueMinor`, seal numbers, vehicle and line-haul driver, custody of every item moved to the trip, `Number` from `NextNumber(Tx, TenantId, "Manifest", Year)` taken last.
 - Arrival: the receiving hub enters the seal numbers first; a mismatch or broken seal opens `SealMismatch`, alerts security and forces a parcel-level count of the whole trip.
-- Reconciliation is one set-based statement per kind after unloading: manifested but not scanned → `Missing`; scanned on this unload but not manifested → `Extra` (accepted into the hub's custody, routed back); scanned at a hub that is not its next hub → `Missort`. Exceptions are rows `ParcelExceptions(DeliveryId, Kind, ManifestId, OpenedAt, ResolvedAt, OwnerId)` with one open row per `(DeliveryId, Kind)`.
+- Reconciliation is one set-based statement per kind after unloading: manifested but not scanned → `Missing`; scanned on this unload but not manifested → `Extra` (accepted into the hub's custody, routed back); scanned at a hub that is not its next hub → `Missort`. Exceptions are rows `ParcelExceptions(DeliveryId, Kind, ManifestId, OpenedAt, ResolvedAt, OwnerId)` with one open row per `(TenantId, DeliveryId, Kind)` (partial unique index `WHERE "ResolvedAt" IS NULL`).
 - `Missing` waits a grace window (default 24 h: it may come on the next trip or sit in another bag); then it becomes a `Lost` investigation that feeds `domains/logistics/shipment-insurance-claims.md`. Nobody marks a delivery delivered or returned to make a count match.
 - A hub inbound scan of a `Failed` parcel ends the driver's assignment (`domains/logistics/delivery-attempts-rescheduling.md`); with `ReturnDue` it sets `ReturnedToHub` through the tracking-status transaction.
 - End of shift: any parcel still in a driver's custody that is not out for delivery alerts the hub supervisor; parcels with collected cash follow `domains/logistics/cod-settlement.md`.
@@ -52,7 +52,7 @@
 | Barcode of another tenant, or a random string | `404 PARCEL_NOT_FOUND`, nothing about the parcel returned; repeated misses from one device are rate limited and logged |
 | Parcel to Tanta scanned into a bag for Assiut | `409 WRONG_ROUTE`; not added; the scanner shows the right bag |
 | Parcel arrives after the 22:00 Cairo cut-off | Joins the next trip; `PromisedBy` check runs; the customer is told before the promise breaks |
-| Data at 100×: 20k scans an hour per hub at peak (about 6/s), 200M scans a year | Each scan is one insert plus one primary-key guarded update; `ParcelScans` partitioned by month on `ScannedAt` with the dedupe key `(DeviceId, ClientScanId, ScannedAt)`; reconciliation is two anti-join statements per trip, never a loop over parcels |
+| Data at 100×: 20k scans an hour per hub at peak (about 6/s), 200M scans a year | Each scan is one insert plus one primary-key guarded update; `ParcelScans` stays one table with the plain unique `(DeviceId, ClientScanId)` (a monthly partition would force `ScannedAt` into that key, and a clamped time differs on each resend), a BRIN index on `ScannedAt`, and rows older than the retention moved out in batches; reconciliation is two anti-join statements per trip, never a loop over parcels |
 | Twice / parallel: two scanners put the same parcel into two bags in the same second | A bag-in scan is guarded on the expected holder (`"HolderType" = 'Hub' AND "HolderId" = $Hub`); the first moves it into its bag, the second matches no row and answers `409 CUSTODY_CHANGED`; the parcel sits in one bag |
 | Twice / parallel: "dispatch trip" clicked twice | Guarded `Open → Dispatched`; the second gets `409 MANIFEST_NOT_OPEN`; one snapshot, one number |
 
@@ -68,24 +68,24 @@ export async function ReconcileManifest(Ctx: TCtx, ManifestId: string, Now: Date
     if (!M) throw new AppError("MANIFEST_NOT_ARRIVED", 409)
     const Missing = await Tx.execute(sql`
       INSERT INTO "ParcelExceptions" ("TenantId", "DeliveryId", "Kind", "ManifestId", "OpenedAt")
-      SELECT ${Ctx.TenantId}::uuid, MI."DeliveryId", 'Missing', ${M.Id}::uuid, ${Now}::timestamptz FROM "ManifestItems" MI
+      SELECT ${Ctx.TenantId}::uuid, MI."DeliveryId", 'Missing', ${M.Id}::uuid, ${Now.toISOString()}::timestamptz FROM "ManifestItems" MI
       WHERE MI."TenantId" = ${Ctx.TenantId} AND MI."ManifestId" = ${M.Id}
         AND NOT EXISTS (SELECT 1 FROM "ParcelScans" S WHERE S."TenantId" = ${Ctx.TenantId} AND S."ManifestId" = ${M.Id}
           AND S."DeliveryId" = MI."DeliveryId" AND S."ScanType" = 'Unload')
-      ON CONFLICT ("DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL DO NOTHING`)
+      ON CONFLICT ("TenantId", "DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL DO NOTHING`)
     const Extra = await Tx.execute(sql`
       INSERT INTO "ParcelExceptions" ("TenantId", "DeliveryId", "Kind", "ManifestId", "OpenedAt")
-      SELECT DISTINCT ${Ctx.TenantId}::uuid, S."DeliveryId", 'Extra', ${M.Id}::uuid, ${Now}::timestamptz FROM "ParcelScans" S
+      SELECT DISTINCT ${Ctx.TenantId}::uuid, S."DeliveryId", 'Extra', ${M.Id}::uuid, ${Now.toISOString()}::timestamptz FROM "ParcelScans" S
       WHERE S."TenantId" = ${Ctx.TenantId} AND S."ManifestId" = ${M.Id} AND S."ScanType" = 'Unload'
         AND NOT EXISTS (SELECT 1 FROM "ManifestItems" MI WHERE MI."TenantId" = ${Ctx.TenantId} AND MI."ManifestId" = ${M.Id} AND MI."DeliveryId" = S."DeliveryId")
-      ON CONFLICT ("DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL DO NOTHING`)
-    await Enqueue(Tx, Ctx.TenantId, "EscalateMissingParcels", { ManifestId: M.Id })
+      ON CONFLICT ("TenantId", "DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL DO NOTHING`)
+    await EnqueueMany(Tx, Ctx.TenantId, [{ Name: "EscalateMissingParcels", Data: { ManifestId: M.Id }, StartAfterSeconds: 86_400, DedupeKey: `Escalate:${M.Id}` }])
     return { MissingCount: Missing.count, ExtraCount: Extra.count }
   })
 }
 ```
 
-The partial unique index `ParcelExceptions ("DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL` makes a re-run harmless; `ParcelScans (TenantId, ManifestId, DeliveryId)` and the primary key of `ManifestItems (ManifestId, DeliveryId)` keep both anti-joins index-only at 5,000 parcels per trip. `EscalateMissingParcels` runs after the grace window and opens `Lost` cases. The casts matter: under `SELECT DISTINCT` an untyped parameter resolves to `text` and the insert fails. Typechecked with drizzle-orm 0.45 on postgres-js (`execute` returns the row `count`); both statements were run twice on PostgreSQL 16 (second run inserts nothing).
+The partial unique index `ParcelExceptions ("TenantId", "DeliveryId", "Kind") WHERE "ResolvedAt" IS NULL` makes a re-run harmless; `ParcelScans (TenantId, ManifestId, DeliveryId)` and the primary key of `ManifestItems (ManifestId, DeliveryId)` keep both anti-joins index-only at 5,000 parcels per trip. `EscalateMissingParcels` runs after the 24 h grace window and opens `Lost` cases. The casts matter: under `SELECT DISTINCT` an untyped parameter resolves to `text` and the insert fails, and the postgres driver throws on a JS `Date` inside a raw `sql` template, hence `toISOString()` with `::timestamptz`. Both statements were run twice through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 (2 `Missing`, 1 `Extra`, then nothing; `execute` returns the row `count`).
 
 Other stacks: the reconciliation is plain SQL; keep it set-based and idempotent.
 

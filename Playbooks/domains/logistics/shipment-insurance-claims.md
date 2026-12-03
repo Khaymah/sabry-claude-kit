@@ -19,7 +19,7 @@
 - Money in piasters (`backend/data/money.md`); `DeclaredValueMinor` 0 to 10^9, validated at the edge; for store orders it is derived from the order lines (goods value, without shipping), never typed higher than the order.
 - Default (uninsured) liability, tier caps, premium basis points, minimum premium, deductible, excluded categories (cash, gold, documents, phones without IMEI) and claim windows are rows of a dated `CoveragePolicies` version per tenant or merchant contract; a delivery stores the `CoveragePolicyId` it was booked under.
 - One live claim per delivery (partial unique `(TenantId, DeliveryId) WHERE "Status" <> 'Withdrawn'`); a second claim → `409 CLAIM_EXISTS` with the existing one.
-- Claims move `Submitted → UnderReview → Approved | Rejected → Paid` by guarded updates; decisions record the decider, the reason and the evidence ids (`backend/data/audit-log.md`).
+- Claims move `Submitted → UnderReview → Approved → Paid`, or `UnderReview → Rejected`, or `Withdrawn` before a decision, by guarded updates; decisions record the decider, the reason and the evidence ids (`backend/data/audit-log.md`).
 - Payout = `min(DeclaredValueMinor, ProvenMinor, TierCapMinor) − DeductibleMinor`, floored at 0, computed by one function; it is a credit entry on the merchant's ledger (`domains/marketplace/vendor-payouts.md` style) with unique `(ReferenceType = 'Claim', ReferenceId)`, so it is paid once.
 - Merchants see only their own claims; another merchant's or tenant's delivery or claim id → `404`.
 
@@ -64,7 +64,8 @@ export function ClaimPayout(DeclaredMinor: bigint, ProvenMinor: bigint, CapMinor
 
 export async function ApproveClaim(Ctx: TCtx, ClaimId: string, ProvenMinor: bigint, Reason: string) {
   RequirePermission(Ctx, "Claims.Decide")
-  if (ProvenMinor < 0n || ProvenMinor > 1_000_000_000n || Reason.length < 3 || Reason.length > 500) throw new AppError("VALIDATION_FAILED", 400)
+  if (ProvenMinor < 0n || ProvenMinor > 1_000_000_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "ProvenMinor", Code: "out_of_range", Params: { Min: 0, Max: 1_000_000_000 } }])
+  if (Reason.length < 3 || Reason.length > 500) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Reason", Code: "length", Params: { Min: 3, Max: 500 } }])
   return db.transaction(async (Tx) => {
     const [C] = await Tx.update(Claims).set({ Status: "Approved", ProvenMinor, DecidedBy: Ctx.UserId, DecisionReason: Reason })
       .where(and(eq(Claims.Id, ClaimId), eq(Claims.TenantId, Ctx.TenantId), eq(Claims.Status, "UnderReview")))
@@ -81,7 +82,7 @@ export async function ApproveClaim(Ctx: TCtx, ClaimId: string, ProvenMinor: bigi
 }
 ```
 
-The credit job writes the merchant ledger entry with `ReferenceType = 'Claim'` and `ReferenceId = ClaimId` under a unique index, then moves the claim to `Paid`; a retried job hits the unique key and does nothing. Amounts travel as strings in job payloads (JSON has no `bigint`). Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+The credit job writes the merchant ledger entry with `ReferenceType = 'Claim'` and `ReferenceId = ClaimId` under a unique index, then moves the claim to `Paid`; a retried job hits the unique key and does nothing. Amounts travel as strings in job payloads (JSON has no `bigint`). Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; `ClaimPayout` was run with Bun on the first two rows and the Verify cases.
 
 Other stacks: the same guarded transition and pure payout function in any ORM.
 

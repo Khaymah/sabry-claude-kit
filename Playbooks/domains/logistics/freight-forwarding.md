@@ -47,7 +47,7 @@
 | LCL 2.5 CBM, 1,800 kg | 2.5 W/M (volume governs) |
 | Air piece 120 × 80 × 100 cm, 150 kg | 960,000 cm³ / 6000 = 160 kg → chargeable 160 kg |
 | Shipping line invoice 2,000.00 USD at invoice-date rate differs from the accrual rate | Buy line takes the invoice amount and its dated rate; the difference shows as job variance, never edits the sell side |
-| Discharge 2026-03-01, 7 free days | Demurrage from 2026-03-08 (port local date); estimate line grows daily until gate-out |
+| Discharge 2026-03-01, 7 free days, discharge day counted as day 1 (the carrier contract decides) | Demurrage from 2026-03-08 (port local date); estimate line grows daily until gate-out |
 | The same supplier invoice number entered by two accountants | Unique key → the second gets `409 DUPLICATE_SUPPLIER_INVOICE` |
 | Customer portal user requests another customer's job or another tenant's | `404`; job numbers are not secrets, the lookup filters customer and tenant |
 | Data at 100×: 20k jobs a year with 30 lines each | Job profit kept as cached sums per currency updated in the line's transaction; lists read `(TenantId, BranchId, Status, CreatedAt)` keyset pages; no profit computed by summing all lines per list row |
@@ -85,7 +85,7 @@ export function LclRevenueTonsMilli(Cm3: number, Grams: number) {
 }
 ```
 
-`LclRevenueTonsMilli` returns thousandths of a W/M (`1000` = 1 W/M) so the rate multiplication stays in integers: `RateMinor * WM / 1000n` rounded once by the stated rule. Dimensions are whole centimetres here. Typechecked with TypeScript 5.9; the container, AWB, air and LCL rows above were run through these functions.
+`LclRevenueTonsMilli` returns thousandths of a W/M (`1000` = 1 W/M) so the rate multiplication stays in integers: `RateMinor * WM / 1000n` rounded once by the stated rule. Dimensions are whole centimetres here. Typechecked with TypeScript 5.9; the container, AWB, air and LCL rows above were run through these functions with Bun.
 
 Other stacks: the same check-digit tables; never validate container numbers by regex alone.
 

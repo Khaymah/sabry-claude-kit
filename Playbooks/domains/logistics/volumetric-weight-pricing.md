@@ -30,7 +30,7 @@
 - Tolerance (default: the larger of 200 g and 5% of the declared chargeable weight, checked before the increment rounding): within it, no adjustment and nothing shown to the merchant.
 - Above it, the delivery is re-priced with its own booked `RateVersionId` and the measured chargeable weight; `DeltaMinor = Repriced − Booked` becomes a `WeightAdjustment` price line with its own VAT line (`domains/billing/vat-egypt.md`), charged to the merchant's account, never added to the COD amount the customer pays at the door.
 - Measured lower than declared: no refund by default; the owner may switch on refunds per contract, then the delta is negative with the same rules.
-- One live adjustment per piece: unique `(DeliveryId, PieceNo) WHERE "Status" <> 'Reversed'`; statuses `Applied → Disputed → Upheld | Reversed`.
+- One live adjustment per delivery (the re-price covers the whole shipment), written once every piece is measured: unique `(TenantId, DeliveryId) WHERE "Status" <> 'Reversed'`; statuses `Applied → Disputed → Upheld | Reversed`.
 - A merchant may dispute within N days (default 7); the disputed line is held off the payout netting until decided; a reversal is a new reversing line, never a deleted one.
 - Adjustments land on the merchant statement of the week they are applied; a closed statement is never edited.
 - A measured piece over the service limit opens a `ServiceMismatch` exception (move to a van service, price the difference) instead of a silent pass.
@@ -52,9 +52,9 @@
 | Measurement from a scale whose calibration expired yesterday | Stored with `Chargeable = false`; no adjustment; the hub is alerted to recalibrate |
 | Dimensions `0`, `−5`, `4,000` mm or 60 pieces | `400 VALIDATION_FAILED` with `Details` per field |
 | Merchant B requests the adjustment of merchant A's parcel | Lookup filters `TenantId` and `MerchantId` → `404` |
-| 300 × 300 × 300 cm in the formula | 2.7 × 10^10 before division stays inside `Number.MAX_SAFE_INTEGER`; the function asserts `Number.isSafeInteger` anyway |
+| Largest allowed piece, 3,000 mm on every side | 300 × 300 × 300 cm × 1000 = 2.7 × 10^10 before division, inside `Number.MAX_SAFE_INTEGER`; the function asserts `Number.isSafeInteger` anyway |
 | Data at 100×: 200k parcels a day through dimension scanners | Measurements posted in batches of up to 500, one multi-row insert; adjustments computed by a job per batch with the rate version cached by id; no per-parcel round trip on the belt |
-| Twice / parallel: the scanner posts the same piece twice, or two stations measure it | Unique `(DeliveryId, PieceNo)` on live adjustments; the second insert conflicts and returns the existing adjustment; one charge |
+| Twice / parallel: the scanner posts the same piece twice, or two stations measure it | Both measurements are stored; the adjustment insert hits unique `(TenantId, DeliveryId)` on live adjustments, so the second conflicts and returns the existing adjustment; one charge |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -85,7 +85,7 @@ export function NeedsAdjustment(DeclaredRawG: number, MeasuredRawG: number) {
 }
 ```
 
-Pure functions, tested with the table rows above; `DeclaredRawG` and `MeasuredRawG` are `max(actual, volumetric)` before the increment rounding. The caller inserts the adjustment with `onConflictDoNothing` on the live-adjustment index and re-prices through `PriceDelivery` of `domains/logistics/zones-pricing.md` with the booked rate version. Typechecked with TypeScript 5.9; the two volumetric rows were computed with this code.
+Pure functions, tested with the table rows above; `DeclaredRawG` and `MeasuredRawG` are `max(actual, volumetric)` before the increment rounding. The caller inserts the adjustment with `onConflictDoNothing` on the live-adjustment index and re-prices through `PriceDelivery` of `domains/logistics/zones-pricing.md` with the booked rate version. Typechecked with TypeScript 5.9; the two volumetric rows and the tolerance row were run through this code with Bun.
 
 Other stacks: the same integer formula; in SQL use `ceil(x::numeric / d)`, never float division.
 

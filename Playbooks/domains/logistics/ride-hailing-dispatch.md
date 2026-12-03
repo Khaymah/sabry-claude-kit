@@ -51,9 +51,9 @@
 | Nearest driver's position is 3 minutes old | Skipped; a driver 1 km further with a 10 s old fix gets the offer |
 | No driver within 6 km after 3 rounds | `NoDriverFound`, no charge, the rider is told; nothing stays `Searching` |
 | Rider taps "request" twice | Same idempotency key → the same trip; a different key while a trip is active → `409 TRIP_ALREADY_ACTIVE` from the partial unique index |
-| Rider polls another rider's trip id, or a driver reads a trip he was never offered | `404`; no position, name or phone returned |
+| Rider polls another rider's trip id, or a driver reads or accepts a trip or offer he was never offered | `404` (`OFFER_NOT_FOUND` on accept); no position, name or phone returned |
 | Ramadan, 20 minutes before iftar: requests triple in Nasr City | Surge steps up one level a minute to the cap; offers widen the radius; `NoDriverFound` rate is the alarm, not a silent queue |
-| Data at 100×: 20k online drivers pinging every 4 s (5k updates/s), 50 requests/s | Latest positions upserted in batches per device upload; candidate search on the GiST index `(TenantId, Location)` with `LIMIT 10`; one conditional update per offer; hot positions move to Redis GEO past ~2k updates/s |
+| Data at 100×: 20k online drivers pinging every 4 s (5k updates/s), 50 requests/s | Latest positions upserted in batches per device upload; candidate search on the GiST index `(TenantId, Location)` (needs `btree_gist`, `domains/maps/geocoding-distance.md`) with `LIMIT 10`; one conditional update per offer; hot positions move to Redis GEO past ~2k updates/s |
 | Twice / parallel: the driver app retries "accept" after a timeout | The offer is already `Accepted` by him: the retry returns 200 with the same trip |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -65,9 +65,10 @@ export async function AcceptOffer(TenantId: string, DriverId: string, OfferId: s
       .where(and(eq(TripOffers.Id, OfferId), eq(TripOffers.TenantId, TenantId), eq(TripOffers.DriverId, DriverId), eq(TripOffers.Status, "Pending"), gt(TripOffers.ExpiresAt, Now)))
       .returning({ TripId: TripOffers.TripId })
     if (!Offer) {
-      const [Same] = await Tx.select({ TripId: TripOffers.TripId }).from(TripOffers)
-        .where(and(eq(TripOffers.Id, OfferId), eq(TripOffers.TenantId, TenantId), eq(TripOffers.DriverId, DriverId), eq(TripOffers.Status, "Accepted")))
-      return Same ? { TripId: Same.TripId } : { Error: "OFFER_EXPIRED" as const }
+      const [Same] = await Tx.select({ TripId: TripOffers.TripId, Status: TripOffers.Status }).from(TripOffers)
+        .where(and(eq(TripOffers.Id, OfferId), eq(TripOffers.TenantId, TenantId), eq(TripOffers.DriverId, DriverId)))
+      if (!Same) throw new AppError("OFFER_NOT_FOUND", 404)
+      return Same.Status === "Accepted" ? { TripId: Same.TripId } : { Error: "OFFER_EXPIRED" as const }
     }
     const [Trip] = await Tx.update(Trips).set({ Status: "DriverAssigned", DriverId, AssignedAt: Now })
       .where(and(eq(Trips.Id, Offer.TripId), eq(Trips.TenantId, TenantId), eq(Trips.Status, "Searching"))).returning({ Id: Trips.Id })
@@ -89,7 +90,7 @@ export async function AcceptOffer(TenantId: string, DriverId: string, OfferId: s
 }
 ```
 
-The lost-race branch returns instead of throwing, so marking the offer `Lost` and freeing the driver commit before the `409` is raised; a thrown error inside would roll that back and leave the driver stuck as `Offered` until the expiry job. The retry branch makes a repeated accept return the same trip. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+The lost-race branch returns instead of throwing, so marking the offer `Lost` and freeing the driver commit before the `409` is raised; a thrown error inside would roll that back and leave the driver stuck as `Offered` until the expiry job. The retry branch makes a repeated accept return the same trip; an offer id that is not this driver's is `404`, never a hint that it exists. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
 
 Other stacks: the same two guarded updates in one transaction; Redis-only matching still needs the database to decide the final assignment.
 

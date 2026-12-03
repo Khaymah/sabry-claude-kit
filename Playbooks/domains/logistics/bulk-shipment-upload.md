@@ -87,17 +87,18 @@ export function NormaliseShipmentRow(R: TRawRow, Areas: Map<string, TArea[]>, De
   let CodMinor = 0n
   try { CodMinor = R.CodAmount?.trim() ? ToMinor(R.CodAmount, "EGP") : 0n } catch { Errors.push({ Field: "CodAmount", Code: "invalid" }) }
   if (CodMinor > CodCapMinor) Errors.push({ Field: "CodAmount", Code: "too_big" })
-  const Kg = (R.WeightKg ?? "").trim()
+  const Ascii = (V?: string) => (V ?? "").trim().replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/٫/g, ".")
+  const Kg = Ascii(R.WeightKg)
   const Grams = Kg === "" ? DefaultGrams : /^\d{1,4}(\.\d{1,3})?$/.test(Kg) ? Math.round(Number(Kg) * 1000) : NaN
   if (!(Grams >= 1 && Grams <= 1_000_000)) Errors.push({ Field: "WeightKg", Code: "invalid" })
-  const Pieces = Number(R.Pieces ?? "1")
+  const Pieces = Number(Ascii(R.Pieces) || "1")
   if (!Number.isInteger(Pieces) || Pieces < 1 || Pieces > 50) Errors.push({ Field: "Pieces", Code: "invalid" })
   if (Errors.length) return { Ok: false, Errors }
   return { Ok: true, Row: { MerchantRef, ReceiverName, Phone, AreaId: Matches[0].AreaId, ZoneId: Matches[0].ZoneId, AddressLine, CodMinor, Grams, Pieces } }
 }
 ```
 
-`Areas` is built once per import from `PlaceAliases`, keyed by the folded governorate and area, so the row loop never queries. `Math.round(Number(Kg) * 1000)` is safe here because the regex allows at most 3 decimals and 4 integer digits. The apply step inserts each chunk with `onConflictDoNothing` on `(TenantId, MerchantId, MerchantRef)` and reports the refs that did not insert as `Duplicate`. Typechecked with TypeScript 5.9 against the `NormalizePhone` signature of `domains/egypt/phone-numbers.md`.
+`Areas` is built once per import from `PlaceAliases`, keyed by the folded governorate and area, so the row loop never queries. `Math.round(Number(Kg) * 1000)` is safe here because the regex allows at most 3 decimals and 4 integer digits; Arabic digits in weight and pieces are folded first, and a blank `Pieces` cell means 1. The apply step inserts each chunk with `onConflictDoNothing` on `(TenantId, MerchantId, MerchantRef)` and reports the refs that did not insert as `Duplicate`. Typechecked with TypeScript 5.9 against the `NormalizePhone` signature of `domains/egypt/phone-numbers.md`; run with Bun on the phone, COD and weight rows (with `NormalizePhone` stubbed).
 
 Other stacks: the same per-row normaliser with a preloaded alias map; never a lookup query per row.
 

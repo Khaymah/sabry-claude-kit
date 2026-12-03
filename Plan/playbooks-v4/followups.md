@@ -335,3 +335,12 @@
 - (rv:pharm-health) OWNER: Pharmacist/lawyer: old-price stock sold at printed vs current price (PackPriceRule) and strip-price rounding (SubUnitRounding)
 - (rv:pharm-health) OWNER: Lawyer: free emergency care rules; age at which guardian portal access ends (GuardianAccessEndsAtAge)
 - (rv:pharm-health) OWNER: Accountant + distributor terms: bonus cost spread by quantity; expiry-return claim at cost net of bonus; ExpiryLoss account for credit-percentage gaps
+- (rv:logi) domains/logistics/tracking-status.md vs delivery-assignment.md: Created/Assigned vs Unassigned pre-assignment status still unreconciled (my files now say 'Created (or the project's Unassigned)')
+- (rv:logi) domains/logistics/proof-of-delivery.md: failure reason list should add NotAttempted, CustomerRescheduled, NotCollected, QualityRejected (used by attempts, lockers, cold-chain)
+- (rv:logi) domains/logistics/tracking-status.md: terminal ReturnedToHub is also used for undelivered food with FoodDisposition; consider a neutral name
+- (rv:logi) quality/TRAPS.md: add 'untyped parameter under SELECT DISTINCT/UNION becomes text' (confirmed: UNION text vs uuid fails 42804)
+- (rv:logi) domains/fintech/payouts.md: payout run should skip netting drivers until that day's DriverNettings row exists (driver-cash-wallets relies on it)
+- (rv:logi) OWNER: Customs broker: ACID/ACI scope for air shipments, NTRA/EDA/NFSA permit rows, storage and abandonment deadlines
+- (rv:logi) OWNER: Lawyer: whether selling shipment 'insurance' needs a licensed insurer; current ride-hailing licensing and fare rules
+- (rv:logi) OWNER: Pharmacist/QA and EDA rules: cold-chain record retention, excursion allowances
+- (rv:logi) OWNER: Owner/carrier: volumetric divisors and increments per service, free-day counting for demurrage

@@ -62,9 +62,10 @@ const HsCode = /^\d{6,12}$/
 export async function MarkReadyToSubmit(Ctx: TCtx, EntryId: string, Today: string) {
   RequirePermission(Ctx, "Customs.Prepare")
   return db.transaction(async (Tx) => {
-    const [E] = await Tx.select({ Id: CustomsEntries.Id, Direction: CustomsEntries.Direction, Mode: CustomsEntries.Mode }).from(CustomsEntries)
-      .where(and(eq(CustomsEntries.Id, EntryId), eq(CustomsEntries.TenantId, Ctx.TenantId), eq(CustomsEntries.Status, "DocsPending"))).for("update")
-    if (!E) throw new AppError("CUSTOMS_STATUS_CONFLICT", 409)
+    const [E] = await Tx.select({ Id: CustomsEntries.Id, Direction: CustomsEntries.Direction, Mode: CustomsEntries.Mode, Status: CustomsEntries.Status }).from(CustomsEntries)
+      .where(and(eq(CustomsEntries.Id, EntryId), eq(CustomsEntries.TenantId, Ctx.TenantId))).for("update")
+    if (!E) throw new AppError("CUSTOMS_ENTRY_NOT_FOUND", 404)
+    if (E.Status !== "DocsPending") throw new AppError("CUSTOMS_STATUS_CONFLICT", 409)
     const Lines = await Tx.select({ HsCode: CustomsLines.HsCode, DescriptionEn: CustomsLines.DescriptionEn }).from(CustomsLines)
       .where(and(eq(CustomsLines.TenantId, Ctx.TenantId), eq(CustomsLines.EntryId, E.Id)))
     const Vague = new Set(["gift", "gifts", "samples", "parts", "goods", "items"])
@@ -88,7 +89,7 @@ export async function MarkReadyToSubmit(Ctx: TCtx, EntryId: string, Today: strin
 }
 ```
 
-The entry row lock serialises two preparers; `Today` is the Cairo date (`backend/data/time-zones.md`) so requirement rows switch on the right day. The requirement and document checks are one statement whatever the number of kinds. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the requirement query was run on PostgreSQL 16.
+The entry row lock serialises two preparers; `Today` is the Cairo date (`backend/data/time-zones.md`) so requirement rows switch on the right day. The requirement and document checks are one statement whatever the number of kinds. An unknown or other tenant's entry is `404`; a known one in another status is `409`. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the requirement query was run through drizzle on postgres-js against PostgreSQL 16 (dated rows, HS-prefix rows and a rejected document all behave as described).
 
 Other stacks: the same checklist query and guarded transition in any SQL client.
 

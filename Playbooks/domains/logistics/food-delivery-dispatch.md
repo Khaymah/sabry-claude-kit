@@ -30,7 +30,7 @@
 - No rider accepted by `ReadyAt + 8 min`: escalation (wider radius, peak bonus, dispatcher alert); food not picked up by `ReadyAt + 25 min` asks the restaurant and the customer whether to remake or cancel; nothing waits silently.
 - Batching: same restaurant or pickups within 300 m, both ready within 5 min of each other, same temperature class (never ice cream with hot food), at most 2 orders, and the first customer's extra time ≤ 8 min with both still before `PromisedBy`; otherwise each goes alone.
 - Cash-paid restaurants: the rider pays at pickup (`PaidToMerchant`) and collects at the door (`Collected`), both in the cash ledger of `domains/logistics/driver-cash-wallets.md`; a rider whose declared float is below the restaurant amount is not offered the order.
-- Customer unreachable: the rider calls through the app twice and waits 10 min at the door; then `Failed` with `CustomerNotAnswering`, and since `MaxAttempts = 1` the delivery closes as `ReturnedToHub` (the terminal non-delivery state; for food it means "not delivered") with a recorded disposition of the food (`Disposed` or per policy).
+- Customer unreachable: the rider calls through the app twice and waits 10 min at the door; then `Failed` with `CustomerNotAnswering`; since `MaxAttempts = 1`, the rider's disposition tap (food never gets a hub scan) closes it in tracking-status's terminal `ReturnedToHub` with `FoodDisposition` (`Disposed`, `ReturnedToRestaurant`) on the delivery; screens and reports label it "Not delivered", never "returned to hub".
 - Cancellation money by stage, as policy rows: before the restaurant accepts — free; after accept, before pickup — customer pays the food per policy and the restaurant is paid; after pickup — no refund unless our fault. Refunds follow `domains/commerce/returns.md` and the gateway flow.
 
 ### Advanced — adds
@@ -48,7 +48,7 @@
 | Ready for 9 minutes, no rider accepted | Escalation fires at `ReadyAt + 8 min`: wider radius, bonus, dispatcher alert |
 | Second order of a planned batch is 7 minutes behind the first | Batch broken; the first leaves alone; the second gets its own dispatch |
 | Ice cream and a hot meal from neighbouring restaurants, same street | Not batched (different temperature classes) |
-| Customer not answering at the door | Two masked calls and 10 min wait logged; `Failed`, then `ReturnedToHub` with a food disposition; no second attempt |
+| Customer not answering at the door | Two masked calls and 10 min wait logged; `Failed`, then the disposition tap sets `ReturnedToHub` with `FoodDisposition`, shown as "Not delivered"; no second attempt |
 | Customer cancels after the restaurant started cooking | Charged per the stage policy; the restaurant is paid; the rider offer is withdrawn if not picked up |
 | Restaurant user opens an order of another branch or another tenant | `404 ORDER_NOT_FOUND` from the scoped, tenant-filtered lookup |
 | Rider paid the restaurant 300.00 cash, the customer cancels after pickup | The cash entry stays; the rider is reimbursed as an earnings credit by policy, never by editing the entry |

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Reasons come from the fixed list of `domains/logistics/proof-of-delivery.md` (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text ≤ 300 chars) plus two this file adds: `CustomerRescheduled` (the customer asked for another day) and `NotAttempted` (our side: ran out of shift, vehicle broke down). Keep the project's list if it has one.
+- Reasons come from the fixed list of `domains/logistics/proof-of-delivery.md` (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text ≤ 300 chars) plus two this file adds: `CustomerRescheduled` (the customer asked for another day) and `NotAttempted` (our side: ran out of shift, vehicle broke down). `NotCollected` (`domains/logistics/pickup-points-lockers.md`) and `QualityRejected` (`domains/logistics/cold-chain.md`) are written by those flows and go straight to `ReturnDue`. Keep the project's list if it has one.
 - The server sets `Counts` on the attempt: `NotAttempted` never counts; `CustomerRescheduled` counts only after `MaxReschedules` (default 2) is used up; every other reason counts. The driver app never sends `Counts`.
 - `Deliveries.AttemptSeq` numbers all attempts (unique `(DeliveryId, AttemptNo)` from proof-of-delivery); `Deliveries.AttemptCount` counts only counting ones and rises by a conditional update `WHERE "AttemptCount" < $Max`. No row → `409 MAX_ATTEMPTS_REACHED`.
 - Status moves only through tracking-status's table: `OutForDelivery | Arrived → Failed`, `Failed → OutForDelivery` (re-attempt), `Failed → ReturnedToHub`. Nothing here adds a status; "rescheduled", "awaiting address" and "return due" are columns, not statuses.
@@ -28,7 +28,7 @@
 - `NextAttemptOn date` (Cairo) is set by the server at the failure: the day the customer asked for (validated below), else the next working day from `backend/data/working-days-holidays-calendar.md` (`AddWorkingDays(Cal, Today, 1)`); `WrongAddress` and `NoCash` leave it null with `AwaitingCustomer = true` until the customer fixes the address or confirms.
 - A failed parcel never sleeps with the driver: it is scanned into the hub the same day (`domains/logistics/hubs-line-haul-manifests.md`); that scan ends the assignment (`EndReason = 'ReturnedForRetry'`), releases his capacity and expected cash, and clears `Deliveries.DriverId`.
 - Re-assigning a failed delivery uses the guarded update of `domains/logistics/delivery-assignment.md` with `"Status" = 'Failed' AND "DriverId" IS NULL AND "NextAttemptOn" <= $Today` in place of `'Unassigned'`; the status stays `Failed` until the new driver posts `OutForDelivery`.
-- Customer reschedule (tracking link token, call centre): a working day from tomorrow to `Today + HoldDays` (default 5); allowed while `Created`, `Assigned`, `PickedUp` or `Failed` and not awaiting return; while `OutForDelivery` or `Arrived` it is `409 DELIVERY_IN_PROGRESS` and the driver is told by push instead.
+- Customer reschedule (tracking link token, call centre): a working day from tomorrow to `Today + HoldDays` (default 5); allowed while `Created` (or the project's `Unassigned`), `Assigned`, `PickedUp` or `Failed` and not awaiting return; while `OutForDelivery` or `Arrived` it is `409 DELIVERY_IN_PROGRESS` and the driver is told by push instead.
 - After each failure an NDR message (SMS or WhatsApp, `domains/messaging/whatsapp.md`) goes through the outbox with `DedupeKey = Attempt:<DeliveryId>:<AttemptNo>`, carrying the reschedule link; it shows the reason in customer words, never the driver's note.
 - When the counting failure reaches `MaxAttempts` (default 3, per tenant or merchant contract) `NextAttemptOn` stays null and `ReturnDue = true`; the hub scan then sets `ReturnedToHub` and the reverse flow starts.
 - `Refused` with a refusal the customer confirms on the NDR call goes straight to `ReturnDue`; refusals of COD parcels are a top fraud and cost signal reported per customer phone (`NormalizePhone`).
@@ -36,7 +36,7 @@
 ### Advanced — adds
 
 - Each attempt stores the device fix and `DistanceFromDropM`; `CustomerNotAnswering` needs at least 2 calls through the app's masked calling within 10 minutes before the tap. Over 500 m from the drop point or no call log flags the attempt `Unverified` for a supervisor; it does not block the driver offline.
-- The customer may dispute ("nobody came") from the NDR link within 24 h; an upheld dispute sets `Counts = false` and `AttributedTo = 'Driver'` (for `domains/logistics/courier-performance-kpis.md`) and lowers `AttemptCount` by a guarded update while the delivery is still `Failed`; once `ReturnedToHub` only the audited correction of tracking-status can change it.
+- The customer may dispute ("nobody came") from the NDR link within 24 h; an upheld dispute sets `Counts = false` and `AttributedTo = 'Driver'` (for `domains/logistics/courier-performance-kpis.md`) and lowers `AttemptCount` and clears `ReturnDue` by a guarded update while the delivery is still `Failed`; once `ReturnedToHub` only the audited correction of tracking-status can change it.
 - Re-attempt and return fees are price lines from the delivery's `RateVersionId` (`domains/logistics/zones-pricing.md`), one per counting attempt (unique `(DeliveryId, Kind, AttemptNo)`), billed to the merchant, never to the customer at the door.
 
 ## Edge cases
@@ -70,9 +70,9 @@ export async function RecordFailedAttempt(Tx: TTx, TenantId: string, DriverId: s
   const Counts = Input.Reason !== "NotAttempted" && !(IsReschedule && D.RescheduleCount < R.MaxReschedules)
   if (Counts && D.AttemptCount >= R.MaxAttempts) throw new AppError("MAX_ATTEMPTS_REACHED", 409)
   const Last = Counts && D.AttemptCount + 1 >= R.MaxAttempts
-  const Day = LocalToday(Cal.Zone, OccurredAt)
+  const Day = new Intl.DateTimeFormat("en-CA", { timeZone: Cal.Zone }).format(OccurredAt)
   const Waits = ["WrongAddress", "NoCash"].includes(Input.Reason) || (Input.Reason === "Refused" && Last)
-  const Next = Last || Waits ? null : IsReschedule && Input.RequestedDay ? ValidDay(Cal, Day, Input.RequestedDay, R.HoldDays) : AddWorkingDays(Cal, Day, 1)
+  const Next = Last || Waits ? null : IsReschedule && Input.RequestedDay ? ValidDay(Cal, Day, Input.RequestedDay, R.HoldDays) : AddWorkingDays(Cal, Day, 1).DueOn
   const [U] = await Tx.update(Deliveries).set({
     Status: "Failed", StatusRank: 6, StatusAt: OccurredAt, AttemptSeq: sql`${Deliveries.AttemptSeq} + 1`,
     AttemptCount: Counts ? sql`${Deliveries.AttemptCount} + 1` : Deliveries.AttemptCount,
@@ -80,7 +80,7 @@ export async function RecordFailedAttempt(Tx: TTx, TenantId: string, DriverId: s
     NextAttemptOn: Next, AwaitingCustomer: Waits, ReturnDue: Last,
   }).where(and(eq(Deliveries.Id, DeliveryId), eq(Deliveries.TenantId, TenantId))).returning({ AttemptNo: Deliveries.AttemptSeq })
   await Tx.insert(DeliveryAttempts).values({ TenantId, DeliveryId, AttemptNo: U.AttemptNo, Outcome: "Failed", Reason: Input.Reason, ReasonText: Input.ReasonText, DriverId, Counts, DistanceFromDropM: Input.DistanceFromDropM, OccurredAt })
-  await Enqueue(Tx, TenantId, "SendNdr", { DeliveryId, AttemptNo: U.AttemptNo })
+  await EnqueueMany(Tx, TenantId, [{ Name: "SendNdr", Data: { DeliveryId, AttemptNo: U.AttemptNo }, DedupeKey: `Attempt:${DeliveryId}:${U.AttemptNo}` }])
   return { AttemptNo: U.AttemptNo, NextAttemptOn: Next, ReturnDue: Last }
 }
 
@@ -92,7 +92,7 @@ function ValidDay(Cal: TDayCalendar, Today: string, Day: string, HoldDays: numbe
 }
 ```
 
-It is the `Failed` branch of `PostDeliveryEvent` in `domains/logistics/tracking-status.md`: it runs after the `ClientEventId` insert proved the tap is new (so a retry never reaches it) and replaces that function's generic status update; the row lock serialises it with a parallel reschedule. Real code sends the NDR with `DedupeKey = Attempt:<DeliveryId>:<AttemptNo>` through `EnqueueMany`. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+It is the `Failed` branch of `PostDeliveryEvent` in `domains/logistics/tracking-status.md`: it runs after the `ClientEventId` insert proved the tap is new (so a retry never reaches it) and replaces that function's generic status update; the row lock serialises it with a parallel reschedule. `Day` is the Cairo date of the tap's `OccurredAt` (`LocalToday` would give the sync day); `AddWorkingDays` returns `{ DueOn, Provisional }`. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
 
 Other stacks: the same locked read, server-decided `Counts` and one conditional update work in any ORM.
 

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `LockerCompartments(Id, LockerId, Size, Status, DeliveryId, ReservedUntil)` with `Size` as an ordinal (`1` S, `2` M, `3` L) and `Free → Reserved → Occupied → Free` (plus `Faulty`); one live compartment per delivery (partial unique `(DeliveryId) WHERE "Status" IN ('Reserved', 'Occupied')`).
+- `LockerCompartments(Id, LockerId, Size, Status, DeliveryId, ReservedUntil)` with `Size` as an ordinal (`1` S, `2` M, `3` L) and `Free → Reserved → Occupied → Free` (plus `Faulty`); one live compartment per delivery (partial unique `(TenantId, DeliveryId) WHERE "Status" IN ('Reserved', 'Occupied')`).
 - The size needed comes from the parcel's measured or declared dimensions (`domains/logistics/volumetric-weight-pricing.md`); a parcel bigger than the largest compartment is never offered a locker at checkout.
 - Reserve when the parcel goes out for delivery, with `ReservedUntil` = planned arrival plus a buffer; a job frees expired reservations; at arrival, an expired one is re-reserved on the spot.
 - Locker full on arrival: the driver app proposes the nearest point with space; moving the destination notifies the customer; if none, `NotAttempted` and the parcel goes back to the hub, never left on top of the locker.
@@ -64,7 +64,7 @@ export async function ReserveCompartment(TenantId: string, LockerId: string, Del
       .where(and(eq(LockerCompartments.TenantId, TenantId), eq(LockerCompartments.DeliveryId, DeliveryId), inArray(LockerCompartments.Status, ["Reserved", "Occupied"])))
     if (Existing) return Existing
     const Rows = await Tx.execute<{ Id: string; Size: number }>(sql`
-      UPDATE "LockerCompartments" SET "Status" = 'Reserved', "DeliveryId" = ${DeliveryId}, "ReservedUntil" = ${Until}
+      UPDATE "LockerCompartments" SET "Status" = 'Reserved', "DeliveryId" = ${DeliveryId}, "ReservedUntil" = ${Until.toISOString()}::timestamptz
       WHERE "Id" = (
         SELECT C."Id" FROM "LockerCompartments" C
         WHERE C."TenantId" = ${TenantId} AND C."LockerId" = ${LockerId} AND C."Status" = 'Free' AND C."Size" >= ${MinSize}
@@ -77,7 +77,7 @@ export async function ReserveCompartment(TenantId: string, LockerId: string, Del
 }
 ```
 
-The caller has already loaded the delivery and locker through the tenant filter (unknown → 404). `SKIP LOCKED` lets parallel reservations take different compartments instead of queueing on the same one; the outer `"Status" = 'Free'` re-check and the partial unique index on live compartments per delivery are the second wall against a double reservation. Typechecked with drizzle-orm 0.45 on postgres-js and TypeScript 5.9; the statement was run on PostgreSQL 16 (size 2 requested: M first, then L, then no row).
+The caller has already loaded the delivery and locker through the tenant filter (unknown → 404). Two parallel calls for one delivery both pass the `Existing` read; the second hits the partial unique index on live compartments and its `23505` (on `err.cause.code`) is mapped to a re-read of the first reservation. `Until` goes in as `toISOString()` with `::timestamptz` because the postgres driver throws on a JS `Date` in a raw `sql` template. `SKIP LOCKED` lets parallel reservations take different compartments instead of queueing on the same one; the outer `"Status" = 'Free'` re-check and the partial unique index on live compartments per delivery are the second wall against a double reservation. The statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 (size 2 requested: M first, then L, then no row).
 
 Other stacks: the same `UPDATE … WHERE "Id" = (SELECT … FOR UPDATE SKIP LOCKED)` works from any SQL client.
 

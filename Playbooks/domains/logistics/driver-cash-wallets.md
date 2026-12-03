@@ -54,7 +54,7 @@
 | Driver asks for the statement of another driver's id | Lookup filters `DriverId = caller` and tenant → `404` |
 | Driver amount typed as `"١٢٠٠"` on a manual hub deposit | Normalised by `ToMinor` at the edge; cashier-confirmed entry; a mismatch with the counted cash follows cod-settlement's shortage rule |
 | Data at 100×: 50k drivers, 1M cash jobs a day | Offer check is one primary-key conditional update; nightly netting pages drivers 500 at a time on index `(TenantId, CashModel) WHERE "CashInHandMinor" > 0`, one short transaction per driver |
-| Twice / parallel: the netting job runs twice for the same day, or overlaps a payout | Unique `(DriverId, Day)` on `DriverNettings` makes the second a no-op; netting and payout both lock the driver row, so they serialise |
+| Twice / parallel: the netting job runs twice for the same day, or overlaps a payout | Unique `(DriverId, Day)` on `DriverNettings` makes the second a no-op; netting locks the driver row then the wallet, the payout locks the wallet, so they serialise on the wallet and the payout reads the balance after the offset |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,7 +84,7 @@ export async function NetDriverDay(TenantId: string, DriverId: string, Day: stri
 }
 ```
 
-Driver row first, then wallet, the same lock order as the payout run, so the two never deadlock. `HoldCutoff` is `Now − HoldingDays` from `domains/fintech/payouts.md`; the held sum reads the index `LedgerEntries (WalletId, CreatedAt)` over the window only. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+Driver row first, then wallet; the payout run of `domains/fintech/payouts.md` locks only the wallet, so there is no lock cycle and the two serialise on the wallet row. The payout job skips a netting driver who has no `DriverNettings` row for today. `HoldCutoff` is `Now − HoldingDays` from `domains/fintech/payouts.md`; the held sum reads the index `LedgerEntries (WalletId, CreatedAt)` over the window only. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
 
 Other stacks: the same two locked rows and one pair of entries per day in any ORM.
 
