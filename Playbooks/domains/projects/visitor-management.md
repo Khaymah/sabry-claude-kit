@@ -50,7 +50,7 @@
 | ID photo older than 30 days | Deleted by the retention job; the visit keeps the national ID's keyed hash and last 4 |
 | Fire alarm at 14:05 | Evacuation list = all open check-ins for the site, from the server or the cached copy on reception |
 | National ID `"٢٩٠٠١٠١٠١٢٣٤٥٦"` (Arabic digits) or 13 digits | Mapped and validated; 13 digits → `400 VALIDATION_FAILED` |
-| Data at 100×: 50 sites, 5,000 visits a day, 3 years | Indexes `("TenantId", "SiteId", "ExpectedFrom")` for today's list and partial `("TenantId", "SiteId") WHERE "Status" = 'CheckedIn'` for the evacuation list; old visits archived |
+| Data at 100×: 50 sites, 5,000 visits a day, 3 years | Unique `("TenantId", "InviteTokenHash")` for scans, `("TenantId", "SiteId", "ExpectedFrom")` for today's list, watchlist `("TenantId", "NationalIdKey")` and `("TenantId", "PhoneKey")`, and partial `("TenantId", "SiteId") WHERE "Status" = 'CheckedIn'` for the evacuation list; old visits archived |
 | Twice / parallel: reception and the kiosk check in the same visitor at once | Guarded `Approved → CheckedIn`: one check-in, one host notification; the other sees `CheckedIn` and shows it |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -67,10 +67,9 @@ export async function KioskCheckIn(Device: { TenantId: string; SiteId: string; D
     if (Visit.Status !== "Approved" || !Visit.InWindow) throw new AppError("INVITE_EXPIRED", 410)
     const [Visitor] = await Tx.select({ NationalIdKey: Visitors.NationalIdKey, PhoneKey: Visitors.PhoneKey }).from(Visitors)
       .where(and(eq(Visitors.TenantId, Device.TenantId), eq(Visitors.Id, Visit.VisitorId)))
-    const Keys = [Visitor.NationalIdKey, Visitor.PhoneKey].filter((K): K is string => K !== null)
-    const Hit = Keys.length === 0 ? [] : await Tx.select({ Id: VisitorWatchlist.Id }).from(VisitorWatchlist)
+    const Hit = !Visitor.NationalIdKey && !Visitor.PhoneKey ? [] : await Tx.select({ Id: VisitorWatchlist.Id }).from(VisitorWatchlist)
       .where(and(eq(VisitorWatchlist.TenantId, Device.TenantId), or(isNull(VisitorWatchlist.ExpiresAt), gt(VisitorWatchlist.ExpiresAt, sql`now()`)),
-        or(inArray(VisitorWatchlist.NationalIdKey, Keys), inArray(VisitorWatchlist.PhoneKey, Keys)))).limit(1)
+        or(Visitor.NationalIdKey ? eq(VisitorWatchlist.NationalIdKey, Visitor.NationalIdKey) : undefined, Visitor.PhoneKey ? eq(VisitorWatchlist.PhoneKey, Visitor.PhoneKey) : undefined))).limit(1)
     const Next = Hit.length > 0 ? "Held" : "CheckedIn"
     await Tx.update(Visits).set({ Status: Next, CheckedInAt: Next === "CheckedIn" ? sql`now()` : null, CheckedInBy: Device.DeviceId })
       .where(and(eq(Visits.TenantId, Device.TenantId), eq(Visits.Id, Visit.Id), eq(Visits.Status, "Approved")))

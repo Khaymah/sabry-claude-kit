@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Projects(Id, TenantId, Key, Name, Status, Version)` with `Key` 2–10 uppercase letters unique per tenant; `ProjectMembers(TenantId, ProjectId, UserId, Role)` unique `(ProjectId, UserId)`, roles `Owner | Member | Viewer | Client`.
+- `Projects(Id, TenantId, Key, Name, Status, Version)` with `Key` 2–10 uppercase letters unique per tenant; `ProjectMembers(TenantId, ProjectId, UserId, Role)` unique `(TenantId, ProjectId, UserId)`, roles `Owner | Member | Viewer | Client`.
 - Every task query joins `ProjectMembers` for the caller (ownership in the query, `backend/auth/rbac.md`); a task of a project the caller is not in, or of another tenant → `404 TASK_NOT_FOUND`.
 - `Tasks(Id, TenantId, ProjectId, Number, Title, Status, AssigneeId, SortOrder, ClientVisible, ParentTaskId, IsDeleted, Version)`; status changes only through the move or action endpoints; a `PATCH` with `Status` → `400 FIELD_NOT_EDITABLE`.
 - An assignee must be a current `Owner` or `Member` of the project → else `400 VALIDATION_FAILED` on `AssigneeId`.
@@ -27,11 +27,11 @@
 ### Standard — adds
 
 - `Number` comes from `NextNumber(Tx, TenantId, "Task:" + ProjectId, 0)` (`backend/data/ids-and-numbers.md`, year 0 = never resets), taken last in the create transaction; the key shown is `Key-Number`, unique `(TenantId, ProjectId, Number)`.
-- `BoardColumns(Id, TenantId, ProjectId, Status, WipLimit, SortOrder)` unique `(ProjectId, Status)`; creating a task into a column and moving one both lock the target column row before counting or positioning; a move then locks the task row and re-reads its status.
+- `BoardColumns(Id, TenantId, ProjectId, Status, WipLimit, SortOrder)` unique `(TenantId, ProjectId, Status)`; creating a task into a column and moving one both lock the target column row before counting or positioning; a move then locks the task row and re-reads its status.
 - WIP limit: count of non-deleted tasks in the target status ≥ `WipLimit` → `409 WIP_LIMIT_REACHED { Limit, Count }`; moving within the same column never counts against it.
 - Moving to `Done` runs the checklist precondition (`RequiredOpenCount = 0`, `backend/workflows/checklists-tasks.md`) inside the same guarded transition → `409 CHECKLIST_INCOMPLETE`.
-- Moving a task to another project gives it the new project's next number; the old key stays in `TaskKeyAliases(TenantId, Key, TaskId)` so links and mentions still resolve, and a client of the old project loses access.
-- Each move emits `{ Type: "TaskMoved", EntityId, Version }` through `backend/api/realtime-sse.md` to the project's members after commit; the activity feed gets one event (`backend/workflows/activity-feed.md`).
+- Moving a task to another project gives it the new project's next number; the old key stays in `TaskKeyAliases(TenantId, Key, TaskId)` (unique `(TenantId, Key)`) so links and mentions still resolve, and a client of the old project loses access.
+- Each move writes a `{ Type: "TaskMoved", EntityId, Version }` event with `PublishChange` (`backend/api/realtime-sse.md`) in the move transaction, delivered to the project's members after commit; the activity feed gets one event (`backend/workflows/activity-feed.md`).
 - Deleting a column with tasks → `409 COLUMN_NOT_EMPTY` unless a target column is given, which moves them in one statement.
 
 ### Advanced — adds
@@ -60,12 +60,12 @@
 ```ts
 export async function MoveTask(Ctx: TCtx, TaskId: string, ToStatus: TTaskStatus, AfterId: string | null) {
   return db.transaction(async (Tx) => {
-    const [Task] = await Tx.select({ ProjectId: Tasks.ProjectId, Status: Tasks.Status, Role: ProjectMembers.Role, ProjectStatus: Projects.Status }).from(Tasks)
+    const [Task] = await Tx.select({ ProjectId: Tasks.ProjectId, ClientVisible: Tasks.ClientVisible, Role: ProjectMembers.Role, ProjectStatus: Projects.Status }).from(Tasks)
       .innerJoin(Projects, and(eq(Projects.TenantId, Tasks.TenantId), eq(Projects.Id, Tasks.ProjectId)))
       .innerJoin(ProjectMembers, and(eq(ProjectMembers.TenantId, Tasks.TenantId), eq(ProjectMembers.ProjectId, Tasks.ProjectId), eq(ProjectMembers.UserId, Ctx.UserId)))
       .where(and(eq(Tasks.TenantId, Ctx.TenantId), eq(Tasks.Id, TaskId), eq(Tasks.IsDeleted, false)))
-    if (!Task || Task.Role === "Client") throw new AppError("TASK_NOT_FOUND", 404)
-    if (Task.Role === "Viewer") throw new AppError("FORBIDDEN", 403)
+    if (!Task || (Task.Role === "Client" && !Task.ClientVisible)) throw new AppError("TASK_NOT_FOUND", 404)
+    if (Task.Role === "Viewer" || Task.Role === "Client") throw new AppError("FORBIDDEN", 403)
     if (Task.ProjectStatus === "Archived") throw new AppError("PROJECT_ARCHIVED", 409)
     const [Target] = await Tx.select({ WipLimit: BoardColumns.WipLimit }).from(BoardColumns)
       .where(and(eq(BoardColumns.TenantId, Ctx.TenantId), eq(BoardColumns.ProjectId, Task.ProjectId), eq(BoardColumns.Status, ToStatus))).for("update")
@@ -82,7 +82,7 @@ export async function MoveTask(Ctx: TCtx, TaskId: string, ToStatus: TTaskStatus,
     const SortOrder = await PositionAfter(Tx, Ctx.TenantId, { ProjectId: Task.ProjectId, Status: ToStatus }, TaskId, AfterId)
     const [Row] = await Tx.update(Tasks).set({ SortOrder, Version: sql`${Tasks.Version} + 1` })
       .where(and(eq(Tasks.TenantId, Ctx.TenantId), eq(Tasks.Id, TaskId))).returning({ Version: Tasks.Version })
-    await Enqueue(Tx, Ctx.TenantId, "BoardEvent", { ProjectId: Task.ProjectId, Type: "TaskMoved", EntityId: TaskId, Version: Row.Version })
+    await PublishChange(Tx, { TenantId: Ctx.TenantId, Type: "TaskMoved", EntityId: TaskId, Version: Row.Version, Audience: `Project:${Task.ProjectId}` })
     return { Changed: Moved.Changed, SortOrder, Version: Row.Version }
   })
 }

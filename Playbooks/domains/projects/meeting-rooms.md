@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Series: `RoomBookingSeries(Id, TenantId, RoomId, Rule, Until)` with at most 52 occurrences or 6 months; occurrences computed in the branch zone so 10:00 stays 10:00 across DST; one overlap query returns every conflicting date first → `409 SERIES_CONFLICTS { Dates }`, or with `SkipConflicts: true` the free dates are booked and the skipped ones returned; all inserts in one transaction, a race still ends in `23P01`.
+- Series: `RoomBookingSeries(Id, TenantId, RoomId, OrganizerId, Rule, Until)` with at most 52 occurrences or 6 months; occurrences computed in the branch zone so 10:00 stays 10:00 across DST; one overlap query returns every conflicting date first → `409 SERIES_CONFLICTS { Dates }`, or with `SkipConflicts: true` the free dates are booked and the skipped ones returned; all inserts in one transaction, a race still ends in `23P01`.
 - Edit "this occurrence" changes one row; "this and following" ends the series at that date and starts a new one; past occurrences never change.
 - Rooms flagged `RequiresApproval` create `PendingApproval` bookings that hold the slot; approval by the room's approver role (`backend/workflows/approvals.md`); a booking still pending at its start time expires.
 - Check-in: rooms with `RequiresCheckIn` show a QR or tablet button; a job releases `Confirmed` bookings with no `CheckedInAt` 15 minutes after `StartsAt` (`Status = 'Released'`), freeing the rest of the slot and notifying the organiser; three releases in 30 days suspend the organiser's recurring series for that room.
@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two people book Room A 10:00–11:00 at the same second | One insert commits; the other gets `23P01` → `409 SLOT_TAKEN` with free rooms of the same size |
+| Two people book Room A 10:00–11:00 at the same second | One insert commits; the other waits for it, then gets `23P01` → `409 SLOT_TAKEN`; the UI then offers free rooms of the same size |
 | 10:00–11:00 and 11:00–12:00 | Both allowed (`[)` ranges) |
 | Weekly series of 20 Sundays, 3 dates already taken | `409 SERIES_CONFLICTS { Dates: [3 dates] }`; with `SkipConflicts`, 17 booked and the 3 returned |
 | Weekly 10:00 series crossing the Cairo DST change | Every occurrence at 10:00 local; the stored UTC instant shifts by an hour |
@@ -55,7 +55,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function BookSeries(Ctx: TCtx, RoomId: string, Slots: { StartsAt: Date; EndsAt: Date }[], Meta: { Title: string; Attendees: number; SkipConflicts: boolean }) {
+export async function BookSeries(Ctx: TCtx, RoomId: string, Slots: { StartsAt: Date; EndsAt: Date }[], Meta: { Rule: string; Title: string; Attendees: number; SkipConflicts: boolean }) {
   if (Slots.length === 0 || Slots.length > 52) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Occurrences", Code: "out_of_range", Params: { Max: 52 } }])
   try {
     return await db.transaction(async (Tx) => {
@@ -69,10 +69,11 @@ export async function BookSeries(Ctx: TCtx, RoomId: string, Slots: { StartsAt: D
         WHERE EXISTS (SELECT 1 FROM "RoomBookings" B WHERE B."TenantId" = ${Ctx.TenantId} AND B."RoomId" = ${RoomId}
           AND B."Status" IN ('Confirmed', 'PendingApproval') AND tstzrange(B."StartsAt", B."EndsAt", '[)') && tstzrange(V."StartsAt", V."EndsAt", '[)'))`)
       const TakenSet = new Set(Taken.map((T) => Number(T.StartsMs)))
+      if (TakenSet.size > 0 && Slots.length === 1) throw new AppError("SLOT_TAKEN", 409)
       if (TakenSet.size > 0 && !Meta.SkipConflicts) throw new AppError("SERIES_CONFLICTS", 409, { Dates: [...TakenSet].map((T) => new Date(T).toISOString()) })
       const Free = Slots.filter((S) => !TakenSet.has(S.StartsAt.getTime()))
       if (Free.length === 0) return { Booked: 0, Skipped: Slots.length }
-      const [Series] = await Tx.insert(RoomBookingSeries).values({ TenantId: Ctx.TenantId, RoomId, OrganizerId: Ctx.UserId }).returning({ Id: RoomBookingSeries.Id })
+      const [Series] = await Tx.insert(RoomBookingSeries).values({ TenantId: Ctx.TenantId, RoomId, OrganizerId: Ctx.UserId, Rule: Meta.Rule, Until: Slots[Slots.length - 1].EndsAt }).returning({ Id: RoomBookingSeries.Id })
       await Tx.insert(RoomBookings).values(Free.map((S) => ({
         TenantId: Ctx.TenantId, RoomId, OrganizerId: Ctx.UserId, SeriesId: Series.Id, Title: Meta.Title.slice(0, 200), Attendees: Meta.Attendees,
         StartsAt: S.StartsAt, EndsAt: S.EndsAt, Status: Room.RequiresApproval ? "PendingApproval" : "Confirmed",
@@ -80,14 +81,9 @@ export async function BookSeries(Ctx: TCtx, RoomId: string, Slots: { StartsAt: D
       return { Booked: Free.length, Skipped: TakenSet.size }
     })
   } catch (Err) {
-    if (SqlState(Err) === "23P01") throw new AppError("SLOT_TAKEN", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("SLOT_TAKEN", 409)
     throw Err
   }
-}
-
-const SqlState = (Err: unknown) => {
-  const C = ((Err as { cause?: unknown }).cause ?? Err) as { code?: string; errno?: string }
-  return C.errno ?? C.code
 }
 
 export const ReleaseNoShows = (TenantId: string) => db.execute(sql`
@@ -98,7 +94,7 @@ export const ReleaseNoShows = (TenantId: string) => db.execute(sql`
   RETURNING B."Id", B."OrganizerId"`)
 ```
 
-`Slots` are computed on the server from the series rule in the branch zone, each validated for duration and horizon. Drizzle wraps driver errors, so `SqlState` reads the SQLSTATE from `cause` (`errno` under Bun SQL, `code` under node-postgres; checked against PostgreSQL 16 with Drizzle 0.45). The pre-check reports every conflicting date at once; the exclusion constraint still decides under a race, and its `23P01` rolls the whole series back. Check-in is `UPDATE … SET "CheckedInAt" = now() WHERE … AND "Status" = 'Confirmed' AND "CheckedInAt" IS NULL`, and `ReleaseNoShows` matches only rows still in that state.
+`Slots` are computed on the server from the series rule in the branch zone, each validated for duration and horizon. Drizzle wraps driver errors, so `PgCode` (`backend/data/advisory-locks.md`) reads the SQLSTATE from `cause.code` (postgres.js, node-postgres); under Bun SQL it is on `cause.errno` while `cause.code` is `ERR_POSTGRES_SERVER_ERROR` (checked with Bun 1.4 and Drizzle 0.45), so a Bun SQL project's `PgCode` must read `errno` first. The raw error is never logged (its message holds the SQL and parameters). A one-off booking is a single slot and answers `SLOT_TAKEN` whether the pre-check or the constraint catches it. The pre-check reports every conflicting date at once; the exclusion constraint still decides under a race, and its `23P01` rolls the whole series back. Check-in is `UPDATE … SET "CheckedInAt" = now() WHERE … AND "Status" = 'Confirmed' AND "CheckedInAt" IS NULL`, and `ReleaseNoShows` matches only rows still in that state.
 
 ## Verify
 

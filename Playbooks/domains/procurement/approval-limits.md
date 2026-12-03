@@ -44,7 +44,7 @@
 |---|---|
 | PO of exactly 50,000.00 EGP, rule "50,000 and above needs the GM" | GM level included; tests pin `5000000` and `4999999` piasters |
 | Three POs of 18,000 EGP to one supplier in 9 days, level 2 starts at 50,000 | First two route on their own amount; the third sums 54,000 → level 2 added, `SplitSuspected`, the two earlier PO ids listed |
-| 40 POs of 1,900 EGP each (no approval below 2,000) to one supplier in a month | Each counts in the window; from the 27th (sum ≥ 50,000) the PO gets steps and the flag; nothing slips through as "auto-approved" forever |
+| 28 POs of 1,900 EGP each to one supplier in a month, level 1 from 2,000, level 2 from 50,000 | The 1st is auto-approved (0 steps); from the 2nd (window 3,800) each gets level 1 and `SplitSuspected`; from the 27th (51,300) level 2 too; nothing slips through as "auto-approved" |
 | USD 2,000 PO, rate 50.00 on the submit date | Tested as 100,000.00 EGP; the stored rate is reused by every approver screen |
 | 12-month cleaning contract at 15,000 EGP a month | Tested as 180,000 EGP, not 15,000 |
 | Buyer creates the PO for a requester and is also a level-1 approver | Buyer and requester are both in `ExcludedUserIds` → `403 SELF_APPROVAL_FORBIDDEN`; the step goes to another holder or escalates |
@@ -52,7 +52,7 @@
 | Admin raises the limit of the role he holds | `403 SELF_LIMIT_CHANGE` |
 | PO id or supplier id of another tenant | `404 PO_NOT_FOUND` / `404 SUPPLIER_NOT_FOUND`; nothing revealed |
 | Amount `"-5"`, 25 digits, or currency `"XXX"` | `400 VALIDATION_FAILED` at the edge |
-| Data at 100×: 2M POs, split check on every submit | Index `("TenantId", "SupplierId", "SubmittedAt")` with `INCLUDE ("BaseTotalMinor")`: one index range sum per submit, under 5 ms |
+| Data at 100×: 2M POs, split check on every submit | Index `("TenantId", "SupplierId", "SubmittedAt") INCLUDE ("BaseTotalMinor", "Status")`: one 30-day index range per submit, a few ms |
 | Twice / parallel: two 30,000 POs to one supplier submitted at the same second | The supplier row lock serialises them; the second sees the first in its window (60,000) and gets level 2 with the flag; without the lock both would escape |
 | Twice / parallel: double click on Submit | The PO row lock and `ApprovalRequestId IS NULL` check: one request; the second gets `409 PO_ALREADY_SUBMITTED` |
 

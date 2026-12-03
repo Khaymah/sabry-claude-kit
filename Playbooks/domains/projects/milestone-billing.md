@@ -16,17 +16,17 @@
 
 ### Minimum — always, never cut
 
-- `ProjectMilestones(Id, TenantId, ProjectId, SortOrder, Name, AmountMinor, DueOn, Status, AcceptedAt, AcceptedBy, AcceptanceMethod, EvidenceFileId, InvoiceId, Version)`; the project holds `ContractValueMinor`, `Currency`, `AdvanceMinor`, `AdvanceRecoveredMinor`, `RetentionBps`.
+- `ProjectMilestones(Id, TenantId, ProjectId, SortOrder, Name, AmountMinor, DueOn, Status, ReadyAt, AcceptedAt, AcceptedBy, AcceptanceMethod, EvidenceFileId, InvoiceId, Version)`; the project holds `ContractValueMinor`, `Currency`, `AdvanceMinor`, `AdvanceRecoveredMinor`, `RetentionBps`, `RetainedMinor`.
 - Any schedule change (add, edit, cancel, change order) locks the project row and checks `sum(AmountMinor of non-cancelled milestones) + AdvanceMinor = ContractValueMinor` → else `409 SCHEDULE_NOT_BALANCED { DifferenceMinor }`; percentages use `Allocate` with the remainder on the last milestone (`backend/data/money.md`).
 - Transitions are guarded updates (`backend/workflows/state-machines.md`); an invoiced milestone's amount, name and acceptance never change → `409 MILESTONE_INVOICED`.
-- Invoicing: `UPDATE "ProjectMilestones" SET "Status" = 'Invoiced' WHERE "TenantId" = $t AND "Id" = $m AND "Status" = 'Accepted' RETURNING …` in the same transaction as the invoice, plus unique `InvoiceLines.MilestoneId`; no row → `409 MILESTONE_NOT_INVOICEABLE`.
+- Invoicing: `UPDATE "ProjectMilestones" SET "Status" = 'Invoiced' WHERE "TenantId" = $t AND "Id" = $m AND "Status" = 'Accepted' RETURNING …` in the same transaction as the invoice, plus unique `(TenantId, MilestoneId)` on `InvoiceLines`; no row → `409 MILESTONE_NOT_INVOICEABLE`.
 - Acceptance stores who (client user or our staff on the client's written confirmation), when, how (`Portal`, `SignedCertificate`, `Deemed`) and the evidence file; our own staff cannot mark `Portal` acceptance.
 - Project, milestone and client portal access are tenant- and client-scoped; another client's milestone id → `404`.
 
 ### Standard — adds
 
 - The advance is invoiced at signing as its own document; each milestone invoice recovers `AmountMinor × AdvanceMinor ÷ (ContractValueMinor − AdvanceMinor)` (half-up), capped at what is left, and the last milestone recovers exactly the remainder, so recovery ends at `AdvanceMinor`.
-- Retention: `RetentionBps` of each milestone is withheld on the invoice as a retention receivable and released by a separate invoice at final acceptance or warranty end; the last invoice adjusts by the rounding remainder (`domains/construction/retention-bonds.md` for guarantees in place of cash retention).
+- Retention: `RetentionBps` of each milestone (half-up) is withheld on the invoice as a retention receivable and released by a separate invoice at final acceptance or warranty end; the last milestone invoice withholds exactly `round((ContractValueMinor − AdvanceMinor) × RetentionBps ÷ 10000) − RetainedMinor`, so the total lands on the target (`domains/construction/retention-bonds.md` for guarantees in place of cash retention).
 - Deemed acceptance: a milestone `Ready` for `DeemedAcceptanceDays` (from the contract, default 10 working days on the tenant calendar) with no rejection becomes `Accepted` by a job with `AcceptanceMethod = 'Deemed'`; the `ReadyAt` instant and the notice sent are the evidence.
 - A rejection needs a reason and returns the milestone to `Planned` with history; repeated rejections are visible to the account manager.
 - Change orders are approved (`backend/workflows/approvals.md`) and signed amendments; they raise `ContractValueMinor` and add or adjust only un-invoiced milestones in the same locked transaction.
@@ -50,7 +50,7 @@
 | Schedule saved summing to 99,999.99 | `409 SCHEDULE_NOT_BALANCED { DifferenceMinor: "1" }` |
 | Client user opens another client's project milestone | `404 MILESTONE_NOT_FOUND` |
 | Data at 100×: 20k projects, nightly deemed-acceptance job | Partial index `("TenantId", "ReadyAt") WHERE "Status" = 'Ready'`; chunks of 500 with `FOR UPDATE SKIP LOCKED` |
-| Twice / parallel: two accountants click "Invoice" on the same milestone | Guarded `Accepted → Invoiced` plus unique `MilestoneId` on invoice lines: one invoice; the other `409 MILESTONE_NOT_INVOICEABLE` |
+| Twice / parallel: two accountants click "Invoice" on the same milestone | Guarded `Accepted → Invoiced` plus unique `(TenantId, MilestoneId)` on invoice lines: one invoice; the other `409 MILESTONE_NOT_INVOICEABLE` |
 | Twice / parallel: client accepts in the portal while the deemed job runs | Both guarded on `Status = 'Ready'`: one acceptance recorded |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -77,9 +77,11 @@ export async function InvoiceMilestone(Ctx: TCtx, MilestoneId: string) {
     const [Open] = await Tx.select({ N: sql<number>`count(*)::int` }).from(ProjectMilestones)
       .where(and(eq(ProjectMilestones.TenantId, Ctx.TenantId), eq(ProjectMilestones.ProjectId, M.ProjectId),
         notInArray(ProjectMilestones.Status, ["Invoiced", "Paid", "Cancelled"])))
-    const Recovery = AdvanceRecovery(Row.AmountMinor, P.AdvanceMinor, P.ContractValueMinor, P.AdvanceRecoveredMinor, Open.N === 0)
-    const Retention = (Row.AmountMinor * BigInt(P.RetentionBps) + 5_000n) / 10_000n
-    await Tx.update(Projects).set({ AdvanceRecoveredMinor: sql`${Projects.AdvanceRecoveredMinor} + ${Recovery}` })
+    const IsLast = Open.N === 0
+    const Recovery = AdvanceRecovery(Row.AmountMinor, P.AdvanceMinor, P.ContractValueMinor, P.AdvanceRecoveredMinor, IsLast)
+    const Bps = BigInt(P.RetentionBps)
+    const Retention = IsLast ? ((P.ContractValueMinor - P.AdvanceMinor) * Bps + 5_000n) / 10_000n - P.RetainedMinor : (Row.AmountMinor * Bps + 5_000n) / 10_000n
+    await Tx.update(Projects).set({ AdvanceRecoveredMinor: sql`${Projects.AdvanceRecoveredMinor} + ${Recovery}`, RetainedMinor: sql`${Projects.RetainedMinor} + ${Retention}` })
       .where(and(eq(Projects.TenantId, Ctx.TenantId), eq(Projects.Id, M.ProjectId)))
     const InvoiceId = await CreateInvoice(Tx, Ctx, { ClientId: P.ClientId, Currency: P.Currency, Lines: [
       { MilestoneId, Description: Row.Name, AmountMinor: Row.AmountMinor },

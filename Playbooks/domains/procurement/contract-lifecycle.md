@@ -18,7 +18,7 @@
 
 - `Contracts(Id, TenantId, Number, CounterpartyId, Type, Status, OwnerId, StartsOn, EndsOn, TermNo, AutoRenew, RenewalMonths, FirstRenewalStartsOn, NoticeDays, NoticeBy, NonRenewalNoticeAt, Currency, ValueCapMinor, CommittedMinor, CurrentVersionNo, Confidential, Version)`; dates are local `date`s in the tenant zone with `EndsOn` inclusive; `Number` from `NextNumber(Tx, TenantId, "Contract", Year)`.
 - Status moves only by guarded transitions (`backend/workflows/state-machines.md`); `Active` requires a signed, frozen version (`backend/files/document-versions.md`, `domains/projects/e-signature.md`).
-- `NoticeBy = EndsOn − NoticeDays` is computed and stored whenever a term starts or the notice clause changes; alerts go to the owner at 60, 30 and 7 days before `NoticeBy` (not before `EndsOn`), each once per term by a unique key `(ContractId, TermNo, Offset)` (`backend/workflows/reminders-escalations.md`).
+- `NoticeBy = EndsOn − NoticeDays` is computed and stored whenever a term starts or the notice clause changes; alerts go to the owner at 60, 30 and 7 days before `NoticeBy` (not before `EndsOn`), each once per term by a unique key `(TenantId, ContractId, TermNo, Offset)` (`backend/workflows/reminders-escalations.md`).
 - A PO or call-off against a contract requires the contract `Active` and the PO date inside the current term → else `409 CONTRACT_NOT_ACTIVE`.
 - Each contract has one accountable `OwnerId`; offboarding an owner creates a reassignment task, and contracts without an active owner appear on an exceptions report.
 - Confidential contracts are visible only to their owner, legal and listed viewers; for anyone else the contract and its files answer `404`, also in search and exports.
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Approval at the total value over the term through `domains/procurement/approval-limits.md` (monthly fee × months, or the cap for frameworks); counterparty must be an approved supplier (`domains/procurement/vendor-management.md`).
-- Renewal terms are anchored: term k starts at `FirstRenewalStartsOn + (k − 1) × RenewalMonths` and ends the day before term k + 1, so 31 January terms never drift to the 28th; the renewal job inserts the next `ContractTerms(ContractId, TermNo)` row (unique) and moves `EndsOn` and `NoticeBy` in one statement.
+- Renewal terms are anchored: the original term is `TermNo` 1, renewal term k (k ≥ 2) starts at `FirstRenewalStartsOn + (k − 2) × RenewalMonths` and ends the day before term k + 1, so 31 January terms never drift to the 28th; the renewal job inserts the next `ContractTerms` row (unique `(TenantId, ContractId, TermNo)`) and moves `EndsOn` and `NoticeBy` in one statement.
 - Non-renewal is recorded with the date the notice was sent and how (`NonRenewalNoticeAt`, evidence file); recording it after `NoticeBy` → `409 NOTICE_PERIOD_PASSED`, unless legal overrides with a reason.
 - Framework caps: a call-off PO runs `UPDATE "Contracts" SET "CommittedMinor" = "CommittedMinor" + $a WHERE … AND "CommittedMinor" + $a <= "ValueCapMinor"` in the PO's approval transaction → else `409 CONTRACT_CAP_EXCEEDED`; cancelling the PO releases the amount once. Prices on call-offs come from the contract's price rows, never typed.
 - Amendments are new versions with their own approval and signature and an effective date; the signed original stays frozen; value or term changes re-run approval on the new total.
@@ -43,7 +43,7 @@
 |---|---|
 | Term ends 31 Dec 2026, notice 90 days | `NoticeBy` = 2026-10-02; first alert 2026-08-03; nothing waits for December |
 | Auto-renewing 12-month terms from 31 Jan | Terms start 31 Jan each year from the anchor; none shifts to 28 Feb permanently |
-| Renewal job down for two days | Next run renews every contract whose `EndsOn` is before today, in batches; unique `(ContractId, TermNo)` stops a double term |
+| Renewal job down for two days | Next run renews every contract whose `EndsOn` is before today, in batches; unique `(TenantId, ContractId, TermNo)` stops a double term |
 | Owner records non-renewal three days after `NoticeBy` | `409 NOTICE_PERIOD_PASSED`; legal may override with a reason, audited |
 | Call-off of 40,000 when 30,000 of the 500,000 cap remains | `409 CONTRACT_CAP_EXCEEDED { RemainingMinor: "3000000" }` |
 | PO dated after the contract's `EndsOn` (not renewed) | `409 CONTRACT_NOT_ACTIVE` |
@@ -68,8 +68,8 @@ export async function RenewDueContracts(Tx: TTx, TenantId: string, Today: string
       ORDER BY "Id" LIMIT 500 FOR UPDATE SKIP LOCKED
     ), Terms AS (
       INSERT INTO "ContractTerms" ("TenantId", "ContractId", "TermNo", "StartsOn", "EndsOn")
-      SELECT ${TenantId}, "Id", "TermNo", "StartsOn", "EndsOn" FROM Due
-      ON CONFLICT ("ContractId", "TermNo") DO NOTHING
+      SELECT ${TenantId}::uuid, "Id", "TermNo", "StartsOn", "EndsOn" FROM Due
+      ON CONFLICT ("TenantId", "ContractId", "TermNo") DO NOTHING
       RETURNING "ContractId", "TermNo", "EndsOn"
     )
     UPDATE "Contracts" C SET "TermNo" = T."TermNo", "EndsOn" = T."EndsOn", "NoticeBy" = T."EndsOn" - C."NoticeDays", "Version" = C."Version" + 1
@@ -82,18 +82,18 @@ export async function RenewDueContracts(Tx: TTx, TenantId: string, Today: string
 export async function CommitCallOff(Tx: TTx, TenantId: string, ContractId: string, AmountMinor: bigint, PoDate: string) {
   const [Row] = await Tx.update(Contracts).set({ CommittedMinor: sql`${Contracts.CommittedMinor} + ${AmountMinor}` })
     .where(and(eq(Contracts.TenantId, TenantId), eq(Contracts.Id, ContractId), eq(Contracts.Status, "Active"),
-      lte(Contracts.StartsOn, PoDate), gte(Contracts.EndsOn, PoDate), sql`${Contracts.CommittedMinor} + ${AmountMinor} <= ${Contracts.ValueCapMinor}`))
+      lte(Contracts.StartsOn, PoDate), gte(Contracts.EndsOn, PoDate), sql`(${Contracts.ValueCapMinor} IS NULL OR ${Contracts.CommittedMinor} + ${AmountMinor} <= ${Contracts.ValueCapMinor})`))
     .returning({ Id: Contracts.Id })
   if (Row) return
   const [Current] = await Tx.select({ Status: Contracts.Status, CapMinor: Contracts.ValueCapMinor, CommittedMinor: Contracts.CommittedMinor, StartsOn: Contracts.StartsOn, EndsOn: Contracts.EndsOn }).from(Contracts)
     .where(and(eq(Contracts.TenantId, TenantId), eq(Contracts.Id, ContractId)))
   if (!Current) throw new AppError("CONTRACT_NOT_FOUND", 404)
   if (Current.Status !== "Active" || PoDate < Current.StartsOn || PoDate > Current.EndsOn) throw new AppError("CONTRACT_NOT_ACTIVE", 409)
-  throw new AppError("CONTRACT_CAP_EXCEEDED", 409, { RemainingMinor: String(Current.CapMinor - Current.CommittedMinor) })
+  throw new AppError("CONTRACT_CAP_EXCEEDED", 409, { RemainingMinor: String((Current.CapMinor ?? 0n) - Current.CommittedMinor) })
 }
 ```
 
-The scheduler calls `RenewDueContracts` per tenant with that tenant's local date (`LocalToday`, `backend/data/working-days-holidays-calendar.md`) until it returns 0, so a long outage catches up term by term. A contract without auto-renewal is moved `Active → Expired` by the same job through the guarded transition. `StartsOn` here is the start of the whole contract; for per-term checks use the current `ContractTerms` row.
+The scheduler calls `RenewDueContracts` per tenant with that tenant's local date (`LocalToday`, `backend/data/working-days-holidays-calendar.md`) until it returns 0, so a long outage catches up term by term. A contract without auto-renewal is moved `Active → Expired` by the same job through the guarded transition. `StartsOn` here is the start of the whole contract; for per-term checks use the current `ContractTerms` row. `ValueCapMinor` is null for contracts without a cap.
 
 ## Verify
 

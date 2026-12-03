@@ -18,15 +18,15 @@
 
 - `Documents` gains `EffectiveVersionNo`, `Code`, `Title`, `Type`, `DepartmentId`, `OwnerId`, `Classification`, `ReviewEveryMonths`, `NextReviewOn`; `Code` is `<Type>-<Dept>-<NNN>` from `NextNumber(Tx, TenantId, "Doc:" + Type + ":" + Dept, 0)`, unique per tenant, never reused even after the document is obsolete.
 - `DocumentVersions` gains `Status`, `EffectiveFrom date`, `ChangeSummary`, `Significant boolean`; content and file never change after `InReview` (a correction is a new version).
-- Unique index `("DocumentId") WHERE "Status" = 'Effective'`; making a version effective sets the current effective one to `Superseded` first, in the same transaction under the document row lock.
+- Unique index `("TenantId", "DocumentId") WHERE "Status" = 'Effective'`; making a version effective sets the current effective one to `Superseded` first, in the same transaction under the document row lock.
 - Approval: Type `DocumentVersion`, the version's author and the document owner's delegate who drafted it are excluded (`403 SELF_APPROVAL_FORBIDDEN`); an approved version is `Frozen` (never purged, `document-versions.md`).
 - Default views and search show only `Effective` versions; superseded and obsolete ones are readable from history by permitted roles, marked clearly.
 - Every list, search, preview and download checks the folder or document permission in the query (`domains/content/file-sharing.md`); another tenant's or a forbidden document → `404`.
 
 ### Standard — adds
 
-- `EffectiveFrom` may be a future local date: the version waits `Approved`, and a daily job makes it effective at the start of that day in the tenant zone through the same guarded transaction.
-- `DocumentAcknowledgements(TenantId, DocumentId, VersionNo, UserId, AcknowledgedAt)` unique `(DocumentId, VersionNo, UserId)`; the audience is roles or departments on the document; a `Significant` new version requires a new acknowledgement, a minor one carries the old one forward; overdue acknowledgements feed `backend/workflows/reminders-escalations.md`.
+- `EffectiveFrom` is set at approval (default: the approval's local date) and may be a future local date: the version waits `Approved`, and a daily job makes it effective at the start of that day in the tenant zone through the same guarded transaction.
+- `DocumentAcknowledgements(TenantId, DocumentId, VersionNo, UserId, AcknowledgedAt)` unique `(TenantId, DocumentId, VersionNo, UserId)`; the audience is roles or departments on the document; a `Significant` new version requires a new acknowledgement, a minor one carries the old one forward; overdue acknowledgements feed `backend/workflows/reminders-escalations.md`.
 - Periodic review: `NextReviewOn = EffectiveFrom + ReviewEveryMonths`; a review with no change is a recorded review (who, when, comment) that moves `NextReviewOn`, not a new version; overdue reviews escalate to the owner's manager.
 - Obsolete: a guarded transition with a reason on the whole document; its code stays reserved, its versions stay for the retention period (`backend/data/data-retention.md`).
 - Downloads and prints of controlled documents carry a footer "Uncontrolled when printed — version N, printed by X at T" rendered on the server; downloads of `Confidential` documents are audit-logged.

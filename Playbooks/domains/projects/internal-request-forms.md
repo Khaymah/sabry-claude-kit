@@ -71,7 +71,11 @@ export async function SubmitServiceRequest(Ctx: TCtx, Body: { TypeId: string; Su
       TenantId: Ctx.TenantId, TypeId: Type.Id, FormVersionId: Form.Id, RequesterId: Ctx.UserId, OnBehalfOfId: Body.OnBehalfOfId ?? null,
       Answers: Checked.Value, Status: Steps.length ? "PendingApproval" : "Approved", TeamId: Type.TeamId, SubmissionId: Body.SubmissionId,
     }).onConflictDoNothing({ target: [ServiceRequests.TenantId, ServiceRequests.SubmissionId] }).returning({ Id: ServiceRequests.Id })
-    if (!Row) throw new AppError("DUPLICATE_SUBMISSION", 409)
+    if (!Row) {
+      const [Winner] = await Tx.select({ Id: ServiceRequests.Id, Number: ServiceRequests.Number }).from(ServiceRequests)
+        .where(and(eq(ServiceRequests.TenantId, Ctx.TenantId), eq(ServiceRequests.SubmissionId, Body.SubmissionId)))
+      return { ...Winner, Created: false }
+    }
     if (Steps.length) await CreateApproval(Tx, Ctx.TenantId, { Type: "ServiceRequest", SubjectId: Row.Id, RequesterId: Ctx.UserId, ExcludedUserIds: [Ctx.UserId, Subject], Steps })
     else await StartFulfilment(Tx, Ctx.TenantId, Row.Id, Type)
     const Year = Number(new Intl.DateTimeFormat("en-CA", { timeZone: Ctx.Zone, year: "numeric" }).format(new Date()))
@@ -82,7 +86,7 @@ export async function SubmitServiceRequest(Ctx: TCtx, Body: { TypeId: string; Su
 }
 ```
 
-Validation runs before the transaction, so no lock is held while answers are checked. The number is taken as the last statement (the column is null only inside this transaction), so the counter row is locked only until commit. A parallel double submit that passes the `Existing` check together is caught by the unique `(TenantId, SubmissionId)`: the loser gets `409 DUPLICATE_SUBMISSION` and its transaction (and number) rolls back; the client then re-reads by submission id. `StartFulfilment` routes to the team, copies the task template and starts the SLA clock; the approval's guarded `Approved → Executed` step calls it later for approved types.
+Validation runs before the transaction, so no lock is held while answers are checked. The number is taken as the last statement (the column is null only inside this transaction), so the counter row is locked only until commit. A parallel double submit that passes the `Existing` check together is caught by the unique `(TenantId, SubmissionId)`: the loser's insert waits for the winner's commit, does nothing, and re-reads the winner's row (a new statement sees it under read committed), so both calls answer `200` with the same request and no number is spent. `StartFulfilment` routes to the team, copies the task template and starts the SLA clock; the approval's guarded `Approved → Executed` step calls it later for approved types.
 
 ## Verify
 

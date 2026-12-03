@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Allocations(Id, TenantId, EmployeeId, ProjectId, RoleCode, StartsOn, EndsOn, Percent, Status, Version)`, dates inclusive local `date`s, `CHECK ("Percent" BETWEEN 1 AND 100 AND "EndsOn" >= "StartsOn")`; a range is at most 366 days → else `400 VALIDATION_FAILED` (split longer plans into rows).
+- `Allocations(Id, TenantId, EmployeeId, ProjectId, RoleCode, StartsOn, EndsOn, Percent, Status, OverAllocated, Version)`, dates inclusive local `date`s, `CHECK ("Percent" BETWEEN 1 AND 100 AND "EndsOn" >= "StartsOn")`; a range is at most 366 days → else `400 VALIDATION_FAILED` (split longer plans into rows).
 - The employee and project are loaded with `TenantId`; a project manager allocates only to projects they manage; anything else → `404`.
 - Percent means a share of that day's capacity: an employee at 50% FTE allocated 100% works their own half day, never 8 hours.
 - Edits carry `Version` (`409 EDIT_CONFLICT` on a stale one, `backend/data/concurrency.md`).
@@ -49,7 +49,7 @@
 | Range 2026-01-01 to 2027-06-30, or `Percent` 0 or 250 | `400 VALIDATION_FAILED` |
 | Manager allocates someone to another manager's project, or a foreign tenant's employee | `404` |
 | Employee leaves 31 March, allocated until 30 June | Allocation flagged; heatmap shows 0 capacity after 31 March |
-| Data at 100×: heatmap of 2,000 people × 26 weeks | GiST index on `daterange("StartsOn", "EndsOn", '[]')` with `("TenantId", "EmployeeId")`; weekly sums computed in SQL for one page of 50 people; no per-person loop |
+| Data at 100×: heatmap of 2,000 people × 26 weeks | Index `("TenantId", "EmployeeId", "EndsOn")` filtered by `"EndsOn" >= from AND "StartsOn" <= to`; weekly sums computed in SQL for one page of 50 people; no per-person loop |
 | Twice / parallel: two managers confirm 60% for the same person at once | The employee row lock serialises them: the second sees the first and is warned or refused |
 
 ## Example — Standard, Bun + Hono + Drizzle

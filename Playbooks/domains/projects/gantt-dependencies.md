@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `TaskDependencies(TenantId, ProjectId, PredecessorId, SuccessorId, Type, LagDays)` with unique `(PredecessorId, SuccessorId)`, `CHECK ("PredecessorId" <> "SuccessorId")`, index `("TenantId", "ProjectId", "PredecessorId")`; both tasks must be in the caller's project and tenant → else `404 TASK_NOT_FOUND`.
+- `TaskDependencies(TenantId, ProjectId, PredecessorId, SuccessorId, Type, LagDays)` with unique `(TenantId, PredecessorId, SuccessorId)`, `CHECK ("PredecessorId" <> "SuccessorId")`, index `("TenantId", "ProjectId", "PredecessorId")`; both tasks must be in the caller's project and tenant → else `404 TASK_NOT_FOUND`.
 - Adding a link locks the project row, then runs `WITH RECURSIVE Reach AS (SELECT successor UNION SELECT D."SuccessorId" … )` and refuses if the predecessor is in `Reach` → `409 DEPENDENCY_CYCLE`; `UNION` (not `UNION ALL`) keeps it linear in links.
 - The scheduler never recurses: it builds the graph in memory and processes tasks in topological order (Kahn); if not every task is processed, it throws `409 DEPENDENCY_CYCLE` instead of looping (old data or a race that bypassed the check).
 - Dates are computed on the server; a client that posts a successor's start date for an auto-scheduled task has it recomputed, not trusted.
@@ -43,7 +43,7 @@
 |---|---|
 | Plan A → B → C, user adds C → A | `409 DEPENDENCY_CYCLE`; nothing saved |
 | A link to the task itself | `400 VALIDATION_FAILED` (and the `CHECK` as a last guard) |
-| A (5 days) FS +2 → B, A SS +1 → C (2 days), B FF → D (4 days), C FS −1 → D | Indexes: A 0, B 7, C 1, D 6 (D must finish with B) |
+| A (5 days) FS +2 → B (3 days), A SS +1 → C (2 days), B FF → D (4 days), C FS −1 → D | Start indexes: A 0, B 7, C 1, D 6 (D must finish with B at 10) |
 | Task ends Thursday, successor FS with lag 0, Friday and Saturday off | Successor starts Sunday |
 | Planner drags a manual task before its predecessor finishes | Saved where dropped; returned in `Violations` and highlighted |
 | Two planners move tasks from the same `ScheduleVersion` | First saves; second gets `409 EDIT_CONFLICT` with the new version and reloads |
@@ -60,10 +60,11 @@ type TDep = { PredecessorId: string; SuccessorId: string; Type: "FS" | "SS" | "F
 type TNode = { Id: string; Duration: number; NotBefore: number; Manual: boolean; ManualStart: number }
 
 export async function AddDependency(Tx: TTx, TenantId: string, ProjectId: string, D: TDep) {
+  if (D.PredecessorId === D.SuccessorId) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "SuccessorId", Code: "self_link" }])
   await Tx.select({ Id: Projects.Id }).from(Projects).where(and(eq(Projects.TenantId, TenantId), eq(Projects.Id, ProjectId))).for("update")
   const Found = await Tx.select({ Id: Tasks.Id }).from(Tasks)
     .where(and(eq(Tasks.TenantId, TenantId), eq(Tasks.ProjectId, ProjectId), inArray(Tasks.Id, [D.PredecessorId, D.SuccessorId])))
-  if (D.PredecessorId === D.SuccessorId || Found.length !== 2) throw new AppError("TASK_NOT_FOUND", 404)
+  if (Found.length !== 2) throw new AppError("TASK_NOT_FOUND", 404)
   const Cycle = await Tx.execute(sql`
     WITH RECURSIVE Reach("Id") AS (
       SELECT ${D.SuccessorId}::uuid
@@ -74,7 +75,7 @@ export async function AddDependency(Tx: TTx, TenantId: string, ProjectId: string
     SELECT 1 FROM Reach WHERE "Id" = ${D.PredecessorId}::uuid LIMIT 1`)
   if (Cycle.length > 0) throw new AppError("DEPENDENCY_CYCLE", 409)
   await Tx.insert(TaskDependencies).values({ TenantId, ProjectId, ...D }).onConflictDoUpdate({
-    target: [TaskDependencies.PredecessorId, TaskDependencies.SuccessorId], set: { Type: D.Type, LagDays: D.LagDays },
+    target: [TaskDependencies.TenantId, TaskDependencies.PredecessorId, TaskDependencies.SuccessorId], set: { Type: D.Type, LagDays: D.LagDays },
   })
 }
 

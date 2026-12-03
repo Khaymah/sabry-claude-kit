@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Tables as in `domains/marketplace/rfq-b2b.md`: `Rfqs(Id, TenantId, Number, RequisitionId, Status, Sealed, Currency, ClosesAt, OpenedAt, MinQuotes, MinOpeners)`, `RfqLines`, `RfqInvites(RfqId, SupplierId)`, `Quotes(Id, TenantId, RfqId, SupplierId, Version, Status, ValidUntil, TotalMinor, Sha256, SubmittedAt, EvidenceFileId)`, `QuoteLines`, `RfqAwards` unique per `RfqLineId`; RFQ statuses `Draft → Open → Closed → Opened → Awarded | Cancelled`; quotes `Submitted → Superseded | Withdrawn | Awarded | Lost`.
+- Tables follow `domains/marketplace/rfq-b2b.md` with `SupplierId` in place of `VendorId`, no rounds, and the `Opened` status added: `Rfqs(Id, TenantId, Number, RequisitionId, Status, Sealed, Currency, ClosesAt, OpenedAt, MinQuotes, MinOpeners)`, `RfqLines`, `RfqInvites(TenantId, RfqId, SupplierId)`, `Quotes(Id, TenantId, RfqId, SupplierId, Version, Status, ValidUntil, TotalMinor, Sha256, SubmittedAt, EvidenceFileId)` with one live quote per supplier (partial unique `(TenantId, RfqId, SupplierId) WHERE "Status" = 'Submitted'`), `QuoteLines(TenantId, QuoteId, RfqLineId, UnitPriceMinor, Quantity)`, `RfqAwards` unique `(TenantId, RfqLineId)`; RFQ statuses `Draft → Open → Closed → Opened → Awarded | Cancelled`; quotes `Submitted → Superseded | Withdrawn | Awarded | Lost`.
 - Submit locks the RFQ row with `TenantId` and the invite, and checks `"Status" = 'Open' AND now() < "ClosesAt"` in SQL; late → `409 RFQ_CLOSED`, whatever the closing job or any clock outside the database says (`backend/reliability/clock-skew.md`).
 - Totals are computed on the server from quote lines in integer minor units; every line belongs to the RFQ and appears once.
 - Sealed: until `Opened`, list and detail queries select supplier names, submission times and version counts only; price columns are not in the `SELECT` for any role, and exports, reports and search indexes read through the same query.
@@ -27,7 +27,7 @@
 
 - Method bands are dated rows `ProcurementMethods(TenantId, MinAmountMinor, Method, MinQuotes, ValidFrom)` (defaults: under 20,000.00 EGP direct; from 20,000 three quotes; from 500,000 sealed tender), chosen from the requisition's approved estimate when the RFQ is created and stored on it.
 - `RfqCommittee(TenantId, RfqId, UserId, CanOpen, DeclaredAt, HasConflict)`: members sign a conflict-of-interest declaration per RFQ before seeing anything; a member with a declared link to an invited supplier is removed (`domains/procurement/vendor-management.md`); the requester may sit on the technical evaluation but is never one of the openers.
-- Opening needs `MinOpeners` (default 2) distinct eligible members: each confirmation is an `RfqOpeningConfirmations` row unique per `(RfqId, UserId)`, and the confirmation that reaches the quorum flips the status in the same transaction.
+- Opening needs `MinOpeners` (default 2) distinct eligible members: each confirmation is an `RfqOpeningConfirmations` row unique per `(TenantId, RfqId, UserId)`, and the confirmation that reaches the quorum flips the status in the same transaction.
 - Quotes typed by a buyer from paper or email are allowed only on unsealed RFQs, with the supplier's document attached (`EvidenceFileId`) and the received time; for a sealed paper tender, envelopes are logged unopened on receipt and amounts are entered after opening by two members.
 - Deadline changes only before `ClosesAt`, audited, sent to every invitee; clarification answers go to all invitees without naming the asker.
 - Fewer than `MinQuotes` valid quotes at opening: award needs a single-source justification approved one level above the normal award level, or the RFQ is re-issued.
@@ -47,16 +47,16 @@
 | Quote submitted at `ClosesAt` + 1 s, closing job not yet run | `409 RFQ_CLOSED`: the check is `now() < "ClosesAt"` on the locked row |
 | Tenant admin opens the sealed RFQ before closing, or calls the export | Names, times, version counts; no amount fields in the response or file |
 | One committee member clicks Open after closing, quorum 2 | Confirmation stored, status stays `Closed`; prices still hidden until the second distinct member confirms |
-| Same member confirms twice | Unique `(RfqId, UserId)`: no second confirmation; quorum not reached by one person |
+| Same member confirms twice | Unique `(TenantId, RfqId, UserId)`: no second confirmation; quorum not reached by one person |
 | Member who declared a link to an invited supplier tries to open | `403 CONFLICT_OF_INTEREST`; audited |
 | Only 2 valid quotes on a three-quote RFQ | Award blocked until a single-source justification is approved one level up → else `409 MIN_QUOTES_NOT_MET` |
 | Buyer awards the second-cheapest without a reason | `400 VALIDATION_FAILED` on `Reason`; with a reason, routed for approval |
 | Two invited suppliers share a bank account | Both flagged `LinkedSuppliers` on the comparison; the committee decides, recorded |
 | Supplier B requests supplier A's quote id or an RFQ it was not invited to | `404 QUOTE_NOT_FOUND` / `404 RFQ_NOT_FOUND` |
 | Quote with a line of another RFQ, a line twice, or a negative price | `400 VALIDATION_FAILED` naming the line |
-| Data at 100×: 5,000 open RFQs, a tender of 3,000 lines × 40 suppliers | Comparison: one grouped query by `RfqLineId` over `("RfqId", "RfqLineId")` on quote lines of live quotes; supplier feed by `("TenantId", "SupplierId", "RfqId")` invites |
+| Data at 100×: 5,000 open RFQs, a tender of 3,000 lines × 40 suppliers | Comparison: live quotes by `("TenantId", "RfqId", "Status")`, their lines by `("TenantId", "QuoteId")`, grouped by `RfqLineId` in one query; supplier feed by `("TenantId", "SupplierId", "RfqId")` invites |
 | Twice / parallel: supplier double-submits at 11:59:59 | The RFQ lock serialises them; the second supersedes the first; one live quote, both before the deadline |
-| Twice / parallel: two buyers award line 3 | Unique `RfqLineId` on `RfqAwards`: one award, one PO line; the other `409 ALREADY_AWARDED` |
+| Twice / parallel: two buyers award line 3 | Unique `(TenantId, RfqLineId)` on `RfqAwards`: one award, one PO line; the other `409 ALREADY_AWARDED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -90,7 +90,7 @@ export const QuoteListForStaff = (TenantId: string, RfqId: string) => db.execute
   SELECT Q."SupplierId", Q."Version", Q."SubmittedAt",
     CASE WHEN R."Sealed" = false OR R."Status" IN ('Opened', 'Awarded') THEN Q."TotalMinor"::text END AS "TotalMinor"
   FROM "Quotes" Q JOIN "Rfqs" R ON R."TenantId" = Q."TenantId" AND R."Id" = Q."RfqId"
-  WHERE Q."TenantId" = ${TenantId} AND Q."RfqId" = ${RfqId} AND Q."Status" = 'Submitted'
+  WHERE Q."TenantId" = ${TenantId} AND Q."RfqId" = ${RfqId} AND Q."Status" IN ('Submitted', 'Awarded', 'Lost')
   ORDER BY Q."SubmittedAt"`)
 ```
 

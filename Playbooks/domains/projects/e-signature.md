@@ -71,8 +71,9 @@ export async function SignEnvelope(Token: string, Input: { SeenHash: string; Sig
     const Ahead = await Tx.select({ Id: EnvelopeSigners.Id }).from(EnvelopeSigners)
       .where(and(eq(EnvelopeSigners.TenantId, Env.TenantId), eq(EnvelopeSigners.EnvelopeId, Env.Id), eq(EnvelopeSigners.Status, "Pending"), lt(EnvelopeSigners.SignOrder, Signer.SignOrder)))
     if (Env.Ordering === "Sequential" && Ahead.length > 0) throw new AppError("NOT_YOUR_TURN", 409)
-    await Tx.update(EnvelopeSigners).set({ Status: "Signed", SignedAt: sql`now()`, SignatureId: Input.SignatureId, Ip: Meta.Ip, UserAgent: Meta.UserAgent.slice(0, 300) })
-      .where(and(eq(EnvelopeSigners.TenantId, Env.TenantId), eq(EnvelopeSigners.Id, Signer.Id), eq(EnvelopeSigners.Status, "Pending")))
+    const [Signed] = await Tx.update(EnvelopeSigners).set({ Status: "Signed", SignedAt: sql`now()`, SignatureId: Input.SignatureId, Ip: Meta.Ip, UserAgent: Meta.UserAgent.slice(0, 300) })
+      .where(and(eq(EnvelopeSigners.TenantId, Env.TenantId), eq(EnvelopeSigners.Id, Signer.Id), eq(EnvelopeSigners.Status, "Pending"))).returning({ Id: EnvelopeSigners.Id })
+    if (!Signed) throw new AppError("LINK_EXPIRED", 410)
     await AppendEvent(Tx, Env.TenantId, Env.Id, Signer.Id, "Signed", { DocumentHash: Env.DocumentHash, Method: Signer.IdentityMethod }, Meta)
     const [Left] = await Tx.select({ N: sql<number>`count(*)::int` }).from(EnvelopeSigners)
       .where(and(eq(EnvelopeSigners.TenantId, Env.TenantId), eq(EnvelopeSigners.EnvelopeId, Env.Id), eq(EnvelopeSigners.Status, "Pending")))
@@ -88,7 +89,7 @@ export async function SignEnvelope(Token: string, Input: { SeenHash: string; Sig
 }
 ```
 
-The signature file was uploaded and checked first (`signature-pad.md`) and must belong to this signer's upload session; the route verifies that before calling. The envelope row lock serialises signers, so the "no one left" count is exact and only one call completes the envelope. `AppendEvent` writes the hash-chained event with the previous event's hash read under the same lock. The token is looked up by its unique hash index; the tenant comes from the signer row, never from the request.
+The signature file was uploaded and checked first (`signature-pad.md`) and must belong to this signer's upload session; the route verifies that before calling. The envelope row lock serialises signers, so the "no one left" count is exact and only one call completes the envelope. `AppendEvent` writes the hash-chained event with the previous event's hash read under the same lock. The token is looked up by its unique hash index (global on `TokenHash`, because the tenant is not known before the lookup; 256-bit random tokens do not collide); the tenant comes from the signer row, never from the request. The signer row is read before the envelope lock, so a double click passes the first checks twice; the guarded `Pending → Signed` update with `RETURNING` lets only one through, and the other gets `410` with no second event.
 
 ## Verify
 

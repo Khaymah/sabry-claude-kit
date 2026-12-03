@@ -18,10 +18,10 @@
 
 - `Suppliers(Id, TenantId, Code, LegalName, NameKey, TaxRegistrationNo, CommercialRegNo, Status, PaymentsHeld, Version)`, statuses `Draft → PendingApproval → Approved → Blocked | Inactive`; unique `(TenantId, TaxRegistrationNo)` where not null → `409 SUPPLIER_DUPLICATE` with the existing id; `NameKey` = `NameKeyV2(LegalName)` (`domains/egypt/arabic-text-search.md`) for the similar-name warning.
 - POs, RFQ invites and payments require `Status = 'Approved'` checked in the same transaction (`409 SUPPLIER_NOT_APPROVED`, `409 SUPPLIER_BLOCKED`); the creator cannot approve the supplier (`403 SELF_APPROVAL_FORBIDDEN`).
-- `SupplierBankAccounts(Id, TenantId, SupplierId, IbanCipher, IbanKey, Last4, Status, RequestedBy, Source, VerifiedBy, VerifiedVia, CallbackPhone, ConflictClearedBy, ActiveFrom, CreatedAt)`: IBAN encrypted, looked up by a keyed hash computed with the same key as employees' payroll accounts, shown as last 4 only (`security/personal-data.md`); partial unique indexes allow one `Active` and one `Pending` per supplier.
+- `SupplierBankAccounts(Id, TenantId, SupplierId, IbanEncrypted, IbanHash, Last4, Status, RequestedBy, Source, VerifiedBy, VerifiedVia, CallbackPhone, ConflictClearedBy, ActiveFrom, CreatedAt)`: IBAN encrypted, looked up by a keyed hash computed with the same key as `EmployeePaymentAccounts.IbanHash` (`domains/hr/payroll-bank-files.md`), shown as last 4 only (`security/personal-data.md`); partial unique indexes on `(TenantId, SupplierId)` allow one `Active` row and one row in `Pending` or `Verified` per supplier.
 - A change never edits the active row: it inserts a `Pending` row, notifies the supplier's existing contacts through the outbox, and leaves payments on the old verified account.
 - Verification is by a different user than the requester (`403 SELF_VERIFICATION_FORBIDDEN`), records the call-back to a phone in `SupplierContacts` that was on file at least 30 days before the request (never one from the request letter or email), and sets `ActiveFrom = now() + 72 hours`; the payment run snapshots the account it used (`domains/fintech/payouts.md` cooling rule).
-- IBAN validated at the edge (country format, Egyptian IBANs 29 characters, mod-97 checksum) → `400 VALIDATION_FAILED`; names 1–200 characters; tax number digits only after mapping Arabic-Indic digits.
+- IBAN validated at the edge with the shared `ValidIban` of `domains/hr/payroll-bank-files.md` (country length, Egyptian IBANs 29 characters, mod-97 checksum) → `400 VALIDATION_FAILED`, never echoing the value; names 1–200 characters; tax number digits only after mapping Arabic-Indic digits.
 
 ### Standard — adds
 
@@ -51,8 +51,8 @@
 | PO raised for a `Blocked` supplier, or its bill in a payment run while `PaymentsHeld` | `409 SUPPLIER_BLOCKED`; the run skips the bill and reports it |
 | IBAN `EG38001900050000000026318000` (28 characters) or a bad checksum | `400 VALIDATION_FAILED` on `Iban` |
 | Supplier id of another tenant | `404 SUPPLIER_NOT_FOUND` |
-| Data at 100×: 50k suppliers, 20k employees, matching on every change | Lookups by the indexed keyed-hash columns (`("TenantId", "IbanKey")`), never decrypt-and-scan |
-| Twice / parallel: two bank change requests for one supplier at once | Partial unique `(SupplierId) WHERE "Status" = 'Pending'`: one row; the other `409 BANK_CHANGE_PENDING` |
+| Data at 100×: 50k suppliers, 20k employees, matching on every change | Lookups by the indexed keyed-hash columns (`("TenantId", "IbanHash")` on both tables), never decrypt-and-scan |
+| Twice / parallel: two bank change requests for one supplier at once | Partial unique `("TenantId", "SupplierId") WHERE "Status" IN ('Pending', 'Verified')`: one row; the other's `23505` (read with `PgCode`) → `409 BANK_CHANGE_PENDING` |
 | Twice / parallel: verification clicked twice | Guarded `Pending → Verified` update: one verification, one audit row; the second returns the current state |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -67,10 +67,10 @@ export async function VerifyBankChange(Ctx: TCtx, SupplierId: string, AccountId:
     if (Account.RequestedBy === Ctx.UserId) throw new AppError("SELF_VERIFICATION_FORBIDDEN", 403)
     const [Phone] = await Tx.select({ Id: SupplierContacts.Id }).from(SupplierContacts)
       .where(and(eq(SupplierContacts.TenantId, Ctx.TenantId), eq(SupplierContacts.SupplierId, SupplierId), eq(SupplierContacts.Phone, NormalizePhone(Input.CallbackPhone)),
-        lte(SupplierContacts.CreatedAt, sql`${Account.CreatedAt}::timestamptz - interval '30 days'`), isNull(SupplierContacts.RemovedAt)))
+        lte(SupplierContacts.CreatedAt, sql`${Account.CreatedAt.toISOString()}::timestamptz - interval '30 days'`), isNull(SupplierContacts.RemovedAt)))
     if (!Phone) throw new AppError("CALLBACK_PHONE_NOT_TRUSTED", 409)
-    const [Employee] = await Tx.select({ Id: EmployeeBankAccounts.EmployeeId }).from(EmployeeBankAccounts)
-      .where(and(eq(EmployeeBankAccounts.TenantId, Ctx.TenantId), eq(EmployeeBankAccounts.IbanKey, Account.IbanKey))).limit(1)
+    const [Employee] = await Tx.select({ Id: EmployeePaymentAccounts.EmploymentId }).from(EmployeePaymentAccounts)
+      .where(and(eq(EmployeePaymentAccounts.TenantId, Ctx.TenantId), eq(EmployeePaymentAccounts.IbanHash, Account.IbanHash))).limit(1)
     if (Employee && !Account.ConflictClearedBy) throw new AppError("BANK_ACCOUNT_CONFLICT", 409)
     await Tx.update(SupplierBankAccounts)
       .set({ Status: "Verified", VerifiedBy: Ctx.UserId, VerifiedVia: "CallBack", CallbackPhone: NormalizePhone(Input.CallbackPhone), ActiveFrom: sql`now() + interval '72 hours'` })
@@ -82,7 +82,7 @@ export async function VerifyBankChange(Ctx: TCtx, SupplierId: string, AccountId:
 }
 ```
 
-A job promotes `Verified` rows whose `ActiveFrom` has passed: in one transaction it retires the current `Active` row and activates the new one, so the partial unique index never sees two. The notification goes to the contacts that existed before the request, never to new ones. `NormalizePhone` is `domains/egypt/phone-numbers.md`.
+`Account.CreatedAt` is a `Date`, so it is passed as `toISOString()` with `::timestamptz` (the driver throws on a `Date` in a raw `sql` template). A job promotes `Verified` rows whose `ActiveFrom` has passed: in one transaction it retires the current `Active` row and activates the new one, so the partial unique index never sees two. The notification goes to the contacts that existed before the request, never to new ones. `NormalizePhone` is `domains/egypt/phone-numbers.md`.
 
 ## Verify
 

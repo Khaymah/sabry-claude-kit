@@ -50,8 +50,8 @@
 | `NeededBy` yesterday, quantity `0` or `2.5`, 300 lines | `400 VALIDATION_FAILED` with each failing line |
 | Buyer of branch A opens a requisition of branch B, or another tenant's id | `404 PR_NOT_FOUND` |
 | Requisition rejected after the buyer started a draft PO from it | Conversion re-checks status in its guarded update → `409 PR_NOT_APPROVED`; the draft PO line is refused |
-| Data at 100×: 300k open requisition lines, buyer queue | Partial index `("TenantId", "CategoryId", "NeededBy") WHERE "OrderedQuantity" < "Quantity"` on lines of approved requisitions; keyset pages of 50 |
-| Twice / parallel: two buyers convert the same line at once | The guarded relative update lets one through; the other gets `409 PR_LINE_OVER_ORDERED`; never 2× quantity on order |
+| Data at 100×: 300k open requisition lines, buyer queue | Partial index on lines `("TenantId", "CategoryId", "NeededBy") WHERE "OrderedQuantity" < "Quantity"`, joined to requisitions in `Approved`/`PartiallyOrdered`; keyset pages of 50 |
+| Twice / parallel: two buyers convert all 10 units of the same line at once | The line lock makes the second wait; it then sees 0 left → `409 PR_LINE_OVER_ORDERED { Remaining: 0 }`; never 2× quantity on order |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -61,17 +61,26 @@ export async function ConvertToPoLines(Tx: TTx, Ctx: TCtx, PurchaseOrderId: stri
     || Lines.some((L) => !IsUuid(L.RequisitionLineId) || !Number.isSafeInteger(L.Quantity) || L.Quantity < 1 || L.Quantity > 1_000_000))
     throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "invalid", Params: { MaxLines: 200 } }])
   const Sorted = [...Lines].sort((A, B) => A.RequisitionLineId.localeCompare(B.RequisitionLineId))
+  const Locked = await Tx.select({ Id: PurchaseRequisitionLines.Id, Status: PurchaseRequisitions.Status,
+    Remaining: sql<number>`${PurchaseRequisitionLines.Quantity} - ${PurchaseRequisitionLines.OrderedQuantity}` }).from(PurchaseRequisitionLines)
+    .innerJoin(PurchaseRequisitions, and(eq(PurchaseRequisitions.TenantId, PurchaseRequisitionLines.TenantId), eq(PurchaseRequisitions.Id, PurchaseRequisitionLines.RequisitionId)))
+    .where(and(eq(PurchaseRequisitionLines.TenantId, Ctx.TenantId), inArray(PurchaseRequisitionLines.Id, Sorted.map((L) => L.RequisitionLineId))))
+    .orderBy(PurchaseRequisitionLines.Id).for("update", { of: PurchaseRequisitionLines })
+  const ById = new Map(Locked.map((R) => [R.Id, R]))
+  for (const L of Sorted) {
+    const Row = ById.get(L.RequisitionLineId)
+    if (!Row) throw new AppError("PR_NOT_FOUND", 404)
+    if (Row.Status !== "Approved" && Row.Status !== "PartiallyOrdered") throw new AppError("PR_NOT_APPROVED", 409)
+    if (L.Quantity > Row.Remaining) throw new AppError("PR_LINE_OVER_ORDERED", 409, { LineId: L.RequisitionLineId, Remaining: Row.Remaining })
+  }
   const Values = sql.join(Sorted.map((L) => sql`(${L.RequisitionLineId}::uuid, ${L.Quantity}::int)`), sql`, `)
   const Updated = await Tx.execute<{ Id: string; RequisitionId: string; VariantId: string | null; Description: string; Quantity: number; EstUnitPriceMinor: string }>(sql`
     UPDATE "PurchaseRequisitionLines" AS L SET "OrderedQuantity" = L."OrderedQuantity" + V."Quantity"
     FROM (VALUES ${Values}) AS V("Id", "Quantity"), "PurchaseRequisitions" AS R
     WHERE L."Id" = V."Id" AND L."TenantId" = ${Ctx.TenantId} AND R."TenantId" = ${Ctx.TenantId} AND R."Id" = L."RequisitionId"
       AND R."Status" IN ('Approved', 'PartiallyOrdered') AND L."OrderedQuantity" + V."Quantity" <= L."Quantity"
-    RETURNING L."Id", L."RequisitionId", L."VariantId", L."Description", V."Quantity", L."EstUnitPriceMinor"`)
-  if (Updated.length !== Sorted.length) {
-    const Done = new Set(Updated.map((U) => U.Id))
-    throw new AppError("PR_LINE_OVER_ORDERED", 409, { LineIds: Sorted.filter((L) => !Done.has(L.RequisitionLineId)).map((L) => L.RequisitionLineId) })
-  }
+    RETURNING L."Id", L."RequisitionId", L."VariantId", L."Description", V."Quantity", L."EstUnitPriceMinor"::text`)
+  if (Updated.length !== Sorted.length) throw new AppError("PR_LINE_OVER_ORDERED", 409)
   await Tx.insert(PurchaseOrderLines).values(Updated.map((U) => ({
     TenantId: Ctx.TenantId, PurchaseOrderId, RequisitionLineId: U.Id, VariantId: U.VariantId, Description: U.Description,
     OrderedQuantity: U.Quantity, ReceivedQuantity: 0, UnitCostMinor: BigInt(U.EstUnitPriceMinor),
@@ -85,7 +94,7 @@ export async function ConvertToPoLines(Tx: TTx, Ctx: TCtx, PurchaseOrderId: stri
 }
 ```
 
-It runs in the transaction that holds the draft PO's row lock; the buyer then sets the real price on each PO line before submitting it. Lines are updated in id order with one statement, so two conversions sharing lines cannot deadlock; a line of another tenant, of an unapproved requisition, or without enough quantity left simply does not match, and the whole conversion rolls back. The RFQ threshold check runs before this call.
+It runs in the transaction that holds the draft PO's row lock; the buyer then sets the real price on each PO line before submitting it. The lines are locked in id order first, so two conversions sharing lines wait instead of deadlocking, and the second sees the first's `OrderedQuantity`; each line then gets its own answer (another tenant's → `404`, unapproved → `409 PR_NOT_APPROVED`, too little left → `409 PR_LINE_OVER_ORDERED { Remaining }`), and any failure rolls the whole conversion back. The guarded update stays as the last check. The RFQ threshold and the buyer's category and branch scope are checked before this call.
 
 ## Verify
 

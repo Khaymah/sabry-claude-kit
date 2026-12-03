@@ -84,7 +84,7 @@ export function BilledLine(Minutes: number, RateMinor: bigint, RoundingMinutes: 
 }
 ```
 
-`AddTimerEntry` finds or creates the employee's timesheet for the week of `WorkDate` and calls the timesheet's `AddEntry` in the same transaction, so the 24-hour cap, the `Draft` check and project membership hold for timer entries too; any failure rolls the stop back and the timer keeps running. The `DELETE … RETURNING` makes a double stop harmless. Each date's minutes are rounded on their own, so a split total can differ from the unsplit interval by a minute.
+`AddTimerEntry` finds or creates the employee's timesheet for the week of `WorkDate` and runs the same checks and insert as the timesheet's `AddEntry` (`project-timesheets.md`) on this `Tx`, not in a transaction of its own, so the 24-hour cap, the `Draft` check and project membership hold for timer entries too; any failure rolls the stop back and the timer keeps running. The `DELETE … RETURNING` makes a double stop harmless. Each date's minutes are rounded on their own, so a split total can differ from the unsplit interval by a minute. Ran on PostgreSQL 16: 23:30 → 00:45 gives 30 + 45; 22:00 → 03:00 over the 24 April 2026 DST change gives 120 + 120; a parallel double stop gives one set of entries.
 
 ## Verify
 

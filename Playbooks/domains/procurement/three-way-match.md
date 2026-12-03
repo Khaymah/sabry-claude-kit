@@ -53,8 +53,8 @@
 | Goods returned to the supplier after the bill was matched | `ReturnedQuantity` rises; the next bill sees less available; the paid excess needs a debit note (`domains/accounting/credit-notes.md`) |
 | PO buyer tries to override the price exception | `403 OVERRIDE_FORBIDDEN` |
 | Freight 1,500.00 on the bill, not on the PO | `UnorderedCharge` exception |
-| Bill line pointing to another tenant's PO line | `400 VALIDATION_FAILED` on the line; nothing about the other tenant returned |
-| Data at 100×: 50k bills a month, 20 lines each | One locked fetch of the PO lines per bill (`WHERE "Id" IN …` ordered by id) and one `UPDATE … FROM (VALUES …)`; re-match only for the PO that got a receipt, via index `("TenantId", "PurchaseOrderId") WHERE "MatchStatus" = 'Exception'` |
+| Bill line pointing to another tenant's or another supplier's PO line | Not joined, so the line count differs → `400 VALIDATION_FAILED`; nothing about the other tenant returned, the bill never matches without that line |
+| Data at 100×: 50k bills a month, 20 lines each | One locked fetch of the PO lines per bill (ordered by id), one `UPDATE … FROM (VALUES …)` for the PO lines and one for the bill lines, no per-line round trip; re-match only bills in `MatchException` with a line on the received PO's lines, via `BillLines ("TenantId", "PurchaseOrderLineId")` and partial `Bills ("TenantId", "SupplierId") WHERE "Status" = 'MatchException'` |
 | Twice / parallel: two bills for the same PO line matched at the same moment | PO line row locks plus the guarded update: the second sees the first's `BilledQuantity`; only what is left is matched |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,7 +73,7 @@ export function EvaluateLine(L: TLine, T: TTolerance) {
 }
 
 export async function MatchBill(Tx: TTx, TenantId: string, BillId: string, T: TTolerance) {
-  const [Bill] = await Tx.select({ Status: Bills.Status, Currency: Bills.Currency }).from(Bills)
+  const [Bill] = await Tx.select({ Status: Bills.Status, Currency: Bills.Currency, SupplierId: Bills.SupplierId }).from(Bills)
     .where(and(eq(Bills.TenantId, TenantId), eq(Bills.Id, BillId))).for("update")
   if (!Bill) throw new AppError("BILL_NOT_FOUND", 404)
   if (Bill.Status !== "Draft" && Bill.Status !== "MatchException") throw new AppError("BILL_NOT_MATCHABLE", 409)
@@ -82,9 +82,11 @@ export async function MatchBill(Tx: TTx, TenantId: string, BillId: string, T: TT
       P."AcceptedQuantity" - P."ReturnedQuantity" - P."BilledQuantity" AS "Available", O."Currency"
     FROM "BillLines" B
     JOIN "PurchaseOrderLines" P ON P."TenantId" = B."TenantId" AND P."Id" = B."PurchaseOrderLineId"
-    JOIN "PurchaseOrders" O ON O."TenantId" = P."TenantId" AND O."Id" = P."PurchaseOrderId"
+    JOIN "PurchaseOrders" O ON O."TenantId" = P."TenantId" AND O."Id" = P."PurchaseOrderId" AND O."SupplierId" = ${Bill.SupplierId}
     WHERE B."TenantId" = ${TenantId} AND B."BillId" = ${BillId}
     ORDER BY P."Id" FOR UPDATE OF P`)
+  const [All] = await Tx.select({ N: sql<number>`count(*)::int` }).from(BillLines).where(and(eq(BillLines.TenantId, TenantId), eq(BillLines.BillId, BillId)))
+  if (Rows.length !== All.N) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "po_line_not_found" }])
   const Used = new Map<string, number>()
   const Results = Rows.map((R) => {
     const Prior = Used.get(R.PoLineId) ?? 0
@@ -104,9 +106,10 @@ export async function MatchBill(Tx: TTx, TenantId: string, BillId: string, T: TT
     WHERE P."TenantId" = ${TenantId} AND P."Id" = V."Id" AND P."BilledQuantity" + V."Q" <= P."AcceptedQuantity" - P."ReturnedQuantity"
     RETURNING P."Id"`)
   if (Consumed.length !== new Set(Results.map((X) => X.R.PoLineId)).size) throw new AppError("MATCH_RACE", 409)
-  for (const X of Results) await Tx.update(BillLines)
-    .set({ MatchStatus: "Matched", PoUnitPriceMinor: BigInt(X.R.PoUnitPriceMinor), VarianceMinor: X.E.Status === "Matched" ? X.E.VarianceMinor : 0n })
-    .where(and(eq(BillLines.TenantId, TenantId), eq(BillLines.Id, X.R.Id)))
+  const Marks = sql.join(Results.map((X) => sql`(${X.R.Id}::uuid, ${X.R.PoUnitPriceMinor}::bigint, ${String("VarianceMinor" in X.E ? X.E.VarianceMinor : 0n)}::bigint)`), sql`, `)
+  await Tx.execute(sql`
+    UPDATE "BillLines" AS B SET "MatchStatus" = 'Matched', "PoUnitPriceMinor" = M."Po", "VarianceMinor" = M."Var"
+    FROM (VALUES ${Marks}) AS M("Id", "Po", "Var") WHERE B."TenantId" = ${TenantId} AND B."Id" = M."Id"`)
   await Tx.update(Bills).set({ Status: "PendingApproval" }).where(and(eq(Bills.TenantId, TenantId), eq(Bills.Id, BillId)))
   return { Matched: true }
 }

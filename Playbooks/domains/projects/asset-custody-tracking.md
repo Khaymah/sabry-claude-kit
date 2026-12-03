@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Assets(Id, TenantId, Tag, SerialNo, CategoryId, Model, Status, FixedAssetId?, Version)` with unique `(TenantId, Tag)` and `(TenantId, SerialNo)` where not null; statuses `InStock → Assigned → InStock | InRepair | Lost | Disposed`.
-- `AssetCustody(Id, TenantId, AssetId, HolderType, HolderId, IssuedAt, IssuedBy, ConditionOut, AcknowledgedAt, AckSignatureId, ReturnedAt, ReceivedBy, ConditionIn)` with unique `("AssetId") WHERE "ReturnedAt" IS NULL`; rows are never deleted or rewritten, only closed.
+- `AssetCustody(Id, TenantId, AssetId, HolderType, HolderId, IssuedAt, IssuedBy, ConditionOut, AcknowledgedAt, AckSignatureId, ReturnedAt, ReceivedBy, ConditionIn)` with unique `("TenantId", "AssetId") WHERE "ReturnedAt" IS NULL`; rows are never deleted or rewritten, only closed.
 - Issue: lock the asset (`FOR UPDATE`), require `Status = 'InStock'` → else `409 ASSET_NOT_AVAILABLE { Holder }`; insert the custody row and set `Assigned` in the same transaction.
 - Return: the open row gets `ReturnedAt`, `ReceivedBy` (a store keeper or IT, never the holder) and `ConditionIn`; the asset becomes `InStock` or `InRepair`.
 - Assets, holders and custody rows are loaded with `TenantId`; branch staff manage only their branch's assets (`backend/auth/scoped-access.md`); a foreign id → `404`.
@@ -49,7 +49,7 @@
 | Receipt not signed after 3 days | Reminder to the employee and the issuer; the custody stays valid but flagged |
 | Tag `"lp-0041 "` vs `"LP-0041"` | Same tag after normalising → `409 TAG_DUPLICATE` |
 | Branch keeper scans an asset of another branch or tenant | `404 ASSET_NOT_FOUND` |
-| Data at 100×: 200k assets, "who holds what" for 20k employees | Partial index `("TenantId", "HolderId") WHERE "ReturnedAt" IS NULL`; history per asset by `("AssetId", "IssuedAt")` |
+| Data at 100×: 200k assets, "who holds what" for 20k employees | Partial index `("TenantId", "HolderId") WHERE "ReturnedAt" IS NULL`; history per asset by `("TenantId", "AssetId", "IssuedAt")` |
 | Twice / parallel: two keepers issue the same laptop at once | Asset row lock plus the partial unique index: one issue; the other `409 ASSET_NOT_AVAILABLE` |
 | Twice / parallel: return clicked twice | The second finds no open row and returns the current state; one return in history |
 
@@ -86,7 +86,7 @@ export async function OpenCustodyFor(Tx: TTx, TenantId: string, EmployeeId: stri
 }
 ```
 
-`TransferAsset` is the transfer path (it accepts an `Assigned` asset); the plain issue endpoint runs the same code but requires `InStock` and answers `409 ASSET_NOT_AVAILABLE { Holder }` otherwise. The `SAME_HOLDER` throw rolls back the close. The clearance step calls `OpenCustodyFor` inside its own transaction and throws `409 CUSTODY_OPEN` with the tags when the list is not empty. The partial unique index is the last guard if any other path tries to open a second row.
+`TransferAsset` is the transfer path (it accepts an `Assigned` asset); the plain issue endpoint runs the same code but requires `InStock` and answers `409 ASSET_NOT_AVAILABLE { Holder }` otherwise. The `SAME_HOLDER` throw rolls back the close. The clearance step locks the employee row (`FOR UPDATE`), calls `OpenCustodyFor` in the same transaction and throws `409 CUSTODY_OPEN` with the tags when the list is not empty; `HolderExists` reads the employee `FOR SHARE` and refuses one whose clearance has started (`409 HOLDER_IN_CLEARANCE`), so no issue slips in between the check and the clearance. The partial unique index is the last guard if any other path tries to open a second row.
 
 ## Verify
 
