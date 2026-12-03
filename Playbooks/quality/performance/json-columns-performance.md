@@ -1,8 +1,8 @@
 # JSON columns performance
 
 - **Situation:** `jsonb` columns for product attributes, custom fields, settings per tenant, provider webhook payloads, snapshots; "filter by a key inside the JSON", "the JSON column got slow", GIN indexes, updating one key of a document, big payloads in hot tables.
-- **Skip when:** the data has fixed, known fields that are filtered or joined: use real columns from the start. Audit snapshots: `backend/data/audit-log.md`. Drafts: `backend/workflows/drafts-autosave.md`.
-- **Decision:** `jsonb` holds data that is read and written as a whole; any key used in a `WHERE`, `JOIN`, `ORDER BY`, unique rule or report is promoted to a real column with a normal index; open-ended attribute filters use `@>` on a `jsonb_path_ops` GIN index next to the tenant filter; documents are shape- and size-capped at the edge, and large payloads live in a side table, not in hot rows.
+- **Skip when:** the data has fixed, known fields that are filtered or joined: use real columns from the start. What belongs in `jsonb`, schema versions, `null` handling, safe keys and concurrent key updates: `backend/data/jsonb-columns.md` owns them; this file covers indexes, size and query cost. Audit snapshots: `backend/data/audit-log.md`. Drafts: `backend/workflows/drafts-autosave.md`.
+- **Decision:** `jsonb` holds data that is read and written as a whole; any key used in a `WHERE`, `JOIN`, `ORDER BY`, unique rule or report is promoted to a real column with a normal index; open-ended attribute filters use `@>` on a `jsonb_path_ops` GIN index next to the tenant filter; documents are shape- and size-capped at the edge, and large payloads live in a side table, not in hot rows. Caps and codes are defaults when the project has its own.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `jsonb`, never `json` (no indexing, re-parsed on every read).
-- Validated at the edge with Zod: known shape or a flat record, max keys (30), max key length (40), max value length (200), max serialized size (16 KB) → `400 VALIDATION_ERROR` (default code when the project has none).
+- Validated at the edge with Zod: known shape or a flat record, keys through `SafeKey` (`backend/data/jsonb-columns.md`: letters and digits, ≤ 40, no `__proto__`/`constructor`/`prototype`), max 30 keys, value length ≤ 200, serialized size ≤ 16 KB counted in bytes (Arabic is 2 bytes per letter) → `400 VALIDATION_FAILED` (default code when the project has none).
 - Key names used in filters come from an allow-list; values are bound parameters; a key is never interpolated into a `->>` path or raw SQL.
 - Money, ids and large integers inside JSON are strings: `JSON.parse` turns numbers above 2^53 into wrong floats.
 - Lists never select the whole document; they select the extracted fields they show.
@@ -48,9 +48,9 @@
 | Amount `12345678901234567` stored as a JSON number | Rejected by the schema (strings only for money and ids); never round-tripped through a float |
 | Two admins edit different keys of the same product's attributes at once | Each runs `"Attributes" || $1::jsonb` in one `UPDATE`; both keys survive |
 | Cross-tenant: containment search without the tenant filter | Every query adds `"TenantId" = $1`; tenant B's product id from tenant A's session → `404` |
-| Sort by a JSON key that has no column | `400 VALIDATION_ERROR` until the key is promoted and indexed |
+| Sort by a JSON key that has no column | `400 VALIDATION_FAILED` until the key is promoted and indexed |
 | Data at 100×: `Payments` with 1M rows × 50 KB payloads | Payloads in `PaymentEvents`; the `Payments` heap stays small and list queries read a few MB, not 50 GB |
-| Twice / parallel: the same webhook payload stored twice | Unique `(Provider, EventId)` on `PaymentEvents`; the second insert does nothing (`backend/reliability/idempotency.md`) |
+| Twice / parallel: the same webhook payload stored twice | Unique `(TenantId, Provider, EventId)` on `PaymentEvents`; the second insert does nothing (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -67,15 +67,16 @@ export const Products = pgTable("Products", {
 ])
 
 const FILTER_KEYS = ["Color", "Size", "Material"] as const
-export const AttributesSchema = z.record(z.string().max(40).regex(/^[A-Za-z][A-Za-z0-9]*$/), z.string().max(200))
+export const AttributesSchema = z.record(SafeKey, z.string().max(200))
   .refine((O) => Object.keys(O).length <= 30, "TOO_MANY_KEYS")
-  .refine((O) => JSON.stringify(O).length <= 16_384, "TOO_LARGE")
+  .refine((O) => Buffer.byteLength(JSON.stringify(O)) <= 16_384, "TOO_LARGE")
 export const FilterSchema = z.object({ Key: z.enum(FILTER_KEYS), Value: z.string().min(1).max(200) })
 
 export const FindByAttribute = (TenantId: string, Key: (typeof FILTER_KEYS)[number], Value: string) =>
   db.select({ Id: Products.Id, Name: Products.Name })
     .from(Products)
     .where(and(eq(Products.TenantId, TenantId), sql`${Products.Attributes} @> ${JSON.stringify({ [Key]: Value })}::jsonb`))
+    .orderBy(asc(Products.Id))
     .limit(50)
 
 export async function SetAttributes(TenantId: string, ProductId: string, Changes: Record<string, string>) {
@@ -91,7 +92,7 @@ export async function SetAttributes(TenantId: string, ProductId: string, Changes
 }
 ```
 
-The merged document is not re-checked against the 30-key cap here; when that cap matters, add a `CHECK (jsonb_typeof("Attributes") = 'object' AND pg_column_size("Attributes") <= 16384)` constraint. `Color` is written next to the JSON so the indexed column never drifts.
+The merged document is not re-checked against the 30-key cap here; when that cap matters, add a `CHECK (jsonb_typeof("Attributes") = 'object' AND pg_column_size("Attributes") <= 16384)` constraint. `Color` is written next to the JSON so the indexed column never drifts. `SafeKey` is the key schema from `backend/data/jsonb-columns.md`; with tenant-defined attributes, `FILTER_KEYS` becomes that tenant's `IsFilterable` definitions.
 
 Other stacks: Prisma `Json` with `path`/`equals` filters and raw SQL for GIN; Laravel `whereJsonContains` (uses `@>` on Postgres); EF Core `ToJson()` owned types with promoted columns for filters.
 
@@ -111,4 +112,4 @@ Other stacks: Prisma `Json` with `path`/`equals` filters and raw SQL for GIN; La
 
 ## Related
 
-`quality/performance/indexing-strategy.md` · `backend/data/migrations.md` · `backend/data/concurrency.md` · `backend/data/money.md` · `backend/reliability/idempotency.md`
+`backend/data/jsonb-columns.md` · `quality/performance/indexing-strategy.md` · `backend/data/migrations.md` · `backend/data/concurrency.md` · `backend/data/money.md` · `backend/reliability/idempotency.md`

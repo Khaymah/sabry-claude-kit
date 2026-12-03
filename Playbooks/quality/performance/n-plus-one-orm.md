@@ -2,7 +2,7 @@
 
 - **Situation:** Drizzle relational queries (`db.query.X.findMany({ with })`), nested relations in list or detail endpoints, serializers and formatters per row, permission checks per item, Redis lookups per item, audit or event writes per item in a bulk action, GraphQL resolvers.
 - **Skip when:** the code path handles exactly one record and calls nothing per child. The general N+1 rule and query-count test live in `quality/performance/query-performance.md`; this file covers where N+1 hides after that rule is followed.
-- **Decision:** the number of round trips of a request is fixed by its code path, not by its row count: relations load in one Drizzle relational query (every level with `columns`, and `limit` on every to-many) or one `inArray` query per level, and every helper called per item (permission, formatter, cache, audit) has a batch form that takes the list.
+- **Decision:** the number of round trips of a request is fixed by its code path, not by its row count: relations load in one Drizzle relational query (every level with `columns`, and `limit` on every to-many) or one `inArray` query per level, and every helper called per item (permission, formatter, cache, audit) has a batch form that takes the list. The project's data-access layer and query budget win when it has them; a fixed round-trip count per request is absolute.
 
 ## Levels
 
@@ -21,7 +21,7 @@
 - The root `where` carries the tenant filter; a relation to a table that is not reached through a tenant-consistent foreign key carries its own `TenantId` condition.
 - Helpers used per item have a batch form (`CanViewMany(User, Orders)`, `FormatMany`, `GetCachedMany`); the single form calls the batch form with one id.
 - Settings and reference data used by formatters come from the in-memory snapshot (`quality/performance/round-trips.md`), never a query per row.
-- `Limit` is validated at the edge (`1..100`) → `400 VALIDATION_ERROR` otherwise.
+- `Limit` is validated at the edge (`1..100`) → `400 VALIDATION_FAILED` otherwise.
 
 ### Standard — adds
 
@@ -46,7 +46,7 @@
 | Serializer formats prices with a currency setting per row | Read from the settings snapshot: 0 queries per row |
 | Cart of 100 items reads prices from Redis one by one | One `MGET` of 100 keys: 1 round trip, ~1 ms instead of ~100 ms |
 | Bulk archive of 1,000 orders writes an audit row per order | One multi-row insert of 1,000 audit rows inside the same transaction |
-| `?limit=100000` | `400 VALIDATION_ERROR`; nothing is queried |
+| `?limit=100000` | `400 VALIDATION_FAILED`; nothing is queried |
 | Cross-tenant: create an order with tenant B's `CustomerId` from tenant A | Customer loaded with `TenantId` of the session → `404`; a composite FK `(TenantId, CustomerId)` makes a wrong pair impossible to store |
 | Empty page (no orders) | No relation or count query runs; response `[]` |
 | Data at 100×: the list endpoint at 200 req/s with 50 rows | 2 queries per request = 400 queries/s; the N+1 version would be 10,200 queries/s and exhaust a pool of 15 |

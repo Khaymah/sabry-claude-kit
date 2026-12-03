@@ -2,7 +2,7 @@
 
 - **Situation:** "the database is slow", "this endpoint takes 4 seconds", CPU of Postgres at 100%, a report that is slow only at month end, reading an `EXPLAIN` plan, `auto_explain`, "fast on my machine, slow in production".
 - **Skip when:** the slowness is outside the database (event loop, external calls: `quality/performance/event-loop-cpu.md`, `quality/observability/tracing.md`). Enabling `pg_stat_statements` and the slow-query log: `devops/postgres-ops.md`.
-- **Decision:** triage follows one order and nothing is changed without evidence: rank statements by total time in `pg_stat_statements` → reproduce the top one with real parameters on production-sized data → `EXPLAIN (ANALYZE, BUFFERS)` → fix the most expensive node → measure again and record before/after; `auto_explain` captures plans of statements over 1 s in production with parameter values never logged.
+- **Decision:** triage follows one order and nothing is changed without evidence: rank statements by total time in `pg_stat_statements` → reproduce the top one with real parameters on production-sized data → `EXPLAIN (ANALYZE, BUFFERS)` → fix the most expensive node → measure again and record before/after; `auto_explain` captures plans of statements over 1 s in production with parameter values never logged. The project's monitoring tool and thresholds win; no parameter values in logs is absolute.
 
 ## Levels
 

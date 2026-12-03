@@ -1,8 +1,8 @@
 # Frontend bundle size
 
 - **Situation:** "the site is slow on mobile", large First Load JS in `next build`, adding a chart, editor, map or date library, `"use client"` spreading, slow INP, a dependency that doubled the bundle, third-party scripts (pixels, chat widgets).
-- **Skip when:** an internal desktop tool on a fast LAN where the owner accepts heavy bundles (say so in the report). Images: `quality/performance/image-optimization.md`. Caching of built files: `quality/performance/cdn-static-assets.md`. Core Web Vitals targets for public pages: `frontend/seo-technical.md`.
-- **Decision:** every route has a JavaScript budget checked in CI (defaults when the project has none: 170 KB gzipped first-load JS for public pages, 300 KB for logged-in dashboards); components are Server Components unless they need the browser, `"use client"` sits on the smallest leaf, and heavy libraries load with `import()` only on the route and at the moment they are used.
+- **Skip when:** an internal desktop tool on a fast LAN where the owner accepts heavy bundles (say so in the report). Images: `quality/performance/image-optimization.md`. Caching of built files: `quality/performance/cdn-static-assets.md`. Core Web Vitals targets for public pages: `frontend/seo-technical.md`. Field vitals, INP fixes and chunk-error reloads: `frontend/web-performance.md`, which uses the budgets defined here.
+- **Decision:** every route has a JavaScript budget checked in CI, with defaults when the project has none (first-load JS 170 KB gzipped for public pages, 300 KB for logged-in dashboards; `frontend/web-performance.md` uses the same numbers); components are Server Components unless they need the browser, `"use client"` sits on the smallest leaf, and heavy libraries load with `import()` only on the route and at the moment they are used.
 
 ## Levels
 
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `@next/bundle-analyzer` report attached to any PR that adds a dependency; CI fails when a route's first-load JS grows past its budget.
+- `@next/bundle-analyzer` report attached to any PR that adds a dependency; CI fails when a route's first-load JS passes its budget, until the import moves behind `dynamic` or the owner approves a new budget.
 - Translations: only the active locale's messages reach the client.
 - Third-party scripts through `next/script` with `strategy="lazyOnload"` (chat, pixels) or `afterInteractive` (analytics); each one listed with its size and owner.
 - Fonts via `next/font` with `subsets: ["arabic", "latin"]` and only the weights used.
@@ -44,10 +44,10 @@
 | `"use client"` added to `layout.tsx` for a theme toggle | Rejected: the toggle becomes its own client leaf; the layout stays a Server Component |
 | `import _ from "lodash"` for one `debounce` | ~25 KB gzipped removed by a native or per-function import |
 | `moment` with all locales | ~70 KB gzipped replaced by `Intl.DateTimeFormat("ar-EG", { timeZone: "Africa/Cairo" })` |
-| A client component imports `lib/db.ts` or a module holding an API key | `import "server-only"` fails the build; CI greps `.next/static` for secret prefixes (`sk_`, `pk_live`) and finds none |
+| A client component imports `lib/db.ts` or a module holding an API key | `import "server-only"` fails the build; CI greps `.next/static` for secret-key prefixes (`sk_live_`, `sk_test_`) and finds none |
 | User-controlled HTML rendered in a client component | Sanitised on the server before it is sent; no `dangerouslySetInnerHTML` with raw user input |
 | Product listing passes 5,000 products to a client grid | Server paginates 24–50 per page; the RSC payload of the page stays under 100 KB |
-| Data at 100×: mobile user on a 1.6 Mbps connection | 1 MB of JS ≈ 5 s download plus parse; the 170 KB budget keeps it near 1 s |
+| Data at 100×: mobile user on a 1.6 Mbps connection | 1 MB of JS ≈ 5 s download plus parse; the 170 KB public budget keeps the download near 1 s |
 | PR adds a dependency that adds 60 KB to a public route | CI budget check fails; the owner either approves a new budget or the import moves behind `dynamic` |
 | Twice / parallel: user double-clicks the button that opens the lazy editor | The module system caches the `import()` promise: one download, one mount |
 | `dynamic(…, { ssr: false })` written in a Server Component | Next.js 15 rejects it; the dynamic import lives in a small client wrapper |
@@ -86,15 +86,15 @@ export const PaymobSecret = () => GetSettings(["Paymob.SecretKey"])[0]
 }
 ```
 
-`SalesChartPanel` keeps the page a Server Component that passes points as strings; the chart bundle downloads only when the user opens it. Route-group globs approximate per-route budgets; the analyzer report is the source of truth when they disagree.
+`SalesChartPanel` keeps the page a Server Component that passes points as strings; the chart bundle downloads only when the user opens it. Each glob sums every chunk of its route group, which is stricter than one route's first load; when a group legitimately outgrows it, split the entry per route instead of raising the limit. The per-route check reads first-load JS from the analyzer report (or from `next build` where your version still prints a First Load JS column: Next.js 15 does, the Turbopack build output of newer versions may not; check before relying on it).
 
 Other stacks: Vite `rollup-plugin-visualizer` and `React.lazy`; Astro islands with `client:visible`; Angular `budgets` in `angular.json`.
 
 ## Verify
 
-- [ ] `[M]` `next build` output: every public route's First Load JS under its budget; the numbers recorded in the PR.
+- [ ] `[M]` Analyzer report (or `next build` First Load JS, if your version prints it): every public route under 170 KB and every dashboard route under 300 KB gzipped; the numbers recorded in the PR.
 - [ ] `[M]` `grep -rln '"use client"' app/ | grep -E "layout|page"` returns nothing (or each hit is justified).
-- [ ] `[M]` Every module under `lib/server/` starts with `import "server-only"`; `grep -rE "sk_|pk_live|SECRET" .next/static` finds nothing.
+- [ ] `[M]` Every module under `lib/server/` starts with `import "server-only"`; `grep -rE "sk_live_|sk_test_" .next/static` finds nothing.
 - [ ] `[S]` `npx size-limit` passes in CI; analyzer report attached to dependency PRs.
 - [ ] `[S]` Lighthouse mobile on the home page: total JS transfer and INP recorded before and after.
 - [ ] `[A]` RUM INP p75 per route under 200 ms for a week.
@@ -107,4 +107,4 @@ Other stacks: Vite `rollup-plugin-visualizer` and `React.lazy`; Astro islands wi
 
 ## Related
 
-`frontend/seo-technical.md` · `frontend/data-fetching.md` · `frontend/tables-large-data.md` · `quality/performance/cdn-static-assets.md` · `security/secrets.md` · `Stacks/NextJS.md` §Performance
+`frontend/web-performance.md` · `frontend/seo-technical.md` · `frontend/data-fetching.md` · `frontend/tables-large-data.md` · `quality/performance/cdn-static-assets.md` · `security/secrets.md` · `Stacks/NextJS.md` §Performance

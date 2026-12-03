@@ -2,7 +2,7 @@
 
 - **Situation:** API responses of hundreds of KB or MB, slow screens on mobile data, "the list endpoint returns everything", gzip or brotli in Nginx, `Content-Encoding`, base64 images inside JSON, response size budgets.
 - **Skip when:** request body limits and overload: `quality/reliability/backpressure.md`. Unchanged responses polled again: `quality/performance/http-caching-etag.md`. Exports and files: `backend/reporting/large-exports.md`.
-- **Decision:** every response has a size budget: list items carry list fields only (≈ 1 KB per item, page ≤ 100) and detail fields come from the detail endpoint; text responses over 1 KB are compressed once, at Nginx (gzip, brotli where the module exists), never twice; routes that echo user input next to a secret token are not compressed.
+- **Decision:** every response has a size budget: list items carry list fields only (≈ 1 KB per item, page ≤ 100) and detail fields come from the detail endpoint; text responses over 1 KB are compressed once, at Nginx (gzip, brotli where the module exists), never twice; routes that echo user input next to a secret token are not compressed. Budgets, caps and codes are defaults when the project has its own.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - A list endpoint maps rows to a list DTO (`OrderListItem`) with only the shown fields; no nested audit logs, full descriptions, payloads or child arrays without a cap.
-- Page size has a server cap (default 50, max 100); `Limit` above it → `400 VALIDATION_ERROR` (default code when the project has none).
+- Page size has a server cap (default 50, max 100); `Limit` above it → `400 VALIDATION_FAILED` (default code when the project has none).
 - Images and files are URLs, never base64 inside JSON.
 - Nginx: `gzip on`, `gzip_min_length 1024`, `gzip_types application/json text/css application/javascript image/svg+xml text/plain`, `gzip_vary on`, `gzip_comp_level 5`. JPEG, PNG, WebP, PDF, ZIP, `woff2` are not recompressed.
 - Compression happens in one layer: if Nginx compresses, the app doesn't (no Hono `compress()` behind it).
@@ -41,15 +41,16 @@
 | Case | Expected behaviour |
 |---|---|
 | Order list of 50 rows embedding customer, lines and audit log (~1.8 MB) | List DTO: 50 × ~400 B ≈ 20 KB, ~5 KB gzipped; lines and audit only on the detail endpoint |
-| `?limit=10000` | `400 VALIDATION_ERROR`; no query runs |
+| `?limit=10000` | `400 VALIDATION_FAILED`; no query runs |
 | JSON response of 900 bytes | Sent uncompressed (`gzip_min_length 1024`); compressing would cost CPU for no gain |
 | PDF, JPEG or ZIP download | Sent as is; `Content-Encoding` absent |
 | Client without `Accept-Encoding` | Identity body; `Vary: Accept-Encoding` lets a CDN keep both variants |
-| Product description of 2 MB pasted HTML | `400 VALIDATION_ERROR` at the edge (cap 20,000 chars); lists never include the description |
+| Product description of 2 MB pasted HTML | `400 VALIDATION_FAILED` at the edge (cap 20,000 chars); lists never include the description |
 | Response holds a CSRF token and echoes `?q=` (BREACH) | Token moved to a cookie/header, or `gzip off` for that route; secret bytes never share a compressed body with attacker input |
 | Cross-tenant: detail endpoint asked for tenant B's order id | `404` with a small error body; no partial data of another tenant |
 | Data at 100×: 300 req/s on a 50 KB list | 15 MB/s egress becomes ~3 MB/s after gzip; gzip level 5 costs a few % of one core |
-| Twice / parallel: app `compress()` and Nginx gzip both enabled | Nginx skips bodies that already carry `Content-Encoding`, but CPU is spent in Node; the app middleware is removed and a test asserts a single `Content-Encoding` header |
+| App `compress()` and Nginx gzip both enabled | Nginx skips bodies that already carry `Content-Encoding`, but CPU is spent in Node; the app middleware is removed and a test asserts a single `Content-Encoding` header |
+| Twice / parallel: the same page requested twice with one cursor while orders are inserted | Keyset cursor: both responses hold the same items after the cursor, no row skipped or repeated, both under the 50 KB budget |
 | Mobile user on a 1 Mbps connection | 1 MB payload ≈ 8 s; 20 KB ≈ 0.2 s; the budget is what makes the screen usable |
 
 ## Example — Standard, Bun + Hono + Drizzle

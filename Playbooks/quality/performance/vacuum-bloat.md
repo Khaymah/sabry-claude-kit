@@ -2,7 +2,7 @@
 
 - **Situation:** a table that keeps growing on disk while its row count stays flat, `LastSeenAt` or `Status` updated on every request, queue, session or outbox tables with constant insert and delete, index-only scans that still read the heap, "autovacuum can't keep up", `VACUUM FULL` considered.
 - **Skip when:** append-only tables with no updates or deletes (still check insert-triggered vacuum at Advanced). Postgres-wide autovacuum settings, wraparound and `pg_repack` install: `devops/postgres-ops.md`. Purging old data: `backend/data/data-retention.md`.
-- **Decision:** write patterns are designed so autovacuum keeps up: often-updated small state lives in narrow tables away from wide rows, columns updated often are not indexed (updates stay HOT, `fillfactor` 85 on those tables), updates that change nothing are filtered out in `WHERE`, churn tables are purged in batches or by dropping partitions, no transaction stays open longer than a minute, and bloat is fixed online (`pg_repack`, `REINDEX CONCURRENTLY`), never with `VACUUM FULL` during business hours.
+- **Decision:** write patterns are designed so autovacuum keeps up: often-updated small state lives in narrow tables away from wide rows, columns updated often are not indexed (updates stay HOT, `fillfactor` 85 on those tables), updates that change nothing are filtered out in `WHERE`, churn tables are purged in batches or by dropping partitions, no transaction stays open longer than a minute, and bloat is fixed online (`pg_repack`, `REINDEX CONCURRENTLY`), never with `VACUUM FULL` during business hours. Thresholds are defaults when the project has its own.
 
 ## Levels
 
@@ -39,7 +39,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `Users` (30 columns, 8 indexes) gets `LastSeenAt` on every request at 200 req/s | Moved to `UserActivity(UserId, LastSeenAt)` with no index on `LastSeenAt`, throttled to once per 5 min per user: ~2 writes/s instead of 200 non-HOT updates/s |
+| `Users` (30 columns, 8 indexes) gets `LastSeenAt` on every request at 200 req/s | Moved to `UserActivity(UserId, LastSeenAt)` with no index on `LastSeenAt`, throttled to once per 5 min per user: with ~600 active users ~2 narrow writes/s instead of 200 new versions/s of the wide row |
 | Nightly sync sets `Status = 'Synced'` on 1M rows, 990k unchanged | `IS DISTINCT FROM` filter updates 10k rows; 990k dead tuples avoided |
 | Report transaction open for 2 hours (primary, or replica with feedback) | Autovacuum can't remove rows newer than its snapshot anywhere; `statement_timeout` on the report role and the 10-minute alert catch it |
 | Outbox with 5M inserts and deletes a day | Deleted in batches of 5,000 or daily partitions dropped; table size flat week over week |

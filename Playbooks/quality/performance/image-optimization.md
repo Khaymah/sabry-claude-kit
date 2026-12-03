@@ -2,7 +2,7 @@
 
 - **Situation:** product grids, galleries, banners, avatars, "the page loads slowly because of images", phone photos of 3–6 MB uploaded by admins, `next/image` configuration, WebP or AVIF, layout shifting while images load, the server's CPU spiking on image resizing.
 - **Skip when:** an internal tool with a few icons. Accepting the upload itself (type by content, presigned PUT, EXIF stripping): `backend/files/uploads.md`. Private images: `backend/files/signed-urls-storage.md`.
-- **Decision:** images are served at the size they are shown: variants (320, 640, 1280 px, WebP) are generated once by a job after upload and served from the CDN, every image has dimensions and a `sizes` attribute, only the LCP image is eager and high priority; an on-the-fly optimizer, when used, accepts only allow-listed sources and widths.
+- **Decision:** images are served at the size they are shown: variants (320, 640, 1280 px, WebP) are generated once by a job after upload and served from the CDN, every image has dimensions and a `sizes` attribute, only the LCP image is eager and high priority; an on-the-fly optimizer, when used, accepts only allow-listed sources and widths. The project's widths, formats and image service win; bounded decoding and allow-listed optimizer sources are absolute.
 
 ## Levels
 
@@ -20,8 +20,8 @@
 - Lists and grids never load the original upload; a thumbnail is ≤ 400 px wide and ~20–40 KB.
 - Below-the-fold images are lazy (`loading="lazy"`, the `next/image` default); the LCP image is `priority` (eager, `fetchpriority="high"`), never lazy.
 - `next/image` `remotePatterns` lists only our bucket and CDN hosts; never `hostname: "**"`.
-- Decoding is bounded: `sharp(Input, { limitInputPixels: 50_000_000 })`; a larger image is rejected, not decoded.
-- Raster purposes accept JPEG, PNG and WebP by content; SVG uploads are not served inline from our origin.
+- Decoding is bounded: the header's width × height is checked against 50 MP before any resize, and `sharp(Input, { limitInputPixels: 50_000_000 })` is the backstop; a larger image is rejected, not decoded.
+- Raster purposes accept JPEG, PNG and WebP by content, checked at `complete` (`backend/files/uploads.md`, `400 FILE_NOT_ALLOWED`); SVG uploads are not served inline from our origin.
 
 ### Standard — adds
 
@@ -43,8 +43,8 @@
 |---|---|
 | Product grid of 48 items using 3 MB originals | ~144 MB page becomes 48 × ~25 KB ≈ 1.2 MB, of which only the ~12 visible thumbnails load first |
 | `remotePatterns` with `hostname: "**"` and `/_next/image?url=https://evil.example/huge.png&w=3840` | Not allowed: only our bucket host is accepted; other hosts get `400`; the server never fetches arbitrary URLs |
-| Upload of a 20,000 × 20,000 PNG (decompression bomb, ~1.6 GB decoded) | `limitInputPixels` rejects it → `422 IMAGE_TOO_LARGE` (default code when the project has none); the job never allocates the buffer |
-| SVG with `<script>` uploaded as a product image | Not in the raster allow-list → `400 UNSUPPORTED_TYPE`; logos that must be SVG are sanitised and served with `Content-Disposition: attachment` or from a separate domain |
+| Upload of a 20,000 × 20,000 PNG (decompression bomb, ~1.6 GB decoded) | The variant job reads the header, sees 400 MP > 50 MP and sets `VariantsError = 'IMAGE_TOO_LARGE'` without decoding; no variant is built and the admin UI shows the reason |
+| SVG with `<script>` uploaded as a product image | Detected type not in the raster allow-list at `complete` → `400 FILE_NOT_ALLOWED` (`backend/files/uploads.md`); logos that must be SVG are sanitised and served with `Content-Disposition: attachment` or from a separate domain |
 | Hero image lazy-loaded | LCP grows by 1–2 s; hero gets `priority` and is never lazy |
 | Image without dimensions in a list | CLS above 0.1 as rows jump; dimensions or an aspect-ratio box fix it |
 | Cross-tenant: tenant B guesses tenant A's image path | Public catalog images are public by design; private images (ID scans, invoices) go through signed URLs after a tenant-scoped `Files` lookup → `404` for others |
@@ -60,9 +60,10 @@ const WIDTHS = [320, 640, 1280] as const
 
 export async function BuildVariants(TenantId: string, FileId: string, Input: Buffer) {
   const Source = sharp(Input, { limitInputPixels: 50_000_000, failOn: "error" }).rotate()
-  const Meta = await Source.metadata()
-  if (!Meta.width || !Meta.height || !Meta.format || !["jpeg", "png", "webp"].includes(Meta.format)) throw new AppError("UNSUPPORTED_TYPE", 400)
-  if (Meta.width * Meta.height > 50_000_000) throw new AppError("IMAGE_TOO_LARGE", 422)
+  const Meta = await Source.metadata().catch((E: Error) => (/pixel limit/i.test(E.message) ? "IMAGE_TOO_LARGE" : "UNSUPPORTED_TYPE"))
+  if (typeof Meta === "string") return RejectVariants(TenantId, FileId, Meta)
+  if (!Meta.width || !Meta.height || !["jpeg", "png", "webp"].includes(Meta.format ?? "")) return RejectVariants(TenantId, FileId, "UNSUPPORTED_TYPE")
+  if (Meta.width * Meta.height > 50_000_000) return RejectVariants(TenantId, FileId, "IMAGE_TOO_LARGE")
   const Variants = await Promise.all(WIDTHS.map(async (Width) => ({
     Width,
     Body: await Source.clone().resize({ width: Width, withoutEnlargement: true }).webp({ quality: 75 }).toBuffer(),
@@ -72,6 +73,9 @@ export async function BuildVariants(TenantId: string, FileId: string, Input: Buf
   await db.update(Files).set({ VariantsReadyAt: new Date(), Width: Meta.width, Height: Meta.height })
     .where(and(eq(Files.TenantId, TenantId), eq(Files.Id, FileId)))
 }
+
+const RejectVariants = (TenantId: string, FileId: string, Reason: "IMAGE_TOO_LARGE" | "UNSUPPORTED_TYPE") =>
+  db.update(Files).set({ VariantsError: Reason }).where(and(eq(Files.TenantId, TenantId), eq(Files.Id, FileId)))
 ```
 
 ```tsx
@@ -86,7 +90,7 @@ export function ProductCard({ Product }: { Product: { Name: string; ImageBase: s
 }
 ```
 
-`metadata()` reads only the header, so the pixel check runs before any decode; `limitInputPixels` is the backstop if the header lies. `.rotate()` applies EXIF orientation; sharp drops metadata (including GPS) from the output by default. The six writes are a fixed small set, so `Promise.all` is bounded.
+`BuildVariants` runs in the `Files.ProcessImage` job that `backend/files/uploads.md` enqueues after `complete`, so its outcome is a column, not an HTTP status. `metadata()` reads only the header, so the explicit pixel check runs before any decode; depending on the sharp version `metadata()` may itself throw the pixel-limit error, which maps to the same reason, and `limitInputPixels` stops a pipeline whose header lied. `.rotate()` applies EXIF orientation; sharp drops metadata (including GPS) from the output by default. The six writes are a fixed small set, so `Promise.all` is bounded.
 
 Other stacks: Laravel `intervention/image` in a queued job; Astro `<Image>` with `widths`; Cloudflare Images variants instead of the job.
 
@@ -94,7 +98,7 @@ Other stacks: Laravel `intervention/image` in a queued job; Astro `<Image>` with
 
 - [ ] `[M]` Lighthouse mobile on a product grid: total image bytes recorded before and after; no image larger than 2× its display size flagged.
 - [ ] `[M]` `curl "/_next/image?url=https://example.org/x.png&w=640&q=75"` returns 400.
-- [ ] `[M]` Uploading a 20,000 × 20,000 PNG is rejected without the worker's memory jumping (watch RSS).
+- [ ] `[M]` A 20,000 × 20,000 PNG ends with `VariantsError = 'IMAGE_TOO_LARGE'` and the worker's RSS does not jump.
 - [ ] `[S]` Every `<Image>` in lists has `sizes`; CLS on the grid < 0.1 in PageSpeed.
 - [ ] `[S]` Variant job for 100 images completes and each `Files` row has `VariantsReadyAt`; average variant size recorded.
 - [ ] `[A]` AVIF vs WebP bytes compared on 50 real catalog images before enabling AVIF.

@@ -2,7 +2,7 @@
 
 - **Situation:** "add an index", designing indexes for a new table or list, a composite index that is not used, partial or covering indexes, `lower(email)` lookups, unique rules with soft delete, too many indexes slowing writes, "which indexes can we drop".
 - **Skip when:** the table stays under ~10k rows by nature (settings, plans, countries); the query plan is not the problem. Finding the slow query first: `quality/performance/slow-query-triage.md`. Trigram and full-text search: `backend/data/search.md`. `jsonb` indexes: `quality/performance/json-columns-performance.md`.
-- **Decision:** every index serves a named query: B-tree columns go equality first (`TenantId` leads on tenant tables), then the range or sort column, then `Id` as the keyset tiebreaker; partial indexes repeat the query's literal predicate; indexes on live tables are built `CONCURRENTLY`; an index unused for 30 days on every node is dropped.
+- **Decision:** every index serves a named query: B-tree columns go equality first (`TenantId` leads on tenant tables), then the range or sort column, then `Id` as the keyset tiebreaker; partial indexes repeat the query's literal predicate; indexes on live tables are built `CONCURRENTLY`; an index unused for 30 days on every node is dropped. Index names, error codes and the 30-day window are defaults when the project has its own; the tenant-leading order and concurrent builds on live tables are absolute.
 
 ## Levels
 
@@ -21,7 +21,7 @@
 - Every foreign key that is joined, filtered or cascaded is indexed on the referencing side; Postgres does not create it.
 - Unique business rules are unique indexes; over nullable columns use `NULLS NOT DISTINCT` (PG15+) or a sentinel; with soft delete the unique index is partial on the same rule the app uses (`WHERE "DeletedAt" IS NULL`).
 - On a table with data, `CREATE INDEX CONCURRENTLY` outside a transaction. Drizzle's migrator wraps migrations in a transaction, so concurrent builds run from a separate SQL script step.
-- Sort and filter fields from the request come from an allow-list mapped to indexed columns; anything else → `400 VALIDATION_ERROR` (default code when the project has none). Column names are never interpolated from input.
+- Sort and filter fields from the request come from an allow-list mapped to indexed columns; anything else → `400 VALIDATION_FAILED` (default code when the project has none). Column names are never interpolated from input.
 
 ### Standard — adds
 
@@ -48,7 +48,7 @@
 | Partial index on `"Status" = 'Pending'`, query sends `"Status" = $1` | After 5 executions a generic plan may ignore the index; the query writes the literal and the plan uses it every time |
 | Plain `CREATE INDEX` on a 5M-row live table | Blocks writes for the whole build (minutes); rejected in review; rebuilt with `CONCURRENTLY` |
 | A concurrent build fails half-way (duplicate key, deadlock, timeout) | The index stays `INVALID` and still slows writes; `pg_index.indisvalid = false` is found, dropped `CONCURRENTLY` and rebuilt |
-| Attacker sends `?sort=Notes` or `?sort=1;DROP` | Not in the allow-list → `400 VALIDATION_ERROR`; no unindexed sort reaches the database |
+| Attacker sends `?sort=Notes` or `?sort=1;DROP` | Not in the allow-list → `400 VALIDATION_FAILED`; no unindexed sort reaches the database |
 | Cross-tenant: `GET /orders/:id` with tenant B's order id from tenant A's session | Lookup by `(TenantId, Id)` finds nothing → `404`; the index serves the tenant-scoped lookup |
 | Index unused on the primary but used by reports on the replica | Kept: `idx_scan` is summed across nodes before any drop |
 | Data at 100×: 200M rows, index bigger than RAM | Partial index on the live subset or BRIN for time ranges; `Buffers: shared read` measured before and after |
@@ -90,7 +90,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "OrdersTenantCustomerIdx" ON "Orders" ("
 SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
 SELECT s.relname, s.indexrelname, s.idx_scan, pg_size_pretty(pg_relation_size(s.indexrelid)) AS Size
 FROM pg_stat_user_indexes s JOIN pg_index i ON i.indexrelid = s.indexrelid
-WHERE s.idx_scan = 0 AND NOT i.indisunique AND NOT i.indisprimary
+WHERE s.idx_scan = 0 AND NOT i.indisunique AND NOT i.indisprimary AND NOT i.indisexclusion
 ORDER BY pg_relation_size(s.indexrelid) DESC;
 ```
 

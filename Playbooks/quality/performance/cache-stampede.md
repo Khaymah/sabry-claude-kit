@@ -2,7 +2,7 @@
 
 - **Situation:** a popular cached value expires and the database spikes, "every time the cache expires the site slows", cold start after a deploy or a Redis restart, dashboards rebuilt by hundreds of users at once, many instances rebuilding the same key, random-id floods that miss the cache.
 - **Skip when:** the value is cheap (< ~20 ms to build) or rarely read (< ~1 req/s per key). Cache design, TTLs and invalidation: `backend/reliability/caching.md`.
-- **Decision:** an expensive hot key is protected in three layers: one in-flight build per key per process (single-flight), one build across instances (Redis `SET NX PX` lock, others serve the stale value), and stale-while-revalidate entries with jittered TTLs so expiry is refreshed in the background by one caller, never by the crowd.
+- **Decision:** an expensive hot key is protected in three layers: one in-flight build per key per process (single-flight), one build across instances (Redis `SET NX PX` lock, others serve the stale value), and stale-while-revalidate entries with jittered TTLs so expiry is refreshed in the background by one caller, never by the crowd. The project's cache client and TTLs win; tenant-scoped keys and never caching errors are absolute.
 
 ## Levels
 
@@ -40,13 +40,13 @@
 | Case | Expected behaviour |
 |---|---|
 | Dashboard key (800 ms query) expires under 300 req/s | One rebuild; the other requests get the stale value; the database sees 1 query, not ~240 |
-| Redis restarted, 2,000 keys missing at once | Single-flight per key; builds queue on the `pLimit(7)` limiter, never more than 7 of the pool's 15 connections; requests past the route's in-flight limit get `503 SERVICE_BUSY` with `Retry-After: 1` (`quality/reliability/backpressure.md`) |
+| Redis restarted, 2,000 keys missing at once | Single-flight per key; builds queue on the `pLimit(7)` limiter, never more than 7 of the pool's 15 connections; requests past the route's in-flight limit get `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`) |
 | Builder throws (database timeout) | Nothing is written; the stale value keeps being served until `StaleUntil`; the error is logged with the key, not the value |
 | Lock holder crashes mid-build | The lock expires after 10 s; the next request rebuilds |
 | Attacker requests 5,000 random product ids per second | Malformed ids → 400 before the cache; valid but unknown → 404, negative-cached 30 s per tenant key; rate limit per IP |
 | Tenant A and tenant B request the same product id | Separate keys `v1:t:A:product:<Id>` and `v1:t:B:product:<Id>`; B never receives A's value; another tenant's id → 404 |
 | Warm-up job writes 10,000 keys at 03:00 with the same TTL | Jitter spreads expiry over ±10% of the TTL; no 03:00 + TTL spike |
-| Product updated while a rebuild with old data is in flight | The write deletes the key after commit; the rebuild only writes if its `Version` is ≥ the stored one (`backend/reliability/caching.md`) |
+| Product updated while a rebuild with old data is in flight | The write deletes the key after commit and once more 10 s later (the lock's `PX`, `backend/reliability/caching.md`), so a value rebuilt from the old row lives at most 10 s |
 | Data at 100×: 30,000 req/s on one key | In-process LRU (2 s) per instance in front of Redis; Redis sees ~1 read per instance per 2 s |
 | Twice / parallel: two instances see the stale value at the same moment | Only one wins `SET NX`; the other serves stale and does not build |
 
@@ -64,19 +64,19 @@ export async function Cached<T>(Key: string, FreshMs: number, StaleMs: number, B
   const Entry = Raw ? (JSON.parse(Raw) as TEntry<T>) : null
   if (Entry && Date.now() < Entry.FreshUntil) return Entry.Value
   if (Entry && Date.now() < Entry.StaleUntil) {
-    void Refresh(Key, FreshMs, StaleMs, Build, true).catch((Err) => Logger.warn({ Key, Err }, "cache refresh failed"))
+    void Refresh(Key, FreshMs, StaleMs, Build, Entry.Value).catch((Err) => Logger.warn({ Key, Err }, "cache refresh failed"))
     return Entry.Value
   }
-  return Refresh(Key, FreshMs, StaleMs, Build, false)
+  return Refresh(Key, FreshMs, StaleMs, Build, undefined)
 }
 
-function Refresh<T>(Key: string, FreshMs: number, StaleMs: number, Build: () => Promise<T>, HasStale: boolean): Promise<T> {
+function Refresh<T>(Key: string, FreshMs: number, StaleMs: number, Build: () => Promise<T>, Stale: T | undefined): Promise<T> {
   const Existing = InFlight.get(Key)
   if (Existing) return Existing as Promise<T>
   const Work = (async () => {
     const Token = crypto.randomUUID()
     const Locked = await Redis.set(`lock:${Key}`, Token, "PX", 10_000, "NX")
-    if (!Locked && HasStale) return undefined as T
+    if (!Locked && Stale !== undefined) return Stale
     if (!Locked) {
       const Ready = await WaitForKey<T>(Key)
       if (Ready !== null) return Ready
@@ -105,7 +105,7 @@ async function WaitForKey<T>(Key: string): Promise<T | null> {
 }
 ```
 
-The stale path discards the background result (`undefined`), so only callers without a stale value await the build. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`.
+The stale path does not await the background build; when another instance holds the lock, the shared promise resolves to the stale value, so a caller in the same process that joins it never receives `undefined`. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`.
 
 Other stacks: Laravel `Cache::flexible()` (11.x) for stale-while-revalidate and `Cache::lock()`; Go `singleflight`; .NET `HybridCache` with stampede protection.
 

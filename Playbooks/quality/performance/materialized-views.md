@@ -2,7 +2,7 @@
 
 - **Situation:** "make the report a materialized view", a heavy aggregate (sales per product per month, stock valuation, leaderboard) read often and allowed to be minutes old, `REFRESH MATERIALIZED VIEW` blocking readers, refresh overlapping itself, materialized views with RLS.
 - **Skip when:** the numbers must include the last second's writes (query live, indexed), or recompute takes more than ~1 minute or must be incremental per dirty day: use a summary table (`backend/reporting/dashboards-kpis.md`). Replica-based reporting: `backend/reporting/read-replicas-warehouse.md`.
-- **Decision:** a materialized view is used only for a read model that can be fully recomputed in under ~1 minute and may be stale by its refresh interval; it is refreshed `CONCURRENTLY` (with a unique index) by one scheduled job under an advisory lock, read only through a helper that always filters by tenant (RLS does not apply to materialized views), and every response returns its `AsOf`.
+- **Decision:** a materialized view is used only for a read model that can be fully recomputed in under ~1 minute and may be stale by its refresh interval; it is refreshed `CONCURRENTLY` (with a unique index) by one scheduled job under an advisory lock, read only through a helper that always filters by tenant (RLS does not apply to materialized views), and every response returns its `AsOf`. Intervals and thresholds are defaults when the project has its own; the tenant filter on every read is absolute.
 
 ## Levels
 
@@ -47,7 +47,7 @@
 | Order created 2 minutes ago missing from the report | Expected; the screen shows `AsOf`; if the owner needs it, the live "today" part is added |
 | Base tables use `FORCE ROW LEVEL SECURITY`, refresh runs as the app role without `app.tenant_id` | The view fills with no rows or errors; refresh runs as the `BYPASSRLS` refresh role |
 | Cross-tenant: tenant A asks for tenant B's `BranchId` | Branch looked up with tenant A's id → `404`; the view is never queried without `TenantId` |
-| Date range `From > To` or longer than 24 months | `400 VALIDATION_ERROR` (default code when the project has none) |
+| Date range `From > To` or longer than 24 months | `400 VALIDATION_FAILED` (default code when the project has none) |
 | Data at 100×: base table of 2B rows | Refresh no longer fits the interval; recompute only dirty months into a summary table |
 | Twice / parallel: two app instances fire the refresh job at the same minute | The second `pg_try_advisory_xact_lock` returns false; one refresh runs |
 
@@ -83,16 +83,18 @@ export async function RefreshProductMonthlySales() {
   if (!Ran) Logger.warn({ View: "ProductMonthlySales" }, "refresh skipped: previous run still active")
 }
 
-export async function ProductSales(TenantId: string, FromMonth: string, ToMonth: string) {
+export async function ProductSales(TenantId: string, FromMonth: string, ToMonth: string, Limit: number) {
   const Rows = await db.select({ ProductId: ProductMonthlySales.ProductId, Month: ProductMonthlySales.Month, TotalMinor: ProductMonthlySales.TotalMinor })
     .from(ProductMonthlySales)
     .where(and(eq(ProductMonthlySales.TenantId, TenantId), gte(ProductMonthlySales.Month, FromMonth), lte(ProductMonthlySales.Month, ToMonth)))
+    .orderBy(asc(ProductMonthlySales.Month), asc(ProductMonthlySales.ProductId))
+    .limit(Math.min(Math.max(Limit, 1), 1_000))
   const [Last] = await db.select({ At: max(ViewRefreshes.FinishedAt) }).from(ViewRefreshes).where(eq(ViewRefreshes.Name, "ProductMonthlySales"))
   return { AsOf: Last?.At ?? null, Rows: Rows.map((R) => ({ ...R, TotalMinor: R.TotalMinor.toString() })) }
 }
 ```
 
-`ProductMonthlySales` is declared in Drizzle with `pgMaterializedView(...).existing()` so the migration SQL above stays the source. `RefreshDb` connects as the refresh role. The month comes from each tenant's own time zone, so a sale at 00:30 Cairo time on the 1st lands in the new month.
+`ProductMonthlySales` is declared in Drizzle with `pgMaterializedView(...).existing()` so the migration SQL above stays the source. `RefreshDb` connects as the refresh role. The read is an index range on `ProductMonthlySalesKey` in its own order, capped at 1,000 rows per page (keyset on `(Month, ProductId)` for the next page). The month comes from each tenant's own time zone, so a sale at 00:30 Cairo time on the 1st lands in the new month.
 
 Other stacks: Laravel/Rails run the same SQL from a scheduled command; Prisma reads the view as a model with `@@id`/`@@unique` matching the unique index.
 
