@@ -13,6 +13,15 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Full, partial or parallel refunds that must never exceed what was paid | `billing/refunds.md` |
 | A renewal payment failed: retries, grace period, suspend, reactivate | `billing/dunning.md` |
 | Adding 14% VAT, inclusive prices, issued invoices that need correcting, Egyptian e-invoice | `billing/vat-egypt.md` |
+| Customer has credit on account (downgrade, overpayment, goodwill) that must be used on the next invoice once, or refunded | `billing/customer-credit-balance.md` |
+| MRR/ARR, new, expansion, contraction and churned MRR, churn and retention rates that add up month to month | `billing/mrr-revenue-reports.md` |
+| Bill some customers in USD/SAR and others in EGP: price per currency, locked subscription currency, EGP amounts on foreign invoices | `billing/multi-currency-billing.md` |
+| Remind customers to pay issued invoices before and after the due date, stop when paid, one message per customer per day | `billing/payment-reminders.md` |
+| Customers buy credits upfront and usage draws them down: expiry, running out, auto top-up, refunds of unused credits | `billing/prepaid-credits.md` |
+| Raise a plan's price for existing subscribers with notice, keep some customers on the old price, never charge before the notice ends | `billing/price-changes-grandfathering.md` |
+| Invoice an accepted quote in parts (deposit, milestones, final), proformas, change orders, never billing more than the quote | `billing/quote-to-invoice.md` |
+| Decide whether prices include VAT or add it on top, extract it per line, and what happens to prices when the VAT rate changes | `billing/tax-inclusive-exclusive-pricing.md` |
+| Turn a month of metered usage into invoice lines: included units, tiers, sub-piaster prices, minimums, corrections after issue | `billing/usage-invoices.md` |
 
 ## Inventory
 
@@ -112,6 +121,11 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Save a card, one-click pay, auto-charge renewals or installments with a token, expired cards, delete my card | `payments-egypt/saved-cards-tokenization.md` |
 | Send a payment link by WhatsApp, invoice links, expiry, a link paid twice, multi-use links | `payments-egypt/payment-links.md` |
 | Gateway splits one payment between platform and vendors at source, sub-merchants, refunds on split payments | `payments-egypt/split-payments-gateway.md` |
+| Card machine at the cashier: integrated or standalone terminal, POS froze after approval, slip entry, end-of-day batch mismatch, refunds on the terminal | `payments-egypt/card-present-pos-terminals.md` |
+| What each payment method costs us, checking the gateway's deducted fees, and whether and how to pass a surcharge to the customer | `payments-egypt/method-fees-surcharges.md` |
+| Several gateways at once: which one takes each payment, failover when one is down without double charging, refunds on the original gateway | `payments-egypt/multi-gateway-routing.md` |
+| 3-D Secure/OTP failures, abandoned bank pages, soft vs hard declines, letting customers retry safely without double charges or card testing | `payments-egypt/three-ds-failures-retries.md` |
+| Payment callbacks arrive in the wrong order or race each other: refund before paid, failed after paid, partial refunds reversed | `payments-egypt/webhook-ordering-races.md` |
 
 ## Fintech
 
