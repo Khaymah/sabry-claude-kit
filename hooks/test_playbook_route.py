@@ -51,6 +51,13 @@ class RouteTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.prompt(text), "")
 
+    def test_agent_reports_and_notifications_get_nothing(self):
+        for text in ("<agent-message from=\"a1\">\n[Subagent hand-back] wrote the inventory and refund playbooks",
+                     "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification>المخزون بيتباع أكتر</task-notification>",
+                     "<task-notification><summary>payment webhook agent finished</summary></task-notification>"):
+            with self.subTest(text[:30]):
+                self.assertEqual(self.prompt(text), "")
+
     def test_injection_stays_small(self):
         text = self.prompt("webhook الدفع من Paymob بيخصم مرتين والسعر والكوبون والضريبة غلط")
         self.assertLessEqual(text.count("### "), 3)

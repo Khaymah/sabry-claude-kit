@@ -88,6 +88,7 @@ def hits(text, keyword):
 
 
 FENCED = re.compile(r"```.*?```", re.S)
+NOT_A_REQUEST = re.compile(r"^\s*(<(agent-message|task-notification|system-reminder|teammate-message)\b|\[(Subagent hand-back|SYSTEM NOTIFICATION)\b)")
 
 
 def match(text, routes):
@@ -372,6 +373,8 @@ def main():
             files = read_state(state_path(session, "brief")) or read_state(given)
             emit("SubagentStart", render(files[:MAX_FILES], set(),
                                          "[playbooks] The kit's playbooks for this brief. Apply them:"))
+            return 0
+        if NOT_A_REQUEST.match(str(payload.get("prompt") or "")):
             return 0
         files = match(payload.get("prompt"), routes)
         earlier = read_state(given)
