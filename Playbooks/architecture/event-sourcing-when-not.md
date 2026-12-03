@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- "As of" history: `<Entity>History` with `ValidFrom` / `ValidTo` (UTC), written in the same transaction as the change; query `ValidFrom <= $At AND ($At < ValidTo OR ValidTo IS NULL)` on an index `(TenantId, EntityId, ValidFrom)`.
+- "As of" history: `<Entity>History (TenantId, EntityId, ValidFrom, …)` insert-only (no `ValidTo` to update, so the no-`UPDATE` grant holds), written in the same transaction as the change, unique `(TenantId, EntityId, ValidFrom)`; the version at `$At` is `WHERE "TenantId" = $t AND "EntityId" = $e AND "ValidFrom" <= $At ORDER BY "ValidFrom" DESC LIMIT 1` on that index.
 - "Undo" is a new compensating action that the audit log records, never a rewind of stored rows.
 - Money and stock: `backend/data/money.md` Advanced and `domains/inventory/stock-ledger.md`.
 
@@ -42,7 +42,7 @@
 |---|---|
 | "We need to know who changed the price and when" | Audit log row with before and after in the same transaction; no event store |
 | "The wallet balance must be provable" | `LedgerEntries` plus a cached balance updated in the same transaction; the reconciliation job sums the ledger |
-| "Show the contract as it was on 2025-03-01" | History table query by `ValidFrom` / `ValidTo` for the tenant-local day (`DayBounds`, Africa/Cairo) |
+| "Show the contract as it was on 2025-03-01" | Latest history row with `ValidFrom` before the end of that tenant-local day (`DayBounds`, Africa/Cairo); one index lookup |
 | A customer asks for erasure and their name sits in old event payloads | Payloads hold `CustomerId` only, so erasing the customer row is enough; with ES and PII, the subject's key is destroyed |
 | A bug wrote wrong state in a state-table system | A reviewed data-fix migration plus audit rows; no replay needed |
 | ES: event shape changed after a year of stored events | An upcaster maps `SchemaVersion` 1 to 2 when read; stored rows never rewritten |

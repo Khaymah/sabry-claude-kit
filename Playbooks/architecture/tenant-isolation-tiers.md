@@ -77,6 +77,7 @@ export async function InTenantDb<R>(TenantId: string, Write: boolean, Work: (Tx:
   if (!Placement) {
     const [Row] = await db.select({ DatabaseKey: TenantPlacements.DatabaseKey, Status: TenantPlacements.Status })
       .from(TenantPlacements).where(eq(TenantPlacements.TenantId, TenantId))
+    if (!Row) Logger.warn({ TenantId }, "tenant placement missing, using pooled")
     Placement = Row ?? { DatabaseKey: "Pooled", Status: "Active" }
     Placements.set(TenantId, Placement)
   }

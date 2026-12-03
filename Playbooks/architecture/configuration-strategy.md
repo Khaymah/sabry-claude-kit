@@ -53,11 +53,11 @@
 | PATCH with a key not in the registry | `400 VALIDATION_FAILED`; nothing stored |
 | Attacker: tenant A sends `TenantId` of B in the settings body | Tenant comes from the session; the body field is stripped; A's settings change, B's do not |
 | Attacker: tenant admin tries to edit a platform key such as `Payments.Paymob.ApiKey` | Not in the tenant-editable set: `403`; staff-only route |
-| Stored tenant value from an older shape (`"true"` string) | Upgraded by the reader; an invalid stored value falls back to the global default and alerts, never crashes the tenant's pages |
+| Stored tenant value from an older shape (`"true"` where a boolean is expected) | Fails the key's schema on read: logged with the key (never the value), the global default is used, the tenant's pages keep working; a migration rewrites the old shape |
 | Key removed from the registry but rows remain | Ignored on read, reported by a startup check, deleted by a migration |
 | Staging restored from production | Secrets scrubbed, `*.Mode` set to `Sandbox`; staging cannot send real SMS or charge cards |
 | Data at 100×: 5,000 tenants × 30 settings | `TenantSettings` loaded once per tenant into an in-process LRU (TTL 60 s, invalidated by `NOTIFY` carrying the `TenantId`); never a query per `GetTenantSetting` call |
-| Twice / parallel: two staff save the same setting | Conditional update on the `UpdatedAt` they loaded; the second gets `409 EDIT_CONFLICT` with the current value |
+| Twice / parallel: two admins save settings at the same moment | Each save is one atomic per-key `jsonb_set` (`SetSettingKey`): different keys both land; the same key ends with the later value and both changes are in the history |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

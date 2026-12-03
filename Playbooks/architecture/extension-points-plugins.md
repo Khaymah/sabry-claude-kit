@@ -41,12 +41,12 @@
 |---|---|
 | "Add a tax card number field, only for us" | A custom field definition for that tenant; no migration, no code branch |
 | "When an order is paid, send it to our ERP" | An ERP extension consuming `Orders.Paid` from the outbox; the order commits whatever the ERP does |
-| Config `{ "Endpoint": 42, "Extra": true }` on install | `400 VALIDATION_FAILED` with `Details` for both fields |
+| Config `{ "Endpoint": 42, "Extra": true }` on install of `MinOrderValue` | `400 VALIDATION_FAILED` with `Details` for `Config.MinMinor` (missing) and one row per unknown key (`Config.Endpoint`, `Config.Extra`) |
 | Tenant asks to validate SKUs with their own regex | Offered fixed validators (length, digits only, prefix list); no tenant regex, so no catastrophic backtracking |
 | Before-hook needs to call the client's API (3 s) | Not allowed as a before-hook; becomes an after-consumer that flags the order for review |
 | Extension disabled while orders are being confirmed | Requests that started keep their snapshot; new ones skip it |
 | Attacker: tenant A sends tenant B's `TenantExtensionId` to update config | Loaded with A's `TenantId`: `404 EXTENSION_NOT_FOUND` |
-| Attacker: webhook or ERP endpoint `http://10.0.0.5/admin` in config | Rejected by the SSRF check at save and at every call |
+| Attacker: webhook or ERP endpoint `http://10.0.0.5/admin` in config | Rejected by `SafeFetch` (`security/ssrf.md`) at save and at every call |
 | Data at 100×: 5,000 tenants with 10 extensions each | Enabled set cached per tenant in-process (TTL 60 s, invalidated by `NOTIFY` with the `TenantId`); hooks are pure, so cost is O(enabled hooks) per action |
 | Twice / parallel: two admins install the same extension | Unique `(TenantId, Name)`: one row, the other gets `409 EXTENSION_ALREADY_INSTALLED` |
 
@@ -80,7 +80,9 @@ export async function InstallExtension(TenantId: string, Name: string, Config: u
   const Def = Extensions.get(Name)
   if (!Def) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Name", Code: "invalid" }])
   const Parsed = Def.ConfigSchema.safeParse(Config)
-  if (!Parsed.success) throw new AppError("VALIDATION_FAILED", 400, Parsed.error.issues.slice(0, 50).map((I) => ({ Field: `Config.${I.path.join(".")}`, Code: I.code })))
+  if (!Parsed.success) throw new AppError("VALIDATION_FAILED", 400, Parsed.error.issues.slice(0, 50).flatMap((I) => I.code === "unrecognized_keys"
+    ? I.keys.map((K) => ({ Field: ["Config", ...I.path.map(String), K].join("."), Code: I.code }))
+    : [{ Field: ["Config", ...I.path.map(String)].join("."), Code: I.code }]))
   const [Row] = await db.insert(TenantExtensions).values({ TenantId, Name, Config: Parsed.data }).onConflictDoNothing().returning({ Id: TenantExtensions.Id })
   if (!Row) throw new AppError("EXTENSION_ALREADY_INSTALLED", 409)
   return Row
@@ -116,4 +118,4 @@ Other stacks: the same registry and table in any language; WordPress-style "acti
 
 ## Related
 
-`backend/data/jsonb-columns.md` · `domains/saas/feature-flags.md` · `backend/reliability/webhooks-outgoing.md` · `architecture/design-patterns.md` · `architecture/domain-events-catalog.md` · `quality/reliability/timeouts-retries.md`
+`backend/data/jsonb-columns.md` · `domains/saas/feature-flags.md` · `backend/reliability/webhooks-outgoing.md` · `architecture/design-patterns.md` · `architecture/domain-events-catalog.md` · `security/ssrf.md`

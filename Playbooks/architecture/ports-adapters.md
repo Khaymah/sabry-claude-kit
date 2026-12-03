@@ -33,7 +33,7 @@
 ### Advanced — adds
 
 - Adapters chosen per tenant (a tenant's own SMS provider) with that tenant's encrypted credentials; resolved once per request or job.
-- Tenant-supplied endpoints for an adapter pass the SSRF check on save and on every call (`quality/reliability/timeouts-retries.md`).
+- Tenant-supplied endpoints for an adapter go through `SafeFetch` on save and on every call (`security/ssrf.md`).
 
 ## Edge cases
 
@@ -45,7 +45,7 @@
 | Order flow test | Real Postgres plus the fake payment port; no mocked repositories |
 | The same "create order" from the API and from a CSV import job | Both call `OrdersService.Create(TenantId, Input)`; the job takes `TenantId` from its payload |
 | Provider error body echoes the phone number or API key | The adapter maps it to `PROVIDER_DECLINED` with the provider's code only; the body is not logged |
-| Attacker: tenant sets its SMS provider URL to `http://169.254.169.254/` | Rejected at save and again at call time by the SSRF check |
+| Attacker: tenant sets its SMS provider URL to `http://169.254.169.254/` | Rejected at save and again at call time by `SafeFetch` (`security/ssrf.md`) |
 | Data at 100×: 300 SMS/s through the port | Adapter reuses one keep-alive client with a timeout; the queue's concurrency setting caps the rate; no port call inside a DB transaction |
 | Twice / parallel: job retried after the provider accepted the message but before the job completed | The same `MessageId`, created once when the job was enqueued, is sent as the idempotency key; an outbox redelivery that created a second queue job carries it too, so the provider or our `SentAt` guard drops the second send |
 
@@ -76,24 +76,28 @@ export function ActiveSmsSender(): ISmsSender {
   return Sender
 }
 
-export async function SendOtpMessage(TenantId: string, UserId: string, MessageId: string, Sms: ISmsSender = ActiveSmsSender()) {
+export async function SendWelcomeSms(TenantId: string, UserId: string, MessageId: string, Sms: ISmsSender = ActiveSmsSender()) {
   const User = await UsersService.GetContact(TenantId, UserId)
   if (!User?.PhoneE164) return
-  await Sms.Send({ PhoneE164: User.PhoneE164, Text: OtpText(User.Locale), IdempotencyKey: MessageId })
+  await Sms.Send({ PhoneE164: User.PhoneE164, Text: WelcomeText(User.Locale), IdempotencyKey: MessageId })
 }
 ```
 
 ```ts
-Users.post("/:Id/otp", zValidator("param", z.object({ Id: z.string().uuid() })), async (C) => {
+Users.post("/", zValidator("json", CreateUserInput), async (C) => {
   const TenantId = C.get("TenantId")
-  await db.transaction((Tx) => Enqueue(Tx, TenantId, "Users.SendOtp", { UserId: C.req.valid("param").Id, MessageId: crypto.randomUUID() }))
-  return C.json({ Success: true, Data: null, Message: "otp.queued" }, 202)
+  const User = await db.transaction(async (Tx) => {
+    const Created = await UsersService.Create(Tx, TenantId, C.req.valid("json"))
+    await Enqueue(Tx, TenantId, "Users.SendWelcomeSms", { UserId: Created.Id, MessageId: crypto.randomUUID() })
+    return Created
+  })
+  return C.json({ Success: true, Data: User, Message: "users.created" }, 201)
 })
 
-await Boss.work("Users.SendOtp", async ([Job]) => SendOtpMessage(Job.data.TenantId, Job.data.UserId, Job.data.MessageId))
+await Boss.work("Users.SendWelcomeSms", async ([Job]) => SendWelcomeSms(Job.data.TenantId, Job.data.UserId, Job.data.MessageId))
 ```
 
-The route and the job are thin inbound adapters; `SendOtpMessage` is the core and takes the port as a parameter, so a test passes `FakeSmsSender().Sender` and asserts on `Sent`. `GetContact` filters by `TenantId`, so a job for another tenant's user sends nothing. `MessageId` is fixed when the work is enqueued, not the queue's job id, because an outbox redelivery can create a second job for the same message. The handler receives a batch array in pg-boss v10+.
+The route and the job are thin inbound adapters (the route's permission check is middleware); `SendWelcomeSms` is the core and takes the port as a parameter, so a test passes `FakeSmsSender().Sender` and asserts on `Sent`. `GetContact` filters by `TenantId`, so a job for another tenant's user sends nothing. `MessageId` is fixed when the work is enqueued, not the queue's job id, because an outbox redelivery can create a second job for the same message. The handler receives a batch array in pg-boss v10+.
 
 Other stacks: NestJS and .NET register adapters under the port token in their container; Laravel binds the port in a service provider. Keep the database direct there too.
 

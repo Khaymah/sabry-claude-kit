@@ -43,11 +43,11 @@
 | Arabic page served to an English user from the CDN | Language is in the URL (`/ar/…`, `/en/…`) or the cache key; `Vary: Accept-Language` only if the CDN honours it |
 | Logged-in API response cached by Nginx because the app sent no `Cache-Control` | Prevented: app sends `private, no-store`, and the location has `proxy_no_cache` and `proxy_cache_bypass` on `$http_authorization` and the session cookie |
 | Deploy changes the cached JSON shape | App key version bumped (`v4:` → `v5:`); public URLs versioned; old entries expire unused |
-| Redis down | In-process layer serves within its TTL; misses go to the database with single-flight; no error page |
+| Redis down | Redis errors are caught (`.catch(() => null)`): the in-process layer serves within its TTL, misses load from the database, no error page; a hot key under load uses the single-flight `Cached` of `quality/performance/cache-stampede.md` |
 | Attacker: `X-Forwarded-Host: evil.example` poisons a cached page with absolute links | Absolute URLs come from configuration, never request headers, so the unkeyed header changes nothing |
 | Attacker: random `?x=…` query strings to bypass the cache | Key built from an allow-list of parameters; unknown ones ignored for the key and rejected by validation |
 | Attacker: tenant B requests tenant A's cached product | Keys include `TenantId`; the lookup misses and the tenant-filtered load returns `404` |
-| Data at 100×: 20,000 req/s on public product pages | CDN and Nginx serve anonymous traffic; in-process LRU absorbs hot keys; the database sees about one load per key per Redis TTL thanks to the cross-instance lock |
+| Data at 100×: 20,000 req/s on public product pages | CDN and Nginx (`proxy_cache_lock on`) serve anonymous traffic; in-process LRU absorbs hot keys; the database sees about one load per key per Redis TTL per instance, or one across instances when the key goes through `Cached` (`quality/performance/cache-stampede.md`, Redis lock) |
 | Twice / parallel: a write's invalidation races a slow reader that loaded the old row | The writer already stored the new value; the reader's `SET … NX` fails, and its in-process copy lives at most the 3 s L1 TTL |
 
 ## Example — Standard and Advanced, Bun + Redis + Nginx
@@ -94,7 +94,7 @@ location /api/v1/public/ {
 }
 ```
 
-`RefreshProduct` runs after the write commits (from the outbox handler of the product event), so it reads the committed row. `Subscriber` is a second Redis connection (a subscribed ioredis connection cannot send other commands). `$cookie_session` stands for the project's session cookie name. `proxy_cache_path … keys_zone=micro:10m` sits in the `http` block; the TTL comes from the app's `Cache-Control: public, max-age=5`, which Nginx honours, and a `private` or `no-store` response is never stored. `Cdn.Purge` is the CDN adapter. LRU 3 s + Redis 50 s stays inside a 60 s budget.
+`RefreshProduct` runs after the write commits (from the outbox handler of the product event), so it reads the committed row. `Subscriber` is a second Redis connection (a subscribed ioredis connection cannot send other commands). `$cookie_session` stands for the project's session cookie name. `proxy_cache_path … keys_zone=micro:10m` sits in the `http` block; the TTL comes from the app's `Cache-Control: public, max-age=5`, which Nginx honours, and a `private` or `no-store` response is never stored. `Cdn.Purge` is the CDN adapter. LRU 3 s + Redis 50 s + Nginx 5 s = 58 s stays inside the 60 s price budget; a CDN in front would need its TTL inside the remaining 2 s or a purge.
 
 Other stacks: the same order with any CDN; Cloudflare purges by URL or tag through its API.
 

@@ -20,7 +20,7 @@
 - Apps import only from `packages/*`, never from another app; packages never import from apps.
 - A package used by a browser or mobile bundle contains no database client, settings reader, secret or Bun-only API; server-only code lives in its own package that client apps cannot import.
 - Each app has its own environment and secrets; no root `.env` shared into a frontend build, and no secret behind a public prefix (`VITE_`, `NEXT_PUBLIC_`, `EXPO_PUBLIC_`).
-- Workspace folder names are lowercase like npm package names (`apps/api`, `packages/contracts`); PascalCase applies inside each package's `Src/`. Bun's `--filter` did not match PascalCase workspace folders in a check with Bun 1.4.
+- Workspace folder names are lowercase like npm package names (`apps/api`, `packages/contracts`), an exception to the kit's PascalCase folders for these two levels only; PascalCase applies inside each package's `Src/`. Checked with Bun 1.4.4: `bun run --filter` matched nothing with `Apps/*`, and failed with `FileNotFound` for `apps/Api` (it looks up the path lowercased).
 
 ### Standard — adds
 
@@ -48,7 +48,7 @@
 | Two PRs both change `bun.lock` | Conflict resolved by rebasing and running `bun install`, never by hand-merging the lockfile |
 | Data at 100×: 15 apps, 40 packages, 40-minute CI | Path filters, dependency install cache, then Turborepo with a remote cache; target under 10 minutes for a typical PR |
 | Twice / parallel: two teams change the same package in parallel | `CODEOWNERS` requires the package owner's review; both PRs run every dependent app's checks |
-| `bun run --filter './Apps/*'` matches nothing | Workspace folders renamed to lowercase; root scripts list apps explicitly until then |
+| `bun run --filter '*'` says "No workspace packages matched" or `FileNotFound` | A workspace folder has capitals (`Apps/`, `apps/Api`): rename every workspace folder to lowercase; root scripts list apps explicitly until then |
 
 ## Example — Standard, Bun workspaces
 
@@ -101,7 +101,7 @@ bun.lock
 }
 ```
 
-The version numbers are placeholders; pin the versions the project installs. In a check with Bun 1.4 this layout installed with isolated per-package links, so an app could import only what its own `package.json` declares, and `bun run typecheck` at the root ran every workspace.
+The version numbers are placeholders; pin the versions the project installs. In a check with Bun 1.4.4 this layout installed with isolated per-package links (an app importing `zod` without declaring it failed with "Cannot find package"), `catalog:` resolved from `workspaces.catalog`, and `bun run --filter '*'` at the root ran every workspace.
 
 Other stacks: pnpm workspaces with `catalog:` work the same; a .NET solution with projects or a Go workspace follows the same app/package direction.
 

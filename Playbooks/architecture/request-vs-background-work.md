@@ -31,7 +31,7 @@
 ### Standard — adds
 
 - Timeouts nest: provider call (default 10 s) < request handler < Nginx `proxy_read_timeout` (60 s by default).
-- Payment-style flows: insert `Payments` as `Pending` with the idempotency key and commit, call the provider outside the transaction, then update conditionally; if that update never happens, the webhook or a reconcile job completes it (`backend/reliability/idempotency.md`).
+- Payment-style flows: under the order's row lock reuse the live `Pending` `PaymentAttempts` row or insert one, commit, then call the provider outside the transaction with `MerchantOrderId` as its idempotency key; the callback or the reconcile job completes it (`domains/payments-egypt/gateway-checkout.md`).
 - Every job re-loads its rows with the tenant filter and re-checks state: the order may have been cancelled since it was enqueued.
 - Messages to the user are honest: "a confirmation email is on its way", not "sent"; a screen that shows delivery reads the job's recorded status.
 
@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Order placed while the email provider is down | `201` for the order; the email job retries with backoff; the user sees no error |
-| Payment provider takes 25 s to create the payment | Our 10 s timeout ends the call: `503 PROVIDER_UNAVAILABLE`; the client retries with the same idempotency key and reuses the `Pending` payment row |
+| Payment provider takes 25 s to create the payment | Our 10 s timeout ends the call: `503 PROVIDER_UNAVAILABLE`; the retry finds the same `Pending` attempt and calls the gateway again with its `MerchantOrderId` |
 | Process killed right after commit | The outbox row is already committed; the worker delivers it after restart |
 | `void SendWelcomeEmail()` in a route during a deploy restart | Lost email; replaced by an outbox job |
 | 50 MB Excel import uploaded | Request stores the file and an `Operations` row, answers `202` with the operation id; a job parses it |
@@ -54,7 +54,7 @@
 | Attacker: starts an expensive export 100 times a minute | Rate limit `429` and one active operation per user and type (`409` for a second one) |
 | Job payload names a tenant that was deleted or a record of another tenant | Loaded with the payload's `TenantId`; not found → completed as skipped, nothing written |
 | Data at 100×: 1,000 orders/min, each with 4 side effects | One multi-row `EnqueueMany` insert per order, not 4 round trips; workers scaled separately from the API |
-| Twice / parallel: the user double-clicks "Place order" | Request idempotency key: one order, one set of jobs; jobs also carry `DedupeKey` `Order:<Id>:Confirmation` |
+| Twice / parallel: the user double-clicks "Place order", or presses "Pay" in two tabs | Request idempotency key: one order, one set of jobs (jobs also carry `DedupeKey` `Order:<Id>:Confirmation`); the second "Pay" waits on the order lock and gets the same `Pending` attempt |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -72,25 +72,22 @@ OrdersRoutes.post("/", Auth, Idempotent, zValidator("json", CreateOrderInput), a
   return C.json({ Success: true, Data: Order, Message: "orders.created" }, 201)
 })
 
-export async function StartPayment(TenantId: string, OrderId: string, IdempotencyKey: string) {
-  const Payment = await db.transaction(async (Tx) => {
-    const Order = await OrdersService.GetPayable(Tx, TenantId, OrderId)
-    const [Row] = await Tx.insert(Payments)
-      .values({ TenantId, OrderId, AmountMinor: Order.TotalMinor, Currency: Order.Currency, Status: "Pending", IdempotencyKey })
-      .onConflictDoUpdate({ target: [Payments.TenantId, Payments.IdempotencyKey], set: { IdempotencyKey: sql`excluded."IdempotencyKey"` } })
+export async function StartPayment(TenantId: string, OrderId: string) {
+  const Attempt = await db.transaction(async (Tx) => {
+    const Order = await OrdersService.LockPayable(Tx, TenantId, OrderId)
+    const [Live] = await Tx.select().from(PaymentAttempts).where(and(eq(PaymentAttempts.TenantId, TenantId), eq(PaymentAttempts.OrderId, OrderId),
+      eq(PaymentAttempts.Status, "Pending"), eq(PaymentAttempts.AmountMinor, Order.TotalMinor), eq(PaymentAttempts.Currency, Order.Currency))).limit(1)
+    if (Live) return Live
+    const [Created] = await Tx.insert(PaymentAttempts)
+      .values({ TenantId, OrderId, MerchantOrderId: crypto.randomUUID(), Status: "Pending", AmountMinor: Order.TotalMinor, Currency: Order.Currency })
       .returning()
-    if (Row.OrderId !== OrderId) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
-    return Row
+    return Created
   })
-  if (Payment.ProviderUrl) return Payment.ProviderUrl
-  const Intent = await ActivePaymentProvider().CreateIntent({ PaymentId: Payment.Id, AmountMinor: Payment.AmountMinor, Currency: Payment.Currency, IdempotencyKey })
-  await db.update(Payments).set({ ProviderRef: Intent.Ref, ProviderUrl: Intent.Url })
-    .where(and(eq(Payments.TenantId, TenantId), eq(Payments.Id, Payment.Id), eq(Payments.Status, "Pending")))
-  return Intent.Url
+  return ActivePaymentProvider().CreateCheckout({ MerchantOrderId: Attempt.MerchantOrderId, AmountMinor: Attempt.AmountMinor, Currency: Attempt.Currency })
 }
 ```
 
-`Idempotent` is the request-idempotency middleware of `backend/reliability/idempotency.md`. The no-op `DO UPDATE` returns the existing payment for a repeated key, so a retry reuses it, and the same key sent for another order is refused with `422`; the provider receives the same key and returns the same intent. `GetPayable` throws `404` for another tenant's order.
+`Idempotent` is the request-idempotency middleware of `backend/reliability/idempotency.md`. `StartPayment` follows `domains/payments-egypt/gateway-checkout.md`: `LockPayable` takes `SELECT … FOR UPDATE` on the order with the tenant filter (`404` for another tenant's order, `409` when it is not payable), so two tabs or a retry find the same `Pending` attempt; the gateway call runs after commit, with `MerchantOrderId` as the provider's idempotency key, so a retry after a timeout does not open a second gateway order.
 
 Other stacks: Laravel queued jobs dispatched `afterCommit` plus an outbox table; NestJS with BullMQ still writes the outbox row in the transaction.
 
@@ -99,7 +96,7 @@ Other stacks: Laravel queued jobs dispatched `afterCommit` plus an outbox table;
 - [ ] `[M]` `grep -rnE "void [A-Z][A-Za-z]+\(|setTimeout\(" Src/Modules` finds no side effect started from a request.
 - [ ] `[M]` No `fetch`, mailer or provider call inside a `db.transaction` callback.
 - [ ] `[S]` With the email provider stubbed to fail, creating an order still returns 201 and the job retries.
-- [ ] `[S]` Repeating `StartPayment` with the same key creates one payment row and one provider intent.
+- [ ] `[S]` Two parallel `StartPayment` calls for one order create one `PaymentAttempts` row.
 - [ ] `[A]` A load test of job intake keeps API p95 unchanged with workers on their own unit.
 
 ## Pitfalls

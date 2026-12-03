@@ -62,10 +62,12 @@ export const CreateOrderInput = z.object({
   Notes: z.string().trim().max(500).optional(),
 })
 
+export const OrderStatus = z.enum(["Pending", "Paid", "Processing", "Shipped", "Delivered", "Completed", "PartiallyReturned", "Returned", "Cancelled", "Refunded"])
+
 export const OrderDto = z.object({
   Id: z.string().uuid(),
   Number: z.string(),
-  Status: z.enum(["Pending", "Paid", "Shipped", "Cancelled"]),
+  Status: OrderStatus,
   TotalMinor: z.string().regex(/^\d{1,18}$/),
   Currency: z.string().length(3),
   CreatedAt: z.string().datetime(),
@@ -93,7 +95,7 @@ export async function SubmitOrder(Form: unknown): Promise<TOrderDto> {
 }
 ```
 
-The same schema guards the form and the route; `OrderDto.parse` on the way out drops any column the service returned by mistake. The first block is `packages/contracts/Src/Orders.ts`; it imports only `zod`.
+The same schema guards the form and the route; `OrderDto.parse` on the way out drops any column the service returned by mistake, so the service returns the response shape (amount as a digit string, `CreatedAt` as ISO text) or the route maps to it first. `OrderStatus` lists every status of `domains/commerce/order-state-machine.md` and the backend imports it; a DTO enum missing a status turns every such order into a `500`. The first block is `packages/contracts/Src/Orders.ts`; it imports only `zod`.
 
 Other stacks: a .NET solution shares a `Contracts` project; across languages, generate clients from OpenAPI instead of sharing source.
 

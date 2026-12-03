@@ -27,7 +27,7 @@
 - An ownership list in `Plan/` per entity: field, owner, copies, how copies update, how they are checked.
 - A field owned by an outside system (ERP stock, HR system salaries) is read-only here: edits go to the owner through its API, our copy updates from its events or sync and shows `AsOf`; a local edit attempt → `409 FIELD_OWNED_EXTERNALLY`.
 - An incoming sync never overwrites a newer copy: updates are conditional on the owner's version or timestamp.
-- Reconciliation per tenant: changed rows daily (by `UpdatedAt`), a full pass weekly; a mismatch is repaired from the owner, counted and alerted. Money mismatches are reported for the owner to decide, never auto-adjusted.
+- Reconciliation per tenant: owners whose source rows changed daily (by the source's `UpdatedAt`, so a missed increment is caught), a full pass weekly; a mismatch is repaired from the owner, counted and alerted. Money mismatches are reported for the owner to decide, never auto-adjusted.
 - When the client's Excel sheet was the truth, the import is a cutover: after it the app owns the data and the sheet becomes an export.
 
 ### Advanced — adds
@@ -48,7 +48,7 @@
 | Attacker: request body carries `TotalMinor: "1"` or `OrdersCount` | Stripped by the request schema; the server computes the total from its own prices |
 | Attacker: tenant A triggers reconciliation for tenant B's id | Reconciliation runs per tenant from the session or job payload; a foreign id → `404` |
 | Old rows: copies made before the ownership list existed, with diverging values | One report per field; the owner's value wins after the client signs off; then the copy is relabelled |
-| Data at 100×: reconciling 50M orders | Changed rows since the last run via an index on `(TenantId, UpdatedAt)`, 1,000 customers per locked batch; full pass weekly off-hours |
+| Data at 100×: reconciling 50M orders | Daily pass reads only customers with orders changed since the last run (index `Orders (TenantId, UpdatedAt)`), 1,000 customers per locked batch, counts through `Orders (TenantId, CustomerId)`; full pass weekly off-hours |
 | Twice / parallel: two orders for one customer at the same moment | Both increment `OrdersCount` relatively in their own transactions; the count ends +2 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -69,10 +69,11 @@ export async function PlaceOrder(Tx: TTx, TenantId: string, CustomerId: string, 
 
 const ActualOrdersCount = sql<number>`(SELECT count(*)::int FROM "Orders" O WHERE O."TenantId" = "Customers"."TenantId" AND O."CustomerId" = "Customers"."Id" AND O."IsDeleted" = false)`
 
-export async function ReconcileOrdersCount(TenantId: string, Since: Date, AfterId = "00000000-0000-0000-0000-000000000000") {
+export async function ReconcileOrdersCount(TenantId: string, Since: Date | null, AfterId = "00000000-0000-0000-0000-000000000000") {
   return db.transaction(async (Tx) => {
     const Batch = await Tx.select({ Id: Customers.Id }).from(Customers)
-      .where(and(eq(Customers.TenantId, TenantId), gte(Customers.UpdatedAt, Since), gt(Customers.Id, AfterId)))
+      .where(and(eq(Customers.TenantId, TenantId), gt(Customers.Id, AfterId), Since ? inArray(Customers.Id,
+        Tx.select({ Id: Orders.CustomerId }).from(Orders).where(and(eq(Orders.TenantId, TenantId), gte(Orders.UpdatedAt, Since)))) : undefined))
       .orderBy(Customers.Id).limit(1_000).for("update")
     if (Batch.length === 0) return { Fixed: [], LastId: null }
     const Fixed = await Tx.update(Customers).set({ OrdersCount: ActualOrdersCount })
@@ -83,7 +84,7 @@ export async function ReconcileOrdersCount(TenantId: string, Since: Date, AfterI
 }
 ```
 
-`PlaceOrder` takes snapshots (`CustomerName`, `DeliveryPhone`, `UnitPriceMinor`) and updates the derived counter through the Customers module's relative increment, all in one transaction. `Lines` come from the server's own price lookup, all in one currency. The reconciliation locks its batch of customers first and counts in a second statement, so an order committing in between is either counted or still waiting to increment; recounting in the same statement as the read could write a stale absolute value. It returns what it fixed for the drift metric; the count uses an index on `(TenantId, CustomerId)`, and the weekly full pass is the same function with `Since` at the epoch, page by page through `LastId`. Under strict module boundaries (`architecture/modular-monolith.md`) the counter belongs to the module that owns `Orders` (a `CustomerOrderStats` table), so the counting query never crosses modules.
+`PlaceOrder` takes snapshots (`CustomerName`, `DeliveryPhone`, `UnitPriceMinor`) and updates the derived counter through the Customers module's relative increment, all in one transaction. `Lines` come from the server's own price lookup, all in one currency. The reconciliation locks its batch of customers first and counts in a second statement, so an order committing in between is either counted or still waiting to increment; recounting in the same statement as the read could write a stale absolute value. It returns what it fixed for the drift metric; the count uses an index on `(TenantId, CustomerId)`, and the weekly full pass is the same function with `Since = null` (every customer, including those whose orders were all deleted), page by page through `LastId`. Under strict module boundaries (`architecture/modular-monolith.md`) the counter belongs to the module that owns `Orders` (a `CustomerOrderStats` table), so the counting query never crosses modules.
 
 Other stacks: the same labels apply in any ORM; Laravel's `withCount` is fine for display but is not a stored counter.
 

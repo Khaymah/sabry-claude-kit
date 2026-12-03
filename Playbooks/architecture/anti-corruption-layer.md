@@ -55,7 +55,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const ErpOrderStatus = new Map<string, TOrderStatus>([["DRAFT", "Pending"], ["CONF", "Confirmed"], ["SHIP", "Shipped"], ["CANC", "Cancelled"]])
+const ErpOrderStatus = new Map<string, TOrderStatus>([["DRAFT", "Pending"], ["CONF", "Processing"], ["SHIP", "Shipped"], ["CANC", "Cancelled"]])
 
 const ErpOrder = z.object({
   id: z.string().max(64),
@@ -81,7 +81,8 @@ export function TranslateOrder(Raw: unknown): { Ok: true; Order: TInboundOrder }
 }
 
 export async function IngestOrdersPage(Tx: TTx, TenantId: string, Page: unknown[]) {
-  const Results = Page.slice(0, 500).map(TranslateOrder)
+  if (Page.length > 500) throw new AppError("INTEGRATION_PAGE_TOO_LARGE", 500)
+  const Results = Page.map(TranslateOrder)
   const Good = Results.flatMap((R) => (R.Ok ? [R.Order] : []))
   const Issues = Results.flatMap((R) => (R.Ok ? [] : [{ TenantId, System: "Erp", EntityType: "Order", ExternalId: R.ExternalId ?? null, Code: R.Code }]))
   const Refs = Good.length
@@ -89,11 +90,11 @@ export async function IngestOrdersPage(Tx: TTx, TenantId: string, Page: unknown[
         .where(and(eq(ExternalRefs.TenantId, TenantId), eq(ExternalRefs.System, "Erp"), eq(ExternalRefs.EntityType, "Order"), inArray(ExternalRefs.ExternalId, Good.map((G) => G.ExternalId))))
     : []
   await OrdersService.UpsertFromErp(Tx, TenantId, Good, new Map(Refs.map((R) => [R.ExternalId, R.InternalId])))
-  if (Issues.length) await Tx.insert(IntegrationIssues).values(Issues)
+  if (Issues.length) await Tx.insert(IntegrationIssues).values(Issues).onConflictDoNothing()
 }
 ```
 
-`ToMinor` is the parser of `backend/data/money.md` (it throws on extra decimals); `CairoLocalToUtc` returns `null` for times in a DST gap or overlap. `UpsertFromErp` creates missing `ExternalRefs` rows and orders, and updates existing ones only where `ExternalModifiedAt` is newer. Snake-case names exist only in the foreign schema; nothing past `TranslateOrder` sees them. `ExternalRefs` is defined in `architecture/build-vs-buy.md`.
+`ToMinor` is the parser of `backend/data/money.md` (it throws on extra decimals); `CairoLocalToUtc` returns `null` for times in a DST gap or overlap. `UpsertFromErp` creates missing `ExternalRefs` rows and orders, and updates existing ones only where `ExternalModifiedAt` is newer. A page over 500 rows fails the run instead of dropping rows, so the cursor never moves past unread data; `IntegrationIssues` is unique on `(TenantId, System, EntityType, ExternalId, Code)` so a replayed page adds no duplicate issue. Snake-case names exist only in the foreign schema; nothing past `TranslateOrder` sees them. `ExternalRefs` is defined in `architecture/build-vs-buy.md`.
 
 Other stacks: the same translator and tables in any language; an integration platform (n8n, an iPaaS) may move data, but the mapping rules still live in our module.
 

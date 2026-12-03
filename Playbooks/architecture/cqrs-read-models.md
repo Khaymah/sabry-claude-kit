@@ -2,7 +2,7 @@
 
 - **Situation:** "use CQRS", a list or search screen that joins five tables and is slow, a screen that needs data from several modules, "a denormalized table for this page", projections, "the list shows old data after I save".
 - **Skip when:** one indexed query answers in budget (`quality/performance/query-performance.md` first); a full recompute under ~1 minute that may be minutes old (`quality/performance/materialized-views.md`); heavy reports (`backend/reporting/read-replicas-warehouse.md`).
-- **Decision:** commands write only the owning tables; a read model is a separate, disposable table per screen, filled by idempotent projection handlers that re-read the current source rows by id and upsert them guarded by the source `Version`, so duplicate and out-of-order events change nothing; it carries `TenantId`, can be rebuilt from the source at any time, and never decides a write. Table and column names are defaults when the project has none; the tenant filter and "never decide a write from a copy" are absolute.
+- **Decision:** commands write only the owning tables; a read model is a separate, disposable table per screen, filled by idempotent projection handlers that re-read the current source rows by id and upsert them guarded by the source `Version` (overwrite only when the incoming version is equal or newer), so duplicate and out-of-order events never move a row back; it carries `TenantId`, can be rebuilt from the source at any time, and never decides a write. Table and column names are defaults when the project has none; the tenant filter and "never decide a write from a copy" are absolute.
 
 ## Levels
 
@@ -20,7 +20,7 @@
 - The source tables are the truth. Dropping the read model and running the rebuild job loses nothing.
 - Never decide a write from a read model: stock, balance, permission, uniqueness and status checks read the owner's tables, locked as `backend/data/concurrency.md` says.
 - Every read-model row has `TenantId`, first in every index, and every read goes through the tenant filter (RLS like any tenant table).
-- A projection upsert only overwrites when the incoming `SourceVersion` is greater, so a replayed or late event never moves a row back.
+- A projection upsert overwrites only when the incoming `SourceVersion` is greater than or equal to the stored one: a late event never moves a row back, and a rebuild with the same version still rewrites rows a buggy handler got wrong.
 
 ### Standard — adds
 
@@ -42,11 +42,11 @@
 
 | Case | Expected behaviour |
 |---|---|
-| The same `Orders.Paid` event delivered twice | `ProcessedEvents` skips the second; even without it, the upsert with an equal `SourceVersion` changes nothing |
+| The same `Orders.Paid` event delivered twice | `ProcessedEvents` skips the second; even without it, the re-read gives the same row and the equal-version upsert writes the same values |
 | `Orders.Shipped` (version 3) projected before `Orders.Paid` (version 2) | Both handlers re-read the current order (version 3); the row ends at version 3 either way |
 | User saves an order, the list still shows the old status for 2 s | Expected lag; the client merges the command's response; staleness alert only past 60 s |
 | Customer renamed with 40,000 orders in `OrderListView` | A job updates `CustomerName` by `(TenantId, CustomerId)` in batches of 1,000 ids; the daily reconciliation catches a rename racing an in-flight order projection |
-| Projection bug wrote wrong totals for a week | Fix the handler, run the rebuild for affected tenants; source rows never touched |
+| Projection bug wrote wrong totals for a week | Fix the handler, run the rebuild for affected tenants: the equal-version guard lets it overwrite the wrong rows; source rows never touched |
 | Order soft-deleted | Handler finds no live source row and deletes the read-model row |
 | New column added to the read model | Added nullable; the rebuild fills it; the screen tolerates null until then |
 | Coupon checkout reads "used count" from a read model | Forbidden: the redemption is a conditional update on the coupon table itself |
@@ -86,7 +86,7 @@ export async function ProjectOrders(Tx: TTx, TenantId: string, OrderIds: string[
         TotalMinor: sql`excluded."TotalMinor"`,
         SourceVersion: sql`excluded."SourceVersion"`,
       },
-      setWhere: sql`${OrderListView.SourceVersion} < excluded."SourceVersion"`,
+      setWhere: sql`${OrderListView.SourceVersion} <= excluded."SourceVersion"`,
     })
   }
   const Live = new Set(Rows.map((R) => R.OrderId))
@@ -96,12 +96,12 @@ export async function ProjectOrders(Tx: TTx, TenantId: string, OrderIds: string[
   }
 }
 
-for (const Topic of ["Orders.Created", "Orders.Paid", "Orders.Shipped", "Orders.Cancelled"]) {
+for (const Topic of Object.keys(EVENTS).filter((T) => T.startsWith("Orders."))) {
   (Handlers[Topic] ??= []).push({ Name: "OrderListView", Run: (Tx: TTx, Row: TOutboxRow) => ProjectOrders(Tx, Row.TenantId, [Row.AggregateId]) })
 }
 ```
 
-`GetListViews` is the Orders module's public batch read: one query with `inArray` and the tenant filter, live rows only, returning the order's `Version` as `SourceVersion`. The read side never imports the Orders tables.
+`EVENTS` is the registry of `architecture/domain-events-catalog.md`, so a new Orders status event is projected without editing this list. `GetListViews` is the Orders module's public batch read: one query with `inArray` and the tenant filter, live rows only, returning the order's `Version` as `SourceVersion`. The read side never imports the Orders tables.
 
 Other stacks: the same table plus a consumer in any queue; Laravel `upsert()` cannot express the version guard, so use a raw `INSERT … ON CONFLICT … DO UPDATE … WHERE`.
 

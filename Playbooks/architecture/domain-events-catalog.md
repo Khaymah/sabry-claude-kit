@@ -28,6 +28,7 @@
 - Compatible change, same version: add an optional field. Breaking, new `SchemaVersion`: remove, rename, retype, make required, or change the meaning or unit of a field.
 - Consumers deploy first and accept the previous version for one release (`z.discriminatedUnion("SchemaVersion", [V1, V2])`): `Outbox` rows written by the old code are still pending after a deploy.
 - Consumer schemas strip unknown keys (no `.strict()`), and enums from the producer are open: an unknown value is logged and skipped by that consumer.
+- Topic names already stored or consumed (`OrderCreated`, `order.status`) are kept: renaming one is a breaking change (pending `Outbox` rows and handlers use the old string), so the project's existing names are registered as they are and only new events use `<Module>.<PastTenseFact>`.
 - A fact that must be emitted once sets `DedupeKey` (`Orders.Paid:<OrderId>`); the unique `(TenantId, DedupeKey)` index makes a retried request a no-op.
 - A test fails when a `Handlers` key is not in the registry, when a registry entry has no consumer, or when the generated `docs/events.md` table differs from the registry.
 

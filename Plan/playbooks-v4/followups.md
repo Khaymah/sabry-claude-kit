@@ -83,3 +83,8 @@
 - (rv:workfl) backend/workflows/approvals.md: ApprovalDelegations(Type) duplicates Delegations(Scope) of out-of-office-delegation.md; one table should own it
 - (rv:workfl) quality/TRAPS.md candidates: drizzle execute() returns timestamptz as text, not Date; Intl.supportedValuesOf('timeZone') differs Bun vs Node (Node 22 lacks UTC); mustache.js caches every parsed template unless templateCache = undefined
 - (rv:workfl) A shared PgCode helper is defined inline in several files (search-endpoints.md etc.); define it once (error-format.md)
+- (rv:arch) backend/api/error-format.md: register STREAM_CONFLICT 409, STREAM_NOT_FOUND 404, EXTENSION_ALREADY_INSTALLED 409, EXTENSION_NOT_FOUND 404, TENANT_MIGRATING 503, FIELD_OWNED_EXTERNALLY 409, WORKSPACE_NOT_FOUND 404
+- (rv:arch) Kit-wide: AppError Retry-After key is split ~11 `RetryAfter` vs ~11 `RetryAfterSeconds` (tenant-isolation-tiers uses RetryAfterSeconds); pick one in error-format.md
+- (rv:arch) domains/payments-egypt/gateway-checkout.md checks Order.Status 'PendingPayment' but commerce/order-state-machine.md has no such status (starts at 'Pending')
+- (rv:arch) architecture/events-side-effects.md names events `OrderCreated`/`PaymentCaptured`; domain-events-catalog default is `Orders.Created`: align the example names (followup 'Event names' stays for the consistency pass)
+- (rv:arch) OWNER: data-residency: what counts as a cross-border transfer (backups, support access, foreign SMS/LLM) under Law 151/2020 / PDPL / GDPR is for the owner's lawyer

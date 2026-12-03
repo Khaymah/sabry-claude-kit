@@ -47,9 +47,9 @@
 | Old and new system both edit customers during the move | Not allowed: one writer per entity; the sync job detects a change on the non-writer side and alerts instead of overwriting |
 | Sync job crashes mid-batch | Watermark unchanged; the rerun upserts the same rows by legacy id; no duplicates |
 | Old price `149.99000001` stored as float | Rounded half-up to `14999` piasters; the row appears in the rounding report |
-| Two old customers with the same phone, now unique per tenant | Second goes to `ImportIssues` as `DUPLICATE_PHONE`; the owner decides the merge |
+| Two old customers with the same phone, now unique per tenant | The batch checks phones against the batch and the table first: the second goes to `ImportIssues` as `DUPLICATE_PHONE`, the rest of the batch imports; the owner decides the merge |
 | Old timestamp `2024-04-26 00:30` local, inside the Cairo spring-forward gap | Quarantined as `INVALID_LOCAL_TIME`; not shifted silently |
-| Bookmarked old link `/order.php?id=123` | `301` to `/orders/<NewId>` via `LegacyIdMap` for the signed-in user's tenant |
+| Bookmarked old link `/order.php?id=123` | `302` (not `301`: the target depends on the session's tenant, so browsers must not cache it) to `/orders/<NewId>` via `LegacyIdMap` for the signed-in user's tenant |
 | Attacker: walks `/order.php?id=1..100000` to map ids | Route needs a session, looks up only the session's tenant, answers `404` for anything else, and is rate-limited |
 | Slice rolled back after three days on the new writer | Reverse sync kept the old database current; Nginx routes back; nothing re-entered |
 | Old rows that violate the new rules (negative stock, missing tax id) | Imported only if the new schema allows a flagged state; otherwise quarantined and listed for the owner |
@@ -78,12 +78,17 @@ export async function ImportCustomersBatch(TenantId: string, Rows: TLegacyCustom
     const Mapped = await Tx.select({ LegacyId: LegacyIdMap.LegacyId, NewId: LegacyIdMap.NewId }).from(LegacyIdMap)
       .where(and(eq(LegacyIdMap.TenantId, TenantId), eq(LegacyIdMap.EntityType, "Customer"), inArray(LegacyIdMap.LegacyId, Rows.map((R) => String(R.CustId)))))
     const NewIdOf = new Map(Mapped.map((M) => [M.LegacyId, M.NewId]))
+    const Parsed = Rows.map((R) => ({ LegacyId: String(R.CustId), Result: LegacyCustomer.safeParse(R) }))
+    const Phones = Parsed.flatMap((P) => (P.Result.success ? [P.Result.data.Phone] : []))
+    const PhoneOwner = new Map((Phones.length ? await Tx.select({ Phone: Customers.Phone, Id: Customers.Id }).from(Customers)
+      .where(and(eq(Customers.TenantId, TenantId), inArray(Customers.Phone, Phones))) : []).map((C) => [C.Phone, C.Id]))
     const Good: TCustomerInsert[] = []
     const Issues: TImportIssue[] = []
-    for (const R of Rows) {
-      const Parsed = LegacyCustomer.safeParse(R)
-      if (Parsed.success) Good.push({ ...Parsed.data, Id: NewIdOf.get(String(R.CustId))!, TenantId })
-      else Issues.push({ TenantId, EntityType: "Customer", LegacyId: String(R.CustId), Reason: Parsed.error.issues[0].code })
+    for (const { LegacyId, Result } of Parsed) {
+      const Id = NewIdOf.get(LegacyId)!
+      if (!Result.success) Issues.push({ TenantId, EntityType: "Customer", LegacyId, Reason: Result.error.issues[0].code })
+      else if ((PhoneOwner.get(Result.data.Phone) ?? Id) !== Id) Issues.push({ TenantId, EntityType: "Customer", LegacyId, Reason: "DUPLICATE_PHONE" })
+      else { PhoneOwner.set(Result.data.Phone, Id); Good.push({ ...Result.data, Id, TenantId }) }
     }
     if (Good.length) await Tx.insert(Customers).values(Good).onConflictDoUpdate({
       target: Customers.Id,
