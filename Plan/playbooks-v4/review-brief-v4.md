@@ -14,7 +14,7 @@ Read first, in this order:
 The owner relies on these playbooks most of the time. The bar: best possible performance, no bugs, no security holes. A coding model usually sees only the Decision line and the edge-case rows, so those must lead to correct code on their own.
 
 ## Your files
-The list is in your prompt: your group's v4 files, plus (sometimes) a few older files with a named defect to fix. You may edit only those.
+The list is the `files[].path` entries of `/home/user/sabry-claude-kit/.agents/scratch/v4-reports/<group>.json` (your group name is in your prompt). You may edit only those files. Other reviewers are editing other groups at the same time.
 
 ## Checks added for v4
 13. **Size:** at most 160 lines. If a file is over, cut repetition, never an edge row.
@@ -25,12 +25,14 @@ The list is in your prompt: your group's v4 files, plus (sometimes) a few older 
 18. **Legal and money facts:** Egyptian or Gulf rates, caps, deadlines, form names are never fixed facts; they sit in a dated settings table and the row says "confirm with the owner's accountant/lawyer".
 19. **Known traps (fix on sight):**
     - Drizzle 0.45 `DrizzleQueryError.message` contains the SQL and all bound parameters: never log or return the raw error; log `Cause.code` and a query label.
+    - drizzle-orm 0.44+ wraps driver errors: the PostgreSQL code (`23505`, `40001`, `23P01`) is on `err.cause.code`; an example that reads only `err.code` never catches the violation. Check `cause` first.
+    - The postgres driver throws when a JS `Date` is interpolated in a raw `sql` template: pass `toISOString()` with `::timestamptz`.
     - A parameterised expression repeated in `SELECT` and `GROUP BY` is two different parameters to PostgreSQL: group by ordinal or a subquery.
     - An untyped parameter under `SELECT DISTINCT` or `UNION` becomes `text`: cast it.
     - `Deprecation` header is `@<unix seconds>` (RFC 9745), not `true`.
     - No crontab lines: scheduled work is a systemd timer or pg-boss schedule.
     - `/health` (liveness) never touches the DB; `/ready` does.
-20. **Followups assigned to you:** the prompt lists items from `Plan/playbooks-v4/followups.md` for your group. Resolve each one (fix, or say why it stays) and list them in the report.
+20. **Followups:** read `Plan/playbooks-v4/followups.md`. Resolve every item that concerns one of YOUR files (lines tagged with your group name, and any line naming one of your files). Items about files outside your list are not yours: leave them, a later consistency pass owns them.
 
 ## Report (under 40 lines), and a JSON file
 Write `/home/user/sabry-claude-kit/.agents/scratch/v4-reviews/<group>.json` through bash (the Write tool refuses that path):
