@@ -58,6 +58,7 @@
 ```ts
 export async function CreateExchange(TenantId: string, CustomerId: string, OrderId: string, Items: { OrderLineId: string; Quantity: number; ReplacementProductId: string }[], Now: Date) {
   if (Items.length === 0 || Items.length > 20) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Items", Code: "too_big", Params: { Max: 20 } }])
+  if (new Set(Items.map((I) => I.OrderLineId)).size !== Items.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Items", Code: "duplicate_line" }])
   return db.transaction(async (Tx) => {
     const Ret = await RequestReturnInTx(Tx, TenantId, CustomerId, OrderId, Items, "Exchange", Now)
     const [Order] = await Tx.insert(Orders).values({ TenantId, CustomerId, Type: "Online", Channel: "Online", Status: "Pending", SubtotalMinor: 0n, DiscountMinor: 0n, TaxMinor: 0n, ShippingMinor: 0n, TotalMinor: 0n, PaidMinor: 0n, CodAmountMinor: 0n, ChangeMinor: 0n, PricesIncludeVat: true, Version: 1, CreatedAt: Now, ExchangeOfReturnId: Ret.ReturnId })
@@ -79,7 +80,7 @@ export async function CreateExchange(TenantId: string, CustomerId: string, Order
 }
 ```
 
-`RequestReturnInTx` is the body of `RequestReturn` from `domains/commerce/returns.md` run in the caller's transaction (lock, status, window, conditional updates, refund shares); `AddReplacementLine` writes the line snapshot and re-sums the replacement order with tax per line. Any thrown error (sold out, quantity exceeded) rolls back the return, the reservation and the replacement together.
+One replacement per returned line: a line listed twice is a `400` (two units of M swapped to L and XL are two requests). `RequestReturnInTx` is the body of `RequestReturn` from `domains/commerce/returns.md` run in the caller's transaction (lock, status, window, conditional updates, refund shares); `AddReplacementLine` writes the line snapshot and re-sums the replacement order with tax per line. Any thrown error (sold out, quantity exceeded) rolls back the return, the reservation and the replacement together.
 
 Other stacks: any ORM, as long as the return, the reservation and the replacement order commit or fail together.
 

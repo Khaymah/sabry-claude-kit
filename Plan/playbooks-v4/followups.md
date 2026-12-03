@@ -213,3 +213,10 @@
 - (rv:mob1) frontend/forms.md reads ApiError.Fields; error-format.md Details items have no Message (same trap I fixed in forms-keyboard.md)
 - (rv:mob1) OWNER: Per gateway (Paymob, Kashier, Geidea, Fawry): is the hosted page allowed inside a WebView, and which wallet hand-off schemes/hosts go in IsAllowedWalletLink
 - (rv:mob1) OWNER: Store policy wording on what an OTA update may change and yearly target-SDK deadlines: confirm in Play Console / App Store Connect before each release
+- (rv:comm2) domains/commerce/order-state-machine.md: add Pending -> Processing for COD with ConfirmationStatus IN ('Confirmed','Auto'), Processing -> ReadyForPickup and ReadyForPickup -> Completed (and a path for pay-at-pickup orders that stay unpaid until the till) to the Transitions map
+- (rv:comm2) domains/messaging/notifications.md: guest recipients are keyed by OrderId in the NOT NULL UserId (order-notifications.md); add a proper guest recipient column; also its unique (UserId, DedupeKey, Channel) lacks TenantId
+- (rv:comm2) domains/inventory/reservations.md: Reserve() takes no OwnerType although the table has it (layaway and exchanges use OwnerType 'Layaway'/'Exchange'); define ConvertReservation as code; ReleaseExpiredFor/ExpireHolds interpolate a JS Date in raw sql (postgres driver trap)
+- (rv:comm2) domains/restaurants/cash-drawer-shifts.md: PostCash conflict target (ReferenceType, ReferenceId, Kind) lacks TenantId
+- (rv:comm2) domains/restaurants/pos-orders.md vs retail: change stored on the payment there, ChangeMinor on the order in retail; OrderLines active filter ne Voided vs Status = 'Active'
+- (rv:comm2) OWNER: Lawyer: must shelf prices include VAT (pos-sale-flow), the 30-day reference ('was') price rule (sale-price-display), whether an expired layaway deposit may be forfeited
+- (rv:comm2) OWNER: Accountant: VAT tax point on layaway deposits (advance vs pickup)

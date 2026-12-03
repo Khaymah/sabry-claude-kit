@@ -91,7 +91,7 @@ export async function RecordRisk(Tx: TTx, TenantId: string, OrderId: string, R: 
 }
 ```
 
-Place-order bumps the phone and address counters (the conditional upsert of `fraud-velocity-rules.md`), builds `TSignals` from them and the customer row, evaluates, and on `Block` for COD throws `409 PAYMENT_METHOD_NOT_ALLOWED` after storing the decision in a separate short transaction, so the refused order rolls back but the decision stays. The 5,000.00 EGP threshold is an example value; rules live in a versioned table, not in code, once risk staff tune them.
+Place-order bumps the phone and address counters (the conditional upsert of `fraud-velocity-rules.md`), builds `TSignals` from them and the customer row, evaluates, and on `Block` for COD throws `409 PAYMENT_METHOD_NOT_ALLOWED` after storing the decision in a separate short transaction, so the refused order rolls back but the decision stays (so `OrderRiskDecisions.OrderId` has no foreign key to `Orders`: a blocked attempt never gets an order row). The 5,000.00 EGP threshold is an example value; rules live in a versioned table, not in code, once risk staff tune them.
 
 Other stacks: keep rules pure and versioned in any language; a vendor risk score is one signal, never the verdict.
 

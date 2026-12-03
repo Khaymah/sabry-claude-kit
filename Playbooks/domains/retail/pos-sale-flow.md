@@ -30,7 +30,7 @@
 - Integrated card terminal: insert the payment `Pending` with a `TerminalRequestId` before sending to the terminal; on a crash or timeout ask the terminal by that id. Never send a second charge for the same request; a standalone terminal's approval code is typed into `Reference`.
 - `OnAccount` goes through the customer ledger in the same transaction (`domains/retail/customer-credit-ledger.md`); `GiftCard` captures a hold (`domains/commerce/gift-cards.md`).
 - Stock moves at close, not at scan: lines merged per product, sorted by `ProductId`, one `MoveStock(Delta = −Qty, Reason = 'Sale', ReferenceType = 'PosOrder', ReferenceId = OrderId)` each, so a retried close inserts nothing twice (`domains/inventory/stock-ledger.md`).
-- A till never refuses goods already in the customer's hand only because book stock says zero when the tenant enabled `AllowNegative` for POS (the owner's choice, recommended for retail); the negative row is flagged for a count. Without it, close returns `409 OUT_OF_STOCK` naming the products and the basket stays open.
+- A till never refuses goods already in the customer's hand only because book stock says zero when the tenant enabled `AllowNegative` for POS (the owner's choice, recommended for retail, with the floor and `CHECK` of `domains/inventory/negative-stock-policy.md`); the negative row is flagged for a count. Without it, close returns `409 OUT_OF_STOCK` naming the products and the basket stays open.
 - Park: `Open → Suspended` with the order `Version`; resume on any till of the same branch on the same business date by a guarded `Suspended → Open`. A job voids baskets still suspended after the business date; stock never moved for them.
 - Receipt number from `NextNumber(Tx, TenantId, "Receipt:" + BranchCode, Year)` taken last in the close transaction (`backend/data/ids-and-numbers.md`); the e-receipt upload is an `Outbox` job keyed `EReceipt:<OrderId>`.
 
@@ -48,7 +48,7 @@
 | Same item scanned 5 times | One line with `Quantity` 5 when price and override are equal; weighed labels stay separate lines |
 | Branch price changes at 10:00, basket opened 09:58 | Lines scanned before 10:00 keep their price; lines scanned after use the new one; close never reprices |
 | Cash 200.00 on 187.50 | `ChangeMinor` 1250; cash movement `Sale +18750`; `PaidMinor` 18750 |
-| 100.00 cash then a card of 87.50 is declined | Order stays `Open` with the cash payment; the cashier takes another tender or voids the cash payment (a `Change −100.00` cash row), never closes short |
+| 100.00 cash then a card of 87.50 is declined | Order stays `Open` with the cash payment; the cashier takes another tender or voids the cash payment (row `Voided`, cash handed back, no drawer row because cash posts only at close), never closes short |
 | Terminal approved the card, the POS crashed before saving | Payment row is `Pending` with `TerminalRequestId`; on restart the till queries the terminal and marks it `Approved`; no second charge |
 | Two tills press "Pay" on one resumed basket | The order row lock serialises them: one closes and gets the receipt number, the other gets `409 ORDER_NOT_OPEN` |
 | Book stock 0 for a scanned item | `AllowNegative` tenant: sale closes, stock row −1 flagged for a count; otherwise `409 OUT_OF_STOCK` with the product, basket kept |
@@ -88,7 +88,7 @@ export async function CloseSale(Ctx: TPosCtx, OrderId: string, BranchCode: strin
     if (Cash - Change > 0n) await PostCash(Tx, Ctx.TenantId, Ctx.DrawerId, "Sale", Cash - Change, { Type: "PosOrder", Id: OrderId }, Ctx.UserId)
     const Seq = await NextNumber(Tx, Ctx.TenantId, `Receipt:${BranchCode}`, Number(Order.BusinessDate!.slice(0, 4)))
     const [Closed] = await Tx.update(Orders)
-      .set({ Status: "Closed", PaidMinor: Order.TotalMinor, ChangeMinor: Change, ReceiptNo: `${BranchCode}-${Seq}`, ClosedAt: sql`now()` })
+      .set({ Status: "Closed", PaidMinor: Order.TotalMinor, ChangeMinor: Change, ReceiptNo: `${BranchCode}-${String(Seq).padStart(7, "0")}`, ClosedAt: sql`now()` })
       .where(and(Scope, eq(Orders.Status, "Open"))).returning()
     await Enqueue(Tx, Ctx.TenantId, "Pos.EReceipt", { OrderId }, `EReceipt:${OrderId}`)
     return Closed

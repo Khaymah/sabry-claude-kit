@@ -69,8 +69,7 @@ export async function CompletePickup(Ctx: TPosCtx, PickupCode: string, PickupKey
       .where(and(eq(OrderLines.TenantId, Ctx.TenantId), eq(OrderLines.OrderId, Order.Id), eq(OrderLines.Status, "Active")))
       .groupBy(OrderLines.ProductId).orderBy(OrderLines.ProductId)
     for (const L of Lines) {
-      await ConvertReservation(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, ProductId: L.ProductId, OwnerId: Order.Id, Quantity: L.Qty })
-      await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, ProductId: L.ProductId, Delta: -L.Qty, Reason: "Sale", ReferenceType: "OnlineOrder", ReferenceId: Order.Id, UserId: Ctx.UserId })
+      await ConvertReservation(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, ProductId: L.ProductId, OwnerId: Order.Id, Quantity: L.Qty, ReferenceType: "OnlineOrder", UserId: Ctx.UserId })
     }
     await ChangeStatus(Tx, Ctx.TenantId, Order.Id, "Completed", Ctx.UserId, new Date(), "PickedUp")
     return Order.Id
@@ -78,7 +77,7 @@ export async function CompletePickup(Ctx: TPosCtx, PickupCode: string, PickupKey
 }
 ```
 
-`ConvertReservation` marks the order's `Active` reservation `Converted` with the `Status = 'Active'` guard and lowers `Reserved` by the same quantity (`domains/inventory/reservations.md`); `ChangeStatus` is the guarded transition of `domains/commerce/order-state-machine.md` with `ReadyForPickup → Completed` added to its map. A pay-at-pickup order first takes tenders through the POS flow, which raises `PaidMinor` before this runs. The code is stored as an HMAC with a server key (`security/secrets.md`), never in clear, and rate-limited per till (`backend/reliability/rate-limit.md`).
+`ConvertReservation` is the convert step of `domains/inventory/reservations.md`: it marks the order's `Active` reservation `Converted` with the `Status = 'Active'` guard, writes the `Sale` movement (unique per reference, so a retry inserts nothing) and lowers `Quantity` and `Reserved` together in one `UPDATE`; calling `MoveStock` as well would take the stock twice; `ChangeStatus` is the guarded transition of `domains/commerce/order-state-machine.md` with `ReadyForPickup → Completed` added to its map. A pay-at-pickup order first takes tenders through the POS flow, which raises `PaidMinor` before this runs. The code is stored as an HMAC with a server key (`security/secrets.md`), never in clear, and rate-limited per till (`backend/reliability/rate-limit.md`).
 
 Other stacks: any ORM; the order lock, the reservation conversion and the movement must share one transaction.
 

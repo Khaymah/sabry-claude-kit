@@ -58,11 +58,13 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function OverrideLinePrice(Ctx: TPosCtx, Req: { OrderId: string; OrderLineId: string; ToUnitMinor: bigint; ExpectedUnitMinor: bigint; ReasonCode: string; Approver?: { UserId: string; Pin: string } }, Limits: { OwnBps: bigint; Cost: (ProductId: string) => Promise<bigint | null> }) {
+export async function OverrideLinePrice(Ctx: TPosCtx, Req: { OrderId: string; OrderLineId: string; ToUnitMinor: bigint; ExpectedUnitMinor: bigint; ReasonCode: string; Approver?: { UserId: string; Pin: string } }, Limits: { Of: (UserId: string) => Promise<{ MaxBps: bigint; BelowCost: boolean }>; Cost: (ProductId: string) => Promise<bigint | null> }) {
   if (!Ctx.Permissions.has("Pos.PriceOverride")) throw new AppError("FORBIDDEN", 403)
   if (Req.ToUnitMinor < 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "ToUnitMinor", Code: "too_small" }])
   const Approver = Req.Approver ? await VerifyApprover(Ctx.TenantId, Req.Approver.UserId, Req.Approver.Pin, "Pos.PriceOverride") : null
   if (Approver && Approver.Id === Ctx.UserId) throw new AppError("SELF_APPROVAL_NOT_ALLOWED", 403)
+  const Own = await Limits.Of(Ctx.UserId)
+  const ByApprover = Approver ? await Limits.Of(Approver.Id) : null
   return db.transaction(async (Tx) => {
     const [Order] = await Tx.select({ Status: Orders.Status, ShiftId: Orders.ShiftId }).from(Orders)
       .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.BranchId, Ctx.BranchId), eq(Orders.Id, Req.OrderId))).for("update")
@@ -73,9 +75,9 @@ export async function OverrideLinePrice(Ctx: TPosCtx, Req: { OrderId: string; Or
     if (!Line) throw new AppError("LINE_NOT_FOUND", 404)
     if (Line.UnitPriceMinor !== Req.ExpectedUnitMinor) throw new AppError("EDIT_CONFLICT", 409, { UnitPriceMinor: String(Line.UnitPriceMinor) })
     const CutBps = Req.ToUnitMinor >= Line.ListPriceMinor ? 0n : ((Line.ListPriceMinor - Req.ToUnitMinor) * 10_000n + Line.ListPriceMinor - 1n) / Line.ListPriceMinor
-    if (CutBps > Limits.OwnBps && !Approver) throw new AppError("APPROVAL_REQUIRED", 403, { RequiredBps: Number(CutBps) })
+    if (CutBps > Own.MaxBps && !(ByApprover && CutBps <= ByApprover.MaxBps)) throw new AppError("APPROVAL_REQUIRED", 403, { RequiredBps: Number(CutBps) })
     const Cost = await Limits.Cost(Line.ProductId)
-    if (Cost !== null && Req.ToUnitMinor < Cost && !Ctx.Permissions.has("Pos.SellBelowCost")) throw new AppError("BELOW_COST_NOT_ALLOWED", 403)
+    if (Cost !== null && Req.ToUnitMinor < Cost && !Own.BelowCost && !ByApprover?.BelowCost) throw new AppError("BELOW_COST_NOT_ALLOWED", 403)
     const [Ov] = await Tx.insert(PriceOverrides).values({ TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, OrderId: Req.OrderId, OrderLineId: Line.Id, FromUnitMinor: Line.UnitPriceMinor, ToUnitMinor: Req.ToUnitMinor, ReasonCode: Req.ReasonCode, RequestedBy: Ctx.UserId, ApprovedBy: Approver?.Id ?? null, ShiftId: Order.ShiftId }).returning({ Id: PriceOverrides.Id })
     const Amounts = LineAmounts(Req.ToUnitMinor, Line.Quantity, Line.UnitFactor, Line.DiscountMinor, Line.VatBps)
     await Tx.update(OrderLines).set({ UnitPriceMinor: Req.ToUnitMinor, PriceSource: "Override", PriceOverrideId: Ov.Id, ...Amounts })
@@ -86,7 +88,7 @@ export async function OverrideLinePrice(Ctx: TPosCtx, Req: { OrderId: string; Or
 }
 ```
 
-`Cost` returns the last cost per sale unit (piece or kg), the unit `UnitPriceMinor` is in; the per-shift cap update and the approver's own limit check are left out for space. `VerifyApprover` is the one from `domains/restaurants/voids-refunds.md`, called with the override permission.
+`Cost` returns the last cost per sale unit (piece or kg), the unit `UnitPriceMinor` is in; `Limits.Of` returns the largest `MaxDiscountBps` of the user's roles and whether one grants `Pos.SellBelowCost`. The per-shift cap `UPDATE` from the rules runs before the insert; it is left out for space. `VerifyApprover` is the one from `domains/restaurants/voids-refunds.md`, called with the override permission.
 
 Other stacks: any ORM; the approval and limit checks must live in the same server call that changes the line.
 

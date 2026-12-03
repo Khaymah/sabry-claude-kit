@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Pickup when `PaidMinor = TotalMinor`: one transaction moves `Active → Completed`, creates a closed `Retail` order from the snapshot lines with a `Layaway` tender equal to the total, converts each reservation and writes the `Sale` movements (`domains/retail/pos-sale-flow.md`), and takes the receipt number; revenue and the e-receipt happen here.
+- Pickup when `PaidMinor = TotalMinor`: one transaction moves `Active → Completed`, creates a closed `Retail` order from the snapshot lines with a `Layaway` tender equal to the total, converts each reservation (the `domains/inventory/reservations.md` convert writes the `Sale` movement and lowers `Quantity` and `Reserved` in one `UPDATE`; no extra `MoveStock`), and takes the receipt number; revenue and the e-receipt happen here.
 - Tax point of deposits (VAT on the advance when received, or on the sale at pickup) is a dated tenant policy confirmed by the owner's accountant (`domains/billing/vat-egypt.md`); deposits are a liability (customer deposits) until pickup.
 - Cancellation by the customer: fee = `min(PaidMinor, TotalMinor × FeeBps ÷ 10000)` from the snapshot; refund = paid − fee, in cash from today's shift or as store credit per the policy; the reservation is released; all in one transaction guarded by `Status = 'Active'`.
 - Expiry job (daily, Cairo end of day through `DayBounds`): reminders 7 and 2 days before, then `Active → Expired` with the same fee rule and the deposit kept as store credit by default (forfeiting a deposit is a legal question: confirm with the owner's lawyer). Extending the term extends the reservations in the same transaction, capped by the owner's maximum.

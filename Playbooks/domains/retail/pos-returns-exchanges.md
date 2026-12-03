@@ -57,11 +57,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ReturnAtCounter(Ctx: TPosCtx, ReceiptNo: string, Items: { OrderLineId: string; Quantity: number; Condition: "Resellable" | "Damaged" }[], Today: string, WindowOk: (BusinessDate: string) => boolean) {
+export async function ReturnAtCounter(Ctx: TPosCtx, ReceiptNo: string, Items: { OrderLineId: string; Quantity: number; Condition: "Resellable" | "Damaged" }[], Today: string, WindowOk: (BusinessDate: string) => boolean, CrossBranch: boolean) {
   if (Items.length === 0 || Items.length > 200) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Items", Code: "too_big", Params: { Max: 200 } }])
   return db.transaction(async (Tx) => {
     const [Order] = await Tx.select().from(Orders)
-      .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.ReceiptNo, ReceiptNo), eq(Orders.Type, "Retail"))).for("update")
+      .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.ReceiptNo, ReceiptNo), eq(Orders.Type, "Retail"), CrossBranch ? undefined : eq(Orders.BranchId, Ctx.BranchId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     if (Order.Status !== "Closed") throw new AppError("RETURN_NOT_ALLOWED", 409)
     if (!WindowOk(Order.BusinessDate!)) throw new AppError("RETURN_WINDOW_CLOSED", 409)
@@ -76,7 +76,7 @@ export async function ReturnAtCounter(Ctx: TPosCtx, ReceiptNo: string, Items: { 
       const Paid = { Quantity: Line.Quantity, ReturnedQuantity: Line.ReturnedQuantity }
       const RefundMinor = LineRefund({ ...Paid, PaidMinor: Line.GrossMinor - Line.DiscountMinor }, Item.Quantity)
       const TaxMinor = LineRefund({ ...Paid, PaidMinor: Line.TaxMinor }, Item.Quantity)
-      await Tx.insert(ReturnLines).values({ ReturnId: Ret.Id, OrderLineId: Line.Id, Quantity: Item.Quantity, Condition: Item.Condition, RefundMinor, TaxMinor })
+      await Tx.insert(ReturnLines).values({ TenantId: Ctx.TenantId, ReturnId: Ret.Id, OrderLineId: Line.Id, Quantity: Item.Quantity, Condition: Item.Condition, RefundMinor, TaxMinor })
       if (Item.Condition === "Resellable") await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: Ctx.BranchId, ProductId: Line.ProductId, Delta: Item.Quantity, Reason: "Return", ReferenceType: "PosReturn", ReferenceId: Ret.Id, UserId: Ctx.UserId })
       Total += RefundMinor
     }

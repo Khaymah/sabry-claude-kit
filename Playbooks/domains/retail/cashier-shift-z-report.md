@@ -79,7 +79,8 @@ export async function GenerateZReport(Ctx: TPosCtx, BusinessDate: string, Branch
       .where(and(Day, eq(Orders.Status, "Closed"), eq(Payments.Status, "Approved"))).groupBy(Payments.Tender)
     const [Change] = await Tx.select({ Change: Big(Orders.ChangeMinor) }).from(Orders).where(and(Day, eq(Orders.Status, "Closed")))
     const [Refunded] = await Tx.select({ Amount: Big(Refunds.AmountMinor) }).from(Refunds)
-      .where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Refunds.BranchId, Ctx.BranchId), eq(Refunds.BusinessDate, BusinessDate)))
+      .innerJoin(Shifts, and(eq(Shifts.Id, Refunds.ShiftId), eq(Shifts.TenantId, Refunds.TenantId)))
+      .where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Shifts.BranchId, Ctx.BranchId), eq(Refunds.BusinessDate, BusinessDate)))
     const TenderNet = Tenders.reduce((S, T) => S + T.Amount, 0n) - Change.Change
     const Totals = {
       Receipts: Sales.Count, GrossMinor: String(Sales.Gross), DiscountMinor: String(Sales.Discount), NetMinor: String(Sales.Net), TaxMinor: String(Sales.Tax),
@@ -95,7 +96,7 @@ export async function GenerateZReport(Ctx: TPosCtx, BusinessDate: string, Branch
 }
 ```
 
-The shift cash section (expected, counted, variance per shift) and the late-sales section are two more grouped queries of the same shape, left out for space. `Refunds.BranchId` is the refunding branch (the branch of the shift the cash left), added beside the `voids-refunds.md` columns. `MIN`/`MAX` on receipt numbers assume a zero-padded sequence; with plain integers store the sequence in its own column.
+The shift cash section (expected, counted, variance per shift) and the late-sales section are two more grouped queries of the same shape, left out for space. Refunds belong to the branch of the shift they were paid from, through the `ShiftId` that `voids-refunds.md` already stores, so `Refunds` needs no extra column. `MIN`/`MAX` on receipt numbers rely on the zero-padded `ReceiptNo` of `pos-sale-flow.md`.
 
 Other stacks: the same snapshot table and precondition checks; never print a Z straight from a live query.
 

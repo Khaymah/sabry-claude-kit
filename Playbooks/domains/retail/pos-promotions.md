@@ -51,7 +51,7 @@
 | Branch-only offer scanned at another branch | Not applied; the branch condition uses the till's branch from the session |
 | Member price, customer added after scanning | Basket re-evaluated; member price applied before payment |
 | Body carries `DiscountMinor` or a promotion id | Ignored; another tenant's promotion id in an admin call → `404` |
-| Data at 100×: 300-line basket, 500 active promotions | Rules loaded once per `RulesVersion`, indexed in memory by product and group; each scan re-evaluates in under 10 ms; no query per line |
+| Data at 100×: 300-line basket, 500 active promotions | Rules loaded once per `RulesVersion`, indexed in memory by product and group; at most 5,000 qualifying units per group are expanded (more → `400 VALIDATION_FAILED`); each scan re-evaluates in under 10 ms; no query per line |
 | Twice / parallel: two tills close baskets on a promotion with 1 use left | Conditional increment: one keeps the offer, the other is re-evaluated and gets `409 PRICE_CHANGED` with the new total |
 | Twice / parallel: the same scan request retried | Idempotency key returns the first line; evaluation is pure, so the allocations are identical |
 
@@ -62,7 +62,9 @@ type TUnitLine = { LineId: string; GroupIds: string[]; UnitPriceMinor: bigint; Q
 type TMultiBuy = { Id: string; Version: number; GroupId: string; Count: number; BundlePriceMinor: bigint }
 
 export function ApplyMultiBuy(Lines: TUnitLine[], P: TMultiBuy) {
-  const Units = Lines.filter((L) => L.GroupIds.includes(P.GroupId) && !L.IsWeighed && !L.Overridden)
+  const Eligible = Lines.filter((L) => L.GroupIds.includes(P.GroupId) && !L.IsWeighed && !L.Overridden)
+  if (Eligible.reduce((N, L) => N + L.Quantity, 0) > 5_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "too_big", Params: { MaxUnits: 5_000 } }])
+  const Units = Eligible
     .flatMap((L) => Array.from({ length: L.Quantity }, () => ({ LineId: L.LineId, Price: L.UnitPriceMinor })))
     .sort((A, B) => (B.Price > A.Price ? 1 : B.Price < A.Price ? -1 : A.LineId.localeCompare(B.LineId)))
   const PerLine = new Map<string, bigint>()
@@ -81,7 +83,7 @@ export function ApplyMultiBuy(Lines: TUnitLine[], P: TMultiBuy) {
 }
 ```
 
-The evaluator runs the online stages (`EvaluateItemPromotions`) first, then basket kinds such as `ApplyMultiBuy` on the reduced prices, and the caller writes `OrderLineDiscounts` and line amounts in the scan's transaction. Quantity per line is capped at 9,999 at the edge, so expanding units stays bounded.
+The evaluator runs the online stages (`EvaluateItemPromotions`) first, then basket kinds such as `ApplyMultiBuy` on the reduced prices, and the caller writes `OrderLineDiscounts` and line amounts in the scan's transaction. Expanding units is bounded by the 5,000-unit cap per promotion group (500 lines × 9,999 pieces would otherwise be 5M objects); a wholesale-size basket above it is a B2B order, not a till basket.
 
 Other stacks: keep the evaluator pure and shared by the till, the server and the storefront; never encode offers in SQL triggers.
 

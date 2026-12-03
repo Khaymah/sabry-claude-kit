@@ -44,13 +44,13 @@
 |---|---|
 | Limit 2,000.00, balance 1,850.00, sale of 200.00 on account | `409 CREDIT_LIMIT_EXCEEDED`, `AvailableMinor` 15000; the cashier can split: 150.00 on account, 50.00 cash |
 | Limit lowered to 1,000.00 while the balance is 1,850.00 | Allowed, nothing clawed back; available shows 0; new charges refused until the balance drops below the limit |
-| Customer pays 500.00 at branch B for goods taken at branch A | Cash on branch B's open shift as `PayIn`; one `Payment` entry; balance −500.00 |
+| Customer pays 500.00 at branch B for goods taken at branch A | Cash on branch B's open shift as `PayIn`; one `Payment` entry of −500.00; the one account balance drops by 500.00 |
 | Customer pays 300.00 on a 250.00 balance | Balance −50.00 ("رصيد دائن"); the next on-account sale consumes it |
 | Frozen account, cashier tries a charge | `409 ACCOUNT_FROZEN`; cash and card sales still allowed |
 | "I never took that" | The charge row names the cashier, branch, receipt and the WhatsApp message sent at the time |
 | Return of an item bought on account | `Return` entry credits the account by the paid share; no cash leaves the drawer |
 | Account id of another tenant, or a statement link with a guessed id | `404 ACCOUNT_NOT_FOUND`; statements open only by a random token |
-| Old notebook balances imported at go-live | One `Adjustment` entry per customer with reference `Import` and the importer's id; the cached balance is set by that entry only |
+| Old notebook balances imported at go-live | One `Adjustment` entry per customer, `ReferenceType = 'Import'`, `ReferenceId` = that customer's import row id (not the importer's id, which would collide on the unique key), `CreatedBy` the importer; the cached balance is set by that entry only |
 | Data at 100×: 50,000 accounts, 2M entries a year | Balance read from `CustomerAccounts` by primary key; statements keyset-paginated on `(TenantId, CustomerId, CreatedAt, Id)`; the freeze job runs set-based in batches of 1,000 |
 | Twice / parallel: two tills charge one account at once, together over the limit | Both run the guarded `UPDATE`; the row lock serialises them and the second fails the `WHERE` → `409 CREDIT_LIMIT_EXCEEDED` |
 | Twice / parallel: close retried after a timeout | Unique `(TenantId, 'PosOrder', OrderId, 'Charge')` absorbs it; the balance moves once |

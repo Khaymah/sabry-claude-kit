@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Customer presses "Confirm" twice, or WhatsApp and an agent confirm at once | The guarded update matches once; the second sees `Confirmed` and returns success; one shipment job (dedupe key `Ship:<OrderId>`) |
-| "Confirm" pressed after the deadline cancelled the order | Order stays `Cancelled`; the reply gets "this order was cancelled, please order again"; never reopened |
+| "Confirm" pressed after the deadline (cancelled already, or the 5-minute job has not run yet) | `409 ORDER_NOT_PENDING` or `409 CONFIRMATION_EXPIRED`; the reply says "this order was cancelled, please order again"; never reopened or confirmed late |
 | Agent marks `NoAnswer` three times | `ConfirmationStatus` stays `Required`; the deadline job cancels it and stock returns |
 | Two agents open the queue at the same second | `FOR UPDATE SKIP LOCKED` gives them different orders |
 | Agent's lease expires mid-call (10 minutes) | Another agent can claim it; the first agent's late outcome is still stored, and the guarded confirm wins once |
@@ -67,6 +67,7 @@ export async function ConfirmCodOrder(TenantId: string, OrderId: string, Channel
       const [Cur] = await Tx.select({ Status: Orders.Status, ConfirmationStatus: Orders.ConfirmationStatus }).from(Orders).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId)))
       if (!Cur) throw new AppError("ORDER_NOT_FOUND", 404)
       if (Cur.ConfirmationStatus === "Confirmed" || Cur.ConfirmationStatus === "Auto") return { AlreadyConfirmed: true }
+      if (Cur.Status === "Pending" && Cur.ConfirmationStatus === "Required") throw new AppError("CONFIRMATION_EXPIRED", 409)
       throw new AppError("ORDER_NOT_PENDING", 409, { Status: Cur.Status })
     }
     await Tx.insert(CodConfirmationAttempts).values({ TenantId, OrderId, Channel, Outcome: "Confirmed", AgentId: ActorId })
@@ -76,13 +77,14 @@ export async function ConfirmCodOrder(TenantId: string, OrderId: string, Channel
 }
 
 export async function ClaimNextCodOrder(TenantId: string, AgentId: string, Now: Date) {
-  const Lease = new Date(Now.getTime() + 10 * 60_000)
+  const At = Now.toISOString()
+  const Lease = new Date(Now.getTime() + 10 * 60_000).toISOString()
   const Rows = await db.execute<{ Id: string }>(sql`
-    UPDATE "Orders" SET "ClaimedBy" = ${AgentId}, "ClaimedUntil" = ${Lease}
+    UPDATE "Orders" SET "ClaimedBy" = ${AgentId}, "ClaimedUntil" = ${Lease}::timestamptz
     WHERE "Id" = (
       SELECT "Id" FROM "Orders"
       WHERE "TenantId" = ${TenantId} AND "Status" = 'Pending' AND "ConfirmationStatus" = 'Required'
-        AND ("ClaimedUntil" IS NULL OR "ClaimedUntil" < ${Now}) AND "NextAttemptAt" <= ${Now}
+        AND ("ClaimedUntil" IS NULL OR "ClaimedUntil" < ${At}::timestamptz) AND "NextAttemptAt" <= ${At}::timestamptz
       ORDER BY "ConfirmDeadline" LIMIT 1 FOR UPDATE SKIP LOCKED)
     AND "TenantId" = ${TenantId}
     RETURNING "Id"`)

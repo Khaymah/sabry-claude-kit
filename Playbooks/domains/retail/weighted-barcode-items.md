@@ -45,7 +45,7 @@
 | Prefix 2 barcode whose PLU has no active product | `404 BARCODE_NOT_FOUND`; never priced as a free item |
 | Price label 450.00 for beef at 360.00/kg | Charged 450.00; stock −1,250 g; `PriceSource = 'ScaleLabel'` |
 | Beef price raised this morning, scale push failed | Price labels charge the printed (old) price and are flagged `ScalePriceStale`; the push failure alerted at 07:00 |
-| 2.8 kg of nuts on a 5-digit price label (would be 1,120.00) | Scale cannot print it; the format review row tells the owner to switch to weight labels |
+| 2.8 kg of nuts at 400.00/kg on a 5-digit price label (would be 1,120.00, above 999.99) | Scale cannot print it; the till never guesses the price; the owner switches that counter to weight labels or a 6-value-digit format |
 | Same unserialised label scanned twice | Second scan asks the cashier to confirm (two identical packs are possible); with serial labels → `409 LABEL_ALREADY_SOLD` |
 | Hand-typed 0.9 kg when the scale is offline, cashier without the permission | `403 FORBIDDEN`; with it the line stores `WeightSource = 'Manual'` and appears in the override report |
 | Another tenant's PLU in a label | The lookup filters `TenantId`: `404 BARCODE_NOT_FOUND` |

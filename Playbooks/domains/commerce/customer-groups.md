@@ -89,7 +89,7 @@ export async function ConsumeStaffCap(Tx: TTx, TenantId: string, CustomerId: str
 }
 ```
 
-`ConsumeStaffCap` runs in the checkout or close transaction and returns the discount actually granted; the caller recomputes totals and returns `409 PRICE_CHANGED` when it is less than shown. `Month` is the Cairo month (`2026-12`) of the business date. The request is clamped to the cap before the insert, so even the month's first row can never exceed it.
+`ConsumeStaffCap` runs in the checkout or close transaction and returns the discount actually granted; the caller recomputes totals and returns `409 PRICE_CHANGED` when it is less than shown. `Month` is the Cairo month (`2026-12`) of the business date. The request is clamped to the cap before the insert, so even the month's first row can never exceed it. The admin route maps PostgreSQL `23P01` from the exclusion constraint to `409 MEMBERSHIP_OVERLAP`; with drizzle-orm 0.44+ the code is on `err.cause.code`, so read `cause` first and never return the raw error (its message holds the SQL and parameters).
 
 Other stacks: the exclusion constraint is Postgres; elsewhere lock the customer row and check overlaps in one transaction.
 
