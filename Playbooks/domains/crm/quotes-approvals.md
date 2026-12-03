@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Rep edits a quote already sent | `409 QUOTE_LOCKED`; the UI offers "new version" copying the lines |
-| Discount 9.99% for a rep whose limit is 10% | Sent without approval; 10.01% goes to `pending_approval` (boundary compared in basis points, integers) |
+| Discount 9.99% for a rep whose limit is 10% | Sent without approval; exactly 10% also passes; 10.001% goes to `pending_approval` (compared by cross-multiplying integers, `Discount × 10000 > Limit × Subtotal`, never a truncated percentage) |
 | Line discount 30% hidden inside an overall discount of 5% | The larger of line and overall discount decides; goes to approval |
 | Approved version edited afterwards | A new draft version is created; the approval does not carry over |
 | Customer accepts on `ValidUntil` at 23:30 Cairo | Accepted; at 00:01 Cairo the next day it is `409 QUOTE_EXPIRED` |
@@ -58,15 +58,12 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const OverLimit = (DiscountMinor: bigint, GrossMinor: bigint, LimitBps: bigint) =>
+  GrossMinor > 0n && DiscountMinor * 10_000n > LimitBps * GrossMinor
+
 export function NeedsApproval(Version: TQuoteVersion, LimitBps: bigint): boolean {
-  if (Version.SubtotalMinor === 0n) return false
-  const OverallBps = (Version.DiscountMinor * 10_000n) / Version.SubtotalMinor
-  const MaxLineBps = Version.Lines.reduce((Max, L) => {
-    const Gross = L.UnitPriceMinor * BigInt(L.Quantity)
-    const Bps = Gross === 0n ? 0n : (L.DiscountMinor * 10_000n) / Gross
-    return Bps > Max ? Bps : Max
-  }, 0n)
-  return (OverallBps > MaxLineBps ? OverallBps : MaxLineBps) > LimitBps
+  if (OverLimit(Version.DiscountMinor, Version.SubtotalMinor, LimitBps)) return true
+  return Version.Lines.some((L) => OverLimit(L.DiscountMinor, L.UnitPriceMinor * BigInt(L.Quantity), LimitBps))
 }
 
 export async function ConvertQuote(Tx: TTx, QuoteId: string) {

@@ -75,7 +75,7 @@ export async function CloseShift(TenantId: string, ShiftId: string, CountedMinor
     const [Closed] = await Tx.update(Shifts).set({
       Status: Abs > Threshold ? "PendingReview" : "Closed", ClosedAt: sql`now()`,
       ExpectedMinor: Sum.Expected, CountedMinor, VarianceMinor: Variance,
-    }).where(eq(Shifts.Id, ShiftId)).returning()
+    }).where(and(eq(Shifts.TenantId, TenantId), eq(Shifts.Id, ShiftId))).returning()
     return Closed
   })
 }

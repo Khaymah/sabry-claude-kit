@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Orders (TenantId, BranchId, ShiftId, BusinessDate, TableId, Type, Status, ServiceBps, VatBps, SubtotalMinor, ServiceMinor, TaxMinor, TotalMinor, Version)` and `OrderLines (OrderId, ItemId, NameSnapshot, UnitPriceMinor, Quantity, Status, SentAt)`; amounts `bigint` piasters (`backend/data/money.md`).
+- `Orders (TenantId, BranchId, ShiftId, BusinessDate, TableId, Type, Status, ServiceBps, VatBps, SubtotalMinor, ServiceMinor, TaxMinor, TotalMinor, PaidMinor, Version)` and `OrderLines (OrderId, ItemId, NameSnapshot, UnitPriceMinor, Quantity, Status, SentAt)`; amounts `bigint` piasters (`backend/data/money.md`).
 - The client sends item ids, modifiers and quantities only; the server sets prices from the menu at add time (`domains/restaurants/menu-modifiers.md`). A price in the request body is ignored or rejected.
 - Totals are recomputed from non-voided lines in the same transaction as any line change; never `Total = Total + X` from the client.
 - Every query filters `TenantId` and the user's allowed `BranchId` (`backend/auth/scoped-access.md`).
@@ -30,7 +30,7 @@
 - Split by items: selected lines move to a new order (`ParentOrderId`) in one transaction. Split equally or by amount: a `SplitShares` set whose parts sum exactly to the total (remainder on the last part), each paid separately; the order closes when all shares are paid.
 - Merge tables: lines and existing payments of the source move to the target order, source becomes `Merged` with `MergedIntoId`; both orders locked in id order.
 - Move table: guarded update of `TableId`; target table occupied → `409 TABLE_OCCUPIED` (the UI offers merge).
-- Close: lock the order, require `SUM(Payments) >= TotalMinor`; cash change = paid cash − remaining due, recorded on the payment; `Open → Closed` in a guarded update; the receipt number is assigned in this transaction (`domains/restaurants/receipts.md`).
+- Close: lock the order, require `SUM(Payments) >= TotalMinor`; cash change = paid cash − remaining due, recorded on the payment; `PaidMinor` is set to the tendered sum minus change; `Open → Closed` in a guarded update; the receipt number is assigned in this transaction (`domains/restaurants/receipts.md`).
 - Payments are rows per tender (`Cash`, `Card`, `Wallet`, `InstaPay`); cash payments post to the open drawer shift (`domains/restaurants/cash-drawer-shifts.md`).
 
 ### Advanced — adds
@@ -57,7 +57,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function RecalculateOrder(Tx: TTx, Order: { Id: string; ServiceBps: bigint; VatBps: bigint }) {
+export async function RecalculateOrder(Tx: TTx, Order: { Id: string; TenantId: string; ServiceBps: bigint; VatBps: bigint }) {
   const Net = sql`(${OrderLines.UnitPriceMinor} * ${OrderLines.Quantity})`
   const Svc = sql`((${Net} * ${Order.ServiceBps}::bigint + 5000) / 10000)`
   const [Sum] = await Tx.select({
@@ -66,7 +66,7 @@ export async function RecalculateOrder(Tx: TTx, Order: { Id: string; ServiceBps:
     Tax: sql<bigint>`COALESCE(SUM(((${Net} + ${Svc}) * ${Order.VatBps}::bigint + 5000) / 10000), 0)`.mapWith(BigInt),
   }).from(OrderLines).where(and(eq(OrderLines.OrderId, Order.Id), ne(OrderLines.Status, "Voided")))
   await Tx.update(Orders).set({ SubtotalMinor: Sum.Subtotal, ServiceMinor: Sum.Service, TaxMinor: Sum.Tax, TotalMinor: Sum.Subtotal + Sum.Service + Sum.Tax, Version: sql`${Orders.Version} + 1` })
-    .where(eq(Orders.Id, Order.Id))
+    .where(and(eq(Orders.TenantId, Order.TenantId), eq(Orders.Id, Order.Id)))
 }
 
 export async function MoveLines(TenantId: string, FromId: string, ToId: string, LineIds: string[]) {

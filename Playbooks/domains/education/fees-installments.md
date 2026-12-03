@@ -27,7 +27,7 @@
 - Sibling discount: siblings are students linked to the same family (`FamilyId`) and enrolled in the same year; ranking and rates come from the school's policy row (example policy: by birth date, eldest pays full, 2nd gets the 2nd rate, 3rd and later the 3rd rate; some schools rank youngest first or by enrollment date). Stored as a negative `FeeLine` with the rule and rank used. Applies to the fee types the policy names (usually tuition, not bus or books).
 - A sibling withdrawing later does not re-rank or re-price the others in the same year unless the owner's policy says so; if it does, the change is an adjustment line, never an edit of past lines.
 - Allocation follows `domains/fintech/installments.md`: oldest `DueDate` first, installments locked in that order, allocation rows with unique `(PaymentId, InstallmentId)`, and a payment that already has allocation rows is returned as processed. This file adds only the school rules.
-- Late fee: one row per installment and fee type (unique `(InstallmentId, 'LateFee')`), charged by a daily job after `DueDate + GraceDays`; waiving it is a reversing row with an approver.
+- Late fee: one `InstallmentCharges` row per installment and kind (unique `(InstallmentId, Kind)`, `Kind = 'LateFee'`), charged by a daily job after `DueDate + GraceDays`; waiving it is a reversing row with an approver.
 - Withdrawal refund: policy as data, tiers by date, loaded from the school's written policy; there is no built-in default (example policy only: before term start → all refundable fees minus an admin fee; first 2 weeks → 50% of the term's tuition; later → nothing for the current term, future terms fully). Computed on the paid amount per refundable line, capped at what was paid, created through `domains/billing/refunds.md`. Unpaid future installments are cancelled, not refunded.
 
 ### Advanced — adds
@@ -45,7 +45,7 @@
 | Twins born the same day | Tie broken by the owner's rule or by student id, stated once, so the result is stable |
 | Parent pays 5,000 when 11,250 is due | Installment `PartiallyPaid`, `PaidMinor` 500000; late fee, if any, applies per policy to the unpaid part or the whole installment, as configured |
 | Payment larger than everything due | Applied to future installments in order; beyond the schedule total → 409 `OVERPAYMENT` |
-| Late-fee job runs twice on the same day | Unique `(InstallmentId, 'LateFee')`: one fee |
+| Late-fee job runs twice on the same day | Unique `(InstallmentId, Kind)` on `InstallmentCharges`: the second insert is `ON CONFLICT DO NOTHING`, one fee |
 | Due date 2026-10-31, payment at 23:30 Cairo on the 31st (21:30 UTC) | On time: compared with the Cairo date of `PaidAt` |
 | Withdrawal on day 10 of the term under the example policy, tuition paid 22,500 for the term, bus paid 3,000 non-refundable | Refund 50% of paid term tuition = 11,250; bus 0; future installments cancelled |
 | Fee structure raised after schedules were generated | Existing schedules unchanged; a deliberate "regenerate" by an admin creates adjustment lines with an audit entry |
@@ -74,7 +74,7 @@ export async function AllocatePayment(Ctx: TCtx, StudentId: string, AmountMinor:
       if (Left === 0n) break
       const Take = I.AmountMinor - I.PaidMinor < Left ? I.AmountMinor - I.PaidMinor : Left
       await Tx.insert(PaymentAllocations).values({ TenantId: Ctx.TenantId, PaymentId, InstallmentId: I.Id, AmountMinor: Take })
-      await Tx.update(Installments).set({ PaidMinor: sql`${Installments.PaidMinor} + ${Take}` }).where(eq(Installments.Id, I.Id))
+      await Tx.update(Installments).set({ PaidMinor: sql`${Installments.PaidMinor} + ${Take}` }).where(and(eq(Installments.TenantId, Ctx.TenantId), eq(Installments.Id, I.Id)))
       Left -= Take
     }
     if (Left > 0n) throw new AppError("OVERPAYMENT", 409, { ExtraMinor: String(Left) })

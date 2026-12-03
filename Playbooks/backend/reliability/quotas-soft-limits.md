@@ -58,13 +58,17 @@ const THRESHOLDS = [{ Key: "80", Mark: (L: number) => Math.ceil(L * 0.8) }, { Ke
 
 export async function TakeQuota(Tx: TTx, TenantId: string, Metric: TMetric, Amount: number, Now: Date) {
   const { Limit, Burst, PeriodKey, ResetsAt } = await EffectiveLimit(Tx, TenantId, Metric, Now)
-  await Tx.insert(TenantUsage).values({ TenantId, Key: Metric, PeriodKey, Used: 0 }).onConflictDoNothing()
+  await Tx.insert(TenantUsage).values({ TenantId, Key: Metric, PeriodKey, Used: 0, Limit }).onConflictDoNothing()
   const [Row] = await Tx.update(TenantUsage)
     .set({ Used: sql`${TenantUsage.Used} + ${Amount}` })
     .where(and(eq(TenantUsage.TenantId, TenantId), eq(TenantUsage.Key, Metric), eq(TenantUsage.PeriodKey, PeriodKey),
       sql`${TenantUsage.Used} + ${Amount} <= ${Limit + Burst}`))
     .returning({ Used: TenantUsage.Used })
-  if (!Row) throw new AppError("PLAN_LIMIT_REACHED", 402, { Key: Metric, Limit, Burst, ResetsAt })
+  if (!Row) {
+    const [Current] = await Tx.select({ Used: TenantUsage.Used }).from(TenantUsage)
+      .where(and(eq(TenantUsage.TenantId, TenantId), eq(TenantUsage.Key, Metric), eq(TenantUsage.PeriodKey, PeriodKey)))
+    throw new AppError("PLAN_LIMIT_REACHED", 402, { Key: Metric, Limit, Burst, Used: Current?.Used ?? 0, ResetsAt })
+  }
   const Crossed = THRESHOLDS.filter((T) => (T.Key !== "Burst" || Burst > 0) && Row.Used - Amount < T.Mark(Limit) && T.Mark(Limit) <= Row.Used)
   if (Crossed.length) {
     await Tx.insert(Outbox).values(Crossed.map((T) => ({

@@ -67,7 +67,7 @@ export async function RefundCheck(Ctx: TCtx, OrderId: string, AmountMinor: bigin
     const [Prev] = await Tx.select().from(Refunds).where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Refunds.IdempotencyKey, Ctx.RequestKey)))
     if (Prev) return Prev
     const [Done] = await Tx.select({ Sum: sql<bigint>`COALESCE(SUM(${Refunds.AmountMinor}), 0)`.mapWith(BigInt) })
-      .from(Refunds).where(eq(Refunds.OrderId, OrderId))
+      .from(Refunds).where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Refunds.OrderId, OrderId)))
     if (AmountMinor > O.PaidMinor - Done.Sum) throw new AppError("REFUND_EXCEEDS_PAID", 409, { Refundable: (O.PaidMinor - Done.Sum).toString() })
     const Shift = await PostCash(Tx, Ctx.TenantId, Ctx.DrawerId, "Refund", -AmountMinor, { Type: "Refund", Id: Ctx.RequestKey }, Ctx.UserId)
     const [R] = await Tx.insert(Refunds).values({
@@ -79,7 +79,7 @@ export async function RefundCheck(Ctx: TCtx, OrderId: string, AmountMinor: bigin
 }
 ```
 
-Shown for a cash refund; a card refund calls the terminal or gateway through the outbox with the same key.
+`O.PaidMinor` is what the check actually collected, net of cash change (set at close by `domains/restaurants/pos-orders.md`), so change handed back is never refundable. Shown for a cash refund; a card refund calls the terminal or gateway through the outbox with the same key.
 
 ## Verify
 

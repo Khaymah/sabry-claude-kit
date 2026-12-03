@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Handovers (TenantId, UnitId, ContractId, Status, ScheduledAt, SignedAt, SignedBy)`; one active handover per unit (partial unique index).
-- Sign-off checks, in its transaction: contract `Signed`, all installments due on or before handover cleared (including the maintenance deposit) (`domains/real-estate/payment-plans.md`), no open snag with a blocking severity. Failing any → `409` with the list of reasons.
+- Sign-off checks, in its transaction: contract `Signed` or `Amended`, all installments due on or before handover cleared (including the maintenance deposit) (`domains/real-estate/payment-plans.md`), no open snag with a blocking severity. Failing any → `409` with the list of reasons.
 - After `Signed`, the handover, its checklist answers and the signed snag list are read-only; corrections are new rows with a reason.
 - Every action is attributed and audited (`backend/data/audit-log.md`).
 
@@ -68,10 +68,12 @@ export async function SignHandover(TenantId: string, HandoverId: string, BuyerId
     if (Reasons.length) throw new AppError("HANDOVER_BLOCKED", 409, { Reasons })
     const [Signed] = await Tx.update(Handovers)
       .set({ Status: "Signed", SignedAt: sql`now()`, SignedBy: BuyerId, Readings })
-      .where(and(eq(Handovers.Id, HandoverId), eq(Handovers.Status, "ReadyToSign")))
+      .where(and(eq(Handovers.TenantId, TenantId), eq(Handovers.Id, HandoverId), eq(Handovers.Status, "ReadyToSign")))
       .returning()
     if (!Signed) throw new AppError("HANDOVER_NOT_READY", 409)
-    await Tx.update(Units).set({ Status: "Handed" }).where(and(eq(Units.TenantId, TenantId), eq(Units.Id, H.UnitId)))
+    const [Unit] = await Tx.update(Units).set({ Status: "Handed" })
+      .where(and(eq(Units.TenantId, TenantId), eq(Units.Id, H.UnitId), eq(Units.Status, "Contracted"))).returning({ Id: Units.Id })
+    if (!Unit) throw new AppError("UNIT_NOT_AVAILABLE", 409)
     return Signed
   })
 }

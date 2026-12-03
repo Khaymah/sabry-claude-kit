@@ -67,7 +67,7 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     if (Request.SubjectVersion !== SeenVersion) throw new AppError("SUBJECT_CHANGED", 409, { Current: Request })
     if (Request.RequesterId === ActorId) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
     const Steps = await Tx.select().from(ApprovalSteps)
-      .where(and(eq(ApprovalSteps.RequestId, RequestId), eq(ApprovalSteps.Round, Request.Round))).orderBy(ApprovalSteps.Level)
+      .where(and(eq(ApprovalSteps.TenantId, TenantId), eq(ApprovalSteps.RequestId, RequestId), eq(ApprovalSteps.Round, Request.Round))).orderBy(ApprovalSteps.Level)
     const Step = Steps.find((S) => S.Status === "Pending")
     if (!Step) throw new AppError("ALREADY_DECIDED", 409)
     if (Steps.some((S) => S.DecidedBy === ActorId)) throw new AppError("ALREADY_APPROVED_IN_ROUND", 403)
@@ -75,10 +75,10 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     if (!Eligible || Eligible.OnBehalfOf === Request.RequesterId) throw new AppError("NOT_AN_APPROVER", 403)
     await Tx.update(ApprovalSteps)
       .set({ Status: Approve ? "Approved" : "Rejected", DecidedBy: ActorId, OnBehalfOf: Eligible.OnBehalfOf, DecidedAt: sql`now()`, Reason })
-      .where(and(eq(ApprovalSteps.Id, Step.Id), eq(ApprovalSteps.Status, "Pending")))
+      .where(and(eq(ApprovalSteps.TenantId, TenantId), eq(ApprovalSteps.Id, Step.Id), eq(ApprovalSteps.Status, "Pending")))
     const IsLast = Step.Level === Steps[Steps.length - 1].Level
     const Next = !Approve ? "Rejected" : IsLast ? "Approved" : "Pending"
-    if (Next !== "Pending") await Tx.update(ApprovalRequests).set({ Status: Next }).where(eq(ApprovalRequests.Id, RequestId))
+    if (Next !== "Pending") await Tx.update(ApprovalRequests).set({ Status: Next }).where(and(eq(ApprovalRequests.Id, RequestId), eq(ApprovalRequests.TenantId, TenantId)))
     await WriteAudit(Tx, { TenantId, ActorId, Action: `Approval.${Approve ? "Approved" : "Rejected"}`, EntityType: "ApprovalRequest", EntityId: RequestId })
     await Tx.insert(Outbox).values({ TenantId, Topic: "approval.decided", Key: `${RequestId}:${Request.Round}:${Step.Level}`, Payload: { RequestId, Next } }).onConflictDoNothing()
     return { Status: Next }

@@ -80,7 +80,7 @@ export async function AmendResult(Ctx: TCtx, OrderTestId: string, AnalyteCode: s
       Unit: Old.Unit, Flag: ComputeFlag(Numeric, Old.RefLow, Old.RefHigh), Version: Old.Version + 1, IsCurrent: true,
       AmendReason: Reason, EnteredBy: Ctx.UserId,
     }).returning()
-    await Tx.update(LabOrderTests).set({ Status: "Amended" }).where(eq(LabOrderTests.Id, Test.Id))
+    await Tx.update(LabOrderTests).set({ Status: "Amended" }).where(and(eq(LabOrderTests.TenantId, Ctx.TenantId), eq(LabOrderTests.Id, Test.Id)))
     await Enqueue(Tx, "NotifyAmendedResult", { ResultId: New.Id }, `Amended:${New.Id}`)
     return New
   })

@@ -41,7 +41,7 @@
 |---|---|
 | Two students submit for the last seat at the same millisecond | One conditional increment returns a row; the other gets 409 `CLASS_FULL` and may join the waitlist |
 | The same student submits twice (double tap, two devices) | Partial unique index rejects the second; the API returns the existing enrollment (200) or 409, one choice, tested |
-| Capacity lowered from 30 to 25 with 28 enrolled | Allowed by the admin with a warning; nobody is removed; new enrollments are refused until `Taken < Capacity` |
+| Capacity lowered from 30 to 25 with 28 enrolled | Allowed by the admin with a warning; nobody is removed; drops decrement `Taken` without offering a seat, and new enrollments and offers resume only once `Taken < Capacity` |
 | Capacity raised by 3 with 5 waitlisted | Three offers created in one transaction, positions 1–3 |
 | Offer expires at 14:00, student accepts at 14:00:01 | 409 `OFFER_EXPIRED`; the seat already moved to the next position |
 | Held seat for payment, payment confirmed after the hold expired and the seat was re-taken | Not enrolled; payment refunded or the student offered the waitlist, never over capacity |
@@ -76,22 +76,24 @@ export async function Drop(Ctx: TCtx, EnrollmentId: string) {
       .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, EnrollmentId), eq(Enrollments.Status, "Enrolled")))
       .returning()
     if (!Row) throw new AppError("ENROLLMENT_STATE", 409)
-    await Tx.select({ Id: Classes.Id }).from(Classes).where(eq(Classes.Id, Row.ClassId)).for("update")
-    const [Next] = await Tx.select().from(Enrollments)
-      .where(and(eq(Enrollments.ClassId, Row.ClassId), eq(Enrollments.Status, "Waitlisted")))
-      .orderBy(Enrollments.Position).limit(1).for("update", { skipLocked: true })
+    const [Cls] = await Tx.select({ Taken: Classes.Taken, Capacity: Classes.Capacity }).from(Classes)
+      .where(and(eq(Classes.TenantId, Ctx.TenantId), eq(Classes.Id, Row.ClassId))).for("update")
+    const [Next] = Cls.Taken <= Cls.Capacity ? await Tx.select().from(Enrollments)
+      .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.ClassId, Row.ClassId), eq(Enrollments.Status, "Waitlisted")))
+      .orderBy(Enrollments.Position).limit(1).for("update", { skipLocked: true }) : []
     if (Next) {
-      await Tx.update(Enrollments).set({ Status: "Offered", OfferExpiresAt: sql`now() + interval '24 hours'` }).where(eq(Enrollments.Id, Next.Id))
+      await Tx.update(Enrollments).set({ Status: "Offered", OfferExpiresAt: sql`now() + interval '24 hours'` })
+        .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, Next.Id)))
       await Enqueue(Tx, "NotifyOffer", { EnrollmentId: Next.Id }, `Offer:${Next.Id}`)
     } else {
-      await Tx.update(Classes).set({ Taken: sql`${Classes.Taken} - 1` }).where(eq(Classes.Id, Row.ClassId))
+      await Tx.update(Classes).set({ Taken: sql`${Classes.Taken} - 1` }).where(and(eq(Classes.TenantId, Ctx.TenantId), eq(Classes.Id, Row.ClassId)))
     }
     return Row
   })
 }
 ```
 
-The seat passes from the dropped student to the offered one without leaving `Taken`, so nobody else can grab it in between.
+The seat passes from the dropped student to the offered one without leaving `Taken`, so nobody else can grab it in between. When capacity was lowered below `Taken`, the freed seat is not offered: `Taken` drops by one instead.
 
 Other stacks: Prisma `updateMany` with `Taken < Capacity` and check `count`; same transaction for the insert.
 

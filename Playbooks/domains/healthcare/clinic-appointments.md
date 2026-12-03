@@ -19,12 +19,13 @@
 - Availability and slot generation: `domains/booking/availability.md`. Overlap protection: `domains/booking/double-booking.md`. Cancel, move, deposits: `domains/booking/cancellations.md`. This file adds only clinic specifics.
 - The patient on an appointment is a `PatientId` resolved server-side (by search, then explicit choice), never a free-text name; one phone may belong to several family members, so phone is not a unique key for patients.
 - Every query filters by `TenantId` and the user's branch scope (`backend/auth/scoped-access.md`); a receptionist of branch A cannot book or see branch B's doctors.
-- Status moves are conditional updates on the current status (`Booked → CheckedIn → InConsultation → Completed`, `Booked → NoShow`, `Booked → Cancelled`); a status the row is not in → 409.
+- Status moves are conditional updates on the current status (`Booked → CheckedIn → InConsultation → Completed`, `Booked → NoShow`, `Booked → Cancelled`); a status the row is not in → `409 APPOINTMENT_STATE` with the current status.
+- The overlap constraint is the one from `double-booking.md` adapted to clinic columns: `EXCLUDE USING gist ("TenantId" WITH =, "DoctorId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Booked','CheckedIn','InConsultation','Completed') AND "Kind" = 'Timed' AND NOT "IsOverbook")`, with `btree_gist`; `23P01` → `409 SLOT_TAKEN`.
 - Times are `timestamptz`; the clinic day and the display use the branch zone (`Africa/Cairo` by default, `backend/data/time-zones.md`).
 
 ### Standard — adds
 
-- A `DoctorSessions` row per doctor, branch and clinic session (e.g. Sunday 17:00–22:00) holds `OverbookLimit`, `OverbookUsed`, `WalkInLimit`, `WalkInUsed`, `NextQueueNo`. Created when the schedule is materialised (`domains/healthcare/doctor-schedules.md`).
+- A `DoctorSessions` row per doctor, branch and clinic session (e.g. Sunday 17:00–22:00) holds `OverbookLimit`, `OverbookUsed`, `WalkInLimit`, `WalkInUsed`, `NextQueueNo`. Created when the schedule is materialised (`domains/healthcare/doctor-schedules.md`). Every booking write reads its session with `FOR SHARE` (or goes through the conditional counter `UPDATE`) and requires `Status = 'Open'`, so leave added at the same moment cannot miss it.
 - Overbook appointments set `IsOverbook = true` and are excluded from the exclusion constraint's `WHERE`; they are allowed only by `UPDATE "DoctorSessions" SET "OverbookUsed" = "OverbookUsed" + 1 WHERE "OverbookUsed" < "OverbookLimit" RETURNING`, in the same transaction as the insert. Only roles with `Appointments.Overbook` may create them.
 - Walk-ins are appointments with `Kind = 'WalkIn'`, `StartsAt` null and a queue number; the same conditional counter caps them.
 - Queue numbers are assigned at check-in (not at booking) by `UPDATE … SET "NextQueueNo" = "NextQueueNo" + 1 RETURNING "NextQueueNo"` on the session row, with unique `(DoctorSessionId, QueueNo)`. The session, not the calendar date, scopes the number, so a 20:00–01:00 session keeps one sequence.
@@ -44,8 +45,8 @@
 |---|---|
 | Patient books online for 18:00 while reception books a walk-in at the same minute | Both succeed: the walk-in holds no slot range; the timed booking goes through the exclusion constraint alone |
 | Overbook limit 2, two receptionists add the 2nd and 3rd overbook at once | The conditional increment lets one pass; the other gets `409 OVERBOOK_LIMIT` and its insert rolls back |
-| Patient arrives 40 min late, grace 30, session still running | Check-in refused with `409 APPOINTMENT_NO_SHOW` if already marked; staff can reopen with the permission; the reopen is audited |
-| No-show job and check-in for the same appointment at the same moment | Both are conditional on `Status = 'Booked'`; the first commit wins, the other affects 0 rows and returns the current status |
+| Patient arrives 40 min late, grace 30, session still running | Still `Booked` (the no-show job runs only after the session ends): check-in succeeds and gets the next queue number. After the session ended and the job set `NoShow`: `409 APPOINTMENT_STATE` unless staff with `Appointments.LateCheckIn` reopens it, audited |
+| No-show job and check-in for the same appointment at the same moment | Both are conditional on `Status = 'Booked'`; the first commit wins; if the job won, check-in affects 0 rows and returns `409 APPOINTMENT_STATE` with status `NoShow` |
 | Night session 20:00–01:00 Cairo, walk-in at 00:20 | Belongs to the session that started the previous evening; queue number continues; reports group by session |
 | Mother books for two children with her phone | Two patients, two appointments; search by phone shows all three people and staff picks one |
 | Doctor arrives an hour late | Appointment times are not rewritten; the queue shows the delay and patients may be notified; moving times is an explicit reschedule |
@@ -66,13 +67,15 @@ export async function AddOverbook(Ctx: TCtx, Input: TOverbookInput) {
         eq(DoctorSessions.TenantId, Ctx.TenantId),
         inArray(DoctorSessions.BranchId, Ctx.BranchIds),
         eq(DoctorSessions.Id, Input.DoctorSessionId),
+        eq(DoctorSessions.Status, "Open"),
         lt(DoctorSessions.OverbookUsed, DoctorSessions.OverbookLimit),
       ))
       .returning({ Id: DoctorSessions.Id, DoctorId: DoctorSessions.DoctorId, BranchId: DoctorSessions.BranchId })
     if (!Session) throw new AppError("OVERBOOK_LIMIT", 409)
+    const Patient = await GetScopedPatient(Tx, Ctx, Input.PatientId)
     const [Row] = await Tx.insert(Appointments).values({
       TenantId: Ctx.TenantId, BranchId: Session.BranchId, DoctorSessionId: Session.Id, DoctorId: Session.DoctorId,
-      PatientId: Input.PatientId, StartsAt: Input.StartsAt, EndsAt: Input.EndsAt,
+      PatientId: Patient.Id, StartsAt: Input.StartsAt, EndsAt: Input.EndsAt,
       Kind: "Timed", IsOverbook: true, Status: "Booked", CreatedBy: Ctx.UserId,
     }).returning()
     return Row
@@ -87,13 +90,13 @@ export async function CheckIn(Ctx: TCtx, AppointmentId: string) {
     if (!Appt) throw new AppError("APPOINTMENT_STATE", 409)
     const [Q] = await Tx.update(DoctorSessions).set({ NextQueueNo: sql`${DoctorSessions.NextQueueNo} + 1` })
       .where(and(eq(DoctorSessions.TenantId, Ctx.TenantId), eq(DoctorSessions.Id, Appt.DoctorSessionId))).returning({ No: DoctorSessions.NextQueueNo })
-    await Tx.update(Appointments).set({ QueueNo: Q.No }).where(eq(Appointments.Id, Appt.Id))
+    await Tx.update(Appointments).set({ QueueNo: Q.No }).where(and(eq(Appointments.TenantId, Ctx.TenantId), eq(Appointments.Id, Appt.Id)))
     return { ...Appt, QueueNo: Q.No }
   })
 }
 ```
 
-The exclusion constraint from `double-booking.md` gets `AND NOT "IsOverbook" AND "Kind" = 'Timed'` in its `WHERE`.
+`GetScopedPatient` throws 404 for a patient outside the tenant. A closed or cancelled session also yields `OVERBOOK_LIMIT` here; return `409 SESSION_CLOSED` instead when the owner wants the two told apart.
 
 Other stacks: the same two conditional updates in one transaction; check affected rows.
 

@@ -68,7 +68,10 @@ export async function MoveLead(Tx: TTx, LeadId: string, ToStageId: string, Expec
     .set({ StageId: ToStageId, Status: Stage.Kind, Version: sql`${Leads.Version} + 1` })
     .where(and(eq(Leads.Id, LeadId), ForTenant(Leads), eq(Leads.Version, ExpectedVersion)))
     .returning()
-  if (!After) throw new AppError("EDIT_CONFLICT", 409, { Current: Before })
+  if (!After) {
+    const [Current] = await Tx.select().from(Leads).where(and(eq(Leads.Id, LeadId), ForTenant(Leads)))
+    throw new AppError("EDIT_CONFLICT", 409, { Current })
+  }
   await Tx.insert(LeadStageHistory).values({
     TenantId: After.TenantId, LeadId, FromStageId: Before.StageId, ToStageId,
     FromOwnerId: Before.OwnerId, ToOwnerId: After.OwnerId, ChangedBy: ActorId,

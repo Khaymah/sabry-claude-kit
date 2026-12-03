@@ -20,7 +20,7 @@
 - Status: `Draft → PendingSignature → Signed → (Amended) → Cancelled | Completed`. Every change is a guarded `UPDATE … WHERE "Status" = <expected>`; an illegal or lost-race move is `409` (`domains/commerce/order-state-machine.md`).
 - A version in `PendingSignature` or `Signed` is never updated: any edit attempt is `409 CONTRACT_LOCKED`. Enforce it with a trigger or a `WHERE "Status" = 'Draft'` on every version update, not only in the UI.
 - Signing stores the rendered document's SHA-256 (`DocumentHash`), the signer ids and the signed time; the stored PDF is the one whose hash matches.
-- Contract numbers come from a counter row per tenant (and project, if the owner wants), incremented in the signing transaction; never `MAX + 1` (`domains/billing/vat-egypt.md`).
+- Contract numbers come from a counter row per tenant (and project, if the owner wants), incremented in the signing transaction; never `MAX + 1` (`backend/data/concurrency.md`).
 - One live contract per unit: partial unique index `UnitId WHERE "Status" IN ('PendingSignature','Signed','Amended')`.
 
 ### Standard — adds
@@ -51,7 +51,7 @@
 | Cancellation after handover | `409` by default; only the owner's stated rule enables it |
 | Signed callback arrives twice from the e-sign provider | Second is a no-op on the unique envelope id; `200` |
 | Data at 100×: 50,000 contracts with 4 versions each | Versions read by `(ContractId, VersionNo)`; lists show the header only; documents fetched on demand |
-| Twice / parallel: two staff press "confirm cancellation" | Guarded `UPDATE … WHERE "Status" = 'Signed'`: one cancels, the other gets 409; one refund, one unit release |
+| Twice / parallel: two staff press "confirm cancellation" | Guarded `UPDATE … WHERE "Status" IN ('Signed', 'Amended')`: one cancels, the other gets 409; one refund, one unit release |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

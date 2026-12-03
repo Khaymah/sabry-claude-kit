@@ -66,7 +66,7 @@ export async function SignDownload(Ctx: TCtx, FileId: string, Seconds = 300) {
   const [File] = await Db.select().from(Files)
     .where(and(eq(Files.Id, FileId), eq(Files.TenantId, Ctx.TenantId), eq(Files.Status, "Ready"), NotDeleted(Files)))
   if (!File || !(await CanReadParent(Ctx, File))) throw new AppError("FILE_NOT_FOUND", 404)
-  const Name = encodeURIComponent(File.OriginalName)
+  const Name = encodeURIComponent(File.OriginalName).replace(/['()*]/g, (Ch) => `%${Ch.charCodeAt(0).toString(16).toUpperCase()}`)
   return getSignedUrl(Storage(), new GetObjectCommand({
     Bucket: GetSetting("Storage.PrivateBucket"),
     Key: File.StorageKey,

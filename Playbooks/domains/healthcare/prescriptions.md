@@ -28,7 +28,7 @@
 - Numbers are per tenant per year, `RX-2026-000123`, from a counter row updated atomically (`INSERT … ON CONFLICT DO UPDATE SET "Last" = "Last" + 1 RETURNING`). Gaps from rolled-back issues are acceptable unless the owner needs gapless.
 - Drug names, strength and form are copied onto the line at issue; later catalogue edits never change an issued prescription.
 - Reprint renders the stored snapshot (or the stored PDF) with "نسخة / Copy" and the reprint count, writes an access-log row, and never re-reads the catalogue.
-- Dispensing (in-house pharmacy) writes `DispenseLines(PrescriptionLineId, Quantity, BatchId)`; dispensed quantity per line never exceeds the prescribed quantity, checked under a row lock (`domains/healthcare/medical-inventory.md`).
+- Dispensing (in-house pharmacy) needs `QuantityBase int` on each line (total to dispense in the drug's base unit, entered or computed from dose × frequency × duration and confirmed by the doctor) and writes `DispenseLines(PrescriptionLineId, QuantityBase, BatchId)`; dispensed quantity per line never exceeds `QuantityBase`, checked under a row lock (`domains/healthcare/medical-inventory.md`).
 
 ### Advanced — adds
 
@@ -66,10 +66,17 @@ export function ParseDose(Input: string): string {
 
 export async function IssuePrescription(Ctx: TCtx, Id: string) {
   return db.transaction(async (Tx) => {
-    const [Draft] = await Tx.select({ Id: Prescriptions.Id }).from(Prescriptions)
+    const [Draft] = await Tx.select({ Id: Prescriptions.Id, SupersedesId: Prescriptions.SupersedesId }).from(Prescriptions)
       .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(Prescriptions.Id, Id), eq(Prescriptions.AuthorId, Ctx.UserId), eq(Prescriptions.Status, "Draft")))
       .for("update")
     if (!Draft) return GetIssuedOrThrow(Tx, Ctx, Id)
+    if (Draft.SupersedesId) {
+      const [Old] = await Tx.update(Prescriptions).set({ Status: "Superseded" })
+        .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(Prescriptions.Id, Draft.SupersedesId), eq(Prescriptions.Status, "Issued")))
+        .returning({ Id: Prescriptions.Id })
+      if (!Old) throw new AppError("PRESCRIPTION_NOT_ISSUED", 409)
+      await AssertDispensedLinesKept(Tx, Old.Id, Draft.Id)
+    }
     const Year = CairoYear(new Date())
     const [Counter] = await Tx.insert(RxCounters).values({ TenantId: Ctx.TenantId, Year, Last: 1 })
       .onConflictDoUpdate({ target: [RxCounters.TenantId, RxCounters.Year], set: { Last: sql`${RxCounters.Last} + 1` } })
@@ -79,15 +86,13 @@ export async function IssuePrescription(Ctx: TCtx, Id: string) {
       .set({ Status: "Issued", IssuedAt: new Date(), IssuedBy: Ctx.UserId, Number: RxNumber })
       .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(Prescriptions.Id, Draft.Id), eq(Prescriptions.Status, "Draft")))
       .returning()
-    if (Rx.SupersedesId) await Tx.update(Prescriptions).set({ Status: "Superseded" })
-      .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(Prescriptions.Id, Rx.SupersedesId), eq(Prescriptions.Status, "Issued")))
     await SnapshotLines(Tx, Rx.Id)
     return Rx
   })
 }
 ```
 
-`DoseAmount` travels as a string in JSON (`"2.500"`) unless the project already sends it as a number.
+The old prescription is locked by its `UPDATE` before the dispensed-lines check, so a dispense of it either committed before (and is checked) or waits and then sees `Superseded`. `DoseAmount` travels as a string in JSON (`"2.500"`) unless the project already sends it as a number.
 
 Other stacks: `decimal`/`Decimal` types for the dose; same conditional status updates.
 

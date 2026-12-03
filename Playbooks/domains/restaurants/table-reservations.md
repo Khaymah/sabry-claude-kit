@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Tables (BranchId, Code, MinCovers, MaxCovers, Combinable)` and `Reservations (TenantId, BranchId, BusinessDate, PartySize, StartsAt, EndsAt, Status, CustomerPhoneE164, Version)`.
-- `ReservationTables (ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Booked','Seated'))` (`domains/booking/double-booking.md`).
+- `ReservationTables (ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Held','Booked','Seated'))` (`domains/booking/double-booking.md`); `Held` (deposit pending, Advanced) occupies the table like a booking.
 - A table or combination fits only if `MinCovers <= PartySize <= MaxCovers`; checked on the server at assignment.
 - Times are stored as `timestamptz`; slots are defined in `Africa/Cairo` local time (`backend/data/time-zones.md`).
 - Every query filters `TenantId` and `BranchId`; a host sees only his branch.
@@ -31,7 +31,7 @@
 - No-show: a job marks `Booked` reservations `NoShow` when `StartsAt + Grace` (default 15 min) has passed and not seated, frees their tables and slot covers, and records it on the customer.
 - Walk-ins are reservations with `Source = 'WalkIn'` and `StartsAt = now()`, so they go through the same constraint.
 - Party size change at arrival re-checks the fit; a larger party with no fitting table → the host chooses a combo or `409 NO_TABLE_FITS`.
-- One active booking per phone per branch per business date by default: unique `(BranchId, CustomerPhoneE164, BusinessDate) WHERE "Status" IN ('Booked','Seated')`, to stop duplicate online bookings. `BusinessDate` is a stored column set on the server from the branch's local date.
+- One active booking per phone per branch per business date by default: unique `(BranchId, CustomerPhoneE164, BusinessDate) WHERE "Status" IN ('Held','Booked','Seated')`, to stop duplicate online bookings. `BusinessDate` is a stored column set on the server from the branch's local date.
 
 ### Advanced — adds
 
@@ -47,7 +47,7 @@
 | Booking 20:00–21:45 and another on the same table at 21:45 | Allowed: `[)` ranges touch, no overlap |
 | Ramadan iftar at sunset 17:12 on that date | Slot start comes from the branch's iftar setting per date, not a fixed 17:00 |
 | Booking at 23:30 with a 150-minute turn | Ends 02:00 next day; still one range; reports use the branch business date |
-| Customer arrives 20 minutes late, grace 15 | Already `NoShow` by the job; host can re-seat as a walk-in if a table is free |
+| Customer arrives 20 minutes late, grace 15 | If the no-show job already ran, the booking is `NoShow` and its table freed: the host seats them as a walk-in if a table is free; if not yet, the guarded `Booked → Seated` succeeds and the job later skips it |
 | No-show job runs twice | Guarded `WHERE "Status" = 'Booked'`: second run changes nothing; covers decremented once |
 | Same phone books 19:00 and 19:30 online | Second is `409 DUPLICATE_BOOKING` by the partial unique index |
 | Data at 100×: 200 branches, 50,000 bookings on a Ramadan evening | Gist index per table range; slot counters per branch; availability reads covers counters, not bookings |

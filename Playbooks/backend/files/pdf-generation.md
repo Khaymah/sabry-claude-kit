@@ -53,7 +53,7 @@
 | Amount `1234567` piasters on an `ar-EG` invoice | Formatted from the integer as 12,345.67 EGP in Arabic-Indic digits with Arabic separators (or Latin digits if the owner chose them); never a float conversion |
 | Another tenant's `DocumentId` | `404` |
 | Data at 100×: 10k invoices at month-end close | Jobs queued with bounded concurrency per worker, one browser per worker, stored by hash; the web process is never involved |
-| Twice / parallel: two requests for the same invoice PDF at once | The unique `Documents` row lets one insert win; the other reads the existing row; the render job is keyed by `DocumentId` and exits when `Status` is already `Ready`: one render, both get the same file |
+| Twice / parallel: two requests for the same invoice PDF at once | The unique `Documents` row lets one insert win and only that request enqueues the render job (`singletonKey = Pdf:<DocumentId>` on an `exclusive`-policy queue); the other reads the existing row and polls; a retried job exits when `Status` is already `Ready`: one render, both get the same file |
 
 ## Example — Standard, Bun + Playwright
 

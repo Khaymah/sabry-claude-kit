@@ -51,7 +51,7 @@
 | Reduce from 10 to 5 seats with 8 users | Takes effect next period as `PendingSeatLimit`; at renewal the tenant becomes over limit with 8 users, all keep access |
 | Removing the only owner | `409 LAST_OWNER` |
 | Old tenants with memberships but no `SeatsUsed` value | Migration counts them by the rule; tenants already over become over limit, nobody locked out |
-| Data at 100×: tenant with 20k members, SCIM sync adds 500 | Each add is one conditional increment; batch rejected at the first failure with the count that fit, or partial per the owner's rule |
+| Data at 100×: tenant with 20k members, SCIM sync adds 500 | One conditional increment of 500 (`"SeatsUsed" + 500 <= "SeatLimit"`) in the same transaction as the inserts; not enough seats → nothing added, response says how many would fit; partial adds only if the owner chose them |
 | Twice / parallel: admin clicks "remove user" twice | `UPDATE … WHERE "Status" = 'active' RETURNING`; the second matches no row and does not decrement again |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -19,7 +19,7 @@
 - Money in `bigint` piasters; percentages in basis points (`8000` = 80%) (`backend/data/money.md`). Every query filters by `TenantId`.
 - `PatientPolicies(PatientId, PayerId, PlanId, MemberNo, ValidFrom date, ValidTo date)`; coverage applies when the **date of service** in `Africa/Cairo` is within the validity, not the booking or claim date.
 - Each invoice line stores `PayerShareMinor` and `PatientShareMinor` with `CHECK (PayerShareMinor + PatientShareMinor = TotalMinor)` and the coverage snapshot used (`CoverageBps`, `CoPayMinor`, `PlanVersion`).
-- The patient share is what reception collects at the visit (`visit-billing.md`); the payer share becomes a receivable on a claim.
+- The patient share is what reception collects at the visit (`visit-billing.md`): the invoice keeps `PatientDueMinor` = sum of the lines' patient shares, and the overpayment check uses it instead of `TotalMinor`. The payer share becomes a receivable on a claim.
 
 ### Standard — adds
 
@@ -70,7 +70,7 @@ export async function ApplyAnnualCap(Tx: TTx, TenantId: string, PolicyId: string
   const Left = Usage.CapMinor - Usage.UsedMinor
   const Granted = Wanted < Left ? Wanted : Left > 0n ? Left : 0n
   if (Granted > 0n) await Tx.update(CoverageUsage).set({ UsedMinor: sql`${CoverageUsage.UsedMinor} + ${Granted}` })
-    .where(eq(CoverageUsage.Id, Usage.Id))
+    .where(and(eq(CoverageUsage.TenantId, TenantId), eq(CoverageUsage.Id, Usage.Id)))
   return Granted
 }
 ```

@@ -46,8 +46,8 @@
 | Case | Expected behaviour |
 |---|---|
 | Contact in the segment twice (two contacts, same email) | One recipient row; unique `(CampaignId, EmailNormalized)` |
-| Contact unsubscribes while the campaign is sending | Their pending row is skipped at the batch re-check and marked `skipped_unsubscribed` |
-| Worker crashes after the provider accepted a batch but before rows were marked | Retry sends with the same idempotency key per row; providers without keys: rows are marked `sending` with the claim time, and stale `sending` rows are reconciled against the provider log before resending |
+| Contact unsubscribes while the campaign is sending | Their pending row is skipped at the batch re-check and marked `skipped` with reason `unsubscribed` |
+| Worker crashes after the provider accepted a batch but before rows were marked | Rows stay `sending` with `ClaimedAt`; a sweeper re-queues stale `sending` rows; the resend carries the recipient row id as the provider idempotency key, so nobody gets two; for a provider without keys, stale rows are reconciled against the provider log before any resend |
 | Provider returns `429` on batch 37 of 200 | Batch retried with backoff; earlier batches untouched; campaign stays `sending` |
 | Owner pauses mid-send | Status `paused`; workers check status before each batch and stop; resume continues from pending rows |
 | Campaign scheduled for 10:00 Cairo, server in UTC | Starts at 08:00Z in winter and 07:00Z in summer (Egypt has DST again since 2023); the zone decides, never a fixed offset |

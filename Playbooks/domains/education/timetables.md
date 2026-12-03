@@ -24,9 +24,9 @@
 ### Standard — adds
 
 - Changing the timetable from a date closes affected entries (`ValidTo = date`) and inserts new ones, in one transaction; past entries and the sessions already held stay.
-- Sessions are materialised for the term from entries and `Periods`, minus school holidays (`Holidays(Date, Scope)`), with unique `(EntryId, SessionDate)`; regeneration after a change deletes only future `Scheduled` sessions with no attendance and inserts the new ones with `ON CONFLICT DO NOTHING`.
+- Sessions are materialised for the term from entries and `Periods`, minus school holidays (`Holidays(Date, Scope)`), with unique `(EntryId, SessionDate)`; regeneration after a change deletes only future `Scheduled` sessions with no attendance and inserts the new ones with `ON CONFLICT ("EntryId", "SessionDate") DO NOTHING` (a named target, so no other unique violation is silently swallowed).
 - A session with attendance already marked is never deleted by regeneration; it stays and is reported.
-- One-day substitution changes `TeacherId` on that session only (`SubstituteFor` keeps the original); the conflict check runs against the substitute's sessions on that date.
+- One-day substitution changes `TeacherId` on that session only (`SubstituteFor` keeps the original); the transaction locks the substitute's teacher row (`FOR UPDATE`) before checking their sessions in that period on that date, so two substitutions for one teacher cannot both pass; a clash → `409 TIMETABLE_CONFLICT`.
 - Holidays added mid-term cancel the matching future sessions (`Status = 'Cancelled'`), which attendance excludes (`domains/education/attendance.md`).
 - Period times use the school zone (`Africa/Cairo`); session `StartsAt` is built per date from local time, so DST does not move a 08:00 lesson.
 
@@ -62,7 +62,7 @@ export async function ReplaceEntry(Ctx: TCtx, EntryId: string, FromDate: string,
         .where(and(eq(TimetableEntries.TenantId, Ctx.TenantId), eq(TimetableEntries.Id, EntryId), lt(TimetableEntries.ValidFrom, FromDate), or(isNull(TimetableEntries.ValidTo), gt(TimetableEntries.ValidTo, FromDate))))
         .for("update")
       if (!Old) throw new AppError("NOT_FOUND", 404)
-      await Tx.update(TimetableEntries).set({ ValidTo: FromDate }).where(eq(TimetableEntries.Id, Old.Id))
+      await Tx.update(TimetableEntries).set({ ValidTo: FromDate }).where(and(eq(TimetableEntries.TenantId, Ctx.TenantId), eq(TimetableEntries.Id, Old.Id)))
       const [New] = await Tx.insert(TimetableEntries).values({ ...PickEntry(Old), ...Changes, ValidFrom: FromDate, ValidTo: Old.ValidTo }).returning()
       await Tx.delete(Sessions).where(and(
         eq(Sessions.TenantId, Ctx.TenantId), eq(Sessions.EntryId, Old.Id), gte(Sessions.SessionDate, FromDate),

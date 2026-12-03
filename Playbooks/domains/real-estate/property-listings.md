@@ -62,9 +62,9 @@ export async function ApproveRevision(TenantId: string, ListingId: string, Revis
       .where(and(eq(ListingRevisions.ListingId, ListingId), eq(ListingRevisions.Id, L.PendingRevisionId!), eq(ListingRevisions.RevisionNo, RevisionNo)))
     if (!Rev) throw new AppError("REVISION_CHANGED", 409)
     const Old = L.PublishedRevisionId ? await GetRevision(Tx, L.PublishedRevisionId) : null
-    await Tx.update(ListingRevisions).set({ Status: "Approved", ReviewedBy: ModeratorId }).where(eq(ListingRevisions.Id, Rev.Id))
+    await Tx.update(ListingRevisions).set({ Status: "Approved", ReviewedBy: ModeratorId }).where(and(eq(ListingRevisions.ListingId, ListingId), eq(ListingRevisions.Id, Rev.Id)))
     await Tx.update(Listings).set({ Status: "Published", PublishedRevisionId: Rev.Id, PendingRevisionId: null, PublishedAt: L.PublishedAt ?? sql`now()` })
-      .where(eq(Listings.Id, ListingId))
+      .where(and(eq(Listings.TenantId, TenantId), eq(Listings.Id, ListingId)))
     if (!Old || Old.Fields.PriceMinor !== Rev.Fields.PriceMinor) {
       await Tx.insert(ListingPriceChanges).values({ TenantId, ListingId, OldMinor: Old?.Fields.PriceMinor ?? null, NewMinor: Rev.Fields.PriceMinor })
     }

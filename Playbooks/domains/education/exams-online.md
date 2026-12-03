@@ -66,6 +66,7 @@ export async function SaveAnswer(Ctx: TCtx, AttemptId: string, QuestionId: strin
     WHERE A."Id" = ${AttemptId} AND A."TenantId" = ${Ctx.TenantId} AND A."StudentId" = ${Ctx.StudentId}
       AND A."Status" = 'InProgress' AND now() <= A."DeadlineAt" + interval '10 seconds'
       AND EXISTS (SELECT 1 FROM "AttemptQuestions" Q WHERE Q."AttemptId" = A."Id" AND Q."QuestionId" = ${QuestionId})
+    FOR SHARE OF A
     ON CONFLICT ("AttemptId", "QuestionId") DO UPDATE
       SET "Response" = EXCLUDED."Response", "ClientSeq" = EXCLUDED."ClientSeq", "SavedAt" = now()
       WHERE "Answers"."ClientSeq" < EXCLUDED."ClientSeq"
@@ -79,7 +80,7 @@ export async function SaveAnswer(Ctx: TCtx, AttemptId: string, QuestionId: strin
 }
 ```
 
-No row back with an open attempt means an older `ClientSeq`: not an error, the newer answer is kept.
+No row back with an open attempt means an older `ClientSeq`: not an error, the newer answer is kept. `FOR SHARE OF A` makes a save that races the final submit wait for it and then see `Submitted`, so no answer lands after submission.
 
 Other stacks: the same single conditional upsert; never read the attempt, check time in code, then write.
 

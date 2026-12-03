@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Default statuses: `trialing → active → past_due → suspended → canceled`, plus `active → canceled` at period end. Anything else is rejected.
+- Default statuses: `trialing → active → past_due → suspended → canceled`, plus `active → canceled` at period end, and `trialing → expired → active` for a trial that ended unpaid (`domains/saas/trials.md`). Anything else is rejected.
 - Cancel sets `CancelAtPeriodEnd = true`; access continues to `CurrentPeriodEnd`; the billing run flips it to `canceled` instead of renewing. Immediate cancel is a separate, explicit action.
 - Billing run lists due ids in batches, then each per-subscription transaction re-selects its row with `FOR UPDATE SKIP LOCKED`, re-checks status and due time, and reads `CancelAtPeriodEnd` only after the lock; one transaction per subscription so one failure does not roll back the rest (`backend/reliability/background-jobs.md`).
 - Period end is computed from the previous `CurrentPeriodEnd`, never from `now()`, so a late run does not shift the cycle. Month math clamps the day (Jan 31 + 1 month = Feb 28/29) and keeps an `AnchorDay` so March goes back to 31.

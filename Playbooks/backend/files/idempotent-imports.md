@@ -29,7 +29,7 @@
 - `AllOrNothing` above what one transaction can hold (default 50k rows) stages rows into `ImportRows` first and applies with one set-based statement inside one transaction, with a statement timeout; otherwise the type must use `ValidRowsOnly`.
 - `ImportChanges(ImportId, EntityId, Action, Before jsonb)` lets a revert restore updated rows and delete created ones; revert is refused for rows changed after the import (`409 CHANGED_SINCE_IMPORT` per row in the report).
 - The file is re-validated against current data at apply time, not only at preview (a product deleted between preview and confirm becomes a row error).
-- One applying import per tenant and type: partial unique index `Imports(TenantId, Type) WHERE "Status" = 'Applying'`, so a second confirm while another import of that type applies gets `409 IMPORT_IN_PROGRESS`. A pg-boss `singletonKey` alone does not enforce this: it deduplicates only on queues created with a `short`, `singleton`, `stately` or `exclusive` policy, and dropping the second job would leave its import stuck.
+- One import in progress per tenant and type, with the partial unique index of `backend/files/import-export.md` (`Imports(TenantId, Type) WHERE "Status" IN ('Validating', 'Applying')`): a different file uploaded or confirmed while another of that type is in progress gets `409 IMPORT_IN_PROGRESS`. A pg-boss `singletonKey` alone does not enforce this: it deduplicates only on queues created with a `short`, `singleton`, `stately` or `exclusive` policy, and dropping the second job would leave its import stuck.
 
 ### Advanced — adds
 
@@ -61,9 +61,13 @@ export async function StartImport(Ctx: TCtx, Type: TImportType, FileId: string) 
     .values({ TenantId: Ctx.TenantId, Type, FileId, FileHash: Hash, Policy: ImportPolicies[Type], Status: "Validating", LastRow: 1 })
     .onConflictDoNothing()
     .returning()
-  if (!Created) return GetImportByHash(Ctx.TenantId, Type, Hash)
-  await Boss.send("Imports.Validate", { ImportId: Created.Id })
-  return Created
+  if (Created) {
+    await Boss.send("Imports.Validate", { ImportId: Created.Id })
+    return Created
+  }
+  const Existing = await GetImportByHash(Ctx.TenantId, Type, Hash)
+  if (!Existing) throw new AppError("IMPORT_IN_PROGRESS", 409)
+  return Existing
 }
 
 export async function ApplyChunk(ImportId: string, Rows: TStagedRow[]) {

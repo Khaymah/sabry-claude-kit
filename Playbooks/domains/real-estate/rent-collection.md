@@ -61,7 +61,7 @@ export async function GenerateCharges(Tx: TTx, TenantId: string, Today: string) 
     SELECT L."TenantId", L."Id", P."PeriodStart", P."PeriodEnd", P."DueDate", P."AmountMinor", 0
     FROM "Leases" L
     CROSS JOIN LATERAL "NextRentPeriods"(L."Id", ${Today}::date, 7) P
-    WHERE L."TenantId" = ${TenantId} AND L."Status" = 'Active'
+    WHERE L."TenantId" = ${TenantId} AND L."Status" IN ('Active', 'Upcoming')
     ON CONFLICT ("LeaseId", "PeriodStart") DO NOTHING`)
 }
 

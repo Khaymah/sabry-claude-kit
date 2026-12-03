@@ -18,7 +18,7 @@
 
 - Every admin query filters by `TenantId`; issuing needs `Certificates.Issue`.
 - `Certificates(TenantId, Serial, VerifyCode, StudentId, HolderNameAr, HolderNameEn, CourseTitle, GradeText, CompletedOn date, IssuedOn date, IssuedBy, Status: Issued | Superseded | Revoked, SupersedesId, RevokedAt, RevokedReason, PdfFileId, PdfSha256)`; the holder and course fields are copied at issue and never updated.
-- Eligibility is checked on the server at issue: enrollment `Completed`, published final grade passing (`domains/education/grading.md`), attendance threshold if the course has one, no unpaid balance if the owner requires it. A failed rule → 409 `NOT_ELIGIBLE` listing the reasons.
+- Eligibility is checked on the server at issue: enrollment still `Enrolled` (not `Dropped` or `Withdrawn`) in a course run that has ended, published final grade passing (`domains/education/grading.md`), attendance threshold if the course has one, no unpaid balance if the owner requires it. A failed rule → 409 `NOT_ELIGIBLE` listing the reasons.
 - One active certificate per `(StudentId, CourseRunId)`: partial unique index `WHERE "Status" = 'Issued'`.
 
 ### Standard — adds

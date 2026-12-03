@@ -65,13 +65,13 @@ export async function ApplyOps(Device: TDevice, Ops: TOp[]) {
         .values({ OpId: Op.OpId, DeviceId: Device.Id, DeviceSeq: Op.DeviceSeq, PayloadHash: Hash, TenantId: Device.TenantId })
         .onConflictDoNothing().returning()
       if (!Claimed) {
-        const [Prev] = await Tx.select().from(SyncedOps).where(eq(SyncedOps.OpId, Op.OpId))
-        if (Prev.PayloadHash !== Hash) throw new AppError("OP_CONFLICT", 409, { OpId: Op.OpId })
+        const [Prev] = await Tx.select().from(SyncedOps).where(and(eq(SyncedOps.TenantId, Device.TenantId), eq(SyncedOps.OpId, Op.OpId)))
+        if (!Prev || Prev.PayloadHash !== Hash) throw new AppError("OP_CONFLICT", 409, { OpId: Op.OpId })
         return Prev.Result
       }
       const Outcome = await Tx.transaction((Sp) => ApplyOne(Sp, Device, Op))
         .catch((E) => (E instanceof AppError && E.Status < 500 ? { Rejected: E.Code } : Promise.reject(E)))
-      await Tx.update(SyncedOps).set({ Result: Outcome }).where(eq(SyncedOps.OpId, Op.OpId))
+      await Tx.update(SyncedOps).set({ Result: Outcome }).where(and(eq(SyncedOps.TenantId, Device.TenantId), eq(SyncedOps.OpId, Op.OpId)))
       return Outcome
     })
     AppliedUpTo = Op.DeviceSeq

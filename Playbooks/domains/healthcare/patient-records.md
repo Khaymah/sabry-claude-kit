@@ -50,7 +50,7 @@ Health data is sensitive: a production system storing clinical notes starts at S
 | Access-log insert fails (disk, constraint) | The clinical response is not sent: 500 and an alert; never served unlogged |
 | Patient asks to delete their file | Account and contact preferences anonymised; clinical entries kept under the retention class; the reply states this |
 | Two duplicate patient files merged, then a visit is booked on the old id | Old id resolves to `MergedIntoId`; the booking attaches to the surviving patient |
-| Two doctors edit the same draft | Second save gets `409 EDIT_CONFLICT` with the current draft (`Version`) |
+| The author saves the same draft from two tabs | `UPDATE … WHERE "Version" = $v`: the second save gets `409 EDIT_CONFLICT` with the current draft; another doctor saving it gets 403 (drafts are author-only) |
 | Old free-text notes imported from paper or a previous system | Imported as signed entries with `AuthorId` = the importing user and `Kind = 'Imported'`, dated with their original date |
 | Export of a patient's full file | Runs as a job, logged as one `Export` action with the requester, delivered by private expiring link |
 | Data at 100×: access log with hundreds of millions of rows | Partitioned by month; queries by `(TenantId, PatientId, At)` or `(TenantId, UserId, At)`; never unbounded |

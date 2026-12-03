@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Statuses: `trialing → active` (paid), `trialing → expired` (no payment), `expired → active` (pays later). Transitions through the single status function with `UPDATE … WHERE "Status" = $from RETURNING`.
+- Statuses: `trialing → active` (paid), `trialing → expired` (no payment), `expired → active` (pays later). `expired` is added to the subscription transition map of `domains/billing/subscriptions.md` (or the project's own "trial ended" status is used); transitions go through that single status function with `UPDATE … WHERE "Status" = $from RETURNING`.
 - End-of-trial job runs often (default every 15 minutes), selects `trialing` rows past `TrialEndsAt` with `FOR UPDATE SKIP LOCKED`, and converts or expires each in its own transaction.
 - With a card on file: conversion charges the first period through the billing run, idempotent per `(SubscriptionId, PeriodStart)` (`domains/billing/subscriptions.md`); a failed charge moves to `past_due` and dunning (`domains/billing/dunning.md`), not to `expired`.
 - Without a card: `expired`, read-only, upgrade prompt. "Pay now" during the trial ends the trial immediately and starts the paid period from now unless the owner chose "keep the free days".

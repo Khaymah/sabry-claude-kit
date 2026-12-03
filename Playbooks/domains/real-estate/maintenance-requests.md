@@ -72,7 +72,7 @@ export async function ResumeFromResident(Tx: TTx, TenantId: string, TicketId: st
     Status: "InProgress", PausedAt: null,
     ResponseDueAt: Calendar.AddBusinessMinutes(T.ResponseDueAt, Paused),
     ResolveDueAt: Calendar.AddBusinessMinutes(T.ResolveDueAt, Paused),
-  }).where(eq(Tickets.Id, TicketId))
+  }).where(and(eq(Tickets.TenantId, TenantId), eq(Tickets.Id, TicketId)))
 }
 ```
 

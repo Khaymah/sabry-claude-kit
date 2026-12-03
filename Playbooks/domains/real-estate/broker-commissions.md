@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `CommissionShares (CommissionId, PartyId, ShareBps, AmountMinor)`: `SUM(ShareBps) = 10000` checked at the edge (400) and by the writing transaction; the rounding remainder goes to the party the agreement names, else the lead broker, so shares sum exactly to `TotalMinor`.
-- Tranches: `CommissionTranches (ShareId, TrancheNo, MilestoneBps, AmountMinor, Status)`, e.g. 50% when the down payment clears, 50% when 20% of the price is collected. A job (or the payment-cleared event) moves a tranche `Pending → Payable` when cleared collections reach its milestone; unique `(ShareId, TrancheNo)`.
+- Tranches: `CommissionTranches (TenantId, ContractId, ShareId, PartyId, TrancheNo, MilestoneBps, AmountMinor, Status, PayableAt)`, e.g. 50% when the down payment clears, 50% when 20% of the price is collected. A job (or the payment-cleared event) moves a tranche `Pending → Payable` when cleared collections reach its milestone; unique `(ShareId, TrancheNo)`.
 - Payable tranches write a `+` entry to the party's `CommissionEntries`; payouts consume the balance (`domains/fintech/payouts.md`).
 - Clawback on cancellation (from the `ContractCancelled` event, `domains/real-estate/contracts.md`): `Pending` tranches become `Void`; already paid amounts within the clawback window become a `−` entry with `ReferenceType = 'Clawback'`, unique per `(ShareId, ContractId)`. The balance may go negative and is netted from the next payout; it is never deducted from another broker.
 - A price amendment writes an `Adjustment` entry for the difference per share; the original entries stay.

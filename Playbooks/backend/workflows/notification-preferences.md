@@ -2,7 +2,7 @@
 
 - **Situation:** the "notification settings" screen, a matrix of types by channel (in-app, push, email, SMS, WhatsApp), mandatory messages users cannot turn off, unsubscribe link in emails, quiet hours that urgent alerts ignore, tenant admins setting defaults, "قفلت الاشعارات وبرضه بتوصل".
 - **Skip when:** there is one channel and no settings. Fan-out, delivery, dedupe and quiet-hour deferral at send time live in `domains/messaging/notifications.md`; this file covers how preferences are stored, resolved and changed.
-- **Decision:** store only overrides (`NotificationPreferences(UserId, Category, Channel, Enabled)`) and resolve each send in a fixed order: mandatory category → user override → tenant default → system default from the category catalog in code; quiet hours are a per-user local window that only non-urgent categories respect. Names and defaults are for projects with none; the owner's list of mandatory categories and existing settings win. Tenant filter, session-derived `UserId` and validation at the edge are absolute.
+- **Decision:** store only overrides (`NotificationPreferences(TenantId, UserId, Category, Channel, Enabled)`, unique on all but `Enabled`) and resolve each send in a fixed order: mandatory category → user override → tenant default → system default from the category catalog in code; quiet hours are a per-user local window that only non-urgent categories respect. Names and defaults are for projects with none; the owner's list of mandatory categories and existing settings win. Tenant filter, session-derived `UserId` and validation at the edge are absolute.
 
 ## Levels
 
@@ -50,7 +50,7 @@
 | Quiet start equals end (both 00:00) | Treated as no quiet hours; validation rejects it with a hint, or the UI disables the window |
 | `PUT` body with `UserId` of someone else | Ignored or `400`; the session user is the only target |
 | Data at 100×: 5M users × 20 categories × 5 channels | Overrides only (most users have none); resolution is one indexed query per batch of recipients, not per user |
-| Twice / parallel: settings saved from two devices at once | Each change is an upsert on `(UserId, Category, Channel)`; last write per cell wins, no duplicate rows, no lost cells from the other device |
+| Twice / parallel: settings saved from two devices at once | Each change is an upsert on `(TenantId, UserId, Category, Channel)`; last write per cell wins, no duplicate rows, no lost cells from the other device |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -74,7 +74,7 @@ Me.put("/notification-preferences", async (c) => {
   if (Locked.length) throw new AppError("PREFERENCE_LOCKED", 400, { Locked })
   await Db.insert(NotificationPreferences)
     .values(Changes.map((P) => ({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, ...P })))
-    .onConflictDoUpdate({ target: [NotificationPreferences.UserId, NotificationPreferences.Category, NotificationPreferences.Channel], set: { Enabled: sql`excluded."Enabled"` } })
+    .onConflictDoUpdate({ target: [NotificationPreferences.TenantId, NotificationPreferences.UserId, NotificationPreferences.Category, NotificationPreferences.Channel], set: { Enabled: sql`excluded."Enabled"` } })
   return c.json(await ResolvedMatrix(Ctx))
 })
 ```

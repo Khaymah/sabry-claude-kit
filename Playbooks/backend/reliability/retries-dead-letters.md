@@ -88,12 +88,11 @@ export async function RecordDeadLetter(Queue: string, Job: Job<unknown>, Err: un
 await Boss.createQueue("Sms.Send", { retryLimit: 8, retryBackoff: true, retryDelay: 30, retryDelayMax: 3600, expireInSeconds: 300, deadLetter: "Sms.Send.Dead" })
 await Boss.work("Sms.Send", Handle("Sms.Send", SendSms))
 await Boss.work("Sms.Send.Dead", { includeMetadata: true }, async ([Dead]) => {
-  const Failed = Dead.sourceId ? await Boss.getJobById("Sms.Send", Dead.sourceId) : null
-  await RecordDeadLetter("Sms.Send", { ...Dead, id: Dead.sourceId ?? Dead.id }, Failed?.output ?? "RETRIES_EXHAUSTED", "Exhausted")
+  await RecordDeadLetter("Sms.Send", { ...Dead, id: Dead.sourceId ?? Dead.id }, Dead.sourceOutput ?? "RETRIES_EXHAUSTED", "Exhausted")
 })
 ```
 
-The dead-letter queue receives a copy of the payload of every job that exhausted its retries (expiry counts as a failed attempt); the original error stays on the source job, read through `sourceId`. Its worker moves them into `DeadLetters` under the original job id, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Written for pg-boss 12 (`import { PgBoss, type Job } from "pg-boss"`); on an older major, check the option names.
+The dead-letter queue receives a copy of the payload of every job that exhausted its retries (expiry counts as a failed attempt); with `includeMetadata` the copy carries `sourceId` (the failed job's id) and `sourceOutput` (its last error), so the source job need not still exist. Its worker moves them into `DeadLetters` under the original job id, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Written for pg-boss 12 (`import { PgBoss, type Job } from "pg-boss"`); on an older major, check the option names.
 
 Other stacks: BullMQ `failed` event plus a DLQ table; SQS and RabbitMQ have native DLQs, but keep the fingerprint grouping and audited replay.
 

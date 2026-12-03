@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - Slot computation from rules minus exceptions minus bookings lives in `domains/booking/availability.md`; repeating series in `domains/booking/recurring.md`. This file adds how clinic schedules are stored and changed.
-- `ScheduleRules(TenantId, DoctorId, BranchId, RoomId, Weekday, StartLocal time, EndLocal time, ValidFrom date, ValidTo date null, SlotMinutes)`. A change of hours from a date closes the old rule (`ValidTo`) and inserts a new one; rules are never edited in place once appointments were booked under them.
-- A rule that crosses midnight is two rows on two weekdays.
+- `ScheduleRules(TenantId, DoctorId, BranchId, RoomId, Weekday, StartMinute int, EndMinute int, ValidFrom date, ValidTo date null, SlotMinutes)`. A change of hours from a date closes the old rule (`ValidTo`) and inserts a new one; rules are never edited in place once appointments were booked under them.
+- `StartMinute`/`EndMinute` are minutes after local midnight (0–1440, `CHECK ("StartMinute" < "EndMinute")`). A rule that crosses midnight is two rows on two weekdays.
 - Leave and cancelled days are `ScheduleExceptions(DoctorId, Kind, FromAt, ToAt, Reason)` in `timestamptz`, entered as local dates and converted with the branch zone (`Africa/Cairo` default).
 - Every write checks the doctor and room belong to the caller's tenant and branch scope (`backend/auth/scoped-access.md`).
 
@@ -47,11 +47,11 @@
 | Leave 10–14 August added when 37 appointments exist | Sessions cancelled, 37 flagged and listed, one notification job per patient with a unique key; booking those days now returns 409 |
 | Leave entered as "until 14 August" | `ToAt` is the start of 15 August Cairo time, so the 14th is fully covered |
 | Rule 22:00–02:00 Thursday | Stored as Thursday 22:00–24:00 and Friday 00:00–02:00; both rows share the overlap checks |
-| Egypt DST change during a rule's validity | Sessions are built per date from local times, so a 17:00 clinic stays 17:00 local |
+| Egypt DST change during a rule's validity | Sessions are built per date by converting local date + `StartMinute` with the branch zone, so a 17:00 clinic stays 17:00 local |
 | Old rules overlapping before the constraint existed | Migration lists the conflicts for the owner; the constraint is added after they are resolved |
 | Doctor deactivated | Future sessions cancelled through the same leave flow; appointments flagged, never deleted |
-| Data at 100×: 500 doctors, 60-day horizon | Session job inserts in batches with `ON CONFLICT ("DoctorId", "BranchId", "SessionDate", "StartLocal") DO NOTHING`; index `(TenantId, BranchId, SessionDate)` for day views |
-| Twice / parallel: leave added while a patient books into that day | Leave takes `FOR UPDATE` on the affected sessions; the booking checks `Status = 'Open'` on the same row, so the booking either lands first and is flagged, or fails with 409 |
+| Data at 100×: 500 doctors, 60-day horizon | Session job inserts in batches with a unique index on `("TenantId", "DoctorId", "StartsAt")` and `ON CONFLICT DO NOTHING`; index `(TenantId, BranchId, StartsAt)` for day views |
+| Twice / parallel: leave added while a patient books into that day | Leave's `UPDATE` locks the affected session rows; the booking reads its session `FOR SHARE` and requires `Status = 'Open'`, so the booking either commits first and is flagged `NeedsReschedule`, or waits and then fails with `409 SESSION_CLOSED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -75,12 +75,17 @@ export async function AddLeave(Ctx: TCtx, Input: TLeaveInput) {
 }
 ```
 
+`EnqueueMany` writes outbox rows in `Tx`, so a rolled-back leave sends nothing; the `SingletonKey` dedupes only on a queue created with a non-`standard` policy (`backend/reliability/background-jobs.md`).
+
 The overlap constraints (hand-written migration):
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 ALTER TABLE "ScheduleRules" ADD CONSTRAINT "DoctorNoOverlap" EXCLUDE USING gist (
   "TenantId" WITH =, "DoctorId" WITH =, "Weekday" WITH =,
+  int4range("StartMinute", "EndMinute", '[)') WITH &&, daterange("ValidFrom", "ValidTo", '[)') WITH &&);
+ALTER TABLE "ScheduleRules" ADD CONSTRAINT "RoomNoOverlap" EXCLUDE USING gist (
+  "TenantId" WITH =, "RoomId" WITH =, "Weekday" WITH =,
   int4range("StartMinute", "EndMinute", '[)') WITH &&, daterange("ValidFrom", "ValidTo", '[)') WITH &&);
 ```
 

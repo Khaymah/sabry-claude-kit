@@ -18,7 +18,7 @@
 
 - Schedules live in the queue (`Boss.schedule(Name, Cron, Data, { tz: "Africa/Cairo" })`), stored once in the database; never `node-cron` or `setInterval` in every app instance, never system cron calling an HTTP endpoint.
 - The run computes its window from its `PeriodKey` and the zone (`backend/data/time-zones.md`), never from "now minus 24 hours".
-- `JobRuns(Name, TenantId, PeriodKey, Status, StartedAt, FinishedAt)` with a unique `(Name, TenantId, PeriodKey)`; the run claims its period with `INSERT … ON CONFLICT DO NOTHING RETURNING`, so a second run for the same period does nothing.
+- `JobRuns(Name, TenantId, PeriodKey, Status, StartedAt, FinishedAt)` with a unique `(Name, TenantId, PeriodKey)` declared `NULLS NOT DISTINCT` (PostgreSQL 15+; on older versions store a fixed platform id instead of `NULL`), since platform-wide runs have no tenant and plain unique indexes treat `NULL`s as different; the run claims its period with `INSERT … ON CONFLICT DO NOTHING RETURNING`, so a second run for the same period does nothing.
 - One run per schedule at a time: the queue created with `policy: "singleton"` (one active job) or `pg_try_advisory_xact_lock(hashtext(Name))`; a run that cannot take the lock exits and logs.
 - Business days and holidays come from a table (Egypt: Friday–Saturday weekend, official holidays and Ramadan hours vary by year), never from a hardcoded list.
 
@@ -45,7 +45,7 @@
 | Daily report at 00:30 on the last Friday of April | 00:30 does not exist that day; the cron library skips or shifts it; catch-up by `PeriodKey` still produces the day once. Better: schedule at 02:30 |
 | Job at 23:30 on the last Thursday of October | 23:30 happens twice; the second run finds the period claimed and does nothing |
 | "Yesterday" report runs at 02:00 Cairo (23:00 UTC the day before in summer, 00:00 UTC in winter) | Window = local day bounds of the `PeriodKey`; a UTC-date window would shift it |
-| Hourly job takes 70 minutes | The next tick finds the lock taken and exits; the following run catches up the skipped hour; never two at once |
+| Hourly job takes 70 minutes | The next tick cannot start while it runs (a `singleton` queue holds it until the first finishes; an advisory lock makes it exit); the hour's `PeriodKey` is still processed once by that run or the next catch-up; never two at once |
 | Three app instances started with the schedule code | The schedule row is stored once; one job per tick, not three |
 | Admin presses "run now" during the scheduled run | Same `singletonKey` and period claim: `409 JOB_RUNNING` or a no-op, never a second report |
 | Monthly invoices on a 31-day month and February | Run on the 1st at 03:00 for `PeriodKey` of the previous month; no `28-31` cron tricks |

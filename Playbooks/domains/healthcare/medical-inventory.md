@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Prescription for 20 tablets; box of 30 (3 strips of 10), `CanSplit` | 2 strips dispensed: movement of 20 base units from the earliest-expiry batch |
-| Same, `CanSplit = false` | 409 `PACK_NOT_SPLITTABLE`; the pharmacist dispenses one box with the doctor's approval on the line, or the prescription is replaced |
+| Same, `CanSplit = false` | 409 `PACK_NOT_SPLITTABLE`; dispensing never exceeds the line, so the doctor supersedes the prescription with 30 tablets (one box) and that is dispensed |
 | 20 tablets needed: 8 in batch A (expires next month), 30 in B | 8 from A, 12 from B; two dispense lines |
 | Second dispense of the same line after 15 of 20 were given | Max 5 more; 6 → 409 `DISPENSE_EXCEEDS_PRESCRIPTION` |
 | Batch expires today | Dispensable today, not tomorrow (date in `Africa/Cairo`) |
@@ -57,6 +57,7 @@
 
 ```ts
 export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: number) {
+  if (!Number.isInteger(Qty) || Qty <= 0) throw new AppError("QUANTITY_INVALID", 400)
   return db.transaction(async (Tx) => {
     const [Line] = await Tx.select().from(PrescriptionLines)
       .innerJoin(Prescriptions, eq(Prescriptions.Id, PrescriptionLines.PrescriptionId))
@@ -66,7 +67,7 @@ export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: num
     if (Line.Prescriptions.Status !== "Issued") throw new AppError(Line.Prescriptions.Status === "Superseded" ? "PRESCRIPTION_SUPERSEDED" : "PRESCRIPTION_NOT_ACTIVE", 409)
     const Base = await ToBaseUnits(Tx, Line.PrescriptionLines.DrugId, Unit, Qty)
     const [Done] = await Tx.select({ Sum: sql<number>`coalesce(sum(${DispenseLines.QuantityBase}), 0)::int` })
-      .from(DispenseLines).where(eq(DispenseLines.PrescriptionLineId, LineId))
+      .from(DispenseLines).where(and(eq(DispenseLines.TenantId, Ctx.TenantId), eq(DispenseLines.PrescriptionLineId, LineId)))
     if (Done.Sum + Base > Line.PrescriptionLines.QuantityBase) throw new AppError("DISPENSE_EXCEEDS_PRESCRIPTION", 409, { Left: Line.PrescriptionLines.QuantityBase - Done.Sum })
     const Picks = await PickFefo(Tx, Ctx.TenantId, Ctx.StoreId, Line.PrescriptionLines.DrugId, Base)
     await Tx.insert(DispenseLines).values(Picks.map((P) => ({ TenantId: Ctx.TenantId, PrescriptionLineId: LineId, BatchId: P.BatchId, QuantityBase: P.Quantity, DispensedBy: Ctx.UserId })))

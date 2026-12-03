@@ -19,7 +19,7 @@
 - Amounts are `bigint` piasters with `Currency` (`backend/data/money.md`); every query filters by `TenantId` and branch scope.
 - Each line stores `ServiceId`, snapshot `ServiceName`, `UnitPriceMinor`, `Quantity`, `DiscountMinor`, `TotalMinor`; changing the price list never changes existing invoices.
 - Paying and refunding are rows, never edits of an amount. `PaidMinor` cached on the invoice changes only in the same transaction as the payment row, by relative update.
-- Overpayment is refused: a payment above `TotalMinor - PaidMinor` is 409 unless the owner wants credit balances.
+- Overpayment is refused: a payment above `TotalMinor - PaidMinor` is `409 OVERPAYMENT` unless the owner wants credit balances. With insurance, the patient's ceiling is the sum of the lines' `PatientShareMinor`, not `TotalMinor` (`domains/healthcare/insurance-claims.md`).
 
 ### Standard — adds
 
@@ -71,7 +71,7 @@ export async function RecordPayment(Ctx: TCtx, InvoiceId: string, AmountMinor: b
     const Paid = Inv.PaidMinor + AmountMinor
     const [Row] = await Tx.update(Invoices)
       .set({ PaidMinor: sql`${Invoices.PaidMinor} + ${AmountMinor}`, Status: Paid === Inv.TotalMinor ? "Paid" : "PartiallyPaid" })
-      .where(eq(Invoices.Id, InvoiceId)).returning()
+      .where(and(eq(Invoices.TenantId, Ctx.TenantId), eq(Invoices.Id, InvoiceId))).returning()
     return Row
   })
 }

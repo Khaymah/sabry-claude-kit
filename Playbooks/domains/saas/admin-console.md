@@ -18,7 +18,7 @@
 
 - Staff accounts are separate from customer accounts (`StaffUsers`, or a platform flag that no tenant can grant); MFA required; sign-in from SSO when the company has one.
 - Admin routes live under their own prefix and middleware (`/admin/*`), on a separate host if possible; customer sessions are rejected there, staff sessions are rejected on customer routes except through impersonation.
-- Every action is a named endpoint (`ExtendTrial`, `ChangePlan`, `UnlockUser`, `IssueCredit`) with a Zod schema, a permission (`backend/auth/rbac.md`) and a required `Reason` (and ticket id if the project has tickets); missing reason → `422 REASON_REQUIRED`.
+- Every action is a named endpoint (`ExtendTrial`, `ChangePlan`, `UnlockUser`, `IssueCredit`) with a Zod schema, a permission (`backend/auth/rbac.md`) and a required `Reason` (and ticket id if the project has tickets); missing reason → `400 REASON_REQUIRED`.
 - Every action writes `AuditLogs` with `StaffId`, `TenantId`, action, before and after, reason, request id, in the same transaction (`backend/data/audit-log.md`). Reads of sensitive data (personal fields, payment details) are audited too.
 - Actions load the tenant explicitly by id and set the tenant context for the duration; no query in the console runs without either an explicit tenant or a platform-wide permission.
 
@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Support agent calls `ChangePlan` without the billing role | `403`; attempt audited |
-| Action submitted with an empty or one-word reason | `422 REASON_REQUIRED` (minimum length from settings) |
+| Action submitted with an empty or one-word reason | `400 REASON_REQUIRED` (minimum length from settings) |
 | Staff member approves their own risky request | `403`; a different approver is required |
 | Two staff extend the same trial at the same time | Each action is an atomic update with the expected current value; the second gets `409` with the new value |
 | Staff member is removed while logged in | All staff sessions revoked; next request `401` |
@@ -79,7 +79,7 @@ AdminRoutes.post("/tenants/extend-trial", AdminAction("trial.extend", "Trials.Ex
   z.object({ NewEndsAt: z.coerce.date() }), (Tx, Input) => ExtendTrial(Tx, Input.TenantId, Input.NewEndsAt)))
 ```
 
-A Zod failure maps to `422` through the project's error handler; `RequireStaff` rejects customer sessions and checks MFA.
+A Zod failure maps to `400 VALIDATION_FAILED` (or the project's validation status) through the error handler (`backend/api/error-format.md`), with a missing or short `Reason` reported as `REASON_REQUIRED`; `RequireStaff` rejects customer sessions and checks MFA.
 
 ## Verify
 

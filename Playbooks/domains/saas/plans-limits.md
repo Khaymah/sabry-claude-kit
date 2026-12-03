@@ -26,7 +26,7 @@
 
 - `Entitlements(TenantId)` = plan limits, then overrides, then add-ons; cached per tenant with invalidation on plan change (`backend/reliability/caching.md`), never cached across tenants.
 - Feature gates (`Feature.Reports`, `Feature.Api`) are boolean entitlements checked by middleware on the route; see `domains/saas/feature-flags.md` for rollout flags, which are a separate concern.
-- `TenantUsage(TenantId, Key, Used)` is the counter; a nightly job recounts from source tables and alerts on drift, correcting it only through the same locked path.
+- `TenantUsage(TenantId, Key, Used, Limit)` is the counter (`Limit` `NULL` = unlimited, copied from `Entitlements`); a nightly job recounts from source tables and alerts on drift, correcting it only through the same locked path.
 - Downgrade is allowed with usage above the new limits: the tenant becomes `OverLimit` for those keys, creates for those keys are blocked, reads, edits and deletes keep working, and the UI lists what to remove. Nothing is deleted or disabled automatically unless the owner chose that.
 - Warnings at 80%/100%, burst above a monthly limit and storage reserved at upload start sit on top of this counter and are owned by `backend/reliability/quotas-soft-limits.md`; this file does not repeat them.
 - Upgrade takes effect immediately after payment confirmation (`domains/billing/proration.md`); the counter's limit is refreshed in the same transaction as the plan change.

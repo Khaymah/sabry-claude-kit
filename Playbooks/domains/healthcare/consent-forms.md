@@ -22,7 +22,7 @@
 
 ### Standard — adds
 
-- `ConsentTemplates(Id, Code, Version, Language, Body, Status: Draft | Published | Retired, PublishedAt)`; unique `(TenantId, Code, Version, Language)`. Publishing freezes the body; edits make a new version.
+- `ConsentTemplates(Id, TenantId, Code, Version, Language, Body, Status: Draft | Published | Retired, PublishedAt)`; unique `(TenantId, Code, Version, Language)`. Publishing freezes the body; edits make a new version.
 - `Consents(Id, TenantId, PatientId, TemplateId, Scope: VisitId | ProcedureId | General, SignedBy: Patient | Guardian, GuardianName, GuardianRelation, Method: Tablet | Otp | Paper, SignatureFileId, DocumentFileId, DocumentSha256, SignedAt, ValidUntil null, WitnessUserId null)`.
 - `ConsentWithdrawals(ConsentId unique, WithdrawnAt, Reason, RecordedBy)`. A consent is valid when signed, `ValidUntil` is null or in the future, and no withdrawal row exists.
 - Starting a procedure that requires consent checks validity in the same transaction as the status change to `InProgress`; missing → 409 `CONSENT_REQUIRED`.
@@ -45,7 +45,7 @@
 | Consent age 18, patient is 17 years and 360 days on the signing date | Guardian signature required; 400 `GUARDIAN_REQUIRED` if `SignedBy = 'Patient'` |
 | Patient withdraws consent for photo use after photos were taken | Withdrawal row; photos already taken stay with the record per counsel's rule; new uploads tagged for marketing are refused |
 | Withdrawal while the procedure is in progress | Recorded with its time; the clinical team is alerted; the system does not cancel an in-progress procedure on its own |
-| Consent with `ValidUntil` yesterday, procedure today | 409 `CONSENT_EXPIRED`; sign again |
+| Consent with `ValidUntil` yesterday, procedure today | Not valid: 409 `CONSENT_REQUIRED`; the patient signs again |
 | Stored PDF hash does not match the file on re-check | Alert as tampering or storage corruption; the consent shows as unverifiable |
 | Paper consents from before the system | Imported with `Method = 'Paper'`, a scan and the date written on paper; valid for their stated scope |
 | Data at 100×: millions of consents | Validity check reads by `(TenantId, PatientId, TemplateId)` with the withdrawal joined by unique `ConsentId`; PDFs in object storage, not the database |
@@ -62,27 +62,29 @@ export async function StartProcedure(Ctx: TCtx, ProcedureId: string) {
       .for("update")
     if (!Proc) throw new AppError("PROCEDURE_STATE", 409)
     if (Proc.ConsentTemplateCode) {
-      const [Valid] = await Tx.select({ Id: Consents.Id }).from(Consents)
+      const Candidates = await Tx.select({ Id: Consents.Id }).from(Consents)
         .innerJoin(ConsentTemplates, eq(ConsentTemplates.Id, Consents.TemplateId))
-        .leftJoin(ConsentWithdrawals, eq(ConsentWithdrawals.ConsentId, Consents.Id))
         .where(and(
           eq(Consents.TenantId, Ctx.TenantId), eq(Consents.PatientId, Proc.PatientId),
           eq(ConsentTemplates.Code, Proc.ConsentTemplateCode),
           or(eq(Consents.ProcedureId, Proc.Id), eq(Consents.Scope, "General")),
           or(isNull(Consents.ValidUntil), gt(Consents.ValidUntil, sql`now()`)),
-          isNull(ConsentWithdrawals.ConsentId),
         ))
-        .limit(1).for("share", { of: Consents })
+        .for("share", { of: Consents })
+      const [Valid] = Candidates.length ? await Tx.select({ Id: Consents.Id }).from(Consents)
+        .leftJoin(ConsentWithdrawals, eq(ConsentWithdrawals.ConsentId, Consents.Id))
+        .where(and(eq(Consents.TenantId, Ctx.TenantId), inArray(Consents.Id, Candidates.map((C) => C.Id)), isNull(ConsentWithdrawals.ConsentId)))
+        .limit(1) : []
       if (!Valid) throw new AppError("CONSENT_REQUIRED", 409)
     }
     const [Row] = await Tx.update(Procedures).set({ Status: "InProgress", StartedAt: sql`now()`, StartedBy: Ctx.UserId })
-      .where(eq(Procedures.Id, Proc.Id)).returning()
+      .where(and(eq(Procedures.TenantId, Ctx.TenantId), eq(Procedures.Id, Proc.Id))).returning()
     return Row
   })
 }
 ```
 
-Withdrawal takes `FOR UPDATE` on the consent row before inserting its withdrawal, so it waits for the `FOR SHARE` above.
+Withdrawal takes `FOR UPDATE` on the consent row before inserting its withdrawal, so it waits for the `FOR SHARE` above. The withdrawal check is a second statement after the lock on purpose: a re-check after waiting on a lock does not re-read other tables, so a join in the locking query would miss a withdrawal committed meanwhile.
 
 Other stacks: same check inside the transaction that starts the procedure.
 

@@ -25,7 +25,7 @@
 
 - Evaluation order: `KillSwitch` → off for all; tenant override; plan entitlement if the flag is tied to a plan; percentage rollout; `DefaultOn`.
 - Percentage rollout uses `hash(FlagKey + TenantId) mod 10000 < RolloutBps`, so a tenant stays in or out as the percentage grows and different flags pick different tenants. Never `Math.random()` per request.
-- Evaluation result cached per `(TenantId, FlagKey)` for a short TTL (default 30 s) or invalidated on change; the kill switch bypasses the cache.
+- Evaluation result cached per `(TenantId, FlagKey)` for a short TTL (default 30 s); every flag change, and the kill switch above all, clears the cache on every instance at write time (pub/sub or `NOTIFY`), so it does not wait for the TTL.
 - A request evaluates each flag once and passes the result down, so one request never sees the feature half on.
 - Background jobs evaluate flags for the job's tenant at run time, not at enqueue time, unless the owner wants the enqueue-time decision.
 - Turning a feature off never deletes its data; data written while on stays and is reachable again when it is turned back on.
@@ -45,7 +45,7 @@
 |---|---|
 | Rollout raised from 10% to 20% | Every tenant in the 10% stays in; another 10% join; none drop out |
 | Tenant override "off" while rollout is 100% | Off for that tenant; override wins over rollout |
-| Kill switch on during an incident | Off for everyone within one request, cache ignored; tenant overrides ignored |
+| Kill switch on during an incident | Off for everyone from the next request on every instance (the write clears every cache); tenant overrides ignored |
 | Feature turned off while a user has the page open | Next API call returns `404`/`403 FEATURE_DISABLED`; the UI shows a refresh message, no data lost |
 | Job enqueued while on, runs after the flag turned off | Job checks at run time and exits without side effects (default) |
 | Unknown flag key in code (typo or removed flag) | Evaluates to off and logs a warning; tests catch keys missing from the constants |
@@ -83,7 +83,7 @@ export const RequireFeature = (FlagKey: TFlagKey) => createMiddleware(async (C, 
 
 - [ ] `[M]` Calling a disabled feature's endpoint directly returns 404/403, not only a hidden button.
 - [ ] `[S]` For 10,000 tenant ids, raising rollout from 1000 to 2000 bps keeps every earlier tenant enabled.
-- [ ] `[S]` Kill switch takes effect on the next request despite the cache.
+- [ ] `[S]` Kill switch takes effect on the next request on every instance, before the TTL ends.
 - [ ] `[S]` Every flag row has an owner and `RemoveBy`; the cleanup report lists the overdue ones.
 - [ ] `[A]` Exposure events are recorded once per tenant and flag.
 

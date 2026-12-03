@@ -23,9 +23,9 @@
 
 ### Standard — adds
 
-- Partial unique indexes `(TenantId, PhoneE164) WHERE NOT "IsDeleted"` and `(TenantId, EmailNormalized) WHERE NOT "IsDeleted"`; the index, not a prior `SELECT`, stops parallel creates (`backend/data/concurrency.md`).
+- Partial unique indexes `(TenantId, PhoneE164) WHERE NOT "IsDeleted" AND NOT "PhoneIsShared"` and `(TenantId, EmailNormalized) WHERE NOT "IsDeleted"`; the index, not a prior `SELECT`, stops parallel creates (`backend/data/concurrency.md`).
 - Several phones or emails per contact live in `ContactIdentifiers(TenantId, ContactId, Kind, Value)` with the unique index on `(TenantId, Kind, Value)`, so a second phone also blocks duplicates.
-- Merge = `MergeContacts(SurvivorId, LoserIds, FieldChoices)` in one transaction: lock all rows by `Id` order, copy chosen fields, move identifiers, re-point every child table (`Activities`, `Leads`, `Deals`, `Tasks`, `Orders`, `Notes`, `Attachments`) with `UPDATE … SET "ContactId" = Survivor WHERE "ContactId" = ANY(Losers)`, mark losers `IsDeleted` with `MergedIntoId`.
+- Merge = `MergeContacts(SurvivorId, LoserIds, FieldChoices)` in one transaction: lock all rows by `Id` order, mark losers `IsDeleted` with `MergedIntoId` first (so their phone and email leave the unique indexes), then copy chosen fields to the survivor, move identifiers, and re-point every child table (`Activities`, `Leads`, `Deals`, `Tasks`, `Orders`, `Notes`, `Attachments`) with `UPDATE … SET "ContactId" = Survivor WHERE "ContactId" IN (Losers)`.
 - Every table with a `ContactId` is in one list used by merge; a test fails when a new table references contacts and is not in it.
 - The merge writes an audit row with both ids and the before values of changed fields (`backend/data/audit-log.md`).
 - `GET /contacts/:id` of a merged loser answers with the survivor (`301`-style redirect field or the survivor's data), so old links and integrations keep working; chains are followed to the end.
@@ -44,7 +44,7 @@
 |---|---|
 | `010 1234 5678`, `+20 10 1234 5678`, `٠١٠١٢٣٤٥٦٧٨` | All normalise to `+201012345678` and match the same contact |
 | Same email with different case or spaces | Matches; stored raw for display, compared normalised |
-| Two contacts share one company phone (switchboard) | The owner may mark a number as shared; shared numbers are excluded from uniqueness and from auto-match |
+| Two contacts share one company phone (switchboard) | The owner may mark a number as shared (`PhoneIsShared`); shared numbers are left out of the unique index and of auto-match |
 | Merge A into B while C was already merged into A | C's `MergedIntoId` is updated to B in the same transaction; no chain points to a deleted survivor |
 | Merge where both contacts have an open lead in the same pipeline | Both leads move to the survivor and are flagged for review; they are not silently merged |
 | Merge a contact with itself, or with one from another tenant | `422 INVALID_MERGE`; another tenant's id is `404` |
@@ -65,7 +65,7 @@ export function NormalizePhoneEg(Raw: string): string {
 
 export async function MergeContacts(Tx: TTx, SurvivorId: string, LoserIds: string[], ActorId: string) {
   if (LoserIds.includes(SurvivorId)) throw new AppError("INVALID_MERGE", 422)
-  const Ids = [SurvivorId, ...LoserIds].sort()
+  const Ids = [...new Set([SurvivorId, ...LoserIds])].sort()
   const Rows = await Tx.select().from(Contacts)
     .where(and(inArray(Contacts.Id, Ids), ForTenant(Contacts))).orderBy(Contacts.Id).for("update")
   if (Rows.length !== Ids.length) throw new AppError("NOT_FOUND", 404)

@@ -81,7 +81,8 @@ export async function SubmitDraft(Ctx: TCtx, DraftId: string) {
     if (Draft.Status === "Submitted") return { RecordId: Draft.SubmittedRecordId }
     const Input = ApplicationCreateSchema.parse(FlattenSteps(UpgradeDraft(Draft)))
     const RecordId = await CreateApplication(Tx, Ctx, Input)
-    await Tx.update(Drafts).set({ Status: "Submitted", SubmittedRecordId: RecordId }).where(eq(Drafts.Id, DraftId))
+    await Tx.update(Drafts).set({ Status: "Submitted", SubmittedRecordId: RecordId })
+      .where(and(eq(Drafts.Id, DraftId), eq(Drafts.TenantId, Ctx.TenantId), eq(Drafts.Status, "Draft")))
     return { RecordId }
   })
 }
