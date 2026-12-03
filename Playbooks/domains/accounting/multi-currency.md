@@ -19,8 +19,8 @@
 - Amounts stay integers in each currency's own minor unit and exponent (`backend/data/money.md`); never add amounts of different currencies.
 - A document stores `Currency`, `TotalMinor` (document currency), `Rate`, `RateSource`, `RateDate` and `FunctionalTotalMinor`; the rate is frozen at issue and never re-read from today's table.
 - Rate stored as an exact decimal (`numeric(20,10)` or a scaled integer) meaning "functional units per 1 unit of document currency"; never a float, never inverted silently. The direction is in the column name (`RateToFunctional`).
-- Conversion to functional minor units rounds once per line (half-up unless the owner says otherwise); the document's functional total is the sum of converted lines, and any difference against converting the total goes to the `Rounding` account as one explicit line (`domains/accounting/journal-entries.md`).
-- Rate input validated at the edge: positive, within a sanity band against the previous rate for that pair (default ±20%), else 422 asking for confirmation.
+- Conversion to functional minor units rounds once per line (half-up unless the owner says otherwise); the document's functional total is the sum of converted lines, so no rounding line is needed. Only when the owner's rule converts the document total instead, the difference against the sum of lines goes to the `Rounding` account as one explicit line (`domains/accounting/journal-entries.md`).
+- Rate input validated at the edge: positive, within a sanity band against the previous rate for that pair (default ±20%), else 422 that a permitted role can override with an explicit confirmation (devaluations do move the rate more than that).
 
 ### Standard — adds
 
@@ -45,7 +45,7 @@
 | Payment in USD 60.00 then 40.00 on a USD 100.00 invoice | First clears 60% of the functional amount, rounded; the second clears exactly what is left |
 | Invoice in KWD (3 decimals) to an EGP tenant | Exponent from the table; 1.250 KWD is 1250 minor units, converted with that exponent |
 | Rate typed as 0.0205 (EGP→USD) instead of 48.75 | Fails the sanity band; 422 suggests the inverse |
-| No rate for Friday (bank holiday) | Use the latest rate before the date within the stated age (default 3 days); older → 422 |
+| No rate for a Friday (weekend) or a bank holiday | Use the latest rate before the date within the stated age (default 3 days); older → 422 |
 | Issued invoice, user changes the rate | 409: issued documents are immutable; credit note and reissue |
 | Old rows: foreign invoices stored only with an EGP total | Migrated with `Currency = EGP` and a note; never back-filled with a guessed rate |
 | Data at 100×: foreign-currency balances for 10k customers | Sum of `TxnAmountMinor` grouped by `(TenantId, PartyId, Currency)` on an index; or the per-period summary carries a currency column |

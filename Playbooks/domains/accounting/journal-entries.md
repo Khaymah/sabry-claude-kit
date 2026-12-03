@@ -52,7 +52,7 @@
 | Entry posted at 00:30 Cairo on 1 Jan (22:30 UTC on 31 Dec) | `EntryDate` is 1 Jan and belongs to the new year's counter |
 | Old rows: imported entries that do not balance | Migration lists them; fixed by a correcting entry, never by editing lines |
 | Data at 100×: 10M lines | Lines indexed `(TenantId, AccountId, EntryDate)`; reports read period balances, not raw lines (`domains/accounting/general-ledger.md`) |
-| Twice / parallel: two users reverse the same entry, or post the same draft | Unique on `ReversesEntryId` lets one win, the other gets 409; posting uses `UPDATE … WHERE "Status" = 'Draft'` so the draft gets one number |
+| Twice / parallel: two users reverse the same entry, or post the same draft | Unique on `ReversesEntryId` lets one win, the other gets 409; posting locks the draft row (`SELECT … WHERE "Status" = 'Draft' FOR UPDATE`), so the second waits, then finds it posted and gets 409; the draft gets one number |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -60,17 +60,19 @@
 type TLine = { AccountId: string; DebitMinor: bigint; CreditMinor: bigint; Memo?: string }
 
 export async function PostEntry(Tx: TTx, TenantId: string, EntryId: string, UserId: string, FiscalYear: number) {
+  const [Draft] = await Tx.select({ Id: JournalEntries.Id }).from(JournalEntries)
+    .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId), eq(JournalEntries.Status, "Draft")))
+    .for("update")
+  if (!Draft) throw new AppError("ENTRY_NOT_DRAFT", 409)
   const Lines = await Tx.select().from(JournalLines).where(and(eq(JournalLines.TenantId, TenantId), eq(JournalLines.EntryId, EntryId)))
   const Debit = Lines.reduce((S, L) => S + L.DebitMinor, 0n)
   const Credit = Lines.reduce((S, L) => S + L.CreditMinor, 0n)
   if (Lines.length < 2 || Debit !== Credit || Debit === 0n) throw new AppError("ENTRY_UNBALANCED", 422, { Debit: String(Debit), Credit: String(Credit) })
   await AssertPostable(Tx, TenantId, Lines.map((L) => L.AccountId))
   const Number = await NextNumber(Tx, TenantId, "Journal", FiscalYear)
-  const [Row] = await Tx.update(JournalEntries)
+  await Tx.update(JournalEntries)
     .set({ Status: "Posted", Number, PostedAt: new Date(), PostedBy: UserId })
-    .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId), eq(JournalEntries.Status, "Draft")))
-    .returning({ Id: JournalEntries.Id })
-  if (!Row) throw new AppError("ENTRY_NOT_DRAFT", 409)
+    .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId)))
 }
 
 export const ReverseLines = (Lines: TLine[]): TLine[] =>
@@ -81,7 +83,7 @@ export const ReverseLines = (Lines: TLine[]): TLine[] =>
 CREATE UNIQUE INDEX "JournalEntriesOneReversal" ON "JournalEntries" ("TenantId", "ReversesEntryId") WHERE "ReversesEntryId" IS NOT NULL;
 ```
 
-The draft's lines are read and checked under the same transaction that flips its status; if the draft was edited by another user after the read, its `Version` check (`backend/data/concurrency.md`) fails first.
+The draft row is locked `FOR UPDATE` before its lines are read; every edit of a draft's lines also updates the draft row (its `Version`, `backend/data/concurrency.md`), so an edit and a post of the same draft serialise and a second post sees `Posted` and gets 409.
 
 ## Verify
 

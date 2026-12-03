@@ -2,7 +2,7 @@
 
 - **Situation:** resignation or termination, final settlement (المخالصة النهائية), last month's pro-rata salary, paying out unused leave, end-of-service award, notice period, recovering loans, "حساب مستحقات الموظف اللي ماشي".
 - **Skip when:** leavers are handled by an external payroll bureau and we only record the exit date.
-- **Decision:** a final settlement is a payroll run of type `FinalSettlement` for one employment, built from the same calculators as the monthly run: salary to the last working day pro-rated by the tenant's stated method, unused leave from the leave ledger at that date, outstanding loans, and only the awards the contract or policy defines, with tax and insurance from the versioned tables; it follows the same `Draft → Approved → Locked` states and, once locked, the employment is closed and anything later is an off-cycle adjustment. Encashment rules, award formulas and notice rules are policy rows with effective dates, entered by the owner's HR or lawyer, never constants.
+- **Decision:** a final settlement is a payroll run of type `FinalSettlement` for one employment, built from the same calculators as the monthly run: salary to the last working day pro-rated by the tenant's stated method, unused leave from the leave ledger at that date, outstanding loans, and only the awards the contract or policy defines, with tax and insurance from the versioned tables; it follows the same states as the monthly run (`domains/hr/payroll-runs.md`) and, once locked, the employment is closed and anything later is an off-cycle adjustment. Encashment rules, award formulas and notice rules are policy rows with effective dates, entered by the owner's HR or lawyer, never constants. Pro-rata method, states and codes the project already uses win over these defaults.
 
 ## Levels
 
@@ -30,7 +30,7 @@
 - Notice period: unserved notice paid or deducted in lieu, per the contract's rule; the rule and the days are shown as lines.
 - A clearance checklist (assets returned, handover) must be complete before approval, unless an approver records an override reason.
 - System access ends at the end of `LastWorkingDate` in Africa/Cairo by a scheduled job, not by someone remembering.
-- Insurance exit (the termination form with the insurance office, commonly Form 6) is tracked as a dated task with the submission reference.
+- Insurance exit (the termination form HR files with the social insurance office; HR confirms the current form and deadline) is tracked as a dated task with the submission reference.
 - A late input (punch correction, overtime approval) while the settlement is `Draft` recalculates it; after lock it becomes an off-cycle adjustment.
 
 ### Advanced — adds

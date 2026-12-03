@@ -2,7 +2,7 @@
 
 - **Situation:** التأمينات الاجتماعية, employee share and employer share, insurable wage (الاجر التاميني), its minimum and maximum, insurance number, the yearly change of the limits, "حصة صاحب العمل", "الحد الاقصى للاجر التاميني اتغير".
 - **Skip when:** an outsourced payroll bureau computes and files contributions and we only display their figures.
-- **Decision:** shares, the insurable-wage minimum and maximum, the wage basis and which pay items are insurable live in a `SocialInsuranceRules` table keyed by effective date, entered by the owner's accountant from the law in force (Law 148/2019 and its yearly updates at the time of writing), never as constants in code; each payslip stores the rule version, the insurable wage and both shares. Every number in this file is a placeholder for the configured value, not a legal fact.
+- **Decision:** shares, the insurable-wage minimum and maximum, the wage basis and which pay items are insurable live in a `SocialInsuranceRules` table keyed by effective date, entered by the owner's accountant from the law in force (the Social Insurance and Pensions Law, No. 148 of 2019, whose executive regulations and yearly decisions set the limits; the accountant confirms the current values and their effective date), never as constants in code; each payslip stores the rule version, the insurable wage and both shares. Every number in this file is a placeholder for the configured value, not a legal fact. The accountant's rules and the project's existing codes win over every default here.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `SocialInsuranceRules (TenantId nullable, EffectiveFrom, EffectiveTo, EmployeeShareBps, EmployerShareBps, MinInsurableMinor, MaxInsurableMinor, WageBasis, RoundingRule, Source)`; a `TenantId` of null is the platform default a tenant row overrides. No overlapping ranges: exclusion constraint on `daterange(EffectiveFrom, EffectiveTo)` per tenant.
+- `SocialInsuranceRules (TenantId nullable, EffectiveFrom, EffectiveTo, EmployeeShareBps, EmployerShareBps, MinInsurableMinor, MaxInsurableMinor, WageBasis, RoundingRule, Source)`; a `TenantId` of null is the platform default a tenant row overrides. No overlapping ranges: exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")` with `COALESCE("TenantId", '00000000-0000-0000-0000-000000000000'::uuid) WITH =` (needs `btree_gist`), because a plain `"TenantId" WITH =` never compares two platform-default null rows.
 - No literal share, cap or minimum anywhere in code or tests outside fixtures; `grep` for them is a review step.
 - The rule used is the one effective for the payroll period; no row → the employee's calculation fails with `409 INSURANCE_RULE_MISSING` (default code), never a zero contribution.
 - Insurable wage = clamp(sum of insurable items on the wage basis, Min, Max); shares = insurable wage × bps, integer math, rounded once by the rule's stated rounding (`backend/data/money.md`).

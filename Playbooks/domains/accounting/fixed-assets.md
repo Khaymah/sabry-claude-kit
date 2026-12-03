@@ -87,7 +87,7 @@ export function DisposalLines(Asset: TAsset, AccumulatedMinor: bigint, ProceedsM
 }
 ```
 
-`InServiceDate` is a `date` string (`YYYY-MM-DD`), so no time zone can shift the day.
+`InServiceDate` is a `date` string (`YYYY-MM-DD`), so no time zone can shift the day. After a life or salvage change, `MonthlyAmount` runs on a new schedule segment: `CostMinor − SalvageMinor` replaced by the remaining net book value minus the new salvage, `LifeMonths` by the remaining months, `MonthIndex` and `AlreadyMinor` restarting at 0.
 
 ## Verify
 

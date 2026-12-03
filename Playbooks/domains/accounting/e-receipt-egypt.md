@@ -61,7 +61,7 @@ const ReceiptUpload = z.object({
   ReceiptNumber: z.number().int().positive(),
   IssuedAt: z.string().datetime(),
   PayloadHash: z.string().length(64),
-  Payload: z.record(z.unknown()),
+  Payload: z.record(z.string(), z.unknown()),
 })
 
 App.post("/pos/receipts", RequireDevice, zValidator("json", z.array(ReceiptUpload).max(500)), async (C) => {

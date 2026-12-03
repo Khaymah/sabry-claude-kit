@@ -28,7 +28,7 @@
 - `ؤ` → `و` and `ئ` → `ي` are folded too; the owner decides whether `ه`/`ة` folding applies to uniqueness as well as search (default: yes, the rare false collision is cheaper than visual duplicates).
 - Do not strip the definite article `ال` in the key: it creates false collisions (`البنك` vs `بنك`); handle it in search ranking instead.
 - Phone numbers, national IDs and codes are not folded with this function; they have their own digit normalisation (`domains/egypt/phone-numbers.md`, `domains/egypt/national-id.md`).
-- The key carries a version: `NameKeyVersion` or a function name with the version; a change ships as a migration that recomputes keys in batches, runs a `GROUP BY "TenantId", "NameKey" HAVING count(*) > 1` report, and recreates the unique index only after collisions are resolved (`backend/data/migrations.md`).
+- The key carries a version in the function name (`NameKeyV2`); a version in use is never changed with `CREATE OR REPLACE`, because stored keys would silently go stale. A new fold ships as `NameKeyV3`: add a plain `NameKeyV3` column filled in batches (and by the write path for new rows), run a `GROUP BY "TenantId", "NameKeyV3" HAVING count(*) > 1` report, build the new unique index `CONCURRENTLY` once collisions are resolved, then switch reads and drop the old column (`backend/data/migrations.md`). Adding or changing a stored generated column rewrites the whole table under an exclusive lock, so on a large table use the plain column.
 - Before adding a unique index to an existing table, run the same collision report on old rows and resolve them (merge or rename) with the owner.
 - Sorting for display uses an ICU Arabic collation on the display value, not the key and not byte order.
 - Do not rely on database collations (including nondeterministic ICU ones) to do this fold: they do not fold hamza forms or ta marbuta and they break `LIKE`.
@@ -52,16 +52,16 @@
 | Mixed `Samsung سامسونج` | Key keeps both scripts: `samsung سامسونج` |
 | Same name in two tenants | Allowed: the index includes `TenantId` |
 | Function v2 adds the `ؤ` fold; 12 existing pairs now collide | Migration recomputes keys, the report lists the 12 pairs, the index is recreated after they are resolved |
-| Data at 100×: 5 million rows | Generated column plus btree unique index; key recompute runs in batches of 10,000 off-peak |
+| Data at 100×: 5 million rows | Lookups use the btree unique index on `(TenantId, NameKey)`; a new key version goes into a plain column filled in batches of 10,000 off-peak with the index built `CONCURRENTLY`, never a new generated column that rewrites the table under lock |
 | Twice / parallel: `أحمد` and `احمد` created at the same moment | The unique index admits one; the other gets `409` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```sql
-CREATE OR REPLACE FUNCTION "NameKeyV2"(T text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+CREATE FUNCTION "NameKeyV2"(T text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT btrim(regexp_replace(lower(translate(
     regexp_replace(normalize(T, NFKC),
-      '[​-‏؜﻿‪-‮⁦-⁩ـؐ-ًؚ-ٰٟۖ-ۭ]', '', 'g'),
+      '[\u200B-\u200F\u061C\uFEFF\u202A-\u202E\u2066-\u2069\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]', '', 'g'),
     'أإآٱؤئىیةک٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', 'ااااويييهك01234567890123456789')), '\s+', ' ', 'g'))
 $$;
 ALTER TABLE "Products" ADD COLUMN "NameKey" text GENERATED ALWAYS AS ("NameKeyV2"("Name")) STORED;
@@ -69,8 +69,8 @@ CREATE UNIQUE INDEX "ProductsNameKey" ON "Products" ("TenantId", "NameKey") WHER
 ```
 
 ```ts
-const Invisible = /[​-‏؜﻿‪-‮⁦-⁩]/g
-const Marks = /[ـؐ-ًؚ-ٰٟۖ-ۭ]/g
+const Invisible = /[\u200B-\u200F\u061C\uFEFF\u202A-\u202E\u2066-\u2069]/g
+const Marks = /[\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g
 
 export const NameKeyV2 = (Text: string) =>
   Text.normalize("NFKC").replace(Invisible, "").replace(Marks, "")
@@ -80,7 +80,7 @@ export const NameKeyV2 = (Text: string) =>
     .toLowerCase().replace(/\s+/g, " ").trim()
 ```
 
-A shared fixture file of input/key pairs runs against both functions in CI, so they cannot drift. `normalize()` in SQL needs PostgreSQL 13+ and a UTF-8 database.
+A shared fixture file of input/key pairs runs against both functions in CI, so they cannot drift. `normalize()` in SQL needs PostgreSQL 13+ and a UTF-8 database; it and every function above are `IMMUTABLE` in PostgreSQL 16 (`SELECT proname, provolatile FROM pg_proc WHERE proname = 'normalize'` shows `i`), so the wrapper can feed a generated column and an index. Rerun the fixture list after a PostgreSQL major upgrade: its Unicode tables can change. `\uXXXX` escapes work inside bracket expressions in both PostgreSQL regexes (with `standard_conforming_strings` on, the default) and JS; never paste the invisible characters themselves into source.
 
 ## Verify
 

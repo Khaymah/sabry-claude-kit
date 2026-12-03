@@ -2,7 +2,7 @@
 
 - **Situation:** annual, casual, sick or unpaid leave, leave requests and approvals, monthly accrual, carry-over to next year, half days, overlapping requests, "رصيد الاجازات غلط", a policy change that applies from an earlier date.
 - **Skip when:** leave is tracked only as a note with no balance and no effect on pay.
-- **Decision:** a balance is the sum of an append-only `LeaveLedger` (accrual, carry-over, expiry, taken, reversal, adjustment) per employee, leave type and leave year, in integer half-day units; requests are stored as half-day slot ranges so overlaps are rejected by a database exclusion constraint, and approval writes the "taken" entry under a lock on the employee's balance. Entitlements, accrual and carry-over caps are policy rows with effective dates, never constants: statutory minimums under Egyptian labour law (by years of service, age or condition) are entered by the owner's HR or lawyer and change with the law.
+- **Decision:** a balance is the sum of an append-only `LeaveLedger` (accrual, carry-over, expiry, taken, reversal, adjustment) per employee, leave type and leave year, in integer half-day units; requests are stored as half-day slot ranges so overlaps are rejected by a database exclusion constraint, and approval writes the "taken" entry under a lock on the employee's balance. Entitlements, accrual and carry-over caps are policy rows with effective dates, never constants: statutory minimums under Egyptian labour law (by years of service, age or condition) are entered by the owner's HR or lawyer and change with the law. Status names, codes and units the project already uses win over these defaults.
 
 ## Levels
 
@@ -77,7 +77,7 @@ export async function ApproveLeave(TenantId: string, RequestId: string, Approver
       .returning()
     if (!Req) throw new AppError("LEAVE_NOT_PENDING", 409)
     const [Bal] = await Tx.update(LeaveBalances).set({ Units: sql`${LeaveBalances.Units} - ${Req.Units}` })
-      .where(and(eq(LeaveBalances.EmployeeId, Req.EmployeeId), eq(LeaveBalances.LeaveTypeId, Req.LeaveTypeId),
+      .where(and(eq(LeaveBalances.TenantId, TenantId), eq(LeaveBalances.EmployeeId, Req.EmployeeId), eq(LeaveBalances.LeaveTypeId, Req.LeaveTypeId),
         eq(LeaveBalances.LeaveYear, Req.LeaveYear), gte(LeaveBalances.Units, Req.Units)))
       .returning()
     if (!Bal) throw new AppError("LEAVE_BALANCE_INSUFFICIENT", 409)

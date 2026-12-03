@@ -2,7 +2,7 @@
 
 - **Situation:** سلفة, salary advance, employee loan repaid by monthly deduction from salary, installment deducted on the payslip, early settlement, skip a month, employee leaves with a loan outstanding, "القسط اتخصم مرتين".
 - **Skip when:** the loan is a consumer installment plan for customers (`domains/fintech/installments.md`), or advances are paid and recovered entirely outside payroll.
-- **Decision:** an advance or loan is a `PayrollLoans` row with a schedule of `LoanInstallments` generated once at approval (the scheduling rules of `domains/fintech/installments.md` apply); each payroll run deducts the due installments as payslip lines linked to the installment, capped by a maximum share of the month's pay from policy, and an installment counts as recovered only when its run is locked. Early settlement, skips and postponements are new rows, never edits. The deduction cap reflects a legal limit on wage deductions in Egyptian labour law; it is a configurable value with an effective date, not a constant.
+- **Decision:** an advance or loan is a `PayrollLoans` row with a schedule of `LoanInstallments` generated once at approval (the scheduling rules of `domains/fintech/installments.md` apply); each payroll run deducts the due installments as payslip lines linked to the installment, capped by a maximum share of the month's pay from policy, and an installment counts as recovered only when its run is locked. Early settlement, skips and postponements are new rows, never edits. Egyptian labour law limits deductions from wages; the cap is a configurable value with an effective date that the owner's HR or lawyer confirms, not a constant. Status names, codes and the remainder rule the owner or project already uses win over these defaults.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, Status)`, unique `(LoanId, Number)`, `CHECK ("RecoveredMinor" BETWEEN 0 AND "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
+- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, Status)`, unique `(LoanId, Number)`, `PostponedMinor`, `CHECK ("RecoveredMinor" >= 0 AND "PostponedMinor" >= 0 AND "RecoveredMinor" + "PostponedMinor" <= "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
 - Approval by a role other than the requester, recorded in the audit log; the employee cannot approve their own loan.
 - A payslip deduction line references `LoanInstallmentId`; the installment's `RecoveredMinor` moves only in the transaction that locks the run (`domains/hr/payroll-runs.md`). In a `Draft` or `Calculated` run the deduction is tentative and recalculation recreates it identically.
 - Disbursement is recorded once (`DisbursedAt`, method, reference); a disbursement through payroll is a non-taxable earning line by default, or a payment outside payroll; the owner states which.
@@ -69,12 +69,12 @@ export async function RecoverOnLock(Tx: TTx, RunId: string, Lines: { Installment
     await Tx.update(LoanInstallments)
       .set({ RecoveredMinor: sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor}`, RecoveredByRunId: RunId })
       .where(and(eq(LoanInstallments.Id, L.InstallmentId), isNull(LoanInstallments.RecoveredByRunId),
-        sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor} <= ${LoanInstallments.AmountMinor}`))
+        sql`${LoanInstallments.RecoveredMinor} + ${LoanInstallments.PostponedMinor} + ${L.AmountMinor} <= ${LoanInstallments.AmountMinor}`))
   }
 }
 ```
 
-`RecoverOnLock` runs inside the run's lock transaction; `RecoveredByRunId` makes a retry a no-op. Postponed remainders are inserted as new installment rows by the same transaction.
+`RecoverOnLock` runs inside the run's lock transaction; `RecoveredByRunId` makes a retry a no-op. Postponed remainders are inserted as new installment rows by the same transaction, and the original's `PostponedMinor` is set to the same amount, so its open amount (`AmountMinor − RecoveredMinor − PostponedMinor`) is zero and the remainder is counted once.
 
 ## Verify
 

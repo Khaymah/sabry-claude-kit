@@ -28,7 +28,7 @@
 - Calculation runs as a job with `singletonKey` `Payroll:<RunId>` (`backend/reliability/background-jobs.md`): per employee, a pure function of snapshotted inputs (salary, attendance days, approved overtime, leave, loan installments, adjustments, rule versions) writes that employee's results by upsert, in chunks; the run becomes `Calculated` only when every employee succeeded, otherwise it stays `Draft` with a per-employee error list.
 - Rule tables (tax, insurance, overtime rates) are read by effective date for the period, and their version ids are stored on each payslip, so a recalculation next month cannot reach back (`domains/hr/income-tax-egypt.md`, `domains/hr/social-insurance-egypt.md`).
 - Any change to an input of a `Calculated` run (late punch correction, approved overtime, new hire) marks it `Stale`; approval of a stale run is `409` until it is recalculated.
-- Employees included = employed on any day of the period; joiners and leavers are pro-rated by the tenant's stated method (calendar days, 30-day month or working days).
+- Employees included = employed on any day of the period; joiners are pro-rated by the tenant's stated method (calendar days, 30-day month or working days). A leaver whose last working day falls in the period and who has a final settlement is skipped: the settlement pays that month (`domains/hr/end-of-service.md`).
 - Unconsumed adjustments are picked up by the next run that is calculated, and stamped with its id in the same transaction as the lock.
 - Negative net pay blocks approval of that payslip unless the policy carries the shortfall to the next run as an adjustment.
 - The bank transfer file is generated from the locked run only, once per run version; regenerating returns the same file.

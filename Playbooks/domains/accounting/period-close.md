@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `FiscalPeriods (Id, TenantId, StartDate date, EndDate date, Status, ClosedAt, ClosedBy, Version)` with no overlaps per tenant (`EXCLUDE USING gist ("TenantId" WITH =, daterange("StartDate", "EndDate", '[]') WITH &&)`).
+- `FiscalPeriods (Id, TenantId, StartDate date, EndDate date, Status, ClosedAt, ClosedBy, Version, CloseVersion)` with no overlaps per tenant (`EXCLUDE USING gist ("TenantId" WITH =, daterange("StartDate", "EndDate", '[]') WITH &&)`; the `=` on a uuid or integer column inside a gist constraint needs `CREATE EXTENSION btree_gist` in the migration).
 - Every posting finds its period by `EntryDate` and locks it `FOR SHARE` in the same transaction; closing locks it `FOR UPDATE`. A close and a posting cannot interleave.
 - A posting dated into a closed period → 422 `PERIOD_CLOSED` (or the project's business-rule status). The check is in the posting service, not only in the form's date picker.
 - A date with no period row → 422 `PERIOD_MISSING`; periods are created ahead (a yearly job or at fiscal-year setup), never on the fly by a posting.

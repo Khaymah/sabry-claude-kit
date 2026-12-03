@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Layout `C YYMMDD GG SSSS K`: `C` century (`2` = 1900–1999, `3` = 2000–2099), `YYMMDD` birth date, `GG` governorate where the birth was registered (not residence), `SSSS` sequence whose last digit (the 13th of the ID) is the gender, odd = male, even = female, `K` a check digit whose algorithm is not officially published.
-- Governorate codes live in a reference table seeded by a migration, never inlined: 01 Cairo, 02 Alexandria, 03 Port Said, 04 Suez, 11 Damietta, 12 Dakahlia, 13 Sharqia, 14 Qalyubia, 15 Kafr El Sheikh, 16 Gharbia, 17 Monufia, 18 Beheira, 19 Ismailia, 21 Giza, 22 Beni Suef, 23 Fayoum, 24 Minya, 25 Assiut, 26 Sohag, 27 Qena, 28 Aswan, 29 Luxor, 31 Red Sea, 32 New Valley, 33 Matrouh, 34 North Sinai, 35 South Sinai, 88 born abroad. Confirm the list with the owner; a new code is a row, not a deploy.
+- Layout `C YYMMDD GG SSSS K`: `C` century (`2` = 1900–1999, `3` = 2000–2099), `YYMMDD` birth date, `GG` governorate where the birth was registered (not residence), `SSSS` sequence whose last digit (the 13th of the ID) is the gender, odd = male, even = female, `K` a check digit (no official algorithm is cited in this playbook).
+- Governorate codes live in a reference table `NationalIdGovernorateCodes (Code, GovernorateId)` seeded by a migration, never inlined in code. The two-digit codes are not the same as any internal governorate ids; seed them from a source the owner confirms (lists that circulate online are unofficial), including whatever code that source gives for births registered abroad. A missing code is a row, not a deploy.
 - Store and transport it as a string. Never `number`, `bigint` or an integer column: it is an identifier, and form inputs must not use `type="number"` (`frontend/forms.md`).
 - Normalise at the edge: trim, remove spaces and dashes, map `٠-٩` and `۰-۹` to `0-9`. Then require `^[23]\d{13}$`.
 - Validate the birth date is a real calendar date (no 31 February) and not after today in Africa/Cairo; validate the governorate code against the reference table. Failure → `400 NATIONAL_ID_INVALID` with the failing part (`Format`, `BirthDate`, `Governorate`).
@@ -43,7 +43,7 @@
 | 13 or 15 digits, letters, or first digit `1` or `4` | `400 NATIONAL_ID_INVALID`, part `Format` |
 | Birth part `990231` (31 February) | `400`, part `BirthDate` |
 | Century `3`, birth date after today | `400`, part `BirthDate` |
-| Governorate code `20` (not in the table) | `400`, part `Governorate` |
+| Governorate code that is not in the reference table | `400`, part `Governorate`; if real IDs fail this way, the table is missing a row: add it, do not drop the check |
 | 13th digit `7` | Gender derived as male; any gender typed in the same form is ignored or the field is not shown |
 | A minor's ID (born 2015) on an adults-only service | Age from the derived birth date fails the rule → `422` or the project's business-rule status |
 | Person registered in Cairo now living in Alexandria | Birth governorate is Cairo; the address comes from the address form, not the ID |

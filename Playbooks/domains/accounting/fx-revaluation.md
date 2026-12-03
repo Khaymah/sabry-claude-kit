@@ -74,7 +74,7 @@ export async function ComputeRevaluation(Tx: TTx, TenantId: string, PeriodEnd: s
 }
 ```
 
-Each non-zero diff becomes a line on the account and an opposite line on the gain or loss account; the pair is posted through `PostDocument` with the run as `SourceId` (`domains/accounting/general-ledger.md`).
+Each non-zero diff becomes a line on the account (in its foreign `Currency` with `TxnAmountMinor = 0`, so the foreign balance is untouched and the next run sees the revalued functional balance) and an opposite line on the gain or loss account; the pair is posted through `PostDocument` with the run as `SourceId` (`domains/accounting/general-ledger.md`).
 
 ## Verify
 

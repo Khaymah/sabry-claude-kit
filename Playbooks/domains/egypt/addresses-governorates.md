@@ -28,7 +28,7 @@
 - `Cities (Id, GovernorateId, NameAr, NameEn, IsActive)`; the address has `(GovernorateId, CityId)` with a composite foreign key to `Cities (GovernorateId, Id)`, so a city from another governorate is rejected by the database.
 - Structured fields: `Street`, `Building`, `Floor`, `Apartment`, `Landmark`, `RecipientName`, `RecipientPhone` (E.164, `domains/egypt/phone-numbers.md`); postal code optional, never required.
 - A city not in the list: `CityId` of an "Other" row plus `CityOther text`, flagged for an admin to add the city; checkout is not blocked when the governorate is known.
-- Editing an address in the address book creates a new row (or a new version); orders keep their snapshot (`FormattedAddressAr`, ids and fields as JSON) so history never changes.
+- Editing an address in the address book creates a new row and soft-deletes the old one (`IsDeleted`); orders keep their snapshot (`FormattedAddressAr`, ids and fields as JSON) so history never changes.
 - `PlaceAliases (PlaceType, PlaceId, Alias)` holds alternate spellings in both languages ("6th of October", "6 أكتوبر", "اكتوبر"); aliases are stored in their normalised form (`domains/egypt/arabic-text-search.md`).
 - Legacy import: a job normalises the free text, matches aliases, and sends anything without exactly one match to a review queue; it never defaults to Cairo.
 - Reference tables are small: cached in memory with a long TTL and invalidated on edit (`backend/reliability/caching.md`).
@@ -51,7 +51,7 @@
 | Landmark containing a phone number or emoji | Stored as text (length cap applies); never parsed into fields |
 | Customer edits an address used by a shipped order | Order shows the snapshot taken at checkout |
 | Data at 100×: millions of addresses | Indexes `(TenantId, CustomerId)` and `(GovernorateId)` for reports; reference tables stay in memory |
-| Twice / parallel: double click saves the same new address twice | Unique `(CustomerId, AddressHash)` over the normalised fields (or an idempotency key): one row |
+| Twice / parallel: double click saves the same new address twice | Partial unique index `(TenantId, CustomerId, AddressHash) WHERE IsDeleted = false` over the normalised fields: one row, the second request returns the existing address |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -79,7 +79,7 @@ export const CustomerAddresses = pgTable("CustomerAddresses", {
   AddressHash: text("AddressHash").notNull(),
 }, (T) => [
   foreignKey({ columns: [T.GovernorateId, T.CityId], foreignColumns: [Cities.GovernorateId, Cities.Id] }),
-  uniqueIndex("CustomerAddressesHash").on(T.TenantId, T.CustomerId, T.AddressHash),
+  uniqueIndex("CustomerAddressesHash").on(T.TenantId, T.CustomerId, T.AddressHash).where(sql`${T.IsDeleted} = false`),
 ])
 ```
 

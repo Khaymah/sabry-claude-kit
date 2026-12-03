@@ -67,7 +67,7 @@ export async function IssueCredit(Tx: TTx, TenantId: string, InvoiceId: string, 
     FROM "InvoiceLines" IL
     LEFT JOIN "CreditNoteLines" CL ON CL."InvoiceLineId" = IL."Id"
       AND EXISTS (SELECT 1 FROM "CreditNotes" CN WHERE CN."Id" = CL."CreditNoteId" AND CN."Status" = 'issued')
-    WHERE IL."InvoiceId" = ${InvoiceId} AND IL."Id" = ANY(${Ids}::uuid[])
+    WHERE IL."InvoiceId" = ${InvoiceId} AND IL."Id" IN ${Ids}
     GROUP BY IL."Id"`)
   const Left = new Map(Remaining.map((R) => [R.Id, R]))
   return Lines.map((L) => {

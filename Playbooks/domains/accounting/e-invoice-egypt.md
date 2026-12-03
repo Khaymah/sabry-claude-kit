@@ -22,7 +22,7 @@
 - The document is built from the issued invoice's stored lines and amounts (never recomputed), serialised in the authority's canonical form, signed, and the exact signed bytes stored; a retry sends the stored bytes, so the signature always matches.
 - Signing goes through a `Signer` interface (USB token on a local signing agent, or an HSM); private keys and token PINs never live in the database or the web process' environment.
 - Credentials (client id and secret), base URLs (identity and API), document version and environment (pre-production vs production) are per-tenant configuration in the secrets store; the access token is cached until its stated expiry and refreshed on 401 once.
-- Outbound calls have timeouts and retries with backoff (`backend/reliability/outbound-calls.md`); a timeout sets `SubmitUnknown`, and the next attempt first queries the authority for the document by its submission or internal id. Only a confirmed "not found" allows a new submit.
+- Outbound calls have timeouts and retries with backoff (`backend/reliability/outbound-calls.md`); a timeout sets `SubmitUnknown`, and the next attempt first looks the document up with whatever search the current ETA API offers (confirm which fields it can search by; the submission id is unknown after a timeout). Only a confirmed "not found" allows a new submit; if no lookup can confirm either way, the document waits for a person.
 - Every response body is stored raw; status changes are audited (`backend/data/audit-log.md`). All queries filter by `TenantId`.
 
 ### Standard — adds
@@ -82,7 +82,7 @@ export async function SubmitDocument(TenantId: string, DocId: string) {
 }
 ```
 
-`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; nothing ETA-specific is a literal in the job. `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
+`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; `FindByInternalId` stands for the lookup the current ETA API supports, verified against its documentation; nothing ETA-specific is a literal in the job. `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
 
 ## Verify
 

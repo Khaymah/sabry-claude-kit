@@ -2,7 +2,7 @@
 
 - **Situation:** extra hours, working on the weekly day off or a public holiday, night overtime, overtime rates and caps, manager approval, "الاوفر تايم اتحسب غلط", a shift that runs past midnight into a holiday.
 - **Skip when:** overtime is a fixed monthly allowance with no hour tracking: it is a pay item on the payslip (`domains/hr/payslips.md`).
-- **Decision:** overtime is derived from attendance into `OvertimeEntries` (employee, work date, category, minutes) split at Africa/Cairo midnight, priced by a multiplier from a rate table versioned by effective date and read for the **work date**, and only approved entries reach payroll. Multipliers, caps, thresholds and the hourly-rate divisor are tenant policy rows, never constants: the legal minimums in Egyptian labour law are entered by the owner's HR or lawyer and change with the law.
+- **Decision:** overtime is derived from attendance into `OvertimeEntries` (employee, work date, category, minutes) split at Africa/Cairo midnight, priced by a multiplier from a rate table versioned by effective date and read for the **work date**, and only approved entries reach payroll. Multipliers, caps, thresholds and the hourly-rate divisor are tenant policy rows, never constants: the legal minimums in Egyptian labour law are entered by the owner's HR or lawyer and change with the law. Status names, codes and rounding the project already uses win over these defaults.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Minutes are integers; amounts are integer minor units (`backend/data/money.md`). Multipliers are basis points (`15000` = ×1.5) stored on the rate row.
-- `OvertimeRates (TenantId, Category, MultiplierBps, EffectiveFrom, EffectiveTo)` with no overlapping ranges per category (exclusion constraint on `daterange`). The rate used is the one effective on the work date, not on the approval or payroll date.
+- `OvertimeRates (TenantId, Category, MultiplierBps, EffectiveFrom, EffectiveTo)` with no overlapping ranges per category (exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")` with `"TenantId" WITH =, "Category" WITH =`, which needs `btree_gist`). The rate used is the one effective on the work date, not on the approval or payroll date.
 - Hourly rate = monthly base in effect on the work date ÷ the policy's divisor (days × hours); the divisor is a policy value, stated, never `30 * 8` inline.
 - Amount = `Minutes × HourlyRateMinor × MultiplierBps ÷ (60 × 10,000)`, integer math, rounded once per entry by the stated rule.
 - Only `Approved` entries reach payroll. Approval is a conditional update `WHERE "Status" = 'Pending'`; the approver is in scope and is not the employee (`backend/auth/rbac.md`).

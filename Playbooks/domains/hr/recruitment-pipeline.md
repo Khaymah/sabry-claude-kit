@@ -2,7 +2,7 @@
 
 - **Situation:** job openings, applicants and CVs, pipeline stages (screening, interview, offer), moving candidates on a board, the same person applying twice, offer letters needing approval, hiring the candidate as an employee, "المتقدم متكرر", "العرض محتاج موافقة المدير".
 - **Skip when:** an applicant tracking system (Workable, LinkedIn Talent and similar) is the source of truth; then store only what we receive by webhook and the hire event.
-- **Decision:** a candidate is one person per tenant, deduplicated by normalised email and E.164 phone; an application is a unique candidate × job row that moves through the job's configured stages with every move stored as an event; an offer is a versioned record that must be approved under amount-based rules before it can be sent, and acceptance creates the employee exactly once. Stage names, approval bands and codes are defaults when the project has none; the owner's rules win.
+- **Decision:** a candidate is one person per tenant, deduplicated by normalised email (an E.164 phone match is a duplicate suggestion, unless the owner makes phone unique); an application is a unique candidate × job row that moves through the job's configured stages with every move stored as an event; an offer is a versioned record that must be approved under amount-based rules before it can be sent, and acceptance creates the employee exactly once. Stage names, approval bands and codes are defaults when the project has none; the owner's rules win.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Candidates (TenantId, FullName, EmailNormalized, Phone)` with partial unique indexes `(TenantId, EmailNormalized)` and `(TenantId, Phone)` where not null and not deleted; email is lowercased and trimmed, phone is E.164 (`domains/egypt/phone-numbers.md`).
+- `Candidates (TenantId, FullName, EmailNormalized, Phone)` with a partial unique index `(TenantId, EmailNormalized)` where not null and not deleted; email is lowercased and trimmed, phone is E.164 (`domains/egypt/phone-numbers.md`). Phones repeat inside families, so a phone match is a duplicate suggestion; a unique `(TenantId, Phone)` exists only if the owner chooses it.
 - `Applications (TenantId, CandidateId, JobId, StageId, Status, Version)` unique `(CandidateId, JobId)`: applying twice to one job returns the existing application.
 - A stage move is a conditional update on `Version` plus an append-only `ApplicationEvents` row (from, to, actor, reason, time). Terminal statuses (`Rejected`, `Withdrawn`, `Hired`) need an explicit reopen event.
 - The public apply form is rate limited (`backend/reliability/rate-limit.md`), CV files go through `backend/files/uploads.md` into private storage, and are served by short signed URLs.
@@ -43,7 +43,7 @@
 | Applies twice to one job with `Ahmed@Mail.com` then `ahmed@mail.com ` | Same candidate, same application; the second CV is attached as a new version |
 | Applies with `01012345678`, later with `+201012345678` | Same candidate after E.164 normalisation |
 | Same person applies to two jobs | One candidate, two applications |
-| Two candidates share a phone (family member) | Partial unique on phone blocks it only if the owner chose phone uniqueness; otherwise email is the key and the phone match is a suggestion |
+| Two candidates share a phone (family member) | Both saved; the phone match is shown as a duplicate suggestion; blocked only if the owner chose phone uniqueness |
 | Offer approved, recruiter raises the salary | Version 2, status `PendingApproval`; version 1 cannot be sent |
 | Candidate opens the acceptance link after `ExpiresAt` | `410` (or the project's code); the offer stays unaccepted |
 | Candidate asks for their data to be deleted | Personal fields anonymised, CV files deleted; counts and stage history kept without identity |
@@ -73,7 +73,7 @@ export async function AcceptOffer(TenantId: string, OfferId: string) {
       .returning()
     if (!Offer) return ExistingEmployeeOrThrow(Tx, TenantId, OfferId)
     const [Employee] = await Tx.insert(Employees).values(EmployeeFromOffer(Offer)).onConflictDoNothing({ target: Employees.CandidateId }).returning()
-    await Tx.update(Applications).set({ Status: "Hired" }).where(eq(Applications.Id, Offer.ApplicationId))
+    await Tx.update(Applications).set({ Status: "Hired" }).where(and(eq(Applications.TenantId, TenantId), eq(Applications.Id, Offer.ApplicationId)))
     return Employee
   })
 }

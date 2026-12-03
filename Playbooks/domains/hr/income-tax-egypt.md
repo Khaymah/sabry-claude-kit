@@ -2,7 +2,7 @@
 
 - **Situation:** ضريبة كسب العمل, payroll tax, tax brackets (الشرائح), personal exemption, a new tax law or bracket change mid-year, bonus month tax, year-end tax settlement, "الضريبة طالعة غلط".
 - **Skip when:** an outsourced payroll bureau computes withholding and we only store their figures.
-- **Decision:** brackets, the personal exemption, rounding of the taxable base and the monthly method live in versioned `TaxTables` with `TaxBrackets` rows, selected by the pay date's effective range and entered by the owner's accountant from the law in force (Law 91/2005 as amended at the time of writing), never as constants; tax is computed on annualised taxable income with integer arithmetic and each payslip stores the table version and the taxable base. Every figure in this file is a placeholder for configured values, not a legal fact.
+- **Decision:** brackets, the personal exemption, rounding of the taxable base and the monthly method live in versioned `TaxTables` with `TaxBrackets` rows, selected by the pay date's effective range and entered by the owner's accountant from the law in force (the Income Tax Law, No. 91 of 2005, and its amendments; the accountant confirms which version applies), never as constants; tax is computed on annualised taxable income with integer arithmetic and each payslip stores the table version and the taxable base. Every figure in this file is a placeholder for configured values, not a legal fact. The accountant's method and rounding, and the project's existing codes, win over every default here.
 
 ## Levels
 
@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- `TaxTables (Id, EffectiveFrom, EffectiveTo, PersonalExemptionMinor, TaxableRounding, Method, Source)` with no overlapping ranges (exclusion constraint); `TaxTiers (TableId, MinAnnualMinor, MaxAnnualMinor)` and `TaxBrackets (TierId, FromMinor, ToMinor, RateBps)`.
-- Tiers exist because Egyptian law has given high earners a different bracket set (lower brackets withdrawn above income thresholds); the tier is chosen by total annual taxable income, then its brackets apply. A table with one tier is the simple case.
+- `TaxTables (Id, EffectiveFrom, EffectiveTo, PersonalExemptionMinor, TaxableRoundingMinor, Method, Source)` with no overlapping ranges (exclusion constraint); `TaxTiers (TableId, MinAnnualMinor, MaxAnnualMinor)` and `TaxBrackets (TierId, FromMinor, ToMinor, RateBps)`.
+- Tiers exist because amendments since 2020 have taken the lower brackets away from taxpayers above income thresholds (the accountant confirms the current thresholds and which brackets each tier loses); the tier is chosen by total annual taxable income, then its brackets apply. A table with one tier is the simple case.
 - Ranges are half-open `[From, To)` everywhere, with one test exactly at each boundary; the top bracket has `ToMinor` null.
 - Taxable annual income = annualised taxable pay items − the employee's social insurance share (`domains/hr/social-insurance-egypt.md`) − personal exemption − other exempt items flagged on `PayItems`; never below zero.
 - Taxable-base rounding (for example down to a whole unit) is a table column applied once before brackets; bracket tax is integer math in basis points, summed, then divided by 12 and rounded once by the stated rule (`backend/data/money.md`).

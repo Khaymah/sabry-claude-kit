@@ -18,7 +18,7 @@
 
 - `BankStatementLines (Id, TenantId, BankAccountId, ValueDate date, AmountMinor, Currency, Description, BankRef, RowHash, Occurrence, RunningBalanceMinor, ImportId, State)` with unique `(TenantId, BankAccountId, RowHash, Occurrence)`; `RowHash` = hash of value date, signed amount, normalised description and bank ref; `Occurrence` numbers identical rows within one statement, so two genuine identical fees both import and a re-import adds nothing.
 - Amounts signed from the bank's view converted to our convention once in the importer (deposit positive); parsed into integer minor units (`backend/data/money.md`); the statement currency must equal the bank account's currency → else the import is rejected.
-- A match links statement lines to ledger lines of that bank account only: `BankMatches (Id, TenantId, GroupId, StatementLineId, JournalLineId)` with unique partial indexes on `StatementLineId` and on `JournalLineId` among active matches. A second match of either side → 409 `ALREADY_MATCHED`.
+- A match links statement lines to ledger lines of that bank account only: `BankMatches (Id, TenantId, GroupId, StatementLineId, JournalLineId, IsActive)` with unique partial indexes on `StatementLineId` and on `JournalLineId` among active matches. A second match of either side → 409 `ALREADY_MATCHED`.
 - A match group must balance: sum of its statement lines = sum of its ledger lines (signed), checked in the transaction that creates it → else 422 with the difference.
 - Never edit or delete a posted ledger line to make the bank agree; bank-only items become new entries (`domains/accounting/journal-entries.md`).
 - Unmatching is an explicit action, audited (`backend/data/audit-log.md`); only allowed while the reconciliation is not locked.
@@ -58,11 +58,11 @@
 export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId: string, StatementLineIds: string[], JournalLineIds: string[]) {
   const [Stmt] = await Tx.execute<{ Total: string; Count: number }>(sql`
     SELECT COALESCE(SUM("AmountMinor"), 0) AS "Total", COUNT(*)::int AS "Count" FROM "BankStatementLines"
-    WHERE "TenantId" = ${TenantId} AND "BankAccountId" = ${BankAccountId} AND "Id" = ANY(${StatementLineIds}::uuid[])`)
+    WHERE "TenantId" = ${TenantId} AND "BankAccountId" = ${BankAccountId} AND "Id" IN ${StatementLineIds}`)
   const [Book] = await Tx.execute<{ Total: string; Count: number }>(sql`
     SELECT COALESCE(SUM(L."DebitMinor" - L."CreditMinor"), 0) AS "Total", COUNT(*)::int AS "Count"
     FROM "JournalLines" L JOIN "BankAccounts" B ON B."LedgerAccountId" = L."AccountId" AND B."TenantId" = L."TenantId"
-    WHERE L."TenantId" = ${TenantId} AND B."Id" = ${BankAccountId} AND L."Id" = ANY(${JournalLineIds}::uuid[])`)
+    WHERE L."TenantId" = ${TenantId} AND B."Id" = ${BankAccountId} AND L."Id" IN ${JournalLineIds}`)
   if (Stmt.Count !== StatementLineIds.length || Book.Count !== JournalLineIds.length) throw new AppError("MATCH_LINE_NOT_FOUND", 404)
   if (BigInt(Stmt.Total) !== BigInt(Book.Total)) throw new AppError("MATCH_UNBALANCED", 422, { Difference: String(BigInt(Stmt.Total) - BigInt(Book.Total)) })
   const GroupId = uuidv7()

@@ -28,7 +28,7 @@
 - Default allocation when the customer names no invoice: oldest due date first, then oldest number; the owner's rule wins. The leftover stays as unallocated customer credit.
 - Credit notes allocate like payments (`domains/accounting/credit-notes.md`).
 - Invoice status derived from open amount: `Open`, `PartiallyPaid`, `Paid`; never set by hand.
-- Aging as of date D (tenant zone, default `Africa/Cairo`): open amount at D = gross − allocations with `AllocationDate <= D`; bucket by `D − DueDate` days: `Current` (not due), `1–30`, `31–60`, `61–90`, `90+`. Buckets are configuration.
+- Aging as of date D (tenant zone, default `Africa/Cairo`): open amount at D = gross − allocations with `AllocationDate <= D`; bucket by `D − DueDate` days: `Current` (not due), `1–30`, `31–60`, `61–90`, `91+`. Buckets are configuration.
 - Unallocated credits appear in aging as a separate negative column, not netted into the oldest bucket.
 - Customer statement: opening balance, documents and payments in date order, running balance, closing balance; from the ledger, so it matches the books.
 

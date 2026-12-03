@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `WhtCategories (Id, Code, NameAr)` and `WhtRates (Id, CategoryId, RateBps, ThresholdMinor, EffectiveFrom date, EffectiveTo date)` with no overlapping ranges per category (exclusion constraint); seeded from the accountant's list, changed only by a role, audited (`backend/data/audit-log.md`).
+- `WhtCategories (Id, Code, NameAr)` and `WhtRates (Id, CategoryId, RateBps, ThresholdMinor, EffectiveFrom date, EffectiveTo date)` with no overlapping ranges per category (exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")`, which needs `btree_gist` for the category column); seeded from the accountant's list, changed only by a role, audited (`backend/data/audit-log.md`).
 - Each supplier (or each bill line) carries a `WhtCategoryId`; a supplier with no category → payment blocked with 422 `WHT_CATEGORY_MISSING` when the tenant is a withholding agent.
 - Withholding is computed when the payment is made, not when the bill is entered: base = net amount being paid (excluding VAT, `domains/billing/vat-egypt.md`), rate = the one effective on the payment date in `Africa/Cairo`.
 - `WhtMinor = Base * RateBps / 10000` with the stated rounding (default half-up), integers only (`backend/data/money.md`); the payment stores `WhtCategoryId`, `RateBps`, `BaseMinor`, `WhtMinor` and is never recomputed.
