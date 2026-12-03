@@ -2,7 +2,7 @@
 
 - **Situation:** "sign in with fingerprint or Face ID on the website", passkeys, Windows Hello, security keys (YubiKey), passwordless sign-in, a phishing-resistant second factor for admins, several passkeys per account, a lost phone that held a passkey.
 - **Skip when:** auth is a managed service that already offers passkeys (enable it there); a native mobile app that only unlocks its own session with biometrics (`mobile/biometric-login.md`).
-- **Decision:** use `@simplewebauthn/server` (and `@simplewebauthn/browser`) with the Relying Party id fixed to the registrable domain from `SystemSettings`; every ceremony uses a fresh server challenge stored for 5 minutes and consumed once; we store one `Passkeys` row per credential (credential id, public key, counter, transports, backup flags), require user verification, and never use the passkey's presence alone to decide which account is signing in without checking the credential's owner.
+- **Decision:** use `@simplewebauthn/server` (and `@simplewebauthn/browser`) with the Relying Party id fixed to the registrable domain from `SystemSettings`; every ceremony uses a fresh server challenge stored for 5 minutes and consumed once; we store one `Passkeys` row per credential (credential id, public key, counter, transports, backup flags), require user verification, and never use the passkey's presence alone to decide which account is signing in without checking the credential's owner. The project's existing auth convention (library, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -29,7 +29,7 @@
 ### Standard — adds
 
 - Passwordless: `generateAuthenticationOptions` with no `allowCredentials` (discoverable credentials); the account is the owner of the returned credential, checked against `response.userHandle`.
-- Counter: store `newCounter`; if both stored and new counters are non-zero and the new one is not greater, refuse and raise a security event (a cloned authenticator). Synced passkeys report `0` forever: that is normal.
+- Counter: store `newCounter`; if either the stored or the new counter is non-zero and the new one is not greater, refuse and raise a security event (a cloned authenticator; the library already throws on this, the conditional update also covers two parallel sign-ins). Synced passkeys report `0` forever: that is normal.
 - Management screen: list passkeys with name, `BackedUp` ("synced" vs "this device only"), last use; rename; delete with step-up; deleting emails the user.
 - Sign-in by passkey counts as two factors (possession + verification) for step-up and for mandatory-2FA rules.
 - Registration and deletion write `Auth.MfaChanged` security events (`security/security-events.md`).
@@ -49,7 +49,7 @@
 | Challenge reused (response captured and replayed) | The challenge row was deleted on first use: `401 AUTH_INVALID` |
 | Response for a credential owned by user B posted to user A's 2FA challenge | Owner check fails: `401 AUTH_INVALID`, security event logged |
 | User adds the same YubiKey twice | `excludeCredentials` stops it in the browser; the unique `CredentialId` index makes a forced retry `409 PASSKEY_EXISTS` |
-| iCloud or Google synced passkey always reports counter 0 | Accepted; counter checks apply only when non-zero |
+| iCloud or Google synced passkey always reports counter 0 | Accepted: stored and new counter are both 0; once either is non-zero the new one must be greater |
 | Lost phone that held the only passkey | Sign-in falls back to another method; with none left, `backend/auth/account-recovery.md` |
 | `Name` of 5,000 characters or `CredentialId` of 10 KB | `400 VALIDATION_FAILED`: name ≤ 64, credential id ≤ 1,024 base64url characters, response body ≤ 64 KB |
 | Data at 100×: 2M passkeys, 300 passkey sign-ins/s | Unique index on `CredentialId`, index on `UserId`; challenges keyed by a unique hash and purged daily; verification is CPU-only, no outbound call |

@@ -2,7 +2,7 @@
 
 - **Situation:** rules that roles alone cannot express: "a cashier can refund up to 500 EGP", "doctors see only their own patients' records", "editors can publish only in their department", "no changes after the invoice is posted", "approve only during working hours", one rule checked in five different places with five different bugs.
 - **Skip when:** fixed roles plus ownership answer every question (`backend/auth/rbac.md`); the rule is only a branch or store filter (`backend/auth/scoped-access.md`); a state rule that applies to everyone (`backend/workflows/state-machines.md`).
-- **Decision:** each policy lives once in a `Policies` module as a pair built from the same definition: `Check(Actor, Resource)` for one record, returning `{ Allowed, Reason }`, and `Filter(Actor)` that returns a Drizzle condition for lists, so screens and endpoints never disagree; the RBAC permission is still required first, attributes come only from the server (session, database), anything missing denies, and a write re-checks the policy on the row locked inside its transaction.
+- **Decision:** each policy lives once in a `Policies` module as a pair built from the same definition: `Check(Actor, Resource)` for one record, returning `{ Allowed, Reason }`, and `Filter(Actor)` that returns a Drizzle condition for lists, so screens and endpoints never disagree; the RBAC permission is still required first, attributes come only from the server (session, database), anything missing denies, and a write re-checks the policy on the row locked inside its transaction. The project's existing convention (policy layout, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -43,7 +43,7 @@
 |---|---|
 | Cashier limit 500.00 EGP, refund of exactly `50000` piasters | Allowed (`<=`); `50001` → `403 POLICY_DENIED` `AMOUNT_OVER_LIMIT` |
 | Body includes `"Department": "Finance"` to pass a department rule | Ignored: department read from the actor's membership row |
-| Order amount raised by another user between the screen check and the refund | The refund transaction locks the order and re-checks: `403 POLICY_DENIED` |
+| Order moved out of `Delivered` (returned, cancelled) by another user between the screen check and the refund | The refund transaction locks the order and re-checks: `403 POLICY_DENIED` `NOT_REFUNDABLE_STATUS` |
 | Actor's `RefundLimitMinor` is null (not configured) | Denied with `LIMIT_NOT_SET`; never treated as unlimited |
 | Two refunds of 300 EGP in parallel against a 500 EGP daily limit | Conditional increment `WHERE "UsedMinor" + $Amount <= $Limit`: one succeeds, the other `403 POLICY_DENIED` `DAILY_LIMIT_REACHED` |
 | Rule "approve only 09:00–17:00 Cairo" at 08:59 after a DST change | Evaluated with the tenant zone (`Africa/Cairo`, DST-aware), never a fixed offset: denied |
@@ -63,7 +63,7 @@ export const RefundPolicy = {
     if (Actor.RefundLimitMinor === null) return Deny("LIMIT_NOT_SET")
     if (!Actor.AllBranches && !Actor.BranchIds.includes(Order.BranchId)) return Deny("OUTSIDE_BRANCH")
     if (Order.Status !== "Delivered" || !Order.DeliveredAt) return Deny("NOT_REFUNDABLE_STATUS")
-    if (Date.now() - Order.DeliveredAt.getTime() > 14 * 86_400_000) return Deny("REFUND_WINDOW_CLOSED")
+    if (Actor.Now.getTime() - Order.DeliveredAt.getTime() > 14 * 86_400_000) return Deny("REFUND_WINDOW_CLOSED")
     if (AmountMinor > Actor.RefundLimitMinor) return Deny("AMOUNT_OVER_LIMIT")
     return Allow()
   },
@@ -94,7 +94,7 @@ export async function Refund(Actor: TActor, OrderId: string, AmountMinor: bigint
 }
 ```
 
-`TActor` is built once per request from the membership row (limits as `bigint`, branches, `TodayInZone` as the tenant-zone date string) through a cache keyed by the permissions version. The order row is locked before the decision, and the daily counter is one conditional statement, so parallel refunds cannot pass the limit together; the refundable-amount rule itself stays in `backend/data/money.md`.
+`TActor` is built once per request from the membership row (limits as `bigint`, branches, `TodayInZone` as the tenant-zone date string, `Now` from the database clock so `Check` and `Filter` agree) through a cache keyed by the permissions version. The order row is locked before the decision, and the daily counter is one conditional statement, so parallel refunds cannot pass the limit together; the refundable-amount rule itself stays in `backend/data/money.md`.
 
 Other stacks: CASL (`@casl/ability`) when the same rules must also run in the browser (its query adapters target Prisma and Mongo, not Drizzle); Laravel Policies with `Gate::inspect` for reasons; Pundit scopes in Rails mirror `Filter`.
 

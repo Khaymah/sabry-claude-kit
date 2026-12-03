@@ -2,7 +2,7 @@
 
 - **Situation:** "a user for the ERP integration", a bot that posts orders, a nightly sync, Zapier or n8n acting in a tenant, machine-to-machine access with OAuth client credentials, "the integration stopped when the employee who set it up left".
 - **Skip when:** the integration acts as a specific person who granted it (that is delegated OAuth or `backend/auth/delegated-access.md`). Key format, hashing, rotation and per-key limits: `backend/auth/api-keys.md`; this file is the principal that owns those keys.
-- **Decision:** a service account is a principal of its own (a `ServiceAccounts` row, not a fake user), owned by the tenant, never by the employee who made it; it has roles like a user but no password, no sign-in, no 2FA and no seat, authenticates only with its API keys or client credentials, and every action is audited with `ActorType = 'Service'` and the account's name.
+- **Decision:** a service account is a principal of its own (a `ServiceAccounts` row, not a fake user), owned by the tenant, never by the employee who made it; it has roles like a user but no password, no sign-in, no 2FA and no seat, authenticates only with its API keys or client credentials, and every action is audited with `ActorType = 'Service'` and the account's name. The project's existing convention (role tables, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `ServiceAccounts (TenantId, Id, Name, Description, CreatedBy, ResponsibleUserId, Status, DisabledAt)`; the name is unique per tenant and shown wherever an actor name appears.
-- Roles come from the same `Roles` table as users (`backend/auth/rbac.md`), linked through `PrincipalRoles (TenantId, PrincipalId, RoleId)`; the creator can grant only permissions they hold, and `Users.Manage`, `Roles.Manage`, `Users.Impersonate`, `Billing.Manage` and any platform role are never grantable to a service account.
+- Roles come from the same `Roles` table as users (`backend/auth/rbac.md`), linked through `ServiceAccountRoles (TenantId, ServiceAccountId, RoleId)`, the same shape as rbac's `UserRoles` and only for roles of the same tenant; the creator can grant only permissions they hold, and `Users.Manage`, `Roles.Manage`, `Users.Impersonate`, `Billing.Manage` and any platform role are never grantable to a service account.
 - API keys reference the service account (`ApiKeys.PrincipalId`), not the user who created them; removing that user from the tenant leaves the integration running.
 - Service accounts cannot sign in: no password, no session, no refresh token, no invitation; every session route rejects them.
 - The auth middleware loads the principal's status and permissions version with the key; a disabled account answers `401 AUTH_INVALID` on its next request (within the key cache TTL).
@@ -43,6 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | The employee who created the ERP integration leaves | Their user is removed; the service account and its keys keep working; the admin is asked to set a new responsible user |
+| Role id from another tenant in `RoleIds` | `400 VALIDATION_FAILED` with `Code: "unknown_role"`; nothing saved, no cross-tenant link |
 | Admin tries to grant a service account `Users.Manage` | `400 VALIDATION_FAILED` with `Code: "permission_not_grantable"`; nothing saved |
 | Creator holds `Orders.View` only and grants `Orders.Refund` | `403 FORBIDDEN`: cannot grant what you lack |
 | Service-account key used on `POST /auth/refresh` or the web sign-in | `401 AUTH_INVALID`: no session for service principals |
@@ -59,8 +60,10 @@ const NeverForServices = new Set<TPermission>(["Users.Manage", "Roles.Manage", "
 
 export async function CreateServiceAccount(Actor: TUser, Input: { Name: string; RoleIds: string[]; ResponsibleUserId: string }) {
   const Name = Input.Name.trim()
-  if (Name.length < 2 || Name.length > 80 || Input.RoleIds.length > 20) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Name", Code: "out_of_range" }])
-  const Granted = await PermissionsOfRoles(Actor.TenantId, Input.RoleIds)
+  const RoleIds = [...new Set(Input.RoleIds)]
+  if (Name.length < 2 || Name.length > 80 || RoleIds.length > 20) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Name", Code: "out_of_range" }])
+  const { Found, Granted } = await PermissionsOfRoles(Actor.TenantId, RoleIds)
+  if (Found.length !== RoleIds.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "RoleIds", Code: "unknown_role" }])
   if ([...Granted].some((P) => NeverForServices.has(P))) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "RoleIds", Code: "permission_not_grantable" }])
   const Mine = await PermissionsOf(Actor.Id, Actor.PermissionsVersion)
   if ([...Granted].some((P) => !Mine.has(P))) throw new AppError("FORBIDDEN", 403)
@@ -72,14 +75,14 @@ export async function CreateServiceAccount(Actor: TUser, Input: { Name: string; 
       .values({ TenantId: Actor.TenantId, Name, CreatedBy: Actor.Id, ResponsibleUserId: Responsible.Id, Status: "Active" })
       .onConflictDoNothing().returning({ Id: ServiceAccounts.Id })
     if (!Account) throw new AppError("NAME_TAKEN", 409)
-    await Tx.insert(PrincipalRoles).values(Input.RoleIds.map((RoleId) => ({ TenantId: Actor.TenantId, PrincipalId: Account.Id, RoleId })))
-    await WriteAudit(Tx, { TenantId: Actor.TenantId, ActorId: Actor.Id, Action: "ServiceAccount.Created", EntityType: "ServiceAccount", EntityId: Account.Id, Changes: { RoleIds: Input.RoleIds } })
+    if (Found.length) await Tx.insert(ServiceAccountRoles).values(Found.map((RoleId) => ({ TenantId: Actor.TenantId, ServiceAccountId: Account.Id, RoleId })))
+    await WriteAudit(Tx, { TenantId: Actor.TenantId, ActorId: Actor.Id, Action: "ServiceAccount.Created", EntityType: "ServiceAccount", EntityId: Account.Id, Changes: { RoleIds: Found } })
     return Account
   })
 }
 ```
 
-`PermissionsOfRoles` loads the roles with `inArray` filtered by the tenant, so a role id from another tenant contributes nothing. The key middleware from `backend/auth/api-keys.md` sets `c.set("Principal", { Type: "Service", Id, TenantId, Permissions })` after joining the key to an active service account; `Require(...)` checks `Principal.Permissions` the same way for users and services.
+`PermissionsOfRoles` loads the roles with `inArray` filtered by the tenant and returns the role ids it found plus their permissions, so a role id from another tenant is a `400`, never linked. The key middleware from `backend/auth/api-keys.md` sets `c.set("Principal", { Type: "Service", Id, TenantId, Permissions })` after joining the key to an active service account; `Require(...)` checks `Principal.Permissions` the same way for users and services.
 
 Other stacks: Google Cloud and Kubernetes use the same model (service account + keys or short-lived tokens); Laravel Passport client credentials grant for the Advanced level.
 

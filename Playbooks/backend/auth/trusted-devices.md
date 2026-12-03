@@ -2,7 +2,7 @@
 
 - **Situation:** "remember this device for 30 days" on the 2FA screen, "don't ask me for the code every time", "we noticed a sign-in from a new device" emails, a list of remembered devices, forgetting a lost laptop.
 - **Skip when:** there is no second factor and no new-device alert. Active sessions and "log out of all devices": `backend/auth/sessions.md`; locking out guessers while letting the owner's browser in: `security/brute-force-lockout.md` (it reuses the device cookie defined here).
-- **Decision:** a device is a random token in a long-lived `httpOnly` cookie (secure storage on mobile), stored as a SHA-256 hash in `UserDevices` per user; it only ever replaces the second factor for that user when the user ticked "remember" after passing 2FA (`TrustedUntil`, 30 days), never the password; IP address and user agent are labels for humans, never the identity.
+- **Decision:** a device is a random token in a long-lived `httpOnly` cookie (secure storage on mobile), stored as a SHA-256 hash in `UserDevices` per user; it only ever replaces the second factor for that user when the user ticked "remember" after passing 2FA (`TrustedUntil`, 30 days), never the password; IP address and user agent are labels for humans, never the identity. The project's existing auth convention (cookie names, lifetimes) wins where it already decides this.
 
 ## Levels
 
@@ -80,7 +80,7 @@ export async function RememberDevice(c: Context<AppEnv>, UserId: string, PassedS
 }
 ```
 
-The `setWhere` keeps a cookie that belongs to another user, or a revoked one, from being re-trusted: no row comes back and a fresh token is minted instead. `DeviceLabel` truncates the parsed user agent to 64 characters. The new-device email is enqueued with `Enqueue(Tx, TenantId, "Auth.NewDeviceEmail", { UserId, DeviceId })` in the sign-in transaction (`backend/reliability/background-jobs.md`).
+The `setWhere` keeps a cookie that belongs to another user, or a revoked one, from being re-trusted: no row comes back and a fresh token is minted instead. `DeviceLabel` truncates the parsed user agent to 64 characters. The new-device email is enqueued in the sign-in transaction with `EnqueueMany(Tx, TenantId, [{ Name: "Auth.NewDeviceEmail", Data: { UserId, DeviceId }, DedupeKey: `new-device:${UserId}:${HourBucket}` }])` (`backend/reliability/background-jobs.md`), so ten sign-ins in one hour send one email.
 
 Other stacks: ASP.NET Identity "remember this browser" cookie and Laravel Fortify follow the same idea; check that password change revokes it.
 

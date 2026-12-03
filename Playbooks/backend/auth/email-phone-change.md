@@ -2,7 +2,7 @@
 
 - **Situation:** "change my email", "I got a new phone number", update the login email from the profile screen, an admin fixing a typo in a customer's email, the new address already belongs to another account, the confirmation link never arrived.
 - **Skip when:** the field is contact data only and is never used to sign in, recover or receive codes (then normal validation and `backend/data/unique-business-keys.md`). Lost access to the old email and no password: `backend/auth/account-recovery.md`.
-- **Decision:** the sign-in email or phone changes only through a `PendingContactChanges` row: the user re-authenticates, the new address proves itself (link or OTP), the old address is told with a "this wasn't me" link, and the swap happens in one conditional update guarded by the unique index; until then the old value stays the login and the account's recovery channel.
+- **Decision:** the sign-in email or phone changes only through a `PendingContactChanges` row: the user re-authenticates, the new address proves itself (link or OTP), the old address is told with a "this wasn't me" link, and the swap happens in one conditional update guarded by the unique index; until then the old value stays the login and the account's recovery channel. The project's existing convention (token lifetimes, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -48,9 +48,9 @@
 | User changes email twice, clicks the first link | Only the newest pending row exists: `401 LINK_INVALID` |
 | `Ahmed@Gmail.com` vs `ahmed@gmail.com` | Same address after normalisation: `400 VALIDATION_FAILED` "same as current" |
 | Phone typed `01012345678`, `+201012345678`, `00201012345678` | All become `+201012345678` before comparing, storing and rate limiting |
-| Password-reset link sent to the old email before the change, clicked after | Token deleted at confirmation: `AUTH_RESET_INVALID` |
+| Password-reset link sent to the old email before the change, clicked after | Token deleted at confirmation: `400 AUTH_RESET_INVALID` (`backend/auth/password-reset.md`) |
 | Tenant A admin changes the email of a user id from tenant B | `404 USER_NOT_FOUND` |
-| Old rows: duplicate emails differing only in case from before the unique rule | Listed by a check query, resolved with the owner before `UNIQUE (lower("Email"))` is added (`backend/data/unique-business-keys.md`) |
+| Old rows: duplicate emails differing only in case from before the unique rule | Listed by a check query, resolved with the owner before the unique index on `EmailNormalized` (with `TenantId` first when users are per tenant) is added (`backend/data/unique-business-keys.md`) |
 | Data at 100×: 10M users, 2,000 changes a day | Unique index on the normalised email (and on phone) does the check; pending rows purged daily |
 | Twice / parallel: the confirm link opened in two tabs | One conditional consume wins; the other gets `401 LINK_INVALID` |
 
@@ -70,7 +70,7 @@ export async function ConfirmEmailChange(c: Context<AppEnv>, TenantId: string, R
     if (!Old) throw new AppError("LINK_INVALID", 401)
     await Tx.update(Users).set({ Email: Change.NewValue, EmailVerifiedAt: sql`now()` })
       .where(and(eq(Users.TenantId, TenantId), eq(Users.Id, Change.UserId)))
-      .catch((E) => { if (E.code === "23505") throw new AppError("CONTACT_TAKEN", 409); throw E })
+      .catch((E) => { if ((E.cause?.code ?? E.code) === "23505") throw new AppError("CONTACT_TAKEN", 409); throw E })
     await Tx.delete(PasswordResetTokens).where(eq(PasswordResetTokens.UserId, Change.UserId))
     await Tx.delete(MagicLinks).where(and(eq(MagicLinks.TenantId, TenantId), eq(MagicLinks.Email, Old.Email)))
     await Tx.update(RefreshTokens).set({ RevokedAt: sql`now()` })
@@ -84,7 +84,7 @@ export async function ConfirmEmailChange(c: Context<AppEnv>, TenantId: string, R
 }
 ```
 
-The unique violation rolls back the whole transaction, including the token consume, so the user can retry once the conflict is resolved. The notice to the old address is a job in the same transaction (the outbox), so it is sent even if the server crashes right after the commit. Confirming from a device that is not signed in revokes every session, since no current one is kept. `PasswordResetTokens` has no tenant column here because users' reset rows are keyed by the user id.
+Drizzle 0.44+ wraps driver errors, so the PostgreSQL code is read from `E.cause` first. The unique violation rolls back the whole transaction, including the token consume, so the user can retry once the conflict is resolved. The notice to the old address is a job in the same transaction (the outbox), so it is sent even if the server crashes right after the commit. Confirming from a device that is not signed in revokes every session, since no current one is kept. `PasswordResetTokens` has no tenant column here because users' reset rows are keyed by the user id.
 
 Other stacks: Laravel `MustVerifyEmail` verifies but does not hold the old value; add the pending table. Supabase "secure email change" sends to both addresses: keep it on.
 

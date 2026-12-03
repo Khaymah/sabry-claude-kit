@@ -2,7 +2,7 @@
 
 - **Situation:** a "Delete account" button in settings or the mobile app, App Store / Google Play rejecting the app for missing in-app deletion, the user owns a company workspace or has an active subscription or wallet balance, "I deleted by mistake, can I get it back?".
 - **Skip when:** a whole company or tenant leaves (`domains/saas/tenant-offboarding.md`). What gets anonymised, kept for law or purged, and the purge job itself: `backend/data/data-retention.md` (this file is the user-facing flow in front of it).
-- **Decision:** deletion is requested in-app after a fresh re-authentication, is refused with a clear `409` while a blocker exists (sole owner of a workspace with other members, money still owed to or by the user), and otherwise cuts access at once (sessions, keys, push tokens, marketing) and creates the `DeletionRequests` row with a 14-day grace period during which the user can restore; after it the data-retention job anonymises.
+- **Decision:** deletion is requested in-app after a fresh re-authentication, is refused with a clear `409` while a blocker exists (sole owner of a workspace with other members, money still owed to or by the user), and otherwise cuts access at once (sessions, keys, push tokens, marketing) and creates the `DeletionRequests` row with a 14-day grace period during which the user can restore; after it the data-retention job anonymises. The project's existing convention (grace length, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -16,9 +16,9 @@
 
 ### Minimum — always, never cut
 
-- The option is reachable inside the app (Apple requires in-app initiation for apps with account creation) and from a web page linked in the store listing (Google Play requires one); both call the same endpoint.
+- The option is reachable inside the app (Apple requires in-app initiation for apps with account creation) and from a web page linked in the store listing (Google Play requires one); both call the same endpoint. Store rules change: check the current App Store and Play policy pages before quoting a requirement or date to a client.
 - Re-authentication within 5 minutes is required (`backend/auth/step-up-auth.md`); a passwordless account confirms by OTP or email link. The request also takes a typed confirmation (`Confirm: "DELETE"` or the localised word).
-- Requesting cuts access in the same transaction: all refresh tokens, trusted devices, API keys the user created, push tokens and pending invites revoked; marketing consent withdrawn; the profile hidden from other users.
+- Requesting cuts access in the same transaction: all refresh tokens, trusted devices (`UserDevices`), API keys the user created, push tokens (`DeviceTokens`, `domains/messaging/push.md`) and pending invites the user sent revoked; marketing consent withdrawn; the profile hidden from other users.
 - One `DeletionRequests` row per user (`TenantId`, `UserId`, `Status`, `RequestedAt`, `ScheduledFor = now() + 14 days`); a repeat request returns the existing one.
 - During the grace period, signing in (password plus 2FA as usual) shows only "Your account will be deleted on <date, Cairo time>: Restore or Sign out"; restore sets `Status = 'Cancelled'` and the user re-enables notifications themselves.
 - After `ScheduledFor` the retention job anonymises (`AnonymiseUser`, `backend/data/data-retention.md`); invoices and legally kept records stay with the anonymised placeholder.
@@ -58,7 +58,8 @@
 ```ts
 export async function RequestAccountDeletion(TenantId: string, UserId: string) {
   return db.transaction(async (Tx) => {
-    await Tx.select({ Id: Users.Id }).from(Users).where(and(eq(Users.TenantId, TenantId), eq(Users.Id, UserId), NotDeleted(Users))).for("update")
+    const [Locked] = await Tx.select({ Id: Users.Id }).from(Users).where(and(eq(Users.TenantId, TenantId), eq(Users.Id, UserId), NotDeleted(Users))).for("update")
+    if (!Locked) throw new AppError("USER_NOT_FOUND", 404)
     const Blockers = await FindDeletionBlockers(Tx, TenantId, UserId)
     if (Blockers.length) throw new AppError("DELETION_BLOCKED", 409, Blockers.map((Code) => ({ Code })))
     const [Created] = await Tx.insert(DeletionRequests)
@@ -72,7 +73,9 @@ export async function RequestAccountDeletion(TenantId: string, UserId: string) {
     }
     await Tx.update(RefreshTokens).set({ RevokedAt: sql`now()` }).where(and(eq(RefreshTokens.UserId, UserId), isNull(RefreshTokens.RevokedAt)))
     await Tx.update(ApiKeys).set({ RevokedAt: sql`now()` }).where(and(eq(ApiKeys.TenantId, TenantId), eq(ApiKeys.CreatedBy, UserId), isNull(ApiKeys.RevokedAt)))
-    await Tx.delete(PushTokens).where(eq(PushTokens.UserId, UserId))
+    await Tx.update(UserDevices).set({ RevokedAt: sql`now()` }).where(and(eq(UserDevices.UserId, UserId), isNull(UserDevices.RevokedAt)))
+    await Tx.update(Invitations).set({ Status: "Revoked" }).where(and(eq(Invitations.TenantId, TenantId), eq(Invitations.InvitedBy, UserId), eq(Invitations.Status, "Pending")))
+    await Tx.delete(DeviceTokens).where(and(eq(DeviceTokens.TenantId, TenantId), eq(DeviceTokens.UserId, UserId)))
     await Tx.update(Users).set({ Status: "PendingDeletion", MarketingConsentAt: null }).where(and(eq(Users.TenantId, TenantId), eq(Users.Id, UserId)))
     await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "User.DeletionRequested", EntityType: "User", EntityId: UserId })
     await EnqueueMany(Tx, TenantId, [

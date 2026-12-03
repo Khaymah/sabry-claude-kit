@@ -2,7 +2,7 @@
 
 - **Situation:** "sign in without a password", "email me a login link", passwordless sign-up, the link opened on the phone while the laptop asked for it, Outlook "Safe Links" using up the link, links that expire too fast or never.
 - **Skip when:** auth is a managed service with email links (Supabase, Clerk, Auth.js email provider): configure it and check the rules below against it. Password reset and email verification links: `backend/auth/password-reset.md` (same token mechanics; this file adds what sign-in needs).
-- **Decision:** a magic link is the reset-token design (32 random bytes, SHA-256 stored, consumed once by a conditional update, generic response) with three additions: 15-minute lifetime, the page POSTs the token so scanners consume nothing, and the link is bound to the browser that asked for it: opened elsewhere, it asks the user to confirm the masked email before signing in, so an attacker cannot sign a victim into the attacker's account.
+- **Decision:** a magic link is the reset-token design (32 random bytes, SHA-256 stored, consumed once by a conditional update, generic response) with three additions: 15-minute lifetime, the page POSTs the token so scanners consume nothing, and the link is bound to the browser that asked for it: opened elsewhere, it asks the user to confirm the masked email before signing in, so an attacker cannot sign a victim into the attacker's account. The project's existing auth convention (lifetimes, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -23,7 +23,7 @@
 - The request endpoint answers the same `200` for known and unknown emails and sends the email from a queued job, so timing reveals nothing.
 - `NextPath` is a relative path checked against an allow-list pattern at request time (`security/open-redirect.md`), never a full URL.
 - The page sets `Referrer-Policy: no-referrer` and removes the token from the address bar (`history.replaceState`) before any third-party script loads; the token never reaches logs or analytics.
-- Consuming a link marks the email verified; a disabled or deleted user consumes nothing (the update joins on an active user).
+- Consuming a link marks the email verified; a disabled or deleted user gets no session (the lookup after the consume joins on an active user and answers `401 LINK_INVALID`).
 
 ### Standard — adds
 

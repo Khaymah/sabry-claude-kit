@@ -2,7 +2,7 @@
 
 - **Situation:** "my assistant manages my calendar and replies to my clients", a manager on leave lets a deputy handle their requests, an accountant working inside the owner's account, a parent managing a child's account, "give him access to my stuff until Thursday".
 - **Skip when:** support staff viewing a customer's account (`backend/auth/impersonation.md`); only approval steps are delegated (`backend/workflows/approvals.md` has its own `ApprovalDelegations`); an integration acting for the tenant (`backend/auth/service-accounts.md`).
-- **Decision:** a delegation is a row granting a named delegate a listed subset of the grantor's permissions for a time window; the delegate keeps their own login and picks "act as" per request, the server re-checks the active delegation every time, the effective permissions are the delegation's list intersected with the grantor's **current** permissions, security-sensitive actions are never delegable, and every action is recorded with both people.
+- **Decision:** a delegation is a row granting a named delegate a listed subset of the grantor's permissions for a time window; the delegate keeps their own login and picks "act as" per request, the server re-checks the active delegation every time, the effective permissions are the delegation's list intersected with the grantor's **current** permissions, security-sensitive actions are never delegable, and every action is recorded with both people. The project's existing convention (permission names, error codes) wins where it already decides this.
 
 ## Levels
 

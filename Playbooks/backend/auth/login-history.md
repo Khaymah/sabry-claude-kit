@@ -2,7 +2,7 @@
 
 - **Situation:** a "recent sign-ins" or "login activity" page in account settings, "where am I logged in", "was this you?" with a "this wasn't me" button, showing city and device for each sign-in, failed attempts on my account, a customer asking "who logged in to my account yesterday?".
 - **Skip when:** only security staff or tenant admins need the data (`security/security-events.md` already defines the events, storage, alerts and the tenant-admin view). Live sessions with revoke: `backend/auth/sessions.md`; remembered devices: `backend/auth/trusted-devices.md`.
-- **Decision:** the user's history is a read model over the existing `SecurityEvents` rows (no second table), enriched at write time with a device label and a coarse location from an offline GeoIP database; the user sees only their own successful and failed sign-ins for 90 days, keyset-paginated, with a "this wasn't me" action that revokes every session and starts a password reset.
+- **Decision:** the user's history is a read model over the existing `SecurityEvents` rows (no second table), enriched at write time with a device label and a coarse location from an offline GeoIP database; the user sees only their own successful and failed sign-ins for 90 days, keyset-paginated, with a "this wasn't me" action that revokes every session and starts a password reset. The project's existing convention (retention, page size, codes) wins where it already decides this.
 
 ## Levels
 
@@ -19,9 +19,9 @@
 - The endpoint is `GET /me/sign-ins`; the user id comes only from the session, and any `UserId` parameter is ignored. A tenant admin's view of members lives in `security/security-events.md`, filtered by the admin's tenant.
 - Rows shown: `Auth.SignInSucceeded`, `Auth.SignInFailed`, `Auth.Locked`, `Auth.MfaChanged`, `Auth.PasswordChanged` where the event's subject is this user; the closed event list stays in `security/security-events.md`.
 - Each row: time (rendered in the user's zone, default `Africa/Cairo`, DST-aware), outcome, device label ("Chrome on Android"), method (`Password`, `Passkey`, `Sso`, `EmailLink`), coarse location ("Giza, EG") and the IP truncated to its /24 (`196.219.12.x`) or /48 for IPv6.
-- Failed sign-ins against an existing account record `SubjectUserId` on the event (an indexed column next to `ActorId`, which is null before sign-in), so the owner sees "3 failed attempts"; unknown identifiers record no subject, and the sign-in response time and body do not change either way.
+- Every event about a user's account records `SubjectUserId` (an indexed column next to `ActorId`): the signed-in user on success, the matched account on a failed attempt (`ActorId` is null before sign-in), the target when an admin resets their 2FA. The page reads `SubjectUserId` only, never `ActorId`, so an admin never sees events about other people in their own history. Unknown identifiers record no subject, and the sign-in response time and body do not change either way.
 - Device label and location are computed when the event is written and stored in `Details` (`DeviceLabel` ≤ 64 chars, `Country` 2 letters, `City` ≤ 64); the page never calls a geolocation API.
-- Location comes from an offline database read on the server (MaxMind GeoLite2 City via the `maxmind` package, refreshed weekly by a job; its licence requires attribution); never an external API per sign-in, which would send every user's IP to a third party.
+- Location comes from an offline database read on the server (MaxMind GeoLite2 City via the `maxmind` package, refreshed weekly by a job; its licence terms, attribution and account key are for the owner to confirm); never an external API per sign-in, which would send every user's IP to a third party.
 - Keyset pagination on `(At, Id)` descending, 20 per page, at most 90 days back; no exact total count.
 
 ### Standard — adds
@@ -46,7 +46,7 @@
 | GeoIP database missing or stale | Location shows "Unknown"; sign-in is unaffected; the refresh job alerts after 2 failed weeks |
 | User-agent header of 10 KB or containing HTML | Parsed label truncated to 64 characters and rendered as text, never HTML |
 | Account deleted and anonymised | Its events keep only ids; the history page no longer exists (`backend/data/data-retention.md`) |
-| Data at 100×: 2M sign-ins a day, users with 5,000 failed attempts each | Monthly partitions, index `(SubjectUserId, At DESC, Id)` (and `ActorId`), keyset pages of 20 within 90 days, failures grouped in SQL by hour and /24 |
+| Data at 100×: 2M sign-ins a day, users with 5,000 failed attempts each | Monthly partitions, index `(SubjectUserId, At DESC, Id DESC)`, keyset pages of 20 within 90 days, failures grouped in SQL by hour and /24 |
 | Twice / parallel: "this wasn't me" pressed on two rows at once | Revocation is idempotent (`RevokedAt IS NULL` condition); one reset email per 10 minutes per user |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,7 +66,7 @@ MeRoutes.get("/sign-ins", Auth, async (c) => {
   const Rows = await db.select({ Id: SecurityEvents.Id, At: SecurityEvents.At, Event: SecurityEvents.Event, Details: SecurityEvents.Details })
     .from(SecurityEvents)
     .where(and(
-      or(eq(SecurityEvents.SubjectUserId, UserId), eq(SecurityEvents.ActorId, UserId)),
+      eq(SecurityEvents.SubjectUserId, UserId),
       inArray(SecurityEvents.Event, [...ShownEvents]),
       gt(SecurityEvents.At, sql`now() - interval '90 days'`),
       After?.success ? sql`(${SecurityEvents.At}, ${SecurityEvents.Id}) < (${After.data.At}::timestamptz, ${After.data.Id}::uuid)` : undefined,
@@ -82,7 +82,7 @@ MeRoutes.get("/sign-ins", Auth, async (c) => {
 })
 ```
 
-The `or` on two indexed columns becomes a bitmap OR of `(SubjectUserId, At)` and `(ActorId, At)` index scans, bounded to 90 days of partitions. `IpPrefix`, `DeviceLabel`, `City` and `Country` are written by `LogSecurityEvent` at sign-in from `maxmind` (`Reader.get(Ip)`) and a user-agent parser; the full IP stays in the `Ip` column for staff only. A malformed or oversized cursor is a `400`, never a `500`. `At` is written by the app as a JS `Date` (millisecond precision), so the cursor round-trips exactly.
+One index `(SubjectUserId, At DESC, Id DESC)` serves the filter, the order and the keyset, so each page reads 21 index entries per partition touched, whatever the user's history size. `IpPrefix`, `DeviceLabel`, `City` and `Country` are written by `LogSecurityEvent` at sign-in from `maxmind` (`Reader.get(Ip)`) and a user-agent parser; the full IP stays in the `Ip` column for staff only. A malformed or oversized cursor is a `400`, never a `500`. `At` is written by the app as a JS `Date` (millisecond precision), so the cursor round-trips exactly.
 
 Other stacks: Auth0, Clerk and Supabase expose per-user log APIs: read those instead of storing a copy.
 

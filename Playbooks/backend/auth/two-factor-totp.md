@@ -2,7 +2,7 @@
 
 - **Situation:** "enable 2FA", Google or Microsoft Authenticator, QR code setup, "the code is always wrong", mandatory 2FA for admins or for a whole company, recovery codes, turning 2FA off, an admin resetting a member's 2FA.
 - **Skip when:** auth is a managed service with MFA built in (configure it there); codes sent by SMS, WhatsApp or email only (`backend/auth/otp.md`); passkeys are the only second factor (`backend/auth/passkeys-webauthn.md`).
-- **Decision:** TOTP per RFC 6238 with the `otpauth` package (SHA-1, 6 digits, 30 s, window ±1 step): the secret is generated on the server, stored encrypted, and stays `Pending` until the user proves one code; sign-in becomes two phases where a correct password yields only a 5-minute single-use MFA challenge, never a session; the accepted time step is stored so no code works twice; 10 single-use recovery codes are stored as HMACs.
+- **Decision:** TOTP per RFC 6238 with the `otpauth` package (SHA-1, 6 digits, 30 s, window ±1 step): the secret is generated on the server, stored encrypted, and stays `Pending` until the user proves one code; sign-in becomes two phases where a correct password yields only a 5-minute single-use MFA challenge, never a session; the accepted time step is stored so no code works twice; 10 single-use recovery codes are stored as HMACs. The project's existing auth convention (factor library, error codes) wins where it already decides this.
 
 ## Levels
 
@@ -82,9 +82,10 @@ export async function VerifyTotp(User: TUser, Raw: string, Purpose: "Activate" |
   const Mfa = await db.query.UserMfa.findFirst({ where: eq(UserMfa.UserId, User.Id) })
   if (!Mfa || (Purpose === "SignIn" && Mfa.Status !== "Active") || (Purpose === "Activate" && Mfa.Status !== "Pending")) return false
   const Base32 = await DecryptField(User.TenantId, "UserMfa.SecretEnc", User.Id, Mfa.SecretEnc)
-  const Delta = MakeTotp(Base32, User.Email).validate({ token: Code, window: 1 })
+  const Now = Date.now()
+  const Delta = MakeTotp(Base32, User.Email).validate({ token: Code, timestamp: Now, window: 1 })
   if (Delta === null) return false
-  const Step = Math.floor(Date.now() / 30_000) + Delta
+  const Step = Math.floor(Now / 30_000) + Delta
   const [Moved] = await db.update(UserMfa)
     .set({ LastUsedStep: Step, ...(Purpose === "Activate" ? { Status: "Active", ConfirmedAt: sql`now()` } : {}) })
     .where(and(eq(UserMfa.UserId, User.Id), lt(UserMfa.LastUsedStep, Step), eq(UserMfa.Status, Purpose === "Activate" ? "Pending" : "Active"),
@@ -94,7 +95,7 @@ export async function VerifyTotp(User: TUser, Raw: string, Purpose: "Activate" |
 }
 ```
 
-The sign-in route first consumes one attempt on the challenge (`UPDATE "MfaChallenges" SET "Attempts" = "Attempts" + 1 WHERE "TokenHash" = $1 AND "UsedAt" IS NULL AND "ExpiresAt" > now() AND "Attempts" < 5 RETURNING "UserId"`), loads the user from that row, calls `VerifyTotp`, then sets `UsedAt` and issues the session (`backend/auth/sessions.md`); every `false` becomes `401 MFA_INVALID`. Activation also creates the recovery codes in the same request. When users are global (one login across organisations), the secret is encrypted under the platform's data key instead of a tenant's. `LastUsedStep` is a `bigint` column.
+The sign-in route first consumes one attempt on the challenge (`UPDATE "MfaChallenges" SET "Attempts" = "Attempts" + 1 WHERE "TokenHash" = $1 AND "UsedAt" IS NULL AND "ExpiresAt" > now() AND "Attempts" < 5 RETURNING "UserId"`), loads the user from that row, calls `VerifyTotp`, then sets `UsedAt` with `WHERE "UsedAt" IS NULL` (no row back → `401 MFA_INVALID`) and issues the session (`backend/auth/sessions.md`); every `false` becomes `401 MFA_INVALID`. Activation also creates the recovery codes in the same request. When users are global (one login across organisations), the secret is encrypted under the platform's data key instead of a tenant's. `LastUsedStep` is a `bigint` column.
 
 Other stacks: Laravel Fortify and ASP.NET Identity ship TOTP with the same shape; add the replay guard when it is missing. Python: `pyotp` with `valid_window=1`.
 

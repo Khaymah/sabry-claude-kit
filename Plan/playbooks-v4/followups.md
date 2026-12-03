@@ -68,3 +68,14 @@
 - (bill-pay) Accountant/lawyer: must consumer prices show VAT included, are card surcharges allowed (default off), notice period for price increases (default 30 days), VAT on deposit invoices and goodwill credit, EGP fields on foreign-currency e-invoices.
 - (saas) Conflicts to settle kit-wide: `409 NO_SEATS` (seats-licensing, used by the new files) vs `409 SEATS_EXHAUSTED` (sso-saml-oidc); staff `ActorType` is `Admin` in audit-log.md but `staff` in admin-console.md; `custom-domains-ssl.md` uses a partial unique index on verified/active hosts while `white-label.md` still says plain unique `Host` (update white-label). New error codes are listed in `reports/saas.json` under `unsure`: add to `error-format.md`. Perf fact verified on PG16: `Path COLLATE "C"` range uses the index with bound parameters, `LIKE $1 || '%'` falls back to a seq scan (TRAPS candidate).
 - (saas) Lawyer/accountant: notice period, tax registration number format; Let's Encrypt limits to re-check.
+
+## From reviewers
+- (rv:auth) backend/auth/sessions.md: RefreshTokens needs AuthTime, Amr, ActiveTenantId, DeviceId; refresh must copy AuthTime/Amr/ActiveTenantId into the rotated row; access token claims Sid (= ChainId, stable across rotation) and Tid; refresh response returns TenantId (followup 'Designs to unify' Auth line)
+- (rv:auth) security/security-events.md: add SubjectUserId column (set on every event about an account) with index (SubjectUserId, At DESC, Id DESC); add Auth.ContactChanged to the closed list
+- (rv:auth) backend/data/audit-log.md: ActorType list lacks 'Service' used by service-accounts.md; OnBehalfOf column used by delegated-access/impersonation is not in the table definition
+- (rv:auth) backend/auth/api-keys.md: ApiKeys.PrincipalId (service account owner) used by service-accounts.md and domains/saas/enterprise-sso-scim.md is not in its schema
+- (rv:auth) backend/data/data-retention.md: deletes from PushTokens; push.md defines DeviceTokens
+- (rv:auth) frontend/tenant-switcher.md: consistent with the backend decision now; it should read the TenantId returned by refresh to detect the mismatch (fe2 followup can be closed)
+- (rv:auth) OWNER: GeoLite2 licence terms (attribution, MaxMind account key) before shipping login-history locations
+- (rv:auth) OWNER: Apple in-app deletion and Google Play web deletion link: confirm current store policy before quoting to a client
+- (rv:auth) OWNER: Wallet balance forfeiture on account deletion: lawyer to confirm the terms
