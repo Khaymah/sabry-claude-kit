@@ -1,0 +1,353 @@
+{
+ "files": [
+  {
+   "path": "domains/real-estate/lead-unit-matching.md",
+   "lines": 101,
+   "keywords": [
+    "lead unit matching",
+    "match buyers to units",
+    "buyer budget down payment",
+    "affordability plan template",
+    "unit available again alert",
+    "suggest units to lead",
+    "reverse matching",
+    "مطابقه العملاء مع الوحدات",
+    "ميزانيه العميل",
+    "وحدات مناسبه للعميل",
+    "العميل مقدمه كام",
+    "ترشيح وحدات"
+   ],
+   "situation": "Match buyer leads to available units by budget, down payment and monthly capacity; alert agents when a matching unit frees up"
+  },
+  {
+   "path": "domains/real-estate/reservations-deposits.md",
+   "lines": 99,
+   "keywords": [
+    "unit reservation deposit",
+    "reservation expiry",
+    "contract signing deadline",
+    "expression of interest eoi",
+    "launch queue number",
+    "reservation refund forfeit",
+    "deposit applied to down payment",
+    "مبلغ جديه الحجز",
+    "حجز الوحده",
+    "عربون",
+    "الحجز انتهي",
+    "استرداد مبلغ الحجز"
+   ],
+   "situation": "Paid unit reservation: deposit clears, deadline to sign, extension, expiry, refund or forfeiture, launch EOIs with queue numbers"
+  },
+  {
+   "path": "domains/real-estate/developer-sales-cheques.md",
+   "lines": 109,
+   "keywords": [
+    "developer cheque schedule",
+    "post-dated cheques installments",
+    "cheque deposit batch",
+    "bank deposit slip",
+    "bounced cheque buyer",
+    "cheques returned on reschedule",
+    "cheque vault custody",
+    "كشف الشيكات",
+    "حافظه ايداع",
+    "شيك مرتجع",
+    "شيكات العميل",
+    "استلام الشيكات"
+   ],
+   "situation": "Buyer hands all post-dated cheques at signing: match them to installments, keep custody, deposit batches, bounces, pull or return cheques"
+  },
+  {
+   "path": "domains/real-estate/service-charges-owners.md",
+   "lines": 93,
+   "keywords": [
+    "service charges owners",
+    "compound maintenance fees",
+    "service charge budget apportionment",
+    "maintenance deposit fund",
+    "owners association",
+    "clearance letter resale",
+    "year-end true-up",
+    "رسوم الخدمات",
+    "مصاريف الصيانه السنويه",
+    "وديعه الصيانه",
+    "اتحاد الشاغلين",
+    "مخالصه"
+   ],
+   "situation": "Yearly compound service charges split by unit area, quarterly bills to owners, developer pays unsold units, clearance before resale, true-up"
+  },
+  {
+   "path": "domains/real-estate/facility-work-orders.md",
+   "lines": 103,
+   "keywords": [
+    "facility management work orders",
+    "preventive maintenance schedule",
+    "ppm plan",
+    "asset register elevators",
+    "statutory inspection certificate",
+    "vendor maintenance contract",
+    "spare parts work order",
+    "امر شغل",
+    "صيانه وقائيه",
+    "اداره المرافق",
+    "صيانه الاسانسير",
+    "عقد صيانه"
+   ],
+   "situation": "Facility management: assets, preventive maintenance plans generating work orders, checklists, parts, vendor contracts, statutory inspections"
+  },
+  {
+   "path": "domains/real-estate/utility-meter-billing.md",
+   "lines": 108,
+   "keywords": [
+    "utility sub-meter billing",
+    "meter readings",
+    "electricity tiers",
+    "water meter bill",
+    "meter rollover",
+    "estimated reading",
+    "tariff change",
+    "قرايه العداد",
+    "عدادات فرعيه",
+    "شرائح الكهربا",
+    "فاتوره المياه",
+    "قرايه تقديريه"
+   ],
+   "situation": "Bill units from sub-meter readings: roll-over, multipliers, dated tiered tariffs, estimated readings, meter replacement, move-out"
+  },
+  {
+   "path": "domains/real-estate/lease-renewals-escalations.md",
+   "lines": 100,
+   "keywords": [
+    "lease renewal offer",
+    "rent escalation clause",
+    "annual rent increase",
+    "compounding rent increase",
+    "index linked rent",
+    "hold-over tenant",
+    "notice period renewal",
+    "old rent law",
+    "الزياده السنويه للايجار",
+    "تجديد عقد الايجار",
+    "الايجار القديم",
+    "زياده تراكميه"
+   ],
+   "situation": "Yearly rent increases (fixed, compounding, index-linked), renewal offers with notice and expiry, deposit top-up, hold-over, old-rent units"
+  },
+  {
+   "path": "domains/real-estate/coworking-spaces.md",
+   "lines": 106,
+   "keywords": [
+    "coworking space",
+    "hot desk capacity",
+    "dedicated desk assignment",
+    "meeting room booking credits",
+    "credit overage billing",
+    "day pass",
+    "member company seats",
+    "access card revoke",
+    "مساحه عمل مشتركه",
+    "حجز قاعه اجتماعات",
+    "رصيد ساعات",
+    "كو ووركينج"
+   ],
+   "situation": "Coworking: hot desks, dedicated desks, meeting rooms with monthly credits and overage, company seats, access ends with membership"
+  },
+  {
+   "path": "domains/construction/projects-boq.md",
+   "lines": 113,
+   "keywords": [
+    "bill of quantities",
+    "boq items",
+    "boq import excel",
+    "contract boq version",
+    "lump sum vs remeasured",
+    "provisional sum",
+    "quantity overrun",
+    "المقايسه",
+    "جدول الكميات",
+    "بنود المقايسه",
+    "الكميه زادت عن المقايسه",
+    "مشروع مقاولات"
+   ],
+   "situation": "Construction BOQ: items, units, quantities and rates, Excel import, frozen contract version, lump-sum vs remeasured, overruns"
+  },
+  {
+   "path": "domains/construction/subcontractor-progress-claims.md",
+   "lines": 111,
+   "keywords": [
+    "subcontractor progress claim",
+    "interim payment certificate subcontractor",
+    "cumulative quantities claim",
+    "retention deduction",
+    "advance payment recovery",
+    "back-charge materials",
+    "subcontractor certificate approval",
+    "مستخلص مقاول باطن",
+    "مستخلصات",
+    "الدفعه المقدمه",
+    "خصم المحتجز",
+    "تامين الاعمال"
+   ],
+   "situation": "Certify subcontractor progress claims: cumulative quantities, retention, advance recovery, back-charges, statutory deductions, posting to payables"
+  },
+  {
+   "path": "domains/construction/progress-invoices-certificates.md",
+   "lines": 99,
+   "keywords": [
+    "progress invoice client",
+    "payment certificate engineer",
+    "claimed vs certified",
+    "under certification",
+    "contractor e-invoice certificate",
+    "final account",
+    "delay penalty client",
+    "المستخلص الجاري",
+    "اعتماد الاستشاري",
+    "المستخلص الختامي",
+    "فاتوره مستخلص",
+    "الاستشاري خصم"
+   ],
+   "situation": "Bill the client by progress claims: claimed vs engineer-certified amounts, client deductions, one invoice and e-invoice per certificate"
+  },
+  {
+   "path": "domains/construction/retention-bonds.md",
+   "lines": 99,
+   "keywords": [
+    "retention release",
+    "retention money ledger",
+    "bank guarantee expiry",
+    "performance bond",
+    "advance payment guarantee reduction",
+    "bid bond",
+    "call guarantee",
+    "خطاب ضمان",
+    "تسييل الضمان",
+    "مد خطاب الضمان",
+    "رد المحتجز",
+    "ضمان نهائي"
+   ],
+   "situation": "Retention held and released at handover stages; bank letters of guarantee with expiry, extension, reduction and calling"
+  },
+  {
+   "path": "domains/construction/variation-orders.md",
+   "lines": 103,
+   "keywords": [
+    "variation order",
+    "change order construction",
+    "additional works",
+    "omitted quantities",
+    "new rate item",
+    "time extension",
+    "variation approval",
+    "امر تغييري",
+    "اوامر التغيير",
+    "اعمال اضافيه",
+    "اعمال ملغاه",
+    "سعر جديد للبند"
+   ],
+   "situation": "Contract changes after signing: priced quantity additions and omissions, new rates, approval, incorporation into the BOQ, time extension"
+  },
+  {
+   "path": "domains/construction/site-daily-reports.md",
+   "lines": 105,
+   "keywords": [
+    "site daily report",
+    "manpower on site",
+    "delay events",
+    "site diary",
+    "daily report approval",
+    "missing daily report",
+    "offline site report",
+    "التقرير اليومي للموقع",
+    "يوميه الموقع",
+    "عماله الموقع",
+    "تاخير الموقع",
+    "تقرير مهندس الموقع"
+   ],
+   "situation": "Site engineer's daily report: manpower, equipment, progress, delays, photos, offline capture, approval, locked evidence"
+  },
+  {
+   "path": "domains/construction/site-material-requests.md",
+   "lines": 97,
+   "keywords": [
+    "site material request",
+    "material requisition construction",
+    "material budget check",
+    "issue materials to subcontractor",
+    "site warehouse stock",
+    "wastage allowance",
+    "materials back-charge",
+    "طلب مواد",
+    "طلب صرف مواد",
+    "مخزن الموقع",
+    "صرف حديد",
+    "هالك المواد"
+   ],
+   "situation": "Site asks for materials against budgeted quantities: approval, store transfer or purchase to site, issue to crews or subcontractors"
+  },
+  {
+   "path": "domains/construction/equipment-hours.md",
+   "lines": 103,
+   "keywords": [
+    "equipment hours log",
+    "hour meter reading",
+    "hired equipment billing",
+    "minimum hours per day",
+    "equipment idle breakdown",
+    "fuel consumption per hour",
+    "owned equipment cost",
+    "ساعات تشغيل المعدات",
+    "عداد الساعات",
+    "معدات مؤجره",
+    "يوميه المعده",
+    "استهلاك السولار"
+   ],
+   "situation": "Daily equipment hours from hour meters, hire billing with minimums, supplier invoice matching, fuel, charging owned equipment to projects"
+  },
+  {
+   "path": "domains/construction/project-costing-budget-actual.md",
+   "lines": 99,
+   "keywords": [
+    "project cost control",
+    "budget vs actual project",
+    "cost codes construction",
+    "commitments open po",
+    "forecast at completion",
+    "percentage of completion",
+    "over billing under billing",
+    "تكاليف المشروع",
+    "الموازنه مقابل الفعلي",
+    "التكلفه المتوقعه",
+    "ربحيه المشروع",
+    "نسبه الانجاز"
+   ],
+   "situation": "Construction project cost control: budget per cost code, commitments, actuals from the books, forecast at completion, margin, POC"
+  },
+  {
+   "path": "domains/construction/tenders-bids.md",
+   "lines": 107,
+   "keywords": [
+    "construction tender pricing",
+    "bid package subcontractors",
+    "sealed bids",
+    "bid comparison",
+    "tender deadline",
+    "bid opening",
+    "award subcontract",
+    "مناقصه",
+    "العطاءات",
+    "تفريغ العطاءات",
+    "فتح المظاريف",
+    "تسعير مناقصه"
+   ],
+   "situation": "Price tenders we submit, and run sealed subcontractor bid packages: deadline, opening, comparison and award"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian statutory values are dated rows to confirm with the owner's accountant/lawyer, never defaults: VAT rate for contracting works, contracting social-insurance holdback and stamp tax on certificates, withholding rates, public-procurement bond percentages and variation limits, cheque presentation and bounced-cheque legal time limits, forfeiture limits on reservation deposits, old-rent law transition schedule, legality of reselling utilities, owners' association deposit transfer.",
+  "developer-sales-cheques.md declares payment-plans' Cheques and accounting's ChequesReceived one register (Received = InHand); the two existing playbooks use different table and status names and may need reconciling by an editor.",
+  "Construction uses WorkContracts (Direction Receivable|Payable) to avoid clashing with real-estate Contracts; Projects is assumed shared with the real-estate hierarchy; lead-unit-matching assumes Units carries ProjectId and Bedrooms (not listed in units-inventory).",
+  "Verification: all 18 examples typechecked with tsc 7.0.2 against drizzle-orm 0.45.4 and PGlite 0.6.0 in an isolated scratchpad sandbox; SQL and math of 15 examples executed on PGlite (incl. btree_gist exclusion 23P01 surfacing on Err.cause). I accidentally overwrote scratchpad/tc/tsconfig.json (another task's sandbox) and restored it from tc/init/tsconfig.json; the original may have differed."
+ ]
+}
