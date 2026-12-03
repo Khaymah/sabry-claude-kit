@@ -1,0 +1,323 @@
+{
+ "files": [
+  {
+   "path": "quality/observability/slo-error-budgets.md",
+   "lines": 104,
+   "keywords": [
+    "slo",
+    "error budget",
+    "burn rate alert",
+    "sla uptime",
+    "99.9% uptime",
+    "availability target",
+    "sli",
+    "budget policy",
+    "نسبه التشغيل",
+    "الاب تايم كام في الميه",
+    "ضمان التشغيل للعميل",
+    "sla في العقد"
+   ],
+   "situation": "SLOs, error budgets and burn-rate alerts; what uptime we can promise the client and how to measure it"
+  },
+  {
+   "path": "quality/observability/ops-dashboards.md",
+   "lines": 103,
+   "keywords": [
+    "grafana dashboard",
+    "ops dashboard",
+    "deploy annotations",
+    "dashboards as code",
+    "grafana provisioning",
+    "monitoring screen",
+    "dashboard slow database",
+    "شاشه مراقبه",
+    "داشبورد جرافانا",
+    "داشبورد للسيرفر"
+   ],
+   "situation": "An operations dashboard in Grafana: what goes on it, deploy markers, dashboards in the repo, not hammering the database"
+  },
+  {
+   "path": "quality/observability/log-retention-cost.md",
+   "lines": 105,
+   "keywords": [
+    "log retention",
+    "logging bill",
+    "loki retention",
+    "log volume",
+    "ingest limit",
+    "log sampling",
+    "debug logs production",
+    "how long keep logs",
+    "مده الاحتفاظ باللوجز",
+    "اللوجز مكلفه",
+    "اللوجز مليت الهارد"
+   ],
+   "situation": "How long to keep logs, the log service bill growing, ingest limits, a bug loop that flooded the logs"
+  },
+  {
+   "path": "quality/observability/business-metrics-monitoring.md",
+   "lines": 108,
+   "keywords": [
+    "payment success rate",
+    "webhook silence",
+    "stuck orders",
+    "otp delivery rate",
+    "business health signals",
+    "card testing",
+    "no payments alert",
+    "payments failing silently",
+    "الدفع واقف",
+    "محدش عارف يدفع",
+    "الاوردرات معلقه",
+    "الويب هوك مش بيوصل"
+   ],
+   "situation": "The server is green but nobody can pay: payment success ratio, webhooks not arriving, stuck orders, OTP delivery"
+  },
+  {
+   "path": "quality/observability/synthetic-uptime-checks.md",
+   "lines": 110,
+   "keywords": [
+    "synthetic monitoring",
+    "synthetic check",
+    "login journey check",
+    "checkly",
+    "multi-step api check",
+    "uptime check content",
+    "idor canary",
+    "ssl expiry check",
+    "فحص من بره",
+    "المونيتور اخضر والموقع واقع",
+    "مراقبه تسجيل الدخول"
+   ],
+   "situation": "Checking real user journeys (login, list, detail) from outside every few minutes with a synthetic tenant"
+  },
+  {
+   "path": "quality/observability/queue-monitoring.md",
+   "lines": 122,
+   "keywords": [
+    "queue monitoring",
+    "pg-boss monitoring",
+    "oldest job age",
+    "queue depth",
+    "worker died",
+    "cron stopped running",
+    "outbox stuck",
+    "heartbeat monitor",
+    "الجوبز متاخره",
+    "الايميلات بتوصل متاخر",
+    "الوركر وقف",
+    "الكرون مش شغال"
+   ],
+   "situation": "Jobs or emails arriving late, a dead worker nobody noticed, a cron that stopped, outbox rows piling up"
+  },
+  {
+   "path": "quality/observability/postgres-monitoring.md",
+   "lines": 107,
+   "keywords": [
+    "postgres monitoring",
+    "postgres_exporter",
+    "pg_monitor",
+    "too many connections alert",
+    "blocked queries",
+    "wraparound",
+    "replication lag alert",
+    "wal archiving failed",
+    "long running transaction",
+    "مراقبه الداتابيز",
+    "الداتابيز معلقه",
+    "كونكشنز خلصت"
+   ],
+   "situation": "What to watch and alert on in PostgreSQL: connections, long transactions, locks, wraparound, replica lag, WAL archiving"
+  },
+  {
+   "path": "quality/reliability/degraded-mode-fallbacks.md",
+   "lines": 111,
+   "keywords": [
+    "degraded mode",
+    "fallback",
+    "last known good",
+    "stale data",
+    "graceful degradation",
+    "fail closed",
+    "fail open",
+    "service down fallback",
+    "لو الخدمه وقعت",
+    "اعرض داتا قديمه",
+    "الصفحه كلها بتقع"
+   ],
+   "situation": "What still works when a part fails: cached values with their time, hidden sections, fail closed for money and auth"
+  },
+  {
+   "path": "quality/reliability/bulkheads.md",
+   "lines": 130,
+   "keywords": [
+    "bulkhead",
+    "isolate slow provider",
+    "concurrency limit per provider",
+    "separate connection pools",
+    "semaphore",
+    "resource isolation",
+    "slow gateway takes down site",
+    "report blocks checkout",
+    "بوابه الدفع بطيئه والموقع وقف",
+    "فصل الموارد",
+    "الريبورت مهنج السيستم"
+   ],
+   "situation": "One slow provider or heavy report must not take everything down: pools per role, limits per provider and route class"
+  },
+  {
+   "path": "quality/reliability/data-integrity-reconcilers.md",
+   "lines": 115,
+   "keywords": [
+    "data integrity check",
+    "invariant check",
+    "reconciler job",
+    "paid without payment",
+    "stock mismatch movements",
+    "orphan rows",
+    "cross table consistency",
+    "integrity violations",
+    "الداتا مش متسقه",
+    "الاوردر مدفوع ومفيش دفع",
+    "المخزن مش مظبوط مع الحركات"
+   ],
+   "situation": "Nightly checks for rules that span tables: paid orders without payment, stock vs movements, child rows of another tenant"
+  },
+  {
+   "path": "quality/reliability/failure-drills.md",
+   "lines": 99,
+   "keywords": [
+    "failure drill",
+    "game day",
+    "chaos testing",
+    "toxiproxy",
+    "resilience test",
+    "fault injection",
+    "test retries breakers",
+    "kill worker test",
+    "تجربه وقوع السيرفر",
+    "نجرب لو الخدمه وقعت",
+    "اختبار الاعطال"
+   ],
+   "situation": "Testing that retries, breakers, fallbacks and alerts really work: monthly failure drills on staging"
+  },
+  {
+   "path": "quality/reliability/dependency-outage.md",
+   "lines": 110,
+   "keywords": [
+    "provider outage",
+    "paymob down",
+    "sms provider down",
+    "third party outage",
+    "dependency register",
+    "status page provider",
+    "backlog after outage",
+    "reconcile after outage",
+    "بوابه الدفع واقعه",
+    "مزود الرسايل واقع",
+    "الخدمه الخارجيه وقعت"
+   ],
+   "situation": "A provider is down (payment, SMS, storage, Cloudflare): what we do during it and how we catch up and reconcile after"
+  },
+  {
+   "path": "quality/maintainability/dead-code.md",
+   "lines": 93,
+   "keywords": [
+    "dead code",
+    "unused code",
+    "knip",
+    "unused exports",
+    "unused endpoints",
+    "remove old routes",
+    "debug endpoint production",
+    "commented out code",
+    "كود ميت",
+    "كود مش مستخدم",
+    "نمسح الكود القديم",
+    "endpoint محدش بيستخدمه"
+   ],
+   "situation": "Is this still used? Finding and deleting unused code, routes, settings and columns safely"
+  },
+  {
+   "path": "quality/maintainability/flag-cleanup.md",
+   "lines": 106,
+   "keywords": [
+    "remove feature flag",
+    "stale flags",
+    "flag cleanup",
+    "old feature flags",
+    "flag at 100%",
+    "flag debt",
+    "remove old branch",
+    "نشيل الفلاج",
+    "فلاجات قديمه",
+    "تنضيف الفيتشر فلاجز"
+   ],
+   "situation": "Removing old feature flags: code first then the row, tenant overrides, mobile and open tabs still reading the flag"
+  },
+  {
+   "path": "quality/maintainability/typescript-strictness.md",
+   "lines": 127,
+   "keywords": [
+    "typescript strict",
+    "tsconfig",
+    "nouncheckedindexedaccess",
+    "no any",
+    "ts-ignore",
+    "typescript-eslint",
+    "type checking ci",
+    "as cast request body",
+    "branded ids",
+    "تايب سكريبت strict",
+    "any في الكود",
+    "اعدادات tsconfig"
+   ],
+   "situation": "tsconfig strictness, no any, ts-ignore, casts on request data, lint rules for types, making an old codebase strict"
+  },
+  {
+   "path": "quality/maintainability/error-messages.md",
+   "lines": 112,
+   "keywords": [
+    "error messages",
+    "error message wording",
+    "something went wrong",
+    "error cause",
+    "config error startup",
+    "invariant error",
+    "sentry grouping",
+    "database error leaks",
+    "رسايل الاخطاء",
+    "رساله الخطا مش مفهومه",
+    "الخطا مش واضح"
+   ],
+   "situation": "Writing error messages developers and on-call can act on: constant text, cause chains, config errors, no data leaks"
+  },
+  {
+   "path": "quality/maintainability/legacy-characterisation.md",
+   "lines": 113,
+   "keywords": [
+    "characterization tests",
+    "characterisation tests",
+    "golden master",
+    "approval tests",
+    "snapshot tests legacy",
+    "legacy code no tests",
+    "pin current behaviour",
+    "refactor old code safely",
+    "كود قديم من غير تيستات",
+    "نثبت السلوك الحالي",
+    "مشروع موروث"
+   ],
+   "situation": "Changing old code with no tests: pin what it does today with snapshot tests before touching it"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Drizzle 0.45 wraps driver errors in DrizzleQueryError whose message is the SQL plus every bound parameter; existing logging.md and error-handling.md log `err` as is, which would leak emails/phones/hashes into logs. error-messages.md logs code/constraint/table only; the existing files may need the same fix (and a TRAPS.md row) by whoever owns them.",
+  "typescript-eslint 8.74 refuses to load on TypeScript 7 (throws at import); typescript-strictness.md says to keep typescript@6 for the linter. Re-check when typescript-eslint adds TS 7 support.",
+  "devops/monitoring-logs.md says the outside check hits /health that runs SELECT 1, while health-checks.md says /health touches nothing; synthetic-uptime-checks.md checks /health plus authenticated API steps, so it works with either, but the two existing files disagree.",
+  "queue-monitoring.md uses per-queue age targets (OTP 60 s, emails 5 min); quality/performance/queue-throughput.md (new neighbour) alerts at 2 minutes for interactive jobs; both are stated as defaults.",
+  "business-metrics-monitoring.md assumes a closed-set Provider column on PaymentAttempts, which gateway-checkout.md does not list; the file says to add it if missing.",
+  "pg-boss job-table SQL (jobs.job: name, state, start_after, started_on) verified against pg-boss 12.40; stated as 'check on the installed major'."
+ ]
+}
