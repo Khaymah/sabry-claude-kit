@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Pricing: eligible campaigns are ranked by `BidMinor × QualityScore`; the winner of a slot pays the smallest amount that would still have beaten the next one, plus 0.01, never above its own bid (generalised second price). Quality score and reserve price are versioned config.
-- Invalid clicks, never charged: viewer is a user of the advertising vendor or linked to it (`IsLinkedParty`), a second click by the same viewer on the same campaign within 24 h, a viewer above 20 sponsored clicks an hour, or a known bot signal (`security/scraping-bot-abuse.md`). Later detection (a click farm found in the nightly review) credits the vendor with `AdWalletEntries` `Kind = 'InvalidClickCredit'` per click, idempotent by the click id.
+- Invalid clicks, never charged: viewer is a user of the advertising vendor or linked to it (`IsLinkedParty`, `security/promo-coupon-abuse.md`), a second click by the same viewer on the same campaign within 24 h, a viewer above 20 sponsored clicks an hour, or a known bot signal (`security/scraping-bot-abuse.md`). Later detection (a click farm found in the nightly review) credits the vendor with `AdWalletEntries` `Kind = 'InvalidClickCredit'` per click, idempotent by the click id.
 - Campaign pauses itself (`Status = 'OutOfBalance'`) when the wallet cannot pay its bid, and resumes on top-up; the serving query also filters by balance and today's spend, so an exhausted campaign stops showing on the next query.
 - Promo ad credits granted by the platform are a separate bucket (`PromoBalanceMinor`), spent first, never refundable or invoiced as a sale; confirm their tax treatment with the owner's accountant.
 - Monthly ad invoice per vendor: net spend (paid bucket, minus invalid-click credits), VAT at the rate of the dated `TaxRates` row valid on the tax point (`domains/billing/vat-egypt.md`), and the tax point itself (`Usage` monthly or `TopUp`) a dated tenant setting from the accountant; issued once per `(VendorId, Month)` with a `NextNumber` taken last, then submitted as an e-invoice (`domains/accounting/e-invoice-egypt.md`).
@@ -90,7 +90,7 @@ export async function ChargeClick(TenantId: string, ImpressionId: string, Viewer
 }
 ```
 
-`Sp` is a savepoint (Drizzle nested transaction): rolling it back keeps the claimed impression, so a failed budget or balance check can never be retried into a charge. `IsInvalidClick` applies the Standard rules and stores the reason on the impression. `Today` is the Cairo date.
+`Sp` is a savepoint (Drizzle nested transaction): rolling it back keeps the claimed impression, so a failed budget or balance check can never be retried into a charge. `IsInvalidClick` applies the Standard rules and stores the reason on the impression. `Today` is the Cairo date. The promo bucket is left out for brevity: it is spent first by the same guarded update on `PromoBalanceMinor`.
 
 Other stacks: the same claim plus two guarded relative updates; a savepoint or a second statement that marks the click uncharged.
 
@@ -111,4 +111,4 @@ Other stacks: the same claim plus two guarded relative updates; a savepoint or a
 
 ## Related
 
-`domains/marketplace/search-ranking.md` · `domains/fintech/wallets.md` · `domains/marketplace/vendor-payouts.md` · `domains/billing/vat-egypt.md` · `domains/accounting/e-invoice-egypt.md` · `domains/billing/refunds.md` · `security/scraping-bot-abuse.md` · `backend/data/ids-and-numbers.md`
+`domains/marketplace/search-ranking.md` · `domains/fintech/wallets.md` · `domains/marketplace/vendor-payouts.md` · `domains/billing/vat-egypt.md` · `domains/accounting/e-invoice-egypt.md` · `domains/billing/refunds.md` · `security/scraping-bot-abuse.md` · `security/promo-coupon-abuse.md` · `backend/data/ids-and-numbers.md`

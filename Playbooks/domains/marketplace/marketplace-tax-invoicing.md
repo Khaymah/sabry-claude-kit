@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- One buyer-facing document per vendor order (or per vendor shipment when the tenant invoices per delivery), unique `(TenantId, VendorOrderId)`; never one document mixing vendors, because each vendor is a different seller with its own tax registration.
+- One buyer-facing document per vendor order (or per vendor shipment when the tenant invoices per delivery), unique `(TenantId, VendorOrderId)` and `(TenantId, VendorId, Number)` (numbers repeat across vendors, so the number guard of `backend/data/ids-and-numbers.md` includes `VendorId`); never one document mixing vendors, because each vendor is a different seller with its own tax registration.
 - Lines, net, VAT and gross are copied from the vendor order's stored lines (`domains/commerce/checkout-tax-shipping-totals.md`); nothing is repriced; document totals equal the vendor order's.
 - The seller block is a snapshot of `VendorTaxProfiles(VendorId, LegalName, TaxRegistrationNo, VatRegistered, ConnectionId, ValidFrom, ValidTo)` valid at the tax point, taken from approved onboarding documents (`domains/marketplace/vendor-onboarding.md`); a later name or registration change never alters an issued document.
 - Issuing locks the vendor order row (with `TenantId`), returns the existing document if any, and takes the number last; a retry or a parallel call never burns a number.
@@ -27,7 +27,7 @@
 - VAT status is per vendor and dated: a VAT-registered vendor's lines carry VAT at the rate of the dated `TaxRates` row decided at checkout (`domains/billing/vat-egypt.md`); an unregistered vendor's lines carry none, and the checkout computed them that way from the same profile; a mismatch at issue is a `500 TAX_PROFILE_MISMATCH` alert, never a silent fix.
 - Document type: B2B invoice when the buyer gave a company name and a tax registration number at checkout, otherwise a B2C e-receipt (`domains/accounting/e-invoice-egypt.md`, `domains/accounting/e-receipt-egypt.md`); thresholds that require buyer details on a receipt are dated settings.
 - Tax point per the dated tenant setting (default prepaid at payment, COD at delivery, as `domains/commerce/order-invoices.md`); a COD vendor order refused at the door is never invoiced.
-- Submission runs under the vendor's own authority credentials stored as a `Connections` row (`integrations/per-tenant-connections-credentials.md`); a vendor without valid credentials gets the document issued and queued as `AwaitingVendorCredentials`, the vendor is notified, and the vendor's payouts for orders whose documents are not accepted within the legal deadline are held until they are (setting, default on).
+- Submission runs under the vendor's own authority credentials stored as a `Connections` row (`integrations/per-tenant-connections-credentials.md`); a vendor without valid credentials gets the document issued and queued as `AwaitingVendorCredentials`, the vendor is notified, and the vendor's payouts for orders whose documents are not accepted within the submission deadline (a dated setting confirmed with the owner's accountant) are held until they are (setting, default on).
 - Discount treatment on the vendor's document: vendor-funded discounts reduce the line; how a platform-funded discount appears (as a discount, or as a payment by a third party so the vendor's taxable amount stays the commission base) is a dated setting the accountant chooses (`domains/marketplace/cross-vendor-cart-promotions.md`).
 - The platform's service fee to the buyer, platform-run shipping and buyer protection fees go on a platform document in the platform's series, issued at the same tax point.
 - Returns, cancellations after issue and dispute refunds create credit notes linked to the vendor's document and lines, capped per line, in the vendor's credit-note series, in the transaction that writes the refund (`domains/accounting/credit-notes.md`).
@@ -45,7 +45,7 @@
 |---|---|
 | One cart, three vendors, two VAT-registered, one not | Three documents in three vendor series: two with VAT lines, one without; plus a platform document for the service fee |
 | Issue job retried after a crash, or run twice at once | Vendor order lock and unique `(TenantId, VendorOrderId)`: one document, one number |
-| Vendor changes legal name on the 10th; order paid on the 9th, invoiced at delivery on the 12th | Profile valid at the tax point (the 12th, delivery for COD) is used; the issued document never changes later |
+| Vendor changes legal name on the 10th; a prepaid order paid on the 9th, a COD order delivered on the 12th | Prepaid document carries the old name (tax point = payment); COD document the new name (tax point = delivery); issued documents never change |
 | Vendor's authority token expired | Document issued, `AwaitingVendorCredentials`; vendor notified; payouts for that order held after the deadline |
 | Buyer returns one of three units after issue | Credit note for one unit's stored share with the original line's VAT rate, linked to the line |
 | COD parcel of vendor B refused at the door | No document for B (tax point is delivery); A and C unaffected |

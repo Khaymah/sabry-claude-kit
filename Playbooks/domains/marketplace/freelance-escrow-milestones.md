@@ -30,14 +30,14 @@
 - Revision request clears `AutoReleaseAt` and moves to `RevisionRequested`; after the limit (default 3) the next request must be a dispute.
 - A dispute (`domains/marketplace/disputes.md`) moves the milestone to `Disputed` and stops auto-release; the money is already in escrow, so no payout hold is needed. Resolution is a split settlement from `Disputed`.
 - Released earnings are `Pending` until `ReleaseOn` (Cairo date + holding days, default 14), so a chargeback on the funding payment lands while the money is still on the platform.
-- Collusion: a contract between a client and a freelancer who are linked (`IsLinkedParty`: shared verified phone, card fingerprint, device or payout bank account) is refused `403 PARTIES_LINKED`; a milestone approved within 1 hour of being funded by a card on the client's first contract gets 30 holding days instead of 14 and enters the fraud review queue (`domains/fintech/fraud-velocity-rules.md`).
+- Collusion: a contract between a client and a freelancer who are linked (`IsLinkedParty` of `security/promo-coupon-abuse.md`: shared verified phone, card fingerprint, device or payout bank account) is refused `403 PARTIES_LINKED`; a milestone approved within 1 hour of being funded by a card on the client's first contract gets 30 holding days instead of 14 and enters the fraud review queue (`domains/fintech/fraud-velocity-rules.md`).
 - Off-platform leakage: before the first milestone is funded, phone numbers, emails, links and "واتساب" spelled with digits or spaces are masked in contract messages (`domains/messaging/in-app-chat.md`); repeated contact attempts are flagged, never silently ignored.
 - Contract cancel: funded milestones not yet submitted are refunded in full; submitted ones need approval, a split, or a dispute.
 - Nightly invariant: `SUM("EscrowMinor")` equals the sum of `EscrowEntries` per tenant and currency, and equals the escrow liability in the books.
 
 ### Advanced — adds
 
-- With `domains/fintech/wallet-double-entry.md`, each milestone owns an `Escrow` ledger account: funding Dr `GatewayClearing` Cr `Escrow`; release Dr `Escrow` Cr `MerchantWallet` and `FeeRevenue`; refund Dr `Escrow` Cr `GatewayClearing`.
+- With `domains/fintech/wallet-double-entry.md`, each milestone owns a ledger account of kind `Escrow` (a kind that file's `Kind` list must gain): funding Dr `GatewayClearing` Cr `Escrow`; release Dr `Escrow` Cr `MerchantWallet` and `FeeRevenue`; refund Dr `Escrow` Cr `GatewayClearing`.
 - Hourly contracts: weekly time logs are billed to the client's saved card on Monday, held in escrow for a 5-day review window, then released like a milestone.
 - Risk-based holding per freelancer (new, high dispute rate, linked-account history) stored on the vendor and snapshotted on each release.
 
@@ -47,10 +47,10 @@
 |---|---|
 | Funding webhook delivered twice | `ProcessedWebhooks` and unique `(TenantId, MilestoneId, 'Fund')`: one entry, `EscrowMinor` raised once |
 | Provider reports 4,900.00 paid for a 5,000.00 milestone | Not funded; payment flagged for review and refunded or completed; the milestone stays `Draft` |
-| Client approves while the auto-release job settles the same milestone | One guarded update wins; the other affects 0 rows and exits; one `Release` entry, one `Sale` entry |
+| Client approves while the auto-release job settles the same milestone | One guarded update wins; the other affects 0 rows (`409 MILESTONE_STATE_CHANGED` to the client; the job skips it); one `Release` entry, one `Sale` entry |
 | Dispute resolved 60/40 on 10,000.00, stored commission 1,000.00 | Released 6,000.00 with commission 600.00; refunded 4,000.00; escrow 0; entries sum to the 10,000.00 funded |
 | Dispute opened one hour before `AutoReleaseAt` | Status `Disputed`; the job's `WHERE "Status" = 'Submitted'` skips it; nothing released |
-| Card funding, approval 10 minutes later, chargeback on day 9 | Earnings still `Pending` (30 holding days on that path); chargeback debits the pending `Sale`; the freelancer is never paid out for it |
+| Card funding on the client's first contract, approval 10 minutes later, chargeback on day 9 | Earnings still `Pending` (30 holding days on that path); chargeback debits the pending `Sale`; the freelancer is never paid out for it |
 | Client and freelancer accounts share a verified phone or payout bank account | `403 PARTIES_LINKED` at contract creation; nothing is funded |
 | Freelancer calls approve on his own milestone, or a user of another tenant reads it | `404 MILESTONE_NOT_FOUND` |
 | Amount "0", "-5" or "99999999999" in a new milestone | `400 VALIDATION_FAILED` |
@@ -112,4 +112,4 @@ Other stacks: the same ledger rows and one guarded transition; any language with
 
 ## Related
 
-`domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/marketplace/disputes.md` · `domains/fintech/wallet-double-entry.md` · `domains/fintech/fraud-velocity-rules.md` · `domains/billing/refunds.md` · `domains/messaging/in-app-chat.md` · `security/incoming-webhook-verification.md` · `backend/data/money.md`
+`domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/marketplace/disputes.md` · `domains/fintech/wallet-double-entry.md` · `domains/fintech/fraud-velocity-rules.md` · `domains/billing/refunds.md` · `domains/messaging/in-app-chat.md` · `security/incoming-webhook-verification.md` · `security/promo-coupon-abuse.md` · `backend/data/money.md`

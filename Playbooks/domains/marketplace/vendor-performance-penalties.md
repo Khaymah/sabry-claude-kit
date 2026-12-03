@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `PerformancePolicies(Id, Metric, WarnBps, PenaltyBps, SuspendBps, MinSample, ValidFrom, ValidTo)` effective-dated (`backend/data/effective-dating.md`); the evaluation uses the row valid on the evaluation day and stores its id on every action.
+- `PerformancePolicies(Id, TenantId, Metric, WarnBps, PenaltyBps, SuspendBps, MinSample, ValidFrom, ValidTo)` effective-dated (`backend/data/effective-dating.md`); the evaluation uses the row valid on the evaluation day and stores its id on every action.
 - Ladder: warning → demotion (a bounded ranking factor, e.g. ×0.7, read by `domains/marketplace/search-ranking.md`) → longer payout holding (`domains/marketplace/vendor-payouts.md`) → `SuspensionReview` queue; staff confirm suspension through the vendor state machine (`domains/marketplace/vendor-onboarding.md`).
 - `VendorPenalties` unique `(TenantId, VendorId, Metric, Kind, PeriodKey)` with `PeriodKey` = Cairo month, so a rerun or a second worker issues nothing new.
 - Per-incident fee (cancelling an accepted order, default 50.00): a `Penalty` entry in `VendorLedgerEntries` with `ReferenceType = 'VendorOrder'`, unique `(TenantId, ReferenceType, ReferenceId, Kind)`, against `AvailableBalance` (may go negative and is netted, never debited from the bank). Whether a fee carries VAT and how it is invoiced is a dated setting confirmed with the owner's accountant (`domains/marketplace/vendor-subscriptions-fees.md`).
@@ -62,9 +62,11 @@ export async function EvaluateVendor(TenantId: string, VendorId: string, Today: 
     ShippedLate: sql<number>`COALESCE(SUM(${VendorDailyStats.ShippedLate}), 0)::int`,
     Accepted: sql<number>`COALESCE(SUM(${VendorDailyStats.Accepted}), 0)::int`,
     VendorCancelled: sql<number>`COALESCE(SUM(${VendorDailyStats.VendorCancelled}), 0)::int`,
+    DisputesLost: sql<number>`COALESCE(SUM(${VendorDailyStats.DisputesLost}), 0)::int`,
+    Delivered: sql<number>`COALESCE(SUM(${VendorDailyStats.Delivered}), 0)::int`,
   }).from(VendorDailyStats).where(and(eq(VendorDailyStats.TenantId, TenantId), eq(VendorDailyStats.VendorId, VendorId),
     gte(VendorDailyStats.Day, sql`${Today}::date - 30`), lt(VendorDailyStats.Day, Today)))
-  const Counts: Record<TPolicy["Metric"], [number, number]> = { LateShipment: [S.ShippedLate, S.Shipped], VendorCancellation: [S.VendorCancelled, S.Accepted] }
+  const Counts: Record<TPolicy["Metric"], [number, number]> = { LateShipment: [S.ShippedLate, S.Shipped], VendorCancellation: [S.VendorCancelled, S.Accepted], Defect: [S.DisputesLost, S.Delivered] }
   return db.transaction(async (Tx) => {
     const Issued: string[] = []
     for (const P of Policies) {

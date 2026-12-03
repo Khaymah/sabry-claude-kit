@@ -19,9 +19,9 @@
 - Overlap is rejected by the database: `EXCLUDE USING gist ("TenantId" WITH =, "ResourceId" WITH =, tstzrange("OccupiedFrom", "OccupiedUntil", '[)') WITH &&) WHERE ("Status" IN ('Held', 'Confirmed'))`, `23P01` → `409 SLOT_TAKEN` (`domains/booking/double-booking.md`). `ResourceId` is the provider's staff member or room, never the provider as a whole unless it has one.
 - Price, duration and buffers come from the provider's service row on the server; the booking stores `PriceMinor`, the platform's customer fee as its own line, and `CommissionBps`/`CommissionMinor` resolved at confirmation (`domains/marketplace/commissions.md`).
 - Payment confirms a `Held` booking with the guarded update of `double-booking.md`; a payment that arrives after the hold expired and the slot was re-taken is refunded, never confirmed over another booking.
-- Earnings are written at `Completed`, not at payment: `Sale` (+ price) and `Commission` (−) entries in `VendorLedgerEntries` with `ReferenceType = 'Booking'` and `ReleaseOn` = Cairo date of completion + holding days (default 7), unique `(TenantId, ReferenceType, ReferenceId, Kind)` (`domains/marketplace/vendor-payouts.md`).
+- Earnings are written at `Completed`, not at payment: `Sale` (+ `PriceMinor`, the provider's price without the platform's customer fee) and `Commission` (−) entries in `VendorLedgerEntries` with `ReferenceType = 'Booking'` and `ReleaseOn` = Cairo date of completion + holding days (default 7), unique `(TenantId, ReferenceType, ReferenceId, Kind)` (`domains/marketplace/vendor-payouts.md`).
 - Provider endpoints filter by `TenantId` and the session's `VendorId`; another provider's booking → `404 BOOKING_NOT_FOUND`. Before confirmation the provider sees first name, area and the service; the full address and the masked phone only while `Status = 'Confirmed'` and until `EndsAt` + 24 h.
-- A customer linked to the provider (`IsLinkedParty`: shared verified phone, card fingerprint, device or payout bank account) cannot book that provider: `403 PARTIES_LINKED`; fake bookings would buy reviews, ranking and platform-funded discounts.
+- A customer linked to the provider (`IsLinkedParty` of `security/promo-coupon-abuse.md`: shared verified phone, card fingerprint, device or payout bank account) cannot book that provider: `403 PARTIES_LINKED`; fake bookings would buy reviews, ranking and platform-funded discounts.
 
 ### Standard — adds
 
@@ -29,7 +29,7 @@
 - Cancellation policy is snapshotted on the booking (`domains/booking/cancellations.md`); a customer cancellation fee is the provider's revenue (a `Sale` entry for the fee with its commission share), the rest refunded.
 - Provider cancellation: full refund, a `ProviderCancelled` mark that counts in the provider's cancellation rate (`domains/marketplace/vendor-performance-penalties.md`), and the platform offers the customer other providers for the same slot.
 - No-shows: a provider no-show reported by the customer is a dispute with the money still undistributed (`domains/marketplace/disputes.md`); a customer no-show reported by the provider charges the no-show fee from the snapshot after a 24 h window for the customer to contest.
-- Auto-complete job: `UPDATE … SET "Status" = 'Completed' WHERE "Status" = 'Confirmed' AND "EndsAt" + interval '48 hours' <= now() AND no open dispute`, then the ledger entries in the same transaction.
+- Auto-complete job: `UPDATE … SET "Status" = 'Completed' WHERE "Status" = 'Confirmed' AND "EndsAt" <= now() - interval '48 hours' AND no open dispute` (the bare column, so the partial index on `EndsAt` is used; `"EndsAt" + interval … <= now()` scans the whole index), pages of 500, one short transaction per booking with its ledger entries.
 - Contact masking: until a booking is confirmed, messages are filtered for phone numbers (Arabic and Latin digits, spaced out), emails and links (`domains/messaging/in-app-chat.md`); after it, contact goes through in-app chat or a proxy number.
 - Reviews only from `Completed` bookings, one per booking (`domains/marketplace/reviews-ratings.md`).
 - Availability merges the provider's weekly rules, its blocked times and its external calendar busy blocks (`domains/booking/availability.md`, `domains/booking/calendar-sync.md`); showing a slot is advisory, the constraint decides.
@@ -109,4 +109,4 @@ Other stacks: the exclusion constraint is PostgreSQL; elsewhere lock the resourc
 
 ## Related
 
-`domains/booking/double-booking.md` · `domains/booking/availability.md` · `domains/booking/cancellations.md` · `domains/booking/calendar-sync.md` · `domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/marketplace/disputes.md` · `domains/marketplace/reviews-ratings.md` · `domains/messaging/in-app-chat.md`
+`domains/booking/double-booking.md` · `domains/booking/availability.md` · `domains/booking/cancellations.md` · `domains/booking/calendar-sync.md` · `domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/marketplace/disputes.md` · `domains/marketplace/reviews-ratings.md` · `domains/messaging/in-app-chat.md` · `security/promo-coupon-abuse.md`

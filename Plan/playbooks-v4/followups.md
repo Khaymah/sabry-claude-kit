@@ -315,3 +315,10 @@
 - (rv:auto-insur) OWNER: Whether a car dealer's in-house installments need a consumer-finance licence (lawyer)
 - (rv:auto-insur) OWNER: Whether a safety recall may ignore marketing opt-outs (lawyer)
 - (rv:auto-insur) OWNER: Defaults to confirm: all charges on installment 1; motor settlement order depreciation -> average -> deductible -> unpaid premium; total loss on the gross estimate vs market value; depreciation and co-insurance floored; pro-rata rounded half away from zero
+- (rv:market) domains/fintech/wallet-double-entry.md: add Kind 'Escrow' to LedgerAccounts.Kind (used by freelance-escrow-milestones.md Advanced)
+- (rv:market) domains/marketplace/disputes.md: Disputes has only VendorOrderId; service-bookings uses a BookingId on disputes - add a nullable BookingId (one of the two required) or a generic subject
+- (rv:market) security/promo-coupon-abuse.md: IsLinkedParty is user-vs-vendor only; rfq-b2b now describes LinkedVendorIds (vendor-vs-vendor self-join on IdentitySignals) - consider defining it there as code
+- (rv:market) domains/booking/double-booking.md: reads (Err as {code}).code === '23P01'; drizzle 0.44+ puts it on err.cause.code
+- (rv:market) OWNER: Accountant/lawyer: VAT on penalty fees, promo ad credits, platform-funded discount on vendor invoice, withholding on vendor payouts, agent (vendor-as-invoicer) default, e-invoice submission deadline for vendor documents
+- (rv:market) OWNER: Lawyer: job ad age/gender requirements in Egypt; CV/profile retention periods (24 months inactive, 12 months after job close)
+- (rv:market) OWNER: Owner: buyer-protection review threshold (3 earlier claims OR 20%) - previously ambiguous 'and'

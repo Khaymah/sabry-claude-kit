@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Auctions(Id, TenantId, VendorId, ListingId, Status, Currency, StartPriceMinor, ReserveMinor, CurrentPriceMinor, MinNextBidMinor, LeaderBidderId, BidCount, StartsAt, EndsAt, SoftCloseSec, Version)`; money in `bigint` minor units (`backend/data/money.md`); `MinNextBidMinor` starts at `StartPriceMinor`.
+- `Auctions(Id, TenantId, VendorId, ListingId, Status, Currency, StartPriceMinor, ReserveMinor, CurrentPriceMinor, MinNextBidMinor, BuyNowMinor, LeaderBidderId, BidCount, StartsAt, EndsAt, SoftCloseSec, Version)`; money in `bigint` minor units (`backend/data/money.md`); `MinNextBidMinor` starts at `StartPriceMinor`.
 - A bid is one statement: `UPDATE "Auctions" SET "CurrentPriceMinor" = $amount, "MinNextBidMinor" = $amount + increment, "LeaderBidderId" = $user, "BidCount" = "BidCount" + 1 … WHERE "TenantId" = $t AND "Id" = $id AND "Status" = 'Live' AND now() >= "StartsAt" AND now() < "EndsAt" AND "MinNextBidMinor" <= $amount AND NOT EXISTS (seller's user) RETURNING`. No row back → rejected. Never read the price, compare in JS, then write.
 - The increment comes from a dated `BidIncrements(FromMinor, StepMinor)` table and is computed from the bid amount before the statement, so the statement itself stays the only check.
 - Time is the database's `now()`; the client's clock and countdown are display only.
@@ -30,7 +30,7 @@
 - Closing job every minute: `UPDATE … SET "Status" = CASE WHEN leader AND price ≥ COALESCE(reserve, 0) THEN 'Won' ELSE 'Unsold' END WHERE "Status" = 'Live' AND "EndsAt" <= now()`, 500 rows a run with `SKIP LOCKED`; job lag never lets a late bid in, because bids check `EndsAt` themselves.
 - `Won` enqueues `Auction.CreateWinnerOrder` with `DedupeKey = AuctionOrder:<Id>`: one order at `CurrentPriceMinor`, commission stored per line (`domains/marketplace/commissions.md`), payment deadline 48 h; no money moves at bid time.
 - Reserve is never sent to clients; the listing shows only "reserve met / not met".
-- Buy-it-now is the same kind of statement: `UPDATE … SET "Status" = 'Won', "CurrentPriceMinor" = "BuyNowMinor" WHERE "Status" = 'Live' AND "BidCount" = 0 AND now() < "EndsAt"`; whichever of a buy-now and a first bid commits first wins.
+- Buy-it-now is the same kind of statement: `UPDATE … SET "Status" = 'Won', "CurrentPriceMinor" = "BuyNowMinor", "LeaderBidderId" = $user WHERE "Status" = 'Live' AND "BidCount" = 0 AND now() < "EndsAt"`; whichever of a buy-now and a first bid commits first wins.
 - Each accepted bid writes an `Events` row (`backend/api/realtime-sse.md`, `{ Type: "AuctionUpdated", EntityId, Version }`) and enqueues an outbid notification after commit.
 - Bids are binding: no self-service retraction; staff may void a bid (typo, proven shill) with a reason, and the price and leader are rebuilt from the remaining valid bids under the auction row lock.
 - Non-paying winner: order cancelled at the deadline, a strike on the bidder (3 strikes in 180 days → bidding blocked), listing relisted or offered to the next bidder (Advanced).
@@ -48,16 +48,16 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two bidders send 1,500.00 at the same millisecond, `MinNextBidMinor` = 1,500.00 | The first commit wins and raises `MinNextBidMinor` to 1,550.00; the second matches no row → `409 BID_TOO_LOW` with `{ MinNextBidMinor }` |
+| Two bidders send 1,500.00 at the same millisecond, `MinNextBidMinor` = 1,500.00 | The first commit wins and raises `MinNextBidMinor` to 1,550.00 (step 50.00); the second matches no row → `409 BID_TOO_LOW` with `{ MinNextBidMinor }` |
 | Bid at `EndsAt` − 5 s, soft close 120 s | Accepted; `EndsAt` becomes now + 120 s; the closing job sees the new `EndsAt` and leaves the auction `Live` |
 | Bid 300 ms after `EndsAt`, closing job not run yet | `409 AUCTION_CLOSED`: the statement checks `now() < "EndsAt"`, the status is irrelevant |
 | The seller's staff account bids, or a second account sharing the seller's phone or card | Staff account: excluded in the statement → `403 BIDDER_NOT_ELIGIBLE`; linked account: rejected before the statement with the same code |
 | Amount "1500.505", "-10", "1e9" or above the cap | `400 VALIDATION_FAILED` from `ToMinor` and the bound; no row touched |
 | Highest bid 9,000.00, reserve 10,000.00 | Closes `Unsold`; no order; the seller may relist; the reserve value was never in any response |
 | Buy-it-now and a first bid at the same moment | One guarded update wins; the other gets `409 AUCTION_CLOSED` or `409 BID_TOO_LOW` |
-| Winner does not pay in 48 h | Order cancelled by the deadline job; strike recorded once (unique `(AuctionId, BidderId)`); auction `Unpaid` |
+| Winner does not pay in 48 h | Order cancelled by the deadline job; strike recorded once (unique `(TenantId, AuctionId, BidderId)`); auction `Unpaid` |
 | Bidder requests `/auctions/:id` of another tenant | `404 AUCTION_NOT_FOUND`; bid history never exposes ids of other bidders |
-| Data at 100×: 300 bids/s on one auction in its last minute, 50k live auctions | Each bid holds the row lock for one statement (about 1 ms); bid history keyset on `(TenantId, AuctionId, AmountMinor DESC, Id)`; listing pages read the denormalised `CurrentPriceMinor`; closing job on partial index `(EndsAt) WHERE "Status" = 'Live'` |
+| Data at 100×: 300 bids/s on one auction in its last minute, 50k live auctions | Each bid holds the row lock for one short transaction (bid insert, update, event and outbox rows: a few ms), so about 300 bids/s on one lot is the ceiling before the Advanced queue; bid history keyset on `(TenantId, AuctionId, AmountMinor DESC, Id)`; listing pages read the denormalised `CurrentPriceMinor`; closing job on partial index `(EndsAt) WHERE "Status" = 'Live'` |
 | Twice / parallel: double tap sends the same `ClientBidId` twice | Unique `(TenantId, BidderId, ClientBidId)`: the second insert waits, then returns the first bid; the price moves once |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -117,7 +117,7 @@ Other stacks: the same single conditional `UPDATE … RETURNING`; on a database 
 ## Pitfalls
 
 - **`SELECT` the current price, compare in JS, then `UPDATE`** → two equal bids both accepted, two "winners" → one conditional statement.
-- **A cron that sets `Ended` and bids that check only the status** → bids accepted during job lag → `now() < "EndsAt"` in the bid statement.
+- **A scheduled job that sets `Ended` and bids that check only the status** → bids accepted during job lag → `now() < "EndsAt"` in the bid statement.
 - **Seller check only in the UI** → shill bids from the seller's own staff → excluded in the statement, linked accounts checked on the server.
 
 ## Related

@@ -16,18 +16,18 @@
 
 ### Minimum — always, never cut
 
-- The fee is computed on the server per vendor order by the rate function of `domains/logistics/zones-pricing.md` (origin = the vendor's pickup address zone, destination = the buyer's zone, weight = max(actual, volumetric) of that vendor's lines, `domains/logistics/volumetric-weight-pricing.md`) and stored as `ShippingMinor`, `ShippingQuoteId`, `ShippingFundedBy` on `VendorOrders`; the client never sends a fee.
+- The fee is computed on the server per vendor order by the rate function of `domains/logistics/zones-pricing.md` (origin = the vendor's pickup address zone, destination = the buyer's zone, weight = `ChargeableGrams` of that vendor's pieces, `domains/logistics/volumetric-weight-pricing.md`) and stored as `ShippingMinor`, `ShippingQuoteId`, `ShippingFundedBy` on `VendorOrders`; the client never sends a fee.
 - Free-shipping thresholds are per vendor order by default (owner may set per cart); a threshold met on one vendor's subtotal never makes another vendor's parcel free.
 - Shipping is not part of the commission base unless the rule says so (`AppliesToShipping`, `domains/marketplace/commissions.md`).
 - A vendor sees the buyer's name, address and phone only for its own open vendor orders, and only until delivery + 14 days (returns window); never the buyer's other vendors, email or order history. Another vendor's shipment id → `404 SHIPMENT_NOT_FOUND`.
-- Self-ship tracking numbers are validated (format per carrier, not used on another shipment: unique `(Carrier, TrackingNumber)`) and the parcel counts as shipped at the carrier's first scan (`domains/logistics/tracking-status.md`).
-- Inputs at the edge: package weight 1 g to 70 kg, dimensions 1 to 300 cm, parcels per vendor order ≤ 20 → else `400 VALIDATION_FAILED`.
+- Self-ship tracking numbers are validated (format per carrier, not used on another shipment: unique `(TenantId, Carrier, TrackingNumber)`) and the parcel counts as shipped at the carrier's first scan (`domains/logistics/tracking-status.md`).
+- Inputs at the edge use the bounds and units of `domains/logistics/volumetric-weight-pricing.md` (integer grams and millimetres, at most 50 pieces) → else `400 VALIDATION_FAILED`.
 
 ### Standard — adds
 
 - `ShipBy` = acceptance time + the vendor's handling days in Cairo working days (`backend/data/working-days-holidays-calendar.md`), stored on the vendor order; it feeds late-shipment metrics (`domains/marketplace/vendor-performance-penalties.md`).
 - Platform-managed labels follow `domains/logistics/carrier-labels.md` (row committed as `Requested`, carrier called after commit with our shipment id as reference). The label's cost is booked once per shipment: funded by `Vendor` → `ShippingLabel` entry (−) in `VendorLedgerEntries` with `ReferenceType = 'Shipment'`; funded by `Buyer` or `Platform` → the platform's carrier cost, no vendor entry.
-- Pickups: one pickup request per `(VendorId, PickupAddressId, Day)` (unique), carrying all of that vendor's labelled shipments of the day; a label created after the cutoff joins the next day's pickup.
+- Pickups: one pickup request per `(TenantId, VendorId, PickupAddressId, Day)` (unique), carrying all of that vendor's labelled shipments of the day; a label created after the cutoff joins the next day's pickup.
 - Carrier re-weigh or surcharge from the settlement file: a `ShippingAdjustment` entry against whoever funded the label, referencing the carrier's line id (unique), shown to the vendor with the carrier's weight; disputable within 7 days.
 - Return shipping by reason: vendor fault (wrong, damaged, not as described) → `ReturnLabel` entry to the vendor; buyer remorse → deducted from the buyer's refund if the policy says so, shown before the buyer confirms (`domains/commerce/returns.md`); refused COD parcel → per the dated owner policy (platform or vendor), never charged to a buyer's card.
 - COD: each parcel collects its own vendor order's stored total; the courier remits to the platform, reconciled per shipment (`domains/commerce/shipping.md`), and the vendor's `Sale` is recorded at delivery as in `domains/marketplace/vendor-payouts.md`. A buyer with repeated refused COD parcels loses COD at checkout.
@@ -57,9 +57,10 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export function QuoteVendorParcels(Groups: TVendorGroup[], Rate: (FromZone: string, ToZone: string, Grams: number) => bigint, ToZone: string) {
+export function QuoteVendorParcels(Groups: TVendorGroup[], Rule: TWeightRule, Rate: (FromZone: string, ToZone: string, Grams: number) => bigint, ToZone: string) {
   return Groups.map((G) => {
-    const Grams = G.Lines.reduce((S, L) => S + Math.max(L.WeightGrams, Math.ceil((L.LengthCm * L.WidthCm * L.HeightCm) / 5)) * L.Quantity, 0)
+    const Pieces = G.Lines.flatMap((L) => Array.from({ length: L.Quantity }, () => L.Piece))
+    const Grams = ChargeableGrams(Pieces, Rule)
     const Subtotal = G.Lines.reduce((S, L) => S + L.UnitPriceMinor * BigInt(L.Quantity), 0n)
     const Quoted = Rate(G.PickupZone, ToZone, Grams)
     const Free = G.FreeAboveMinor !== null && Subtotal >= G.FreeAboveMinor
@@ -79,7 +80,7 @@ export async function BookLabelCost(Tx: TTx, TenantId: string, S: { Id: string; 
 }
 ```
 
-The divisor 5 turns cm³ into volumetric grams for a 5,000 cm³/kg carrier factor; the factor is the carrier's and comes from config. `LabelCostMinor` is stored on the vendor order at checkout, so a free-shipping vendor is charged what it was quoted, and any difference the carrier bills later arrives as a `ShippingAdjustment`. The ledger unique key `(TenantId, ReferenceType, ReferenceId, Kind)` makes a retried label job harmless.
+`ChargeableGrams` and `TWeightRule` (divisor, increment, per-piece) are those of `domains/logistics/volumetric-weight-pricing.md`, from the carrier's dated rate card; each unit's packed piece comes from the product, and the piece count was bounded at the edge. `LabelCostMinor` is stored on the vendor order at checkout, so a free-shipping vendor is charged what it was quoted, and any difference the carrier bills later arrives as a `ShippingAdjustment`. The ledger unique key `(TenantId, ReferenceType, ReferenceId, Kind)` makes a retried label job harmless.
 
 Other stacks: the same per-vendor quote and keyed ledger entries.
 

@@ -16,18 +16,18 @@
 
 ### Minimum — always, never cut
 
-- `Rfqs(Id, TenantId, BuyerAccountId, Status, Round, Visibility, Sealed, Currency, ClosesAt)`, `RfqLines(Id, RfqId, Description, Quantity, Unit)`, `Quotes(Id, RfqId, Round, VendorId, Version, Status, ValidUntil, TotalMinor)`, `QuoteLines(QuoteId, RfqLineId, UnitPriceMinor, Quantity, LeadDays)`; statuses `Draft → Open → Closed → Awarded | Cancelled`, quotes `Submitted → Superseded | Withdrawn | Awarded | Lost`.
+- `Rfqs(Id, TenantId, BuyerAccountId, CategoryId, Status, Round, Visibility, Sealed, Currency, ClosesAt)`, `RfqLines(Id, TenantId, RfqId, Description, Quantity, Unit)`, `Quotes(Id, TenantId, RfqId, Round, VendorId, Version, Status, ValidUntil, TotalMinor)`, `QuoteLines(TenantId, QuoteId, RfqLineId, UnitPriceMinor, Quantity, LeadDays)`; statuses `Draft → Open → Closed → Awarded | Cancelled`, quotes `Submitted → Superseded | Withdrawn | Awarded | Lost`.
 - Submitting locks the RFQ row (`FOR UPDATE`, with `TenantId`), checks `"Status" = 'Open' AND now() < "ClosesAt"` and the vendor's right to see it (public RFQ, or a `RfqInvites` row), then supersedes the vendor's previous version and inserts the new one; past the deadline → `409 RFQ_CLOSED`, whatever the closing job has done.
-- One live quote per vendor per round: partial unique index `(RfqId, Round, VendorId) WHERE "Status" = 'Submitted'`.
+- One live quote per vendor per round: partial unique index `(TenantId, RfqId, Round, VendorId) WHERE "Status" = 'Submitted'`.
 - Totals are computed on the server from the quote lines (`UnitPriceMinor × Quantity`, integer minor units, `backend/data/money.md`); every `RfqLineId` must belong to that RFQ and appear once; at most 500 lines, quantities 1 to 10^6, unit prices at most 10^11 minor units → else `400 VALIDATION_FAILED` with the line in `Details`.
 - A vendor reads only its own quotes (`VendorId` from the session); another vendor's quote id, or an RFQ it was not invited to, → `404`. The buyer reads quotes only for its own `BuyerAccountId`.
 - Sealed: before `ClosesAt` the buyer's view returns vendor count and names but `null` prices and totals, decided in SQL with `now()`; staff access to sealed prices is permission-checked and audited (`backend/data/audit-log.md`).
-- Award is a guarded update per line: unique `(RfqLineId)` in `RfqAwards`, the quote `Submitted` and `ValidUntil >= today` (Cairo); an expired quote → `409 QUOTE_EXPIRED`.
+- Award is a guarded update per line: unique `(TenantId, RfqLineId)` in `RfqAwards`, the quote `Submitted` and `ValidUntil >= today` (Cairo); an expired quote → `409 QUOTE_EXPIRED`.
 
 ### Standard — adds
 
 - Award creates the order from the stored `QuoteLines` (never re-priced), one `VendorOrders` row per awarded vendor (`domains/marketplace/multi-vendor-orders.md`), with commission per line from the rules at award time (`domains/marketplace/commissions.md`) and VAT per the vendor's registration (`domains/marketplace/marketplace-tax-invoicing.md`).
-- Split award: each line goes to at most one vendor; partial quantities per line only if the owner enables it (then award rows carry `Quantity` and their sum is capped at the line's quantity).
+- Split award: each line goes to at most one vendor; partial quantities per line only if the owner enables it (then award rows carry `Quantity`, the unique key is dropped, and their sum is capped at the line's quantity under the RFQ row lock).
 - Buyer contact details (phone, email, named person) stay hidden from vendors until award; clarifying questions go through the platform and the answer is published to every vendor on the RFQ with the asker anonymised.
 - Linked vendors (shared owners, tax registration, payout bank account or verified phone) may hold only one live quote per RFQ: the second → `409 LINKED_VENDOR_ALREADY_QUOTED`; this blocks cover quotes that fake competition.
 - Losing vendors are told "not selected" when the RFQ is awarded or closed; they never receive the winning price.
@@ -52,7 +52,7 @@
 | Buyer awards a quote whose `ValidUntil` passed yesterday (Cairo) | `409 QUOTE_EXPIRED`; the buyer can ask the vendor to resubmit if the RFQ is reopened |
 | Quote line with a `RfqLineId` from another RFQ, or the same line twice | `400 VALIDATION_FAILED` naming the line |
 | Data at 100×: 20k open RFQs, 30k vendors browsing matches | Vendor feed reads `(TenantId, CategoryId, Status, ClosesAt)` with keyset pages of 30, invites via `(TenantId, VendorId, RfqId)`; quote comparison loads one RFQ's quotes and lines in two queries, not per vendor |
-| Twice / parallel: buyer double-clicks award on line 3 | Unique `(RfqLineId)` on `RfqAwards`: one award, one order; the second gets `409 ALREADY_AWARDED` |
+| Twice / parallel: buyer double-clicks award on line 3 | Unique `(TenantId, RfqLineId)` on `RfqAwards`: one award, one order; the second gets `409 ALREADY_AWARDED` |
 | Twice / parallel: vendor double-submits the same quote | The RFQ row lock serialises them; the second supersedes the first with identical lines; one live quote |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -90,7 +90,7 @@ export async function SubmitQuote(Ctx: TCtx & { VendorId: string }, RfqId: strin
 }
 ```
 
-The `Open` flag is computed by the database in the same statement that takes the lock, so the deadline uses one clock. Locking the RFQ row serialises submissions on one RFQ (a handful per minute), which also makes the linked-vendor check and the version number race-free. `ValidUntil` is validated at the edge as a Cairo date between today and 180 days ahead.
+The `Open` flag is computed by the database in the same statement that takes the lock, so the deadline uses one clock. `LinkedVendorIds` returns the other vendors that share any `IdentitySignals` hash (tax registration, owner's verified phone, payout account) with this vendor, the vendor-to-vendor form of `IsLinkedParty` in `security/promo-coupon-abuse.md` (one self-join on `(TenantId, Kind, ValueHash)`, `LIMIT 100`). Locking the RFQ row serialises submissions on one RFQ (a handful per minute), which also makes the linked-vendor check and the version number race-free. `ValidUntil` is validated at the edge as a Cairo date between today and 180 days ahead.
 
 Other stacks: the same lock-check-insert in one short transaction.
 

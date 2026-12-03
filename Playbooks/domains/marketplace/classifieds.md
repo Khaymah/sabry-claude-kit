@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Listings(Id, TenantId, OwnerId, CategoryId, Status, ExpiresAt, BumpedAt, FeaturedUntil, ContactPhone, PhoneVisible)`; statuses `Pending → Live → Sold | Expired | Removed`; every public read filters `"Status" = 'Live' AND "ExpiresAt" > now()`.
+- `Listings(Id, TenantId, OwnerId, CategoryId, Status, ExpiresAt, BumpedAt, FeaturedUntil, ContactPhone, PhoneVisible)`, `BumpedAt NOT NULL` and set to the publish time (a NULL never passes the bump guard and sorts first under `DESC`); statuses `Pending → Live → Sold | Expired | Removed`; every public read filters `"Status" = 'Live' AND "ExpiresAt" > now()`.
 - Edits of a live ad follow `domains/marketplace/listing-moderation.md` (revisions; title, photos, category and big price changes reviewed) and user content is rendered as text; a new account's first ads are pre-moderated.
 - Bounds at the edge: title ≤ 120 chars, description ≤ 5,000, at most 15 photos (`backend/files/uploads.md`), price a non-negative integer in minor units or empty ("call for price"), phone through `NormalizePhone` (`domains/egypt/phone-numbers.md`) → else `400 VALIDATION_FAILED`.
 - The phone is never in list or detail responses; `POST /listings/:id/reveal-phone` returns it to a signed-in user, records `PhoneReveals` unique `(TenantId, ListingId, ViewerId)`, and counts a new reveal against `RevealQuotas(TenantId, UserId, Day)` (default 30 a Cairo day) → over it `429 REVEAL_LIMIT_REACHED` with `Retry-After` to Cairo midnight (`security/scraping-bot-abuse.md`).
@@ -46,12 +46,12 @@
 | Ad with `ExpiresAt` one minute ago, expiry job not run | Not in search or detail (filtered by `now()`); reveal → `404 LISTING_NOT_FOUND` |
 | User reveals the same ad's phone 5 times | One `PhoneReveals` row; quota counted once |
 | Scraper account reveals 31 numbers in a day | The 31st gets `429 REVEAL_LIMIT_REACHED`; no number returned; account flagged at repeated hits |
-| Last credit used by two parallel "publish" requests | The conditional decrement lets one through; the other gets `409 NO_CREDITS` and its ad stays draft |
+| Last credit used by two parallel "publish" requests | The conditional decrement lets one through; the other gets `409 NO_CREDITS` and its ad is not published |
 | Bump twice in one hour | Second matches no row → `409 BUMP_TOO_SOON`; the credit decrement in that transaction rolls back |
-| The same owner posts the same phone ad again with emoji in the title | `NameKeyV2` folds it to the same fingerprint → `409 DUPLICATE_LISTING` |
+| The same owner reposts "ايفون 13 برو" as "آيفـون ١٣ برو" | `NameKeyV2` folds hamza, tatweel and Arabic digits to the same fingerprint → `409 DUPLICATE_LISTING` |
 | Buyer message "ادخل على اللينك ده عشان تستلم الفلوس" with a link | Link blocked, warning shown to both sides, message kept for moderators |
 | User B calls `DELETE /listings/:id` on user A's ad | `404 LISTING_NOT_FOUND` |
-| Data at 100×: 5M live ads, 300 searches/s | Partial index `(TenantId, CategoryId, BumpedAt DESC, Id) WHERE "Status" = 'Live'` plus `ExpiresAt` filter, keyset pages of 30, list columns only; text search per `domains/marketplace/search-ranking.md` |
+| Data at 100×: 5M live ads, 300 searches/s | Partial index `(TenantId, CategoryId, BumpedAt DESC, Id) WHERE "Status" = 'Live'` plus `ExpiresAt` filter, keyset pages of 30, list columns only; featured slots are a separate capped query on `(TenantId, CategoryId, FeaturedUntil) WHERE "Status" = 'Live'`; text search per `domains/marketplace/search-ranking.md` |
 | Twice / parallel: double tap on "feature 7 days" | Idempotency key on the purchase (`backend/reliability/idempotency.md`): one charge, one extension |
 
 ## Example — Standard, Bun + Hono + Drizzle

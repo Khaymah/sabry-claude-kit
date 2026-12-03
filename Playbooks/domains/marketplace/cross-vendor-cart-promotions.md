@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Vendors join a campaign with `CampaignEnrolments(CampaignId, VendorId, FundingBps, EnrolledAt, LeftAt)`; the rate valid at place-order is stored through the line split; leaving affects only later orders.
+- Vendors join a campaign with `CampaignEnrolments(TenantId, CampaignId, VendorId, FundingBps, EnrolledAt, LeftAt)` unique `(TenantId, CampaignId, VendorId)`; the rate valid at place-order is stored through the line split; leaving affects only later orders.
 - Vendor-funded part per line = `floor(Share × FundingBps ÷ 10,000)`, platform part = the rest, so rounding always favours the vendor.
 - Reference price: a vendor's line is eligible only if its price at place-order ≤ its lowest price in the 30 days before the campaign start (`ListingPriceHistory`); a raise after enrolment drops the line from the campaign, shown to the vendor.
 - Linked party: lines of a vendor linked to the buyer (`IsLinkedParty`: shared verified phone, card fingerprint, device or payout bank account) are not eligible for platform-funded discounts; a vendor ordering its own products cannot extract the platform's money.
@@ -50,7 +50,7 @@
 | Campaign budget has 50.00 left, cart's platform part is 80.00 | Guarded update fails; the promotion does not apply; buyer sees the new total before paying |
 | Vendor leaves the campaign at 14:00 | Orders placed before keep their stored split; later orders exclude its lines |
 | Vendor B requests vendor A's enrolment | `404 ENROLMENT_NOT_FOUND` |
-| Data at 100×: 5,000 vendors in a campaign, 2,000 checkouts a minute | Eligibility reads enrolments for the cart's vendors only (`(CampaignId, VendorId)`) and price history by `(ListingId, ChangedAt)` for the cart's listings; budget hot row split into 16 buckets if p95 suffers (`backend/data/concurrency.md`) |
+| Data at 100×: 5,000 vendors in a campaign, 2,000 checkouts a minute | Eligibility reads enrolments for the cart's vendors only (`(TenantId, CampaignId, VendorId)`) and price history by `(ListingId, ChangedAt)` for the cart's listings; budget hot row split into 16 buckets if p95 suffers (`backend/data/concurrency.md`) |
 | Twice / parallel: checkout double-submitted | Idempotency on the cart id: one order, one budget consumption |
 
 ## Example — Standard, Bun + Hono + Drizzle
