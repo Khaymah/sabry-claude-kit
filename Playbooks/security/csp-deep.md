@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Nonce: 16 random bytes, base64, new for every response, added to every `<script>` the server renders. Never a constant, never derived from the session.
-- Policy core: `script-src 'nonce-X' 'strict-dynamic' https: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. Browsers that understand nonces ignore `https:` and `'unsafe-inline'`; they are only a fallback for very old browsers.
+- Policy core: `default-src 'self'; script-src 'nonce-X' 'strict-dynamic' https: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` (`default-src` covers fonts, media, workers and manifests nobody listed). Browsers that understand nonces ignore `https:` and `'unsafe-inline'`; they are only a fallback for very old browsers.
 - No host allowlists for scripts (`script-src https://cdn.jsdelivr.net`): public CDNs and Google hosts serve JSONP and old libraries that turn an allowlist into a bypass.
 - No `'unsafe-eval'`. A library that needs `eval` or `new Function` is replaced or isolated in a sandboxed iframe.
 - Static pages with no per-request rendering use `'sha256-…'` hashes of their inline scripts instead of a nonce.
@@ -35,7 +35,7 @@
 - `style-src 'self' 'unsafe-inline'` is an accepted trade-off when the UI library or server-rendered `style` attributes need it; `'unsafe-inline'` never appears in `script-src` on its own.
 - `connect-src 'self'` plus the exact API, WebSocket (`wss://`) and provider hosts; `img-src 'self' data:` plus the CDN; `form-action 'self'`; `upgrade-insecure-requests`.
 - Nonced HTML is `Cache-Control: private, no-store`; a CDN that caches it would hand one nonce to everyone. Pages that must be cached use hashes.
-- Next.js: the nonce is set in the request's CSP header in middleware (`proxy.ts` from Next.js 16), and Next.js adds it to its own scripts; every page becomes dynamically rendered, which is the cost of nonces there.
+- Next.js: the nonce is set in the request's CSP header in middleware (renamed `proxy.ts` in recent versions; check yours), and Next.js adds it to its own scripts; every page becomes dynamically rendered, which is the cost of nonces there.
 - Reports: `report-uri /csp-report` (Firefox) and `report-to csp` with `Reporting-Endpoints: csp="…/csp-report"`. The endpoint caps the body, rate-limits per IP, drops extension schemes (`chrome-extension:`, `moz-extension:`, `safari-web-extension:`), strips query strings and stores aggregated counts.
 
 ### Advanced — adds
@@ -67,7 +67,7 @@ import { bodyLimit } from "hono/body-limit"
 const ThirdParty = { Script: [] as string[], Connect: [Config.ApiOrigin, Config.SentryIngest], Frame: [Config.PaymentIframeOrigin, "https://challenges.cloudflare.com"], Img: [Config.CdnOrigin] }
 
 const BuildPolicy = (Nonce: string) => [
-  `script-src 'nonce-${Nonce}' 'strict-dynamic' https: 'unsafe-inline'`,
+  "default-src 'self'", `script-src 'nonce-${Nonce}' 'strict-dynamic' https: 'unsafe-inline'`,
   "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
   `connect-src 'self' ${ThirdParty.Connect.join(" ")}`,
   `frame-src ${ThirdParty.Frame.join(" ")}`,

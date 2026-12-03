@@ -78,14 +78,19 @@ set -euo pipefail
 umask 077
 Stamp=$(date -u +%Y%m%dT%H%M%SZ)
 Name="app-$Stamp.dump.age"
-pg_dump -Fc --no-owner -U app_backup app | age -r "$(cat /etc/app/backup.pub)" | tee >(sha256sum | cut -d' ' -f1 > "/run/backup/$Name.sha256") | rclone rcat "backup:app-backups/daily/$Name"
-wait $!
+Fifo="/run/backup/$Name.fifo"
+mkfifo "$Fifo"
+sha256sum < "$Fifo" | cut -d' ' -f1 > "/run/backup/$Name.sha256" &
+HashPid=$!
+pg_dump -Fc --no-owner -U app_backup app | age -r "$(cat /etc/app/backup.pub)" | tee "$Fifo" \
+  | rclone rcat --s3-no-check-bucket --s3-no-head "backup:app-backups/daily/$Name"
+wait "$HashPid"
 Sum=$(cat "/run/backup/$Name.sha256")
 curl -fsS -m 10 --retry 3 --data-urlencode "name=$Name" --data-urlencode "sha256=$Sum" "$(cat /etc/app/heartbeat.url)" >/dev/null
-rm -f "/run/backup/$Name.sha256"
+rm -f "/run/backup/$Name.sha256" "$Fifo"
 ```
 
-The policy is the whole of what the backup user may do; there is no `GetObject` and no `DeleteObject`. Object lock needs versioning; on AWS it can be enabled on an existing bucket, other S3-compatible providers (Backblaze B2, Wasabi and others) support it differently, so confirm for the provider in use. This streaming variant suits large databases; the size floor and `pg_restore --list` check from `devops/backups-restore.md` then move to the monthly restore drill, which also compares the downloaded file's SHA-256 with the manifest. `/run/backup` is a `700` directory owned by the backup user; `wait $!` (bash 4.4+) waits for the hashing process substitution before its file is read, and the hash is of the encrypted bytes, so it can be checked without the private key.
+The policy is the whole of what the backup user may do; there is no `GetObject` and no `DeleteObject`. Object lock needs versioning; on AWS it can be enabled on an existing bucket, other S3-compatible providers (Backblaze B2, Wasabi and others) support it differently, so confirm for the provider in use. This streaming variant suits large databases; the size floor and `pg_restore --list` check from `devops/backups-restore.md` then move to the monthly restore drill, which also compares the downloaded file's SHA-256 with the manifest. `/run/backup` is a `700` directory owned by the backup user; the FIFO lets `sha256sum` hash the same encrypted stream that is uploaded (a `tee >(…)` inside a pipeline leaves no `$!` to wait for), and the hash is of the encrypted bytes, so it can be checked without the private key. With a put-only credential rclone must skip its bucket check and post-upload `HEAD` (`--s3-no-check-bucket`, `--s3-no-head`); object-lock buckets also require an integrity checksum on uploads, so prove one real upload with your rclone version and provider before relying on it.
 
 Other stacks: pgBackRest and wal-g encrypt repositories with their own key (`repo1-cipher-type`, `WALG_LIBSODIUM_KEY`); hold that key like the age private key, never only on the server.
 

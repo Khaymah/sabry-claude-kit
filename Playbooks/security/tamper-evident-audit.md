@@ -24,7 +24,7 @@
 - One sealer at a time (`pg_try_advisory_lock`, `backend/reliability/single-runner-leader.md`), under its own login `app_sealer` with `UPDATE ("Seq", "PrevHash", "Hash", "ContentHash")` on `AuditLogs` and nothing else.
 - `Seq` is per tenant, starts at 1, has no gaps; `AuditChainHeads (TenantId, LastSeq, LastHash)` is locked `FOR UPDATE` and advanced in the same transaction as the rows it seals.
 - The canonical text is built in SQL as `jsonb_build_array(...)::text` over fixed columns, with `CreatedAt` as epoch microseconds: no dependence on the session `TimeZone`, JavaScript `Date` precision or JSON key order.
-- `Changes` enters the chain only through `ContentHash = SHA-256(Changes::text)`, so personal data can later be redacted without breaking the chain.
+- `Changes` and `Ip` (the personal-data columns) enter the chain only through `ContentHash = SHA-256(jsonb_build_array("Changes", "Ip")::text)`, so they can later be redacted without breaking the chain.
 - A `BEFORE UPDATE OR DELETE` trigger rejects any change to a row whose `Hash` is set, except the redaction path (below). It stops mistakes and the app role; it does not stop an owner, which is what the anchor is for.
 - Anchor: once a day the job writes `{ TenantId, LastSeq, LastHash, At }` for every tenant to an object-lock (WORM) bucket in another provider account (`devops/backups-restore.md`). The database admins have no credentials to that bucket.
 - The verifier runs nightly from each tenant's last verified checkpoint, weekly from the last anchor, and alerts a person on a hash mismatch, a `Seq` gap, or a head that differs from the anchor.
@@ -42,7 +42,7 @@
 | A DBA edits `Changes` of a sealed row with the trigger disabled | `ContentHash` no longer matches; the nightly verifier reports tenant and `Seq` and alerts |
 | A DBA deletes row `Seq` 1,042 | Gap between 1,041 and 1,043; verifier alerts |
 | Someone with full database access rewrites a tenant's whole chain consistently | Every row verifies internally, but the head differs from yesterday's anchor in the WORM bucket → alert |
-| Personal data in `Changes` must be erased after a deletion request | The redaction path sets `Changes = NULL` and `RedactedAt`, writes a new audit row "redacted Seq N", and keeps `ContentHash`; the verifier accepts a null `Changes` only when `RedactedAt` is set |
+| Personal data in `Changes` must be erased after a deletion request | The redaction path sets `Changes` and `Ip` to NULL and `RedactedAt`, writes a new audit row "redacted Seq N", and keeps `ContentHash`; the trigger refuses a redaction that touches any other column; the verifier accepts the stored `ContentHash` only when `RedactedAt` is set |
 | Two requests of one tenant insert audit rows at the same moment | Neither waits on the other; both rows are unsealed; the next sealer run orders them by `Id` and chains them |
 | A long transaction commits a row with an older `Id` after newer rows were sealed | It is picked up by the next run and gets the next `Seq`; the chain order is `Seq`, not `Id` or `CreatedAt` |
 | Old partitions archived after 7 years | The verifier starts from the anchored checkpoint at the archive boundary; the archive keeps its own head hash |
@@ -61,7 +61,7 @@ export async function SealTenant(TenantId: string) {
     await Tx.insert(AuditChainHeads).values({ TenantId, LastSeq: 0, LastHash: "GENESIS" }).onConflictDoNothing()
     const [Head] = await Tx.select().from(AuditChainHeads).where(eq(AuditChainHeads.TenantId, TenantId)).for("update")
     const Rows = await Tx.execute<{ Id: string; ContentHash: string; Canonical: string }>(sql`
-      SELECT "Id", encode(sha256(convert_to(coalesce("Changes"::text, 'null'), 'UTF8')), 'hex') AS "ContentHash",
+      SELECT "Id", encode(sha256(convert_to(jsonb_build_array("Changes", "Ip")::text, 'UTF8')), 'hex') AS "ContentHash",
         jsonb_build_array("Id", "TenantId", "ActorId", "ActorType", "Action", "EntityType", "EntityId",
           "RequestId", (extract(epoch FROM "CreatedAt") * 1000000)::bigint)::text AS "Canonical"
       FROM "AuditLogs" WHERE "TenantId" = ${TenantId} AND "Hash" IS NULL ORDER BY "Id" LIMIT 5000`)
@@ -89,7 +89,8 @@ export async function SealTenant(TenantId: string) {
 CREATE FUNCTION "AuditLogsSealedGuard"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD."Hash" IS NOT NULL AND NOT (TG_OP = 'UPDATE' AND current_setting('app.audit_redaction', true) = 'on'
-     AND NEW."Changes" IS NULL AND NEW."RedactedAt" IS NOT NULL AND NEW."Hash" = OLD."Hash" AND NEW."ContentHash" = OLD."ContentHash") THEN
+     AND NEW."Changes" IS NULL AND NEW."Ip" IS NULL AND NEW."RedactedAt" IS NOT NULL
+     AND to_jsonb(NEW) - 'Changes' - 'Ip' - 'RedactedAt' = to_jsonb(OLD) - 'Changes' - 'Ip' - 'RedactedAt') THEN
     RAISE EXCEPTION 'sealed audit row % cannot change', OLD."Id";
   END IF;
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
@@ -99,7 +100,7 @@ CREATE UNIQUE INDEX "AuditLogsTenantSeq" ON "AuditLogs" ("TenantId", "Seq") WHER
 CREATE INDEX "AuditLogsUnsealed" ON "AuditLogs" ("TenantId", "Id") WHERE "Hash" IS NULL;
 ```
 
-The verifier repeats the same `SELECT` for sealed rows in `Seq` order and recomputes each hash; it uses the stored `ContentHash` for redacted rows and recomputes it for the rest. The redaction job runs as a role granted `UPDATE ("Changes", "RedactedAt")` and sets `app.audit_redaction` with `set_config(…, true)` inside its transaction. On a partitioned `AuditLogs`, the unique index includes the partition key. `sha256()` is built into Postgres 11+.
+The verifier repeats the same `SELECT` for sealed rows in `Seq` order and recomputes each hash; it uses the stored `ContentHash` for redacted rows and recomputes it for the rest. The redaction job runs as a role granted `UPDATE ("Changes", "Ip", "RedactedAt")` and sets `app.audit_redaction` with `set_config(…, true)` inside its transaction. On a partitioned `AuditLogs`, the unique index includes the partition key. `sha256()` is built into Postgres 11+.
 
 Other stacks: AWS QLDB was retired; ledger-style tables in Azure SQL or an external append-only log service give the same proof, and the anchoring rule still applies.
 
@@ -109,7 +110,7 @@ Other stacks: AWS QLDB was retired; ledger-style tables in Azure SQL or an exter
 - [ ] `[S]` Deleting a sealed row reports a gap; rewriting a whole test chain reports an anchor mismatch.
 - [ ] `[S]` 50 parallel audit inserts for one tenant are all sealed in one run with `Seq` 1..50 and a valid chain.
 - [ ] `[S]` `UPDATE "AuditLogs"` on a sealed row as any app role fails with the trigger's error.
-- [ ] `[S]` A redacted row has `Changes = NULL` and the chain still verifies.
+- [ ] `[S]` A redacted row has `Changes` and `Ip` NULL and the chain still verifies; a redaction that also changes `Action` is refused.
 - [ ] `[A]` A third party verifies an exported range with the supplied script and the anchor sent to the client.
 
 ## Pitfalls

@@ -44,16 +44,16 @@
 
 | Case | Expected behaviour |
 |---|---|
-| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone`; nothing counted, nothing sent |
+| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone` (`400 PHONE_INVALID` from `NormalizePhone` when the number is not valid at all); nothing counted, nothing sent |
 | A mobile number in a country not on the allowlist | Same `400`; the country is added only by the owner in `SystemSettings` |
 | 300 requests in 10 minutes to `+201001200001…300` from rotating IPs | The range's hourly cap stops sends after 20 (`429 RATE_LIMITED`); the monitor blocks the range when its verify rate is near zero |
-| Global daily cap reached at 15:00 Cairo | Every further send gets `429 RATE_LIMITED` with `Retry-After` until Cairo midnight; signed-in users see the other channels; one alert, not one per request |
+| Global daily cap reached at 15:00 Cairo | Every further send gets `429 RATE_LIMITED` with `Retry-After` set to the seconds until Cairo midnight (a range cap: until the next hour; a blocked range: until its `ExpiresAt`); signed-in users see the other channels; one alert, not one per request |
 | A real marketing campaign brings a burst of sign-ups from one operator range | The range may be blocked; the owner lifts it from the admin screen (audited) or raises the range cap for the campaign day |
 | Tenant A's admin sends 5,000 invites, using up tenant A's cap | Only tenant A is refused; tenant B's counter is separate, and the `TenantId` comes from the session, never from the body |
 | Attacker puts another tenant's id in the request body or replays a resend for another tenant's OTP id | Ignored or `404`: the tenant comes from the session and the OTP row is loaded with the tenant filter |
 | Provider rejects a send after the counter was taken | The counter is not refunded; the cap counts attempts, which keeps it safe under retries |
 | Old users stored with landline or foreign numbers before this rule | Their next OTP is refused with a prompt to update the phone (verified by the new number); no bulk purge |
-| 100×: 200 send requests/s at a sign-up peak | Three single-row capped upserts per send in a short transaction on the `(Scope, Window)` primary key; the monitor scans only the last hour through the `CreatedAt` index; past a few hundred sends/s, counters move to Redis `INCR` with expiry and are reconciled daily |
+| 100×: 200 send requests/s at a sign-up peak | Three single-row capped upserts per send on the `(Scope, Window)` primary key, the global one last so its row lock lasts only until the commit right after; the monitor scans only the last hour through the `CreatedAt` index; past a few hundred sends/s, counters move to Redis `INCR` with expiry and are reconciled daily |
 | Twice / parallel: 50 requests race for the last unit of the daily cap | The capped upsert serialises on the counter row: exactly one gets a row back, 49 get `429` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -85,14 +85,18 @@ export async function GuardSms(Tx: TTx, TenantId: string, RawPhone: string, Now:
   if (!Parsed?.country || !Countries.includes(Parsed.country) || !MobileTypes.has(Parsed.getType() ?? ""))
     throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Phone", Code: "sms_not_allowed" }])
   const Prefix = Phone.slice(0, GetSetting("Sms.PrefixLength") as number)
-  const [Blocked] = await Tx.select({ Prefix: SmsBlockedPrefixes.Prefix }).from(SmsBlockedPrefixes)
+  const [Blocked] = await Tx.select({ ExpiresAt: SmsBlockedPrefixes.ExpiresAt }).from(SmsBlockedPrefixes)
     .where(and(eq(SmsBlockedPrefixes.Prefix, Prefix), gt(SmsBlockedPrefixes.ExpiresAt, Now)))
+  if (Blocked) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: Math.ceil((Blocked.ExpiresAt.getTime() - Now.getTime()) / 1000) })
   const W = CairoWindows(Now)
-  const Ok = !Blocked
-    && (await Take(Tx, "Global", W.Day, GetSetting("Sms.GlobalDailyCap") as number))
-    && (await Take(Tx, `Prefix:${Prefix}`, W.Hour, GetSetting("Sms.PrefixHourlyCap") as number))
-    && (await Take(Tx, `Tenant:${TenantId}`, W.Day, await TenantSmsCap(Tx, TenantId)))
-  if (!Ok) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: SecondsToCairoMidnight(Now) })
+  const ToMidnight = SecondsToCairoMidnight(Now)
+  const Caps: [string, string, number, number][] = [
+    [`Tenant:${TenantId}`, W.Day, await TenantSmsCap(Tx, TenantId), ToMidnight],
+    [`Prefix:${Prefix}`, W.Hour, GetSetting("Sms.PrefixHourlyCap") as number, 3600 - (Math.floor(Now.getTime() / 1000) % 3600)],
+    ["Global", W.Day, GetSetting("Sms.GlobalDailyCap") as number, ToMidnight],
+  ]
+  for (const [Scope, Window, Cap, RetryAfterSeconds] of Caps)
+    if (!(await Take(Tx, Scope, Window, Cap))) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds })
   return { Phone, Prefix, Country: Parsed.country }
 }
 
@@ -105,7 +109,7 @@ export const BlockLowConversionRanges = (Db: TDb) => Db.execute(sql`
   RETURNING "Prefix"`)
 ```
 
-`GuardSms` runs in the same transaction that upserts the OTP row, inserts `OtpSends` and calls `Enqueue`; any refusal rolls back the counters it already took. The counters are always taken in the same order (global, range, tenant), so two sends cannot deadlock. The error handler turns `RetryAfterSeconds` into the `Retry-After` header. `SmsCounters` has the primary key `(Scope, Window)`; a daily job deletes windows older than 7 days.
+`GuardSms` runs in the same transaction that upserts the OTP row, inserts `OtpSends` and calls `Enqueue`, with nothing slow after it; any refusal rolls back the counters it already took. The counters are always taken in the same order (tenant, range, global), so two sends cannot deadlock, and the global row, which every send locks until commit, is taken last. The error handler turns `RetryAfterSeconds` into the `Retry-After` header. `SmsCounters` has the primary key `(Scope, Window)`; a daily job deletes windows older than 7 days.
 
 Other stacks: Twilio Verify and similar services offer geo permissions and fraud guards; keep our caps anyway, because the bill and the allowlist are ours to decide.
 

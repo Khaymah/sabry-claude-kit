@@ -76,17 +76,18 @@ export const ScopeCrossTenantReads = (BreachId: string, From: Date, To: Date, Ro
   INSERT INTO "BreachAffected" ("BreachId", "TenantId", "SubjectType", "SubjectId", "Fields")
   SELECT DISTINCT ${BreachId}::uuid, I."TenantId", 'Customer', I."CustomerId", ARRAY['Name', 'Phone', 'Address']
   FROM "AccessLogs" L JOIN "Invoices" I ON I."Id" = L."EntityId"
-  WHERE L."CreatedAt" >= ${From} AND L."CreatedAt" < ${To} AND L."Route" = ${Route} AND L."SessionTenantId" <> I."TenantId"
+  WHERE L."CreatedAt" >= ${From.toISOString()}::timestamptz AND L."CreatedAt" < ${To.toISOString()}::timestamptz AND L."Route" = ${Route} AND L."SessionTenantId" <> I."TenantId"
   ON CONFLICT DO NOTHING`)
 
 export async function NotifySubjects(Tx: TTx, BreachId: string, TenantId: string, Template: string, SubjectIds: string[]) {
+  if (SubjectIds.length > 1_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "SubjectIds", Code: "max_1000" }])
   await EnqueueMany(Tx, TenantId, SubjectIds.map((SubjectId) => ({
     Name: "Breach.NotifySubject", Data: { BreachId, SubjectId, Template }, DedupeKey: `breach:${BreachId}:${SubjectId}`,
   })))
 }
 ```
 
-`AccessLogs` is whatever per-request record the project keeps with the session tenant and entity ids (`security/security-events.md`, `backend/data/audit-log.md`); without one, scope from Nginx logs and request ids. `BreachAffected` has a unique key on `(BreachId, TenantId, SubjectType, SubjectId)`. The notification job reads contacts at send time and skips subjects already deleted. Breach tables are readable only by the incident owner's role, and they hold ids, not copies of the leaked values.
+`AccessLogs` is whatever per-request record the project keeps with the session tenant and entity ids (`security/security-events.md`, `backend/data/audit-log.md`); without one, scope from Nginx logs and request ids. `BreachAffected` has a unique key on `(BreachId, TenantId, SubjectType, SubjectId)`. Dates go into the raw `sql` as ISO strings cast to `timestamptz`; the postgres driver rejects a JS `Date` there. The notification job reads contacts at send time and skips subjects already deleted. Breach tables are readable only by the incident owner's role, and they hold ids, not copies of the leaked values.
 
 Other stacks: incident tools (PagerDuty, incident.io) can host the timeline; keep `BreachRecords` and `BreachAffected` in our database, because the notification jobs and the evidence need them.
 

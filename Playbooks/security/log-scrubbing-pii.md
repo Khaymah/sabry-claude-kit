@@ -19,9 +19,9 @@
 - Log ids (`UserId`, `CustomerId`, `OrderId`), never names, phones, emails, addresses or national ids. Support finds the person from the id.
 - Personal values never travel in a URL path or query: search by phone or national id is a `POST` with a JSON body. URLs are copied into access logs, CDN logs, browser history and `Referer` where no app code can scrub them.
 - Error messages are fixed sentences; the values go in structured fields that the redaction covers. `throw new AppError("CUSTOMER_NOT_FOUND", 404)`, never `` `No customer with phone ${Phone}` ``.
-- Database errors are logged by `code`, `constraint` and `table`, never their `detail` (Postgres echoes the value: `Key ("Phone")=(+2010…) already exists`).
+- Database errors are logged by `code`, `constraint` and `table`, read from `err.cause` first (drizzle-orm 0.44+ wraps the driver error), never their `detail` (Postgres echoes the value: `Key ("Phone")=(+2010…) already exists`) and never the wrapper's `message`, which holds the SQL and every bound parameter.
 - Nginx `log_format` uses `$uri` (path without the query string), not `$request` or `$request_uri`; the same for any proxy or CDN log the project controls.
-- A value-pattern scrubber runs on each serialised line before it is written (pino `hooks.streamWrite`): Egyptian mobiles in all forms, 14-digit national ids, emails, Luhn-valid card numbers, JWTs and `Bearer` values become `[pii]` or `[secret]`. Arabic-Indic digits are matched too.
+- A value-pattern scrubber runs on each serialised line before it is written (pino `hooks.streamWrite`): Egyptian mobiles written without spaces (`+20…`, `0020…`, `01…`), 14-digit national ids, emails, Luhn-valid card numbers, JWTs and `Bearer` values become `[pii]` or `[secret]`. Arabic-Indic digits are matched too.
 - Request and response bodies are not logged by default on any route.
 
 ### Standard — adds
@@ -44,7 +44,7 @@
 |---|---|
 | `GET /customers?phone=01012345678` from an old frontend | Nginx logs `/customers` only; the endpoint is moved to `POST /customers/search` and the old route answers `410` after the client update |
 | Validation fails on an email field: `"x@y.com" is not a valid …` message from the validator | Validation details log field paths and codes, not received values; the scrubber masks any email that still slips through |
-| Unique violation on `Users.Phone` | Logged as `{ code: "23505", constraint: "UsersTenantPhone" }`; no `detail` |
+| Unique violation on `Users.Phone`, wrapped in a `DrizzleQueryError` whose message holds the SQL and the phone as a parameter | Logged as `{ code: "23505", constraint: "UsersTenantPhone", message: "database error" }` from `err.cause`; no `detail`, no wrapper message, stack frames only (`at …` lines) |
 | Free text with personal data: a support note "call him on ٠١٠١٢٣٤٥٦٧٨" logged by a job | The Arabic-Indic digits match the mobile pattern → `[pii]` |
 | A 14-digit order number that looks like a national id | The national-id pattern checks century, month and day, so most order numbers pass; a false mask is accepted, a leak is not |
 | Third-party SDK error includes the request config with headers and body | The error is logged through the `err` serializer with an allowlist of fields; the scrubber masks any token left |
@@ -88,9 +88,16 @@ export function ScrubLine(Line: string) {
   return Out.replace(Card, (M) => (Luhn(M) ? "[pii]" : M))
 }
 
+export function SerializeError(E: any) {
+  const C = E?.cause?.code ? E.cause : E
+  const IsDb = typeof C?.code === "string" && /^[0-9A-Z]{5}$/.test(C.code)
+  return { type: E?.name, code: C?.code, constraint: C?.constraint_name ?? C?.constraint, table: C?.table_name ?? C?.table,
+    message: IsDb ? "database error" : E?.message, stack: E?.stack?.split("\n").filter((L: string) => L.trimStart().startsWith("at ")).join("\n") }
+}
+
 export const Logger = pino({
   redact: { paths: RedactPaths, censor: "[redacted]" },
-  serializers: { err: (E) => ({ type: E?.name, code: E?.code, constraint: E?.constraint, table: E?.table, message: E?.message, stack: E?.stack }) },
+  serializers: { err: SerializeError },
   hooks: { streamWrite: ScrubLine },
 })
 ```
@@ -100,7 +107,7 @@ log_format app '$remote_addr [$time_iso8601] "$request_method $uri $server_proto
 access_log /var/log/nginx/app.access.log app;
 ```
 
-`RedactPaths` is the key list from `quality/observability/logging.md`. The national-id pattern runs before the card pattern, so a 14-digit id is masked as `[pii]` without a Luhn check. A truncated line is no longer valid JSON; the log store keeps it as text, which is acceptable for a line that should not have been that long.
+`RedactPaths` is the path list built in `quality/observability/logging.md`. A phone typed with spaces (`010 1234 5678`) is not matched; that is why values are kept out at the source first. The national-id pattern runs before the card pattern, so a 14-digit id is masked as `[pii]` without a Luhn check. A truncated line is no longer valid JSON; the log store keeps it as text, which is acceptable for a line that should not have been that long.
 
 Other stacks: Winston uses a custom `format` with the same function; Laravel uses a Monolog processor; Fluent Bit and Vector can add the same patterns at the shipper as a second net, never as the only one.
 

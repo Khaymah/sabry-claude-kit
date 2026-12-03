@@ -12199,25 +12199,24 @@
   "security/dns-subdomain-takeover.md": [
     "subdomain takeover",
     "dangling cname",
-    "dns records audit",
-    "custom domain verification",
-    "dangling dns",
+    "dangling ns",
     "released ip",
+    "unclaimed bucket",
     "tenant custom domain left",
     "استيلاء علي دومين فرعي",
-    "سجلات dns"
+    "سجلات dns قديمه"
   ],
   "security/email-spoofing-spf-dkim-dmarc.md": [
-    "spf",
-    "dkim",
-    "dmarc",
     "email spoofing",
     "fake email from our domain",
-    "bulk sender requirements",
     "send on behalf of user",
-    "parked domain",
+    "email header injection",
+    "reply-to instead of from",
+    "parked domain spf",
+    "lookalike domain",
+    "dmarc reject",
     "ايميل مزيف باسمنا",
-    "الايميلات بتروح سبام"
+    "حد بيبعت ايميلات باسمنا"
   ],
   "security/secret-rotation-runbook.md": [
     "rotate secrets",

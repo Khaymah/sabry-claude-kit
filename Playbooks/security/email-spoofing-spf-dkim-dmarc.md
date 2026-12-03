@@ -1,41 +1,38 @@
 # Email spoofing: SPF, DKIM, DMARC
 
-- **Situation:** customers got a fake invoice "from us", a pentest says the domain is spoofable, "set up SPF/DKIM/DMARC", Gmail or Yahoo bulk-sender requirements, emails going to spam after a new provider, a "send on behalf of the user" feature, tenants sending from their own domains, domains we own but never send from.
-- **Skip when:** the project owns no domain and sends no email. Sending pipeline, templates, bounces and suppressions: `domains/messaging/email.md`; tenant sending domains: `domains/saas/white-label.md`; reading inbound mail: `domains/messaging/inbound-email.md`.
-- **Decision:** every domain we own publishes exactly one SPF record under 10 DNS lookups, 2048-bit DKIM for each sending service, and DMARC that starts at `p=none` with aggregate reports and reaches `p=reject` once reports show only our own aligned sources; domains that never send publish a deny-all set; and the app never puts a user's or tenant's unverified address in `From`. Selectors, report mailboxes and the rollout pace are defaults when the project has none; alignment, one SPF record and the no-spoofed-`From` rule stay absolute.
+- **Situation:** customers got a fake invoice "from us", a pentest says the domain is spoofable, a "send on behalf of the user" or "invite from Ahmed" feature, tenants who want to send as their own domain, domains we own but never send from, lookalike domains phishing our customers.
+- **Skip when:** the project owns no domain and sends no email. Publishing SPF, DKIM, DMARC, the `p=none → reject` rollout, sending subdomains and Gmail/Yahoo bulk-sender rules: `devops/email-deliverability-dns.md`; the sending pipeline, bounces and suppressions: `domains/messaging/email.md`; tenant sending domains: `domains/saas/white-label.md`. This file adds the anti-spoofing side those leave out.
+- **Decision:** records and rollout follow `devops/email-deliverability-dns.md`; on top, the app never puts a user's or tenant's unverified address in `From` (it goes in `Reply-To`), every header value built from user input is sanitised and handed to the mail library as data, every domain we own that sends nothing publishes the deny-all set, and a weekly check alerts when any of these protections disappears from DNS. Selectors, mailboxes and settings names are defaults when the project has none; aligned DKIM, one SPF record and the no-spoofed-`From` rule stay absolute.
 
 ## Levels
 
 | Level | Pick when |
 |---|---|
-| Minimum | Any domain: SPF, DKIM, DMARC `p=none` with reports, deny-all on non-sending domains, safe `From` headers |
-| Standard | Production email to customers: separate sending subdomains, DMARC moved to `p=reject`, bulk-sender rules met, a weekly DNS check |
-| Advanced | Brand people impersonate (payments, banks, marketplaces) or tenant sending domains: lookalike-domain monitoring, BIMI, per-tenant DKIM rotation |
+| Minimum | Any domain: records per the devops file, deny-all on non-sending domains, safe `From` and header values |
+| Standard | Production email to customers: DMARC at `p=reject`, weekly protection check, every new sending tool reviewed |
+| Advanced | Brand people impersonate (payments, banks, marketplaces) or tenant sending domains: lookalike monitoring, DKIM rotation, BIMI |
 
 ## Rules
 
 ### Minimum — always, never cut
 
-- One `TXT` record starting `v=spf1` per name. Two SPF records make SPF fail (`permerror`) for every message.
-- SPF stays under 10 DNS-querying terms (`include`, `a`, `mx`, `exists`, `redirect`, nested ones count); never `ptr`, never `+all`. End with `~all` while DMARC is at `none`, `-all` once the source list is known.
-- DKIM is signed by every service that sends as our domain (transactional provider, marketing tool, helpdesk, Google Workspace) with a 2048-bit key under its own selector.
-- DMARC at `_dmarc.<domain>`: `v=DMARC1; p=none; rua=mailto:dmarc@<domain>` at first. A message passes only when SPF or DKIM passes **and** its domain aligns with the `From` domain; a provider's own bounce domain passing SPF does not help.
-- A domain or subdomain that sends no mail gets `v=spf1 -all`, `v=DMARC1; p=reject` and a null MX (`MX 0 .`). Attackers prefer the domains nobody watches.
-- `From` is always our verified address (or a tenant's verified domain). A user's own address goes in `Reply-To`, never in `From` ("Ahmed via Acme" `<notifications@mail.example.com>`).
-- Display names and every header value built from user input are stripped of CR, LF, quotes, `<`, `>` and `@`, capped at 64 characters, and encoded by the mail library, never concatenated into raw headers (header injection).
+- One `v=spf1` record per name, under 10 DNS lookups, aligned DKIM (2048-bit) for every service that sends as us, DMARC with `rua` from day one: exactly as `devops/email-deliverability-dns.md`.
+- Every domain or subdomain that sends no mail, including brand domains bought only to park, gets `v=spf1 -all`, `v=DMARC1; p=reject` and a null MX (`MX 0 .`). Attackers prefer the domains nobody watches.
+- `From` is always our verified address, or a tenant's domain once its DKIM is verified. A user's address goes in `Reply-To`, never in `From`: `"Ahmed via Acme" <notifications@mail.example.com>`.
+- The `Reply-To` address of "send on behalf" mail is the signed-in user's verified email, read from the database, never from the request body.
+- Display names and every other header value built from user input have CR, LF, quotes, `<`, `>`, `@` and `\` replaced by spaces, are capped at 64 characters, and are passed as structured fields to the mail library, never concatenated into raw headers (header injection).
+- A tenant's sending domain is looked up with the tenant filter; another tenant's domain id is `404`.
 
 ### Standard — adds
 
-- Separate subdomains per stream (`mail.example.com` transactional, `news.example.com` marketing), each with its own SPF, DKIM and DMARC, so a marketing complaint spike does not hurt password-reset mail.
-- Rollout: `p=none` until two weeks of aggregate reports show only known, aligned sources; then `p=quarantine; pct=25`, then 100, then `p=reject`. Set `sp=reject` for unused subdomains.
-- Every new sending service is a change with an owner: its SPF include or DKIM CNAMEs are added and the next reports checked before it goes live.
-- Marketing email to Gmail and Yahoo at volume (their threshold, about 5,000 a day, confirm the current rule) carries aligned SPF and DKIM, DMARC of at least `p=none`, a one-click unsubscribe (`List-Unsubscribe` plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`), and stays under a 0.3% spam rate.
-- A weekly job reads our SPF, DKIM selectors and DMARC from DNS and alerts on: more than one SPF record, an SPF lookup count over 9, a missing selector, or a DMARC policy weaker than the recorded target.
-- Aggregate reports go to a parsing service or a mailbox someone reads weekly; reports sent to another domain need that domain's authorisation record (`<our-domain>._report._dmarc.<their-domain>`).
+- Target DMARC policy per domain lives in `SystemSettings` (`Email.DmarcTarget.<domain>`, normally `reject`); the rollout itself follows the devops file.
+- A weekly job (systemd timer) runs `CheckMailDns` below for every domain in `ops/dns.txt` and alerts on: not exactly one SPF record, more than 9 SPF lookups counted recursively, a missing DKIM selector, or a DMARC policy weaker than the target.
+- Every new sending service (CRM, helpdesk, invoicing tool) is a change with an owner: its SPF include or DKIM records go in `ops/dns.txt`, and the next aggregate reports are checked before it sends as us.
+- An unknown source in DMARC aggregate reports sending as our domain in volume is a security event, not a deliverability note (`security/security-events.md`).
 
 ### Advanced — adds
 
-- Lookalike-domain monitoring (typos, `-eg`, other TLDs) with takedown steps written down; the most likely ones registered and parked with the deny-all set.
+- Lookalike-domain monitoring (typos, `-eg`, other TLDs, Arabic transliterations) with takedown steps written down; the most likely ones registered and parked with the deny-all set.
 - DKIM keys rotated yearly: publish a new selector, switch signing, remove the old selector after a week.
 - BIMI only after `p=quarantine` or `p=reject` at 100%; Gmail also needs a mark certificate.
 
@@ -43,29 +40,19 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Marketing tool added with its own SPF `include`, pushing the count to 11 | The weekly check alerts before go-live; flatten by moving that tool to its own subdomain, never by deleting another include |
-| A second `v=spf1` record added by a new provider's setup wizard | Merged into the one record the same day; the check alerts on two records |
-| Provider sends with its own bounce domain (`bounces.provider.com`) and signs DKIM `d=provider.com` | DMARC fails alignment; configure a custom return-path or DKIM on our domain before sending real mail |
-| Moving DMARC to `p=reject` while the helpdesk still sends unsigned mail | Reports show the helpdesk source failing; it is signed first, then the policy moves |
-| User sets display name `"PayPal Support" <x@evil.com>\r\nBcc: …` | CR, LF, quotes, brackets and `@` become spaces, the name is capped at 64 chars and sent as "PayPal Support x evil.com Bcc: … via Acme" from our address: one header, no injected `Bcc` |
+| User sets display name `"PayPal Support" <x@evil.com>\r\nBcc: …` | CR, LF, quotes, brackets and `@` become spaces; the name is capped at 64 chars and sent as `PayPal Support x evil.com Bcc: … via Acme` from our address: one header, no injected `Bcc` |
+| Invite form posts `ReplyTo: ceo@victim.com` in the body | Ignored: `Reply-To` is the signed-in user's verified email from the database |
 | Tenant asks to send as `billing@tenant.com` before verifying that domain | Sent from our domain with the tenant name and `Reply-To: billing@tenant.com`; their `From` is used only after DKIM verification |
-| Tenant B tries to use tenant A's verified sending domain id | The domain lookup carries B's `TenantId` → `404`; A's domain is never used for B |
-| Forwarded mail (mailing list, university forwarder) breaks SPF | DKIM still aligns, so DMARC passes; this is why DKIM is required, not optional |
-| `example.org` we bought for the brand but never use, spoofed in a phishing wave | Already has `-all`, `p=reject` and null MX, so receivers reject the spoof |
-| 100×: one million emails a day across three providers | DNS answers are cached by receivers, so volume adds no lookups; per-stream subdomains keep each provider's reputation separate; the weekly check is a handful of DNS queries |
-| Twice / parallel: two people edit the same DNS record set from different tools | DNS changes go through one owner or CI from the inventory (`security/dns-subdomain-takeover.md`); the weekly check catches a lost edit |
+| Tenant B sends with tenant A's verified sending-domain id | The domain lookup carries B's `TenantId` → `404`; A's domain is never used for B |
+| `example.org` bought for the brand, never used, spoofed in a phishing wave | Already has `-all`, `p=reject` and null MX, so receivers reject the spoof |
+| A marketing tool's include pushes SPF to 11 recursive lookups | The weekly check alerts (`SPF lookups: 11`); the tool moves to its own subdomain, no existing include is deleted |
+| A setup wizard adds a second `v=spf1` record | The weekly check alerts (`SPF records: 2`); merged into one the same day |
+| DMARC on a sending domain quietly reset to `p=none` during a DNS migration | The weekly check alerts (`DMARC policy: none`, target `reject`) |
+| An unknown IP sends 20,000 messages a day as `@example.com` in aggregate reports | With `p=reject` they are rejected; the source is logged as a security event and investigated (leaked SMTP credentials or spoofing) |
+| 100×: one million emails a day, 40 owned domains | Volume adds no DNS work for us; the weekly check is about 5–20 DNS queries per domain with a 10-level include cap, under a minute in total |
+| Twice / parallel: two people change the same domain's records from different tools | `ops/dns.txt` is the source (`devops/dns-management.md`); the weekly check catches the lost or doubled record |
 
-## Example — Standard, DNS records and Bun
-
-```txt
-mail.example.com.                      TXT   "v=spf1 include:amazonses.com -all"
-s2026._domainkey.mail.example.com.     CNAME s2026.dkim.provider.example.
-_dmarc.mail.example.com.               TXT   "v=DMARC1; p=reject; rua=mailto:dmarc@example.com; adkim=r; aspf=r"
-_dmarc.example.com.                    TXT   "v=DMARC1; p=reject; sp=reject; rua=mailto:dmarc@example.com"
-parked-brand.org.                      TXT   "v=spf1 -all"
-_dmarc.parked-brand.org.               TXT   "v=DMARC1; p=reject"
-parked-brand.org.                      MX    0 .
-```
+## Example — Standard, Bun
 
 ```ts
 import { resolveTxt } from "node:dns/promises"
@@ -74,44 +61,61 @@ export function SafeDisplayName(Raw: string) {
   return Raw.replace(/[\r\n"<>@\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64)
 }
 
-export const BuildSender = (UserName: string, UserEmail: string) => ({
+export const BuildSender = (UserName: string, VerifiedUserEmail: string) => ({
   From: { Name: `${SafeDisplayName(UserName)} via Acme`, Address: GetSetting("Email.FromAddress") as string },
-  ReplyTo: UserEmail,
+  ReplyTo: VerifiedUserEmail,
 })
 
+const Txt = async (Name: string) => (await resolveTxt(Name).catch(() => [])).map((C) => C.join(""))
+const IsSpf = (R: string) => /^v=spf1(\s|$)/i.test(R)
+
+export async function SpfLookups(Domain: string, Depth = 0): Promise<number> {
+  if (Depth > 10) return 99
+  const Record = (await Txt(Domain)).find(IsSpf) ?? ""
+  let Count = 0
+  for (const Term of Record.split(/\s+/).slice(1)) {
+    const Nested = /^[+?~-]?(?:include:|redirect=)(.+)$/i.exec(Term)
+    if (Nested) Count += 1 + (await SpfLookups(Nested[1], Depth + 1))
+    else if (/^[+?~-]?(a|mx|exists|ptr)([:/]|$)/i.test(Term)) Count += 1
+  }
+  return Count
+}
+
 export async function CheckMailDns(Domain: string, Selectors: string[]) {
-  const Txt = async (Name: string) => (await resolveTxt(Name).catch(() => [])).map((C) => C.join(""))
   const Problems: string[] = []
-  const Spf = (await Txt(Domain)).filter((R) => R.toLowerCase().startsWith("v=spf1"))
+  const Spf = (await Txt(Domain)).filter(IsSpf)
   if (Spf.length !== 1) Problems.push(`SPF records: ${Spf.length}`)
+  const Lookups = await SpfLookups(Domain)
+  if (Lookups > 9) Problems.push(`SPF lookups: ${Lookups}`)
   const Dmarc = (await Txt(`_dmarc.${Domain}`)).find((R) => R.startsWith("v=DMARC1"))
-  const Policy = /;\s*p=(none|quarantine|reject)/i.exec(Dmarc ?? "")?.[1]
-  if (Policy !== GetSetting(`Email.DmarcTarget.${Domain}`)) Problems.push(`DMARC policy: ${Policy ?? "missing"}`)
+  const Policy = /;\s*p=(none|quarantine|reject)/i.exec(Dmarc ?? "")?.[1]?.toLowerCase()
+  const Rank = { none: 0, quarantine: 1, reject: 2 } as const
+  const Target = GetSetting(`Email.DmarcTarget.${Domain}`) as keyof typeof Rank
+  if (!Policy || Rank[Policy as keyof typeof Rank] < Rank[Target]) Problems.push(`DMARC policy: ${Policy ?? "missing"}, target ${Target}`)
   for (const S of Selectors) if ((await Txt(`${S}._domainkey.${Domain}`)).length === 0) Problems.push(`DKIM selector missing: ${S}`)
   return Problems
 }
 ```
 
-`UserEmail` comes from the signed-in user's verified address, not from the request body. The weekly job also counts SPF lookups by expanding each `include` recursively (a small resolver loop or a maintained library) and alerts above 9. `rua` mailboxes receive XML reports; feed them to a report parser rather than reading raw XML.
+`VerifiedUserEmail` is loaded from the signed-in user's row. A selector published as a `CNAME` to the provider resolves through to its `TXT`, so the check works for both. `rua` mailboxes receive XML; feed them to a report parser rather than reading raw XML.
 
-Other stacks: Google Workspace, Microsoft 365, SES, Postmark and SendGrid each document their SPF include and DKIM CNAMEs; follow theirs, keep the single-record and alignment rules.
+Other stacks: Google Workspace, Microsoft 365, SES, Postmark and SendGrid document their own include and DKIM records; follow theirs, keep the single-record, alignment and `From` rules.
 
 ## Verify
 
-- [ ] `[M]` `dig TXT example.com` and each sending subdomain show exactly one `v=spf1` record; DMARC exists with `rua`.
-- [ ] `[M]` A test message to a Gmail inbox shows `spf=pass`, `dkim=pass`, `dmarc=pass` in "Show original".
 - [ ] `[M]` A display name containing CR/LF and `<evil@x>` produces a single clean `From` header with our address.
-- [ ] `[S]` DMARC for every sending domain is `p=reject` after the rollout; non-sending domains have the deny-all set.
-- [ ] `[S]` The weekly check alerts when a second SPF record is added in staging DNS.
+- [ ] `[M]` An invite request with a `ReplyTo` field in the body sends with the user's verified email instead.
+- [ ] `[M]` Every non-sending domain in `ops/dns.txt` has `-all`, `p=reject` and a null MX.
+- [ ] `[S]` `CheckMailDns` reports a second SPF record and a `p=none` policy added in staging DNS.
 - [ ] `[A]` A lookalike-domain alert reaches the owner within a day of registration.
 
 ## Pitfalls
 
-- **`From: user@gmail.com` sent through our provider** → DMARC fails at Gmail, mail lost or flagged, and it teaches users to trust spoofs → our address plus `Reply-To`.
-- **Staying at `p=none` forever** → reports, no protection → planned move to `reject`.
-- **Adding every tool's `include` to the root domain** → over 10 lookups, SPF breaks for everything → per-stream subdomains.
+- **`From: user@gmail.com` sent through our provider** → DMARC fails at Gmail, mail lost or flagged, and users learn to trust spoofs → our address plus `Reply-To`.
+- **Building headers with string concatenation** → a CR/LF in a name adds `Bcc` or a second body → structured fields and the sanitiser.
+- **Staying at `p=none` forever** → reports, no protection → a target in settings and a weekly check against it.
 - **No records on parked domains** → the easiest domain to spoof → deny-all set.
 
 ## Related
 
-`domains/messaging/email.md` · `domains/saas/white-label.md` · `domains/messaging/inbound-email.md` · `security/dns-subdomain-takeover.md` · `domains/crm/email-campaigns.md`
+`devops/email-deliverability-dns.md` · `devops/dns-management.md` · `domains/messaging/email.md` · `domains/saas/white-label.md` · `security/security-events.md` · `security/dns-subdomain-takeover.md`

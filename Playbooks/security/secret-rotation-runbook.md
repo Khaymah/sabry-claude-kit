@@ -67,8 +67,8 @@ export const SignAccess = (UserId: string) =>
     .setIssuer(Config.JwtIssuer).setAudience(Config.JwtAudience).setIssuedAt().setExpirationTime("15m").sign(Signer.Secret)
 
 export async function VerifyAccess(Token: string) {
-  const { kid } = decodeProtectedHeader(Token)
-  const Secret = kid ? ByKid.get(kid) : undefined
+  const Kid = (() => { try { return decodeProtectedHeader(Token).kid } catch { return undefined } })()
+  const Secret = Kid ? ByKid.get(Kid) : undefined
   if (!Secret) throw new AppError("AUTH_INVALID_TOKEN", 401)
   return jwtVerify(Token, Secret, { algorithms: ["HS256"], issuer: Config.JwtIssuer, audience: Config.JwtAudience })
     .catch(() => { throw new AppError("AUTH_INVALID_TOKEN", 401) })

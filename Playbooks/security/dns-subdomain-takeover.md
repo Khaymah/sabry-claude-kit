@@ -1,126 +1,133 @@
 # DNS and subdomain takeover
 
-- **Situation:** a bug-bounty report "I took over staging.example.com", an old CNAME to a deleted Vercel, Netlify, GitHub Pages or S3 site, an A record to a VPS we gave back, tenants with custom domains (`shop.client.com`) who left, tenant subdomains reused by a new tenant, "who owns these DNS records?".
-- **Skip when:** the project has no domain of its own (runs on the provider's default host only). Custom-domain onboarding and certificates: `domains/saas/white-label.md`; TLS on Nginx: `devops/nginx-tls.md`.
-- **Decision:** every DNS record lives in one inventory in the repo with its owner and the resource it points to; a resource is never deleted before the record that points to it; a weekly job resolves every record and alerts on a target that is gone; and a tenant's custom domain is served only while a tenant-specific TXT token proves control, re-checked daily, so DNS pointing at us is never proof of ownership. Intervals and codes are defaults when the project has none; delete-record-first and per-claim TXT proof stay absolute.
+- **Situation:** a bug-bounty report "I took over staging.example.com", an old CNAME to a deleted Vercel, Netlify, GitHub Pages or S3 site, an A record to a VPS we gave back, a delegated `dev.` zone that was deleted, tenants with custom domains (`shop.client.com`) who left, tenant subdomains reused by a new tenant.
+- **Skip when:** the project has no domain of its own. Registrar ownership, `ops/dns.txt`, TTLs and the basic weekly CNAME/expiry check: `devops/dns-management.md`; tenant custom-domain claims, TXT proof and certificates: `domains/saas/custom-domains-ssl.md`. This file adds the takeover checks those miss and the blast-radius rules.
+- **Decision:** every record is in `ops/dns.txt` (`devops/dns-management.md`), a resource is never deleted before the record that points to it, and the weekly check also catches the takeovers a "does it resolve" test misses: `A`/`AAAA` to an IP we no longer hold, `NS` delegations whose servers refuse the zone, and `CNAME`s whose platform answers with an "unclaimed" page; tenant hosts are served only through a verified `TenantDomains` claim (`domains/saas/custom-domains-ssl.md`), never because DNS points at us. Intervals and codes are defaults when the project has none; record-before-resource and per-claim proof stay absolute.
 
 ## Levels
 
 | Level | Pick when |
 |---|---|
-| Minimum | Any owned domain: inventory, record-before-resource order, no wildcard to third parties, host-only cookies |
-| Standard | Several environments or providers, or tenant custom domains: weekly dangling check, daily tenant re-verification, slug quarantine |
-| Advanced | Thousands of tenant domains or a security-reviewed client: CAA records, DNS change audit, monitoring of certificate transparency logs |
+| Minimum | Any owned domain: record-before-resource order, no wildcard to third parties, host-only cookies, exact-host allowlists |
+| Standard | Several environments or providers, or tenant hosts: weekly takeover check below, slug quarantine |
+| Advanced | Thousands of tenant domains or a security-reviewed client: CAA, DNS changes from CI, certificate transparency monitoring |
 
 ## Rules
 
 ### Minimum — always, never cut
 
-- One inventory file (`infra/dns.ts` or the provider's zone exported to the repo): name, type, target, owner, purpose, and the resource id it points to. A record not in the inventory is a finding.
 - Teardown order: remove the DNS record, wait for its TTL, then delete the app, bucket, Pages site or VPS. Never the other way round.
-- No wildcard record (`*.example.com`) pointing at a third-party platform; wildcards point only at our own servers, which answer `404` for unknown hosts.
 - When a VPS or elastic IP is released, every `A`/`AAAA` record to it is removed first: the provider hands that IP to the next customer.
-- Subdomain delegations (`NS` for `dev.example.com`) are removed before the delegated zone is deleted; a dangling `NS` lets anyone who recreates that zone own the whole subdomain.
-- Blast radius stays small even after a takeover: session cookies are host-only (`security/session-hijack-fixation.md`), CORS, CSP and OAuth redirect lists name exact hosts, never `*.example.com` (`security/headers-cors-csrf.md`).
-- DNS provider accounts use 2FA, and only named people hold access; DNS edits are a change with a reviewer.
+- Subdomain delegations (`NS` for `dev.example.com`) are removed before the delegated zone is deleted; a dangling `NS` lets anyone who recreates that zone at the same DNS host own the whole subdomain.
+- No wildcard record (`*.example.com`) pointing at a third-party platform; wildcards point only at our own servers, which answer `404` for unknown hosts.
+- Blast radius stays small even after a takeover: session cookies are host-only, never `Domain=.example.com` (`security/session-hijack-fixation.md`); CORS, CSP, OAuth redirect and `postMessage` origin lists name exact hosts, never `*.example.com` (`security/headers-cors-csrf.md`).
+- DNS provider accounts use 2FA and per-person logins; DNS edits are a change with a reviewer.
 
 ### Standard — adds
 
-- A weekly job resolves each inventory record: `CNAME` targets that return `NXDOMAIN`, `NS` that answer `SERVFAIL` or `REFUSED`, `A` records to IPs not in our provider's list, and HTTP fingerprints of unclaimed platform pages ("NoSuchBucket", "There isn't a GitHub Pages site here") alert as high severity; the record is fixed within one working day.
-- Tenant custom domains: each claim gets its own random TXT token at `_verify.<host>`; the domain goes `Active` only after the TXT matches and the host resolves to us. A daily job re-checks; three failed days in a row → `Inactive`, the certificate `ask` endpoint refuses it, and the tenant is emailed.
-- A host can be `Verified` or `Active` for only one tenant (partial unique index). A new claim never inherits an old tenant's verification.
-- Tenant subdomain slugs (`acme.app.example.com`) of a departed tenant are quarantined 90 days and then reissued only by an admin, so phishing on a trusted name or stale links into a new tenant's site do not happen.
-- Host input is validated at the edge: lowercase, punycode (IDN converted with `domainToASCII`), at most 253 characters, labels of 1–63 characters, no IP literals, not one of our own apex domains.
+- The weekly check (systemd timer, `devops/cron-systemd-timers.md`) runs the example below over `ops/dns.txt` with `ops/our-ips.txt` (every IP we currently rent); any finding is high severity and fixed within one working day.
+- "Unclaimed" fingerprints are fetched with a 5 s timeout, no redirects followed, and at most 64 KB read; the list of fingerprints lives in the repo and is updated when a platform changes its page.
+- When more than 20% of records end `Unresolved` (timeouts, resolver or network trouble), the report starts with "check degraded" so nobody deletes records on a bad run.
+- Tenant custom domains: claims, `_ourapp-challenge` TXT proof, `pending | verified | active | failed`, daily re-check and `DOMAIN_TAKEN` all follow `domains/saas/custom-domains-ssl.md`. At tenant offboarding every claim goes `failed` and its certificate is removed, so the client's CNAME still pointing at us serves nothing.
+- A departed tenant's subdomain slug (`acme.app.example.com`) is quarantined 90 days: sign-up refuses a slug whose `TenantDomains` row went `failed` less than 90 days ago (`409 SLUG_TAKEN`), so stale links and emails do not land on a stranger's site.
 
 ### Advanced — adds
 
-- `CAA` records name only the certificate authorities we use; it does not stop a takeover by a platform that issues its own certificates, so it is a layer, not the fix.
-- Certificate transparency monitoring (an alert on any new certificate for our domains) catches a takeover that issued a certificate.
-- DNS changes go through the provider's API from CI with the inventory as the source, and the diff is reviewed like code.
+- `CAA` records name only the CAs we use; a platform that issues its own certificates is not stopped by it, so it is a layer, not the fix.
+- Certificate transparency monitoring alerts on any new certificate for our domains, which catches a takeover that issued one.
+- DNS changes go through the provider's API from CI with `ops/dns.txt` (or OctoDNS/Terraform) as the source; manual edits are reverted.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| `staging.example.com` CNAME to a Vercel project that was deleted last month | Weekly job sees the platform's unclaimed fingerprint → alert; record removed the same day; a postmortem item for the teardown order |
-| `old.example.com` A record to an IP we released when we moved VPS | The IP is not in our provider list → alert; record removed before anyone else's site answers on it |
-| `dev.example.com` NS delegated to a DNS zone that was deleted at the provider | `SERVFAIL`/`REFUSED` from the delegated servers → alert; the NS records are removed |
-| Tenant A verified `shop.client.com`, cancelled; the client's CNAME still points to us; tenant B adds the same host | B gets its own TXT token; without it the host stays `Pending` for B and serves nothing; A's verification does not carry over |
-| A tenant's custom domain now points elsewhere | After three daily failures → `Inactive`; no certificate renewal, requests for that host get our generic `404` page |
-| Tenant B calls `DELETE /domains/{id}` with tenant A's domain id | The query carries B's `TenantId`, matches nothing → `404`; A's domain is untouched |
-| Host input `shop.client.com.` , `SHOP.client.com`, `xn--` forms, a 300-character name, `127.0.0.1`, or our own `app.example.com` | Trailing dot removed and lowercased; IDN stored as punycode; the rest → `400 VALIDATION_FAILED` with `Details` on `Host` |
+| `staging.example.com` CNAME to a GitHub Pages or S3 site that was deleted (the target name still resolves) | A resolve-only check passes; the fingerprint check sees "There isn't a GitHub Pages site here" / `NoSuchBucket` → `UnclaimedPlatformPage` alert; record removed the same day |
+| `old.example.com` A record to an IP we released when we moved VPS | IP not in `ops/our-ips.txt` → `IpNotOurs` alert, even though a stranger's site now answers on it |
+| `dev.example.com` NS delegated to a zone that was deleted at the provider | The delegated servers answer `REFUSED`/`SERVFAIL` for the zone → `Dangling:EREFUSED` alert; the NS records are removed |
+| CNAME target answers with a 10 MB page or never finishes | Read stops at 64 KB and the request at 5 s; the record is reported `Unresolved`, the run continues |
+| Resolver outage: 60% of records time out in one run | The report opens with "check degraded, re-run before acting"; the timeouts are listed as `Unresolved`, nothing is deleted automatically |
+| Tenant A left; the client's CNAME still points at us; tenant B adds the same host | A's claims went `failed` at offboarding; B's claim stays `pending` until B publishes its own TXT token (`custom-domains-ssl.md`); nothing is served for the host meanwhile |
+| Tenant B calls `DELETE /domains/<A's DomainId>` | The query carries B's `TenantId` and matches nothing → `404`; A's domain is untouched |
+| A new tenant signs up with the slug of a tenant that left 10 days ago | `409 SLUG_TAKEN` until the 90-day quarantine ends; an admin can release it early (audited) |
 | An existing wildcard `*.example.com` CNAME to a hosting platform found during the audit | Replaced by explicit records for the names in use before anything else ships |
-| 100×: 20,000 tenant domains re-checked daily | Keyset batches of 500 by `Id`, 20 DNS lookups in parallel with a 5 s timeout, spread across the day; one `UPDATE` per batch for statuses; a provider DNS outage (over 20% failing) pauses the job instead of deactivating everyone |
-| Twice / parallel: two tenants verify the same host at the same moment (the owner added both TXT values) | The partial unique index on `Host` for `Verified`/`Active` lets one win; the other gets `409 DOMAIN_TAKEN` |
+| 100×: 2,000 records in `ops/dns.txt` | Checked 20 at a time with 5 s timeouts (about 10 minutes worst case, one run a week); nothing is held in memory beyond 64 KB per in-flight fetch |
+| Twice / parallel: the timer run and a manual run overlap | Both only read DNS and HTTP; the systemd unit is `Type=oneshot`, so a second start waits for the first; at worst one duplicate alert, never a change to DNS |
 
-## Example — Standard, Bun + Drizzle
+## Example — Standard, Bun weekly takeover check
 
 ```ts
 import { Resolver } from "node:dns/promises"
-import { domainToASCII } from "node:url"
 
+type TRecord = { Name: string; Type: string; Value: string }
 const Dns = new Resolver({ timeout: 5_000, tries: 2 })
+const Unclaimed = [/NoSuchBucket/, /There isn't a GitHub Pages site here/, /DEPLOYMENT_NOT_FOUND/, /Not Found - Request ID/]
 
-export function ParseHost(Raw: string) {
-  const Host = domainToASCII(Raw.trim().replace(/\.$/, "").toLowerCase())
-  const Labels = Host.split(".")
-  const Ok = Host.length > 0 && Host.length <= 253 && Labels.length >= 2
-    && Labels.every((L) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(L))
-    && !/^\d+$/.test(Labels.at(-1)!) && !OwnApexDomains.some((D) => Host === D || Host.endsWith(`.${D}`))
-  if (!Ok) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Host", Code: "invalid_host" }])
-  return Host
-}
-
-export async function VerifyClaim(TenantId: string, DomainId: string) {
-  const [Claim] = await db.select().from(TenantDomains)
-    .where(and(eq(TenantDomains.TenantId, TenantId), eq(TenantDomains.Id, DomainId)))
-  if (!Claim) throw new AppError("DOMAIN_NOT_FOUND", 404)
-  const Txt = (await Dns.resolveTxt(`_verify.${Claim.Host}`).catch(() => [])).map((Chunks) => Chunks.join(""))
-  if (!Txt.includes(Claim.VerifyToken)) return { Status: "Pending" as const }
-  try {
-    await db.update(TenantDomains).set({ Status: "Verified", VerifiedAt: sql`now()`, FailedChecks: 0 })
-      .where(and(eq(TenantDomains.TenantId, TenantId), eq(TenantDomains.Id, DomainId), eq(TenantDomains.Status, "Pending")))
-  } catch (Err) {
-    if (IsUniqueViolation(Err)) throw new AppError("DOMAIN_TAKEN", 409)
-    throw Err
+async function ReadHead(Url: string) {
+  const Res = await fetch(Url, { redirect: "manual", signal: AbortSignal.timeout(5_000) })
+  const Reader = Res.body?.getReader()
+  const Decoder = new TextDecoder()
+  let Text = ""
+  while (Reader && Text.length < 65_536) {
+    const { done, value } = await Reader.read()
+    if (done) break
+    Text += Decoder.decode(value, { stream: true })
   }
-  return { Status: "Verified" as const }
+  await Reader?.cancel()
+  return Text
 }
 
-export const TenantDomains = pgTable("TenantDomains", {
-  ...BaseColumns,
-  TenantId: uuid("TenantId").notNull(),
-  Host: text("Host").notNull(),
-  VerifyToken: text("VerifyToken").notNull(),
-  Status: text("Status").notNull().default("Pending"),
-  FailedChecks: integer("FailedChecks").notNull().default(0),
-  VerifiedAt: timestamp("VerifiedAt", { withTimezone: true }),
-}, (T) => [
-  uniqueIndex("TenantDomainsOwnedHost").on(T.Host).where(sql`${T.Status} IN ('Verified', 'Active')`),
-  index("TenantDomainsTenant").on(T.TenantId, T.Host),
-])
+export async function CheckRecord(R: TRecord, OurIps: ReadonlySet<string>) {
+  const Target = R.Value.replace(/\.$/, "")
+  if (R.Type === "A" || R.Type === "AAAA") return OurIps.has(Target) ? null : "IpNotOurs"
+  try {
+    if (R.Type === "CNAME") await Dns.resolve(Target)
+    if (R.Type === "NS") {
+      const Delegated = new Resolver({ timeout: 5_000, tries: 1 })
+      Delegated.setServers(await Dns.resolve4(Target))
+      await Delegated.resolveSoa(R.Name.replace(/\.$/, ""))
+    }
+  } catch (Err) {
+    const Code = (Err as { code?: string }).code ?? "UNKNOWN"
+    return ["ENOTFOUND", "ESERVFAIL", "EREFUSED"].includes(Code) ? `Dangling:${Code}` : `Unresolved:${Code}`
+  }
+  if (R.Type !== "CNAME") return null
+  const Body = await ReadHead(`https://${R.Name.replace(/\.$/, "")}/`).catch(() => null)
+  if (Body === null) return "Unresolved:HTTP"
+  return Unclaimed.some((P) => P.test(Body)) ? "UnclaimedPlatformPage" : null
+}
+
+export async function WeeklyTakeoverCheck(Records: TRecord[], OurIps: ReadonlySet<string>) {
+  const Findings: string[] = []
+  for (let I = 0; I < Records.length; I += 20) {
+    const Batch = Records.slice(I, I + 20)
+    const Results = await Promise.all(Batch.map((R) => CheckRecord(R, OurIps).catch(() => "Unresolved:CHECK")))
+    Results.forEach((Problem, J) => Problem && Findings.push(`${Batch[J].Name} ${Batch[J].Type}: ${Problem}`))
+  }
+  const Failed = Findings.filter((F) => F.includes("Unresolved:")).length
+  if (Failed > Records.length * 0.2) Findings.unshift("DNS takeover check degraded: many lookups failed, re-run before acting")
+  return Findings
+}
 ```
 
-`VerifyToken` is 32 random bytes in base64url, made per claim. The daily re-check uses the same TXT lookup, increments `FailedChecks`, and moves a domain to `Inactive` at 3. The weekly dangling check for our own records loops over the inventory with `resolveCname`, `resolve4` and `resolveNs` plus one HTTPS `GET` per web host.
+The runner reads `ops/dns.txt` and `ops/our-ips.txt` from the read-only `/srv/ops` checkout, calls `WeeklyTakeoverCheck`, and passes non-empty findings to `/usr/local/bin/notify` (`devops/monitoring-logs.md`). `Unresolved` findings (timeouts, TLS errors) are listed separately as "check by hand"; `Dangling`, `IpNotOurs` and `UnclaimedPlatformPage` are takeover risks.
 
-Other stacks: Cloudflare for SaaS custom hostnames uses its own TXT/HTTP validation; keep the per-tenant claim and the daily re-check on our side anyway.
+Other stacks: tools such as `dnsReaper` or `subjack` carry larger fingerprint lists; run one alongside, keep the record-before-resource rule.
 
 ## Verify
 
-- [ ] `[M]` Every record in the live zone is in the inventory, and every inventory row resolves (a script diff prints nothing).
-- [ ] `[M]` No wildcard record points at a third-party host.
-- [ ] `[S]` A test CNAME to a non-existent bucket triggers the weekly alert.
-- [ ] `[S]` A second tenant adding a host verified by another tenant cannot reach `Verified` without its own TXT token; parallel verifications produce one `Verified` and one 409.
-- [ ] `[S]` Removing the TXT record moves the domain to `Inactive` after three daily runs.
+- [ ] `[M]` No wildcard record points at a third-party host; no cookie is set with `Domain=` on a parent domain.
+- [ ] `[M]` The last three teardowns removed the DNS record before the resource (ticket order).
+- [ ] `[S]` A test CNAME to a deleted GitHub Pages site and a test A record to an IP outside `our-ips.txt` each produce one finding.
+- [ ] `[S]` Offboarding a test tenant moves its custom domains to `failed`, and its slug is refused at sign-up with 409.
 - [ ] `[A]` A certificate issued for a test subdomain raises a CT alert.
 
 ## Pitfalls
 
 - **Deleting the app first, "DNS later"** → a window where anyone can claim the host → record first, resource after.
-- **Treating "the host resolves to us" as ownership** → any tenant can serve a victim's abandoned subdomain → per-claim TXT token.
+- **Checking only that a CNAME target resolves** → S3, GitHub Pages and many SaaS hosts still resolve after deletion → fingerprint the HTTP answer.
+- **Treating "the host resolves to us" as ownership** → any tenant can serve a victim's abandoned subdomain → per-claim TXT token (`custom-domains-ssl.md`).
 - **`*.example.com` in the CORS or CSP allowlist** → one taken-over subdomain reads user data → exact hosts.
-- **Reissuing a departed tenant's slug at once** → old emails and bookmarks land on a stranger's site → 90-day quarantine.
 
 ## Related
 
-`domains/saas/white-label.md` · `security/session-hijack-fixation.md` · `security/headers-cors-csrf.md` · `devops/nginx-tls.md` · `devops/cloudflare-ddos-waf.md` · `domains/saas/tenant-offboarding.md`
+`devops/dns-management.md` · `domains/saas/custom-domains-ssl.md` · `domains/saas/white-label.md` · `security/session-hijack-fixation.md` · `security/headers-cors-csrf.md` · `domains/saas/tenant-offboarding.md` · `devops/cron-systemd-timers.md`

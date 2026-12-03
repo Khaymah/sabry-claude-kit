@@ -1,0 +1,138 @@
+{
+ "changed": [
+  "security/sms-pumping-otp-fraud.md",
+  "security/oauth-flow-attacks.md",
+  "security/dns-subdomain-takeover.md",
+  "security/email-spoofing-spf-dkim-dmarc.md",
+  "security/secret-rotation-runbook.md",
+  "security/least-privilege-db-roles.md",
+  "security/tamper-evident-audit.md",
+  "security/log-scrubbing-pii.md",
+  "security/backup-security.md",
+  "security/csp-deep.md",
+  "security/cookie-security.md",
+  "security/breach-response-runbook.md",
+  "security/websocket-graphql-security.md"
+ ],
+ "fixes": [
+  {
+   "file": "security/dns-subdomain-takeover.md",
+   "was": "second TenantDomains design (_verify TXT, Pending/Verified/Inactive, VerifyToken) and infra/dns.ts inventory, forking custom-domains-ssl.md and dns-management.md",
+   "now": "defers to custom-domains-ssl.md (pending|verified|active|failed, _ourapp-challenge) and ops/dns.txt; example is a tested Bun takeover check (IP not ours, dangling NS, unclaimed-platform fingerprints, 64 KB/5 s caps, degraded-run flag)"
+  },
+  {
+   "file": "security/email-spoofing-spf-dkim-dmarc.md",
+   "was": "duplicated devops/email-deliverability-dns.md (records, rollout, Gmail bulk-sender numbers)",
+   "now": "defers records/rollout to devops file; keeps From/Reply-To, header sanitiser, verified Reply-To from DB, parked domains, weekly check with recursive SPF lookup count and DMARC rank compare (tested with stubbed DNS)"
+  },
+  {
+   "file": "security/log-scrubbing-pii.md",
+   "was": "err serializer logged E.message/stack and E.code: leaks DrizzleQueryError SQL+params, misses cause.code",
+   "now": "SerializeError reads err.cause first, logs 'database error' for PG errors, stack frames only; edge row updated; tested with pino 10"
+  },
+  {
+   "file": "security/backup-security.md",
+   "was": "tee >(sha256sum) inside a pipeline then wait $!: $! unbound under set -u, script aborts",
+   "now": "FIFO + background sha256sum + wait PID (tested); rclone --s3-no-check-bucket --s3-no-head for put-only creds; object-lock checksum caveat"
+  },
+  {
+   "file": "security/least-privilege-db-roles.md",
+   "was": "ALTER ROLE app_rw SET statement_timeout (group role, never applies); report row said app_report bypasses RLS; claimed BI reads cannot block the app",
+   "now": "per-login settings on app_rw_a/_b, app_rw_b created, migrator lock_timeout 5s, NOBYPASSRLS row, lock-queue explained, column_privileges in CI check; whole script run on PG16 with permission tests"
+  },
+  {
+   "file": "security/tamper-evident-audit.md",
+   "was": "Ip outside the chain (editable undetected); redaction trigger allowed changing any other column",
+   "now": "ContentHash over jsonb_build_array(Changes, Ip); trigger compares to_jsonb(NEW/OLD) minus redactable columns; tested on PG16"
+  },
+  {
+   "file": "security/oauth-flow-attacks.md",
+   "was": "pre-hijack kept attacker's other identities/MFA; Connect-link row said 403 but code returns 400 first",
+   "now": "pre-hijack deletes other identities and factors; row gives 400 AUTH_OAUTH_STATE then 403 when cookie matches; provider claims marked re-check docs"
+  },
+  {
+   "file": "security/sms-pumping-otp-fraud.md",
+   "was": "global hot counter locked first; Retry-After always midnight",
+   "now": "tenant, range, global order (global last); Retry-After per cap (midnight/next hour/block ExpiresAt); PHONE_INVALID noted; parallel capped upsert tested (20 racers, cap 3 -> 3)"
+  },
+  {
+   "file": "security/secret-rotation-runbook.md",
+   "was": "decodeProtectedHeader throws on garbage -> 500",
+   "now": "wrapped, returns 401 AUTH_INVALID_TOKEN (tested with jose 6)"
+  },
+  {
+   "file": "security/breach-response-runbook.md",
+   "was": "JS Date interpolated in raw sql (driver throws)",
+   "now": "toISOString()::timestamptz; NotifySubjects capped at 1,000; scoping SQL run on PG16"
+  },
+  {
+   "file": "security/websocket-graphql-security.md",
+   "was": "own 20/user cap with RATE_LIMITED contradicting realtime-sse 5/user/instance; revoked idle streams never ended",
+   "now": "shares realtime-sse caps (TOO_MANY_STREAMS/OVERLOADED); session AbortSignal ends streams on revocation"
+  },
+  {
+   "file": "security/csp-deep.md",
+   "was": "no default-src (fonts/workers/media unrestricted); Next.js proxy.ts stated as fact",
+   "now": "default-src 'self' added; Next.js wording softened; middleware and report endpoint run in Hono (aggregation, 413)"
+  },
+  {
+   "file": "security/cookie-security.md",
+   "was": "twice row about rotating a signed cart cookie the example does not sign",
+   "now": "row about parallel A/B assignment; registry run in Hono (signing, tamper, bad encoding, sign-out paths)"
+  }
+ ],
+ "ran": [
+  "PG16 private socket: SMS capped upsert with 20 parallel sessions; block-monitor INSERT..ON CONFLICT",
+  "PG16: least-privilege role script + permission tests as app_rw_b/app_report + grants query",
+  "PG16: dual-role CREATE ROLE statements (secret rotation)",
+  "PG16: tamper-evident trigger, canonical text, VALUES update shape, redaction allowed/refused",
+  "PG16: breach scoping INSERT..SELECT DISTINCT twice (dedupe)",
+  "bun: libphonenumber-js/max getType on EG mobile/landline/satellite/SA/premium",
+  "bun: DNS takeover check (IpNotOurs, ENOTFOUND)",
+  "bun: email sanitiser, SPF recursive counter with stubbed DNS",
+  "bun + jose 6.2: Sign/Verify with kid, garbage token",
+  "bun + pino 10.4: streamWrite hook exists; scrubber patterns; 100k lines 254 ms; DrizzleQueryError serializer",
+  "bun + hono: CSP middleware and report endpoint; cookie registry",
+  "bash 5.2: FIFO hashing pipeline (and reproduced the $! failure)",
+  "drizzle-orm 0.45.4 types: onConflictDoNothing {target, where}, onConflictDoUpdate setWhere",
+  "not run: oauth ResolveIdentity, data-subject OpenRequest (Drizzle DB), privacy-law MarketingAllowed, websocket-graphql Yoga plugin, threat-model test"
+ ],
+ "outside": [
+  "backend/auth/oauth.md: Standard linking rule auto-links any existing user when the provider email is verified, even if our local email was never verified (pre-hijacking); should defer to security/oauth-flow-attacks.md",
+  "domains/saas/white-label.md: says unique Host; custom-domains-ssl.md replaced it with partial unique on verified/active plus (TenantId, Host); white-label line 26 should match",
+  "IsUniqueViolation helper is used in custom-domains-ssl.md and domains/accounting/budgets.md but defined nowhere; should check err.cause.code (drizzle 0.44+)"
+ ],
+ "owner": [
+  "Law 151/2020 values (regulator hours, subject-notice days, DSR working days, sensitive list, exemptions, executive regulation status) stay as dated LegalRules rows for the owner's lawyer to confirm"
+ ],
+ "routes": [
+  {
+   "path": "security/email-spoofing-spf-dkim-dmarc.md",
+   "keywords": [
+    "email spoofing",
+    "fake email from our domain",
+    "send on behalf of user",
+    "email header injection",
+    "reply-to instead of from",
+    "parked domain spf",
+    "lookalike domain",
+    "dmarc reject",
+    "ايميل مزيف باسمنا",
+    "حد بيبعت ايميلات باسمنا"
+   ]
+  },
+  {
+   "path": "security/dns-subdomain-takeover.md",
+   "keywords": [
+    "subdomain takeover",
+    "dangling cname",
+    "dangling ns",
+    "released ip",
+    "unclaimed bucket",
+    "tenant custom domain left",
+    "استيلاء على دومين فرعي",
+    "سجلات dns قديمة"
+   ]
+  }
+ ]
+}

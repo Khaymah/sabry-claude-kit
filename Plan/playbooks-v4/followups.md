@@ -142,3 +142,7 @@
 - (rv:fe3) domains/messaging/in-app-chat.md: define BeforeSeq for older history (validated like AfterSeq)
 - (rv:fe3) backend/files/idempotent-imports.md: name the final statuses (Applied, Failed) the UI shows
 - (rv:fe3) domains/commerce/cart-checkout.md: price-at-add field for the cart PriceChanged line state; 409 PRICE_CHANGED Details carry only Totals while checkout-ui's dialog lists per-line old → new: return the changed lines
+- (rv:sec2) backend/auth/oauth.md: Standard linking rule auto-links any existing user when the provider email is verified, even if our local email was never verified (pre-hijacking); should defer to security/oauth-flow-attacks.md
+- (rv:sec2) domains/saas/white-label.md: says unique Host; custom-domains-ssl.md replaced it with partial unique on verified/active plus (TenantId, Host); white-label line 26 should match
+- (rv:sec2) IsUniqueViolation helper is used in custom-domains-ssl.md and domains/accounting/budgets.md but defined nowhere; should check err.cause.code (drizzle 0.44+)
+- (rv:sec2) OWNER: Law 151/2020 values (regulator hours, subject-notice days, DSR working days, sensitive list, exemptions, executive regulation status) stay as dated LegalRules rows for the owner's lawyer to confirm

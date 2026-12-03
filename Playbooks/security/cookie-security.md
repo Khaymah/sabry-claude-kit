@@ -50,7 +50,7 @@
 | Sign-out with a refresh cookie on `/api/v1/auth` and a cart cookie on `/` | Both deleted with their own paths; the refresh token is also revoked on the server (`backend/auth/sessions.md`) |
 | Users still carrying an old `session` cookie with `Domain=.example.com` | The next response expires it with `Domain=.example.com; Path=/` and issues the `__Host-` cookie after sign-in |
 | 100×: 5,000 requests/s | Cookie parsing and one HMAC check cost microseconds per request; the 4 KB budget keeps inbound cookie traffic under 20 MB/s instead of growing with every new feature |
-| Twice / parallel: two requests rotate the signed cart cookie at the same moment | Both `Set-Cookie`; the browser keeps the last; both values point to the same server cart id, so nothing is lost |
+| Twice / parallel: two tabs send their first request at the same moment and both assign an A/B variant | Both responses set the signed `__Host-Variant`; the browser keeps the last; the variant is derived from a hash of the visitor id and experiment, so both carry the same value and the user never flips |
 
 ## Example — Standard, Bun + Hono
 
