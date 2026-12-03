@@ -37,7 +37,8 @@
     "rest api",
     "endpoint جديد",
     "اندبوينت",
-    "api جديد"
+    "api جديد",
+    "rest endpoint design"
   ],
   "backend/api/versioning.md": [
     "breaking change",
@@ -154,7 +155,8 @@
     "في نفس الوقت",
     "اتباع اكتر",
     "حجز مزدوج",
-    "سباق"
+    "سباق",
+    "concurrency on shared data"
   ],
   "backend/data/migrations.md": [
     "migration",
@@ -353,7 +355,8 @@
     "failed logins",
     "failed sign-ins",
     "many ips",
-    "ips كتير"
+    "ips كتير",
+    "rate limiting"
   ],
   "quality/maintainability/complexity-limits.md": [
     "long function",
@@ -363,14 +366,16 @@
     "file too long",
     "داله طويله",
     "ملف كبير",
-    "معقد"
+    "معقد",
+    "complexity limits"
   ],
   "quality/maintainability/module-boundaries.md": [
     "module boundary",
     "shared code",
     "new module",
     "موديول جديد",
-    "كود مشترك"
+    "كود مشترك",
+    "module boundaries"
   ],
   "quality/maintainability/naming-structure.md": [
     "naming",
@@ -478,7 +483,8 @@
     "correlation id",
     "trace a request",
     "reference number",
-    "رقم مرجعي"
+    "رقم مرجعي",
+    "request correlation"
   ],
   "quality/observability/tracing.md": [
     "tracing",
@@ -530,7 +536,8 @@
     "تقارير",
     "بياخد دقايق",
     "بيقع",
-    "timeout"
+    "timeout",
+    "query performance"
   ],
   "quality/performance/round-trips.md": [
     "promise.all",
@@ -539,7 +546,8 @@
     "bulk insert",
     "fan-out",
     "query جوه loop",
-    "كويري لكل"
+    "كويري لكل",
+    "round trips"
   ],
   "quality/reliability/backpressure.md": [
     "traffic spike",
@@ -582,14 +590,16 @@
     "race test",
     "parallel requests",
     "double submit",
-    "اختبار التزامن"
+    "اختبار التزامن",
+    "concurrency tests"
   ],
   "quality/testability/e2e.md": [
     "e2e",
     "end to end",
     "playwright",
     "browser test",
-    "اختبار كامل"
+    "اختبار كامل",
+    "end-to-end tests"
   ],
   "quality/testability/integration-db.md": [
     "integration test",
@@ -633,7 +643,8 @@
     "تعديل المخزون",
     "تعديل جماعي",
     "قايمه الاسعار",
-    "حفظ الكل"
+    "حفظ الكل",
+    "all-or-nothing edits"
   ],
   "domains/billing/subscriptions.md": [
     "subscription billing run",
@@ -647,7 +658,8 @@
     "تجديد الاشتراك",
     "الغاء الاشتراك",
     "فوتره دوريه",
-    "باقات واشتراكات"
+    "باقات واشتراكات",
+    "billing runs"
   ],
   "domains/billing/proration.md": [
     "proration",
@@ -688,7 +700,8 @@
     "فاتوره علي دفعات",
     "قسط الفاتوره",
     "دفعات الفاتوره",
-    "ملغاه بعد التقسيم"
+    "ملغاه بعد التقسيم",
+    "invoice splits"
   ],
   "domains/billing/refunds.md": [
     "partial refund",
@@ -986,7 +999,8 @@
     "لينك دعوه",
     "قبول الدعوه",
     "الغاء الدعوه",
-    "عدد المقاعد في الباقه"
+    "عدد المقاعد في الباقه",
+    "inviting users to an organization"
   ],
   "backend/auth/scoped-access.md": [
     "branch level access",
@@ -1000,7 +1014,8 @@
     "مستخدم علي اكتر من فرع",
     "تقرير لكل فرع",
     "صلاحيه المخزن او القسم",
-    "مدير يشوف كل الفروع"
+    "مدير يشوف كل الفروع",
+    "access limited to a branch or store"
   ],
   "backend/auth/impersonation.md": [
     "login as user",
@@ -1026,7 +1041,8 @@
     "البحث بطيء",
     "همزه وتاء مربوطه في البحث",
     "محتاجين الاستيك سيرش",
-    "بحث فوري اثناء الكتابه"
+    "بحث فوري اثناء الكتابه",
+    "search in postgres"
   ],
   "backend/data/data-retention.md": [
     "data retention policy",
@@ -1040,7 +1056,8 @@
     "كام سنه نحتفظ بالفواتير",
     "مده الاحتفاظ بالبيانات",
     "اخفاء هويه المستخدم",
-    "حذف البيانات القديمه"
+    "حذف البيانات القديمه",
+    "data retention"
   ],
   "backend/data/seeding.md": [
     "seed database",
@@ -1053,7 +1070,8 @@
     "بيانات افتراضيه لكل عميل جديد",
     "سكربت seed",
     "بيانات اوليه للنظام",
-    "السيد كرر البيانات"
+    "السيد كرر البيانات",
+    "demo data"
   ],
   "domains/fintech/wallets.md": [
     "wallet balance",
@@ -1100,7 +1118,8 @@
     "دفعه اتصرفت مرتين",
     "تغيير الحساب البنكي",
     "الحد الادني للسحب",
-    "صرف المستحقات"
+    "صرف المستحقات",
+    "payouts to merchants"
   ],
   "domains/fintech/reconciliation.md": [
     "payment reconciliation",
@@ -1130,7 +1149,8 @@
     "الاشعار وصل مرتين",
     "عدد الاشعارات غير المقروءه",
     "اوقات الهدوء",
-    "تفضيلات الاشعارات"
+    "تفضيلات الاشعارات",
+    "notifications fan-out"
   ],
   "domains/messaging/email.md": [
     "transactional email",
@@ -1158,7 +1178,8 @@
     "رقم موبايل مصري",
     "الرساله مش بتوصل",
     "تكلفه الرسايل",
-    "اسم المرسل"
+    "اسم المرسل",
+    "sms in egypt"
   ],
   "domains/messaging/whatsapp.md": [
     "whatsapp business",
@@ -1186,7 +1207,8 @@
     "الاشعار مش بيوصل للموبايل",
     "توكن الجهاز",
     "اشعارات الموبايل",
-    "fcm token"
+    "fcm token",
+    "mobile push"
   ],
   "domains/payments-egypt/gateway-checkout.md": [
     "paymob checkout",
@@ -1202,7 +1224,8 @@
     "العميل دفع والاوردر معلق",
     "بوابه دفع",
     "باي موب",
-    "هاش الويب هوك"
+    "هاش الويب هوك",
+    "card gateway checkout"
   ],
   "domains/payments-egypt/fawry-reference-pay.md": [
     "fawry reference code",
@@ -1217,7 +1240,8 @@
     "الدفع في الفرع",
     "كود الدفع انتهي",
     "العميل دفع بعد ما الكود خلص",
-    "الدفع كاش من منفذ"
+    "الدفع كاش من منفذ",
+    "pay-at-outlet reference codes"
   ],
   "domains/payments-egypt/wallets-instapay.md": [
     "vodafone cash payment",
@@ -1263,7 +1287,8 @@
     "ابعت برومبت للموديل",
     "ستريمنج للرد من الموديل",
     "رد الموديل مش json صح",
-    "استدعاء claude"
+    "استدعاء claude",
+    "calling an llm from the backend"
   ],
   "ai/rag.md": [
     "rag",
@@ -1278,7 +1303,8 @@
     "ابحث في ملفات العميل بالمعني",
     "شات مع الملفات",
     "قاعده المعرفه للعميل",
-    "تقطيع المستندات وتخزين الفيكتور"
+    "تقطيع المستندات وتخزين الفيكتور",
+    "retrieval over the tenant's documents"
   ],
   "ai/prompt-injection.md": [
     "prompt injection",
@@ -1306,7 +1332,8 @@
     "حد استخدام الذكاء الاصطناعي للعميل",
     "ميزانيه توكنز لكل عميل",
     "قلل تكلفه الموديل",
-    "مستخدم بيبعت نص ضخم للموديل"
+    "مستخدم بيبعت نص ضخم للموديل",
+    "usage limits"
   ],
   "ai/evals.md": [
     "llm evals",
@@ -1320,7 +1347,8 @@
     "هل البرومبت الجديد احسن",
     "قبل ما نغير الموديل",
     "مقارنه ردود الموديل",
-    "تقييم اجابات الشات بوت"
+    "تقييم اجابات الشات بوت",
+    "evals for ai features"
   ],
   "ai/chatbots.md": [
     "customer support chatbot",
@@ -1335,7 +1363,8 @@
     "البوت بيالف اسعار",
     "تحويل المحادثه لموظف",
     "بوت واتساب بالذكاء الاصطناعي",
-    "ردود باللهجه المصريه"
+    "ردود باللهجه المصريه",
+    "customer-support chatbot"
   ],
   "architecture/modular-monolith.md": [
     "modular monolith",
@@ -1380,7 +1409,8 @@
     "اعمل حاجه بعد الحفظ",
     "بعد ما الاوردر يتعمل",
     "ابعت ايميل بعد",
-    "send email after"
+    "send email after",
+    "side effects"
   ],
   "architecture/contract-first.md": [
     "contract first",
@@ -1407,7 +1437,8 @@
     "نعمله ميكروسيرفس",
     "نفصل الموديول ده",
     "السيرفر بطيء نقسمه",
-    "فريق تاني علي الموديول"
+    "فريق تاني علي الموديول",
+    "when to split a service"
   ],
   "architecture/design-patterns.md": [
     "strategy pattern",
@@ -1420,7 +1451,8 @@
     "ينفع استخدم ستراتيجي",
     "الباترن ده لازمته ايه",
     "اربط اكتر من بوابه دفع",
-    "قواعد الخصم بتكبر"
+    "قواعد الخصم بتكبر",
+    "design patterns"
   ],
   "devops/vps-setup.md": [
     "harden vps",
@@ -1435,7 +1467,8 @@
     "تامين السيرفر",
     "سيرفر جديد",
     "اعداد vps",
-    "قفل الباسورد علي ssh"
+    "قفل الباسورد علي ssh",
+    "fresh vps hardening"
   ],
   "devops/nginx-tls.md": [
     "nginx reverse proxy",
@@ -1466,7 +1499,8 @@
     "نشر بدون توقف",
     "ارجع للنسخه اللي قبلها",
     "الموقع بيقع وقت الديبلوي",
-    "رول باك"
+    "رول باك",
+    "zero-downtime deploy on one vps"
   ],
   "devops/ci-cd.md": [
     "github actions",
@@ -1513,7 +1547,8 @@
     "الديسك مليان",
     "تنبيهات السيرفر",
     "مراقبه الموقع",
-    "لوجز السيرفر"
+    "لوجز السيرفر",
+    "server monitoring"
   ],
   "devops/postgres-ops.md": [
     "too many connections",
@@ -1529,7 +1564,8 @@
     "شغل بوستجرس بطيء",
     "كونكشنز كتير",
     "ترقيه بوستجرس",
-    "ضبط اعدادات بوستجرس"
+    "ضبط اعدادات بوستجرس",
+    "postgresql operations on a small vps"
   ],
   "frontend/forms.md": [
     "react hook form",
@@ -1556,7 +1592,8 @@
     "server components fetch",
     "البيانات قديمه بعد التغيير",
     "الداتا مش بتتحدث",
-    "بعد ما غيرت الفرع الداتا فضلت القديمه"
+    "بعد ما غيرت الفرع الداتا فضلت القديمه",
+    "data fetching"
   ],
   "frontend/optimistic-ui.md": [
     "optimistic update",
@@ -1579,7 +1616,8 @@
     "جدول كبير",
     "الجدول تقيل",
     "فلتره وترتيب الجدول",
-    "الفلتر يتحفظ في اللينك"
+    "الفلتر يتحفظ في اللينك",
+    "large data"
   ],
   "frontend/rtl-i18n.md": [
     "rtl layout",
@@ -1620,7 +1658,8 @@
     "الشاشه فاضيه",
     "حاله التحميل",
     "رساله الخطا في الشاشه",
-    "مفيش بيانات"
+    "مفيش بيانات",
+    "four states"
   ],
   "frontend/auth-ui.md": [
     "protected route",
@@ -1648,7 +1687,8 @@
     "ال key اتسرب",
     "رفعت ال env علي جيت",
     "تدوير المفاتيح",
-    "اخفاء الباسورد من اللوج"
+    "اخفاء الباسورد من اللوج",
+    "secrets in code"
   ],
   "security/headers-cors-csrf.md": [
     "security headers",
@@ -1693,7 +1733,8 @@
     "قانون حمايه البيانات الشخصيه",
     "تشفير الرقم القومي",
     "تصدير بيانات المستخدم",
-    "بيانات العملاء الحساسه"
+    "بيانات العملاء الحساسه",
+    "personal data"
   ],
   "frontend/seo-technical.md": [
     "seo",
@@ -1745,7 +1786,8 @@
     "قيد يوميه",
     "قيد عكسي",
     "مدين وداين",
-    "القيد مش متزن"
+    "القيد مش متزن",
+    "journal entries"
   ],
   "domains/accounting/general-ledger.md": [
     "general ledger",
@@ -1794,7 +1836,8 @@
     "سعر الصرف",
     "عمله اجنبيه",
     "فاتوره بالدولار",
-    "فرق عمله"
+    "فرق عمله",
+    "multi-currency accounting"
   ],
   "domains/accounting/fx-revaluation.md": [
     "fx revaluation",
@@ -1819,7 +1862,8 @@
     "منظومه الفاتوره",
     "الفاتوره اترفضت",
     "التوقيع الالكتروني",
-    "مصلحه الضرايب"
+    "مصلحه الضرايب",
+    "e-invoice submission"
   ],
   "domains/accounting/e-receipt-egypt.md": [
     "e-receipt egypt",
@@ -1829,7 +1873,8 @@
     "receipt sync",
     "الايصال الالكتروني",
     "ايصال الكاشير",
-    "منظومه الايصال"
+    "منظومه الايصال",
+    "e-receipts for pos"
   ],
   "domains/accounting/credit-notes.md": [
     "credit note",
@@ -2043,7 +2088,8 @@
     "الملف اترفع مرتين",
     "نص الصفوف دخلت",
     "التراجع عن الاستيراد",
-    "استيراد متكرر"
+    "استيراد متكرر",
+    "re-runnable imports"
   ],
   "backend/files/pdf-generation.md": [
     "generate pdf",
@@ -2056,7 +2102,8 @@
     "فاتوره pdf",
     "طباعه pdf",
     "العربي مقطع في pdf",
-    "تصدير pdf"
+    "تصدير pdf",
+    "pdf generation"
   ],
   "backend/data/i18n-content.md": [
     "arabic and english fields",
@@ -2068,7 +2115,8 @@
     "عربي وانجليزي",
     "الاسم بالانجليزي",
     "ترجمه المنتجات",
-    "محتوي بلغتين"
+    "محتوي بلغتين",
+    "english content fields"
   ],
   "backend/data/hierarchies-trees.md": [
     "category tree",
@@ -2106,7 +2154,8 @@
     "عميل متكرر",
     "دمج العملاء",
     "متسجل مرتين",
-    "تكرار العملاء"
+    "تكرار العملاء",
+    "contact deduplication"
   ],
   "domains/crm/activities-timeline.md": [
     "activity timeline",
@@ -2118,7 +2167,8 @@
     "تايملاين العميل",
     "سجل المكالمات",
     "تاريخ العميل",
-    "نوتس العميل"
+    "نوتس العميل",
+    "activities timeline"
   ],
   "domains/crm/quotes-approvals.md": [
     "sales quote",
@@ -2262,7 +2312,8 @@
     "تصدير كل البيانات",
     "العميل عايز بياناته",
     "تحميل بيانات الشركه",
-    "نسخه من البيانات"
+    "نسخه من البيانات",
+    "full tenant data export"
   ],
   "domains/saas/admin-console.md": [
     "admin console",
@@ -2395,7 +2446,8 @@
     "صرف الدوا",
     "مستلزمات طبيه",
     "علبه شريط",
-    "ادويه مخدره"
+    "ادويه مخدره",
+    "medical inventory"
   ],
   "domains/healthcare/consent-forms.md": [
     "consent form",
@@ -2694,7 +2746,8 @@
     "الهمزه",
     "التاء المربوطه",
     "الاسم متكرر",
-    "تطبيع النص العربي"
+    "تطبيع النص العربي",
+    "arabic text normalisation for search"
   ],
   "domains/logistics/delivery-assignment.md": [
     "assign driver",
@@ -2707,7 +2760,8 @@
     "اتنين خدوا نفس الاوردر",
     "تحويل الاوردر لمندوب تاني",
     "مندوب",
-    "مناديب"
+    "مناديب",
+    "delivery assignment"
   ],
   "domains/logistics/tracking-status.md": [
     "delivery status history",
@@ -2718,7 +2772,8 @@
     "حاله التوصيل",
     "تتبع الشحنه",
     "الحاله رجعت لورا",
-    "سجل حالات الطلب"
+    "سجل حالات الطلب",
+    "delivery tracking"
   ],
   "domains/logistics/proof-of-delivery.md": [
     "proof of delivery",
@@ -2755,7 +2810,8 @@
     "نقديه المندوب",
     "يسلم النقديه",
     "مندوب",
-    "مناديب"
+    "مناديب",
+    "cod cash with our drivers"
   ],
   "domains/logistics/warehouse-picking.md": [
     "pick list",
@@ -2789,7 +2845,8 @@
     "استلام المرتجع",
     "فحص المرتجعات",
     "اعدام البضاعه",
-    "المرتجع رجع المخزن"
+    "المرتجع رجع المخزن",
+    "reverse logistics"
   ],
   "domains/logistics/carrier-labels.md": [
     "shipping label",
@@ -2801,7 +2858,8 @@
     "بوليصه الشحن",
     "طباعه البوليصه",
     "شركه الشحن",
-    "البوليصه اتعملت مرتين"
+    "البوليصه اتعملت مرتين",
+    "carrier labels"
   ],
   "domains/marketplace/multi-vendor-orders.md": [
     "multi vendor order",
@@ -2812,7 +2870,8 @@
     "اوردر فيه اكتر من تاجر",
     "طلب فرعي لكل بايع",
     "التاجر لغي جزء من الطلب",
-    "ماركت بليس"
+    "ماركت بليس",
+    "multi-vendor orders"
   ],
   "domains/marketplace/commissions.md": [
     "marketplace commission",
@@ -2904,7 +2963,8 @@
     "حاله الوحده",
     "وحدات المشروع",
     "مخزون الوحدات",
-    "قايمه اسعار المرحله"
+    "قايمه اسعار المرحله",
+    "real-estate units inventory"
   ],
   "domains/real-estate/payment-plans.md": [
     "down payment",
@@ -2918,7 +2978,8 @@
     "شيكات",
     "وديعه الصيانه",
     "اعاده جدوله",
-    "غرامه تاخير"
+    "غرامه تاخير",
+    "real-estate payment plans"
   ],
   "domains/real-estate/contracts.md": [
     "sale contract",
@@ -3071,7 +3132,8 @@
     "الغاء صنف",
     "مرتجع الكاشير",
     "الغاء بعد الدفع",
-    "تقرير الالغاءات"
+    "تقرير الالغاءات",
+    "pos voids"
   ],
   "domains/restaurants/offline-pos.md": [
     "offline pos",
@@ -3125,7 +3187,9 @@
     "طباعه الفاتوره",
     "الطابعه الحراريه",
     "العربي بيطلع علامات استفهام",
-    "نسخه فاتوره"
+    "نسخه فاتوره",
+    "pos receipts",
+    "thermal printing"
   ],
   "backend/reporting/report-definitions.md": [
     "report definition",
@@ -3174,7 +3238,8 @@
     "تصدير اكسل",
     "تصدير كل الطلبات",
     "الاكسل بيقع",
-    "التصدير بطيء"
+    "التصدير بطيء",
+    "large report exports"
   ],
   "backend/reporting/cohorts-metrics.md": [
     "cohort",
@@ -3338,7 +3403,9 @@
     "run budget",
     "الذكاء الاصطناعي ينفذ",
     "ادوات للموديل",
-    "الايجنت بيلف"
+    "الايجنت بيلف",
+    "agent loops",
+    "tool execution"
   ],
   "ai/arabic-text.md": [
     "arabic ai answers",
@@ -3352,7 +3419,8 @@
     "يرد بالعاميه",
     "فرانكو",
     "الرد بالانجليزي غلط",
-    "عربي مكسر"
+    "عربي مكسر",
+    "arabic text in ai features"
   ],
   "ai/streaming-ui.md": [
     "stream answer",
@@ -3366,7 +3434,8 @@
     "الرد يظهر وهو بيكتب",
     "ستريم الرد",
     "زرار ايقاف",
-    "الشات بيقف"
+    "الشات بيقف",
+    "streaming ai answers to the ui"
   ],
   "ai/semantic-search.md": [
     "semantic search",
@@ -3394,7 +3463,8 @@
     "قراءه الفاتوره",
     "صوره البطاقه",
     "استخراج من صوره",
-    "ايصال التحويل"
+    "ايصال التحويل",
+    "document extraction with vision"
   ],
   "ai/pii-redaction.md": [
     "pii in prompts",
@@ -3406,7 +3476,8 @@
     "حمايه البيانات الشخصيه",
     "اخفاء الرقم القومي",
     "بيانات العملاء للذكاء الاصطناعي",
-    "ارقام التليفونات في البرومبت"
+    "ارقام التليفونات في البرومبت",
+    "personal data in prompts"
   ],
   "ai/prompt-caching.md": [
     "prompt caching",
@@ -3433,7 +3504,8 @@
     "شتايم",
     "فلتره التعليقات",
     "كلام مسيء",
-    "سبام"
+    "سبام",
+    "ai moderation"
   ],
   "ai/audit-logging.md": [
     "ai decision log",
@@ -3446,7 +3518,8 @@
     "مين قرر",
     "سجل قرارات الذكاء الاصطناعي",
     "ليه الذكاء الاصطناعي رفض",
-    "مراجعه قرار الموديل"
+    "مراجعه قرار الموديل",
+    "audit trail for ai decisions"
   ],
   "backend/api/request-validation.md": [
     "zod schema",
@@ -3459,7 +3532,8 @@
     "التحقق من المدخلات",
     "فاليديشن",
     "الطلب بيرجع 500",
-    "حجم البودي"
+    "حجم البودي",
+    "request validation with zod"
   ],
   "backend/api/long-running-operations.md": [
     "202 accepted",
@@ -3472,7 +3546,8 @@
     "العمليه بتاخد وقت",
     "الريكوست بيعمل تايم اوت",
     "نسبه التقدم",
-    "الغاء العمليه"
+    "الغاء العمليه",
+    "long-running operations"
   ],
   "backend/api/conditional-requests.md": [
     "if-match",
@@ -3508,7 +3583,8 @@
     "تحميل ملف",
     "اسم الملف بالعربي",
     "التحميل بيوقع السيرفر",
-    "تنزيل csv"
+    "تنزيل csv",
+    "file downloads through the api"
   ],
   "backend/api/filters-sorting.md": [
     "filter list",
@@ -3521,7 +3597,8 @@
     "فلاتر الجدول",
     "ترتيب حسب",
     "فلتر بالتاريخ",
-    "الفلتر بطيء"
+    "الفلتر بطيء",
+    "list filters"
   ],
   "backend/api/realtime-sse.md": [
     "server-sent events",
@@ -3545,7 +3622,8 @@
     "response too large",
     "بيانات مرتبطه",
     "مشكله n+1",
-    "استعلامات كتير"
+    "استعلامات كتير",
+    "embedding related resources"
   ],
   "backend/data/ids-and-numbers.md": [
     "uuid v7",
@@ -3560,7 +3638,8 @@
     "رقم الطلب",
     "ترقيم الفواتير",
     "كود قصير",
-    "رابط التتبع"
+    "رابط التتبع",
+    "human-facing numbers"
   ],
   "backend/data/unique-business-keys.md": [
     "unique constraint",
@@ -3573,7 +3652,8 @@
     "on conflict",
     "تكرار العملاء",
     "الايميل متسجل قبل كده",
-    "رقم التليفون مكرر"
+    "رقم التليفون مكرر",
+    "unique business keys"
   ],
   "backend/data/jsonb-columns.md": [
     "jsonb",
@@ -3619,7 +3699,8 @@
     "category discount",
     "عرض اشتري واحد",
     "عروض متداخله",
-    "سعر العرض"
+    "سعر العرض",
+    "pricing rules"
   ],
   "domains/commerce/gift-cards.md": [
     "gift card",
@@ -3651,7 +3732,8 @@
     "order edit refund difference",
     "تعديل الاوردر",
     "ازود قطعه علي الاوردر",
-    "تعديل الطلب بعد الدفع"
+    "تعديل الطلب بعد الدفع",
+    "order editing after placement"
   ],
   "domains/commerce/b2b-price-lists-credit-terms.md": [
     "b2b pricing",
@@ -3663,7 +3745,9 @@
     "اسعار الجمله",
     "اسعار التجار",
     "حد ايتمان",
-    "بيع اجل"
+    "بيع اجل",
+    "b2b price lists",
+    "credit terms"
   ],
   "domains/commerce/digital-products.md": [
     "digital product",
@@ -3706,7 +3790,8 @@
     "work order",
     "تصنيع",
     "مكونات المنتج",
-    "امر انتاج"
+    "امر انتاج",
+    "bills of materials"
   ],
   "domains/inventory/inventory-valuation.md": [
     "inventory valuation",
@@ -3786,7 +3871,8 @@
     "redis acl",
     "نركب ريدس",
     "ريدس مليان",
-    "محتاجين redis"
+    "محتاجين redis",
+    "redis on a vps"
   ],
   "devops/postgres-major-upgrade.md": [
     "postgres major upgrade",
@@ -3797,7 +3883,8 @@
     "analyze in stages",
     "ترقيه بوستجرس",
     "نرقي الداتابيز",
-    "نسخه بوستجرس جديده"
+    "نسخه بوستجرس جديده",
+    "postgresql major upgrade"
   ],
   "devops/staging-environment.md": [
     "staging server",
@@ -3807,7 +3894,8 @@
     "noindex staging",
     "سيرفر تجربه",
     "بييه تست",
-    "العميل عايز يجرب قبل النشر"
+    "العميل عايز يجرب قبل النشر",
+    "staging environment"
   ],
   "devops/disaster-recovery-drill.md": [
     "disaster recovery",
@@ -3853,7 +3941,8 @@
     "pr size",
     "الفروع في جيت",
     "رساله الكوميت",
-    "هوت فكس"
+    "هوت فكس",
+    "git workflow"
   ],
   "practices/code-review.md": [
     "code review checklist",
@@ -3864,7 +3953,9 @@
     "solo review",
     "راجع البول ريكوست",
     "مراجعه الكود",
-    "ايه اللي يمنع الميرج"
+    "ايه اللي يمنع الميرج",
+    "code review",
+    "the merge gate"
   ],
   "practices/dependency-management.md": [
     "add a package",
@@ -3887,7 +3978,8 @@
     "hotfix during release",
     "نرجع النسخه اللي قبلها",
     "رول باك",
-    "امتي ننزل الابديت"
+    "امتي ننزل الابديت",
+    "rolling back"
   ],
   "practices/documentation.md": [
     "runbook",
@@ -3974,7 +4066,8 @@
     "float account",
     "مجموع الارصده",
     "حساب وسيط",
-    "قيد مزدوج للمحفظه"
+    "قيد مزدوج للمحفظه",
+    "double entry behind wallets"
   ],
   "domains/payments-egypt/saved-cards-tokenization.md": [
     "saved card",
@@ -4025,7 +4118,8 @@
     "offer expired",
     "قايمه انتظار",
     "بلغني لو فضي",
-    "الميعاد محجوز"
+    "الميعاد محجوز",
+    "waitlists for booked-up times"
   ],
   "domains/booking/reminders-confirmations.md": [
     "appointment reminder",
@@ -4056,7 +4150,8 @@
     "vehicle booking",
     "تاجير عربيات",
     "ايجار معدات",
-    "العربيه مرجعتش"
+    "العربيه مرجعتش",
+    "vehicle rentals"
   ],
   "frontend/server-actions-rsc.md": [
     "server actions",
@@ -4080,7 +4175,8 @@
     "persisted store",
     "الستيت بين الصفحات",
     "فين احط الستيت",
-    "الستيت بيتسرب بين اليوزرز"
+    "الستيت بيتسرب بين اليوزرز",
+    "client state"
   ],
   "frontend/file-upload-ui.md": [
     "upload progress bar",
@@ -4092,7 +4188,8 @@
     "شريط تحميل الملف",
     "الرفع وقف",
     "رفع ملفات كتير مره واحده",
-    "الغاء الرفع"
+    "الغاء الرفع",
+    "file upload ui"
   ],
   "frontend/infinite-lists.md": [
     "infinite scroll",
@@ -4104,7 +4201,8 @@
     "سكرول لا نهايي",
     "تحميل المزيد",
     "الصفحه بتتقل مع السكرول",
-    "بيرجع لاول الصفحه لما ارجع"
+    "بيرجع لاول الصفحه لما ارجع",
+    "infinite lists"
   ],
   "frontend/realtime-ui.md": [
     "server-sent events",
@@ -4116,7 +4214,8 @@
     "last-event-id",
     "تحديث لحظي",
     "الشاشه مش بتتحدث لوحدها",
-    "السوكيت بيفصل"
+    "السوكيت بيفصل",
+    "realtime ui"
   ],
   "frontend/charts-dashboards-ui.md": [
     "recharts",
@@ -4129,7 +4228,8 @@
     "رسم بياني",
     "الشارت بالعربي",
     "داشبورد تقيله",
-    "مقارنه بالاسبوع اللي فات"
+    "مقارنه بالاسبوع اللي فات",
+    "dashboard screens"
   ],
   "frontend/print-pages-web.md": [
     "print invoice browser",
@@ -4141,7 +4241,8 @@
     "طباعه الفاتوره",
     "الطباعه بتقطع الجدول",
     "الخط العربي في الطباعه",
-    "طباعه بوليصه"
+    "طباعه بوليصه",
+    "printing from the browser"
   ],
   "frontend/payment-return-ui.md": [
     "payment return page",
@@ -4153,7 +4254,8 @@
     "صفحه بعد الدفع",
     "العميل دفع والصفحه بتقول فشل",
     "اتخصم مرتين",
-    "زرار الدفع"
+    "زرار الدفع",
+    "payment screens"
   ],
   "frontend/wizards-multi-step.md": [
     "multi-step form",
@@ -4164,7 +4266,8 @@
     "onboarding wizard ui",
     "فورم علي خطوات",
     "الخطوه الجايه",
-    "البيانات بتضيع لما ارجع"
+    "البيانات بتضيع لما ارجع",
+    "multi-step wizards"
   ],
   "frontend/search-as-you-type.md": [
     "search as you type",
@@ -4184,7 +4287,8 @@
     "usereportwebvitals",
     "main thread long task",
     "الموقع تقيل",
-    "الصفحه بطييه علي الموبايل"
+    "الصفحه بطييه علي الموبايل",
+    "web app performance"
   ],
   "frontend/offline-pwa-web.md": [
     "pwa",
@@ -4303,7 +4407,8 @@
     "مدونه",
     "نشر مقال",
     "جدوله النشر",
-    "رابط المقال بالعربي"
+    "رابط المقال بالعربي",
+    "cms publishing"
   ],
   "domains/content/ugc-moderation.md": [
     "report content",
@@ -4317,7 +4422,8 @@
     "بلاغات",
     "حظر مستخدم",
     "مراجعه المحتوي",
-    "تعليقات مسييه"
+    "تعليقات مسييه",
+    "user-generated content moderation"
   ],
   "domains/content/file-sharing.md": [
     "share file",
@@ -4331,7 +4437,8 @@
     "مشاركه ملف",
     "مشاركه فولدر",
     "صلاحيات الملفات",
-    "لينك مشاركه"
+    "لينك مشاركه",
+    "file sharing"
   ],
   "domains/maps/geocoding-distance.md": [
     "geocoding",
@@ -4371,7 +4478,8 @@
     "اعمل اندكس",
     "انهي اندكس",
     "اندكس مش شغال",
-    "ترتيب الاندكس"
+    "ترتيب الاندكس",
+    "indexing strategy"
   ],
   "quality/performance/n-plus-one-orm.md": [
     "drizzle with relations",
@@ -4383,7 +4491,9 @@
     "queries per row",
     "كويريز كتير",
     "كويري لكل صف",
-    "العلاقات في درزل"
+    "العلاقات في درزل",
+    "n+1 in orms",
+    "hidden loops"
   ],
   "quality/performance/connection-pooling.md": [
     "connection pool size",
@@ -4395,7 +4505,8 @@
     "set_config leak",
     "الكونكشنز خلصت",
     "البول مليان",
-    "حجم البول"
+    "حجم البول",
+    "connection pooling"
   ],
   "quality/performance/http-caching-etag.md": [
     "etag",
@@ -4430,7 +4541,8 @@
     "base64 image in json",
     "الريسبونس كبير",
     "حجم الداتا الراجعه",
-    "ضغط الريسبونس"
+    "ضغط الريسبونس",
+    "payload size"
   ],
   "quality/performance/hot-rows-contention.md": [
     "hot row",
@@ -4464,7 +4576,8 @@
     "plan regression",
     "الداتابيز بطييه",
     "الكويري بطييه في البرودكشن",
-    "تحليل الكويري"
+    "تحليل الكويري",
+    "slow query triage"
   ],
   "quality/performance/cache-stampede.md": [
     "cache stampede",
@@ -4507,7 +4620,8 @@
     "jsonb_path_ops",
     "filter by json key",
     "custom fields json",
-    "فلتر جوه الjson"
+    "فلتر جوه الjson",
+    "json columns performance"
   ],
   "quality/performance/full-table-scans.md": [
     "full table scan",
@@ -4534,7 +4648,8 @@
     "reindex concurrently",
     "الجدول بيكبر",
     "حجم الجدول بيزيد",
-    "الداتابيز بتكبر"
+    "الداتابيز بتكبر",
+    "update-heavy tables"
   ],
   "security/idor-object-access.md": [
     "idor",
@@ -4583,7 +4698,8 @@
     "import users passwords",
     "تشفير الباسورد",
     "تخزين كلمات السر",
-    "باسوردات قديمه md5"
+    "باسوردات قديمه md5",
+    "password storage"
   ],
   "security/brute-force-lockout.md": [
     "account lockout",
@@ -4607,7 +4723,8 @@
     "jsonwebtoken",
     "decode jwt",
     "التحقق من التوكن",
-    "توكن مزور"
+    "توكن مزور",
+    "jwt verification pitfalls"
   ],
   "security/incoming-webhook-verification.md": [
     "webhook signature",
@@ -4632,7 +4749,9 @@
     "aes-gcm",
     "تغيير مفتاح التشفير",
     "تشفير الاعمده",
-    "مفتاح تشفير لكل شركه"
+    "مفتاح تشفير لكل شركه",
+    "encryption keys",
+    "rotation for stored data"
   ],
   "security/dependency-supply-chain.md": [
     "supply chain",
@@ -4667,7 +4786,8 @@
     "log failed logins",
     "تنبيه لو حد بيهاجم",
     "سجل الدخول المشبوه",
-    "مراقبه امنيه"
+    "مراقبه امنيه",
+    "security event logging"
   ],
   "security/file-upload-attacks.md": [
     "malicious upload",
@@ -4678,7 +4798,8 @@
     "svg xss",
     "xxe",
     "ملف مرفوع خبيث",
-    "صوره ضخمه وقعت السيرفر"
+    "صوره ضخمه وقعت السيرفر",
+    "malicious uploaded files"
   ],
   "security/path-traversal-zip-slip.md": [
     "zip slip",
@@ -4702,7 +4823,9 @@
     "account enumeration",
     "compare token",
     "مقارنه التوكن",
-    "معرفه الايميلات المسجله"
+    "معرفه الايميلات المسجله",
+    "secret comparisons",
+    "timing leaks"
   ],
   "security/xss-user-content.md": [
     "rich text",
@@ -4832,7 +4955,8 @@
     "الارصده الافتتاحيه",
     "ميزان المراجعه الافتتاحي",
     "نقل الحسابات من السيستم القديم",
-    "قيد افتتاحي"
+    "قيد افتتاحي",
+    "opening balances migration"
   ],
   "domains/accounting/year-end-closing.md": [
     "year-end closing",
@@ -4958,7 +5082,8 @@
     "route per feature",
     "انهي موديل",
     "موديل ارخص",
-    "نغير الموديل"
+    "نغير الموديل",
+    "model selection"
   ],
   "ai/tool-design.md": [
     "tool definition",
@@ -4972,7 +5097,8 @@
     "function calling design",
     "ادوات للذكاء الاصطناعي",
     "الموديل بيخترع رقم الطلب",
-    "تعريف tool"
+    "تعريف tool",
+    "designing tools for the model"
   ],
   "ai/multi-agent-orchestration.md": [
     "multi-agent",
@@ -5025,7 +5151,8 @@
     "retrieval quality",
     "البحث مش بيجيب الكود",
     "ترتيب النتايج",
-    "بحث هجين"
+    "بحث هجين",
+    "hybrid retrieval"
   ],
   "ai/chunking.md": [
     "chunking",
@@ -5090,7 +5217,8 @@
     "multi-label classification",
     "تصنيف التذاكر",
     "الذكاء الاصطناعي يحط تاجات",
-    "تصنيف تلقايي"
+    "تصنيف تلقايي",
+    "ai classification"
   ],
   "ai/summarisation.md": [
     "summarise thread",
@@ -5103,7 +5231,8 @@
     "summary is wrong",
     "لخص المحادثه",
     "ملخص التذكره",
-    "تلخيص المستند"
+    "تلخيص المستند",
+    "summarising text with ai"
   ],
   "ai/translation-ar-en.md": [
     "translate arabic to english",
@@ -5115,7 +5244,8 @@
     "live chat translation",
     "ترجمه عربي انجليزي",
     "ترجم الوصف",
-    "ترجمه المنتجات"
+    "ترجمه المنتجات",
+    "arabic–english translation with ai"
   ],
   "ai/voice-stt-tts.md": [
     "voice notes",
@@ -5129,7 +5259,9 @@
     "فويس نوت",
     "تحويل الصوت لكلام",
     "البوت يتكلم",
-    "تفريغ المكالمات"
+    "تفريغ المكالمات",
+    "voice input",
+    "spoken answers"
   ],
   "ai/vision-inputs.md": [
     "image to ai",
@@ -5143,7 +5275,8 @@
     "تحليل صوره بالذكاء الاصطناعي",
     "العميل يرفع صوره",
     "صوره المرتجع",
-    "الذكاء الاصطناعي يشوف الصوره"
+    "الذكاء الاصطناعي يشوف الصوره",
+    "images sent to a model"
   ],
   "ai/ocr-arabic-documents.md": [
     "arabic ocr",
@@ -5157,7 +5290,8 @@
     "تحويل الاسكان لنص",
     "ملفات متصوره",
     "الحروف بتطلع معكوسه",
-    "البحث جوه ملفات pdf"
+    "البحث جوه ملفات pdf",
+    "ocr of arabic documents"
   ],
   "ai/recommendations-basic.md": [
     "customers also bought",
@@ -5183,7 +5317,8 @@
     "اسال السيستم بالعربي",
     "استعلام بالكلام",
     "عايز اعرف مبيعات الشهر اللي فات",
-    "شات مع الداتا"
+    "شات مع الداتا",
+    "questions about data in plain language"
   ],
   "ai/report-narratives.md": [
     "ai report summary",
@@ -5195,7 +5330,8 @@
     "ملخص التقرير بالذكاء الاصطناعي",
     "اشرح الارقام",
     "ملخص شهري للمدير",
-    "تعليق علي التقرير"
+    "تعليق علي التقرير",
+    "ai-written report summaries"
   ],
   "ai/ai-rollout-flags.md": [
     "ai rollout",
@@ -5209,7 +5345,8 @@
     "نزل الذكاء الاصطناعي لعملاء معينين",
     "اقفل الذكاء الاصطناعي",
     "نسخه البرومبت",
-    "تجربه البرومبت الجديد"
+    "تجربه البرومبت الجديد",
+    "rolling out ai changes safely"
   ],
   "ai/latency-budgets.md": [
     "ai slow",
@@ -5223,7 +5360,8 @@
     "الذكاء الاصطناعي بطيء",
     "الرد بياخد وقت",
     "سرعه رد البوت",
-    "الاجابه بتتاخر"
+    "الاجابه بتتاخر",
+    "latency budgets for ai features"
   ],
   "ai/provider-fallback.md": [
     "claude down",
@@ -5237,7 +5375,8 @@
     "الذكاء الاصطناعي واقع",
     "بديل لو claude وقع",
     "مزود احتياطي",
-    "البوت وقف"
+    "البوت وقف",
+    "fallback when the model provider fails"
   ],
   "ai/batch-processing.md": [
     "batch api",
@@ -5293,7 +5432,8 @@
     "نحاسب العملاء علي الذكاء الاصطناعي",
     "رصيد الذكاء الاصطناعي",
     "باقه ai",
-    "استهلاك الذكاء الاصطناعي للعميل"
+    "استهلاك الذكاء الاصطناعي للعميل",
+    "charging tenants for ai usage"
   ],
   "ai/feedback-loops.md": [
     "thumbs up down",
@@ -5306,7 +5446,8 @@
     "تقييم رد البوت",
     "لايك ديسلايك",
     "العميل يبلغ عن رد غلط",
-    "نتعلم من غلطات البوت"
+    "نتعلم من غلطات البوت",
+    "feedback on ai answers"
   ],
   "ai/golden-datasets.md": [
     "golden dataset",
@@ -5331,7 +5472,8 @@
     "بوت واتساب",
     "رد الي علي الواتساب بالذكاء الاصطناعي",
     "البوت يرد علي الواتساب",
-    "الفويس علي الواتساب"
+    "الفويس علي الواتساب",
+    "ai agent on whatsapp"
   ],
   "ai/support-ai-agent.md": [
     "agent copilot",
@@ -5344,7 +5486,8 @@
     "اقتراح رد للموظف",
     "مساعد خدمه العملاء",
     "تلخيص التذكره",
-    "الذكاء الاصطناعي يساعد الدعم الفني"
+    "الذكاء الاصطناعي يساعد الدعم الفني",
+    "ai assistant for support agents"
   ],
   "ai/egyptian-dialect.md": [
     "egyptian dialect",
@@ -5386,7 +5529,9 @@
     "ينفع نبعت داتا العملاء لclaude",
     "خصوصيه بيانات الذكاء الاصطناعي",
     "الداتا بتتخزن فين",
-    "استبيان امان العميل"
+    "استبيان امان العميل",
+    "ai vendors",
+    "tenant data"
   ],
   "backend/api/graphql-api.md": [
     "graphql",
@@ -5412,7 +5557,8 @@
     "operationid",
     "توثيق الapi",
     "دوكيومنتيشن الapi",
-    "صفحه swagger"
+    "صفحه swagger",
+    "publishing api docs"
   ],
   "backend/api/api-deprecation-sunset.md": [
     "deprecate endpoint",
@@ -5425,7 +5571,8 @@
     "retire v1",
     "الغاء endpoint قديم",
     "مين لسه بيستخدم",
-    "وقف الv1"
+    "وقف الv1",
+    "removing an endpoint"
   ],
   "backend/api/delta-sync-endpoints.md": [
     "delta sync",
@@ -5438,7 +5585,8 @@
     "resync required",
     "اللي اتغير من اخر مزامنه",
     "مزامنه التغييرات",
-    "الربط مع الerp ناقص طلبات"
+    "الربط مع الerp ناقص طلبات",
+    "\"what changed since\" endpoints"
   ],
   "backend/api/batch-endpoints.md": [
     "batch endpoint",
@@ -5451,7 +5599,9 @@
     "/batch endpoint",
     "اضافه منتجات كتير مره واحده",
     "مزامنه المنتجات من الerp",
-    "تكرار بعد الريتراي"
+    "تكرار بعد الريتراي",
+    "batch create",
+    "upsert endpoints"
   ],
   "backend/api/field-selection-expand.md": [
     "fields parameter",
@@ -5619,7 +5769,8 @@
     "breaking event change",
     "قايمه الايفنتات",
     "تسميه الايفنت",
-    "تغيير شكل الايفنت"
+    "تغيير شكل الايفنت",
+    "domain events catalog"
   ],
   "architecture/ports-adapters.md": [
     "clean architecture",
@@ -5696,7 +5847,8 @@
     "staging sends real sms",
     "احط الاعداد فين",
     "اعدادات لكل عميل",
-    "نغير من غير ديبلوي"
+    "نغير من غير ديبلوي",
+    "configuration strategy"
   ],
   "architecture/legacy-strangler-migration.md": [
     "strangler",
@@ -5722,7 +5874,8 @@
     "return 202",
     "الريكويست بطيء",
     "نبعت الايميل في الخلفيه",
-    "نخليها جوب"
+    "نخليها جوب",
+    "request or background work"
   ],
   "architecture/tenant-isolation-tiers.md": [
     "dedicated database per tenant",
@@ -5734,7 +5887,8 @@
     "restore one tenant",
     "داتابيز منفصله لكل عميل",
     "عميل كبير عايز سيرفر لوحده",
-    "عزل العملاء"
+    "عزل العملاء",
+    "tenant isolation tiers"
   ],
   "architecture/build-vs-buy.md": [
     "build vs buy",
@@ -5868,7 +6022,8 @@
     "email change confirmation",
     "تغيير الايميل",
     "تغيير رقم الموبايل",
-    "غيرت رقمي"
+    "غيرت رقمي",
+    "changing the sign-in email or phone"
   ],
   "backend/auth/account-deletion.md": [
     "delete my account",
@@ -5910,7 +6065,8 @@
     "membership per tenant",
     "تبديل الشركه",
     "اكتر من شركه لنفس اليوزر",
-    "تغيير الورك سبيس"
+    "تغيير الورك سبيس",
+    "one user in several organisations"
   ],
   "backend/auth/delegated-access.md": [
     "delegated access",
@@ -5972,7 +6128,8 @@
     "رقم اللوحه",
     "العداد",
     "عداد مرجوع",
-    "تاريخ صيانه العربيه"
+    "تاريخ صيانه العربيه",
+    "vehicle identity"
   ],
   "domains/automotive/car-sales-installments.md": [
     "car dealer",
@@ -5988,7 +6145,8 @@
     "تقسيط العربيه",
     "حظر بيع",
     "اوفر برايس",
-    "قرض سياره"
+    "قرض سياره",
+    "car sales"
   ],
   "domains/automotive/parts-compatibility.md": [
     "parts compatibility",
@@ -6156,7 +6314,8 @@
     "اقسام المنتجات",
     "مواصفات المنتج",
     "خصايص المنتج",
-    "تصنيفات المتجر"
+    "تصنيفات المتجر",
+    "catalog categories"
   ],
   "domains/commerce/product-search-facets.md": [
     "facet counts",
@@ -6169,7 +6328,8 @@
     "فلتر المنتجات",
     "فلتر بالماركه",
     "عدد المنتجات جنب الفلتر",
-    "فلتر المقاس واللون"
+    "فلتر المقاس واللون",
+    "product search filters"
   ],
   "domains/commerce/channel-inventory-sync.md": [
     "multichannel inventory",
@@ -6182,7 +6342,8 @@
     "مزامنه المخزون",
     "نون وامازون",
     "اتباع علي نون وهو خلصان",
-    "ربط المتجر بنون"
+    "ربط المتجر بنون",
+    "channel inventory sync"
   ],
   "domains/commerce/pre-orders-backorders.md": [
     "pre-order",
@@ -6236,7 +6397,8 @@
     "حساب اجمالي الطلب",
     "الاسعار شامله الضريبه",
     "مصاريف الشحن والضريبه",
-    "رسوم الدفع عند الاستلام"
+    "رسوم الدفع عند الاستلام",
+    "checkout totals"
   ],
   "domains/commerce/guest-checkout.md": [
     "guest checkout",
@@ -6327,7 +6489,8 @@
     "اكتر من متجر",
     "اسعار بالدولار",
     "عمله تانيه",
-    "متجر للخليج"
+    "متجر للخليج",
+    "multi-currency storefronts"
   ],
   "domains/commerce/product-feeds-seo.md": [
     "google merchant feed",
@@ -6419,7 +6582,8 @@
     "علي الحساب",
     "اكتبه عليا",
     "حساب العميل في المحل",
-    "كشف حساب واتساب"
+    "كشف حساب واتساب",
+    "customer credit ledger"
   ],
   "domains/retail/pos-returns-exchanges.md": [
     "pos return",
@@ -6445,7 +6609,8 @@
     "سعر الفرع",
     "اسعار مختلفه للفروع",
     "الاسعار الجديده من بكره",
-    "زياده الاسعار"
+    "زياده الاسعار",
+    "branch pricing"
   ],
   "domains/retail/pos-promotions.md": [
     "pos promotions",
@@ -6472,7 +6637,8 @@
     "تاكيد الاوردر",
     "تاكيد الطلب واتساب",
     "اوردرات وهميه",
-    "كول سنتر تاكيد"
+    "كول سنتر تاكيد",
+    "cod order confirmation"
   ],
   "domains/commerce/order-fraud-risk.md": [
     "order fraud",
@@ -6552,7 +6718,9 @@
     "اونلاين والفروع",
     "استلام من الفرع",
     "مخزون الموقع والفروع",
-    "ترجيع اوردر الموقع في الفرع"
+    "ترجيع اوردر الموقع في الفرع",
+    "one system for shops",
+    "the online store"
   ],
   "backend/data/partitioning-time-series.md": [
     "table partitioning",
@@ -6565,7 +6733,8 @@
     "pg_partman",
     "تقسيم الجدول",
     "partitions شهريه",
-    "الجدول كبير جدا"
+    "الجدول كبير جدا",
+    "partitioning time-series tables"
   ],
   "backend/data/full-text-search-postgres.md": [
     "full text search",
@@ -6578,7 +6747,8 @@
     "phrase search",
     "بحث في النصوص",
     "بحث في المقالات",
-    "تمييز كلمات البحث"
+    "تمييز كلمات البحث",
+    "full-text search over documents"
   ],
   "backend/data/geo-postgis.md": [
     "postgis polygon",
@@ -6630,7 +6800,8 @@
     "نسخه سابقه",
     "استرجاع نسخه قديمه",
     "تاريخ النسخ",
-    "اصدارات العقد"
+    "اصدارات العقد",
+    "versioned records"
   ],
   "backend/data/effective-dating.md": [
     "effective date",
@@ -6644,7 +6815,8 @@
     "سعر من اول الشهر",
     "تاريخ سريان",
     "ساري من",
-    "تغيير السعر بتاريخ"
+    "تغيير السعر بتاريخ",
+    "effective-dated values"
   ],
   "backend/data/polymorphic-associations.md": [
     "polymorphic association",
@@ -6669,7 +6841,8 @@
     "ترتيب بالسحب",
     "ترتيب يدوي",
     "سحب وافلات",
-    "الترتيب بيرجع"
+    "الترتيب بيرجع",
+    "manual ordering"
   ],
   "backend/data/denormalised-counters.md": [
     "counter cache",
@@ -6682,7 +6855,8 @@
     "denormalized total",
     "العداد غلط",
     "عدد الطلبات مش مظبوط",
-    "عداد مخزن"
+    "عداد مخزن",
+    "denormalised counters"
   ],
   "backend/data/archiving-cold-data.md": [
     "archive old data",
@@ -6734,7 +6908,8 @@
     "دمج المكرر",
     "دمج منتجين",
     "منتج متكرر",
-    "مورد متسجل مرتين"
+    "مورد متسجل مرتين",
+    "merging duplicate records"
   ],
   "backend/data/large-table-migrations.md": [
     "large table migration",
@@ -6748,7 +6923,8 @@
     "lock_timeout",
     "partition existing table",
     "الميجريشن قفل الجدول",
-    "جدول كبير ميجريشن"
+    "جدول كبير ميجريشن",
+    "migrations on large tables"
   ],
   "backend/data/check-constraints-validation.md": [
     "check constraint",
@@ -6774,7 +6950,8 @@
     "three-valued logic",
     "drizzle ne null",
     "الفلتر بيخفي صفوف",
-    "null ولا فاضي"
+    "null ولا فاضي",
+    "defaults in the database"
   ],
   "backend/data/bulk-upsert-copy.md": [
     "bulk upsert",
@@ -6836,7 +7013,8 @@
     "old invoice shows new address",
     "statement past date",
     "الرصيد في تاريخ معين",
-    "الفاتوره القديمه اتغيرت"
+    "الفاتوره القديمه اتغيرت",
+    "as-of state"
   ],
   "backend/data/generated-columns.md": [
     "generated column",
@@ -6873,7 +7051,8 @@
     "fake data from production",
     "staging sent real sms",
     "نسخه من البرودكشن",
-    "اخفاء بيانات العملاء"
+    "اخفاء بيانات العملاء",
+    "masking production data for non-production use"
   ],
   "backend/data/attachments-model.md": [
     "attachments",
@@ -6938,7 +7117,8 @@
     "ال ci بطيء",
     "البايبلاين بياخد وقت",
     "تسريع ال ci",
-    "github actions بطيء"
+    "github actions بطيء",
+    "github actions pipeline structure"
   ],
   "devops/ci-secrets.md": [
     "github actions secrets",
@@ -6952,7 +7132,8 @@
     "script injection workflow",
     "اسرار ال ci",
     "مفتاح السيرفر في جيت هاب",
-    "سيكرت ظهر في اللوج"
+    "سيكرت ظهر في اللوج",
+    "secrets in ci"
   ],
   "devops/preview-environments.md": [
     "preview environment",
@@ -6976,7 +7157,8 @@
     "schema behind release",
     "تشغيل المايجريشن في الديبلوي",
     "المايجريشن مااتنفذتش",
-    "مايجريشن اتنفذ مرتين"
+    "مايجريشن اتنفذ مرتين",
+    "running migrations in the deploy"
   ],
   "devops/cert-renewal.md": [
     "certificate expired",
@@ -6990,7 +7172,8 @@
     "الشهاده انتهت",
     "تجديد الشهاده",
     "ssl خلص",
-    "شهاده wildcard"
+    "شهاده wildcard",
+    "certificate issue"
   ],
   "devops/dns-management.md": [
     "dns records",
@@ -7004,7 +7187,8 @@
     "الدومين انتهي",
     "نقل الدومين",
     "اعدادات الدي ان اس",
-    "الدومين باسم مين"
+    "الدومين باسم مين",
+    "domain management"
   ],
   "devops/email-deliverability-dns.md": [
     "emails go to spam",
@@ -7032,7 +7216,8 @@
     "باكت s3",
     "اعداد r2",
     "تخزين الملفات اونلاين",
-    "الباكت بابلك"
+    "الباكت بابلك",
+    "object storage buckets"
   ],
   "devops/log-shipping.md": [
     "ship logs",
@@ -7046,7 +7231,8 @@
     "تجميع اللوجز",
     "ابعت اللوجز لسيرفر تاني",
     "لوجز كل السيرفرات",
-    "البحث في اللوجز"
+    "البحث في اللوجز",
+    "shipping logs off the server"
   ],
   "devops/fail2ban-intrusion.md": [
     "fail2ban",
@@ -7088,7 +7274,8 @@
     "سيرفر واحد مش كفايه",
     "نضيف سيرفر تاني",
     "نفصل الداتابيز علي سيرفر",
-    "اكتر من سيرفر"
+    "اكتر من سيرفر",
+    "scaling out to several servers"
   ],
   "devops/nginx-load-balancing.md": [
     "load balancer nginx",
@@ -7102,7 +7289,8 @@
     "لود بالانسر",
     "توزيع الحمل",
     "nginx قدام اكتر من سيرفر",
-    "سيرفر وقع والتاني شغال"
+    "سيرفر وقع والتاني شغال",
+    "nginx load balancer across app servers"
   ],
   "devops/pgbouncer-setup.md": [
     "pgbouncer setup",
@@ -7116,7 +7304,8 @@
     "تركيب pgbouncer",
     "كونكشنز كتير علي الداتابيز",
     "too many connections postgres",
-    "اعداد pgbouncer"
+    "اعداد pgbouncer",
+    "running pgbouncer"
   ],
   "devops/postgres-replication-failover.md": [
     "streaming replica",
@@ -7156,7 +7345,8 @@
     "worker stopped alert",
     "الكرون وقف ومحدش عرف",
     "اعرف ازاي ان الباك اب اشتغل",
-    "تنبيه لو الجوب ماشتغلتش"
+    "تنبيه لو الجوب ماشتغلتش",
+    "heartbeat checks for scheduled jobs"
   ],
   "devops/hosting-cost-control.md": [
     "hosting bill",
@@ -7170,7 +7360,8 @@
     "فاتوره السيرفر",
     "تكلفه الاستضافه",
     "مصاريف السيرفرات",
-    "الاستضافه علي كارت مين"
+    "الاستضافه علي كارت مين",
+    "hosting cost control"
   ],
   "devops/provider-migration.md": [
     "move to another provider",
@@ -7182,7 +7373,8 @@
     "hetzner digitalocean move",
     "ننقل السيرفر",
     "نغير شركه الاستضافه",
-    "نقل السيستم لسيرفر جديد"
+    "نقل السيستم لسيرفر جديد",
+    "moving to another hosting provider"
   ],
   "devops/go-live-cutover.md": [
     "go live",
@@ -7209,7 +7401,8 @@
     "iam identity center",
     "العميل عايز aws",
     "حساب امازون للعميل",
-    "فاتوره aws"
+    "فاتوره aws",
+    "client on aws"
   ],
   "devops/docker-when-client-asks.md": [
     "dockerize",
@@ -7222,7 +7415,8 @@
     "non-root container",
     "العميل عايز دوكر",
     "نشغل التطبيق في docker",
-    "دوكر"
+    "دوكر",
+    "docker when the client asks for it"
   ],
   "devops/env-config-management.md": [
     "env file server",
@@ -7235,7 +7429,8 @@
     "dotenv in release",
     "متغيرات البييه علي السيرفر",
     "نعدل ملف env",
-    "غيرت env ومحصلش حاجه"
+    "غيرت env ومحصلش حاجه",
+    "server env files"
   ],
   "devops/bun-production.md": [
     "bun production",
@@ -7248,7 +7443,8 @@
     "bun baseline",
     "بن علي السيرفر",
     "نحدث bun",
-    "اعدادات bun للانتاج"
+    "اعدادات bun للانتاج",
+    "bun in production"
   ],
   "devops/nextjs-self-hosting.md": [
     "next.js self hosting",
@@ -7261,7 +7457,8 @@
     "isr cache self hosted",
     "نرفع نكست علي السيرفر",
     "next بدون vercel",
-    "استضافه nextjs"
+    "استضافه nextjs",
+    "self-hosting next.js on a vps"
   ],
   "devops/static-site-hosting.md": [
     "static site hosting",
@@ -7275,7 +7472,8 @@
     "موقع ستاتيك",
     "لاندنج بيدج علي السيرفر",
     "رفع موقع react",
-    "الصفحه بتدي 404 بعد ريفرش"
+    "الصفحه بتدي 404 بعد ريفرش",
+    "hosting a static site or spa"
   ],
   "devops/local-disk-file-storage.md": [
     "uploads on server disk",
@@ -7288,7 +7486,8 @@
     "files lost after deploy",
     "نخزن الملفات علي السيرفر",
     "من غير s3",
-    "الملفات اتمسحت بعد الديبلوي"
+    "الملفات اتمسحت بعد الديبلوي",
+    "uploaded files on the vps disk"
   ],
   "devops/break-glass-access.md": [
     "break glass",
@@ -7302,7 +7501,8 @@
     "لو انا مش موجود",
     "دخول طواري للسيرفر",
     "ضاع مفتاح ssh",
-    "تسليم الصلاحيات للعميل"
+    "تسليم الصلاحيات للعميل",
+    "break-glass access to servers"
   ],
   "devops/new-server-checklist.md": [
     "new server checklist",
@@ -7315,7 +7515,8 @@
     "سيرفر جديد",
     "قبل ما نسلم السيرفر",
     "ايه الناقص في السيرفر",
-    "تجهيز سيرفر للعميل"
+    "تجهيز سيرفر للعميل",
+    "new production server checklist"
   ],
   "domains/education/lms-courses-lessons.md": [
     "lms",
@@ -7484,7 +7685,8 @@
     "تسريب الفيديوهات",
     "علامه ماييه",
     "منع تحميل الفيديو",
-    "تيليجرام تسريب"
+    "تيليجرام تسريب",
+    "protecting paid course videos"
   ],
   "domains/education/student-behaviour-notes.md": [
     "behaviour notes",
@@ -7510,7 +7712,8 @@
     "ترحيل الطلاب",
     "نقل للصف التالي",
     "باقي للاعاده",
-    "دور تاني"
+    "دور تاني",
+    "academic years"
   ],
   "frontend/nextjs-app-router-structure.md": [
     "app router folder structure",
@@ -7523,7 +7726,8 @@
     "params promise next 15",
     "env validation zod",
     "تقسيم فولدرات نكست",
-    "هيكله مشروع next"
+    "هيكله مشروع next",
+    "next.js app router structure"
   ],
   "frontend/route-protection-middleware.md": [
     "next.js middleware auth",
@@ -7536,7 +7740,8 @@
     "jwtverify jose middleware",
     "protect admin pages middleware",
     "حمايه الصفحات middleware",
-    "الميدلوير مش حامي"
+    "الميدلوير مش حامي",
+    "route protection in middleware"
   ],
   "frontend/error-boundaries.md": [
     "error boundary",
@@ -7549,7 +7754,8 @@
     "queryerrorresetboundary",
     "error digest",
     "الصفحه بيضا",
-    "الموقع وقع"
+    "الموقع وقع",
+    "error boundaries"
   ],
   "frontend/modals-dialogs.md": [
     "modal dialog",
@@ -7574,7 +7780,8 @@
     "too many toasts",
     "bulk action summary message",
     "رساله نجاح",
-    "رساله تم الحفظ"
+    "رساله تم الحفظ",
+    "feedback messages"
   ],
   "frontend/navigation-shell.md": [
     "sidebar navigation",
@@ -7587,7 +7794,8 @@
     "badge counts sidebar",
     "hide admin links",
     "السايد بار",
-    "القايمه الجانبيه"
+    "القايمه الجانبيه",
+    "navigation shell"
   ],
   "frontend/command-palette.md": [
     "command palette",
@@ -7612,7 +7820,8 @@
     "arabic calendar picker",
     "time input 15 minutes",
     "التاريخ بيتحفظ يوم قبله",
-    "اختيار التاريخ"
+    "اختيار التاريخ",
+    "time pickers"
   ],
   "frontend/number-currency-inputs.md": [
     "currency input",
@@ -7676,7 +7885,8 @@
     "svg xss preview",
     "attachment viewer",
     "عرض الملف",
-    "معاينه pdf"
+    "معاينه pdf",
+    "file previewers"
   ],
   "frontend/image-cropper-gallery.md": [
     "image cropper",
@@ -7743,7 +7953,8 @@
     "خريطه الفروع",
     "حدد مكانك علي الخريطه",
     "الدبوس",
-    "الخريطه تقيله"
+    "الخريطه تقيله",
+    "maps in the browser"
   ],
   "frontend/inline-editing-grid.md": [
     "inline editing",
@@ -7770,7 +7981,8 @@
     "الفلاتر بتضيع",
     "لينك بنفس الفلتر",
     "فلتر بالتاريخ",
-    "اخر 7 ايام"
+    "اخر 7 ايام",
+    "filters in the url"
   ],
   "frontend/bulk-selection-actions.md": [
     "select all checkbox",
@@ -7783,7 +7995,8 @@
     "اختيار الكل",
     "تحديد متعدد",
     "حذف المحدد",
-    "تنفيذ علي كذا صف"
+    "تنفيذ علي كذا صف",
+    "bulk selection"
   ],
   "frontend/permission-aware-ui.md": [
     "hide button by permission",
@@ -7797,7 +8010,8 @@
     "اخفي الزرار",
     "الكاشير مايشوفش التكلفه",
     "صلاحيات الشاشه",
-    "الزرار رمادي ليه"
+    "الزرار رمادي ليه",
+    "permission-aware ui"
   ],
   "frontend/tenant-switcher.md": [
     "switch company",
@@ -7839,7 +8053,8 @@
     "جوله تعريفيه",
     "خطوات البدايه",
     "شرح البرنامج اول مره",
-    "التور بيظهر كل مره"
+    "التور بيظهر كل مره",
+    "onboarding tours"
   ],
   "frontend/theming-dark-mode.md": [
     "dark mode",
@@ -7910,7 +8125,8 @@
     "الزراير صغيره علي الموبايل",
     "الكيبورد بيغطي الحقل",
     "سحب للحذف",
-    "ضغطتين بيبعت مرتين"
+    "ضغطتين بيبعت مرتين",
+    "mobile web"
   ],
   "frontend/notification-centre-ui.md": [
     "notification bell",
@@ -7950,7 +8166,8 @@
     "تعليقات علي الطلب",
     "منشن",
     "اعمل منشن",
-    "التعليق اتكرر"
+    "التعليق اتكرر",
+    "comments ui"
   ],
   "frontend/activity-timeline-ui.md": [
     "activity timeline",
@@ -7975,7 +8192,8 @@
     "ترتيب الداشبورد",
     "تخصيص الداشبورد",
     "كل مستخدم داشبورد خاص",
-    "سحب الويدجت"
+    "سحب الويدجت",
+    "dashboard widgets layout"
   ],
   "frontend/import-export-ui.md": [
     "import excel screen",
@@ -7988,7 +8206,8 @@
     "رفع اكسيل",
     "استيراد من اكسيل",
     "تصدير اكسيل",
-    "تقرير اخطاء الاستيراد"
+    "تقرير اخطاء الاستيراد",
+    "export ui"
   ],
   "frontend/validation-messages-arabic.md": [
     "arabic validation messages",
@@ -8000,7 +8219,8 @@
     "رسايل الخطا بالعربي",
     "رساله الخطا انجليزي",
     "صياغه رسايل التحقق",
-    "٣ حرف ولا ٣ احرف"
+    "٣ حرف ولا ٣ احرف",
+    "validation messages in arabic"
   ],
   "frontend/keyboard-shortcuts.md": [
     "keyboard shortcuts",
@@ -8026,7 +8246,8 @@
     "تتبع الاحداث",
     "تراكينج",
     "جوجل اناليتكس",
-    "بكسل فيسبوك"
+    "بكسل فيسبوك",
+    "analytics tracking in the browser"
   ],
   "frontend/error-reporting-client.md": [
     "sentry nextjs",
@@ -8039,7 +8260,8 @@
     "glitchtip",
     "تتبع الاخطاء في المتصفح",
     "سنتري",
-    "العميل بيقول الصفحه باظت"
+    "العميل بيقول الصفحه باظت",
+    "error reporting in the browser"
   ],
   "frontend/feature-flags-client.md": [
     "feature flags frontend",
@@ -8051,7 +8273,8 @@
     "kill switch ui",
     "فيتشر فلاج",
     "اظهار الميزه لعميل واحد",
-    "تفعيل الميزه لبعض الشركات"
+    "تفعيل الميزه لبعض الشركات",
+    "feature flags in the browser"
   ],
   "frontend/checkout-ui.md": [
     "checkout page",
@@ -8064,7 +8287,8 @@
     "صفحه الدفع",
     "اتمام الطلب",
     "الطلب اتعمل مرتين",
-    "السعر اتغير"
+    "السعر اتغير",
+    "checkout ui"
   ],
   "frontend/cart-ui.md": [
     "cart page",
@@ -8104,7 +8328,8 @@
     "الكاشير",
     "باركود سكانر",
     "الباقي للعميل",
-    "نقطه البيع"
+    "نقطه البيع",
+    "pos touch ui"
   ],
   "frontend/admin-crud-scaffold.md": [
     "admin crud screens",
@@ -8143,7 +8368,9 @@
     "next.config env leak",
     "maps api key restriction",
     "متغيرات البييه في المتصفح",
-    "الكونفيج بيتغير من غير build"
+    "الكونفيج بيتغير من غير build",
+    "browser config",
+    "environment values"
   ],
   "frontend/websocket-client.md": [
     "websocket client reconnect",
@@ -8155,7 +8382,8 @@
     "socket half open",
     "ws keeps reconnecting",
     "السوكت بيفصل",
-    "الويب سوكت بيعمل reconnect كتير"
+    "الويب سوكت بيعمل reconnect كتير",
+    "websocket client in the browser"
   ],
   "frontend/locale-routing.md": [
     "locale in url",
@@ -8168,7 +8396,8 @@
     "next-intl middleware",
     "روابط عربي وانجليزي",
     "تغيير اللغه يرجعني للرييسيه",
-    "مسار اللغه في الرابط"
+    "مسار اللغه في الرابط",
+    "locale in the url"
   ],
   "frontend/arabic-typography-fonts.md": [
     "arabic typography",
@@ -8195,7 +8424,8 @@
     "digits policy tenant",
     "ارقام عربي ولا انجليزي",
     "الارقام الهنديه",
-    "البحث بالارقام العربي مش شغال"
+    "البحث بالارقام العربي مش شغال",
+    "latin digits"
   ],
   "frontend/landing-pages.md": [
     "landing page",
@@ -8265,7 +8495,8 @@
     "سكانر باركود",
     "قراءه الباركود بالكاميرا",
     "قراءه qr من الموقع",
-    "الاسكانر بيكتب عربي"
+    "الاسكانر بيكتب عربي",
+    "qr scanning in the browser"
   ],
   "frontend/multi-tab-sync.md": [
     "multiple tabs sync",
@@ -8277,7 +8508,8 @@
     "storage event",
     "tabs out of sync",
     "التابات مش متزامنه",
-    "فاتح البرنامج في كذا تاب"
+    "فاتح البرنامج في كذا تاب",
+    "keeping browser tabs in sync"
   ],
   "frontend/session-expiry-ui.md": [
     "session timeout warning",
@@ -8290,7 +8522,8 @@
     "timing adjustable wcag",
     "السيشن بتخلص",
     "تسجيل خروج تلقايي",
-    "خرجني وانا بكتب"
+    "خرجني وانا بكتب",
+    "session expiry warning"
   ],
   "frontend/copy-share-links.md": [
     "copy link button",
@@ -8410,7 +8643,8 @@
     "الاسعار ++",
     "ضرايب الفندق",
     "ضريبه القيمه المضافه فندق",
-    "شامل الضرايب"
+    "شامل الضرايب",
+    "hotel service charge"
   ],
   "domains/hospitality/guest-registration-id.md": [
     "guest registration",
@@ -8436,7 +8670,9 @@
     "علي الاوضه",
     "حساب الغرفه",
     "تحميل علي الغرفه",
-    "مطعم الفندق"
+    "مطعم الفندق",
+    "charging restaurant",
+    "outlet bills to the room"
   ],
   "domains/travel/tour-packages-departures.md": [
     "tour package",
@@ -8649,7 +8885,9 @@
     "الجزاءات",
     "لايحه الجزاءات",
     "خصم ايام",
-    "جزاء تاخير"
+    "جزاء تاخير",
+    "disciplinary penalties",
+    "pay deductions"
   ],
   "domains/hr/salary-structures-grades.md": [
     "salary structure",
@@ -8687,7 +8925,8 @@
     "ess app",
     "الخدمه الذاتيه للموظفين",
     "بوابه الموظف",
-    "الموظف يشوف قسيمته"
+    "الموظف يشوف قسيمته",
+    "employee self-service"
   ],
   "domains/hr/official-holidays-egypt.md": [
     "official holidays payroll",
@@ -8699,7 +8938,8 @@
     "الاجازات الرسميه",
     "اجازه العيد",
     "الشغل يوم الاجازه الرسميه",
-    "يوم بدل"
+    "يوم بدل",
+    "official holidays for payroll"
   ],
   "domains/hr/payroll-bank-files.md": [
     "payroll bank file",
@@ -8723,7 +8963,8 @@
     "labour law 14 2025",
     "قانون العمل",
     "ساعات العمل القانونيه",
-    "ساعات رمضان"
+    "ساعات رمضان",
+    "working hours under egyptian labour law"
   ],
   "domains/hr/hr-letters-requests.md": [
     "hr letter",
@@ -8748,7 +8989,8 @@
     "عمال اليوميه",
     "اليوميه",
     "عماله موسميه",
-    "بالساعه"
+    "بالساعه",
+    "part-time workers"
   ],
   "integrations/shopify-sync.md": [
     "shopify webhook hmac",
@@ -8760,7 +9002,8 @@
     "ربط شوبيفاي",
     "مزامنه المخزون مع شوبيفاي",
     "طلبات شوبيفاي بتتكرر",
-    "ويب هوك شوبيفاي"
+    "ويب هوك شوبيفاي",
+    "shopify sync"
   ],
   "integrations/woocommerce-sync.md": [
     "woocommerce rest api",
@@ -8772,7 +9015,8 @@
     "ربط ووكومرس",
     "متجر ووردبريس",
     "طلبات ووكومرس مش بتوصل",
-    "مزامنه منتجات ووكومرس"
+    "مزامنه منتجات ووكومرس",
+    "woocommerce sync"
   ],
   "integrations/odoo-erp-sync.md": [
     "odoo json-2 api",
@@ -8784,7 +9028,8 @@
     "ربط اودو",
     "مزامنه الفواتير مع اودو",
     "اودو erp",
-    "تكامل مع اودو"
+    "تكامل مع اودو",
+    "odoo erp sync"
   ],
   "integrations/stripe.md": [
     "stripe-signature verification",
@@ -8808,7 +9053,8 @@
     "الدفع ببيموب",
     "باي موب",
     "ربط بوابه بيموب",
-    "فلوس اتخصمت والطلب متسجلش"
+    "فلوس اتخصمت والطلب متسجلش",
+    "paymob specifics"
   ],
   "integrations/kashier-paytabs-tap.md": [
     "kashier order hash",
@@ -8832,7 +9078,9 @@
     "الدفع بابل باي",
     "جوجل باي",
     "زرار ابل باي",
-    "الدفع بالموبايل والت"
+    "الدفع بالموبايل والت",
+    "apple pay",
+    "google pay"
   ],
   "integrations/bosta-shipping.md": [
     "bosta api",
@@ -8844,7 +9092,8 @@
     "ربط بوسطه",
     "شحن بوسطه",
     "حاله الشحنه بوسطه",
-    "تحصيل الكاش بوسطه"
+    "تحصيل الكاش بوسطه",
+    "bosta shipping"
   ],
   "integrations/aramex-dhl.md": [
     "aramex shipping api",
@@ -8880,7 +9129,8 @@
     "ربط جيميل",
     "مزامنه جوجل درايف",
     "السينك وقف بعد اسبوع",
-    "صلاحيات جوجل ورك سبيس"
+    "صلاحيات جوجل ورك سبيس",
+    "google workspace apis"
   ],
   "integrations/google-sheets-sync.md": [
     "google sheets api import",
@@ -8892,7 +9142,8 @@
     "استيراد من جوجل شيت",
     "ربط الشيت بالسيستم",
     "تصدير الطلبات لشيت",
-    "الاعمده اتغيرت والاستيراد باظ"
+    "الاعمده اتغيرت والاستيراد باظ",
+    "google sheets sync"
   ],
   "integrations/zapier-make-webhooks.md": [
     "zapier rest hooks",
@@ -8904,7 +9155,8 @@
     "ربط زابير",
     "ميك اوتوميشن",
     "الزاب عمل الطلب مرتين",
-    "ربط السيستم بزابير"
+    "ربط السيستم بزابير",
+    "make webhooks"
   ],
   "integrations/slack-teams-notifications.md": [
     "slack chat.postmessage",
@@ -8916,7 +9168,8 @@
     "اشعارات علي سلاك",
     "رسايل علي تيمز",
     "زرار موافقه في سلاك",
-    "الويب هوك بتاع تيمز وقف"
+    "الويب هوك بتاع تيمز وقف",
+    "teams notifications"
   ],
   "integrations/telegram-bots.md": [
     "telegram bot webhook",
@@ -8928,7 +9181,8 @@
     "بوت تليجرام",
     "اشعارات علي تليجرام",
     "ربط الحساب بالبوت",
-    "البوت مش بيستقبل رسايل"
+    "البوت مش بيستقبل رسايل",
+    "telegram bots"
   ],
   "integrations/per-tenant-connections-credentials.md": [
     "provider credentials per tenant",
@@ -8942,7 +9196,8 @@
     "مفاتيح الربط لكل عميل",
     "تخزين api key للعميل",
     "ربط حساب العميل",
-    "التوكن انتهي"
+    "التوكن انتهي",
+    "per-tenant provider connections"
   ],
   "integrations/facebook-lead-ads.md": [
     "facebook lead ads",
@@ -8955,7 +9210,8 @@
     "ليدز فيسبوك",
     "فورم فيسبوك",
     "الليدز مش بتوصل",
-    "اعلانات ليد فيسبوك"
+    "اعلانات ليد فيسبوك",
+    "instagram lead ads"
   ],
   "integrations/meta-conversions-api.md": [
     "meta conversions api",
@@ -8979,7 +9235,8 @@
     "debug mp collect",
     "جوجل اناليتكس من السيرفر",
     "المبيعات مش ظاهره في جوجل اناليتكس",
-    "ga4 مشتريات"
+    "ga4 مشتريات",
+    "ga4 server-side events"
   ],
   "integrations/tiktok-ads-events.md": [
     "tiktok events api",
@@ -9029,7 +9286,9 @@
     "ميزان الباركود",
     "باركود الميزان",
     "الميزان مش بيقرا",
-    "باركود الوزن"
+    "باركود الوزن",
+    "weighed-item labels",
+    "barcode scanning"
   ],
   "integrations/bank-statement-formats.md": [
     "mt940",
@@ -9042,7 +9301,8 @@
     "كشف حساب البنك",
     "استيراد كشف الحساب",
     "ملف البنك",
-    "كشف حساب cib"
+    "كشف حساب cib",
+    "bank statement file formats"
   ],
   "integrations/corporate-bank-payment-files.md": [
     "bulk payment file",
@@ -9055,7 +9315,8 @@
     "ملف المرتبات للبنك",
     "تحويلات جماعيه",
     "ملف دفع البنك",
-    "صرف المرتبات بنك"
+    "صرف المرتبات بنك",
+    "corporate bank payment files"
   ],
   "integrations/generic-erp-adapter.md": [
     "legacy erp integration",
@@ -9067,7 +9328,8 @@
     "period closed erp",
     "ربط مع السيستم المحاسبي",
     "الربط مع ال erp بتاع العميل",
-    "ارسال الفواتير للحسابات"
+    "ارسال الفواتير للحسابات",
+    "connecting to an in-house or legacy erp"
   ],
   "integrations/sftp-file-drops.md": [
     "sftp",
@@ -9092,7 +9354,8 @@
     "امازون نون جوميا",
     "ربط المخزون مع نون",
     "طلبات امازون",
-    "البيع علي المنصات"
+    "البيع علي المنصات",
+    "marketplace channels"
   ],
   "integrations/delivery-aggregators-talabat.md": [
     "talabat integration",
@@ -9117,7 +9380,8 @@
     "لينك زووم",
     "لينك الميتنج للحجز",
     "كشف اونلاين",
-    "جوجل ميت"
+    "جوجل ميت",
+    "video meeting links"
   ],
   "integrations/provider-sandbox-testing.md": [
     "sandbox vs live",
@@ -9130,7 +9394,8 @@
     "تجربه البوابه sandbox",
     "النسخه التجريبيه للبوابه",
     "الانتقال للايف",
-    "مفاتيح التست"
+    "مفاتيح التست",
+    "provider sandbox"
   ],
   "integrations/provider-switching.md": [
     "switch payment gateway",
@@ -9143,7 +9408,8 @@
     "تغيير بوابه الدفع",
     "تغيير شركه الرسايل",
     "نقل من paymob ل kashier",
-    "مزودين مع بعض"
+    "مزودين مع بعض",
+    "switching providers"
   ],
   "integrations/provider-quotas.md": [
     "429 too many requests",
@@ -9169,7 +9435,9 @@
     "الباركود مش بيقرا",
     "طباعه استيكرات",
     "باركود الكرتونه",
-    "ليبل الرف"
+    "ليبل الرف",
+    "barcode scanning",
+    "stock labels"
   ],
   "domains/inventory/pack-unit-conversions.md": [
     "break carton",
@@ -9181,7 +9449,8 @@
     "تعبيه",
     "كرتونه وقطعه",
     "تحويل الوحدات في المخزن",
-    "بيع بالقطعه من الكرتونه"
+    "بيع بالقطعه من الكرتونه",
+    "unit conversions in stock"
   ],
   "domains/inventory/consignment-stock.md": [
     "consignment stock",
@@ -9297,7 +9566,8 @@
     "فحص البضاعه",
     "مراقبه الجوده",
     "رفض البضاعه عند الاستلام",
-    "الصلاحيه قربت"
+    "الصلاحيه قربت",
+    "receiving quality inspection"
   ],
   "domains/inventory/dropshipping.md": [
     "dropshipping",
@@ -9341,7 +9611,8 @@
     "بضاعه في الطريق",
     "بضاعه بالجمرك",
     "الشحنه في الميناء",
-    "استلام الكونتينر"
+    "استلام الكونتينر",
+    "import goods in transit"
   ],
   "domains/logistics/delivery-attempts-rescheduling.md": [
     "failed delivery attempt",
@@ -9355,7 +9626,8 @@
     "العميل مش بيرد",
     "تاجيل الشحنه",
     "محاولات التسليم",
-    "الشحنه رجعت"
+    "الشحنه رجعت",
+    "delivery attempts"
   ],
   "domains/logistics/hubs-line-haul-manifests.md": [
     "sorting hub",
@@ -9396,7 +9668,9 @@
     "رصيد المندوب بالسالب",
     "حد الكاش للمندوب",
     "تسويه حساب السواق",
-    "المندوب مش بيستلم كاش"
+    "المندوب مش بيستلم كاش",
+    "driver cash",
+    "earnings netting"
   ],
   "domains/logistics/route-optimisation.md": [
     "route optimisation",
@@ -9476,7 +9750,8 @@
     "نسبه التسليم",
     "تقييم المناديب",
     "اداء المندوب",
-    "نسبه المرتجع"
+    "نسبه المرتجع",
+    "courier performance kpis"
   ],
   "domains/logistics/ride-hailing-dispatch.md": [
     "ride hailing",
@@ -9544,7 +9819,8 @@
     "مخلص جمركي",
     "الشحنه واقفه في الجمارك",
     "الافراج الجمركي",
-    "نافذه"
+    "نافذه",
+    "international shipments"
   ],
   "domains/manufacturing/production-orders.md": [
     "production order",
@@ -9598,7 +9874,8 @@
     "machine counter",
     "تقفيل مرحله",
     "تسجيل انتاج الورديه",
-    "تابلت المصنع"
+    "تابلت المصنع",
+    "shop-floor tracking"
   ],
   "domains/manufacturing/quality-control-ncr.md": [
     "quality control",
@@ -9720,7 +9997,8 @@
     "منصه خدمات منزليه",
     "حجز مدرس",
     "مقدم الخدمه مجاش",
-    "العميل اتفق مع الفني بره"
+    "العميل اتفق مع الفني بره",
+    "service bookings marketplace"
   ],
   "domains/marketplace/freelance-escrow-milestones.md": [
     "freelance escrow",
@@ -9773,7 +10051,8 @@
     "طلب عرض سعر",
     "مناقصه بين الموردين",
     "عروض اسعار من موردين",
-    "ترسيه"
+    "ترسيه",
+    "b2b requests for quotation"
   ],
   "domains/marketplace/promoted-listings-ads.md": [
     "sponsored products",
@@ -9861,7 +10140,8 @@
     "image urls import",
     "التاجر يرفع منتجاته من اكسل",
     "رفع منتجات بالجمله",
-    "تحديث الاسعار من شيت"
+    "تحديث الاسعار من شيت",
+    "vendor catalogue bulk upload"
   ],
   "domains/marketplace/cross-vendor-cart-promotions.md": [
     "marketplace campaign",
@@ -9874,7 +10154,8 @@
     "خصم علي السله كلها",
     "حمله الجمعه البيضا",
     "مين يتحمل الخصم",
-    "التاجر رفع السعر قبل العرض"
+    "التاجر رفع السعر قبل العرض",
+    "cross-vendor cart promotions"
   ],
   "domains/marketplace/marketplace-tax-invoicing.md": [
     "marketplace invoicing",
@@ -9886,7 +10167,8 @@
     "vendor tax registration",
     "فاتوره باسم التاجر",
     "مين يطلع الفاتوره المنصه ولا التاجر",
-    "فاتوره الكترونيه للتاجر"
+    "فاتوره الكترونيه للتاجر",
+    "marketplace tax invoicing"
   ],
   "mobile/expo-project-structure.md": [
     "expo project structure",
@@ -9912,7 +10194,9 @@
     "android back button",
     "التنقل بين الشاشات",
     "زرار الرجوع بعد تسجيل الخروج",
-    "شاشه اللوجين في الابلكيشن"
+    "شاشه اللوجين في الابلكيشن",
+    "app navigation",
+    "screen access"
   ],
   "mobile/token-storage-auth.md": [
     "refresh token mobile",
@@ -9925,7 +10209,9 @@
     "shared phone logout",
     "حفظ التوكن في الموبايل",
     "بيعمل لوج اوت لوحده",
-    "تسجيل الدخول يفضل محفوظ"
+    "تسجيل الدخول يفضل محفوظ",
+    "token storage",
+    "session in the mobile app"
   ],
   "mobile/api-client-mobile.md": [
     "mobile api client",
@@ -9938,7 +10224,8 @@
     "x-app-build header",
     "الاوردر اتعمل مرتين",
     "الابلكيشن بيكلم الباك اند",
-    "رسايل الخطا من السيرفر"
+    "رسايل الخطا من السيرفر",
+    "api client in the mobile app"
   ],
   "mobile/forms-keyboard.md": [
     "keyboard covers input",
@@ -9951,7 +10238,8 @@
     "server validation errors form mobile",
     "الكيبورد مغطي الحقل",
     "فورم في الابلكيشن",
-    "الارقام العربي في الفورم"
+    "الارقام العربي في الفورم",
+    "the keyboard on mobile"
   ],
   "mobile/list-performance.md": [
     "flashlist v2",
@@ -9964,7 +10252,8 @@
     "chat list start from bottom",
     "الليسته بطييه",
     "السكرول بيقطع",
-    "تكرار العناصر في الليسته"
+    "تكرار العناصر في الليسته",
+    "long lists in the mobile app"
   ],
   "mobile/image-caching.md": [
     "expo-image cache",
@@ -9977,7 +10266,9 @@
     "image host allow-list",
     "الصور بتتحمل كل مره",
     "الصوره القديمه لسه ظاهره",
-    "صور البطاقه في الكاش"
+    "صور البطاقه في الكاش",
+    "image loading",
+    "caching in the mobile app"
   ],
   "mobile/camera-barcode-scan.md": [
     "barcode scanner app",
@@ -9990,7 +10281,8 @@
     "qr opens website",
     "سكان باركود",
     "قرايه الباركود بالكاميرا",
-    "مسح كيو ار"
+    "مسح كيو ار",
+    "qr scanning with the phone camera"
   ],
   "mobile/file-upload-mobile.md": [
     "upload photo from phone",
@@ -10003,7 +10295,9 @@
     "proof of delivery photos",
     "رفع صور من الموبايل",
     "الرفع بيقف لما اقفل الابلكيشن",
-    "صور التسليم"
+    "صور التسليم",
+    "uploading photos",
+    "files from the phone"
   ],
   "mobile/maps-mobile.md": [
     "react-native-maps",
@@ -10016,7 +10310,8 @@
     "map clustering mobile",
     "خريطه في الابلكيشن",
     "اختار مكاني علي الخريطه",
-    "الخريطه فاضيه"
+    "الخريطه فاضيه",
+    "maps in the mobile app"
   ],
   "mobile/gateway-payments-webview.md": [
     "payment webview",
@@ -10029,7 +10324,8 @@
     "wallet payment app",
     "الدفع بالكارت في الابلكيشن",
     "صفحه الدفع جوه الابلكيشن",
-    "العميل دفع والابلكيشن بيقول فشل"
+    "العميل دفع والابلكيشن بيقول فشل",
+    "card payments through a gateway page inside the app"
   ],
   "mobile/otp-autofill.md": [
     "otp autofill",
@@ -10042,7 +10338,9 @@
     "domain-bound code",
     "الكود يتكتب لوحده",
     "كود التحقق مش بيتملا",
-    "رساله الكود"
+    "رساله الكود",
+    "otp code entry",
+    "sms autofill"
   ],
   "mobile/permission-prompts.md": [
     "permission denied forever",
@@ -10055,7 +10353,8 @@
     "location while using",
     "صلاحيه الكاميرا",
     "المستخدم رفض الصلاحيه",
-    "طلب صلاحيه الموقع"
+    "طلب صلاحيه الموقع",
+    "permission prompts on mobile"
   ],
   "mobile/store-release.md": [
     "publish app store google play",
@@ -10068,7 +10367,9 @@
     "keystore lost",
     "رفع الابلكيشن علي الستور",
     "ابل رفضت الابلكيشن",
-    "نزول نسخه جديده"
+    "نزول نسخه جديده",
+    "releasing the app to google play",
+    "the app store"
   ],
   "mobile/ota-updates.md": [
     "ota update",
@@ -10106,7 +10407,8 @@
     "privacy label",
     "data safety form",
     "تتبع الاحداث في الابلكيشن",
-    "تحليلات الموبايل"
+    "تحليلات الموبايل",
+    "product analytics in the mobile app"
   ],
   "mobile/rtl-localisation-mobile.md": [
     "react native rtl",
@@ -10119,7 +10421,9 @@
     "expo-localization",
     "الابلكيشن مش بيقلب عربي",
     "اتجاه عربي",
-    "تغيير اللغه"
+    "تغيير اللغه",
+    "arabic rtl",
+    "localisation in the mobile app"
   ],
   "mobile/accessibility-mobile.md": [
     "mobile accessibility",
@@ -10132,7 +10436,8 @@
     "screen reader app",
     "اتاحه الموبايل",
     "قاري الشاشه",
-    "ذوي الاعاقه"
+    "ذوي الاعاقه",
+    "accessibility in the mobile app"
   ],
   "mobile/background-tasks.md": [
     "background task",
@@ -10169,7 +10474,8 @@
     "device attestation",
     "الموبايل عامل روت",
     "كشف الروت",
-    "تطبيق معدل"
+    "تطبيق معدل",
+    "device integrity"
   ],
   "mobile/bluetooth-printers.md": [
     "bluetooth printer",
@@ -10207,7 +10513,8 @@
     "eas workflows",
     "release test checklist",
     "اختبار الابلكيشن",
-    "تست علي الموبايل"
+    "تست علي الموبايل",
+    "end-to-end tests for the mobile app"
   ],
   "mobile/flutter-architecture.md": [
     "flutter",
@@ -10262,7 +10569,8 @@
     "reconnect storm",
     "النت ضعيف",
     "الشبكه وحشه",
-    "الابلكيشن بيلف"
+    "الابلكيشن بيلف",
+    "unstable networks in the mobile app"
   ],
   "mobile/huawei-no-gms.md": [
     "huawei",
@@ -10314,7 +10622,8 @@
     "dashboard slow database",
     "شاشه مراقبه",
     "داشبورد جرافانا",
-    "داشبورد للسيرفر"
+    "داشبورد للسيرفر",
+    "operations dashboards"
   ],
   "quality/observability/log-retention-cost.md": [
     "log retention",
@@ -10368,7 +10677,8 @@
     "الجوبز متاخره",
     "الايميلات بتوصل متاخر",
     "الوركر وقف",
-    "الكرون مش شغال"
+    "الكرون مش شغال",
+    "background job monitoring"
   ],
   "quality/observability/postgres-monitoring.md": [
     "postgres monitoring",
@@ -10382,7 +10692,8 @@
     "long running transaction",
     "مراقبه الداتابيز",
     "الداتابيز معلقه",
-    "كونكشنز خلصت"
+    "كونكشنز خلصت",
+    "postgresql monitoring"
   ],
   "quality/reliability/degraded-mode-fallbacks.md": [
     "degraded mode",
@@ -10421,7 +10732,8 @@
     "integrity violations",
     "الداتا مش متسقه",
     "الاوردر مدفوع ومفيش دفع",
-    "المخزن مش مظبوط مع الحركات"
+    "المخزن مش مظبوط مع الحركات",
+    "data integrity reconcilers"
   ],
   "quality/reliability/failure-drills.md": [
     "failure drill",
@@ -10447,7 +10759,8 @@
     "reconcile after outage",
     "بوابه الدفع واقعه",
     "مزود الرسايل واقع",
-    "الخدمه الخارجيه وقعت"
+    "الخدمه الخارجيه وقعت",
+    "dependency outages"
   ],
   "quality/maintainability/dead-code.md": [
     "dead code",
@@ -10487,7 +10800,8 @@
     "branded ids",
     "تايب سكريبت strict",
     "any في الكود",
-    "اعدادات tsconfig"
+    "اعدادات tsconfig",
+    "typescript strictness"
   ],
   "quality/maintainability/error-messages.md": [
     "error messages",
@@ -10526,7 +10840,8 @@
     "showing x of y",
     "العدد الكلي بطيء",
     "عدد النتايج بطيء",
-    "الكاونت بطيء"
+    "الكاونت بطيء",
+    "totals on big lists"
   ],
   "quality/performance/trigram-search-performance.md": [
     "pg_trgm slow",
@@ -10539,7 +10854,8 @@
     "show_trgm arabic",
     "البحث بطيء",
     "البحث بالاسم بطيء",
-    "بحث تقريبي اخطاء املاييه"
+    "بحث تقريبي اخطاء املاييه",
+    "trigram search performance"
   ],
   "quality/performance/report-query-performance.md": [
     "slow report query",
@@ -10552,7 +10868,8 @@
     "top products report",
     "month end report slow",
     "التقرير بطيء",
-    "تقرير المبيعات بياخد وقت"
+    "تقرير المبيعات بياخد وقت",
+    "report query performance"
   ],
   "quality/performance/deadlocks-lock-waits.md": [
     "deadlock detected",
@@ -10566,7 +10883,8 @@
     "retry transaction deadlock",
     "ديدلوك",
     "الريكوست واقف مستني",
-    "الداتابيز مقفوله"
+    "الداتابيز مقفوله",
+    "lock waits"
   ],
   "quality/performance/long-transactions.md": [
     "idle in transaction",
@@ -10579,7 +10897,8 @@
     "replication slot inactive",
     "ترانزاكشن مفتوحه",
     "ترانزاكشن طويله",
-    "الداتابيز بتكبر من غير سبب"
+    "الداتابيز بتكبر من غير سبب",
+    "long transactions"
   ],
   "quality/performance/plan-cache-prepared-statements.md": [
     "prepared statements",
@@ -10606,7 +10925,8 @@
     "job table bloat",
     "الطابور متاخر",
     "الجوبز متكومه",
-    "الشغل في الكيو بطيء"
+    "الشغل في الكيو بطيء",
+    "queue throughput"
   ],
   "quality/performance/batch-job-throughput.md": [
     "nightly job takes hours",
@@ -10619,7 +10939,8 @@
     "throttle batch job",
     "الجوب الليلي بياخد ساعات",
     "تحديث مليون صف",
-    "الباتش بطيء"
+    "الباتش بطيء",
+    "batch job throughput"
   ],
   "quality/performance/write-heavy-ingest.md": [
     "gps pings insert",
@@ -10633,7 +10954,8 @@
     "duplicate points retry",
     "لوكيشن السواقين",
     "بيانات الاجهزه كل ثانيه",
-    "انسيرت كتير"
+    "انسيرت كتير",
+    "write-heavy ingest"
   ],
   "quality/performance/redis-caching-patterns.md": [
     "redis mget",
@@ -10647,7 +10969,8 @@
     "cache many products",
     "الكاش في ريديس",
     "ريديس بطيء",
-    "كاش المنتجات"
+    "كاش المنتجات",
+    "redis caching patterns"
   ],
   "quality/performance/cache-invalidation.md": [
     "cache invalidation",
@@ -10686,7 +11009,8 @@
     "cache warmup startup",
     "السيرفر بياخد وقت يقوم",
     "الابلكيشن مش بيقوم",
-    "الديبلوي مستني"
+    "الديبلوي مستني",
+    "startup time"
   ],
   "quality/performance/capacity-planning.md": [
     "capacity planning",
@@ -10712,7 +11036,8 @@
     "which function is slow",
     "بروفايل",
     "السيرفر بياكل cpu",
-    "الميموري بتزيد"
+    "الميموري بتزيد",
+    "profiling a bun server"
   ],
   "quality/performance/react-render-performance.md": [
     "react re-render",
@@ -10796,7 +11121,8 @@
     "cold start",
     "الابلكيشن بطيء",
     "الابلكيشن بياخد وقت يفتح",
-    "التطبيق تقيل علي الموبايلات الرخيصه"
+    "التطبيق تقيل علي الموبايلات الرخيصه",
+    "mobile app performance"
   ],
   "quality/performance/partition-pruning.md": [
     "partition pruning",
@@ -10818,7 +11144,8 @@
     "temp files postgres",
     "حجم الداتابيز",
     "محتاجين سيرفر اكبر",
-    "المساحه هتخلص امتي"
+    "المساحه هتخلص امتي",
+    "database sizing"
   ],
   "quality/performance/api-latency-budgets.md": [
     "latency budget",
@@ -10841,7 +11168,8 @@
     "deleted item still in search",
     "البحث مش متحدث",
     "البحث بيطلع حاجات اتمسحت",
-    "اعاده فهرسه"
+    "اعاده فهرسه",
+    "keeping search indexes fresh"
   ],
   "quality/performance/file-io-streaming.md": [
     "stream upload to disk",
@@ -10853,7 +11181,9 @@
     "partial file",
     "temp files",
     "رفع ملف كبير",
-    "السيرفر بيقع وقت رفع الملفات"
+    "السيرفر بيقع وقت رفع الملفات",
+    "file i/o",
+    "streaming on the server"
   ],
   "quality/performance/cron-batch-windows.md": [
     "batch window",
@@ -10890,7 +11220,8 @@
     "بديل الدوا",
     "مثيل الدوا",
     "السعر علي العلبه",
-    "زياده سعر الدوا"
+    "زياده سعر الدوا",
+    "drug catalogue"
   ],
   "domains/pharmacy/dispensing.md": [
     "pharmacy dispensing",
@@ -10959,7 +11290,8 @@
     "سعر الشريط",
     "علبه وشريط",
     "فك العلبه",
-    "بيع امبول لوحده"
+    "بيع امبول لوحده",
+    "selling strips"
   ],
   "domains/pharmacy/interaction-warnings.md": [
     "drug interaction",
@@ -10985,7 +11317,8 @@
     "بونص الموزع",
     "عشره وواحد",
     "تكلفه الوحده بعد البونص",
-    "بضاعه مجانيه من المورد"
+    "بضاعه مجانيه من المورد",
+    "purchase bonus items"
   ],
   "domains/healthcare/patient-queue-triage.md": [
     "emergency triage",
@@ -10998,7 +11331,8 @@
     "الطواري",
     "فرز المرضي",
     "الحاله الحرجه الاول",
-    "انتظار الطواري"
+    "انتظار الطواري",
+    "emergency queue"
   ],
   "domains/healthcare/telemedicine.md": [
     "telemedicine",
@@ -11115,7 +11449,8 @@
     "تقدير الوقت",
     "هياخد قد ايه",
     "تسعير المشروع",
-    "التكلفه كام"
+    "التكلفه كام",
+    "estimating time"
   ],
   "practices/requirements-scoping.md": [
     "requirements document",
@@ -11171,7 +11506,8 @@
     "تسليم المشروع",
     "تسليم للعميل",
     "نقل الدومين",
-    "فتره الضمان"
+    "فتره الضمان",
+    "handing the project over to the client"
   ],
   "practices/definition-of-done.md": [
     "definition of done",
@@ -11255,7 +11591,8 @@
     "مطور جديد",
     "تسليم صلاحيات",
     "خروج مطور",
-    "مبرمج من الباطن"
+    "مبرمج من الباطن",
+    "offboarding developers"
   ],
   "practices/working-with-ai-agents.md": [
     "ai coding agent",
@@ -11311,7 +11648,8 @@
     "رخصه المكتبات",
     "ملكيه الكود",
     "رخصه الخط",
-    "حقوق الملكيه الفكريه"
+    "حقوق الملكيه الفكريه",
+    "licences in client deliverables"
   ],
   "domains/real-estate/lead-unit-matching.md": [
     "lead unit matching",
@@ -11325,7 +11663,8 @@
     "ميزانيه العميل",
     "وحدات مناسبه للعميل",
     "العميل مقدمه كام",
-    "ترشيح وحدات"
+    "ترشيح وحدات",
+    "lead–unit matching"
   ],
   "domains/real-estate/reservations-deposits.md": [
     "unit reservation deposit",
@@ -11353,7 +11692,8 @@
     "حافظه ايداع",
     "شيك مرتجع",
     "شيكات العميل",
-    "استلام الشيكات"
+    "استلام الشيكات",
+    "developer sales cheques"
   ],
   "domains/real-estate/service-charges-owners.md": [
     "service charges owners",
@@ -11367,7 +11707,8 @@
     "مصاريف الصيانه السنويه",
     "وديعه الصيانه",
     "اتحاد الشاغلين",
-    "مخالصه"
+    "مخالصه",
+    "owners' service charges"
   ],
   "domains/real-estate/facility-work-orders.md": [
     "facility management work orders",
@@ -11381,7 +11722,8 @@
     "صيانه وقاييه",
     "اداره المرافق",
     "صيانه الاسانسير",
-    "عقد صيانه"
+    "عقد صيانه",
+    "facility work orders"
   ],
   "domains/real-estate/utility-meter-billing.md": [
     "utility sub-meter billing",
@@ -11395,7 +11737,8 @@
     "عدادات فرعيه",
     "شرايح الكهربا",
     "فاتوره المياه",
-    "قرايه تقديريه"
+    "قرايه تقديريه",
+    "utility meter billing"
   ],
   "domains/real-estate/lease-renewals-escalations.md": [
     "lease renewal offer",
@@ -11409,7 +11752,8 @@
     "الزياده السنويه للايجار",
     "تجديد عقد الايجار",
     "الايجار القديم",
-    "زياده تراكميه"
+    "زياده تراكميه",
+    "lease renewals"
   ],
   "domains/real-estate/coworking-spaces.md": [
     "coworking space",
@@ -11465,7 +11809,9 @@
     "اعتماد الاستشاري",
     "المستخلص الختامي",
     "فاتوره مستخلص",
-    "الاستشاري خصم"
+    "الاستشاري خصم",
+    "progress invoices",
+    "payment certificates"
   ],
   "domains/construction/retention-bonds.md": [
     "retention release",
@@ -11479,7 +11825,8 @@
     "تسييل الضمان",
     "مد خطاب الضمان",
     "رد المحتجز",
-    "ضمان نهايي"
+    "ضمان نهايي",
+    "bank guarantees"
   ],
   "domains/construction/variation-orders.md": [
     "variation order",
@@ -11535,7 +11882,8 @@
     "عداد الساعات",
     "معدات موجره",
     "يوميه المعده",
-    "استهلاك السولار"
+    "استهلاك السولار",
+    "equipment hours"
   ],
   "domains/construction/project-costing-budget-actual.md": [
     "project cost control",
@@ -11549,7 +11897,8 @@
     "الموازنه مقابل الفعلي",
     "التكلفه المتوقعه",
     "ربحيه المشروع",
-    "نسبه الانجاز"
+    "نسبه الانجاز",
+    "project costing"
   ],
   "domains/construction/tenders-bids.md": [
     "construction tender pricing",
@@ -11633,7 +11982,8 @@
     "keyset batches job",
     "الجوب رجع من الاول",
     "التقدم واقف",
-    "زياده اتطبقت مرتين"
+    "زياده اتطبقت مرتين",
+    "long jobs"
   ],
   "backend/reliability/kill-switches.md": [
     "kill switch",
@@ -11691,7 +12041,8 @@
     "quarantine file",
     "scan uploads",
     "فحص فيروسات",
-    "ملف فيه فيروس"
+    "ملف فيه فيروس",
+    "virus scanning of uploads"
   ],
   "backend/files/video-audio-uploads.md": [
     "video upload",
@@ -11728,7 +12079,8 @@
     "excel totals",
     "ملف اكسل",
     "كشف حساب اكسل",
-    "التاريخ في الاكسل غلط"
+    "التاريخ في الاكسل غلط",
+    "excel generation"
   ],
   "backend/files/csv-edge-cases.md": [
     "csv parsing",
@@ -11740,7 +12092,8 @@
     "csv header mismatch",
     "scientific notation csv",
     "العربي بايظ في الcsv",
-    "الملف مش بيتقري"
+    "الملف مش بيتقري",
+    "csv edge cases"
   ],
   "backend/files/barcode-qr-generation.md": [
     "barcode generation",
@@ -11753,7 +12106,8 @@
     "thermal printer barcode",
     "باركود",
     "كيو ار",
-    "طباعه ليبل"
+    "طباعه ليبل",
+    "qr generation"
   ],
   "backend/reporting/event-tracking.md": [
     "event tracking",
@@ -11860,7 +12214,8 @@
     "تجميع بالساعه",
     "تجميع يومي",
     "قراءات الحساسات",
-    "الجدول الخام كبير"
+    "الجدول الخام كبير",
+    "time-series rollups"
   ],
   "backend/reporting/data-quality-checks.md": [
     "data quality",
@@ -12026,7 +12381,8 @@
     "admin ip allowlist",
     "separate admin subdomain",
     "تامين لوحه التحكم",
-    "باسورد الادمن الافتراضي"
+    "باسورد الادمن الافتراضي",
+    "admin panel hardening"
   ],
   "security/scraping-bot-abuse.md": [
     "scraping",
@@ -12125,7 +12481,8 @@
     "double spend",
     "seat limit bypass",
     "الكوبون اتستخدم اكتر من مره في نفس اللحظه",
-    "طلبات متوازيه"
+    "طلبات متوازيه",
+    "race-condition exploits"
   ],
   "security/business-logic-abuse.md": [
     "business logic abuse",
@@ -12140,7 +12497,8 @@
     "backdated invoice",
     "ثغرات منطق البيزنس",
     "مرتجع اكتر من اللي اتشري",
-    "كميه بالسالب"
+    "كميه بالسالب",
+    "business-logic abuse"
   ],
   "security/promo-coupon-abuse.md": [
     "coupon abuse",
@@ -12194,7 +12552,8 @@
     "google hd domain",
     "state parameter",
     "ثغره تسجيل جوجل",
-    "ربط حساب جوجل"
+    "ربط حساب جوجل",
+    "oauth flow attacks"
   ],
   "security/dns-subdomain-takeover.md": [
     "subdomain takeover",
@@ -12250,7 +12609,8 @@
     "audit anchoring",
     "worm audit",
     "سجل تدقيق لا يتعدل",
-    "اثبات ان السجل متعدلش"
+    "اثبات ان السجل متعدلش",
+    "tamper-evident audit trail"
   ],
   "security/log-scrubbing-pii.md": [
     "pii in logs",
@@ -12261,7 +12621,8 @@
     "log redaction patterns",
     "canary test logs",
     "بيانات العملا في اللوجز",
-    "تنضيف اللوجز"
+    "تنضيف اللوجز",
+    "scrubbing personal data from logs"
   ],
   "security/backup-security.md": [
     "backup security",
@@ -12305,7 +12666,8 @@
     "what could go wrong",
     "security questionnaire",
     "تحليل المخاطر الامنيه",
-    "ايه اللي ممكن يحصل غلط"
+    "ايه اللي ممكن يحصل غلط",
+    "threat modelling a feature"
   ],
   "security/privacy-law-egypt.md": [
     "law 151 of 2020",
@@ -12317,7 +12679,8 @@
     "data protection officer",
     "قانون حمايه البيانات",
     "قانون 151",
-    "موافقه العميل"
+    "موافقه العميل",
+    "egypt's personal data law in the product"
   ],
   "security/data-subject-requests.md": [
     "data subject request",
@@ -12347,7 +12710,9 @@
     "subscription authorization",
     "connectionparams token",
     "live updates after access removed",
-    "اشتراكات graphql"
+    "اشتراكات graphql",
+    "graphql subscriptions",
+    "socket transports"
   ],
   "quality/testability/unit-tests-pure-logic.md": [
     "unit test",
@@ -12375,7 +12740,8 @@
     "sandbox in ci",
     "موك للبوابه",
     "تزييف مزود الدفع",
-    "اختبار بدون انترنت"
+    "اختبار بدون انترنت",
+    "faking providers in tests"
   ],
   "quality/testability/golden-snapshot-tests.md": [
     "snapshot test",
@@ -12401,7 +12767,8 @@
     "shrinking",
     "اختبار بمدخلات عشواييه",
     "فز تست",
-    "اختبار الخصايص"
+    "اختبار الخصايص",
+    "property-based tests"
   ],
   "quality/testability/clock-time-tests.md": [
     "fake clock",
@@ -12416,7 +12783,8 @@
     "اختبار الوقت",
     "تجميد الوقت",
     "التوقيت الصيفي",
-    "منتصف الليل"
+    "منتصف الليل",
+    "time tests"
   ],
   "quality/testability/flaky-tests.md": [
     "flaky test",
@@ -12442,7 +12810,8 @@
     "missing role check",
     "اختبار الصلاحيات",
     "مصفوفه الصلاحيات",
-    "الكاشير ميقدرش"
+    "الكاشير ميقدرش",
+    "authorization matrix tests"
   ],
   "quality/testability/tenant-isolation-tests.md": [
     "tenant isolation test",
@@ -12508,7 +12877,8 @@
     "jsx-a11y",
     "اختبار اتاحه",
     "سهوله الوصول",
-    "قاري الشاشه"
+    "قاري الشاشه",
+    "accessibility tests"
   ],
   "quality/testability/money-rounding-tests.md": [
     "rounding test",
@@ -12535,7 +12905,8 @@
     "webhook signature test",
     "اختبار الويب هوك",
     "الكول باك اتبعت مرتين",
-    "اعاده تشغيل الويب هوك"
+    "اعاده تشغيل الويب هوك",
+    "webhook replay tests"
   ],
   "quality/testability/smoke-tests-post-deploy.md": [
     "smoke test",
@@ -12790,7 +13161,8 @@
     "كارنيه زيارات",
     "رصيد الحصص",
     "10 جلسات",
-    "الرصيد نقص مرتين"
+    "الرصيد نقص مرتين",
+    "session credit packages"
   ],
   "domains/memberships/class-bookings.md": [
     "class booking",
@@ -12867,7 +13239,8 @@
     "اكاديميه سباحه",
     "تعويض الحصه",
     "خصم الاخوات",
-    "اشتراك شهري للاطفال"
+    "اشتراك شهري للاطفال",
+    "sports academies for children"
   ],
   "domains/memberships/court-rentals.md": [
     "court booking",
@@ -12880,7 +13253,8 @@
     "ملعب بادل",
     "ملعب خماسي",
     "تقسيم الحساب",
-    "سعر الساعه"
+    "سعر الساعه",
+    "pitch rentals"
   ],
   "domains/field-service/work-orders-dispatch.md": [
     "work order",
@@ -12999,7 +13373,8 @@
     "فايده ثابته ولا متناقصه",
     "جدول سداد القرض",
     "حساب القسط الشهري",
-    "سعر الفايده الفعلي"
+    "سعر الفايده الفعلي",
+    "repayment schedules"
   ],
   "domains/fintech/fee-pricing-engine.md": [
     "transaction fee schedule",
@@ -13013,7 +13388,8 @@
     "رسوم التحويل",
     "حساب الرسوم",
     "اول تحويلات مجانا",
-    "الرسوم اتحسبت غلط"
+    "الرسوم اتحسبت غلط",
+    "transaction fee pricing"
   ],
   "domains/fintech/end-of-day-cutoffs.md": [
     "end of day processing",
@@ -13027,7 +13403,9 @@
     "اقفال اليوم",
     "العمليات بعد الساعه تتحسب بكره",
     "ال eod وقف",
-    "تاريخ العمل"
+    "تاريخ العمل",
+    "end of day",
+    "business-date cutoffs"
   ],
   "domains/fintech/microfinance-loans.md": [
     "microfinance loan",
@@ -13100,7 +13478,8 @@
     "ايداع كاش في المحفظه",
     "سحب كاش من المحل",
     "كود السحب",
-    "عموله الوكيل"
+    "عموله الوكيل",
+    "agent cash-in"
   ],
   "domains/fintech/bill-payments.md": [
     "bill payment aggregator",
@@ -13114,7 +13493,8 @@
     "ادفع فاتوره الكهربا",
     "شحن رصيد موبايل",
     "الفاتوره اتدفعت مرتين",
-    "كارت الكهربا"
+    "كارت الكهربا",
+    "bill payments"
   ],
   "domains/fintech/prepaid-cards.md": [
     "prepaid card issuing",
@@ -13128,7 +13508,8 @@
     "meeza prepaid",
     "الكارت اتخصم مرتين",
     "كارت مسبق الدفع",
-    "تجميد الكارت"
+    "تجميد الكارت",
+    "prepaid cards on a wallet"
   ],
   "domains/fintech/aml-sanctions-screening.md": [
     "sanctions screening",
@@ -13262,7 +13643,8 @@
     "الاسعار شامله الضريبه",
     "السعر قبل الضريبه",
     "الضريبه علي السعر",
-    "تغيير نسبه الضريبه"
+    "تغيير نسبه الضريبه",
+    "tax-inclusive or tax-exclusive prices"
   ],
   "domains/billing/multi-currency-billing.md": [
     "bill in usd",
@@ -13274,7 +13656,8 @@
     "فاتوره بالدولار",
     "العميل يدفع بالدولار",
     "اسعار الباقات بالدولار",
-    "عمله الاشتراك"
+    "عمله الاشتراك",
+    "billing customers in several currencies"
   ],
   "domains/billing/usage-invoices.md": [
     "usage invoice",
@@ -13287,7 +13670,8 @@
     "فاتوره الاستهلاك",
     "سعر الرساله",
     "شرايح الاستهلاك",
-    "فاتوره حسب الاستخدام"
+    "فاتوره حسب الاستخدام",
+    "invoicing metered usage"
   ],
   "domains/billing/quote-to-invoice.md": [
     "quote to invoice",
@@ -13299,7 +13683,8 @@
     "حول عرض السعر لفاتوره",
     "دفعه مقدمه",
     "فاتوره مبدييه",
-    "فواتير علي مراحل"
+    "فواتير علي مراحل",
+    "invoicing an accepted quote"
   ],
   "domains/billing/prepaid-credits.md": [
     "prepaid credits",
@@ -13335,7 +13720,8 @@
     "زياده سعر الباقه",
     "العملاء القدام بالسعر القديم",
     "اشعار تغيير السعر",
-    "السعر الجديد من الشهر الجاي"
+    "السعر الجديد من الشهر الجاي",
+    "price changes"
   ],
   "domains/payments-egypt/card-present-pos-terminals.md": [
     "card machine pos",
@@ -13347,7 +13733,8 @@
     "ماكينه الفيزا",
     "ماكينه الكارت في الكاشير",
     "الماكينه وافقت والسيستم وقع",
-    "تقفيل الماكينه اخر اليوم"
+    "تقفيل الماكينه اخر اليوم",
+    "card machines at the counter"
   ],
   "domains/payments-egypt/method-fees-surcharges.md": [
     "payment method fees",
@@ -13371,7 +13758,9 @@
     "ال otp مجاش",
     "الدفع فشل من البنك",
     "العميل يحاول يدفع تاني",
-    "الكارت اترفض"
+    "الكارت اترفض",
+    "3-d secure failures",
+    "payment retries"
   ],
   "domains/payments-egypt/webhook-ordering-races.md": [
     "webhook out of order",
@@ -13383,7 +13772,8 @@
     "الكول باك وصل متاخر",
     "الريفند وصل قبل الدفع",
     "الاوردر رجع pending",
-    "الويب هوك مش بالترتيب"
+    "الويب هوك مش بالترتيب",
+    "payment webhooks out of order"
   ],
   "domains/payments-egypt/multi-gateway-routing.md": [
     "multiple payment gateways",
@@ -13395,7 +13785,8 @@
     "بوابتين دفع",
     "لو paymob وقع",
     "توزيع الدفع علي البوابات",
-    "بوابه دفع احتياطي"
+    "بوابه دفع احتياطي",
+    "routing payments across several gateways"
   ],
   "domains/saas/signup-fraud-abuse.md": [
     "signup abuse",
@@ -13436,7 +13827,8 @@
     "سجل التعديلات للعميل",
     "مين غير ايه",
     "سجل العمليات",
-    "هل الدعم دخل علي بياناتنا"
+    "هل الدعم دخل علي بياناتنا",
+    "audit log for the customer's admins"
   ],
   "domains/saas/customer-api-webhooks.md": [
     "api access per plan",
@@ -13449,7 +13841,9 @@
     "api للعملاء",
     "مفاتيح api للعميل",
     "ويب هوك للعميل",
-    "الربط مع نظام العميل"
+    "الربط مع نظام العميل",
+    "customer api",
+    "webhooks in a saas"
   ],
   "domains/saas/billing-portal.md": [
     "billing portal",
@@ -13582,7 +13976,8 @@
     "data residency move",
     "زياده الاسعار علي العملاء الحاليين",
     "نقل العملاء لباقه جديده",
-    "نقل بيانات العميل لسيرفر السعوديه"
+    "نقل بيانات العميل لسيرفر السعوديه",
+    "moving tenants between plan versions or regions"
   ],
   "domains/saas/support-access-consent.md": [
     "support access consent",
@@ -13595,7 +13990,8 @@
     "سماح للدعم بالدخول",
     "صلاحيه الدعم الفني",
     "دخول الدعم علي حسابنا",
-    "موافقه العميل"
+    "موافقه العميل",
+    "support access with the customer's consent"
   ],
   "domains/saas/suite-entitlements-add-ons.md": [
     "add-ons",
@@ -13633,7 +14029,8 @@
     "توزيع الليدز",
     "مين ياخد الليد",
     "الليد محدش كلمه",
-    "سرعه الرد علي الليد"
+    "سرعه الرد علي الليد",
+    "lead assignment"
   ],
   "domains/crm/call-logs-telephony.md": [
     "call logs",
@@ -13670,7 +14067,8 @@
     "forecast accuracy",
     "توقعات المبيعات",
     "هنقفل كام الشهر",
-    "الفوركاست"
+    "الفوركاست",
+    "deal forecasting"
   ],
   "domains/crm/customer-360.md": [
     "customer 360",
@@ -13706,7 +14104,8 @@
     "crm visibility rules",
     "كل سيلز يشوف عملاءه",
     "مناطق البيع",
-    "تيم ليدر يشوف فريقه"
+    "تيم ليدر يشوف فريقه",
+    "sales teams"
   ],
   "domains/crm/nps-feedback.md": [
     "nps survey",
@@ -13718,7 +14117,8 @@
     "تقييم العملاء",
     "ترشحنا لصاحبك",
     "استبيان رضا العملاء",
-    "مقياس nps"
+    "مقياس nps",
+    "customer feedback"
   ],
   "domains/crm/complaints.md": [
     "customer complaints",
@@ -13757,7 +14157,8 @@
     "quiet hours marketing",
     "رسايل اوتوماتيك",
     "حمله تلقاييه",
-    "سلسله رسايل"
+    "سلسله رسايل",
+    "marketing journeys"
   ],
   "domains/crm/consent-unsubscribes.md": [
     "consent duplicate contacts",
@@ -13769,7 +14170,8 @@
     "consent inheritance",
     "مش عايز رسايل",
     "العميل طلب وقف الرسايل",
-    "موافقه بعد الدمج"
+    "موافقه بعد الدمج",
+    "crm consent"
   ],
   "domains/support/sla-policies.md": [
     "sla policy",
@@ -13781,7 +14183,8 @@
     "sla compliance report",
     "سياسه sla",
     "وقت الرد علي التذاكر",
-    "اتفاقيه مستوي الخدمه"
+    "اتفاقيه مستوي الخدمه",
+    "support sla policies"
   ],
   "domains/support/knowledge-base.md": [
     "knowledge base",
@@ -13853,7 +14256,8 @@
     "كل الرسايل في مكان واحد",
     "انبوكس موحد",
     "رسايل فيسبوك وانستجرام",
-    "الدعم علي كل القنوات"
+    "الدعم علي كل القنوات",
+    "omnichannel support inbox"
   ],
   "domains/support/escalations.md": [
     "ticket escalation",
@@ -13900,7 +14304,8 @@
     "open now badge",
     "branch special hours",
     "مفتوح دلوقتي",
-    "business date after midnight"
+    "business date after midnight",
+    "holiday opening hours"
   ],
   "domains/egypt/arabic-name-matching.md": [
     "arabic name matching",
@@ -13912,7 +14317,8 @@
     "name similarity score",
     "transliteration mohamed",
     "screening name hit",
-    "name on id vs typed"
+    "name on id vs typed",
+    "arabic person-name matching"
   ],
   "domains/egypt/hijri-dates.md": [
     "hijri date",
@@ -13947,7 +14353,8 @@
     "bank account details change",
     "الايبان غلط",
     "saudi iban uae iban",
-    "mask iban"
+    "mask iban",
+    "bank accounts"
   ],
   "domains/egypt/mobile-wallet-numbers.md": [
     "mobile wallet payout",
@@ -13970,7 +14377,8 @@
     "arabic pdf form filling",
     "pdftotext arabic test",
     "cheque printing overlay",
-    "missing glyph boxes arabic"
+    "missing glyph boxes arabic",
+    "arabic pdfs"
   ],
   "domains/egypt/arabic-sms-length.md": [
     "arabic sms length",
@@ -14039,7 +14447,9 @@
     "kuwait civil id",
     "qatar qid",
     "bahrain cpr",
-    "الرقم السعودي مش بيتقبل"
+    "الرقم السعودي مش بيتقبل",
+    "gulf phone numbers",
+    "national id formats"
   ],
   "domains/mena/multi-country-localisation.md": [
     "multi country",
@@ -14051,7 +14461,8 @@
     "legal entity per country",
     "وسع للسعوديه",
     "فرع في دبي",
-    "multi currency entities"
+    "multi currency entities",
+    "multi-country localisation"
   ],
   "domains/content/reactions-counters.md": [
     "likes count",
@@ -14065,7 +14476,8 @@
     "لايك اتحسب مرتين",
     "عدد المشاهدات",
     "تصويت وهمي",
-    "رياكت"
+    "رياكت",
+    "view counts"
   ],
   "domains/content/report-block-users.md": [
     "block user",
@@ -14080,7 +14492,8 @@
     "تحرش",
     "نشر رقمي",
     "ابلاغ عن حساب",
-    "مضايقه"
+    "مضايقه",
+    "reporting users"
   ],
   "domains/content/social-follow-feeds.md": [
     "follow user",
@@ -14174,7 +14587,8 @@
     "محتوي مدفوع",
     "مقالات للمشتركين",
     "عدد مقالات مجانيه",
-    "باي وول"
+    "باي وول",
+    "paywalled content"
   ],
   "domains/content/media-library.md": [
     "media library",
@@ -14226,7 +14640,8 @@
     "نيوزليتر",
     "اشتراك في النشره",
     "النشره اليوميه",
-    "تاكيد الاشتراك"
+    "تاكيد الاشتراك",
+    "newsletters for publishers"
   ],
   "domains/content/tags-content-search.md": [
     "tag pages",
@@ -14253,7 +14668,8 @@
     "ترجمه المقال",
     "نسخه انجليزي",
     "الترجمه قديمه",
-    "مبدل اللغه"
+    "مبدل اللغه",
+    "translating articles"
   ],
   "domains/content/events-listings.md": [
     "event listings",
@@ -14281,7 +14697,8 @@
     "دليل الشركات",
     "مفتوح دلوقتي",
     "مواعيد العمل",
-    "توثيق النشاط"
+    "توثيق النشاط",
+    "place directories"
   ],
   "domains/procurement/approval-limits.md": [
     "purchase approval limits",
@@ -14527,7 +14944,8 @@
     "reverse no-show",
     "العميل حجز ومجاش",
     "غرامه عدم الحضور",
-    "عميل بيحجز وميجيش"
+    "عميل بيحجز وميجيش",
+    "no-show policies"
   ],
   "domains/booking/group-bookings.md": [
     "group booking",
@@ -14551,7 +14969,8 @@
     "travel time between visits",
     "وقت تنضيف بين المواعيد",
     "الحجز قبلها ب 24 ساعه",
-    "الحجز بيفتح امتي"
+    "الحجز بيفتح امتي",
+    "booking windows"
   ],
   "domains/booking/multi-location.md": [
     "multi-location booking",
@@ -14575,7 +14994,8 @@
     "reopen early",
     "قفل الملعب للصيانه",
     "الجهاز عطلان",
-    "وقف الحجز علي الاوضه"
+    "وقف الحجز علي الاوضه",
+    "blocked time"
   ],
   "domains/booking/peak-pricing.md": [
     "peak pricing booking",
@@ -14587,7 +15007,8 @@
     "price changed after quote",
     "سعر الساعه بالليل",
     "سعر الملعب بعد 6",
-    "اسعار رمضان للحجز"
+    "اسعار رمضان للحجز",
+    "time-based booking prices"
   ],
   "domains/booking/walk-in-queues.md": [
     "walk-in queue",
@@ -14623,7 +15044,8 @@
     "cod change for rider",
     "التوصيل للمنطقه دي بكام",
     "مش بنوصل للمكان ده",
-    "الحد الادني للاوردر"
+    "الحد الادني للاوردر",
+    "restaurant delivery orders"
   ],
   "domains/restaurants/aggregator-orders.md": [
     "talabat orders in pos",
@@ -14635,7 +15057,8 @@
     "channel sales report",
     "اوردرات طلبات علي الكاشير",
     "طلبات خصمت فلوس",
-    "الاوردر اتكتب مرتين"
+    "الاوردر اتكتب مرتين",
+    "aggregator orders in the restaurant's books"
   ],
   "domains/restaurants/combos-pricing.md": [
     "combo pricing",
@@ -14647,7 +15070,8 @@
     "mix and match deal",
     "سعر الوجبه",
     "خلي البطاطس لارج",
-    "مرتجع صنف من الوجبه"
+    "مرتجع صنف من الوجبه",
+    "meal pricing"
   ],
   "domains/restaurants/tips-service-charge.md": [
     "service charge 12",
@@ -14659,7 +15083,8 @@
     "tip payout",
     "الخدمه 12",
     "البقشيش بيتوزع ازاي",
-    "التيبس علي الفيزا"
+    "التيبس علي الفيزا",
+    "service charge"
   ],
   "domains/restaurants/split-bills.md": [
     "split the bill",
@@ -14671,7 +15096,8 @@
     "two terminals pay same share",
     "قسم الحساب",
     "كل واحد يدفع اللي اكله",
-    "الحساب علي 3"
+    "الحساب علي 3",
+    "split bills"
   ],
   "domains/restaurants/waste-kitchen-inventory.md": [
     "kitchen waste",
@@ -14707,7 +15133,8 @@
     "pay at table",
     "منيو qr",
     "الطلب من الموبايل علي الترابيزه",
-    "حد بيطلب من بره المطعم"
+    "حد بيطلب من بره المطعم",
+    "qr table ordering"
   ],
   "domains/restaurants/cloud-kitchen-brands.md": [
     "cloud kitchen",
@@ -14842,7 +15269,9 @@
     "ميعاد الاستيناف",
     "ميعاد الطعن",
     "تاجيل الجلسه",
-    "مواعيد قانونيه"
+    "مواعيد قانونيه",
+    "court sessions",
+    "legal deadlines"
   ],
   "domains/legal/client-trust-accounts.md": [
     "client trust account",
@@ -14856,7 +15285,8 @@
     "امانه مصاريف",
     "امانه خبير",
     "فلوس الموكل",
-    "حساب الامانات"
+    "حساب الامانات",
+    "client trust money"
   ],
   "domains/legal/legal-billing.md": [
     "legal fees",
@@ -14885,7 +15315,8 @@
     "رسوم الطلب",
     "سبب الرفض",
     "تظلم",
-    "استخراج شهاده"
+    "استخراج شهاده",
+    "e-service applications"
   ],
   "domains/government/licences-permits-renewals.md": [
     "licence renewal",
@@ -15051,7 +15482,8 @@
     "الرسايل التسويقيه",
     "رسايل العمليات",
     "الكود راح سبام",
-    "سمعه المرسل"
+    "سمعه المرسل",
+    "transactional vs marketing streams"
   ],
   "domains/messaging/otp-channel-fallback.md": [
     "otp fallback",
@@ -15064,7 +15496,8 @@
     "الكود موصلش",
     "ابعت الكود تاني",
     "كود التفعيل",
-    "كود علي الواتساب"
+    "كود علي الواتساب",
+    "otp channel fallback"
   ],
   "domains/messaging/voice-ivr.md": [
     "voice call",
@@ -15192,7 +15625,8 @@
     "اختبار السعر",
     "صفحه الاسعار",
     "سعرين مختلفين",
-    "الباقه الاكثر طلبا"
+    "الباقه الاكثر طلبا",
+    "pricing page experiments"
   ],
   "domains/growth/social-proof-reviews.md": [
     "social proof",
@@ -15301,7 +15735,8 @@
     "دفتر الوصولات",
     "تسليم العهده",
     "فلوس التحصيل",
-    "المحصل مسلمش"
+    "المحصل مسلمش",
+    "field bill collectors"
   ],
   "domains/iot/device-registry-provisioning.md": [
     "device provisioning",
