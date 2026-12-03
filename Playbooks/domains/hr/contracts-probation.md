@@ -2,7 +2,7 @@
 
 - **Situation:** employment contracts (fixed-term or open-ended, full or part time), contract renewals and expiry, contract amendments, probation period and its end review, notice periods, "العقد خلص ومحدش جدده", "فترة الاختبار", "نمدد فترة الاختبار؟", the signed copy of the contract.
 - **Skip when:** contracts are paper only and the system never acts on their dates; then store the signed file as a document (`domains/hr/employee-documents.md`).
-- **Decision:** each employment has versioned `EmploymentContracts` rows (type, start, end, probation end, notice days, pay basis, the signed file), where a signed version is immutable and any change is a new amendment version effective from a date; probation end and fixed-term expiry are stored dates that drive review tasks and reminders from a daily job with a unique key per `(ContractId, Kind, OffsetDays, TargetDate)`, and the outcome (confirm, end, renew) is an explicit recorded decision, never something the system infers by doing nothing. The legal limits (maximum probation, no repeated probation with the same employer, what continuing to work after a fixed term expires means, notice periods) are dated `LabourRules` rows confirmed by the owner's lawyer under Law 14 of 2025. Types, states and codes are defaults when the project has none; the owner's rules win.
+- **Decision:** each employment has versioned `EmploymentContracts` rows (type, start, end, probation end, notice days, pay basis, the signed file), where a signed version is immutable and any change is a new amendment version effective from a date; probation end and fixed-term expiry are stored dates that drive review tasks and reminders from a daily job with a unique key per `(TenantId, EmploymentId, Kind, OffsetDays, TargetDate)` (so an amendment that keeps the date does not re-send), and the outcome (confirm, end, renew) is an explicit recorded decision, never something the system infers by doing nothing. The legal limits (maximum probation, no repeated probation with the same employer, what continuing to work after a fixed term expires means, notice periods) are dated `LabourRules` rows confirmed by the owner's lawyer under Law 14 of 2025. Types, states and codes are defaults when the project has none; the owner's rules win.
 
 ## Levels
 
@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Reminders: offsets per kind from tenant policy (default 30 and 7 days before), inserted into `ContractReminders` with the unique key, notification enqueued only when the insert succeeds; after downtime only the nearest due offset is sent (as in `domains/hr/employee-documents.md`).
+- Reminders: offsets per kind from tenant policy (default 30 and 7 days before), inserted into `ContractReminders` with the unique key, notification enqueued only when the insert succeeds; after downtime only the nearest offset still ahead is inserted and sent.
 - A fixed term passing its end with the employee still working (attendance or an open payroll) raises an `Overdue` task the same day; what the law makes of it is a policy row the lawyer confirms (`RuleKey = 'FixedTermContinuationMeans'`), shown on the task, never applied automatically.
 - Renewal is a new version with new dates; its probation end is empty unless the policy allows one.
 - Terms that change pay (salary, allowances) are not contract fields: the amendment links to a `CompensationChanges` request (`domains/hr/salary-structures-grades.md`), so payroll has one source of pay.
@@ -50,8 +50,9 @@
 | End date corrected after the 30-day reminder was sent | New reminder key with the new date: reminders re-armed |
 | Manager opens the contract PDF of a team member | `404` for the file; type and dates are visible in the profile |
 | Employee changes the contract id in the URL to a colleague's | `404`; the lookup carries `TenantId` and the caller's own `EmploymentId` |
-| Data at 100×: 50,000 contracts, about 400 hitting a reminder offset per day | Partial index `(TenantId, EndDate) WHERE "Status" = 'Signed'` and one on `ProbationEndDate`; one `INSERT … SELECT … ON CONFLICT DO NOTHING RETURNING` per kind and one batched enqueue |
-| Twice / parallel: the reminder job runs twice at midnight | Unique reminder key: one notification |
+| Data at 100×: 50,000 contracts, about 400 hitting a reminder offset per day | Partial index `(TenantId, EndDate) WHERE "Status" = 'Signed'` and one on `ProbationEndDate`; one `INSERT … SELECT … ON CONFLICT DO NOTHING RETURNING` for both kinds and one batched enqueue |
+| Job first runs 5 days before an end date (it was down at the 30- and 7-day marks) | One reminder, offset 7 (the nearest offset at or above 5 days); the 30-day one is never sent late |
+| Twice / parallel: the reminder job runs twice at midnight | Unique reminder key: the second insert returns no rows, so nothing is enqueued; one notification |
 | Twice / parallel: two HR users create version 3 of one contract | Unique `(TenantId, EmploymentId, Version)`: one wins, the other `409` and reloads |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -59,25 +60,22 @@
 ```ts
 export async function QueueContractReminders(TenantId: string, Today: string) {
   return db.transaction(async (Tx) => {
-    const Due = await Tx.execute(sql`
-      INSERT INTO "ContractReminders" ("TenantId", "ContractId", "Kind", "OffsetDays", "TargetDate")
-      SELECT C."TenantId", C."Id", K."Kind", O."Days", K."TargetDate"
+    const Due = await Tx.execute<{ EmploymentId: string; Kind: string; OffsetDays: number; TargetDate: string }>(sql`
+      INSERT INTO "ContractReminders" ("TenantId", "EmploymentId", "Kind", "OffsetDays", "TargetDate")
+      SELECT C."TenantId", C."EmploymentId", K."Kind", O."Days", K."TargetDate"
       FROM "EmploymentContracts" C
       CROSS JOIN LATERAL (VALUES ('ContractEnd', C."EndDate"), ('ProbationEnd', C."ProbationEndDate")) AS K("Kind", "TargetDate")
-      CROSS JOIN LATERAL unnest(ARRAY[30, 7, 0]) AS O("Days")
-      WHERE C."TenantId" = ${TenantId} AND C."Status" = 'Signed' AND K."TargetDate" IS NOT NULL
-        AND K."TargetDate" - ${Today}::date BETWEEN 0 AND O."Days"
-        AND NOT EXISTS (SELECT 1 FROM "ContractReminders" R WHERE R."ContractId" = C."Id" AND R."Kind" = K."Kind"
-          AND R."TargetDate" = K."TargetDate" AND R."OffsetDays" < O."Days")
-      ON CONFLICT ("ContractId", "Kind", "OffsetDays", "TargetDate") DO NOTHING
-      RETURNING "ContractId", "Kind", "OffsetDays"`)
-    await EnqueueMany(Tx, TenantId, Due.rows.map((R) => ({ Name: "NotifyContractDate", Data: R,
-      DedupeKey: `Contract:${R.ContractId}:${R.Kind}:${R.OffsetDays}` })))
+      CROSS JOIN LATERAL (SELECT min(D) AS "Days" FROM unnest(ARRAY[30, 7, 0]) AS D WHERE D >= K."TargetDate" - ${Today}::date) AS O
+      WHERE C."TenantId" = ${TenantId} AND C."Status" = 'Signed' AND K."TargetDate" >= ${Today}::date AND O."Days" IS NOT NULL
+      ON CONFLICT ("TenantId", "EmploymentId", "Kind", "OffsetDays", "TargetDate") DO NOTHING
+      RETURNING "EmploymentId", "Kind", "OffsetDays", "TargetDate"::text AS "TargetDate"`)
+    await EnqueueMany(Tx, TenantId, Due.map((R) => ({ Name: "NotifyContractDate", Data: R,
+      DedupeKey: `Contract:${R.EmploymentId}:${R.Kind}:${R.OffsetDays}:${R.TargetDate}` })))
   })
 }
 ```
 
-`Today` is the tenant's local date (`LocalToday`), never the server's UTC date. Offsets are shown fixed here for brevity; in production they come from the tenant policy. After downtime, several offsets can match at once; the dispatcher sends only the smallest per contract and kind.
+`Today` is the tenant's local date (`LocalToday`) as a `YYYY-MM-DD` string, never the server's UTC date or a JS `Date`. Each day only the smallest offset at or above the days left is inserted, so after downtime one reminder goes out, never a stale 30-day one. Offsets are fixed here for brevity; in production they come from the tenant policy. Checked on PostgreSQL 16: a second run the same day inserts nothing. `execute` returns the rows array with the postgres.js driver; node-postgres returns `{ rows }`.
 
 ## Verify
 

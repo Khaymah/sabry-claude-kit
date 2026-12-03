@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Minutes are integers (1–1,440 per entry); the sum per employee and work date ≤ 1,440, checked under a lock on the timesheet row, never only in the form.
+- Minutes are integers (1–1,440 per user-entered entry; only the system writes negative reversing entries); the sum per employee and work date ≤ 1,440, checked under a lock on the timesheet row, never only in the form.
 - `WorkDate` is a local `date`; the week is `[WeekStart, WeekStart + 7)` with `WeekStart` per tenant (default Saturday); entries for dates outside the timesheet's week → `400 VALIDATION_FAILED`.
 - An entry's project must be open on the work date and the employee a member of it on that date → else `409 PROJECT_NOT_OPEN` or `404` for a project outside the tenant or membership.
 - Status moves by conditional update (`WHERE "Status" = 'Submitted'`); the approver is the project's manager, never the employee; entries change only while the timesheet is `Draft` → else `409 TIMESHEET_NOT_DRAFT` (default code).

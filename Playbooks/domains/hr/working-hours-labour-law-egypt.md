@@ -16,13 +16,13 @@
 
 ### Minimum — always, never cut
 
-- `LabourRules (TenantId, RuleKey, ValueInt bigint, Unit, AppliesTo, EffectiveFrom date, EffectiveTo date NULL, Source, ConfirmedBy, ConfirmedAt)`; units are `Minutes`, `Days` or `Bps`, never fractional hours. Each tenant gets its own rows seeded from a platform template at onboarding (`domains/saas/tenant-onboarding.md`), so no row has a null `TenantId`.
+- `LabourRules (TenantId, RuleKey, ValueInt bigint, Unit, AppliesTo, EffectiveFrom date, EffectiveTo date NULL, Source, Note, ConfirmedBy, ConfirmedAt)`; units are `Minutes`, `Days`, `Bps`, `MinorUnits` (EGP piasters, e.g. `MinimumWageMonthlyMinor`) or `Flag` (0/1, e.g. `RepeatProbationAllowed`), never fractional hours; a rule whose answer is prose for HR (what continuing after a fixed term means) keeps the lawyer's text in `Note`. This one table also holds the HR keys other playbooks read (`ProbationMaxDays`, `PenaltyMaxDaysPerMonth`, `MinimumWageMonthlyMinor`). Each tenant gets its own rows seeded from a platform template at onboarding (`domains/saas/tenant-onboarding.md`), so no row has a null `TenantId`.
 - Non-overlap per `(TenantId, RuleKey, AppliesTo)` by an exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")` (needs `btree_gist`); a violation maps to `409 PERIOD_OVERLAP` (`backend/data/effective-dating.md`).
 - A seeded row is `ConfirmedBy IS NULL` until the owner's lawyer or HR confirms it; checks still run on unconfirmed rows, and every screen that shows a violation shows "unconfirmed rule" next to it.
 - The rule used is the one effective on the **shift date** (`domains/hr/attendance-shifts.md`), not today; no row for a needed key → `409 LABOUR_RULE_MISSING` (default code), never "no limit".
 - When several rows apply on one date (`All`, `Ramadan`, `Minor`), the most protective value wins: the smallest maximum, the largest minimum rest.
 - Worked minutes come from instants (`timestamptz`) computed in Africa/Cairo with its DST rules, minus unpaid breaks; never `End − Start` on local clock times.
-- Rule rows are edited only by a user with `Hr.LabourRules`; tenant filter on every query, UPDATE and DELETE; another tenant's rule id → `404`. Values are bounded at the edge (minutes 0–10,080, days 0–366, bps 0–100,000).
+- Rule rows are edited only by a user with `Hr.LabourRules`; tenant filter on every query, UPDATE and DELETE; another tenant's rule id → `404`. Values are bounded at the edge (minutes 0–10,080, days 0–366, bps 0–100,000, minor units 0–10^12, flag 0 or 1).
 
 ### Standard — adds
 
@@ -91,7 +91,7 @@ export function CheckWorkingTime(Week: TSegment[], Limits: TLimits): TViolation[
 }
 ```
 
-`Limits` are resolved per shift date by the caller (most protective row wins); a week that spans a rule change is checked in two parts. The caller throws `400 VALIDATION_FAILED` with the whole list as `Details`. `Map.groupBy` needs Bun 1.1+ or Node 21+.
+`Limits` are resolved per shift date by the caller (most protective row wins); a week that spans a rule change is checked in two parts. The caller throws `400 VALIDATION_FAILED` with the whole list as `Details`. `Map.groupBy` needs Node 21+ or a current Bun (checked on Bun 1.4); check your runtime version.
 
 ## Verify
 

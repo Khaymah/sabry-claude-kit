@@ -68,6 +68,7 @@ export async function ResolveManager(Tx: TTx, TenantId: string, EmploymentId: st
   const Holders = await Tx.select({ PositionId: PositionAssignments.PositionId, EmploymentId: PositionAssignments.EmploymentId, IsActing: PositionAssignments.IsActing })
     .from(PositionAssignments)
     .where(and(Active(PositionAssignments), inArray(PositionAssignments.PositionId, Ancestors), ne(PositionAssignments.EmploymentId, EmploymentId)))
+    .orderBy(asc(PositionAssignments.EffectiveFrom), asc(PositionAssignments.Id))
   for (const PositionId of Ancestors) {
     const Here = Holders.filter((H) => H.PositionId === PositionId)
     const Pick = Here.find((H) => H.IsActing) ?? Here[0]
@@ -77,7 +78,7 @@ export async function ResolveManager(Tx: TTx, TenantId: string, EmploymentId: st
 }
 ```
 
-One query for the employee's position path and one for all holders on it: the walk-up is in memory, bounded by the depth cap. The caller writes `Employees.ManagerId` for every affected employee in the same transaction.
+One query for the employee's position path and one for all holders on it: the walk-up is in memory, bounded by the depth cap. On a multi-seat position the earliest holder wins (ordered), so the answer never depends on row order. The caller writes `Employees.ManagerId` for every affected employee in the same transaction.
 
 ## Verify
 

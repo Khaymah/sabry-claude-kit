@@ -2,7 +2,7 @@
 
 - **Situation:** paid public holidays for employees (الاجازات الرسميه), the Ministry of Labour decree for the private sector, Eid dates announced days before, a holiday moved to Thursday, holidays only for Christian employees, working on a holiday (double pay or a day in lieu), a holiday inside annual leave or on the weekly rest day, a holiday announced after payroll was calculated, "العيد اتأجل يوم والمرتبات اتحسبت".
 - **Skip when:** the question is only counting working days for deadlines (`backend/data/working-days-holidays-calendar.md` owns the calendar itself); overtime multipliers in general (`domains/hr/overtime.md`).
-- **Decision:** holidays are the shared tenant calendar's `Holidays` rows (lunar ones provisional until announced), and HR adds only what pay needs: per holiday the employee groups it applies to (`All`, or a group the decree names) and, per employee, an opt-in holiday group recorded with consent and restricted visibility; attendance, leave, overtime and payroll read "is this a paid holiday for this employee" through one function as of each shift date, and working one is paid by the `LabourRules` multiplier or converted to a day in lieu (never both). A holiday added, moved or confirmed after a run was calculated marks it `Stale`; after lock, the difference is a `PayrollAdjustments` row. Which days are paid, for whom, and the work-on-holiday treatment come from the yearly decrees and are confirmed by the owner's HR or lawyer; nothing is hard-coded.
+- **Decision:** holidays are the shared tenant calendar's `Holidays` rows (lunar ones provisional until announced), and HR adds only what pay needs: per holiday the employee groups it applies to (`All`, or a group the decree names) and, per employee, an opt-in holiday group recorded with consent and restricted visibility; attendance, leave, overtime and payroll read "is this a paid holiday for this employee" through one function as of each shift date, and working one is an overtime entry in the `Holiday` category priced by the `OvertimeRates` row effective on the work date (`domains/hr/overtime.md`), stored as the premium on top of the salary that already pays the holiday ("double pay" for a monthly employee = 10,000 bps, one extra day), or converted to a day in lieu (never both). A holiday added, moved or confirmed after a run was calculated marks it `Stale`; after lock, the difference is a `PayrollAdjustments` row. Which days are paid, for whom, and the work-on-holiday treatment come from the yearly decrees and are confirmed by the owner's HR or lawyer; nothing is hard-coded.
 
 ## Levels
 
@@ -20,14 +20,14 @@
 - `HolidayGroups (TenantId, CalendarId, Day, GroupCode)`: no row means the holiday applies to everyone; rows restrict it to the listed groups.
 - An employee's holiday group is `EmployeeHolidayGroups (TenantId, EmployeeId, GroupCode, EffectiveFrom, ConsentAt)`, entered on the employee's request; it reveals religion for some groups, so it is special-category data: encrypted or kept off general profile responses, visible to HR payroll only, never to managers or in exports by default (`security/personal-data.md`, `security/privacy-law-egypt.md`).
 - `IsPaidHoliday(Employee, ShiftDate)` is the one function attendance, leave, overtime and payroll call; it reads the employee's calendar (branch or tenant), the holiday's groups and the employee's groups effective on that date.
-- Work on a holiday is paid by the `LabourRules` row `HolidayWorkMultiplierBps` effective on the work date (`domains/hr/working-hours-labour-law-egypt.md`) through the overtime holiday category, or converted to a day in lieu through the leave ledger when the policy and the employee choose it; one entry cannot be both (`domains/hr/overtime.md`).
+- Work on a holiday is an overtime entry in the `Holiday` category, priced by the `OvertimeRates` row effective on the work date (`domains/hr/overtime.md`; the lawyer enters the legal minimum there, no second rate table). A monthly salary already pays the holiday, so the row holds only the premium: legal "double pay" is 10,000 bps (one extra day's pay), not 20,000. Workers whose holiday is unpaid unless worked (daily, hourly) take the full rate from their own pay-group row. Or the entry converts to a day in lieu through the leave ledger when the policy and the employee choose it; one entry cannot be both.
 - Calendar edits require `Hr.Calendar`; tenant filter on every query, UPDATE and DELETE; another tenant's calendar or holiday id → `404`.
 
 ### Standard — adds
 
 - A holiday on the weekly rest day gives no extra day unless the policy row `HolidayOnRestDayCompensation` says so; the leave and overtime modules read the same rule.
 - A holiday inside approved annual leave is not deducted from the balance (`domains/hr/leave-balances.md`); inside sick or unpaid leave, the policy row decides.
-- Adding, moving or confirming a holiday enqueues recompute for the affected shift dates (attendance and overtime) and marks open runs covering them `Stale`; dates in locked periods produce adjustment rows for the differences (holiday premium gained or lost), with `SourceType = 'HolidayChange'` and a unique key per employee, date and pay item.
+- Adding, moving or confirming a holiday enqueues recompute for the affected shift dates (attendance and overtime) and marks open runs covering them `Stale`; dates in locked periods produce adjustment rows for the differences (holiday premium gained or lost), as `PayrollAdjustments` rows (`domains/hr/payroll-runs.md`) with `SourceType = 'HolidayChange'`, `SourceId` = the holiday row's id, `SourcePeriod` = the month of the shift date, under the shared unique `(TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod)`.
 - Lunar holidays entered provisionally in November for next year (the calendar job reminds HR); payroll for a period with a provisional holiday shows a warning on the run until it is confirmed.
 - Daily and hourly workers: whether official holidays are paid to them, and how, is a policy row the lawyer confirms (`domains/hr/daily-part-time-workers.md`).
 
@@ -42,14 +42,15 @@
 |---|---|
 | Eid al-Fitr entered provisionally 30–31 March, announced as 31 March–1 April after the March run was calculated | Rows corrected and confirmed; affected shift dates recomputed; March run `Stale` until recalculated |
 | Same change found after March was locked; a cashier worked 1 April as a normal day, now a holiday | April run (open) prices it as holiday work; any March difference becomes an adjustment row |
-| Government moves 23 July to Thursday 24 July | Holiday row moved; employees who worked the 24th as normal and the 23rd off get recomputed days; stored leave deadlines untouched |
+| Monthly basic 9,000 EGP, divisor 30 days × 8 h, works 8 hours on a paid holiday, `Holiday` premium 10,000 bps | Premium line 480 × 900,000 × 10,000 ÷ (14,400 × 10,000) = 300.00; month pays 9,300.00 |
+| Government moves Wednesday 23 July to Thursday 24 July | Holiday row moved; employees who worked the 24th as normal and the 23rd off get recomputed days; stored leave deadlines untouched |
 | Holiday falls on Friday, the weekly rest day | No extra day off and no premium unless `HolidayOnRestDayCompensation` is set |
 | Employee on 5 days annual leave spanning a holiday | 4 days deducted; the holiday is not leave |
 | Holiday restricted to the group the employee opted into; employee works it | Holiday-work premium for that employee; colleagues outside the group work it as a normal day |
 | Employee asks for a day in lieu after the premium was paid in a locked run | `409` (default `HOLIDAY_ALREADY_COMPENSATED`): one compensation per entry |
 | Manager requests the employee's holiday group | Field absent from the response; group lists are HR payroll only |
 | Tenant admin edits a holiday on another tenant's calendar id | `404` |
-| Data at 100×: 10,000 employees, a holiday moved affecting two dates | Recompute enqueued with one `EnqueueMany` for 20,000 employee-dates, deduplicated per employee and date; jobs process chunks of 500 with holidays and groups loaded once per chunk |
+| Data at 100×: 10,000 employees, a holiday moved affecting two dates | One `EnqueueMany` of 20 jobs (chunks of 500 employees, `DedupeKey` per holiday change and chunk); each job loads holidays, groups, attendance and rates for its chunk with one `inArray` query per table and writes entries with one multi-row upsert |
 | Twice / parallel: two HR users confirm the same Eid change | Unique `(CalendarId, Day)` and conditional confirm: one change, one recompute set; adjustment keys stop duplicates |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -65,14 +66,14 @@ export function IsPaidHoliday(Cal: THolidayCalendar, EmployeeGroups: { GroupCode
   return { Paid: Member, Provisional: H.IsProvisional }
 }
 
-export function HolidayWorkLine(Minutes: bigint, HourlyRateMinor: bigint, MultiplierBps: bigint, InLieu: boolean) {
+export function HolidayWorkLine(Minutes: bigint, MonthlyBaseMinor: bigint, DivisorMinutes: bigint, PremiumBps: bigint, InLieu: boolean) {
   if (InLieu) return { Kind: "DayInLieu" as const, LeaveUnits: 2n }
-  const Denominator = 60n * 10_000n
-  return { Kind: "Pay" as const, AmountMinor: (Minutes * HourlyRateMinor * MultiplierBps + Denominator / 2n) / Denominator }
+  const Denominator = DivisorMinutes * 10_000n
+  return { Kind: "Pay" as const, AmountMinor: (Minutes * MonthlyBaseMinor * PremiumBps + Denominator / 2n) / Denominator }
 }
 ```
 
-The calendar map is loaded once per chunk for the period's range, with the holiday groups joined in; `LeaveUnits: 2n` is one day in half-day units, as in `domains/hr/leave-balances.md`. The multiplier is the policy row effective on the work date, never a literal.
+The calendar map is loaded once per chunk for the period's range, with the holiday groups joined in; `LeaveUnits: 2n` is one day in half-day units, as in `domains/hr/leave-balances.md`. `PremiumBps` is the `OvertimeRates` `Holiday` row effective on the work date and `DivisorMinutes` the policy's days × hours × 60 (14,400 for 30 × 8), never literals; dividing once by the whole denominator avoids rounding an hourly rate first. A day in lieu is granted for a full day worked; part days are paid.
 
 ## Verify
 

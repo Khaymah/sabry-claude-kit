@@ -28,7 +28,7 @@
 - Seats: enrolment increments `Sessions.Enrolled` by `UPDATE … SET "Enrolled" = "Enrolled" + 1 WHERE "Enrolled" < "Seats" RETURNING`; no row → `409 SESSION_FULL` (waitlist optional); withdrawing decrements in the same transaction as the status change.
 - An employee on approved leave or rostered on another shift during the session is flagged on enrolment, not blocked unless the policy says so.
 - Mandatory training: `TrainingRequirements (TenantId, PositionId, CourseId, DueWithinDays)`; a new hire's or transferred employee's due date is the assignment date + `DueWithinDays`; compliance as of a date joins requirements, primary positions (`domains/hr/org-chart-positions.md`) and valid certifications.
-- Expiry reminders: daily job inserting `CertificationReminders (CertificationId, OffsetDays, ExpiryDate)` with a unique key, notification only when the insert succeeds; renewal by a newer certification stops them.
+- Expiry reminders: daily job inserting `CertificationReminders (TenantId, CertificationId, OffsetDays, ExpiryDate)` with unique `(TenantId, CertificationId, OffsetDays, ExpiryDate)`, notification only when the insert succeeds; renewal by a newer certification stops them.
 - Session cost is allocated to attendees for reporting by integer division with the remainder on the last attendee, so the parts sum to the cost.
 
 ### Advanced — adds
@@ -77,7 +77,7 @@ export const BondRepayable = (AmountMinor: bigint, BondMonths: bigint, ServedMon
 }
 ```
 
-A double enrolment returns the existing row without taking a second seat. `SessionError` re-reads the session with `TenantId`: missing → `404`, full → `409 SESSION_FULL`; the throw rolls back the inserted enrolment.
+A double enrolment returns the existing row without taking a second seat; re-enrolling after `Withdrawn` is a conditional update `Withdrawn → Enrolled` that takes a seat by the same conditional increment. `SessionError` re-reads the session with `TenantId`: missing → `404`, full → `409 SESSION_FULL`; the throw rolls back the inserted enrolment.
 
 ## Verify
 

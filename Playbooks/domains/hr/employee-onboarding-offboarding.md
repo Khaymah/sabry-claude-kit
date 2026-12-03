@@ -52,7 +52,7 @@
 | Laptop not returned at exit | Clearance stays open; the approver either records an override reason or approves a deduction line in the settlement, capped by policy |
 | Pre-boarding link opened after 7 days or a second time | `410` (or the project's code); a new link needs HR to issue it |
 | Data at 100×: 800 seasonal hires in one week | Imported in batches of 200, one multi-row insert of tasks per batch from cached templates, provisioning enqueued with one `EnqueueMany` per batch; codes from one counter row, taken last in each batch's short transaction |
-| Twice / parallel: "hire" double-submitted | Unique open employment and unique `(TenantId, NationalIdHash)`: one employee, one employment; the second returns the existing record |
+| Twice / parallel: "hire" double-submitted | Unique open employment and unique `(TenantId, NationalIdHash)`: one employee, one employment; the second gets `409 EMPLOYEE_EXISTS` with the existing id (or the first response when it repeats the same idempotency key, `backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

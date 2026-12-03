@@ -18,10 +18,10 @@
 
 - `PayBasis` is on the contract version (`domains/hr/contracts-probation.md`); the rate is a `CompensationItems` row (`DAILY_RATE` or `HOURLY_RATE`) effective by date (`domains/hr/salary-structures-grades.md`); the rate used is the one effective on the **work date**.
 - Quantities are integers: days in half-day units, hours in minutes; only approved `AttendanceDays` (`domains/hr/attendance-shifts.md`) or approved timesheet minutes (`domains/hr/project-timesheets.md`) count, never a number typed into the payroll screen.
-- Pay groups: `PayGroups (TenantId, Code, Frequency, PeriodAnchor)`; runs unique `(TenantId, PayGroupId, PeriodStart, RunType)`; a worker belongs to one pay group at a time (effective-dated).
-- Amount per line = quantity × rate, integer math, rounded once by the stated rule (`backend/data/money.md`); a line per rate segment when the rate changes inside the period.
+- Pay groups: `PayGroups (TenantId, Code, Frequency, PeriodAnchor)`; the run's unique key of `domains/hr/payroll-runs.md` gains `PayGroupId` (`(TenantId, PayGroupId, PeriodStart, RunType)`) and the period is the group's week or day instead of the calendar month; a worker belongs to one pay group at a time (effective-dated).
+- Amount per line = quantity × rate, integer math, rounded once per line by the stated rule (default half-up, `backend/data/money.md`): daily `HalfDays × DayRateMinor ÷ 2`, hourly `Minutes × HourRateMinor ÷ 60`; a line per rate segment and site when the rate or site changes inside the period.
 - The day or hourly rate never falls below the minimum-wage `LabourRules` row effective on the work date converted by the policy divisor → `409 SALARY_BELOW_MINIMUM`.
-- Cash payment: each payslip has one `PaymentLines` row with method `Cash` (`domains/hr/payroll-bank-files.md`) marked paid with the payer, time and a receipt (signature or thumbprint image in private storage); a second "paid" on the same line → `409 PAYMENT_ALREADY_LIVE` (default code).
+- Cash payment: each payslip has one `PaymentLines` row with method `Cash` (`domains/hr/payroll-bank-files.md`) marked paid by conditional update `WHERE "Status" = 'Sent'` with the payer, time and a receipt (signature or thumbprint image in private storage); a second "paid" on the same line → `409 PAYMENT_STATE_CONFLICT`.
 - Tenant filter and site scope on every query, UPDATE and DELETE; a supervisor records attendance only for workers assigned to their site on that date; another site's or tenant's worker id → `404`. Supervisors never see rates or totals unless the policy grants it.
 
 ### Standard — adds
@@ -42,13 +42,14 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Day rate 400 EGP until Tuesday, 450 from Wednesday; worked Saturday–Thursday | Two lines: 4 days × 400 and 2 days × 450, each with its date range |
-| Half day on Thursday | One half-day unit (1 of 2) × day rate, rounded once |
+| Day rate 400 EGP until Tuesday, 450 from Wednesday; worked Saturday–Thursday | Two lines: 4 days × 400 = 1,600.00 and 2 days × 450 = 900.00; net before deductions 2,500.00 |
+| Half day on Thursday at a day rate of 412.75 | 1 half-day unit: 41,275 ÷ 2 = 20,637.5 → 206.38 (half-up, once) |
+| Hourly worker, 52.50 an hour, 440 minutes | 440 × 5,250 ÷ 60 = 38,500 → 385.00 |
 | Worker on site A Sunday–Tuesday and site B Wednesday–Thursday | One payslip; day lines carry their site for costing; each supervisor saw only their days |
 | Supervisor enters 14 hours for a worker on one day, daily maximum 600 minutes | `400 VALIDATION_FAILED` on that day unless approved as overtime |
-| Week 27 March – 2 April paid on 3 April | Taxed and insured in April per the default method, or as the accountant's row says |
+| Week 27 March – 2 April paid on 3 April | Taxed in April (month of the pay date, the default method) unless the accountant's row says otherwise; insurance per the accountant's row for this category |
 | Day rate below the minimum-wage row converted to a day | `409 SALARY_BELOW_MINIMUM` on saving the rate |
-| Cash sheet marked paid twice for the same worker | Second attempt `409 PAYMENT_ALREADY_LIVE`; one receipt |
+| Cash sheet marked paid twice for the same worker | Second attempt `409 PAYMENT_STATE_CONFLICT`; one receipt |
 | Attendance for Monday corrected after the week's run was locked | Adjustment row consumed by next week's run |
 | Supervisor of site A opens the attendance sheet of site B, or of another tenant | `404` |
 | Data at 100×: 3,000 seasonal workers paid weekly, 18,000 worker-days a week | Quantities from one `GROUP BY EmploymentId, rate segment` over `AttendanceDays` on `(TenantId, ShiftDate)`; rates for the chunk loaded with one `inArray`; lines written by one multi-row upsert per chunk of 500 |
@@ -75,7 +76,7 @@ export function DailyLines(Days: TWorkDay[], Rates: TRate[]) {
 }
 ```
 
-One line per rate segment and site; half-day units times the day rate, divided by two with half-up rounding once per line. Missing rate data fails the employee's calculation loudly, as the run model requires.
+One line per rate segment and site; half-day units times the day rate, divided by two with half-up rounding once per line. `From` and `To` are the first and last day of that segment and site, so a line may skip days spent at another site; the days themselves stay on the attendance rows. Missing rate data fails the employee's calculation loudly, as the run model requires.
 
 ## Verify
 

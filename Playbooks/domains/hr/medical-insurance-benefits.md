@@ -2,7 +2,7 @@
 
 - **Situation:** private group medical insurance for employees, tiers or classes by grade, adding a spouse or a newborn, the employee's share deducted from salary, the insurer's monthly member list, plan renewal with new premiums, leaving mid-month, other benefits (life insurance, transport, mobile), "التأمين الطبي", "اضافة ابني على التأمين", "قسط التأمين اتخصم غلط".
 - **Skip when:** the insurer bills one lump sum and the company deducts nothing and tracks no members; or the topic is the state social insurance (`domains/hr/social-insurance-egypt.md`) or medical claims handled by a clinic (`domains/healthcare/insurance-claims.md`).
-- **Decision:** a benefit is a versioned `BenefitPlans` row (provider, tier, premium per member type and period, employer and employee shares in basis points, effective range) and coverage is effective-dated `BenefitEnrollments` per employment and per covered person (employee or dependent); payroll reads enrollments as of each day of the period and writes the employee's share as a deduction line and the employer's cost as an `EmployerContribution` line, both with `PayItems` flags for tax and insurance confirmed by the owner's accountant; any change dated into a locked period is a `PayrollAdjustments` row. Statutory health contributions (the Universal Health Insurance Law, No. 2 of 2018, where rolled out) are a separate dated rule table entered by the accountant. Tier names, windows and codes are defaults when the project has none; the owner's rules win.
+- **Decision:** a benefit is a versioned `BenefitPlans` row (provider, tier, premium per member type and period, employer and employee shares in basis points, effective range) and coverage is effective-dated `BenefitEnrollments` per employment and per covered person (employee or dependent); payroll reads enrollments as of each day of the period and writes the employee's share as a deduction line and the employer's cost as an `EmployerContribution` line, both with `PayItems` flags for tax and insurance confirmed by the owner's accountant; any change dated into a locked period is a `PayrollAdjustments` row per month and pay item (`domains/hr/payroll-runs.md`, `SourceType = 'BenefitEnrollment'`). Statutory health contributions (the Universal Health Insurance Law, No. 2 of 2018, where rolled out) are a separate dated rule table entered by the accountant. Tier names, windows and codes are defaults when the project has none; the owner's rules win.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Premiums are integer minor units per member per month; shares are basis points that sum to 10,000; the employee share is computed by integer math and rounded once per member line by the stated rule (`backend/data/money.md`).
+- Premiums are integer minor units per member per month; shares are basis points that sum to 10,000; the member's cost and the employee share are each computed from the unrounded premium × days by integer math and rounded once (default half-up); the employer line is cost minus employee share, so the two always sum to the cost (`backend/data/money.md`).
 - `BenefitEnrollments (TenantId, EmploymentId, PersonId, PlanId, BenefitType, MemberType, EffectiveFrom, EffectiveTo)` with `EXCLUDE USING gist ("TenantId" WITH =, "PersonId" WITH =, "BenefitType" WITH =, daterange("EffectiveFrom", "EffectiveTo") WITH &&)` (needs `btree_gist`): one plan of a type per person at a time; a violation is `409 PERIOD_OVERLAP`.
 - Health data stays with the insurer: HR stores enrollment, member type, dates and the insurer's card number (encrypted, `security/personal-data.md`), never diagnoses or claims.
 - Dependents (`BenefitDependents`: name, relation, birth date, national ID encrypted with its keyed hash) are visible to HR benefits staff and the employee only; line managers never see them. Another employee's or tenant's dependent id → `404`.
@@ -43,15 +43,16 @@
 | Case | Expected behaviour |
 |---|---|
 | Newborn added on 25 March, born on 5 March, plan uses daily pro-rata, March run open | Coverage from 5 March; the March run includes 27 days of the dependent's share |
-| Same newborn added in May after March and April were locked | Enrollment from 5 March; March and April differences become two adjustment rows consumed by May's run |
+| Same newborn added in May after March and April were locked | Enrollment from 5 March; March and April employee-share differences become two adjustment rows (`SourcePeriod` 1 March, 1 April, unique `(TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod)`) consumed by May's run |
 | Spouse requested 70 days after the marriage, window 30 days | `409 BENEFIT_WINDOW_CLOSED` unless HR records an override with the insurer's acceptance |
 | Renewal on 1 January with new premiums | December payslips use the old version, January the new; no premium edited |
 | Employee leaves on the 12th, plan covers to month end | Enrollment ends at month end; the share for the remaining days goes into the settlement per the plan rule |
 | Premium of 1,000.00 EGP with 2,500 bps employee share for 3 members | Each member line 250.00; rounding per line, totals are sums of lines |
+| Member premium 1,000.00, covered 27 of 31 days (daily pro-rata), 2,500 bps employee share | Cost 870.97, employee 217.74, employer 653.23 |
 | Two enrollments for one person in the same plan type overlapping | `409 PERIOD_OVERLAP` from the exclusion constraint |
 | Line manager calls the dependents endpoint for a team member | `404` |
 | Data at 100×: 10,000 employees, 25,000 covered persons, monthly payroll | Enrollments for a chunk of 500 employments loaded with one `inArray` query and `daterange && period` on a gist index; plans loaded once per run; census built by one query per tenant |
-| Twice / parallel: HR double-submits adding the same dependent | Unique `(TenantId, EmploymentId, NationalIdHash)` on dependents plus the exclusion on enrollment: one row, the second returns it |
+| Twice / parallel: HR double-submits adding the same dependent | Unique `(TenantId, EmploymentId, NationalIdHash)` on dependents (a newborn without a national ID yet is deduped by the request's idempotency key) plus the exclusion on enrollment: one row, the second returns it |
 | Twice / parallel: the renewal job runs twice | Closing and opening are conditional (`WHERE "PlanId" = $old AND "EffectiveTo" IS NULL`): one move per person |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -63,8 +64,9 @@ export function BenefitLines(Plan: { MonthlyPremiumMinor: Record<string, bigint>
   return Members.map((M) => {
     const Premium = Plan.MonthlyPremiumMinor[M.MemberType]
     if (Premium === undefined) throw new AppError("BENEFIT_PLAN_MISSING", 409, { MemberType: M.MemberType })
-    const Cost = Plan.ProRata === "FullMonth" ? Premium : (Premium * BigInt(M.Days) + BigInt(M.DaysInMonth) / 2n) / BigInt(M.DaysInMonth)
-    const EmployeeShare = (Cost * Plan.EmployeeShareBps + 5_000n) / 10_000n
+    const [Days, Of] = Plan.ProRata === "FullMonth" ? [1n, 1n] : [BigInt(M.Days), BigInt(M.DaysInMonth)]
+    const Cost = (Premium * Days * 2n + Of) / (Of * 2n)
+    const EmployeeShare = (Premium * Days * Plan.EmployeeShareBps * 2n + Of * 10_000n) / (Of * 20_000n)
     return [
       { PayItemCode: "MEDICAL_EMPLOYEE", Kind: "Deduction", PersonId: M.PersonId, Quantity: M.Days, AmountMinor: EmployeeShare },
       { PayItemCode: "MEDICAL_EMPLOYER", Kind: "EmployerContribution", PersonId: M.PersonId, Quantity: M.Days, AmountMinor: Cost - EmployeeShare },

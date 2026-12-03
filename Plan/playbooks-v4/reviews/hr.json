@@ -1,0 +1,96 @@
+{
+ "changed": [
+  "domains/hr/bonuses-commissions.md",
+  "domains/hr/contracts-probation.md",
+  "domains/hr/daily-part-time-workers.md",
+  "domains/hr/employee-onboarding-offboarding.md",
+  "domains/hr/medical-insurance-benefits.md",
+  "domains/hr/official-holidays-egypt.md",
+  "domains/hr/org-chart-positions.md",
+  "domains/hr/payroll-bank-files.md",
+  "domains/hr/penalties-deductions.md",
+  "domains/hr/performance-reviews.md",
+  "domains/hr/project-timesheets.md",
+  "domains/hr/salary-structures-grades.md",
+  "domains/hr/shift-rosters.md",
+  "domains/hr/training-records.md",
+  "domains/hr/working-hours-labour-law-egypt.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/hr/salary-structures-grades.md",
+   "was": "Same-date second change 'replaces the future row' while code hit the exclusion; insert with no covering row got EffectiveTo NULL and overlapped later scheduled rows; retro Amount 'computed with that month's tax versions' (muddled)",
+   "now": "Same EffectiveFrom -> 409 PERIOD_OVERLAP (cancel a not-yet-covered change first); new row ends at covering row's end or next scheduled start; retro adjustment = gross difference per month and pay item, pro-rated, signed, SourcePeriod NOT NULL; edge rows with computed figures (2,903.23 + 8,516.13; three x +2,000.00)"
+  },
+  {
+   "file": "domains/hr/official-holidays-egypt.md",
+   "was": "Holiday work priced by a second rate source (LabourRules HolidayWorkMultiplierBps) and multiplier applied to full hourly pay on top of a salary that already pays the holiday (double counted); 20,000 outbox jobs; adjustment key collided across employees",
+   "now": "OvertimeRates Holiday row from overtime.md is the only source and holds the premium (legal double pay = 10,000 bps for monthly staff); single rounding from monthly base / divisor minutes; worked example 300.00; 20 chunk jobs; key includes EmployeeId"
+  },
+  {
+   "file": "domains/hr/penalties-deductions.md",
+   "was": "Half-day units but a 'quarter day' rule; occurrence counted from approved actions yet parallel proposals claimed 1 and 2; 'positive reversing adjustment'; unique (SourceType, SourceId)",
+   "now": "QuarterDays units, PenaltyAmount half-up formula (75.00 quarter day, 1,500.00/600.00 cap example); occurrence assigned at approval under employment lock; reversal = negated deduction with its own SourceType; shared adjustment key; DiscoveredAt for time bar"
+  },
+  {
+   "file": "domains/hr/bonuses-commissions.md",
+   "was": "ne(EmployeeId, Ctx.EmployeeId) matches no row when approver has no EmployeeId; vague VAT/tier/split rows; optional '>' boundary the code did not support; clawback cap from an undefined LabourRules key",
+   "now": "Predicate skipped when no EmployeeId; tiers inclusive >= (above X stored as X+1 piaster); concrete rows (52,631.58/35,087.72; 13,000/18,000; split 33.33/33.33/33.35; -1,500 with 1,000 cap); clawback uses payroll-loans MaxDeductionBps"
+  },
+  {
+   "file": "domains/hr/payroll-bank-files.md",
+   "was": "Run status 'Sent' does not exist in payroll-runs; batch unique key blocked a second repayment batch; lines inserted as Sent before release; ValidIban lacked QA/BH/OM",
+   "now": "Run stays Locked until all lines Paid; partial unique WHERE BatchKind='Regular'; lines Generated -> Sent on release, marking paid twice -> 409 PAYMENT_STATE_CONFLICT; net-zero payslips get no line; IBAN table + QA 29, BH 22, OM 23 (tested); drizzle cause.code and no raw error logging"
+  },
+  {
+   "file": "domains/hr/shift-rosters.md",
+   "was": "Version used both as optimistic counter and publish number (unique conflict); two drafts could both publish; one outbox job per shift (62,000 rows, over bind-param limit); upsert chunk of 500 employees x 31 days over 65,535 params",
+   "now": "RowVersion for saves, Version for publishes; supersede first + partial unique on Published (tested with two concurrent sessions); jobs per 500-employee chunk and one notice per employee; 5,000-row chunks"
+  },
+  {
+   "file": "domains/hr/contracts-probation.md",
+   "was": "Reminder SQL inserted several offsets after downtime and keyed by ContractId (amendments re-sent reminders); .rows on postgres.js; DedupeKey without date blocked re-armed reminders",
+   "now": "Inserts only the nearest offset at or above days left, keyed by (TenantId, EmploymentId, Kind, OffsetDays, TargetDate), DedupeKey includes TargetDate; run on PG16"
+  },
+  {
+   "file": "domains/hr/medical-insurance-benefits.md",
+   "was": "Employee share rounded from an already rounded pro-rata cost; newborn dedupe relied on a nullable NationalIdHash",
+   "now": "Cost and share each rounded once from unrounded premium x days; worked row 870.97 / 217.74 / 653.23; idempotency key for dependents without national id; adjustment SourceType and key"
+  },
+  {
+   "file": "domains/hr/daily-part-time-workers.md",
+   "was": "Cash double-pay code reused PAYMENT_ALREADY_LIVE; 'insured in April' asserted; no worked amounts",
+   "now": "409 PAYMENT_STATE_CONFLICT via conditional update; insurance per accountant row; rows with 1,600 + 900, half day 206.38, hourly 385.00; run unique key gains PayGroupId"
+  },
+  {
+   "file": "domains/hr/working-hours-labour-law-egypt.md",
+   "was": "LabourRules units could not hold the minimum wage or yes/no rules other HR files store there; Map.groupBy version claim",
+   "now": "Units MinorUnits and Flag plus Note; lists the HR keys stored there; groupBy claim softened (checked on Bun 1.4)"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private dir, port 56173, stopped): contracts reminder INSERT...SELECT with LATERAL min offset, run twice and next day",
+  "PG16: CompensationItems exclusion constraint with open-ended daterange",
+  "PG16: PaymentBatches partial unique + ON CONFLICT DO NOTHING without target; PaymentLines live-line partial unique (23505)",
+  "PG16: two concurrent roster publishes with supersede-first + partial unique on Published (second gets 23505)",
+  "PG16: Africa/Cairo DST shift lengths 420/540 minutes",
+  "Bun 1.4.4: TieredCommission, PenaltyAmount, CapPenalties, DailyLines, benefit share formula, holiday premium, ValidIban on registry examples for EG/SA/AE/KW/QA/BH/OM plus negative cases, CheckWorkingTime edge rows, retro pro-rata and VAT base figures",
+  "drizzle-orm 0.45.4 typings: execute<T>() generic and select().for() exist",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 tests OK",
+  "Not run: Hono routes and full Drizzle transactions (no schema project); employee-self-service and hr-letters examples read only"
+ ],
+ "outside": [
+  "domains/hr/payroll-runs.md: define PayrollAdjustments source columns SourceType, SourceId, SourcePeriod (NOT NULL) and unique (TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod); state Amount is bigint minor units signed in the pay item's direction; add PayGroupId to the run unique key for weekly/daily pay groups (followup hr line 44)",
+  "domains/hr/overtime.md: say the Holiday category multiplier is the premium on top of a monthly salary that already pays the holiday (double pay = 10,000 bps), full rate for daily/hourly workers; HolidayWorkLine/OvertimeAmount should divide once from monthly base / divisor minutes instead of rounding an hourly rate first",
+  "domains/egypt/bank-accounts-iban.md: uses 400 IBAN_INVALID while the cross-kit rule and payroll-bank-files use 400 VALIDATION_FAILED; its note that ValidIban holds only EG/SA/AE/KW is now outdated (QA, BH, OM added)",
+  "domains/hr/payroll-loans.md: MaxDeductionBps cap is now also used by commission clawback; consider one shared deduction-cap policy name",
+  "Existing HR files citing Law 12/2003 (followup hr line 44) are outside this group"
+ ],
+ "owner": [
+  "Labour Law 14/2025 values: maximum probation, repeat probation, penalty cap per month and time bar, holiday work premium, minimum wage and which items count, fixed-term continuation meaning: lawyer to confirm each LabourRules/OvertimeRates row",
+  "Whether recovering paid commission (clawback) and training-bond repayment are lawful and their caps: lawyer",
+  "Tax and social insurance on retro pay differences and on weekly daily-worker pay (month of pay date vs annualised): accountant",
+  "Universal Health Insurance contribution rows and whether medical benefits are taxable in kind: accountant"
+ ],
+ "routes": []
+}

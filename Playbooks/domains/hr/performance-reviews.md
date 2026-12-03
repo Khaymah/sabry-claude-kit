@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ReviewCycles (TenantId, Name, CutoffDate, FormVersionId, Status)`; launch creates `Reviews (TenantId, CycleId, EmploymentId, ReviewerEmploymentId, FormVersionId, Stage, Version)` unique `(CycleId, EmploymentId)`, from employments active on the cut-off date and the manager resolved as of that date (`domains/hr/org-chart-positions.md`).
+- `ReviewCycles (TenantId, Name, CutoffDate, FormVersionId, Status)`; launch creates `Reviews (TenantId, CycleId, EmploymentId, ReviewerEmploymentId, FormVersionId, Stage, Version)` unique `(TenantId, CycleId, EmploymentId)`, from employments active on the cut-off date and the manager resolved as of that date (`domains/hr/org-chart-positions.md`).
 - Ratings are integers within the form's scale (for example 1–5), validated at the edge; goal weights are basis points that sum to 10,000; the overall score is computed by the server with one stated rounding rule, never sent by the client.
 - Stage moves are conditional updates (`WHERE "Stage" = $from AND "Version" = $v`); no row → `409 REVIEW_STAGE_CONFLICT` (default code) with the current stage.
 - The employee writes only the self-review section in `SelfReview`; the reviewer writes only the manager section in `ManagerReview`; nobody reviews themselves (a manager's own review goes to their manager).
@@ -52,7 +52,7 @@
 | Released review needs a correction | Version n+1 with reason; employee notified; the old version kept for HR |
 | Data at 100×: 20,000 employees in one cycle | Launch inserts reviews with one `INSERT … SELECT` from employments and resolved managers; inboxes read by index `(TenantId, ReviewerEmploymentId, Stage)` keyset-paginated; dashboards from one `GROUP BY Stage` |
 | Twice / parallel: manager saves the review in two tabs | Second save with the old `Version` → `409 REVIEW_STAGE_CONFLICT`; no silent overwrite |
-| Twice / parallel: "launch cycle" clicked twice | Conditional `Status = 'Draft'` update plus unique `(CycleId, EmploymentId)`: one set of reviews |
+| Twice / parallel: "launch cycle" clicked twice | Conditional `Status = 'Draft'` update plus unique `(TenantId, CycleId, EmploymentId)`: one set of reviews |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -61,8 +61,8 @@ export function OverallScore(Goals: { WeightBps: bigint; Rating: bigint }[], Sca
   const Total = Goals.reduce((S, G) => S + G.WeightBps, 0n)
   if (Total !== 10_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Goals", Code: "weights_sum", Params: { Expected: 10_000 } }])
   if (Goals.some((G) => G.Rating < 1n || G.Rating > ScaleMax)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Goals", Code: "rating_range", Params: { Min: 1, Max: Number(ScaleMax) } }])
-  const Hundredths = Goals.reduce((S, G) => S + G.Rating * G.WeightBps, 0n)
-  return (Hundredths + 50n) / 100n
+  const Scaled = Goals.reduce((S, G) => S + G.Rating * G.WeightBps, 0n)
+  return (Scaled + 50n) / 100n
 }
 
 export async function SubmitManagerReview(Ctx: TCtx, ReviewId: string, Version: number) {
@@ -78,7 +78,7 @@ export async function SubmitManagerReview(Ctx: TCtx, ReviewId: string, Version: 
 }
 ```
 
-`OverallScore` returns the score in hundredths of a rating point (`375n` = 3.75), rounded half-up once. The reviewer check is inside the `WHERE`, so another manager's attempt finds nothing and gets `404`.
+`OverallScore` returns the score in hundredths of a rating point, rounded half-up once: weights 5,000 / 3,000 / 2,000 with ratings 4 / 3 / 4 give 37,000 → `370n` = 3.70. The reviewer check is inside the `WHERE`, so another manager's attempt finds nothing and gets `404`.
 
 ## Verify
 

@@ -18,10 +18,10 @@
 
 - Generating a file for a run that is not `Locked` → `409 PAYROLL_STATE_CONFLICT`; the file is built from stored payslip nets, never recalculated.
 - `PaymentLines (TenantId, BatchId, PayslipId, EmploymentId, Method, AccountSnapshotEncrypted, AccountLast4, AmountMinor, Status)` with a partial unique index `(TenantId, PayslipId) WHERE "Status" <> 'Rejected'`: one live payment per payslip.
-- `PaymentBatches` unique `(TenantId, RunId, RunVersion, BankCode, BatchKind)`; regenerating returns the stored file (same `Sha256`), never a new one with new references.
+- `PaymentBatches` unique `(TenantId, RunId, RunVersion, BankCode) WHERE "BatchKind" = 'Regular'`; regenerating returns the stored file (same `Sha256`), never a new one with new references. `Repayment` batches are many per run, keyed by the request's idempotency key. A payslip with net zero gets no line.
 - Control totals: header line count and total = the batch's lines = the run's net for that bank; any mismatch fails generation with `409 BANK_FILE_TOTAL_MISMATCH` (default code) and no file is stored.
 - Account numbers are encrypted (`security/personal-data.md`), shown masked (last 4), never logged, never in URLs, error messages or notifications. Files live in private storage, downloaded through a short-lived signed URL after a `Payroll.Pay` check, each download audited; never emailed as an attachment.
-- IBAN validated at the edge: Egyptian IBANs are `EG` + 27 characters (29 in total) passing the ISO 13616 mod-97 check; other countries per their length table → else `400 VALIDATION_FAILED`.
+- IBAN validated at the edge by the shared `ValidIban` below (this file owns it): length from the country table (`EG` 29 characters), then the ISO 13616 mod-97 check → else `400 VALIDATION_FAILED`, never echoing the value. An unknown country is rejected, not passed.
 - Tenant filter in every query, UPDATE and DELETE; another tenant's run, batch or line id → `404`.
 
 ### Standard — adds
@@ -30,7 +30,7 @@
 - The same `IbanHash` on two employees of the tenant is flagged for review before approval (a common fraud signal).
 - Each bank has a format adapter with a version (`CIB-v3`, `NBE-v2`): fixed-width or CSV per the bank's specification, Latin or Arabic name fields as the bank requires, every text field stripped of the delimiter, quotes and leading `=+-@` (`security/csv-formula-injection.md`), amounts in the unit the spec states.
 - Maker-checker: one user with `Payroll.Pay` generates, a different one releases (uploads or marks uploaded); generation and release are audited (`backend/data/audit-log.md`).
-- Bank results (return file or manual entry) set lines `Paid` or `Rejected` with the reason by conditional update from `Sent`; the run becomes `Paid` when every line is `Paid`.
+- Lines are `Generated` until the checker releases the batch, then `Sent`. Bank results (return file or manual entry) set lines `Paid` or `Rejected` with the reason by conditional update `WHERE "Status" = 'Sent'`; a line no longer `Sent` → `409 PAYMENT_STATE_CONFLICT` with its current status. The run moves `Locked → Paid` (`domains/hr/payroll-runs.md`) when every line is `Paid`.
 - A rejected line is re-paid in a `Repayment` batch only after its account was corrected and approved; cash and wallet lines follow the same states, cash with a signed receipt per line.
 
 ### Advanced — adds
@@ -46,18 +46,20 @@
 | Generate clicked twice, or the job retried after a crash | Same batch row and stored file with the same `Sha256`; no second file |
 | Employee changes IBAN the day before payday | Change `Pending` or cooling off; this file pays the old account; the line snapshot shows which |
 | Two employees submit the same IBAN | Second change flagged for review before approval |
-| Bank rejects 12 of 3,000 lines (closed accounts) | Those lines `Rejected` with reasons; run stays `Sent`, not `Paid`; repayment batch after account fixes |
+| Bank rejects 12 of 3,000 lines (closed accounts) | Those lines `Rejected` with reasons; the run stays `Locked`, not `Paid`; a repayment batch for those 12 after their accounts are fixed |
+| Bank return file replayed, or a line marked paid twice | Conditional update from `Sent`: the second gets `409 PAYMENT_STATE_CONFLICT`; nothing paid twice |
 | Repayment batch generated while the original line is still `Sent` | Partial unique index on live lines → `409 PAYMENT_ALREADY_LIVE` |
 | Employee name contains `=HYPERLINK(` or the delimiter | Stripped by the adapter; the file parses with the right column count |
 | IBAN `EG380019000500000000263180002` with one digit changed | Mod-97 fails → `400 VALIDATION_FAILED` |
 | Payroll clerk of tenant A requests the download URL of tenant B's batch | `404`; no URL minted |
+| Run net 4,100,000.00 for bank X, lines sum to 4,099,999.99 | `409 BANK_FILE_TOTAL_MISMATCH`; no batch or file stored |
 | Data at 100×: 50,000 employees, one run, four banks | Lines written by multi-row inserts per chunk of 1,000; files streamed to storage (`quality/performance/file-io-streaming.md`), never built in memory as one string; lines read by index `(TenantId, BatchId)` |
 | Twice / parallel: two clerks generate files for the same run and bank at once | Unique batch key: one batch; the other request returns it |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const IBAN_LENGTH: Record<string, number> = { EG: 29, SA: 24, AE: 23, KW: 30 }
+const IBAN_LENGTH: Record<string, number> = { EG: 29, SA: 24, AE: 23, KW: 30, QA: 29, BH: 22, OM: 23 }
 
 export function ValidIban(Raw: string) {
   const Iban = Raw.replace(/\s+/g, "").toUpperCase()
@@ -77,13 +79,13 @@ export async function CreateBatch(Tx: TTx, TenantId: string, Run: TLockedRun, Ba
   const [Batch] = await Tx.insert(PaymentBatches).values({ TenantId, RunId: Run.Id, RunVersion: Run.Version, BankCode, BatchKind: "Regular",
     LineCount: Lines.length, TotalMinor: Total, Status: "Generated" }).onConflictDoNothing().returning()
   if (!Batch) return ExistingBatch(Tx, TenantId, Run, BankCode)
-  for (const Chunk of ChunkOf(Lines, 1_000)) await Tx.insert(PaymentLines).values(Chunk.map((L) => ({ ...L, TenantId, BatchId: Batch.Id, Status: "Sent" })))
+  for (const Chunk of ChunkOf(Lines, 1_000)) await Tx.insert(PaymentLines).values(Chunk.map((L) => ({ ...L, TenantId, BatchId: Batch.Id, Status: "Generated" })))
   await Enqueue(Tx, TenantId, "RenderBankFile", { BatchId: Batch.Id }, `BankFile:${Batch.Id}`)
   return Batch
 }
 ```
 
-A unique violation on `PaymentLines` (a payslip already live in another batch) rolls back the batch with `409 PAYMENT_ALREADY_LIVE`. `RenderBankFile` streams the adapter's output to private storage and stores its `Sha256`; a re-run writes the identical file.
+`Lines` holds only payslips with net above zero, built from the locked payslips and the account active on the run's pay date. A unique violation on `PaymentLines` (a payslip already live in another batch) rolls back the batch with `409 PAYMENT_ALREADY_LIVE`; the error mapper reads the PostgreSQL code from `err.cause?.code ?? err.code` (drizzle 0.44+ wraps driver errors) and never logs the raw error, whose message carries the bound IBAN values. `RenderBankFile` streams the adapter's output to private storage and stores its `Sha256`; a re-run writes the identical file.
 
 ## Verify
 

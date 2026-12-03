@@ -227,3 +227,12 @@
 - (rv:integ2) quality/reliability/timeouts-retries.md: OutboundFetch 'Retries' means attempts (Retries: 1 = no retry); naming is misleading
 - (rv:integ2) OWNER: provider-switching.md: default 180-day card chargeback window before retiring a gateway: confirm with the acquirer contract
 - (rv:integ2) OWNER: corporate-bank-payment-files.md: bank weekend days and cut-off times per bank
+- (rv:hr) domains/hr/payroll-runs.md: define PayrollAdjustments source columns SourceType, SourceId, SourcePeriod (NOT NULL) and unique (TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod); state Amount is bigint minor units signed in the pay item's direction; add PayGroupId to the run unique key for weekly/daily pay groups (followup hr line 44)
+- (rv:hr) domains/hr/overtime.md: say the Holiday category multiplier is the premium on top of a monthly salary that already pays the holiday (double pay = 10,000 bps), full rate for daily/hourly workers; HolidayWorkLine/OvertimeAmount should divide once from monthly base / divisor minutes instead of rounding an hourly rate first
+- (rv:hr) domains/egypt/bank-accounts-iban.md: uses 400 IBAN_INVALID while the cross-kit rule and payroll-bank-files use 400 VALIDATION_FAILED; its note that ValidIban holds only EG/SA/AE/KW is now outdated (QA, BH, OM added)
+- (rv:hr) domains/hr/payroll-loans.md: MaxDeductionBps cap is now also used by commission clawback; consider one shared deduction-cap policy name
+- (rv:hr) Existing HR files citing Law 12/2003 (followup hr line 44) are outside this group
+- (rv:hr) OWNER: Labour Law 14/2025 values: maximum probation, repeat probation, penalty cap per month and time bar, holiday work premium, minimum wage and which items count, fixed-term continuation meaning: lawyer to confirm each LabourRules/OvertimeRates row
+- (rv:hr) OWNER: Whether recovering paid commission (clawback) and training-bond repayment are lawful and their caps: lawyer
+- (rv:hr) OWNER: Tax and social insurance on retro pay differences and on weekly daily-worker pay (month of pay date vs annualised): accountant
+- (rv:hr) OWNER: Universal Health Insurance contribution rows and whether medical benefits are taxable in kind: accountant
