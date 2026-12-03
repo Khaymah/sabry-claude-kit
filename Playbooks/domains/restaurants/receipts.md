@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ReceiptCounters (TenantId, BranchId, Period, Last)`; close runs `UPDATE … SET "Last" = "Last" + 1 … RETURNING "Last"` in its transaction; never `MAX(Number) + 1` (`domains/billing/vat-egypt.md`). Unique `(BranchId, Period, Number)`.
+- `ReceiptCounters (TenantId, BranchId, Period, Last)` with primary key `(BranchId, Period)`; close runs `UPDATE … SET "Last" = "Last" + 1 … RETURNING "Last"` in its transaction; never `MAX(Number) + 1` (`domains/billing/vat-egypt.md`). `Orders.ReceiptNo` is unique per tenant.
 - Number format default `<BranchCode>-<YYYY>-<Seq>` (e.g. `NC01-2026-000154`), reset yearly; the period is the business date's year in `Africa/Cairo`.
 - A receipt shows only stored data: order lines with name and price snapshots, service, VAT, total, tenders, change, cashier, table, business date and closed time.
 - Printing never blocks the close: the close commits, then a print job is queued (`backend/reliability/background-jobs.md`).
@@ -33,7 +33,8 @@
 ### Advanced — adds
 
 - Offline numbering: each device reserves a block (`ReceiptBlocks (DeviceId, From, To)`) while online; offline closes take the next number from the block; unused numbers are reported as `Unused` when the block is returned, so gaps are explained (`domains/restaurants/offline-pos.md`).
-- Egyptian e-receipt (verify against the current ETA B2C e-receipt documentation before building): each receipt is submitted with its UUID, previous-receipt UUID chain per POS, and the authority's QR printed on the receipt; submissions are queued and idempotent by receipt UUID.
+- Egyptian e-receipt (ETA B2C): whether the business must submit, from which date, and the exact fields, signing, POS registration and QR content come from the current ETA e-receipt documentation and the owner's accountant, never from this file. The engineering shape that holds whatever the spec: the document is built from the stored snapshot, submitted by an idempotent background job keyed by the receipt's own id, the authority's response is stored raw with its status, and a rejected receipt is fixed and resubmitted, never dropped.
+- Keep e-receipt rules in a dated settings row (`FiscalRules (EffectiveFrom, Mode, Notes)`) so a rule change applies to receipts closed after its date only.
 
 ## Edge cases
 
@@ -47,6 +48,7 @@
 | Menu item renamed after the sale; customer asks for a reprint | Reprint shows the stored old name and price |
 | Order closed at 00:20 on Jan 1 with the shift opened Dec 31 | Period from the business date: number in the old year's series |
 | 58 mm printer and a 40-character Arabic name | Wrapped to two lines within 384 px; price column unaffected |
+| E-receipt submission rejected by the authority | Receipt stays printed; submission marked `Rejected` with the raw response; staff fix and resubmit with the same receipt id |
 | Data at 100×: 300 branches × 2,000 receipts a day | One counter row per branch per period, so no cross-branch contention; rendering happens in the print agent, not the API |
 | Twice / parallel: close retried after a timeout | The order already has a number; the retry returns it and does not increment the counter |
 
@@ -62,7 +64,7 @@ export async function AssignReceiptNumber(Tx: TTx, TenantId: string, BranchId: s
     .returning({ Last: ReceiptCounters.Last })
   const [Branch] = await Tx.select({ Code: Branches.Code }).from(Branches).where(and(eq(Branches.TenantId, TenantId), eq(Branches.Id, BranchId)))
   const ReceiptNo = `${Branch.Code}-${Period}-${String(Counter.Last).padStart(6, "0")}`
-  await Tx.update(Orders).set({ ReceiptNo }).where(eq(Orders.Id, OrderId))
+  await Tx.update(Orders).set({ ReceiptNo }).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId)))
   return ReceiptNo
 }
 ```

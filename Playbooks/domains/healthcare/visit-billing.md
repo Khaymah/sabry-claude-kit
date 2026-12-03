@@ -25,10 +25,10 @@
 
 - Invoice status derived from sums: `Open` (nothing paid), `PartiallyPaid`, `Paid`, `Void`. Set in the same transaction as the payment, under `SELECT … FOR UPDATE` of the invoice.
 - Lines can be added while the visit is open (the doctor adds an X-ray); after the visit is `Completed` and the invoice `Paid`, changes are a credit note or an extra invoice, never an edit.
-- Discounts: per-line or invoice-level, as basis points or a fixed amount, with a reason. Each role has a maximum (`Reception` 0, `Doctor` 2,000 bps, `Admin` unlimited by default); above it → 403 `DISCOUNT_LIMIT`. The approver is stored on the discount.
+- Discounts: per-line or invoice-level, as basis points or a fixed amount, with a reason. Each role has a maximum the owner sets (example policy: `Reception` 0, `Doctor` 2,000 bps, `Admin` unlimited); above it → 403 `DISCOUNT_LIMIT`. The approver is stored on the discount.
 - Cancelling a visit before any service is rendered voids the invoice if nothing is paid; if paid, it creates a refund through `domains/billing/refunds.md` (limit = what was paid, not the list price) and then voids.
 - Cancelling after some services were rendered refunds only the unrendered lines; rendered lines stay billed.
-- VAT: many medical services in Egypt are exempt; the tax rate is a field on each service set by the owner's accountant, stored on the line, never assumed (`domains/billing/vat-egypt.md` when taxable).
+- VAT: whether a medical service is taxable, exempt or zero-rated is the owner's accountant's decision, not this file's; the rate (`VatRateBps`, `0` with an `ExemptionReason` when exempt) is a field on each service with an effective date, copied to the line, never assumed (`domains/billing/vat-egypt.md`).
 
 ### Advanced — adds
 
@@ -44,7 +44,6 @@
 | Consultation 400.00 EGP, patient pays 150.00 now | Payment row 15000; invoice `PartiallyPaid`, remaining 25000 shown at the next visit |
 | Payment 300.00 when 250.00 remains | 409 `OVERPAYMENT` with the remaining amount |
 | Doctor gives 30% when his limit is 20% | 403 `DISCOUNT_LIMIT`; an admin can apply it, stored with the admin as approver |
-| Fixed discount larger than the line | Clamped to the line total; the line total never goes below zero |
 | Price list changed today, visit opened yesterday and still open | Existing lines keep their price; lines added today use today's price |
 | Visit cancelled after the patient paid 400 and no service was rendered | Refund row of 400 (method per `domains/payments-egypt/`), invoice `Void`, appointment `Cancelled`, in one transaction for the status, the refund call through a job |
 | Cancelled after consultation rendered but before the X-ray | Only the X-ray line is refunded; the consultation stays billed |

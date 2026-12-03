@@ -18,7 +18,7 @@
 
 - Every query filters by `TenantId`; a teacher, room or group from another tenant is 404.
 - `Periods(Weekday, PeriodNo, StartLocal, EndLocal)` per school and term; entries reference a period, not free times, so overlap is equality on `(Weekday, PeriodNo)`.
-- Three unique guards, each over `(TermId, Weekday, PeriodNo, …, validity)`: `TeacherId`, `RoomId`, `GroupId`. Without effective dates, plain unique indexes; with them, exclusion constraints on `daterange(ValidFrom, ValidTo, '[)')`.
+- Three unique guards, each over `(TermId, Weekday, PeriodNo, …, validity)`: `TeacherId`, `RoomId`, `GroupId`. Without effective dates, plain unique indexes; with them, exclusion constraints on `daterange(ValidFrom, ValidTo, '[)')` (needs the `btree_gist` extension for the `=` columns; hand-written migration).
 - A conflict is `409 TIMETABLE_CONFLICT` naming what clashes (teacher, room or group) and the other entry; never a 500 from `23505` or `23P01`.
 
 ### Standard — adds
@@ -82,6 +82,7 @@ export async function ReplaceEntry(Ctx: TCtx, EntryId: string, FromDate: string,
 Constraint (hand-written migration), and the same for `RoomId` and `GroupId`:
 
 ```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 ALTER TABLE "TimetableEntries" ADD CONSTRAINT "TeacherNoClash" EXCLUDE USING gist (
   "TenantId" WITH =, "TermId" WITH =, "TeacherId" WITH =, "Weekday" WITH =, "PeriodNo" WITH =,
   daterange("ValidFrom", "ValidTo", '[)') WITH &&);

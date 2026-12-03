@@ -26,7 +26,7 @@
 - `Consents(Id, TenantId, PatientId, TemplateId, Scope: VisitId | ProcedureId | General, SignedBy: Patient | Guardian, GuardianName, GuardianRelation, Method: Tablet | Otp | Paper, SignatureFileId, DocumentFileId, DocumentSha256, SignedAt, ValidUntil null, WitnessUserId null)`.
 - `ConsentWithdrawals(ConsentId unique, WithdrawnAt, Reason, RecordedBy)`. A consent is valid when signed, `ValidUntil` is null or in the future, and no withdrawal row exists.
 - Starting a procedure that requires consent checks validity in the same transaction as the status change to `InProgress`; missing → 409 `CONSENT_REQUIRED`.
-- A patient under 18 (computed from the birth date on the signing date, or the owner's age) needs `SignedBy = 'Guardian'` with name and relation.
+- A patient below the consent age needs `SignedBy = 'Guardian'` with name and relation. The age is computed from the birth date on the signing date in `Africa/Cairo`; the threshold is a setting (`ConsentAgeYears`, 18 in the examples below) whose legal value, per procedure type, comes from the owner's counsel, not this file.
 - Each signing session has an id used as the idempotency key (unique `SigningSessionId` on `Consents`), so a retried submit returns the same consent and PDF.
 - Withdrawal does not undo what already happened: actions before `WithdrawnAt` stand; anything scheduled after it that depends on consent is blocked and flagged for staff.
 
@@ -42,7 +42,7 @@
 |---|---|
 | Template text changed after 300 patients signed | New version; the 300 keep their version and stored PDF; new signatures use the new one |
 | Procedure starts with consent signed for another procedure | 409 `CONSENT_REQUIRED`; scope must match the procedure or be `General` for that template |
-| Patient is 17 years and 360 days on the signing date | Guardian signature required; 400 `GUARDIAN_REQUIRED` if `SignedBy = 'Patient'` |
+| Consent age 18, patient is 17 years and 360 days on the signing date | Guardian signature required; 400 `GUARDIAN_REQUIRED` if `SignedBy = 'Patient'` |
 | Patient withdraws consent for photo use after photos were taken | Withdrawal row; photos already taken stay with the record per counsel's rule; new uploads tagged for marketing are refused |
 | Withdrawal while the procedure is in progress | Recorded with its time; the clinical team is alerted; the system does not cancel an in-progress procedure on its own |
 | Consent with `ValidUntil` yesterday, procedure today | 409 `CONSENT_EXPIRED`; sign again |

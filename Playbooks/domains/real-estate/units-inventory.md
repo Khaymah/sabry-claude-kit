@@ -71,7 +71,7 @@ export async function HoldUnit(TenantId: string, UnitId: string, AgentId: string
       throw new AppError("UNIT_NOT_AVAILABLE", 409)
     }
     await Tx.update(UnitClaims).set({ Status: "Expired" })
-      .where(and(eq(UnitClaims.UnitId, UnitId), eq(UnitClaims.Status, "Active")))
+      .where(and(eq(UnitClaims.TenantId, TenantId), eq(UnitClaims.UnitId, UnitId), eq(UnitClaims.Status, "Active")))
     const [Claim] = await Tx.insert(UnitClaims).values({
       TenantId, UnitId, AgentId, PartyId, Kind: "Hold", Status: "Active",
       PriceMinor: Unit.PriceMinor, PriceListId: Unit.PriceListId, ExpiresAt: Unit.HoldExpiresAt,

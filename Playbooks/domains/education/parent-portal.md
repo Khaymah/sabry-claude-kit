@@ -44,7 +44,7 @@
 | Parent of 3 children, one moved to another school (tenant) | That child disappears from the switcher; past invoices for that child stay accessible only if the school keeps the link `Active` for billing |
 | Father's link revoked by court order while he is signed in | Next request for that child is 404; pending notifications for him are dropped by the sender re-checking the link |
 | Mother has `CanPayFees`, father does not | Father sees fees read-only; the pay endpoint returns 404 for him on that child |
-| Basket pays fees for 2 children, one link lacks `CanPayFees` | 403 or 404 for the whole basket before any payment is created; nothing is charged |
+| Basket pays fees for 2 children, one link lacks `CanPayFees` | 404 naming no child, for the whole basket, before any payment is created; nothing is charged |
 | Class average and rank shown to parents | Only aggregated numbers the school enabled; never a list of other students |
 | Two guardians with the same phone (shared family phone) | One account cannot belong to two people; the school links the second guardian by a different phone or email |
 | Old student records with a parent phone but no guardian account | Migration creates `Pending` links; parents activate by verifying that phone, never by entering the student's name |

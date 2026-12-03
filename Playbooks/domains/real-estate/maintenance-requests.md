@@ -46,7 +46,7 @@
 | Ticket waiting on the resident for 2 days | Due times move by the paused business minutes; no breach during the pause |
 | Priority raised from Normal to Urgent | Due times recomputed from creation time with the new targets; earlier breaches stay recorded |
 | Handover 2024-03-10, 12-month warranty, reported 2025-03-10 | Covered (inclusive), default payer Developer; 2025-03-11 is not |
-| Renter opens a ticket for a unit he no longer leases | `403`; lease must be active on the report date |
+| Renter opens a ticket for a unit he no longer leases | `404` (not his unit, as for any foreign id, `backend/auth/rbac.md`); the lease must be active on the report date |
 | Technician resolves with no cost lines on a chargeable category | Allowed; payer section stays empty; charge cannot be added after `Closed` without reopening |
 | Data at 100×: 500,000 tickets, dashboard of open breaches | Partial index `(TenantId, ResolveDueAt) WHERE "Status" NOT IN ('Resolved','Closed','Cancelled')`; breach job pages |
 | Twice / parallel: two technicians press "accept" on the same ticket | Guarded `UPDATE … WHERE "Status" = 'Open' AND "AssignedTo" IS NULL`: one wins, the other gets 409 |
@@ -80,7 +80,7 @@ export async function ResumeFromResident(Tx: TTx, TenantId: string, TicketId: st
 
 ## Verify
 
-- [ ] `[M]` A resident cannot read or create a ticket for another unit (403/404).
+- [ ] `[M]` A resident cannot read or create a ticket for another unit (404).
 - [ ] `[S]` Due-time tests across Friday, an official holiday and a DST change in Cairo.
 - [ ] `[S]` Pausing and resuming shifts due times by exactly the paused business minutes.
 - [ ] `[S]` A renter charge above the threshold is not billable before approval.

@@ -25,7 +25,7 @@
 
 - Status: `Draft → Issued → (Superseded | Cancelled)`. Issue is a conditional update `WHERE "Status" = 'Draft'` that sets `IssuedAt`, `IssuedBy`, `Number`. After that, lines are read-only (409 `PRESCRIPTION_ISSUED` on edit).
 - Changing an issued prescription: one transaction creates a new draft copied from it with `SupersedesId`, the doctor edits, and issuing the new one marks the old `Superseded`. Lines already dispensed cannot be removed from the new one; the response says which.
-- Numbers are per tenant per year, `RX-2026-000123`, from a counter row updated atomically (`UPDATE … SET "Next" = "Next" + 1 RETURNING`). Gaps from rolled-back issues are acceptable unless the owner needs gapless.
+- Numbers are per tenant per year, `RX-2026-000123`, from a counter row updated atomically (`INSERT … ON CONFLICT DO UPDATE SET "Last" = "Last" + 1 RETURNING`). Gaps from rolled-back issues are acceptable unless the owner needs gapless.
 - Drug names, strength and form are copied onto the line at issue; later catalogue edits never change an issued prescription.
 - Reprint renders the stored snapshot (or the stored PDF) with "نسخة / Copy" and the reprint count, writes an access-log row, and never re-reads the catalogue.
 - Dispensing (in-house pharmacy) writes `DispenseLines(PrescriptionLineId, Quantity, BatchId)`; dispensed quantity per line never exceeds the prescribed quantity, checked under a row lock (`domains/healthcare/medical-inventory.md`).
@@ -44,7 +44,7 @@
 | Dose `"1/2"` tablet, or `"0"`, or `"-1"`, or `"2.5555"` | `0.5` accepted; the rest → 400 |
 | `mg` dose on a syrup line | 400 `DOSE_UNIT_INVALID` unless the drug's allowed units include `mg` |
 | Doctor edits an issued prescription | 409 `PRESCRIPTION_ISSUED`; the UI offers "replace" which creates a superseding draft |
-| Replacement issued while the pharmacy is dispensing the original | Dispense locks the original line; if it commits first, the new prescription must keep the dispensed line; if supersede commits first, the dispense gets 409 `PRESCRIPTION_SUPERSEDED` |
+| Replacement issued while the pharmacy is dispensing the original | Dispense locks the original prescription row and its line; superseding updates that same row, so the two serialise; if it commits first, the new prescription must keep the dispensed line; if supersede commits first, the dispense gets 409 `PRESCRIPTION_SUPERSEDED` |
 | Drug discontinued or renamed in the catalogue after issue | The issued prescription prints with its snapshot; new drafts cannot pick the discontinued drug |
 | Reprint three times | Three access-log rows; the third copy shows "Copy 3"; content identical to the original |
 | Prescription issued at 23:59 on 31 December Cairo | Number uses the year of `IssuedAt` in `Africa/Cairo`: 2026, not 2027 |
@@ -71,12 +71,12 @@ export async function IssuePrescription(Ctx: TCtx, Id: string) {
       .for("update")
     if (!Draft) return GetIssuedOrThrow(Tx, Ctx, Id)
     const Year = CairoYear(new Date())
-    const [Counter] = await Tx.insert(RxCounters).values({ TenantId: Ctx.TenantId, Year, Next: 2 })
-      .onConflictDoUpdate({ target: [RxCounters.TenantId, RxCounters.Year], set: { Next: sql`${RxCounters.Next} + 1` } })
-      .returning({ Next: RxCounters.Next })
-    const Number = `RX-${Year}-${String(Counter.Next - 1).padStart(6, "0")}`
+    const [Counter] = await Tx.insert(RxCounters).values({ TenantId: Ctx.TenantId, Year, Last: 1 })
+      .onConflictDoUpdate({ target: [RxCounters.TenantId, RxCounters.Year], set: { Last: sql`${RxCounters.Last} + 1` } })
+      .returning({ Last: RxCounters.Last })
+    const RxNumber = `RX-${Year}-${String(Counter.Last).padStart(6, "0")}`
     const [Rx] = await Tx.update(Prescriptions)
-      .set({ Status: "Issued", IssuedAt: new Date(), IssuedBy: Ctx.UserId, Number })
+      .set({ Status: "Issued", IssuedAt: new Date(), IssuedBy: Ctx.UserId, Number: RxNumber })
       .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(Prescriptions.Id, Draft.Id), eq(Prescriptions.Status, "Draft")))
       .returning()
     if (Rx.SupersedesId) await Tx.update(Prescriptions).set({ Status: "Superseded" })

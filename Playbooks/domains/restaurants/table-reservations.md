@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- `Tables (BranchId, Code, MinCovers, MaxCovers, Combinable)` and `Reservations (TenantId, BranchId, PartySize, StartsAt, EndsAt, Status, CustomerPhoneE164, Version)`.
-- `ReservationTables (ReservationId, TableId, StartsAt, EndsAt, Status)` with `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Booked','Seated'))` (`domains/booking/double-booking.md`).
+- `Tables (BranchId, Code, MinCovers, MaxCovers, Combinable)` and `Reservations (TenantId, BranchId, BusinessDate, PartySize, StartsAt, EndsAt, Status, CustomerPhoneE164, Version)`.
+- `ReservationTables (ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Booked','Seated'))` (`domains/booking/double-booking.md`).
 - A table or combination fits only if `MinCovers <= PartySize <= MaxCovers`; checked on the server at assignment.
 - Times are stored as `timestamptz`; slots are defined in `Africa/Cairo` local time (`backend/data/time-zones.md`).
 - Every query filters `TenantId` and `BranchId`; a host sees only his branch.
@@ -31,7 +31,7 @@
 - No-show: a job marks `Booked` reservations `NoShow` when `StartsAt + Grace` (default 15 min) has passed and not seated, frees their tables and slot covers, and records it on the customer.
 - Walk-ins are reservations with `Source = 'WalkIn'` and `StartsAt = now()`, so they go through the same constraint.
 - Party size change at arrival re-checks the fit; a larger party with no fitting table → the host chooses a combo or `409 NO_TABLE_FITS`.
-- One active booking per phone per branch per evening by default (partial unique index), to stop duplicate online bookings.
+- One active booking per phone per branch per business date by default: unique `(BranchId, CustomerPhoneE164, BusinessDate) WHERE "Status" IN ('Booked','Seated')`, to stop duplicate online bookings. `BusinessDate` is a stored column set on the server from the branch's local date.
 
 ### Advanced — adds
 
@@ -51,7 +51,7 @@
 | No-show job runs twice | Guarded `WHERE "Status" = 'Booked'`: second run changes nothing; covers decremented once |
 | Same phone books 19:00 and 19:30 online | Second is `409 DUPLICATE_BOOKING` by the partial unique index |
 | Data at 100×: 200 branches, 50,000 bookings on a Ramadan evening | Gist index per table range; slot counters per branch; availability reads covers counters, not bookings |
-| Twice / parallel: two hosts assign table 12 to different parties for 20:00 | Exclusion constraint: one insert succeeds; the other gets `23P01` → `409 TABLE_TAKEN` |
+| Twice / parallel: two hosts assign table 12 to different parties for 20:00 | Exclusion constraint: one insert succeeds; the other gets `23P01` → `409 TABLE_TAKEN` (this file's name for the booking playbook's `SLOT_TAKEN`; use the project's code) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

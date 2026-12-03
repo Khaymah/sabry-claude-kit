@@ -29,7 +29,8 @@
 - A paid check cannot be voided; the API returns `409 ORDER_PAID_USE_REFUND`.
 - Refund posts cash out of the **current** open drawer shift (`domains/restaurants/cash-drawer-shifts.md`) and to today's business date; the original day's sales report is unchanged and today's shows the refund. Card refunds go through the terminal or gateway with an idempotency key (`domains/payments-egypt/gateway-refunds-voids.md`).
 - Refund amounts per line include the line's share of order discounts, service and VAT using the original allocation; VAT is reversed from the stored per-line tax, not recomputed at today's rate (`domains/billing/vat-egypt.md`).
-- Refund tender defaults to the original tender; cash refund of a card payment needs the owner's rule.
+- Refund tender defaults to the original tender; cash refund of a card payment needs the owner's rule. With mixed tenders the refund is allocated per payment (`RefundAllocations`, `backend/data/money.md`), so no payment is refunded beyond its own amount.
+- `Refunds` has a unique `(TenantId, IdempotencyKey)`; a repeated key returns the existing refund.
 - Reports: gross sales (before voids), voids by stage and reason, refunds by date posted, net = gross − voids − refunds; cashier-level void counts and amounts.
 
 ### Advanced — adds
@@ -50,7 +51,7 @@
 | Card refund times out at the terminal | Refund row `Pending`; retried with the same key; never a cash refund on top |
 | Refund requested at another branch | Allowed only if the owner enables cross-branch refunds; posts to the refunding branch's shift with a reference |
 | Data at 100×: void report for 300 branches over a month | Voids and refunds indexed `(BranchId, BusinessDate)`; report aggregates by day, not by scanning lines |
-| Twice / parallel: "refund" double-tapped | Idempotency key per refund action: one row, the second returns it |
+| Twice / parallel: "refund" double-tapped | Same idempotency key; the order row lock serialises them and the second finds the first refund by key and returns it: one row, one cash movement |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -63,6 +64,8 @@ export async function RefundCheck(Ctx: TCtx, OrderId: string, AmountMinor: bigin
     const [O] = await Tx.select().from(Orders)
       .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.Id, OrderId), eq(Orders.Status, "Closed"))).for("update")
     if (!O) throw new AppError("ORDER_NOT_REFUNDABLE", 409)
+    const [Prev] = await Tx.select().from(Refunds).where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Refunds.IdempotencyKey, Ctx.RequestKey)))
+    if (Prev) return Prev
     const [Done] = await Tx.select({ Sum: sql<bigint>`COALESCE(SUM(${Refunds.AmountMinor}), 0)`.mapWith(BigInt) })
       .from(Refunds).where(eq(Refunds.OrderId, OrderId))
     if (AmountMinor > O.PaidMinor - Done.Sum) throw new AppError("REFUND_EXCEEDS_PAID", 409, { Refundable: (O.PaidMinor - Done.Sum).toString() })

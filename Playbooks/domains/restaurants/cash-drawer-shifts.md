@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Shifts (TenantId, BranchId, DrawerId, CashierId, BusinessDate, Status, OpenedAt, ClosedAt, OpeningFloatMinor, CountedMinor, ExpectedMinor, VarianceMinor)`; one open shift per drawer: partial unique index `(DrawerId) WHERE "Status" = 'Open'`.
-- `CashMovements (ShiftId, Kind, AmountMinor, ReferenceType, ReferenceId, CreatedBy, Reason)`, signed amounts, `Kind` in `Float`, `Sale`, `Change`, `Refund`, `PayIn`, `PayOut`, `Drop`, `Pickup`. Unique `(ReferenceType, ReferenceId, Kind)` so a retried sale posts once.
+- `CashMovements (ShiftId, Kind, AmountMinor, ReferenceType, ReferenceId, CreatedBy, Reason)`, signed amounts, `Kind` in `Float`, `Sale`, `Change`, `Refund`, `PayIn`, `PayOut`, `Drop`, `Pickup`, `Adjustment`. Unique `(ReferenceType, ReferenceId, Kind)` so a retried sale posts once.
 - A cash payment, cash refund or payout writes its movement in the same transaction, after locking the shift row with `Status = 'Open'`; no open shift → `409 NO_OPEN_SHIFT`.
 - `Expected = SUM(AmountMinor)` of the shift's movements. Never a running total typed or edited by a user.
 - Closed shifts are read-only. A later correction is an `Adjustment` movement on the current open shift with a reference to the closed one and an approver (`backend/data/audit-log.md`).

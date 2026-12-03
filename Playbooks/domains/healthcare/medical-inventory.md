@@ -61,9 +61,9 @@ export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: num
     const [Line] = await Tx.select().from(PrescriptionLines)
       .innerJoin(Prescriptions, eq(Prescriptions.Id, PrescriptionLines.PrescriptionId))
       .where(and(eq(Prescriptions.TenantId, Ctx.TenantId), eq(PrescriptionLines.Id, LineId)))
-      .for("update", { of: PrescriptionLines })
+      .for("update", { of: [Prescriptions, PrescriptionLines] })
     if (!Line) throw new AppError("NOT_FOUND", 404)
-    if (Line.Prescriptions.Status !== "Issued") throw new AppError("PRESCRIPTION_NOT_ACTIVE", 409)
+    if (Line.Prescriptions.Status !== "Issued") throw new AppError(Line.Prescriptions.Status === "Superseded" ? "PRESCRIPTION_SUPERSEDED" : "PRESCRIPTION_NOT_ACTIVE", 409)
     const Base = await ToBaseUnits(Tx, Line.PrescriptionLines.DrugId, Unit, Qty)
     const [Done] = await Tx.select({ Sum: sql<number>`coalesce(sum(${DispenseLines.QuantityBase}), 0)::int` })
       .from(DispenseLines).where(eq(DispenseLines.PrescriptionLineId, LineId))
@@ -77,7 +77,7 @@ export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: num
 
 `PickFefo` is the guarded FEFO decrement from `domains/inventory/batches-expiry.md`; it throws `409 OUT_OF_STOCK` when sellable batches fall short, rolling back the dispense.
 
-Other stacks: the same lock on the prescription line before summing.
+Other stacks: the same lock on the prescription and its line before summing; locking the prescription row is what makes a concurrent supersede wait (`domains/healthcare/prescriptions.md`).
 
 ## Verify
 

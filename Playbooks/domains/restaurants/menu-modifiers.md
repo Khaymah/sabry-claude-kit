@@ -58,6 +58,7 @@ export function ValidateSelections(Groups: TGroupWithModifiers[], Picked: { Modi
   const ById = new Map(Groups.flatMap((G) => G.Modifiers.map((M) => [M.Id, { G, M }] as const)))
   const PerGroup = new Map<string, number>()
   for (const P of Picked) {
+    if (!Number.isInteger(P.Quantity) || P.Quantity < 1) throw new AppError("MODIFIER_QUANTITY_INVALID", 400, { ModifierId: P.ModifierId })
     const Hit = ById.get(P.ModifierId)
     if (!Hit || !Hit.M.Available) throw new AppError("MODIFIER_NOT_ALLOWED", 400, { ModifierId: P.ModifierId })
     PerGroup.set(Hit.G.Id, (PerGroup.get(Hit.G.Id) ?? 0) + P.Quantity)

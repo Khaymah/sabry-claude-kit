@@ -68,10 +68,10 @@ export async function AddOverbook(Ctx: TCtx, Input: TOverbookInput) {
         eq(DoctorSessions.Id, Input.DoctorSessionId),
         lt(DoctorSessions.OverbookUsed, DoctorSessions.OverbookLimit),
       ))
-      .returning({ Id: DoctorSessions.Id, DoctorId: DoctorSessions.DoctorId })
+      .returning({ Id: DoctorSessions.Id, DoctorId: DoctorSessions.DoctorId, BranchId: DoctorSessions.BranchId })
     if (!Session) throw new AppError("OVERBOOK_LIMIT", 409)
     const [Row] = await Tx.insert(Appointments).values({
-      TenantId: Ctx.TenantId, DoctorSessionId: Session.Id, DoctorId: Session.DoctorId,
+      TenantId: Ctx.TenantId, BranchId: Session.BranchId, DoctorSessionId: Session.Id, DoctorId: Session.DoctorId,
       PatientId: Input.PatientId, StartsAt: Input.StartsAt, EndsAt: Input.EndsAt,
       Kind: "Timed", IsOverbook: true, Status: "Booked", CreatedBy: Ctx.UserId,
     }).returning()
@@ -82,7 +82,7 @@ export async function AddOverbook(Ctx: TCtx, Input: TOverbookInput) {
 export async function CheckIn(Ctx: TCtx, AppointmentId: string) {
   return db.transaction(async (Tx) => {
     const [Appt] = await Tx.update(Appointments).set({ Status: "CheckedIn", CheckedInAt: sql`now()` })
-      .where(and(eq(Appointments.TenantId, Ctx.TenantId), eq(Appointments.Id, AppointmentId), eq(Appointments.Status, "Booked")))
+      .where(and(eq(Appointments.TenantId, Ctx.TenantId), inArray(Appointments.BranchId, Ctx.BranchIds), eq(Appointments.Id, AppointmentId), eq(Appointments.Status, "Booked")))
       .returning()
     if (!Appt) throw new AppError("APPOINTMENT_STATE", 409)
     const [Q] = await Tx.update(DoctorSessions).set({ NextQueueNo: sql`${DoctorSessions.NextQueueNo} + 1` })

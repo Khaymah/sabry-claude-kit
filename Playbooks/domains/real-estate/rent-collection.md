@@ -17,14 +17,14 @@
 ### Minimum — always, never cut
 
 - `Leases (TenantId, UnitId, RenterId, StartDate date, EndDate date, RentMinor, Frequency, DueDay, DepositMinor, Status)`; dates are `date`, the range is end-exclusive `[Start, End)`.
-- No two active leases on one unit overlap: `EXCLUDE USING gist ("UnitId" WITH =, daterange("StartDate", "EndDate", '[)') WITH &&) WHERE ("Status" IN ('Active','Upcoming'))`.
+- No two active leases on one unit overlap (`btree_gist` enabled, hand-written migration): `EXCLUDE USING gist ("UnitId" WITH =, daterange("StartDate", "EndDate", '[)') WITH &&) WHERE ("Status" IN ('Active','Upcoming'))`.
 - Rent is `bigint` piasters; a lease's rent never changes in place: an increase is a `RentSteps (LeaseId, FromDate, RentMinor)` row agreed in the lease or a new lease.
 - Every query filters `TenantId`; a renter sees only his own leases and charges.
 
 ### Standard — adds
 
 - A daily job (Africa/Cairo) creates `RentCharges (LeaseId, PeriodStart, PeriodEnd, DueDate, AmountMinor, PaidMinor)` for periods starting within the next N days, with unique `(LeaseId, PeriodStart)`. Charges are rows, not computed on each read.
-- First and last partial periods are prorated by days in that month (owner rule wins), computed with integers and rounded once.
+- First and last partial periods are prorated by days in that month (default; the lease or owner may use 30-day months instead), computed with integers and rounded half-up once (`backend/data/money.md`).
 - Payments allocate to the oldest open charge first in one transaction with the lease's charges locked in `DueDate` order; allocations are rows (`domains/fintech/installments.md`). A payment larger than all open charges stays as `CreditMinor` on the lease and is applied when the next charge is generated, in that job's transaction.
 - Late fee: one `Fees` row per charge per rule, unique `(ChargeId, FeeType)`, after the grace days; never added into the charge amount.
 - Deposit: received into a `Deposits` ledger account per lease; at move-out, deductions are itemized rows (unpaid rent, damage with photos), the rest is refunded; deductions never exceed the deposit without a separate invoice.

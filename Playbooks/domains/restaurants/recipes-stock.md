@@ -2,7 +2,7 @@
 
 - **Situation:** restaurant stock by ingredient per branch: recipes (ريسبي / مكونات الصنف) consumed when dishes are sold, modifiers that add or remove ingredients, prepared items (sauces, dough), waste (هالك), purchase units vs usage units, food cost %, theoretical vs actual usage, "المخزن بيقول عندنا لحمة والمطبخ خلصان".
 - **Skip when:** the restaurant only tracks finished goods (bottled drinks): `domains/inventory/stock-ledger.md` alone covers it. This file builds on the stock ledger (movements, guarded updates, counts) and adds only recipe consumption.
-- **Decision:** a menu item points to a versioned recipe of ingredient quantities in integer base units (grams, millilitres, pieces); when lines are sent to the kitchen, one `Consumption` movement per ingredient is written to the branch's stock ledger from the recipe version in force, plus modifier deltas, and sales never fail because an ingredient would go negative; waste, re-fires and voids after preparation are their own movement reasons, and the gap between theoretical and counted stock is a report, not an automatic correction. The deduction point, negative-stock rule and units the owner states win over the defaults here.
+- **Decision:** a menu item points to a versioned recipe of ingredient quantities in integer base units (grams, millilitres, pieces); at the deduction point (default: when lines are sent to the kitchen; overridable per project), one `Consumption` movement per ingredient is written to the branch's stock ledger from the recipe version in force, plus modifier deltas, and sales never fail because an ingredient would go negative; waste, re-fires and voids after preparation are their own movement reasons, and the gap between theoretical and counted stock is a report, not an automatic correction. The deduction point, negative-stock rule and units the owner states win over the defaults here.
 
 ## Levels
 
@@ -17,16 +17,16 @@
 ### Minimum — always, never cut
 
 - Ingredient quantities are integers in a base unit (`g`, `ml`, `pc`); a purchase unit (`Box 12 kg`) is a conversion row `(IngredientId, Unit, FactorToBase)` with an integer factor. Never floats.
-- Stock changes are movements in `StockMovements` with a reason and reference, applied by relative updates in the same transaction (`domains/inventory/stock-ledger.md`).
+- Stock changes are movements in `StockMovements` with a reason and reference, applied by relative updates in the same transaction (`domains/inventory/stock-ledger.md`). This file adds the reasons `Consumption`, `Reversal`, `Waste` and `Production` to the ledger's `Reason` enum; the ledger's uniqueness, idempotency and lock-order rules apply unchanged.
 - Every stock query filters `TenantId` and `BranchId`.
-- Consumption is idempotent per `(OrderLineId, IngredientId, Reason)`: re-sending or re-syncing a line never consumes twice.
+- Consumption is idempotent through the ledger's unique `(ReferenceType, ReferenceId, ProductId, BranchId, Reason)` with the order line as reference: re-sending or re-syncing a line never consumes twice. Re-fire and waste movements reference the re-fire ticket or waste entry, so two re-fires of one line are two movements.
 
 ### Standard — adds
 
 - `Recipes (ItemId, Version, EffectiveFrom)` and `RecipeLines (RecipeId, IngredientId, QtyBase)`; editing a recipe creates a new version. Consumption stores the `RecipeId` it used.
-- Default deduction point: when the line is sent to the kitchen (`domains/restaurants/kitchen-tickets.md`); counter-service without a kitchen deducts at close. One point per project, stated in code.
+- Deduction point is an opinionated default the owner can override: when the line is sent to the kitchen (`domains/restaurants/kitchen-tickets.md`); counter-service without a kitchen deducts at close; some owners prefer deducting at close everywhere so unpaid walk-outs show as variance instead. One point per project, stated in code.
 - Modifiers carry `ModifierRecipeDeltas (ModifierId, IngredientId, QtyBase)` (extra cheese +30 g, no onion −20 g); a delta never takes a line's ingredient below zero. Combo child lines consume their own recipes (`domains/restaurants/menu-modifiers.md`).
-- Restaurants sell first and count later: sales consumption skips the `>= 0` guard and flags the stock row `Negative`; receiving, transfers and manual adjustments keep the guard (owner decision per tenant, `domains/inventory/stock-ledger.md`).
+- Restaurants sell first and count later: sales consumption skips the `>= 0` guard and flags the stock row `IsNegative`; transfers out and manual decrements keep the guard. The ledger's `CHECK ("Quantity" >= 0)` becomes `CHECK ("Quantity" >= 0 OR "AllowNegative")` on ingredient rows (owner decision per tenant, `domains/inventory/stock-ledger.md`).
 - Void before preparation → a `Reversal` movement; void after preparation or re-fire → a `Waste` movement with reason; manual waste (spoiled, dropped, staff meal) is entered with a reason code.
 - Food cost: each ingredient has a per-branch moving average cost in piasters per base unit (×1000 for precision, stated), updated on receive; a line's theoretical cost is snapshotted at consumption.
 - Theoretical vs actual: after a stock count (`domains/inventory/stock-counts.md`), variance per ingredient = counted − (opening + received − consumed − wasted); shown as quantity and cost, never auto-adjusted.
@@ -46,10 +46,11 @@
 | Beef at 100 g, burger needs 150 g | Sale succeeds; beef −50 g, row flagged `Negative`, alert to the branch manager |
 | Line voided before the kitchen started | `Reversal` movements return the ingredients |
 | Plate dropped and re-fired | Second consumption as `Waste` with reason `Dropped`; the bill unchanged |
-| Order sent twice or synced twice from an offline terminal | Unique `(OrderLineId, IngredientId, Reason)`: consumed once |
+| Order sent twice or synced twice from an offline terminal | Ledger unique key on the order line reference: consumed once |
+| Same plate re-fired twice | Two `Waste` movements, each referencing its own re-fire ticket |
 | Received 2 boxes of 12 kg cheese | `+24,000 g` via the conversion factor; average cost updated |
 | Data at 100×: 300 lines/hour × 8 ingredients × 50 branches | Movements inserted in one statement per send; `StockLevels` updated with one `UPDATE … FROM (VALUES …)`; movements partitioned by month |
-| Twice / parallel: two terminals send lines using the same ingredient at once | Relative updates on `StockLevels` rows locked in `IngredientId` order; both consumptions apply, totals exact |
+| Twice / parallel: two terminals send lines using the same ingredient at once | `StockLevels` rows locked with `SELECT … ORDER BY "ProductId" FOR UPDATE` before the relative update; both consumptions apply, totals exact, no deadlock |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,7 +65,11 @@ export async function ConsumeForLines(Tx: TTx, TenantId: string, BranchId: strin
   const Totals = new Map<string, bigint>()
   for (const M of Inserted) Totals.set(M.ProductId, (Totals.get(M.ProductId) ?? 0n) + M.Delta)
   if (!Totals.size) return
-  const Values = sql.join([...Totals].sort(([A], [B]) => A.localeCompare(B)).map(([Id, D]) => sql`(${Id}::uuid, ${D}::bigint)`), sql`, `)
+  const Ids = [...Totals.keys()].sort()
+  await Tx.select({ Id: StockLevels.ProductId }).from(StockLevels)
+    .where(and(eq(StockLevels.TenantId, TenantId), eq(StockLevels.BranchId, BranchId), inArray(StockLevels.ProductId, Ids)))
+    .orderBy(StockLevels.ProductId).for("update")
+  const Values = sql.join([...Totals].map(([Id, D]) => sql`(${Id}::uuid, ${D}::bigint)`), sql`, `)
   await Tx.execute(sql`
     UPDATE "StockLevels" AS S SET "Quantity" = S."Quantity" + V."Delta", "IsNegative" = S."Quantity" + V."Delta" < 0
     FROM (VALUES ${Values}) AS V("ProductId", "Delta")
@@ -72,7 +77,7 @@ export async function ConsumeForLines(Tx: TTx, TenantId: string, BranchId: strin
 }
 ```
 
-`ExpandRecipes` merges recipe lines and modifier deltas per `(OrderLineId, IngredientId)`, clamps at zero and drops zero rows. Only movements actually inserted move stock, so a replay changes nothing.
+`ExpandRecipes` merges recipe lines and modifier deltas per `(OrderLineId, IngredientId)`, clamps at zero and drops zero rows. Only movements actually inserted move stock, so a replay changes nothing; the rows are locked in `ProductId` order first, because `UPDATE … FROM (VALUES …)` locks in join order.
 
 ## Verify
 
@@ -87,7 +92,7 @@ export async function ConsumeForLines(Tx: TTx, TenantId: string, BranchId: strin
 - **Ingredient quantities as decimals in kg** → rounding drift per sale → integer grams.
 - **Blocking sales on negative ingredient stock** → kitchen stops while food exists → flag and alert.
 - **Recipe edited in place** → past food cost changes → versions.
-- **Consuming on order creation** → unsent and voided lines drain stock → deduct at send.
+- **Consuming on order creation** → unsent and voided lines drain stock → deduct at the chosen point (send by default).
 
 ## Related
 

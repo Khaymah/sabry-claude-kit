@@ -2,7 +2,7 @@
 
 - **Situation:** term or yearly fees (مصاريف الدراسة), paying in installments (اقساط), sibling discount (خصم الاخوات), scholarships, late fees (غرامة تاخير), bus and books fees, refund when a student withdraws mid-year, "the parent paid part of the installment".
 - **Skip when:** fees are collected outside the system and only marked paid; or a generic installment product (`domains/fintech/installments.md`) already covers it with no school rules.
-- **Decision:** each student gets a fee schedule generated once per academic year from the fee structure of their grade, with discounts (sibling, scholarship) computed at generation and stored as their own lines; payments are rows allocated to the oldest due installment first; a withdrawal refund is computed from what was actually paid under the stored refund policy, never from the list fee. Fee amounts, discount order, late-fee and refund rules the owner or the school's policy states win over every default here.
+- **Decision:** each student gets a fee schedule generated once per academic year from the fee structure of their grade, with discounts (sibling, scholarship) computed at generation and stored as their own lines; payments are rows allocated to the oldest due installment first, by the allocation rules of `domains/fintech/installments.md`; a withdrawal refund is computed from what was actually paid under the stored refund policy, never from the list fee. Fee amounts and the rules the owner or the project already uses win; sibling-discount order and rates, late fees and withdrawal refund tiers are the school's written policy stored as data, and the values in this file are examples, never defaults to ship.
 
 ## Levels
 
@@ -24,11 +24,11 @@
 ### Standard — adds
 
 - Installment splits use the remainder rule from `backend/data/money.md` (default: remainder on the last installment). Schedule generation is idempotent: unique `(StudentId, AcademicYear)` on the schedule.
-- Sibling discount: siblings are students linked to the same family (`FamilyId`) and enrolled in the same year; order by the owner's rule (default: by birth date, eldest first pays full, 2nd gets the 2nd rate, 3rd and later the 3rd rate). Stored as a negative `FeeLine` with the rule and rank used. Applies to the fee types the policy names (usually tuition, not bus or books).
+- Sibling discount: siblings are students linked to the same family (`FamilyId`) and enrolled in the same year; ranking and rates come from the school's policy row (example policy: by birth date, eldest pays full, 2nd gets the 2nd rate, 3rd and later the 3rd rate; some schools rank youngest first or by enrollment date). Stored as a negative `FeeLine` with the rule and rank used. Applies to the fee types the policy names (usually tuition, not bus or books).
 - A sibling withdrawing later does not re-rank or re-price the others in the same year unless the owner's policy says so; if it does, the change is an adjustment line, never an edit of past lines.
-- Allocation: a payment covers installments by `DueDate`, oldest first, in one transaction with the student's installments locked in that order.
+- Allocation follows `domains/fintech/installments.md`: oldest `DueDate` first, installments locked in that order, allocation rows with unique `(PaymentId, InstallmentId)`, and a payment that already has allocation rows is returned as processed. This file adds only the school rules.
 - Late fee: one row per installment and fee type (unique `(InstallmentId, 'LateFee')`), charged by a daily job after `DueDate + GraceDays`; waiving it is a reversing row with an approver.
-- Withdrawal refund: policy as data, tiers by date (default example: before term start → all refundable fees minus an admin fee; first 2 weeks → 50% of the term's tuition; later → nothing for the current term, future terms fully). Computed on the paid amount per refundable line, capped at what was paid, created through `domains/billing/refunds.md`. Unpaid future installments are cancelled, not refunded.
+- Withdrawal refund: policy as data, tiers by date, loaded from the school's written policy; there is no built-in default (example policy only: before term start → all refundable fees minus an admin fee; first 2 weeks → 50% of the term's tuition; later → nothing for the current term, future terms fully). Computed on the paid amount per refundable line, capped at what was paid, created through `domains/billing/refunds.md`. Unpaid future installments are cancelled, not refunded.
 
 ### Advanced — adds
 
@@ -47,7 +47,7 @@
 | Payment larger than everything due | Applied to future installments in order; beyond the schedule total → 409 `OVERPAYMENT` |
 | Late-fee job runs twice on the same day | Unique `(InstallmentId, 'LateFee')`: one fee |
 | Due date 2026-10-31, payment at 23:30 Cairo on the 31st (21:30 UTC) | On time: compared with the Cairo date of `PaidAt` |
-| Withdrawal on day 10 of the term, tuition paid 22,500 for the term, bus paid 3,000 non-refundable | Refund 50% of paid term tuition = 11,250; bus 0; future installments cancelled |
+| Withdrawal on day 10 of the term under the example policy, tuition paid 22,500 for the term, bus paid 3,000 non-refundable | Refund 50% of paid term tuition = 11,250; bus 0; future installments cancelled |
 | Fee structure raised after schedules were generated | Existing schedules unchanged; a deliberate "regenerate" by an admin creates adjustment lines with an audit entry |
 | Old students with no `FamilyId` | Sibling discount not applied automatically; admin links families, then a reviewed adjustment run applies it from the link date |
 | Data at 100×: 20,000 students, daily overdue job | Scans a partial index on open installments `(TenantId, DueDate) WHERE "PaidMinor" < "AmountMinor"`, pages by id, inserts fees in batches with `ON CONFLICT DO NOTHING` |
@@ -66,6 +66,9 @@ export async function AllocatePayment(Ctx: TCtx, StudentId: string, AmountMinor:
     const Open = await Tx.select().from(Installments)
       .where(and(eq(Installments.TenantId, Ctx.TenantId), eq(Installments.StudentId, StudentId), lt(Installments.PaidMinor, Installments.AmountMinor)))
       .orderBy(Installments.DueDate, Installments.Id).for("update")
+    const [Done] = await Tx.select({ Id: PaymentAllocations.Id }).from(PaymentAllocations)
+      .where(and(eq(PaymentAllocations.TenantId, Ctx.TenantId), eq(PaymentAllocations.PaymentId, PaymentId))).limit(1)
+    if (Done) return
     let Left = AmountMinor
     for (const I of Open) {
       if (Left === 0n) break
@@ -86,7 +89,7 @@ Other stacks: same ordering, lock and allocation rows; decimal types only if the
 ## Verify
 
 - [ ] `[M]` Raising the fee structure leaves generated schedules unchanged.
-- [ ] `[S]` A family of three gets 0, 2nd and 3rd rates by the stated order; tuition only.
+- [ ] `[S]` A family of three gets 0, 2nd and 3rd rates in the order the policy row states; tuition only.
 - [ ] `[S]` A payment covering 2.5 installments closes two and part-pays the third in one transaction.
 - [ ] `[S]` Running the late-fee job twice on one day creates one fee per installment.
 - [ ] `[S]` A withdrawal refund never exceeds the paid amount of refundable lines.

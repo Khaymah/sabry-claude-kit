@@ -25,12 +25,12 @@
 
 ### Standard — adds
 
-- Each change inserts a `StockMovements` row in the same transaction: `Delta` (signed), `Reason` (enum: `Sale`, `Return`, `Receive`, `TransferOut`, `TransferIn`, `Adjustment`, `Damage`, `Count`), `ReferenceType`, `ReferenceId`, `CreatedBy`, `CreatedAt`. No movement, no change.
+- Each change inserts a `StockMovements` row in the same transaction: `Delta` (signed), `Reason` (enum: `Sale`, `Return`, `Receive`, `TransferOut`, `TransferIn`, `Adjustment`, `Damage`, `Count`, plus domain reasons such as `Consumption`, `Waste`, `Production`, `Reversal` where a domain playbook adds them), `ReferenceType`, `ReferenceId`, `CreatedBy`, `CreatedAt`. No movement, no change.
 - Unique index on `(ReferenceType, ReferenceId, ProductId, BranchId, Reason)` makes a retried order or webhook insert once (`backend/reliability/idempotency.md`). `ReferenceId` identifies the action, not the parent document: a receive id or request key per receive, a refund id per return, so two partial receives of one purchase order are two rows. A duplicate with the same `Delta` is success; a duplicate with a different `Delta` is `409 MOVEMENT_CONFLICT`, never swallowed.
 - Movements are never updated or deleted. A mistake is a compensating movement with `Reason = Adjustment` and a `ReferenceId` pointing at the wrong one (`backend/data/audit-log.md`).
 - Lock rows in `(BranchId, ProductId)` order when one request touches several, so two multi-line orders cannot deadlock.
 - A nightly job compares `Quantity` with `SUM("Delta")` per pair and alerts on any difference; it never auto-fixes.
-- Allowing negative stock is an owner decision per tenant (selling before receiving). When allowed, drop the `WHERE` guard and the `CHECK` for that tenant only and flag the rows, not the whole rule.
+- Allowing negative stock is an owner decision per tenant (selling before receiving). When allowed, drop the `WHERE` guard for that tenant only, write the constraint as `CHECK ("Quantity" >= 0 OR "AllowNegative")` with `AllowNegative` set on that tenant's rows, and flag negative rows in a report.
 
 ### Advanced — adds
 

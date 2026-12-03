@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Routing: `BranchStationRoutes (BranchId, ItemId | CategoryId, StationId)`; item route beats category route; unmapped items go to the branch's default station, never dropped. Combo child lines route individually (`domains/restaurants/menu-modifiers.md`).
-- `KitchenTicketLines (TicketId, OrderLineId, Kind)` with `Kind` in `New`, `Void`, `Refire`; unique `(OrderLineId, Kind) WHERE Kind = 'New'`, so a line is sent as new once.
+- `KitchenTicketLines (TicketId, OrderLineId, Kind)` with `Kind` in `New`, `Void`, `Refire`; partial unique index `(OrderLineId) WHERE "Kind" = 'New'`, so a line is sent as new once.
 - Courses: lines carry `Course`; send fires only courses marked `Fire`; held courses stay unsent until "fire mains".
 - Void after send: requires a reason and, by the owner's rule, a manager approval (`domains/restaurants/voids-refunds.md`); creates a VOID ticket to the line's original station; if the station had marked it `Preparing` or `Ready`, the waste is recorded (`domains/restaurants/recipes-stock.md`).
 - Re-fire: a new ticket with `Kind = 'Refire'`, a reason (`Dropped`, `Wrong`, `Returned`), the original line id; no new order line and no charge; stock is consumed again as waste.
@@ -49,7 +49,7 @@
 | Grill printer out of paper | Job retried; POS alert after 30 s; ticket visible on the grill KDS if present; never a second ticket row |
 | Station mapping changed while tickets are open | Existing tickets keep their station; new sends use the new mapping |
 | Data at 100×: 300 tickets an hour per branch on 6 KDS screens | KDS subscribes per station to new ticket events; queries use `(StationId, Status, SentAt)`; finished tickets archived from the live view |
-| Twice / parallel: two terminals send the same table at the same time | Order row locked; the first stamps `SentAt`; the second finds nothing unsent; unique `(OrderLineId, Kind='New')` is the backstop |
+| Twice / parallel: two terminals send the same table at the same time | Order row locked; the first stamps `SentAt`; the second finds nothing unsent; the partial unique index on `OrderLineId` for `Kind = 'New'` is the backstop |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

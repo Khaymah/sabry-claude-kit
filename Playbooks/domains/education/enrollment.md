@@ -18,7 +18,7 @@
 
 - Every query filters by `TenantId` (school or academy) and the student is resolved from the session or the caller's permitted scope, never trusted from the body (a parent enrolling a child goes through `domains/education/parent-portal.md`).
 - Seat taken with `UPDATE "Classes" SET "Taken" = "Taken" + 1 WHERE "Id" = $1 AND "Taken" < "Capacity" RETURNING`, in the same transaction as the enrollment insert; no row → 409 `CLASS_FULL` (`backend/data/concurrency.md`). `CHECK ("Taken" <= "Capacity")` is not used because capacity may later be lowered; see the edge case.
-- A partial unique index on `(ClassId, StudentId) WHERE "Status" IN ('Held', 'Enrolled')` stops double enrollment.
+- A partial unique index on `(ClassId, StudentId) WHERE "Status" IN ('Held', 'Enrolled', 'Waitlisted', 'Offered')` stops double enrollment and a student waiting for a class they already hold.
 - Dropping is a conditional status change that decrements `Taken` in the same transaction.
 
 ### Standard — adds

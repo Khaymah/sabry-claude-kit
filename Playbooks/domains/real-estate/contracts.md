@@ -44,9 +44,9 @@
 |---|---|
 | Sales edits the price on a `Signed` version | `409 CONTRACT_LOCKED`; the path is an addendum |
 | Draft edited while the customer is reviewing an older render | The signature call sends the `VersionNo` it signs; a mismatch is `409 VERSION_CHANGED` |
-| Cancellation of a contract paid 1,000,000 with a 10% of paid penalty | Refund 900,000.00 EGP; penalty and refund are rows; maintenance deposit handled separately |
+| Cancellation of a contract paid 1,000,000 under a snapshotted policy of 10% of paid as penalty | Refund 900,000.00 EGP; penalty and refund are rows; maintenance deposit handled separately |
 | Two cheques uncleared at cancellation | Not part of the refund; they are returned to the buyer and their rows set `Returned` |
-| Penalty larger than what was paid | Refund is 0; the remainder is not invoiced unless the policy says so |
+| Penalty larger than what was paid | Settlement row records the penalty and a refund of 0; no zero-amount refund row; the remainder is not invoiced unless the policy says so |
 | Contract signed in 2023 under an older policy | The 2023 snapshot applies, never today's policy |
 | Cancellation after handover | `409` by default; only the owner's stated rule enables it |
 | Signed callback arrives twice from the e-sign provider | Second is a no-op on the unique envelope id; `200` |
@@ -72,7 +72,8 @@ export async function ConfirmCancellation(TenantId: string, ContractId: string, 
     const Version = await GetVersion(Tx, Contract.CurrentVersionId)
     const Paid = await SumClearedPriceAllocations(Tx, ContractId)
     const Result = ComputeRefund(Version.CancellationPolicy, Version.PriceMinor, Paid, await SumNonRefundable(Tx, ContractId))
-    await Tx.insert(Refunds).values({ TenantId, ContractId, AmountMinor: Result.Refund, PenaltyMinor: Result.Penalty, CreatedBy: ActorId })
+    await Tx.insert(CancellationSettlements).values({ TenantId, ContractId, PenaltyMinor: Result.Penalty, RefundMinor: Result.Refund, CreatedBy: ActorId })
+    if (Result.Refund > 0n) await Tx.insert(Refunds).values({ TenantId, ContractId, AmountMinor: Result.Refund, CreatedBy: ActorId })
     await Tx.update(Units).set({ Status: "Available", IsResale: true })
       .where(and(eq(Units.TenantId, TenantId), eq(Units.Id, Contract.UnitId), eq(Units.Status, "Contracted")))
     await Tx.insert(Outbox).values({ TenantId, Type: "ContractCancelled", Payload: { ContractId } })

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- No doctor in two rooms or branches at once: an exclusion constraint on `(DoctorId, Weekday, int4range(StartMinute, EndMinute, '[)'), daterange(ValidFrom, ValidTo, '[)'))` with `&&` on the ranges. The same for `RoomId`, so two doctors cannot hold one room.
+- No doctor in two rooms or branches at once: an exclusion constraint on `(DoctorId, Weekday, int4range(StartMinute, EndMinute, '[)'), daterange(ValidFrom, ValidTo, '[)'))` with `&&` on the ranges (needs `btree_gist` for the `=` columns, hand-written migration). The same for `RoomId`, so two doctors cannot hold one room.
 - Materialise `DoctorSessions` (one row per doctor, branch and session date) for a rolling horizon (default 60 days) by a job; sessions carry the counters used in `domains/healthcare/clinic-appointments.md`.
 - Adding leave in one transaction: insert the exception, mark the covered sessions `Cancelled`, and return the list of `Booked` appointments inside the range. They become `NeedsReschedule`; patients are notified by an enqueued job; nothing is cancelled without an explicit staff action.
 - New bookings inside leave are rejected by the booking write (it checks the session is `Open`), not only hidden in the UI.
@@ -78,6 +78,7 @@ export async function AddLeave(Ctx: TCtx, Input: TLeaveInput) {
 The overlap constraints (hand-written migration):
 
 ```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 ALTER TABLE "ScheduleRules" ADD CONSTRAINT "DoctorNoOverlap" EXCLUDE USING gist (
   "TenantId" WITH =, "DoctorId" WITH =, "Weekday" WITH =,
   int4range("StartMinute", "EndMinute", '[)') WITH &&, daterange("ValidFrom", "ValidTo", '[)') WITH &&);
