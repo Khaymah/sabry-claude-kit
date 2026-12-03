@@ -61,15 +61,8 @@ export const JobClient = postgres(Env.DATABASE_URL, { max: 5, idle_timeout: 20, 
 export const db = drizzle(WebClient, { schema })
 export const JobDb = drizzle(JobClient, { schema })
 
-export async function WithTenant<T>(TenantId: string, Work: (Tx: TTx) => Promise<T>) {
-  return db.transaction(async (Tx) => {
-    await Tx.execute(sql`SELECT set_config('app.tenant_id', ${TenantId}, true)`)
-    return Work(Tx)
-  })
-}
-
 export async function AttachInvoicePdf(TenantId: string, InvoiceId: string) {
-  const Invoice = await WithTenant(TenantId, (Tx) => Tx.query.Invoices.findFirst({
+  const Invoice = await InTenant(TenantId, (Tx) => Tx.query.Invoices.findFirst({
     columns: { Id: true, Number: true, TotalMinor: true },
     where: and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId)),
   }))
@@ -77,12 +70,12 @@ export async function AttachInvoicePdf(TenantId: string, InvoiceId: string) {
   const Pdf = await RenderInvoicePdf(Invoice)
   const Key = `tenants/${TenantId}/invoices/${Invoice.Id}.pdf`
   await Storage.Put(Key, Pdf, { Signal: AbortSignal.timeout(15_000) })
-  await WithTenant(TenantId, (Tx) =>
+  await InTenant(TenantId, (Tx) =>
     Tx.update(Invoices).set({ PdfKey: Key }).where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId))))
 }
 ```
 
-The render and upload (seconds) happen with no connection held; each transaction lasts one statement, and both run with the RLS tenant context. A failed upload leaves the row unchanged; a failed update leaves an orphan object that the storage cleanup job removes.
+`InTenant` is the tenant transaction helper of `backend/data/multi-tenancy.md` (`set_config('app.tenant_id', …, true)`, transaction-local, so the pooled connection keeps no tenant). The render and upload (seconds) happen with no connection held; each transaction lasts one statement, and both run with the RLS tenant context. A failed upload leaves the row unchanged; a failed update leaves an orphan object that the storage cleanup job removes.
 
 Other stacks: node-postgres `new Pool({ max: 15, connectionTimeoutMillis: 2000 })`; Prisma `connection_limit` and `pool_timeout` in the URL, `pgbouncer=true` behind PgBouncer; Laravel `SET LOCAL` inside `DB::transaction`.
 

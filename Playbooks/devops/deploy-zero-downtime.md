@@ -19,14 +19,14 @@
 - Each release is `/srv/app/releases/<UTC timestamp or git sha>` with its built output, `package.json`, migrations and production dependencies (unpacked from CI's `release.tgz`); `/srv/app/slots/3000` and `/srv/app/slots/3001` are symlinks, one per port, each pointing at the release that instance runs. Never build or `git pull` in place.
 - Keep the last 5 releases; delete older ones only after the new release is healthy.
 - Shared state lives outside releases: `.env` in `/etc/app/app.env` (mode `600`, read by systemd `EnvironmentFile`), uploads in `/srv/app/shared/uploads`, never inside a release directory.
-- The service exposes `GET /health` that checks the process and a `SELECT 1` (`quality/observability/health-checks.md`). A deploy that cannot pass it does not switch.
+- The service exposes `GET /health` (liveness, touches nothing) and `GET /ready` (readiness, runs `SELECT 1`) (`quality/observability/health-checks.md`). The deploy waits for `/ready` on the new instance; a deploy that cannot pass it does not switch.
 - Repoint a slot atomically: `ln -sfn <dir> <slot>.tmp && mv -Tf <slot>.tmp <slot>`. A plain `ln -sfn` on the live name is not atomic.
 - Migrations run before the switch, from the new release, with a lock so two deploys cannot run them together; the old release must keep working on the migrated schema (below).
 - Bun handles `SIGTERM`: stop accepting, finish in-flight requests, close the pool, exit; systemd `TimeoutStopSec=30`.
 
 ### Standard — adds
 
-- One template unit `app@.service` (`%i` is the port); only one of `app@3000` and `app@3001` is live. The idle one is started with the new release path, health-checked on `127.0.0.1:<port>/health`, then Nginx's included file `/etc/nginx/app-live/live.inc` (directory owned by `deploy`) is rewritten to the new port and `nginx -s reload` runs (reload keeps old workers until their requests finish).
+- One template unit `app@.service` (`%i` is the port); only one of `app@3000` and `app@3001` is live. The idle one is started with the new release path, checked on `127.0.0.1:<port>/ready`, then Nginx's included file `/etc/nginx/app-live/live.inc` (directory owned by `deploy`) is rewritten to the new port and `nginx -s reload` runs (reload keeps old workers until their requests finish).
 - Stop the old instance only after the new one has served traffic for 10 seconds with no `5xx`; keep it stopped, not removed, so rollback is a start.
 - Expand/contract migrations: release N adds (nullable column, new table, new index `CONCURRENTLY`); release N+1 stops using the old shape; release N+2 drops it. A migration never renames, drops, or adds `NOT NULL` without a default in the same release that needs it (`backend/data/migrations.md`).
 - Rollback = start the previous slot (it still points at the previous release), point Nginx at its port. It never runs a down-migration against production data.
@@ -94,7 +94,7 @@ mv -Tf "$Root/slots/$Idle.tmp" "$Root/slots/$Idle"
 
 sudo systemctl restart "app@$Idle"
 for I in $(seq 1 30); do
-  curl -fsS "http://127.0.0.1:$Idle/health" >/dev/null && Healthy=1 && break
+  curl -fsS "http://127.0.0.1:$Idle/ready" >/dev/null && Healthy=1 && break
   sleep 1
 done
 if [ "${Healthy:-0}" != "1" ]; then
@@ -109,7 +109,7 @@ Point() {
 }
 Point "$Idle" || { Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1; }
 sleep 10
-if ! curl -fsS "http://127.0.0.1:$Idle/health" >/dev/null; then
+if ! curl -fsS "http://127.0.0.1:$Idle/ready" >/dev/null; then
   Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1
 fi
 echo "$Idle" > $Root/live-port
@@ -142,7 +142,7 @@ The prune skips whatever either slot or `current` points at (the same rule as `a
 - **Migrating in the app's startup code** → two instances race the migration → a separate migrate step under a lock.
 - **Uploads inside the release directory** → files vanish on the next deploy → `/srv/app/shared`.
 - **Down-migrations as a rollback plan** → data loss on columns already written → forward-only, expand/contract.
-- **Health check that returns 200 without touching Postgres** → switch to a release that cannot read data → `SELECT 1` in `/health`.
+- **Deploy waiting on `/health`** → switch to a release that cannot read data (`/health` never touches Postgres) → wait on `/ready`, which runs `SELECT 1`.
 
 ## Related
 

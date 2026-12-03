@@ -18,7 +18,7 @@
 
 - Expected values are literals (`1228n`), written next to the reasoning in the case name ("100.00 incl. 14% → VAT 12.28"); a test that computes its expected value with the same helper proves nothing.
 - Each rounding helper has at least one exact half-way row, where half-up, half-even and floor give different answers, so the rule in use is pinned.
-- Parse tests cover the edge contract: Arabic-Indic digits and `٫`, too many decimals (`"10.999"` EGP → `400`), above 15 integer digits → `400 MONEY_INVALID_AMOUNT`, negative where not allowed, empty and whitespace.
+- Parse tests cover the edge contract: Arabic-Indic digits and `٫`, too many decimals (`"10.999"` EGP → `400`), above 15 integer digits → `400 VALIDATION_FAILED` with `Code: "invalid_amount"` (`backend/data/money.md`), negative where not allowed, empty and whitespace.
 - A provider callback whose amount or currency differs by one minor unit from the order does not mark it paid; this test exists for every provider adapter.
 - No test converts amounts with `Number()` or compares floats; response amounts are compared in the wire type the project uses (`"15050"` strings for a new API).
 
@@ -80,7 +80,7 @@ test("a callback one piastre short does not pay the order", async () => {
   const Order = await CreateOrder({ TotalMinor: 15_050n, SubtotalMinor: 13_202n, TaxMinor: 1_848n })
   await ProcessPaymentEvent(Order.TenantId, { OrderId: Order.Id, AmountMinor: 15_049n, Currency: "EGP", ProviderRef: "t-1" })
   const [Row] = await db.select({ Status: Orders.Status }).from(Orders).where(and(eq(Orders.TenantId, Order.TenantId), eq(Orders.Id, Order.Id)))
-  expect(Row.Status).toBe("PendingPayment")
+  expect(Row.Status).toBe("Pending")
 })
 ```
 

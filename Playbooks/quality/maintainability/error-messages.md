@@ -77,18 +77,18 @@ export function LoadEnv() {
   throw new Error(`Invalid environment: ${Keys}. See README §Configuration`)
 }
 
-type TPgError = Error & { code?: string; constraint?: string; constraint_name?: string; table?: string; table_name?: string }
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
+type TPgError = { constraint?: string; constraint_name?: string; table?: string; table_name?: string }
 
 export function DbErrorFields(Err: unknown) {
-  let Current: unknown = Err
-  while (Current instanceof Error && !("code" in Current) && Current.cause) Current = Current.cause
-  if (!(Current instanceof Error) || !("code" in Current)) return { Code: "UNKNOWN" }
-  const Pg = Current as TPgError
-  return { Code: Pg.code, Constraint: Pg.constraint ?? Pg.constraint_name, Table: Pg.table ?? Pg.table_name }
+  if (!(Err instanceof Error)) return { Code: "UNKNOWN" }
+  const Pg = (Err.cause ?? Err) as TPgError
+  return { Code: PgCode(Err) ?? "UNKNOWN", Constraint: Pg.constraint ?? Pg.constraint_name, Table: Pg.table ?? Pg.table_name }
 }
 ```
 
-The boot message is the one template literal allowed (with an `eslint-disable-next-line no-restricted-syntax` directive at Advanced): it lists key names and issue codes from a closed schema, never values. `z.url()` is Zod 4. `DbErrorFields` walks the `cause` chain past `DrizzleQueryError` to the driver error and reads both naming styles (node-postgres `constraint`, postgres.js `constraint_name`); the error middleware logs `{ Db: DbErrorFields(Err) }` for database errors instead of `err`. `Context` holds strings and numbers, because a `bigint` in a log object makes `JSON.stringify` throw. The `Err as …` narrows a driver error whose fields come from the server, not from outside input. Pino's `errWithCause` serializer keeps the `cause` chain in the log.
+The boot message is the one template literal allowed (with an `eslint-disable-next-line no-restricted-syntax` directive at Advanced): it lists key names and issue codes from a closed schema, never values. `z.url()` is Zod 4. `DbErrorFields` reads the driver error on `cause` (Drizzle 0.44+ wraps it in `DrizzleQueryError`), takes the SQLSTATE through the shared `PgCode` (`backend/data/advisory-locks.md`; Bun SQL puts it on `errno`, its `code` is `ERR_POSTGRES_SERVER_ERROR`) and reads both naming styles (node-postgres and Bun SQL `constraint`, postgres.js `constraint_name`); ran on PostgreSQL 16 with postgres.js and Bun SQL: both give `23505`, the constraint and the table; the error middleware logs `{ Db: DbErrorFields(Err) }` for database errors instead of `err`. `Context` holds strings and numbers, because a `bigint` in a log object makes `JSON.stringify` throw. The `Err as …` narrows a driver error whose fields come from the server, not from outside input. Pino's `errWithCause` serializer keeps the `cause` chain in the log.
 
 Other stacks: Go wraps with `fmt.Errorf("render invoice pdf: %w", err)` (constant prefix, `%w` keeps the cause); Python `raise X from e`; C# `new InvalidOperationException("…", inner)`.
 

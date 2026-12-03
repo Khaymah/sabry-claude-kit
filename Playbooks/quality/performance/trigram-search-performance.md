@@ -58,8 +58,8 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS btree_gin;
 CREATE EXTENSION IF NOT EXISTS btree_gist;
-CREATE INDEX CONCURRENTLY "IdxCustomersSearchGin" ON "Customers" USING gin ("TenantId", "SearchText" gin_trgm_ops) WHERE "DeletedAt" IS NULL;
-CREATE INDEX CONCURRENTLY "IdxCustomersSearchKnn" ON "Customers" USING gist ("TenantId", "SearchText" gist_trgm_ops) WHERE "DeletedAt" IS NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IdxCustomersSearchGin" ON "Customers" USING gin ("TenantId", "SearchText" gin_trgm_ops) WHERE "DeletedAt" IS NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IdxCustomersSearchKnn" ON "Customers" USING gist ("TenantId", "SearchText" gist_trgm_ops) WHERE "DeletedAt" IS NULL;
 ```
 
 ```ts
@@ -96,7 +96,7 @@ export async function SearchFuzzy(TenantId: string, Raw: string) {
 }
 ```
 
-`count(*) OVER ()` runs over the capped subquery before the outer `LIMIT`, so it tells whether more than 500 rows matched without counting the whole tenant. The caller runs `SearchFuzzy` only when `SearchContains` returned no items. `SearchFuzzy` orders by distance alone: adding `Id` as a second sort key turns the index-ordered scan into a sort; it returns a top 20, not a pageable list. The SQL goes in a migration outside a transaction (`CONCURRENTLY`); keep only the GiST index if the project uses only the fuzzy path.
+`count(*) OVER ()` runs over the capped subquery before the outer `LIMIT`, so it tells whether more than 500 rows matched without counting the whole tenant. The caller runs `SearchFuzzy` only when `SearchContains` returned no items. `SearchFuzzy` orders by distance alone: adding `Id` as a second sort key turns the index-ordered scan into a sort; it returns a top 20, not a pageable list. The extensions go in a normal migration; each index is its own file in the online step of `devops/migrations-in-deploy.md` (`drizzle-kit migrate` runs pending files in one transaction, where `CONCURRENTLY` fails), followed by a check that `pg_index.indisvalid` is true, because `IF NOT EXISTS` also skips an invalid index; keep only the GiST index if the project uses only the fuzzy path.
 
 Other stacks: Prisma and Laravel send the same SQL as raw parameterised queries; the index and operator rules do not change.
 

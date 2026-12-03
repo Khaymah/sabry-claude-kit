@@ -93,7 +93,7 @@ export async function TopProducts(TenantId: string, Zone: string, From: string, 
 }
 ```
 
-`TryLock` is `backend/data/advisory-locks.md` (register `1010` in its `LockNs`); the slot is released when the transaction ends. The SQL ran on PostgreSQL 16 with `DayBounds` fragments and `Africa/Cairo`. `DayBounds` is `backend/data/time-zones.md`; `From`/`To` were validated and capped at the edge, and `Zone` comes from the tenant row. The window total runs before `LIMIT`, so it covers every product, not only the top 100. Indexes: `Orders ("TenantId", "Status", "PaidAt") INCLUDE ("Id")` and `OrderLines ("TenantId", "OrderId") INCLUDE ("ProductId", "Quantity", "LineTotalMinor")`. The route wraps the call in `Cached` with key `v1:t:<TenantId>:top-products:<From>:<To>`, and the error middleware turns `RetryAfter` into the `Retry-After` header.
+`TryLock` and `PgCode` are `backend/data/advisory-locks.md` (register `1010` in its `LockNs`); the slot is released when the transaction ends. The SQL ran on PostgreSQL 16 with `DayBounds` fragments and `Africa/Cairo`. `DayBounds` is `backend/data/time-zones.md`; `From`/`To` were validated and capped at the edge, and `Zone` comes from the tenant row. The window total runs before `LIMIT`, so it covers every product, not only the top 100. Indexes: `Orders ("TenantId", "Status", "PaidAt") INCLUDE ("Id")` and `OrderLines ("TenantId", "OrderId") INCLUDE ("ProductId", "Quantity", "LineTotalMinor")`. The route wraps the call in `Cached` with key `v1:t:<TenantId>:top-products:<From>:<To>`, and the error middleware turns `RetryAfter` into the `Retry-After` header.
 
 Other stacks: the same SQL through Prisma `$queryRaw` or Laravel `DB::select` with bindings; ORMs that eager-load names per row are replaced by this one statement.
 

@@ -88,7 +88,7 @@ echo "$Hash" > "$Dir/migrations.sha"
 
 ln -sfn "$Release" "$Dir/current.tmp" && mv -Tf "$Dir/current.tmp" "$Dir/current"
 systemctl restart "preview@$Pr"
-for I in $(seq 1 30); do curl -fsS "http://127.0.0.1:$Port/health" >/dev/null && Ok=1 && break; sleep 1; done
+for I in $(seq 1 30); do curl -fsS "http://127.0.0.1:$Port/ready" >/dev/null && Ok=1 && break; sleep 1; done
 [ "${Ok:-0}" = "1" ] || { systemctl stop "preview@$Pr"; exit 1; }
 
 printf 'server {\n listen 443 ssl;\n server_name pr-%s.preview.example.com;\n include /etc/nginx/preview-common.conf;\n location / { proxy_pass http://127.0.0.1:%s; }\n}\n' "$Pr" "$Port" > "/etc/nginx/preview.d/pr-$Pr.conf"

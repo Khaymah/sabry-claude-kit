@@ -49,7 +49,7 @@
 | Attacker sends forged "payment succeeded" callbacks during the outage | Signature fails → `401`; a valid replay is stopped by `ProcessedWebhooks` unique on `(Provider, ConnectionId, EventId)`; paid status still needs the provider's own confirmation |
 | One tenant's own Paymob credentials expired | Only that `(Provider, ConnectionId)` breaker opens; other tenants keep paying; the tenant admin sees "payment settings need attention" |
 | Data at 100×: 60,000 notifications queued during a 3-hour outage | Payloads hold ids; the drain runs at half the provider's rate over the next hours; queue age alerts are muted while the kill switch is on, then watched during the drain |
-| Twice / parallel: recovery poller and a late webhook settle the same attempt | Both run the same conditional transition as the callback (order `UPDATE … WHERE "Status" = 'PendingPayment' RETURNING`, `domains/payments-egypt/gateway-checkout.md`); one changes the row, the other gets no row back and changes nothing; one order, one payment |
+| Twice / parallel: recovery poller and a late webhook settle the same attempt | Both run the same conditional transition as the callback (order `UPDATE … WHERE "Status" = 'Pending' RETURNING`, `domains/payments-egypt/gateway-checkout.md`); one changes the row, the other gets no row back and changes nothing; one order, one payment |
 
 ## Example — Standard, Bun + Hono
 

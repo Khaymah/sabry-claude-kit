@@ -31,7 +31,7 @@
 - Autovacuum stays on. Check monthly: tables with `n_dead_tup` above 20% of `n_live_tup`, and the age of the oldest transaction (`age(datfrozenxid)` below 1 billion). Lower `autovacuum_vacuum_scale_factor` to `0.02` on big hot tables with `ALTER TABLE … SET`.
 - Long transactions and forgotten `idle in transaction` sessions are the usual cause of bloat; kill them with the timeout above.
 - Add pgbouncer (transaction mode, `default_pool_size = 20`) only when `max_connections` is hit or several instances connect. In transaction mode, prepared statements and session-level `SET`, advisory session locks, and `LISTEN` do not work: disable the driver's prepared statements (postgres.js `prepare: false`) and take advisory locks as `pg_advisory_xact_lock`.
-- Upgrades: rehearse on a restored copy of the latest backup (`pg_upgrade --check`, then real run), timing it; do it in a planned window with a fresh backup and snapshot taken first. Minor updates come through `unattended-upgrades` and need a Postgres restart you schedule.
+- Upgrades: rehearse on a restored copy of the latest backup (`pg_upgrade --check`, then real run), timing it; do it in a planned window with a fresh backup and snapshot taken first. Minor updates are held out of `unattended-upgrades` and installed in the monthly patch window, with the restart scheduled there (`devops/os-patching.md`).
 - Extensions list recorded (`pg_trgm`, `unaccent`, `pgcrypto`) so a restore or upgrade host installs the same.
 
 ### Advanced — adds
@@ -51,7 +51,7 @@
 | Twice / parallel: two migrations at once | An advisory lock in the migration runner; the second waits or exits |
 | Slow query appears only at month end | `log_min_duration_statement` and `auto_explain` (min duration 1 s) capture the plan at the time, not later |
 | Disk fills because of WAL | Archiving failing or an abandoned replication slot; alert on `pg_wal` size (`devops/monitoring-logs.md`) |
-| App sets `SET TIME ZONE 'Africa/Cairo'` through pgbouncer | The setting leaks to the next client in transaction mode; set zone per query or in `AT TIME ZONE` |
+| App runs a session-level `SET statement_timeout = '60s'` through pgbouncer in transaction mode | The setting stays on that server connection and leaks to the next client; use `SET LOCAL` / `set_config(…, true)` inside the transaction or a per-role default. (`TimeZone`, `DateStyle`, `client_encoding` and `application_name` are tracked and restored per client by PgBouncer; zones still go in `AT TIME ZONE`) |
 | Major upgrade finds an extension without a build for the new version | Rehearsal catches it; stay on the old version until the extension supports the new one |
 | Integer ids near 2 billion | Monitor max id on big tables; convert to `bigint` before, not after |
 

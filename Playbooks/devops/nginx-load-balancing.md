@@ -26,10 +26,10 @@
 ### Standard — adds
 
 - `keepalive 32` in the upstream with `proxy_http_version 1.1` and the `Connection` map from `devops/nginx-tls.md`, so the balancer reuses connections instead of opening one per request.
-- Drain before maintenance: mark the server `down`, `nginx -t && nginx -s reload`, wait until its access log is idle (SSE clients reconnect elsewhere), then reboot; remove `down` and reload when `/health` passes.
+- Drain before maintenance: mark the server `down`, `nginx -t && nginx -s reload`, wait until its access log is idle (SSE clients reconnect elsewhere), then reboot; remove `down` and reload when its `/ready` passes.
 - `worker_shutdown_timeout 30s` so a reload does not keep old workers alive for hours on open SSE connections; clients resume with `Last-Event-ID` (`backend/api/realtime-sse.md`).
 - SSE location: `proxy_buffering off`, `proxy_read_timeout 3600s`; websockets as in `devops/nginx-tls.md`.
-- The outside uptime check probes each app server's `/health` through a per-server path on the balancer (`/__health/app1`, basic-auth or allowlisted), not only the public site, so a dead server is noticed while the other carries the load.
+- The outside uptime check probes each app server's `/ready` through a per-server path on the balancer (`/__health/app1`, basic-auth or allowlisted), not only the public site, so a dead server is noticed while the other carries the load.
 - `error_page 502 503 504 /maintenance.html` served by the balancer with status `503` and `Retry-After`, never a bare Nginx error.
 
 ### Advanced — adds

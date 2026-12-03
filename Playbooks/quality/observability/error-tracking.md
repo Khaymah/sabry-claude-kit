@@ -24,7 +24,8 @@
 - Initialise before anything else so startup errors are caught; the error middleware reports only 5xx and unknown errors.
 - Every event has `release` (git sha or version), `environment` (`APP_ENV`), `RequestId`, and `UserId` (an id, never email or name).
 - Source maps uploaded on each web build and deleted from the public bundle; release created in the deploy script.
-- `beforeSend` drops request bodies, cookies, the `Authorization` and `Cookie` headers and the query string, and scrubs the same keys as the logger from `extra`, breadcrumbs and URLs. Database errors are reported by code and constraint name, not their `detail` text (Postgres echoes the duplicate value: `Key (Email)=(a@b.com)`).
+- Turn collection off explicitly with `dataCollection` (`@sentry/*` v11): its defaults collect user info, cookies, headers, bodies, query params, database query data and stack-frame variables, so set each to off (example below; checked in `@sentry/core` 11.23 types). Older SDKs use a different option: check your version.
+- `beforeSend` also drops request bodies, cookies, headers and the query string, and scrubs the same keys as the logger from `extra`, breadcrumbs and URLs. Database errors are reported by code, table and constraint only: Drizzle's `DrizzleQueryError` message (and the top of its stack) holds the SQL and every bound parameter, and the driver's `detail` echoes the duplicate value (`Key (Email)=(a@b.com)`).
 - The DSN for web and mobile is public by design; it allows only sending events, so the tracker's allowed-domains and rate limit are set, and no auth token for source map upload ever ships in the bundle (CI secret only).
 - An alert rule: a new issue or a spike in an existing one notifies a human (`quality/observability/alerting.md`).
 
@@ -46,26 +47,33 @@
 | Client asks for no third-party data processing | Self-hosted GlitchTip on our VPS, same SDK |
 | 100×: Error volume 100× higher (a bug failing 500 requests/s) | Client-side `sampleRate` and per-issue rate limits keep events to a few per second; the SDK sends from an in-memory buffer in the background, so requests never wait on it; a quota alert before the plan runs out |
 | Attacker: a request with `?token=…` or an `Authorization` header triggers a 500 | The event shows the path and `RequestId` only; no header, query string or token reaches the tracker |
+| A unique violation escapes as a 500 (`DrizzleQueryError`) | The event reads `23505 Users Users_Email_key`; no SQL, parameter or `detail` text reaches the tracker |
 | Twice / parallel: The same error hits many users at once | One issue grouped by fingerprint, with a user count, not thousands of issues |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
 import * as Sentry from "@sentry/bun"
+import { DrizzleQueryError } from "drizzle-orm"
 import { version as AppVersion } from "../../package.json"
 
 Sentry.init({
   dsn: GetSetting("Observability.SentryDsn"),
   environment: Env.APP_ENV,
   release: AppVersion,
-  sendDefaultPii: false,
-  beforeSend(Event) {
+  dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false, databaseQueryData: false, stackFrameVariables: false },
+  beforeSend(Event, Hint) {
     if (Event.request) {
       delete Event.request.cookies
       delete Event.request.data
       delete Event.request.query_string
       delete Event.request.headers
       Event.request.url = Event.request.url?.split("?")[0]
+    }
+    if (Hint.originalException instanceof DrizzleQueryError) {
+      const Db = DbErrorFields(Hint.originalException)
+      const Main = Event.exception?.values?.at(-1)
+      Event.exception = { values: [{ type: "DrizzleQueryError", value: [Db.Code, Db.Table, Db.Constraint].filter(Boolean).join(" "), stacktrace: Main?.stacktrace }] }
     }
     return ScrubEvent(Event)
   },
@@ -79,13 +87,13 @@ App.onError((Err, c) => {
       Scope.setUser(c.get("User") ? { id: c.get("User").Id } : null)
       Sentry.captureException(Err)
     })
-    c.get("Log").error({ err: Err }, "unhandled error")
+    c.get("Log").error(ErrFields(Err), "unhandled error")
   }
   return ErrorResponse(c, Err)
 })
 ```
 
-`ScrubEvent` applies the logger's redaction keys to `extra`, `contexts` and breadcrumb data, and replaces a Postgres error's `detail` with its constraint name.
+`ScrubEvent` applies the logger's redaction keys to `extra`, `contexts` and breadcrumb data. The Drizzle branch replaces the exception list (the thrown error is the last value; linked causes go too) with the SQLSTATE, table and constraint from `DbErrorFields` (`quality/maintainability/error-messages.md`); `ErrFields` is the logger's helper (`quality/observability/logging.md`).
 
 Other stacks: `@sentry/nextjs` (wizard sets client, server and edge); `@sentry/react-native` with release health; Laravel `sentry/sentry-laravel`.
 
@@ -94,7 +102,8 @@ Other stacks: `@sentry/nextjs` (wizard sets client, server and edge); `@sentry/r
 - [ ] `[S]` A forced 500 appears in the tracker within a minute with release, environment and `RequestId`.
 - [ ] `[S]` A 400 validation error does not appear.
 - [ ] `[S]` A minified web stack trace is readable (source maps work), and `.map` files return 404 publicly.
-- [ ] `[S]` The event contains no cookie, password or request body.
+- [ ] `[S]` The event contains no cookie, password or request body; a forced duplicate insert shows no SQL or email.
+- [ ] `[S]` The SDK config sets every `dataCollection` field the example sets to off.
 - [ ] `[A]` Sample rate below 1.0; quota usage under the plan.
 
 ## Pitfalls

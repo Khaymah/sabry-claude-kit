@@ -64,7 +64,7 @@ export async function Cached<T>(Key: string, FreshMs: number, StaleMs: number, B
   const Entry = Raw ? (JSON.parse(Raw) as TEntry<T>) : null
   if (Entry && Date.now() < Entry.FreshUntil) return Entry.Value
   if (Entry && Date.now() < Entry.StaleUntil) {
-    void Refresh(Key, FreshMs, StaleMs, Build, Entry.Value).catch((Err) => Logger.warn({ Key, Err }, "cache refresh failed"))
+    void Refresh(Key, FreshMs, StaleMs, Build, Entry.Value).catch((Err) => Logger.warn({ Key, ...ErrFields(Err) }, "cache refresh failed"))
     return Entry.Value
   }
   return Refresh(Key, FreshMs, StaleMs, Build, undefined)
@@ -110,7 +110,7 @@ async function WaitForKey<T>(Key: string): Promise<T | null> {
 }
 ```
 
-The lock is taken only after a limiter slot is free, so 2,000 cold keys queued behind `pLimit(7)` never hold Redis locks while they wait (a lock that expired in the queue would let every instance build the same key). `Build` must finish well under the lock's 10 s (for example a 5 s `statement_timeout` on the dashboard query). The stale path does not await the background build; when another instance holds the lock, the shared promise resolves to the stale value, so a caller in the same process that joins it never receives `undefined`. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`.
+The lock is taken only after a limiter slot is free, so 2,000 cold keys queued behind `pLimit(7)` never hold Redis locks while they wait (a lock that expired in the queue would let every instance build the same key). `Build` must finish well under the lock's 10 s (for example a 5 s `statement_timeout` on the dashboard query). The stale path does not await the background build; when another instance holds the lock, the shared promise resolves to the stale value, so a caller in the same process that joins it never receives `undefined`. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`. `ErrFields` is the logger helper of `quality/observability/logging.md` (a Drizzle error is logged as SQLSTATE, table and constraint, never with its SQL and parameters).
 
 Other stacks: Laravel `Cache::flexible()` (11.x) for stale-while-revalidate and `Cache::lock()`; Go `singleflight`; .NET `HybridCache` with stampede protection.
 

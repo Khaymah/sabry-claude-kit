@@ -2,7 +2,7 @@
 
 - **Situation:** writing the code that reads and writes a Redis cache: caching many products for a cart or list page, a `GET` per item in a loop, what to store (JSON string or hash), caching lists, "Redis is slow" because values are megabytes, the site hangs when Redis hangs, `bigint` breaking `JSON.stringify`, caching "not found", `CROSSSLOT` errors.
 - **Skip when:** deciding whether and where to cache, TTLs and invalidation on write: `backend/reliability/caching.md` and `architecture/caching-layers.md`; expiry storms: `quality/performance/cache-stampede.md`; which keys a write must clear: `quality/performance/cache-invalidation.md`; running Redis itself (memory, eviction, ACL): `devops/redis-ops.md`.
-- **Decision:** a Redis cache holds small JSON values (under 100 KB) under one key builder (environment, version, tenant, kind, id) with a jittered TTL; a request reads all the keys it needs in one round trip (`MGET`), loads every miss with one `inArray` query and refills them in one pipeline with `SET … EX … NX`; lists are cached as id arrays hydrated from entity keys; a missing row is cached as a short-lived `Missing` marker; the client fails fast (100 ms command timeout, no offline queue) and the request falls through to the database. Sizes and TTLs are defaults when the project has its own; the tenant in every key and the database fallback are absolute.
+- **Decision:** a Redis cache holds small JSON values (under 100 KB) under one key builder (version, tenant, kind, id, as in `backend/reliability/caching.md`) with a jittered TTL; a request reads all the keys it needs in one round trip (`MGET`), loads every miss with one `inArray` query and refills them in one pipeline with `SET … EX … NX`; lists are cached as id arrays hydrated from entity keys; a missing row is cached as a short-lived `Missing` marker; the client fails fast (100 ms command timeout, no offline queue) and the request falls through to the database. Sizes and TTLs are defaults when the project has its own; the tenant in every key and the database fallback are absolute.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- One key builder in code: `<Env>:<Version>:t:<TenantId>:<Kind>:<Id>`; no key assembled by hand at call sites, and every tenant-owned value has the tenant in its key (`devops/redis-ops.md`).
+- One key builder in code: `<Version>:t:<TenantId>:<Kind>:<Id>` (`v3:t:<TenantId>:product:<Id>`, the format of `backend/reliability/caching.md`); the environment namespace `app:<env>:` is the client's `keyPrefix`, so the ACL key pattern `~app:*` holds; no key assembled by hand at call sites, and every tenant-owned value has the tenant in its key (`devops/redis-ops.md`).
 - Every value is written with its TTL in the same command (`SET … EX`); TTLs get up to 10% random extra (jitter).
 - Many keys → one `MGET`; many writes → one pipeline. Never `await Redis.get` inside a loop (`quality/performance/round-trips.md`).
 - The client fails fast: `commandTimeout` 100 ms, `enableOfflineQueue: false`, `maxRetriesPerRequest: 1`; any cache error is logged once per minute and the request reads the database.
@@ -56,11 +56,11 @@
 ## Example — Standard, Bun + ioredis
 
 ```ts
-export const Redis = new IORedis(Env.REDIS_URL, { commandTimeout: 100, enableOfflineQueue: false, maxRetriesPerRequest: 1 })
+export const Redis = new IORedis(Env.REDIS_URL, { keyPrefix: `app:${Env.APP_ENV}:`, commandTimeout: 100, enableOfflineQueue: false, maxRetriesPerRequest: 1 })
 
 const KeyVersion = "v3"
 const MaxValueBytes = 100 * 1024
-export const CacheKey = (TenantId: string, Kind: string, Id: string) => `${Env.APP_ENV}:${KeyVersion}:t:${TenantId}:${Kind}:${Id}`
+export const CacheKey = (TenantId: string, Kind: string, Id: string) => `${KeyVersion}:t:${TenantId}:${Kind}:${Id}`
 const Ttl = (Seconds: number) => Seconds + Math.floor(Math.random() * Seconds * 0.1)
 
 type TEntry<T> = { Missing: true } | { Missing: false; Value: T }
@@ -94,7 +94,7 @@ export async function GetProductViews(TenantId: string, Ids: string[]) {
 }
 ```
 
-`Ids` is validated at the edge (uuids, at most 100). `LoadProductViews` runs one query `WHERE "TenantId" = $1 AND "Id" IN (…)` through `inArray` and returns a `Map` of views with amounts as strings. The route applies the permission projection to each view and returns `404` for ids not in `Found`. `WarnOncePerMinute` is a throttled logger call. Ran with ioredis 6.1.1 (whose types define these three options): during `DEBUG SLEEP 2`, the `MGET`, a pipeline and a `MULTI` each failed with `Command timed out` after about 100 ms, and an `NX` refill left an existing key untouched.
+`Ids` is validated at the edge (uuids, at most 100). `LoadProductViews` runs one query `WHERE "TenantId" = $1 AND "Id" IN (…)` through `inArray` and returns a `Map` of views with amounts as strings. The route applies the permission projection to each view and returns `404` for ids not in `Found`. `WarnOncePerMinute` is a throttled logger call. ioredis adds `keyPrefix` to every key argument (`MGET`, pipelines, `UNLINK`) but not to `SCAN MATCH` patterns, so a tenant purge scans `app:<env>:v*:t:<TenantId>:*` itself and passes the returned keys to a raw client without the prefix. Ran with ioredis 6.1.1 (whose types define these three options): during `DEBUG SLEEP 2`, the `MGET`, a pipeline and a `MULTI` each failed with `Command timed out` after about 100 ms, and an `NX` refill left an existing key untouched.
 
 Other stacks: Bun's built-in `RedisClient` or `node-redis` have the same commands (`MGET`, pipelines/`multi`); Laravel `Cache::many()` and `putMany()`; .NET `StringGetAsync(RedisKey[])`.
 

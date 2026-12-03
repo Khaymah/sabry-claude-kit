@@ -83,7 +83,7 @@ test("a hold older than 15 minutes is released by the database clock", async () 
 })
 ```
 
-`DayBounds` and `SalesPerDay` are from `backend/data/time-zones.md`; the order factory sets the subtotal, tax and discount so the `CHECK` holds. `CreateHold` is a factory that accepts a SQL expression for the timestamp. The date column comes back as a `YYYY-MM-DD` string and `sum` as a string with postgres-js; assert the project's own types.
+The 2026 Cairo DST days (24 April 23 h, 29 October 25 h) match `zdump -v -c 2026,2027 Africa/Cairo` and PostgreSQL 16; re-check them each year against the tzdata in use. `DayBounds` and `SalesPerDay` are from `backend/data/time-zones.md`; the order factory sets the subtotal, tax and discount so the `CHECK` holds. `CreateHold` is a factory that accepts a SQL expression for the timestamp. The date column comes back as a `YYYY-MM-DD` string and `sum` as a string with postgres-js; assert the project's own types.
 
 Other stacks: Vitest `vi.useFakeTimers()` + `vi.setSystemTime()`; `bun:test` exports `setSystemTime` for code you cannot inject into; Laravel `Carbon::setTestNow()`; .NET `TimeProvider` with `FakeTimeProvider`; Python `freezegun` or `time-machine`.
 

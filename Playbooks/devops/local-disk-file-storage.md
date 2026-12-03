@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - A separate block-storage volume mounted at `/srv/app/shared/uploads` (in `/etc/fstab` with `nofail` and `noexec,nosuid,nodev`), so a flood of uploads fills that volume and never the root disk where Postgres writes.
-- The upload route streams the body to `uploads/.tmp/<FileId>` on the same volume, counts bytes and stops at the limit, detects the type from the first bytes, `fsync`s, then `rename`s into the final key (atomic on one filesystem). A declared `Content-Length` over the limit gets `413` before reading.
+- The upload route streams the body to `uploads/.tmp/<FileId>` on the same volume, counts bytes and stops at the limit, detects the type from the first bytes, `fsync`s, then `rename`s into the final key (atomic on one filesystem) and `fsync`s the target directory, so a power loss cannot undo the rename after the `Files` row commits. A declared `Content-Length` over the limit gets `413` before reading.
 - Directories `app:www-data` with mode `2750` (setgid, so new subdirectories keep the group), files `0640`: the app writes, Nginx reads, nobody else.
 - `systemd-tmpfiles` removes `.tmp` files older than one day; the orphan job of `backend/files/uploads.md` removes files whose row is gone and rows whose file is missing are reported.
 - Per-tenant storage is reserved with the real size in the same transaction as the `Files` row, after streaming and before the response (`backend/reliability/quotas-soft-limits.md`); a refusal deletes the file. The disk alert of `devops/monitoring-logs.md` also watches this mount.
@@ -87,6 +87,8 @@ App.post("/api/v1/uploads", async (c) => {
     await mkdir(dirname(join(Root, Key)), { recursive: true, mode: 0o750 })
     await rename(Tmp, join(Root, Key))
     Final = join(Root, Key)
+    const Dir = await open(dirname(Final), "r")
+    try { await Dir.sync() } finally { await Dir.close() }
     await db.transaction(async (Tx) => {
       await ReserveStorage(Tx, Ctx.TenantId, Size)
       await Tx.insert(Files).values({ Id, TenantId: Ctx.TenantId, OwnerId: Ctx.UserId, Purpose: "Document", StorageKey: Key, MimeType: Type.mime, SizeBytes: Size, OriginalName: Name, Status: "Ready" })

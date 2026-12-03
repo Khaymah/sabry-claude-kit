@@ -55,8 +55,10 @@
 ## Example — Standard
 
 ```bash
-0 3 * * * /opt/app/scripts/backup.sh && curl -fsS -m 10 --retry 3 https://hc-ping.com/$BACKUP_CHECK_UUID > /dev/null
+printf 'url = "https://hc-ping.com/%s"\n' "$(cat "$CREDENTIALS_DIRECTORY/backup-check")" | curl -fsS -m 10 --retry 3 -o /dev/null -K -
 ```
+
+That line ends the backup script, which runs from a systemd timer, never a crontab (`devops/backups-restore.md`, `devops/cron-systemd-timers.md`); the check id is a secret, so it reaches `curl` on stdin, where `ps` cannot show it.
 
 ```md
 | Alert | Source | Channel | Action |

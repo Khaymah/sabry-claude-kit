@@ -69,11 +69,11 @@ const Server = Bun.serve({
 })
 
 process.on("unhandledRejection", (Reason) => {
-  Logger.fatal({ Err: Reason }, "unhandled rejection")
+  Logger.fatal(ErrFields(Reason), "unhandled rejection")
   process.exit(1)
 })
 process.on("uncaughtException", (Err) => {
-  Logger.fatal({ Err }, "uncaught exception")
+  Logger.fatal(ErrFields(Err), "uncaught exception")
   process.exit(1)
 })
 
@@ -100,7 +100,7 @@ mv -Tf /usr/local/bin/bun.tmp /usr/local/bin/bun
 /usr/local/bin/bun --version
 ```
 
-The shutdown handlers (`SIGTERM` → `Server.stop()` → close the pool) are in `quality/reliability/graceful-shutdown.md`; they need the `Server` handle, which is why the entry calls `Bun.serve` instead of `export default`. The `grep " $Build.zip$"` line makes `sha256sum -c` check exactly the downloaded file and fail if it is missing from the list. Other stacks: Node uses the same layout with a pinned Node from NodeSource or the official tarball and `--max-old-space-size` set below `MemoryMax`.
+The shutdown handlers (`SIGTERM` → `Server.stop()` → close the pool) are in `quality/reliability/graceful-shutdown.md`; they need the `Server` handle, which is why the entry calls `Bun.serve` instead of `export default`. The `grep " $Build.zip$"` line makes `sha256sum -c` check exactly the downloaded file and fail if it is missing from the list. Other stacks: Node uses the same layout with a pinned Node from NodeSource or the official tarball and `--max-old-space-size` set below `MemoryMax`. `ErrFields` is the logger helper of `quality/observability/logging.md` (a Drizzle error is logged as SQLSTATE, table and constraint, never with its SQL and parameters).
 
 ## Verify
 

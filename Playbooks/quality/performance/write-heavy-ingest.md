@@ -28,7 +28,7 @@
 - Monthly or daily partitions by `RecordedAt` (`backend/data/partitioning-time-series.md`); retention drops partitions.
 - Indexes: one B-tree that the main read needs (`("TenantId", "DeviceId", "RecordedAt")`) plus the unique key; BRIN on `RecordedAt` only for cross-device scans. Every extra index is a write on every row (`quality/performance/indexing-strategy.md`).
 - Latest value per device in a narrow `DeviceLatest` row, updated once per request with the newest valid point and only forward (`WHERE "RecordedAt" < excluded."RecordedAt"`); its updated columns are not indexed, so updates stay HOT (`quality/performance/vacuum-bloat.md`).
-- Per-device rate limit (default 1 request per 5 s sustained, burst 10) → `429` with `Retry-After`; the app slows its send interval.
+- Per-device rate limit through `RateLimit` of `backend/reliability/rate-limit.md` (setting `RateLimit.Pings`, default 12 requests per 60 s window: one per 5 s on average, bursts inside the window) → `429 RATE_LIMITED` with `Retry-After`; the app slows its send interval.
 - Reads for screens come from `DeviceLatest` or rollups, never from scanning raw points per page view.
 
 ### Advanced — adds
@@ -65,7 +65,7 @@ const Point = z.object({
 })
 const IngestBody = z.object({ Points: z.array(z.unknown()).min(1).max(MaxPoints) })
 
-IngestRoutes.post("/pings", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json(ErrorBody("PAYLOAD_TOO_LARGE"), 413) }), DeviceAuth, RateLimit("Pings", 0.2, 10),
+IngestRoutes.post("/pings", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json(ErrorBody("PAYLOAD_TOO_LARGE"), 413) }), DeviceAuth, RateLimit("Pings", (c) => `${c.get("Device").TenantId}:${c.get("Device").DeviceId}`),
   zValidator("json", IngestBody, ValidationHook), async (c) => {
     const { TenantId, DeviceId } = c.get("Device")
     const Now = Date.now()

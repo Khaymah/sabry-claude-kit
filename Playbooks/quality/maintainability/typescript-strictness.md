@@ -29,7 +29,7 @@
 - `typescript-eslint` `strictTypeChecked` with `projectService`: `no-explicit-any`, `no-unsafe-assignment` / `-member-access` / `-call` / `-return`, `no-floating-promises`, plus `switch-exhaustiveness-check` and `ban-ts-comment` allowing `ts-expect-error` with a description only.
 - Status unions are exhaustive: a `switch` over `TOrderStatus` handles every member, so adding a status fails compilation where it is not handled.
 - Money minor units are `bigint` end to end; `Number(Amount)` is a bug (`backend/data/money.md`).
-- typescript-eslint 8 refuses to load on the TypeScript 7 API: keep `typescript@6` as the package the linter resolves (TypeScript 7's release notes describe running both side by side) until typescript-eslint supports 7; the CI typecheck may use 7.
+- typescript-eslint 8.74 declares the peer range `typescript >=4.8.4 <6.1.0` (npm, checked December 2026) and does not run on the TypeScript 7 API: keep `typescript@6.0` as the package the linter resolves (TypeScript 7's release notes describe running both side by side) until its peer range includes 7; the CI typecheck may use 7. Re-check the peer range on each upgrade.
 
 ### Advanced — adds
 
@@ -95,7 +95,7 @@ export const TenantIdSchema = z.uuid().transform((V) => V as TTenantId)
 
 export function StatusLabel(Status: TOrderStatus): string {
   switch (Status) {
-    case "PendingPayment": return "orders.status.pending_payment"
+    case "Pending": return "orders.status.pending"
     case "Paid": return "orders.status.paid"
     case "Cancelled": return "orders.status.cancelled"
   }

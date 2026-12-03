@@ -2,7 +2,7 @@
 
 - **Situation:** `/health` endpoint, uptime monitors, deploy scripts waiting for the app, load balancers, "the process is up but the site is broken".
 - **Skip when:** never for a server.
-- **Decision:** two endpoints. `/health` (liveness): the process can answer, touches nothing. `/ready` (readiness): critical dependencies reachable within a short timeout. Uptime checks and restarts use `/health`; deploys and load balancers use `/ready`.
+- **Decision:** two endpoints. `/health` (liveness): the process can answer, touches nothing. `/ready` (readiness): critical dependencies reachable within a short timeout. Restarts and liveness use `/health`; deploys, load balancers, smoke tests and any outside check that must prove the database use `/ready`.
 
 ## Levels
 
@@ -23,10 +23,11 @@
 - `GET /ready` checks the database (`SELECT 1`) and other **critical** dependencies (Redis if sessions live there) with a 1-second timeout each, in parallel; `503` if any fails.
 - Non-critical dependencies (email provider, payment gateway) are not in readiness: their failure degrades a feature, it doesn't take the instance out.
 - The deploy script waits for `/ready` on the new process before switching traffic or finishing (`devops/deploy-zero-downtime.md`).
-- An external uptime monitor (UptimeRobot, Better Stack, Uptime Kuma on another machine) checks the public `/health` every minute and a key page or API through the full stack.
+- An external uptime monitor (UptimeRobot, Better Stack, Uptime Kuma on another machine) checks the public `/ready` every minute (status only; `/health` stays green with Postgres down) and a key page or API through the full stack.
 - During graceful shutdown `/ready` returns `503` first, so traffic drains before the process exits.
 - The `/ready` result is cached in memory for 2 seconds and concurrent calls share one in-flight check, so a flood of probes costs at most one `SELECT 1` per instance every 2 seconds.
 - Public responses carry only `Status`: no version, hostnames, connection strings or error messages (they map the attack surface).
+- The release is read from `GET /internal/version` (`{ Sha, StartedAt }`): it answers only with the operator token (else `404`), and Nginx answers `404` for `/internal/`, so only the deploy script reads it on `127.0.0.1:<port>` (`quality/testability/smoke-tests-post-deploy.md`).
 
 ### Advanced — adds
 
@@ -45,6 +46,7 @@
 | 100×: Fifty instances, each probed by two balancers and a monitor every 2 s | Cached result: at most 25 `SELECT 1`/s across the fleet, each from the existing pool |
 | Pool exhausted under load (every connection busy) | `SELECT 1` waits for a connection and times out → `503`; if every instance does this at once the balancer has nowhere to send traffic, so the balancer keeps the last instance (fail-open) and the alert fires |
 | Attacker: 5,000 requests/s to `/ready` | Served from the 2-second cache with no database work; the edge rate limit applies to it like any public path |
+| Attacker: `GET /internal/version` from outside, or on the app port without the token | `404` either way; the version and start time are never public |
 | Twice / parallel: A deploy and a health check race | `/ready` flips to 503 before shutdown starts, so the balancer stops sending first |
 
 ## Example — Standard, Bun + Hono
@@ -74,9 +76,15 @@ App.get("/ready", async (c) => {
   const IsReady = await CheckReady()
   return c.json({ Status: IsReady ? "ok" : "unavailable" }, IsReady ? 200 : 503)
 })
+
+const StartedAt = new Date().toISOString()
+App.get("/internal/version", (c) => {
+  if (!SafeEqual(c.req.header("Authorization") ?? "", `Bearer ${Env.OPERATOR_TOKEN}`)) return c.notFound()
+  return c.json({ Sha: Env.RELEASE_SHA, StartedAt })
+})
 ```
 
-Both routes are registered before the auth, rate-limit and access-log middleware.
+Both probe routes are registered before the auth, rate-limit and access-log middleware. `SafeEqual` compares SHA-256 digests of both strings with `crypto.timingSafeEqual`; `RELEASE_SHA` is written into the release's environment file by the deploy script and `OPERATOR_TOKEN` comes from the secrets file, never from the repo.
 
 ## Verify
 

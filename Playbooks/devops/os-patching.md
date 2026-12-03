@@ -27,7 +27,7 @@
 - `Package-Blacklist` (regular expressions matched from the start of the name) holds `postgresql-` and `pgbouncer` for unattended runs: their package upgrade restarts the server process, which belongs in the window, not at a random hour. Postgres minor updates therefore arrive in the window (or the same-day path), not through the nightly unattended run.
 - needrestart in automatic mode, but `override_rc` excludes `postgresql`, `pgbouncer` and the `app` units from automatic restarts; they restart in the window through a redeploy of the current release, which is the zero-downtime path (`devops/deploy-zero-downtime.md`).
 - With the PGDG repository, install only `postgresql-<major>` packages, never the unversioned `postgresql` metapackage, so a full upgrade cannot pull a new major and create a second cluster.
-- Monthly window at the lowest-traffic hour seen in the access logs (written in UTC, chosen in Africa/Cairo time; Cairo has DST): snapshot, confirm last night's backup heartbeat, `full-upgrade`, reboot or redeploy, check `/health` and the error rate for 15 minutes.
+- Monthly window at the lowest-traffic hour seen in the access logs (written in UTC, chosen in Africa/Cairo time; Cairo has DST): snapshot, confirm last night's backup heartbeat, `full-upgrade`, reboot or redeploy, check `/ready` (it proves the database; `/health` does not) and the error rate for 15 minutes.
 - Same-day path: a CVE with a public exploit in a package exposed to the internet (OpenSSH, OpenSSL, Nginx) is patched by hand within 24 hours, without waiting for the window.
 
 ### Advanced — adds

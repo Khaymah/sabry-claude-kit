@@ -38,7 +38,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Checkout calls the payment provider inside the order transaction and the provider hangs for 30 s | Not allowed: the order commits as `PendingPayment`, the call runs after commit with its own timeout (`backend/reliability/outbound-calls.md`), then a second transaction sets the intent id `WHERE "Status" = 'PendingPayment'` |
+| Checkout calls the payment provider inside the order transaction and the provider hangs for 30 s | Not allowed: the order commits as `Pending`, the call runs after commit with its own timeout (`backend/reliability/outbound-calls.md`), then a second transaction sets the intent id `WHERE "Status" = 'Pending'` |
 | A developer leaves `BEGIN` open in `psql` on production | The session is terminated after 60 s idle in transaction; locks and snapshot released |
 | A handler throws between two queries without rolling back (manual `BEGIN` on a reserved connection) | The helper always runs `db.transaction`, which rolls back on throw; manual `BEGIN` is banned by review |
 | 2M-row CSV export from the primary, 10 minutes | Keyset batches of 1,000, each a short statement; no snapshot held; rows created after the start are excluded by `To` ≤ start time |
@@ -70,7 +70,7 @@ export async function StartCheckout(TenantId: string, CustomerId: string, Cart: 
   const Order = await db.transaction((Tx) => CreatePendingOrder(Tx, TenantId, CustomerId, Cart))
   const Intent = await Paymob.CreateIntent({ AmountMinor: Order.TotalMinor, Currency: Order.Currency, IdempotencyKey: `order:${Order.Id}` })
   const [Updated] = await db.update(Orders).set({ PaymentIntentId: Intent.Id })
-    .where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, Order.Id), eq(Orders.Status, "PendingPayment"), isNull(Orders.PaymentIntentId)))
+    .where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, Order.Id), eq(Orders.Status, "Pending"), isNull(Orders.PaymentIntentId)))
     .returning({ Id: Orders.Id })
   if (!Updated) throw new AppError("ORDER_STATE_CHANGED", 409)
   return { OrderId: Order.Id, RedirectUrl: Intent.RedirectUrl }

@@ -59,7 +59,7 @@
 export async function ListOrdersWithCustomers(TenantId: string, Cursor: TCursor | null, Limit: number) {
   const Page = await db.select({ Id: Orders.Id, CustomerId: Orders.CustomerId, TotalMinor: Orders.TotalMinor, CreatedAt: Orders.CreatedAt })
     .from(Orders)
-    .where(and(eq(Orders.TenantId, TenantId), NotDeleted(Orders), Cursor ? lt(sql`(${Orders.CreatedAt}, ${Orders.Id})`, sql`(${Cursor.CreatedAt}, ${Cursor.Id})`) : undefined))
+    .where(and(eq(Orders.TenantId, TenantId), NotDeleted(Orders), Cursor ? lt(sql`(${Orders.CreatedAt}, ${Orders.Id})`, sql`(${Cursor.CreatedAt}::timestamptz, ${Cursor.Id}::uuid)`) : undefined))
     .orderBy(desc(Orders.CreatedAt), desc(Orders.Id))
     .limit(Math.min(Math.max(Limit, 1), 100))
 
@@ -72,7 +72,7 @@ export async function ListOrdersWithCustomers(TenantId: string, Cursor: TCursor 
 }
 ```
 
-Two queries for any page size, served by the index `(TenantId, CreatedAt DESC, Id DESC)` (partial on not deleted) and the users primary key. The N+1 version (`for (const O of Page) await GetUser(O.CustomerId)`) is 1 + page size.
+Two queries for any page size, served by the index `(TenantId, CreatedAt DESC, Id DESC)` (partial on not deleted) and the users primary key. `TCursor` is `{ CreatedAt: string; Id: string }` decoded by `backend/api/pagination.md`: an ISO string with a cast, never a JS `Date` in raw `sql` (the driver throws), and `CreatedAt` is `timestamptz(3)` so the millisecond cursor matches the stored value. The N+1 version (`for (const O of Page) await GetUser(O.CustomerId)`) is 1 + page size.
 
 ```ts
 test("orders list runs a constant number of queries", async () => {

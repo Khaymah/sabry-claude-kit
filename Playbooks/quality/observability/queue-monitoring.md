@@ -22,7 +22,7 @@
 
 ### Standard — adds
 
-- Each queue has an age target in code next to its definition: OTP and payment webhooks 60 s, transactional emails 5 min, exports 15 min, bulk campaigns 2 h; a queue with no target of its own uses the 2-minute interactive default of `quality/performance/queue-throughput.md`. Alert when the oldest ready job is older than its target for 5 minutes.
+- Each queue has an age target in code next to its definition: OTP and payment webhooks 60 s, transactional emails 5 min, exports 15 min, bulk campaigns 2 h; a queue with no target of its own uses its class default from `backend/reliability/job-priorities.md` (Critical 30 s, Interactive 2 min, Bulk 1 h); a per-queue target here overrides it. Alert when the oldest ready job is older than its target for 5 minutes.
 - Age is measured from when the job became due (`start_after`), so retries waiting their backoff and jobs scheduled for tomorrow are not "late".
 - Alert when a job has been active longer than twice its expected run time (a hung worker holds it until expiry).
 - Outbox: alert when the oldest `Pending` row with `AvailableAt <= now()` is older than 2 minutes, and on any `Status = 'Dead'` row (`architecture/events-side-effects.md`).

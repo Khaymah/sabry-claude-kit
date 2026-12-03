@@ -20,7 +20,7 @@
 - A test preload replaces `fetch` with a guard that allows only `127.0.0.1` and `localhost`; any other host throws `Network call in test: <host>`, so a forgotten real call fails loudly instead of billing or flaking.
 - Test configuration holds fake credentials (`test_sk_000…`); real sandbox or live keys never exist in the test environment or CI test job.
 - The fake records what it received (`Sent`, `Charges`) and the test asserts on it: recipient, amount in minor units, currency, idempotency key, tenant.
-- Every service test that moves money or sends a message also runs with the fake set to fail, and asserts the state after failure (order still `PendingPayment`, message row `Failed`, nothing half-written).
+- Every service test that moves money or sends a message also runs with the fake set to fail, and asserts the state after failure (order still `Pending`, message row `Failed`, nothing half-written).
 - Provider calls in the code under test run outside any DB transaction; a fake that sleeps 2 s must not hold a row lock (`quality/testability/concurrency-tests.md`).
 
 ### Standard — adds

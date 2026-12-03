@@ -22,7 +22,7 @@
 - Safe order: `journalctl --vacuum-size=200M`, old releases beyond the last 5 (keeping the live and previous ones), `apt-get clean`, rotated and compressed logs (`*.gz`, `*.1`), app temp files older than a day.
 - Find big directories on one filesystem only: `du -xh --max-depth=1 / | sort -h` and descend; `-x` keeps it off other mounts.
 - A deleted file still open by a process keeps its space: `lsof +L1` finds it; restart that process or truncate through `/proc/<pid>/fd/<n>`, never just delete again.
-- After space is back: `systemctl status postgresql` and the app units; start what stopped; Postgres runs crash recovery by itself; then check `/health`.
+- After space is back: `systemctl status postgresql` and the app units; start what stopped; Postgres runs crash recovery by itself; then check `/ready` (it runs `SELECT 1`; `/health` passes with Postgres down).
 
 ### Standard — adds
 

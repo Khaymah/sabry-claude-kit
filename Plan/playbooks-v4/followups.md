@@ -545,3 +545,19 @@
 - (cp:domains-money:outside) healthcare/doctor-revenue-share.md ALLOCATION_INVALID -> VALIDATION_FAILED
 - (cp:domains-money:outside) domains/education/student-wallet-canteen.md and domains/legal: point wallet helper links to fintech/wallet-double-entry.md
 - (cp:domains-money:outside) deviation: private PG16 ran in /dev/shm/cp4-domains-money (disk full), socket-only port 55873
+
+## Consistency pass: quality-devops
+- (cp:quality-devops:left) TRAPS: Bun 1.4.4 pipeline() into a FileHandle write stream hang (35/182): not reproduced with a simple Readable->FileHandle.createWriteStream pipeline on Bun 1.4.4; no row
+- (cp:quality-devops:left) TRAPS: Docker live-restore does not keep systemd-supervised containers up (263): not confirmed; no row
+- (cp:quality-devops:left) TRAPS: EMQX HTTP auth treats 4xx/5xx as ignore (454): EMQX docs not reachable here; no row
+- (cp:quality-devops:left) TRAPS: Tailwind v4 'resets inside @layer base lose to utilities' (159): added the precise cascade-layer fact instead (unlayered CSS beats every utility), not the reviewer's wording
+- (cp:quality-devops:left) 31 (devops1): Vector config, needrestart override_rc and the PgBouncer userlist script were written from memory: no systemd/Vector/PgBouncer here to test; needs a staging run
+- (cp:quality-devops:left) 36 (devops2): pgBackRest --archive-mode=off and Next.js ISR cache on shutdown not verified (no pgBackRest/Next build here); Next.js exit 143 on SIGTERM verified in next@16.5.0 start-server source
+- (cp:quality-devops:left) 256/257/209/210/119 OWNER items: not ours
+- (cp:quality-devops:left) synthetic-uptime-checks keeps a /health step next to DB-backed steps (the other steps prove the database), deliberately unchanged
+- (cp:quality-devops:outside) backend/reliability/caching.md is the source of the chosen key format v<N>:t:<TenantId>:<Kind>:<Id>; if the owner wants environment isolation in a shared Redis, it should mention the client keyPrefix app:<env>: as redis-caching-patterns now does
+- (cp:quality-devops:outside) Stacks/Database.md NOTIFY channel (254) and gateway-checkout PendingPayment/Provider column (88/205): other scopes; dependency-outage.md now cites gateway-checkout with Status 'Pending', which needs decision 12 applied there
+- (cp:quality-devops:outside) backend/api/error-format.md: no new codes from this scope (INVALID_JSON and MONEY_INVALID_AMOUNT were removed in favour of VALIDATION_FAILED)
+- (cp:quality-devops:outside) timeouts-retries Retries->MaxAttempts: no other playbook passes Retries to OutboundFetch (grep), so nothing outside changes
+- (cp:quality-devops:outside) devops/process-manager-systemd.md could add one line: a stray kill (SIGTERM) leaves a Restart=on-failure service down (TRAPS row points there)
+- (cp:quality-devops:outside) Stacks/GraphQL.md (if it uses GraphQL Yoga): pass logging with the project logger, Yoga logs unmasked resolver errors (TRAPS row points there)

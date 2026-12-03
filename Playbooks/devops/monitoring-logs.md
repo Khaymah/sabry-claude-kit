@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- An uptime check runs from outside the server and the provider's network (UptimeRobot, Better Stack, healthchecks.io): `GET https://domain/health` every 1 minute, alert after 2 failures, checking a body string, not just status `200`.
+- An uptime check runs from outside the server and the provider's network (UptimeRobot, Better Stack, healthchecks.io): `GET https://domain/ready` every 1 minute (it runs `SELECT 1`; `/health` touches nothing, `quality/observability/health-checks.md`), alert after 2 failures, checking a body string, not just status `200`.
 - Cap logs: `/etc/systemd/journald.conf.d/size.conf` with `SystemMaxUse=500M`, `MaxRetentionSec=30day`, `Storage=persistent`. Nginx logs rotated by logrotate weekly, 8 kept, compressed.
 - Disk alert at 80% (warning, same day) and 90% (page). Disk full stops Postgres writes, the commonest self-inflicted outage on a small VPS.
 - The alert goes to one place the owner reads on a phone (Telegram, WhatsApp-capable webhook, push app), not an inbox.
@@ -47,7 +47,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Server is up but Postgres is down | Outside check hits `/health` that runs `SELECT 1`, so it fails and alerts; a plain `200` homepage would stay green |
+| Server is up but Postgres is down | Outside check hits `/ready`, which runs `SELECT 1`, so it gets `503` and alerts; `/health` and a plain `200` homepage would stay green |
 | The monitor itself lives on the broken server | Alerts depend on an external service; the backup heartbeat is also external |
 | Data at 100×: 100× log volume in a bug loop | journald cap drops oldest, disk stays under the cap; the same error is rate-limited in the app (`RateLimitBurst` in journald) and grouped by error tracking |
 | Twice / parallel: a flapping check pages 40 times | Alert after 2 consecutive failures, repeat only every 4 hours, one message per incident |
@@ -112,7 +112,7 @@ Run with a systemd timer every 5 minutes; `Check` notifies when a condition star
 ## Pitfalls
 
 - **Alerting on every metric** → alert fatigue, the real one ignored → five symptom alerts.
-- **Uptime check against `/` served by Nginx cache** → green while the app is dead → hit `/health` through the proxy.
+- **Uptime check against `/` served by Nginx cache** → green while the app is dead → hit `/ready` through the proxy.
 - **Unbounded journal and Nginx logs** → disk fills, Postgres stops → size caps and logrotate.
 - **Monitoring on the same server it watches** → silent when the server dies → external check plus heartbeat.
 - **Logging request bodies** → passwords and tokens in logs → log ids and metadata only.

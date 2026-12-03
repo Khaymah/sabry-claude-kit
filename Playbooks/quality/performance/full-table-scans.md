@@ -87,7 +87,7 @@ export async function SalesByDay(TenantId: string, Zone: string, Q: z.infer<type
 }
 ```
 
-Functions in `SELECT` and `GROUP BY` are fine; only the `WHERE` must leave `PaidAt` bare. An index `(TenantId, Status, PaidAt)` serves it. `PgCode` reads `code` from the driver error or its `cause` (Drizzle wraps driver errors). `Zone` comes from the tenant row, not the request. The route wraps the call in `Cached` from `quality/performance/cache-stampede.md` with the key `v1:t:<TenantId>:sales:<From>:<To>:<BranchId>` and a 60 s fresh time, so repeated clicks share one query. `DayBounds` is the helper from `backend/data/time-zones.md`: Postgres turns each local midnight into an instant with the time zone database, so DST days are 23 or 25 hours.
+Functions in `SELECT` and `GROUP BY` are fine; only the `WHERE` must leave `PaidAt` bare. An index `(TenantId, Status, PaidAt)` serves it. `PgCode` is the shared helper of `backend/data/advisory-locks.md` (`cause.errno ?? cause.code ?? code`: Drizzle 0.44+ wraps driver errors, Bun SQL puts the SQLSTATE on `errno`). `Zone` comes from the tenant row, not the request. The route wraps the call in `Cached` from `quality/performance/cache-stampede.md` with the key `v1:t:<TenantId>:sales:<From>:<To>:<BranchId>` and a 60 s fresh time, so repeated clicks share one query. `DayBounds` is the helper from `backend/data/time-zones.md`: Postgres turns each local midnight into an instant with the time zone database, so DST days are 23 or 25 hours.
 
 Other stacks: Prisma `gte`/`lt` on the column with the range computed by a time zone library (`date-fns-tz` `fromZonedTime`); Laravel `whereBetween` with Carbon local midnights converted to UTC (never `whereDate`, which wraps the column).
 

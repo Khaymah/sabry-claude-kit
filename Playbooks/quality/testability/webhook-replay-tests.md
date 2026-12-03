@@ -84,7 +84,7 @@ test("tampered and stale events change nothing", async () => {
   const Stale = await Post(Connection.Id, Body, Signed(Connection.TestSecret, Body, Math.floor(Date.now() / 1000) - 600))
   expect([Tampered.status, Stale.status]).toEqual([401, 401])
   expect(await CountRows(ProcessedWebhooks, Order.TenantId)).toBe(0)
-  expect(await OrderStatus(Order.TenantId, Order.Id)).toBe("PendingPayment")
+  expect(await OrderStatus(Order.TenantId, Order.Id)).toBe("Pending")
 })
 ```
 

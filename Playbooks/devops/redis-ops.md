@@ -20,7 +20,7 @@
 - ACL: `user default off`; the app user gets only its key prefix (`~app:*`), plus channels if it uses pub/sub, and `-@dangerous` (no `CONFIG`, `FLUSHALL`, `KEYS`, `DEBUG`). The password is in `/etc/app/app.env`, never in the repo or a URL that gets logged.
 - `maxmemory` is set (default 15–25% of RAM on a VPS shared with Postgres); unset means Redis grows until the OOM killer picks Postgres.
 - Every cache key has a TTL. A key without one is a leak; `SET … EX` in one command, never `SET` then `EXPIRE`.
-- Keys are `app:<env>:<tenant>:<kind>:<id>`; a cached value for tenant-owned data includes `TenantId` in the key, and the permission check runs before the cache read, never after.
+- Keys are the namespace `app:<env>:` (what the ACL pattern matches) followed by the cache key of `backend/reliability/caching.md`, `v<N>:t:<TenantId>:<Kind>:<Id>`; a cached value for tenant-owned data includes `TenantId` in the key, and the permission check runs before the cache read, never after.
 - Redis is a cache unless decided otherwise: the app works, slower, when Redis is down (cache miss → database).
 
 ### Standard — adds
@@ -77,21 +77,21 @@ import { RedisClient } from "bun"
 const Redis = new RedisClient(Config.RedisUrl, { enableOfflineQueue: false, connectionTimeout: 1000 })
 
 export async function Cached<T>(TenantId: string, Kind: string, Id: string, TtlSeconds: number, Load: () => Promise<T>): Promise<T> {
-  const Key = `app:${Config.Env}:${TenantId}:${Kind}:${Id}`
+  const Key = `app:${Config.Env}:v1:t:${TenantId}:${Kind}:${Id}`
   try {
     const Hit = await Redis.get(Key)
     if (Hit !== null) return JSON.parse(Hit) as T
   } catch (Err) {
-    Log.warn({ Err, Kind }, "redis read failed")
+    Log.warn({ ...ErrFields(Err), Kind }, "redis read failed")
   }
   const Value = await Load()
   const Ttl = Math.round(TtlSeconds * (0.9 + Math.random() * 0.2))
-  await Redis.send("SET", [Key, JSON.stringify(Value), "EX", String(Ttl)]).catch((Err) => Log.warn({ Err, Kind }, "redis write failed"))
+  await Redis.send("SET", [Key, JSON.stringify(Value), "EX", String(Ttl)]).catch((Err) => Log.warn({ ...ErrFields(Err), Kind }, "redis write failed"))
   return Value
 }
 ```
 
-`Load` is the tenant-scoped query that already checked ownership; `Cached` never decides access. The offline queue is off and the connect timeout is 1 s, so a Redis outage becomes a fast cache miss instead of requests queued until reconnect. For O(1) tenant invalidation pass the version in `Kind` (`report:v7`). Check your Bun version's `RedisClient` options. Generate the ACL hash with `printf %s "$Pass" | sha256sum`. Other stacks: `ioredis` takes the same commands; BullMQ requires the `noeviction` instance.
+`Load` is the tenant-scoped query that already checked ownership; `Cached` never decides access. The offline queue is off and the connect timeout is 1 s, so a Redis outage becomes a fast cache miss instead of requests queued until reconnect. For O(1) tenant invalidation pass the version in `Kind` (`report:v7`). Check your Bun version's `RedisClient` options. Generate the ACL hash with `printf %s "$Pass" | sha256sum`. Other stacks: `ioredis` takes the same commands; BullMQ requires the `noeviction` instance. `ErrFields` is the logger helper of `quality/observability/logging.md` (a Drizzle error is logged as SQLSTATE, table and constraint, never with its SQL and parameters).
 
 ## Verify
 

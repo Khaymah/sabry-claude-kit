@@ -41,7 +41,7 @@
 |---|---|
 | `Allocate(1n, 3)` or `Allocate(0n, 7)` | Parts sum to the total, each part ≥ 0, parts differ by at most `1n`; the remainder sits on the parts the rule names |
 | Total at the cap `999_999_999_999_999n` split in 997 parts | Exact `bigint` result; the property covers the cap because the generator's `max` is the cap |
-| Parser fed `"١٢٣٫٤٥"`, `"12.3.4"`, `"\u0000"`, 10,000 digits | Valid forms parse to minor units; the rest throw `MONEY_INVALID_AMOUNT`; nothing else escapes |
+| Parser fed `"١٢٣٫٤٥"`, `"12.3.4"`, `"\u0000"`, 10,000 digits | Valid forms parse to minor units; the rest throw `400 VALIDATION_FAILED` (`invalid_amount`); nothing else escapes |
 | Attacker-shaped input: 1 MB string or deeply nested JSON at a parser | Rejected by the schema length cap before the parser; the property on the parser runs only up to the cap, and one schema test proves the cap |
 | Property fails only in the nightly run | The printed seed and path reproduce it locally; the fix adds the shrunk counterexample as a unit row |
 | Generator too wide (any `bigint`) | Fails on values the edge never accepts; narrow the generator to the contract and add a schema test instead |
@@ -82,7 +82,7 @@ test("ToMinor: any string parses or fails with our code", () => {
       expect(Value >= 0n && Value <= 99_999_999_999_999_999n).toBe(true)
     } catch (Err) {
       expect(Err).toBeInstanceOf(AppError)
-      expect((Err as AppError).Code).toBe("MONEY_INVALID_AMOUNT")
+      expect((Err as AppError).Code).toBe("VALIDATION_FAILED")
     }
   }))
 })

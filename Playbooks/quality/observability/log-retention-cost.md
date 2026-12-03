@@ -75,7 +75,7 @@ export const AccessLog = createMiddleware<AppEnv>(async (c, Next) => {
   const Start = performance.now()
   await Next()
   const Status = c.res.status
-  if (c.req.path === "/health" || Status === 429) return
+  if (c.req.path === "/health" || c.req.path === "/ready" || Status === 429) return
   if (Status < 400 && Math.random() >= GetSetting("Logging.AccessSampleRate")) return
   c.get("Log").info({ Method: c.req.method, Route: routePath(c, -1), Status, DurationMs: Math.round(performance.now() - Start) }, "request")
 })

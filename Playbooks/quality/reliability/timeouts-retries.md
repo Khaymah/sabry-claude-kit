@@ -56,10 +56,10 @@
 ```ts
 const RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504])
 
-type TOutbound = RequestInit & { Provider: string; TimeoutMs?: number; Retries?: number; Idempotent?: boolean }
+type TOutbound = RequestInit & { Provider: string; TimeoutMs?: number; MaxAttempts?: number; Idempotent?: boolean }
 
 export async function OutboundFetch(Url: string, Init: TOutbound, Attempt = 1): Promise<Response> {
-  const Attempts = Init.Idempotent ? (Init.Retries ?? 3) : 1
+  const Attempts = Init.Idempotent ? (Init.MaxAttempts ?? 3) : 1
   const Start = performance.now()
   let Delay: number | null
   try {
@@ -85,7 +85,7 @@ function Backoff(Attempt: number, RetryAfter: string | null): number | null {
 }
 ```
 
-A `Retry-After` longer than the 5 s budget fails fast with `RATE_LIMITED_UPSTREAM` instead of hammering the provider early. Each attempt calls the next one after its backoff, so attempts stay sequential without an `await` in a loop. Advanced: wrap `OutboundFetch` per provider with a breaker (`opossum`, or a small counter in memory per instance).
+`MaxAttempts` counts every try including the first (`MaxAttempts: 1` = no retry, default 3); a call not marked `Idempotent` gets one attempt whatever it says. A `Retry-After` longer than the 5 s budget fails fast with `RATE_LIMITED_UPSTREAM` instead of hammering the provider early. Each attempt calls the next one after its backoff, so attempts stay sequential without an `await` in a loop. Advanced: wrap `OutboundFetch` per provider with a breaker (`opossum`, or a small counter in memory per instance).
 
 ## Verify
 

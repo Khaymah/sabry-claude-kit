@@ -86,13 +86,13 @@ OrdersRoutes.get("/orders/stream", Auth, Require("Orders.Export"), zValidator("q
       OpenStreams.set(UserId, (OpenStreams.get(UserId) ?? 1) - 1)
     }
   }, async (Err, S) => {
-    Logger.error({ Err, TenantId }, "orders stream failed")
+    Logger.error({ ...ErrFields(Err), TenantId }, "orders stream failed")
     await S.write(Line({ Type: "Error", Code: "STREAM_FAILED" }))
   })
 })
 ```
 
-`OrderBatches` is the keyset generator of `quality/performance/long-transactions.md` (1,000 rows per short query, bounded by `To` ≤ request time); breaking out of `for await` closes it, so no further query runs. `OrdersStreamQuery` caps the range at 366 days and checks any filter ids through the tenant. `OrderStreamRow` maps a row to the list DTO with amounts as strings. The abort check follows each write, so a closed tab stops the generator before it runs another query. The `finally` releases the slot whether the stream ends, aborts or fails. Ran on Bun 1.4.4 + Hono 4.13: a client that stopped reading held the loop at about 7 MB written; cancelling set `S.aborted` and the loop ended at its next check; a 13 s gap between writes was cut at 10 s by the default `idleTimeout`.
+`OrderBatches` is the keyset generator of `quality/performance/long-transactions.md` (1,000 rows per short query, bounded by `To` ≤ request time); breaking out of `for await` closes it, so no further query runs. `OrdersStreamQuery` caps the range at 366 days and checks any filter ids through the tenant. `OrderStreamRow` maps a row to the list DTO with amounts as strings. The abort check follows each write, so a closed tab stops the generator before it runs another query. The `finally` releases the slot whether the stream ends, aborts or fails. Ran on Bun 1.4.4 + Hono 4.13: a client that stopped reading held the loop at about 7 MB written; cancelling set `S.aborted` and the loop ended at its next check; a 13 s gap between writes was cut at 10 s by the default `idleTimeout`. `ErrFields` is the logger helper of `quality/observability/logging.md` (a Drizzle error is logged as SQLSTATE, table and constraint, never with its SQL and parameters).
 
 Other stacks: Node `res.write` returning `false` means wait for `drain`; Fastify `reply.send(Readable)`; Laravel `response()->stream()` with `lazyById()`; ASP.NET `IAsyncEnumerable` with `CancellationToken` from `HttpContext.RequestAborted`.
 

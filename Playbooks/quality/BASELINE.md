@@ -8,7 +8,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Complexity:** a function does one thing and fits on a screen; nesting ≤ 3; file ≤ 600 lines. → `quality/maintainability/complexity-limits.md`
 - **Errors:** no empty `catch`, no swallowed promise; every error is handled where it can be fixed or reaches the one error handler. → `quality/reliability/error-handling.md`
 - **Outbound calls:** every network call has a timeout. → `quality/reliability/timeouts-retries.md`
-- **Logs:** server code logs through the project logger, never `console.log`; every error is logged once, with context, without secrets or personal data. → `quality/observability/logging.md`
+- **Logs:** server code logs through the project logger, never `console.log`; every error is logged once, with context, without secrets or personal data; a database error by its SQLSTATE, table and constraint, never the Drizzle error object (it carries the SQL and parameters). → `quality/observability/logging.md`
 - **Health:** a `GET /health` that answers without touching dependencies. → `quality/observability/health-checks.md`
 - **Tests:** new logic with a branch, money, security or parsing has a test; the suite is green before "done". → `quality/testability/test-strategy.md`
 - **Security floor:** input validated at the boundary, authorization on every resource, no secrets in code. → `security/INDEX.md`
