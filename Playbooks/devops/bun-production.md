@@ -51,13 +51,14 @@
 | Bun upgrade breaks a dependency on staging | Production never got it; on production the rollback is the previous symlink plus a deploy, under 5 minutes |
 | Data at 100×: 100× requests per second on one Bun process | One JS thread per process saturates one core; run one instance per core behind Nginx `least_conn`, move CPU work to the worker, keep pool size × instances under `max_connections` |
 | Memory grows 50 MB/hour | `MemoryHigh` then `MemoryMax` stop it, the unit restarts, the OOM alert fires (`devops/monitoring-logs.md`); find the leak (`quality/performance/memory.md`) |
-| Twice / parallel: a Bun upgrade and an app deploy started together | Both go through `/usr/local/bin/deploy`, whose `flock` lets one run; the symlink switch is atomic, so a starting process sees the old or the new binary, never a missing one |
+| Twice / parallel: a Bun upgrade and an app deploy started together | The install script takes the deploy's `flock /var/lock/app-deploy.lock`, so the second exits "deploy already running"; the symlink switch is atomic, so a starting process sees the old or the new binary, never a missing one |
 
 ## Example — Standard, server entry and install
 
 ```ts
 import { App } from "./App"
 import { Env } from "./Config/Env"
+import { Logger } from "./Logger"
 
 const Server = Bun.serve({
   hostname: "127.0.0.1",
@@ -81,6 +82,8 @@ Logger.info({ Port: Server.port, Bun: Bun.version }, "listening")
 
 ```bash
 set -euo pipefail
+exec 9>/var/lock/app-deploy.lock
+flock -n 9 || { echo "deploy already running"; exit 1; }
 Version=$(cat ops/bun-version)
 [[ "$Version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version"; exit 1; }
 Arch=x64; [ "$(uname -m)" = "aarch64" ] && Arch=aarch64

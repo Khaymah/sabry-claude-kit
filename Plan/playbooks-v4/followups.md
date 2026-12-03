@@ -249,3 +249,9 @@
 - (rv:integ1) domains/payments-egypt/gateway-checkout.md: PaymentAttempts status list lacks 'Submitted' (wallet token claimed, used by apple-google-pay.md)
 - (rv:integ1) backend/api/error-format.md: register PAYMENT_ATTEMPT_ALREADY_SUBMITTED (409), WOO_BACKFILL_TOO_LARGE, PAYMENT_ATTEMPT_STALE, PROVIDER_CONFIG_INVALID, CONNECTION_INSECURE_STORE, SHEET_HEADER_MISSING
 - (rv:integ1) security/incoming-webhook-verification.md or backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks Type and ObjectId columns used by stripe.md and shopify-sync.md are not in the shared definition
+- (rv:devops2) devops/backups-restore.md: state the pgBackRest read+delete exception to the write-only bucket rule (postgres-pitr.md states it); still uses a crontab line
+- (rv:devops2) devops/cron-systemd-timers.md line ~98: heartbeat URL passed as a curl argument (visible in ps), contradicting cron-heartbeat-monitoring.md; use printf 'url = ...' | curl -K -
+- (rv:devops2) Stacks/Database.md says NOTIFY "SystemSettings" while backend/reliability/kill-switches.md listens on system_settings; provider-migration.md follows kill-switches: unify
+- (rv:devops2) devops/deploy-zero-downtime.md: /health runs SELECT 1 vs health-checks.md (already in followups)
+- (rv:devops2) OWNER: pgBackRest needs read+delete on its bucket path: accept versioned bucket (30-day noncurrent) + age dump as the unreadable copy, or pay for object lock?
+- (rv:devops2) OWNER: PITR window promised to clients: '3 weeks' with 4 weekly fulls - confirm or change retention

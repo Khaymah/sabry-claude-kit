@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Code freeze from three days before go: only fixes found in rehearsal, through the normal pipeline; production deploy approvals paused during the cutover window.
-- Legacy import is idempotent: each imported row stores `LegacyId` with a unique `(TenantId, LegacyId)`, so a re-run or delta run inserts only what is new (`backend/files/idempotent-imports.md`). Phones go through `NormalizePhone`, names get `NameKeyV2`; rows that fail are listed for the client, never silently dropped.
+- Legacy import is idempotent: each imported row stores `LegacyId` with a unique `(TenantId, LegacyId)`, so a re-run or delta run inserts what is new and updates only rows whose values changed (`backend/files/idempotent-imports.md`). Phones go through `NormalizePhone`; names keep the typed value and get their `NameKey` from `NameKeyV2` (the generated column of `domains/egypt/arabic-text-search.md`); rows that fail are listed for the client, never silently dropped.
 - Money arrives as opening entries dated the cutover day (opening balances, outstanding invoices), never as recomputed history (`backend/data/money.md`, `domains/accounting/journal-entries.md`).
 - Document numbering continues: `DocumentCounters` for the current year is seeded to the legacy last number, so the next `NextNumber` follows it (`backend/data/ids-and-numbers.md`); e-invoice and receipt rules stay as `domains/accounting/e-invoice-egypt.md` says.
 - Two full rehearsals on a production-sized copy, each timed and reconciled; the client signs the reconciliation sheet before the go decision.
@@ -41,7 +41,9 @@
 
 | Case | Expected behaviour |
 |---|---|
-| The delta import is run twice by mistake | `(TenantId, LegacyId)` unique: the second run inserts nothing and reports 0 new rows |
+| Twice / parallel: the delta import is run twice, or two operators start it at once | `(TenantId, LegacyId)` unique with `ON CONFLICT … DO UPDATE … WHERE` changed: the second run reports `Inserted: 0, Updated: 0`; no duplicate customer |
+| A legacy customer was edited after the last rehearsal | The final import updates that row (name or phone differ) and counts it in `Updated`; opening balances always come from the final export at T, never from a rehearsal |
+| The legacy file lists the same `LegacyId` twice | The second row goes to `Rejected` as "duplicate in file"; the batch still imports (PostgreSQL would otherwise abort it: `ON CONFLICT DO UPDATE` cannot touch a row twice) |
 | A cashier records a sale in the old system after the freeze | The old system is read-only for their role; if it still got in, the final export includes it and the delta import brings it, or the reconciliation shows the gap and the go is held |
 | Legacy totals: 4,812 customers and EGP 1,250,430.75 receivables; ours: 4,809 and EGP 1,249,980.75 | Mismatch above zero: no-go until the 3 rejected rows and the EGP 450.00 are explained and fixed, then reconciled again |
 | Legacy timestamps are Cairo wall-clock times with no zone | Converted to UTC with the zone rules of each date (DST since 2023), never a fixed `+02:00` (`backend/data/time-zones.md`) |
@@ -50,7 +52,7 @@
 | Live payment key pasted into production is actually the sandbox key | The real EGP 10 payment fails or shows as test in the gateway dashboard; go is held until the live payment succeeds and is refunded |
 | Last legacy invoice is `INV-2026-004817` | Counter for `(Tenant, "Invoice", 2026)` seeded to 4817; the first new invoice is 4818; a seed lower than the current value is ignored by `greatest` |
 | Data at 100×: 2 million legacy stock movements | Bulk loaded with `COPY` into a staging table and inserted set-based in batches of 50,000 (`backend/data/bulk-upsert-copy.md`), not row by row through the API; rehearsal must finish inside the window |
-| Twice / parallel: a developer merges a feature during the cutover window | The `production` environment's approvals are paused for the window; the merge waits for the next normal release |
+| A developer merges a feature during the cutover window | The `production` environment's approvals are paused for the window; the merge waits for the next normal release |
 
 ## Example — Standard, legacy import and counter seed (Bun + Drizzle)
 
@@ -59,18 +61,26 @@ export async function ImportLegacyCustomers(Tx: TTx, TenantId: string, Rows: TLe
   if (Rows.length > 5_000) throw new AppError("VALIDATION_FAILED", 400, { Rows: "at most 5000 per batch" })
   const Rejected: { LegacyId: string; Reason: string }[] = []
   const Values = []
+  const Seen = new Set<string>()
   for (const Row of Rows) {
     const LegacyId = Row.LegacyId.trim()
     const Name = Row.Name.trim()
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(LegacyId) || Name.length < 1 || Name.length > 200) { Rejected.push({ LegacyId, Reason: "invalid id or name" }); continue }
+    if (Seen.has(LegacyId)) { Rejected.push({ LegacyId, Reason: "duplicate in file" }); continue }
+    Seen.add(LegacyId)
     let Phone: string | null = null
     try { Phone = Row.Phone ? NormalizePhone(Row.Phone).Phone : null } catch { Rejected.push({ LegacyId, Reason: "invalid phone" }); continue }
     Values.push({ Id: uuidv7(), TenantId, LegacyId, Name, Phone })
   }
-  const Inserted = Values.length === 0 ? [] : await Tx.insert(Customers).values(Values)
-    .onConflictDoNothing({ target: [Customers.TenantId, Customers.LegacyId] })
-    .returning({ Id: Customers.Id })
-  return { Inserted: Inserted.length, Skipped: Values.length - Inserted.length, Rejected }
+  const Written = Values.length === 0 ? [] : await Tx.insert(Customers).values(Values)
+    .onConflictDoUpdate({
+      target: [Customers.TenantId, Customers.LegacyId],
+      set: { Name: sql`excluded."Name"`, Phone: sql`excluded."Phone"` },
+      setWhere: sql`(${Customers.Name}, ${Customers.Phone}) IS DISTINCT FROM (excluded."Name", excluded."Phone")`,
+    })
+    .returning({ IsNew: sql<boolean>`xmax = 0` })
+  const Inserted = Written.filter((W) => W.IsNew).length
+  return { Inserted, Updated: Written.length - Inserted, Unchanged: Values.length - Written.length, Rejected }
 }
 
 export async function SeedCounter(Tx: TTx, TenantId: string, Kind: string, Year: number, LegacyLast: number) {
@@ -95,7 +105,7 @@ FROM "Customers" WHERE "TenantId" = $1 AND "LegacyId" IS NOT NULL;
 
 - [ ] `[M]` A real payment of the smallest amount succeeded on every live method and was refunded; the gateway shows it as live.
 - [ ] `[M]` `SELECT count(*) FROM "Users"` matches only the people invited; no `admin@example.com` or test user exists.
-- [ ] `[S]` Running the delta import twice reports 0 new rows the second time.
+- [ ] `[S]` Running the delta import twice reports `Inserted: 0, Updated: 0` the second time.
 - [ ] `[S]` The signed reconciliation sheet shows zero differences on counts and money.
 - [ ] `[S]` The first invoice after go continues the legacy number.
 - [ ] `[A]` The parallel-run closing totals match for the agreed period.

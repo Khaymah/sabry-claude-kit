@@ -22,7 +22,7 @@
 - pgBackRest needs read and delete on its own bucket path (expiry deletes old backups and WAL), so the write-only rule of `devops/backups-restore.md` cannot hold for it: the bucket has versioning with noncurrent versions kept 30 days, and the age-encrypted nightly dump stays as the copy the server cannot read or delete.
 - A restore never targets the production data directory. It goes into a new cluster on another port (or another machine), started with archiving off, and is dropped when done.
 - Target times are UTC with an explicit offset (`2026-12-02 12:59:00+00`); a Cairo wall-clock time is converted for that date (`backend/data/time-zones.md`), never with a fixed `+02:00`.
-- The PITR window is the retention of full backups (4 weekly fulls ≈ 4 weeks); it is written in the project memory and told to the client.
+- The PITR window starts at the end of the oldest full backup kept: with 4 weekly fulls it moves between 3 and 4 weeks, so the client is told "3 weeks"; it is written in the project memory.
 
 ### Standard — adds
 
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Target time older than the oldest full backup kept | Restore refuses (no backup set before the target); the answer to the client is "outside the 4-week window", never a guess from a newer backup |
+| Target time older than the oldest full backup kept | No backup set ended before the target, so the restore cannot reach it (PostgreSQL refuses a stop point before the backup's consistency point); the answer is "outside the 3-week window", never a newer state passed off as that time |
 | Target time later than the last archived WAL | PostgreSQL 13+ stops with `recovery ended before configured recovery target was reached`; pick a time before `last_archived_time` |
 | Cairo time `00:30` on the night clocks fall back (the hour repeats) | Ambiguous: take the UTC instant from the audit log or app logs (`CreatedAt` is UTC) instead of converting a wall clock |
 | Side cluster starts and tries to push WAL into the production stanza | Restore runs with `--archive-mode=off` and archive settings are only in `/etc`, so it never archives; checked with `SHOW archive_mode` before any work |
@@ -49,7 +49,7 @@
 | Attacker with the server's bucket key deletes the repository | Versioned bucket keeps noncurrent objects 30 days; the separate age dump is still there; rotate the key, then run a new full backup |
 | `archive-push` fails for 3 hours (bucket unreachable) | WAL piles up in `pg_wal`, the archiver alert fires; never delete files in `pg_wal` by hand (`devops/disk-full-runbook.md`), fix the bucket and archiving catches up |
 | Data at 100×: 200 GB database, restore must fit a 4-hour RTO | `process-max=4`, zstd compression, daily differentials so little WAL is replayed; restore on a separate machine with fast disk, time recorded in the drill |
-| Twice / parallel: the manual backup starts while the timer's backup runs | pgBackRest holds a lock per stanza; the second exits non-zero with a lock error, the timer's `flock` makes the manual run say "already running" |
+| Twice / parallel: a manual backup starts while the timer's backup runs | pgBackRest holds one backup lock per stanza: the second `backup` exits non-zero with a lock error and touches nothing; run it again after the first ends |
 | Rows deleted at 15:00 were re-created by users at 16:00 | Copy back with `ON CONFLICT ("Id") DO NOTHING`, list the conflicting ids for the owner to decide; never overwrite newer rows silently |
 
 ## Example — Standard, Ubuntu 24.04, PostgreSQL 17

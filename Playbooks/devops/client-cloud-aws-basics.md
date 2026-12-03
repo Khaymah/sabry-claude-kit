@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | The client emails the root password and there is no MFA | Sign in once with them on a call, enable MFA on their device, create our named users, change the password; root is not used again |
-| SSRF in the app requests `http://169.254.169.254/latest/meta-data/iam/` | IMDSv2 needs a `PUT` token request and hop limit 1; the plain `GET` is refused, no credentials leak |
+| SSRF in the app requests `http://169.254.169.254/latest/meta-data/iam/` | The app's outbound guard refuses `169.254.0.0/16` first (`security/ssrf.md`); behind it, IMDSv2 answers a tokenless `GET` with `401`, and hop limit 1 keeps a container from fetching a token; no credentials leak |
 | Someone adds `0.0.0.0/0` on port 22 "to debug" | Not needed (SSM); at Advanced a Config rule alerts within minutes; at Standard the monthly review of security groups removes it |
 | A bucket policy grants `"Principal": "*"` | Account-level Block Public Access ignores public policies and ACLs; the object stays private |
 | First bill is 3× the estimate because of a NAT Gateway and idle IPs | The 50% budget alert fired mid-month; NAT removed, unattached Elastic IPs released, tags show which resource cost what |

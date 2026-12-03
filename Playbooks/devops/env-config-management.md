@@ -18,7 +18,7 @@
 
 - Only boot values live here (`DATABASE_URL`, `SETTINGS_ENCRYPTION_KEY`, `APP_ENV`, error-tracking DSN). Provider keys and business settings go to `SystemSettings`; `PORT` comes from the unit (`Environment=PORT=%i`).
 - The file is `root:root` `600`; systemd reads it before dropping to `app`. `deploy` and `app` cannot read or write it; edits are made by `admin` through `sudo`.
-- systemd syntax, not shell: `KEY=value` per line, no `export`, no `${OTHER}` expansion, `#` only at the start of a line, values with spaces in double quotes. Never `source` this file in a bash script: a `$` in a password expands there.
+- systemd syntax, not shell: `KEY=value` per line, no `export`, no `${OTHER}` expansion, `#` only at the start of a line, values unquoted (systemd keeps interior spaces; Docker's `--env-file` would pass quotes literally). An unquoted `\` is an escape in systemd but literal in Docker, so generated secrets use hex or base64url. Never `source` this file in a bash script: a `$` in a password expands there.
 - No `.env*` file inside a release or the build artifact: Bun loads `.env`, `.env.production` and `.env.local` from the working directory by itself, so a stray file silently changes config. CI fails if `tar tzf release.tgz` lists one.
 - `.env.example` in the repo lists every key with a fake placeholder, one line per key; it is the contract the check compares against.
 - The env schema accepts unknown keys (no `.strict()`), so a key added for release N+1 does not break release N still running.
@@ -43,8 +43,8 @@
 | Case | Expected behaviour |
 |---|---|
 | Line `export SMTP_HOST=mail.example.com` pasted from a laptop | systemd ignores the line and logs it; `app-env-apply` rejects `export ` lines before the swap, naming the line number |
-| Password `pa$$w0rd#1` | Literal in `EnvironmentFile` (no expansion; `#` mid-line is part of the value); validated by `check-env`; breaks only if a script `source`s the file, which is forbidden |
-| File saved from a Windows editor (CRLF) | `\r` would end every value; the script rejects the file before swap |
+| Password `pa$$w0rd#1` | Literal in `EnvironmentFile` (no `$` expansion; `#` mid-line is part of the value); validated by `check-env`; breaks only if a script `source`s the file, which is forbidden. A `\` in a value would be eaten by systemd, hence hex or base64url secrets |
+| File saved from a Windows editor (CRLF) | systemd trims a trailing `\r`, but Docker's `--env-file` and any `grep`-based reader keep it in the value; the script rejects the file before the swap |
 | Edited in place and the live instance restarts after an unrelated crash | Avoided: the live file changes only by atomic swap after `check-env` passed, so a crash-restart reads a valid file |
 | Staging `app.env` copied onto production | `APP_ENV` differs from the current file: refused, nothing restarted |
 | A local attacker as `app` reads `/etc/app/app.env` | Permission denied (`root` `600`); `systemctl show app@3000` shows only the file path; the process's own environment is readable only by `app` and root, which is why only boot values live here |

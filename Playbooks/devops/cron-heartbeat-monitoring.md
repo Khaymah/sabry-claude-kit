@@ -29,7 +29,7 @@
 - The check's schedule is the same cron expression and zone as the job (`30 3 * * *` with `Africa/Cairo`, or UTC for server timers), not "every 24 hours": a period-based check drifts by an hour twice a year in Cairo.
 - Grace = the job's usual duration plus 50% (minimum 15 minutes); `RandomizedDelaySec` and catch-up runs are added to it.
 - Queue schedules ping from the dispatcher (one ping per schedule per period, after all per-tenant jobs are enqueued) and, for jobs with an expected finish, from a check that all `JobRuns` of the period are `Done`. Never one ping per tenant.
-- A `Heartbeat.Worker` queue schedule every 5 minutes pings a worker check, so a dead or stuck queue worker alerts even when the API is healthy.
+- A `Heartbeat.Worker` queue schedule every 5 minutes pings a worker check (period 5 minutes, grace 5 minutes), so a dead or stuck queue worker alerts even when the API is healthy.
 - A run that exits because another instance holds the lock sends no ping at all (neither success nor failure).
 - Alerts go to the one phone channel of `devops/monitoring-logs.md`, once, with a "resolved" message.
 
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Timer disabled during an incident and forgotten | No `start` or success ping arrives; the check alerts one grace period after the scheduled time |
-| Job hangs after `/start` (stuck `pg_dump`) | The check goes down when the grace runs out after `start`; systemd's `TimeoutStartSec` kills it and the `/<code>` ping reports the failure |
+| Job hangs after `/start` (stuck `pg_dump`) | The check goes down when the grace runs out after `start`; systemd's `TimeoutStartSec` kills the whole unit, wrapper included, so no `/<code>` ping is sent and the unit's `OnFailure=` alert fires too |
 | Job exits 1 at 03:31 | `/1` ping alerts immediately, not 26 hours later |
 | Daily job at 03:30 Cairo on the DST change day | The check uses the same cron and `Africa/Cairo` zone, so it expects 03:30 local on both sides of the change; no false alert, no missed one |
 | Backup "succeeds" with a 0-byte dump | The script's size and `pg_restore --list` checks fail before the ping, so `/1` is sent instead of `/0` |
@@ -73,6 +73,9 @@ exit "$Code"
 ```
 
 ```ini
+[Unit]
+OnFailure=notify-failure@%n.service
+
 [Service]
 Type=oneshot
 User=postgres

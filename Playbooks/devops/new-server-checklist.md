@@ -63,7 +63,7 @@ Check() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1"; else echo "FAIL $1"
 Check "ssh password auth off" "sshd -T | grep -qx 'passwordauthentication no'"
 Check "ssh root login off" "sshd -T | grep -qx 'permitrootlogin no'"
 Check "ufw active" "ufw status | grep -q 'Status: active'"
-Check "only 22/80/443 public" "! ss -Htln | awk '{print \$4}' | grep -vE '^(127\.[0-9.]+|\[::1\]|10\.8\.0\.[0-9]+):' | grep -vE ':(22|80|443)\$'"
+Check "only 22/80/443 public" "! ss -Htln | awk '{print \$4}' | grep -vE '^(127\.[0-9.]+(%[a-z0-9]+)?|\[::1\]|10\.8\.0\.[0-9]+):' | grep -vE ':(22|80|443)\$'"
 Check "clock in UTC" "timedatectl show -p Timezone --value | grep -qx UTC"
 Check "clock synchronised" "timedatectl show -p NTPSynchronized --value | grep -qx yes"
 Check "app runs as app" "[ \"\$(ps -o user= -C bun | sort -u)\" = app ]"
@@ -77,7 +77,7 @@ Check "units match repo" "diff -q /etc/systemd/system/app@.service /opt/ops/syst
 exit "$Fail"
 ```
 
-Run as root on the server (`sudo /opt/ops/acceptance.sh app.example.com | tee acceptance-$(date -u +%F).txt`) and store the output. It changes nothing, so it can run on an inherited box before anything else. `Host` is validated before it reaches `eval`, and every check string is a constant in the script. Checks that need the outside view (nmap of ports, a real alert arriving) stay manual in the Verify list. The journald check confirms a cap is configured; `devops/monitoring-logs.md` sets its value. Loopback addresses (including systemd-resolved on `127.0.0.53`) and the private network `10.8.0.0/24` are not public listeners. Other stacks: Ansible or a cloud-init file can carry the same phases; the gates and the acceptance script stay.
+Run as root on the server (`sudo /opt/ops/acceptance.sh app.example.com | tee acceptance-$(date -u +%F).txt`) and store the output. It changes nothing, so it can run on an inherited box before anything else. `Host` is validated before it reaches `eval`, and every check string is a constant in the script. Checks that need the outside view (nmap of ports, a real alert arriving) stay manual in the Verify list. The journald check confirms a cap is configured; `devops/monitoring-logs.md` sets its value. Loopback addresses (including systemd-resolved, which `ss` prints as `127.0.0.53%lo:53`) and the private network `10.8.0.0/24` are not public listeners. Other stacks: Ansible or a cloud-init file can carry the same phases; the gates and the acceptance script stay.
 
 ## Verify
 

@@ -45,7 +45,7 @@
 | User has the old `index.html` open and clicks a lazy route after a deploy | The old chunk is still in `shared/assets`, served `200`; no `ChunkLoadError` |
 | A chunk is truly gone (pruned after 30 days) | `/assets/x-abc.js` returns `404` with no HTML body pretending to be JS; the SPA's chunk-error handler reloads once |
 | Refresh on `/orders/12` in the SPA | `try_files` falls back to `index.html` with `200`; the app router renders the page |
-| Attacker requests `/.env`, `/.git/config`, `/dist.zip` | `404` from the dotfile rule; archives are never in the release |
+| Attacker requests `/.env`, `/.git/config`, `/dist.zip` | `/.env` and `/.git/config` get `404` from the dotfile rule; `/dist.zip` is not in the release, so the SPA fallback answers with `index.html` (the app's not-found view), never a file outside the release |
 | `VITE_PAYMOB_SECRET_KEY` added "for a quick test" | CI's secret scan of `dist/` fails the build; the key never ships; if it did, rotate it (`security/secrets.md`) |
 | Old WordPress URL `/?p=123` or `/about-us/` from Google | The `map` returns `301` to the new path; unmapped paths get the `404` page with status `404` |
 | Data at 100×: a campaign sends 5,000 requests/s | Nginx serves files with `sendfile` and cached headers, no app process involved; with Cloudflare in front, assets are edge hits and the origin sees mostly HTML revalidations |
@@ -101,7 +101,8 @@ rsync -a "$Root/releases/$Sha/assets/" "$Root/shared/assets/"
 ln -sfn "$Root/releases/$Sha" "$Root/current.tmp"
 mv -Tf "$Root/current.tmp" "$Root/current"
 Live=$(readlink -e "$Root/current")
-ls -1dt "$Root"/releases/* | head -3 | while read -r Dir; do
+{ echo "$Live"; ls -1dt "$Root"/releases/* | head -3; } | while read -r Dir; do
+  [ -d "$Dir/assets" ] || continue
   (cd "$Dir/assets" && find . -type f -exec touch -c -- "$Root/shared/assets/{}" \;)
 done
 ls -1dt "$Root"/releases/* | tail -n +6 | while read -r Dir; do
@@ -111,7 +112,7 @@ find "$Root/shared/assets" -type f -mtime +30 -delete
 curl -fsS -o /dev/null "https://$Host/"
 ```
 
-`add_header` inside a `location` replaces every header from the server level, which is why the `location` blocks repeat the security headers. Assets are copied before the switch, so the new HTML never references a file that is not there yet. Each deploy touches the shared copies of the last 3 releases' assets, so the 30-day prune by modification time never removes a file one of them still references, even when an unchanged chunk was first built months ago; the release prune never deletes what `current` points at. Other stacks: Astro static output and plain HTML sites use the same layout; Cloudflare Pages keeps old assets itself and takes the same headers through a `_headers` file.
+`add_header` inside a `location` replaces every header from the server level, which is why the `location` blocks repeat the security headers. Assets are copied before the switch, so the new HTML never references a file that is not there yet. Each deploy touches the shared copies of the live release's and the last 3 releases' assets (a rollback to an older release keeps its chunks), so the 30-day prune by modification time never removes a file one of them still references, even when an unchanged chunk was first built months ago; the release prune never deletes what `current` points at. Other stacks: Astro static output and plain HTML sites use the same layout; Cloudflare Pages keeps old assets itself and takes the same headers through a `_headers` file.
 
 ## Verify
 

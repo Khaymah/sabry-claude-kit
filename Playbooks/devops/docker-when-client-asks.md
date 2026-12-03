@@ -9,7 +9,7 @@
 | Level | Pick when |
 |---|---|
 | Minimum | Client mandates containers: non-root image, `.dockerignore`, ports on `127.0.0.1`, log caps, image by SHA, data outside containers |
-| Standard | Production: CI-built image in a private registry, digest pinning, systemd-supervised blue/green containers, read-only rootfs, image prune, `live-restore` |
+| Standard | Production: CI-built image in a private registry, digest pinning, systemd-supervised blue/green containers, read-only rootfs, image prune, engine upgrades in a window |
 | Advanced | Client's own platform or regulated: signed images, vulnerability scan gate, SBOM, rootless Docker or Podman |
 
 ## Rules
@@ -28,7 +28,7 @@
 
 - CI builds and pushes `ghcr.io/<org>/<app>:<sha>`; the server pulls with a read-only registry token. The deploy script resolves the tag to its digest after `docker pull` and runs that digest, so a re-pushed tag cannot change a running release.
 - systemd remains the supervisor: `app@.service` runs `docker run --rm` in the foreground with `--read-only`, `--tmpfs /tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--memory`, `--pids-limit`; restart limits and `OnFailure` alerts work as without Docker.
-- `"live-restore": true` in `daemon.json`, so a Docker engine upgrade does not kill running containers.
+- Docker engine packages are held (`apt-mark hold docker-ce docker-ce-cli containerd.io`) and upgraded in the announced window: the app units `Require` `docker.service`, so an engine restart restarts them too (seconds of `502`). `live-restore` does not help here, because systemd supervises the foreground `docker run` client.
 - Migrations run as a one-off container of the new image before the switch, under the deploy lock (`devops/migrations-in-deploy.md`).
 - Weekly prune of images older than 30 days that no slot uses; the last 5 release images stay for rollback.
 - The env file for Docker has no quotes around values: `--env-file` passes quotes literally, unlike systemd.
@@ -48,7 +48,7 @@
 | A value in `app.env` written as `SMTP_FROM="Shop <no-reply@x.com>"` | systemd strips the quotes, Docker keeps them; the Docker env file is written without quotes and checked at boot by the env schema |
 | Attacker gets code execution in the app container | Non-root `bun` user, read-only root, no capabilities, no Docker socket mounted, only `/srv/app/shared` bind-mounted; the database role it holds has no superuser or DDL rights |
 | `deploy` key leaked | It can run only `deploy-docker <40-hex sha>`, which pulls and runs our own registry's image; no `docker run` of arbitrary images |
-| Docker engine upgraded by `apt` at night | `live-restore` keeps containers running during the daemon restart |
+| Docker engine restarted (upgrade or crash) | `app@` units are stopped and started with it (`Requires=docker.service`), a few seconds of `502`; engine packages are held so this happens only in the window, and `Restart=on-failure` covers a crash |
 | Data at 100×: 200 deploys a month, each image 300 MB | Weekly prune keeps the last 5 used images; layer reuse (dependencies in an earlier layer than `dist/`) keeps pulls to the changed layers only |
 | Twice / parallel: two deploys of different SHAs at once | `deploy-docker` takes `flock /var/lock/app-deploy.lock`; the second exits, the first finishes its switch |
 | Container logs at 100 MB/minute in a bug loop | `max-size 10m` × `max-file 5` caps each container at 50 MB; the app still logs JSON to stdout, collected by `docker logs` or the log shipper |
@@ -97,17 +97,17 @@ WantedBy=multi-user.target
 ```
 
 ```json
-{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "5" }, "live-restore": true }
+{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "5" } }
 ```
 
-`deploy-docker <sha>` (root-owned, `flock`ed, SHA checked against `^[0-9a-f]{40}$`) runs `docker pull ghcr.io/acme/app:<sha>`, reads the digest with `docker image inspect --format '{{index .RepoDigests 0}}'`, writes `Image=<digest>` to `/srv/app/slots/<idle>.image`, runs the migration container, then follows the same restart, health check, Nginx switch and rollback steps as `devops/deploy-zero-downtime.md`. The app reaches host Postgres at `host.docker.internal`, so Postgres also listens on the Docker bridge address (`172.17.0.1`) `pg_hba.conf` allows only `172.17.0.0/16` with `scram-sha-256`, and ufw gets `ufw allow from 172.17.0.0/16 to any port 5432 proto tcp` (container-to-host traffic passes the host's INPUT rules); 5432 stays closed to the internet because nothing publishes it. Other stacks: a client who operates Compose themselves gets a `compose.yaml` with the same flags (`read_only`, `cap_drop`, `ports: ["127.0.0.1:3000:3000"]`, `mem_limit`) and `restart: unless-stopped`.
+`deploy-docker <sha>` (root-owned, `flock`ed, SHA checked against `^[0-9a-f]{40}$`) runs `docker pull ghcr.io/acme/app:<sha>`, reads the digest with `docker image inspect --format '{{index .RepoDigests 0}}'`, writes `Image=<digest>` to `/srv/app/slots/<idle>.image`, runs the migration container, then follows the same restart, health check, Nginx switch and rollback steps as `devops/deploy-zero-downtime.md`. The app reaches host Postgres at `host.docker.internal`, so Postgres also listens on the Docker bridge address (`172.17.0.1`) and starts after Docker (a `postgresql@17-main.service.d` drop-in with `After=docker.service`; otherwise the bridge address does not exist yet and Postgres skips it with a warning), `pg_hba.conf` allows only `172.17.0.0/16` with `scram-sha-256`, and ufw gets `ufw allow from 172.17.0.0/16 to any port 5432 proto tcp` (container-to-host traffic passes the host's INPUT rules); 5432 stays closed to the internet because nothing publishes it. Other stacks: a client who operates Compose themselves gets a `compose.yaml` with the same flags (`read_only`, `cap_drop`, `ports: ["127.0.0.1:3000:3000"]`, `mem_limit`) and `restart: unless-stopped`.
 
 ## Verify
 
 - [ ] `[M]` From outside, `nmap -p 1-65535 <host>` shows only 22, 80, 443.
-- [ ] `[M]` `docker history --no-trunc <image> | grep -iE 'secret|password|env'` and `docker run --rm <image> ls -a /app` show no `.env`.
+- [ ] `[M]` `docker history --no-trunc <image> | grep -iE 'secret|password|token|\.env'` and `docker run --rm <image> ls -a /app` show no `.env`.
 - [ ] `[M]` `docker run --rm <image> id -u` prints a non-zero uid; `id deploy` shows no `docker` group.
-- [ ] `[S]` `systemctl restart docker` (staging): the app keeps answering.
+- [ ] `[S]` `systemctl restart docker` (staging): the app units restart with it and answer again within 30 s; `apt-mark showhold` lists the engine packages.
 - [ ] `[S]` Re-pushing a tag does not change the digest in `/srv/app/slots/*.image`.
 - [ ] `[A]` A known-vulnerable base image fails the CI scan.
 

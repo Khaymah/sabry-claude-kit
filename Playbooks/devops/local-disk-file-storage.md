@@ -28,7 +28,7 @@
 - The upload route streams the body to `uploads/.tmp/<FileId>` on the same volume, counts bytes and stops at the limit, detects the type from the first bytes, `fsync`s, then `rename`s into the final key (atomic on one filesystem). A declared `Content-Length` over the limit gets `413` before reading.
 - Directories `app:www-data` with mode `2750` (setgid, so new subdirectories keep the group), files `0640`: the app writes, Nginx reads, nobody else.
 - `systemd-tmpfiles` removes `.tmp` files older than one day; the orphan job of `backend/files/uploads.md` removes files whose row is gone and rows whose file is missing are reported.
-- Per-tenant storage is reserved before the write from `SizeBytes` sums (`backend/reliability/quotas-soft-limits.md`); the disk alert of `devops/monitoring-logs.md` also watches this mount.
+- Per-tenant storage is reserved with the real size in the same transaction as the `Files` row, after streaming and before the response (`backend/reliability/quotas-soft-limits.md`); a refusal deletes the file. The disk alert of `devops/monitoring-logs.md` also watches this mount.
 
 ### Advanced — adds
 
@@ -38,7 +38,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Client declares `Content-Length: 1000000` and sends 50 MB | Bytes are counted while streaming; at 20 MB the write stops, the temp file is deleted, response `413` |
+| Client streams 50 MB with chunked encoding (no `Content-Length` to check) | Bytes are counted while streaming; past 20 MB the write stops, the temp file is deleted, response `413 PAYLOAD_TOO_LARGE` |
 | Download id `../../etc/passwd` or `%2e%2e` | Not a UUID: `404 FILE_NOT_FOUND` before any path is built; keys never come from input |
 | Tenant B requests tenant A's file id | The row lookup by `(TenantId, Id)` finds nothing: `404 FILE_NOT_FOUND`, no `X-Accel-Redirect` header is sent |
 | Someone opens `https://site/_protected/tenants/…` directly | `internal` location: Nginx answers `404` |
@@ -72,6 +72,7 @@ App.post("/api/v1/uploads", async (c) => {
   const Handle = await open(Tmp, "wx", 0o640)
   const Head: Uint8Array[] = []
   let Size = 0
+  let Final: string | null = null
   try {
     for await (const Chunk of c.req.raw.body) {
       if (Size < 4100) Head.push(Chunk)
@@ -83,14 +84,17 @@ App.post("/api/v1/uploads", async (c) => {
     await Handle.close()
     const Type = await fileTypeFromBuffer(Buffer.concat(Head).subarray(0, 4100))
     if (!Type || !Allowed.includes(Type.mime)) throw new AppError("FILE_NOT_ALLOWED", 400)
-    await ReserveStorage(Ctx.TenantId, Size)
     await mkdir(dirname(join(Root, Key)), { recursive: true, mode: 0o750 })
     await rename(Tmp, join(Root, Key))
-    await db.insert(Files).values({ Id, TenantId: Ctx.TenantId, OwnerId: Ctx.UserId, Purpose: "Document", StorageKey: Key, MimeType: Type.mime, SizeBytes: Size, OriginalName: Name, Status: "Ready" })
+    Final = join(Root, Key)
+    await db.transaction(async (Tx) => {
+      await ReserveStorage(Tx, Ctx.TenantId, Size)
+      await Tx.insert(Files).values({ Id, TenantId: Ctx.TenantId, OwnerId: Ctx.UserId, Purpose: "Document", StorageKey: Key, MimeType: Type.mime, SizeBytes: Size, OriginalName: Name, Status: "Ready" })
+    })
     return c.json({ FileId: Id }, 201)
   } catch (Err) {
     await Handle.close().catch(() => {})
-    await rm(Tmp, { force: true })
+    await rm(Final ?? Tmp, { force: true })
     if ((Err as { code?: string }).code === "ENOSPC") throw new AppError("OVERLOADED", 503, { RetryAfter: 300 })
     throw Err
   }
@@ -121,7 +125,7 @@ location /_protected/ {
 }
 ```
 
-The upload route sits under Nginx's `/api/v1/uploads` location with `proxy_request_buffering off` and its own `client_max_body_size` (`devops/nginx-tls.md`). If the database insert fails after the rename, the file has no row and the orphan job removes it; the reverse order would leave rows pointing at nothing. `ReserveStorage` raises `402 PLAN_LIMIT_REACHED` from the quota playbook. Provisioning: `install -d -o app -g www-data -m 2750 /srv/app/shared/uploads /srv/app/shared/uploads/.tmp`. Other stacks: Laravel `Storage::disk('local')` plus `X-Accel-Redirect` in a controller; Next.js route handlers do the same check then redirect internally.
+The upload route sits under Nginx's `/api/v1/uploads` location with `proxy_request_buffering off` and its own `client_max_body_size` (`devops/nginx-tls.md`). The quota reservation and the `Files` row commit in one transaction after the rename; if it fails (quota refused, insert error) the renamed file is deleted, and a crash in between leaves a file without a row that the orphan job removes; the reverse order would leave rows pointing at nothing. `ReserveStorage(Tx, TenantId, Bytes)` is the atomic storage counter of `backend/reliability/quotas-soft-limits.md` and raises `402 PLAN_LIMIT_REACHED`; on disk the size is known only after streaming, so the reservation is taken once with the real size. Provisioning: `install -d -o app -g www-data -m 2750 /srv/app/shared/uploads /srv/app/shared/uploads/.tmp`. Other stacks: Laravel `Storage::disk('local')` plus `X-Accel-Redirect` in a controller; Next.js route handlers do the same check then redirect internally.
 
 ## Verify
 

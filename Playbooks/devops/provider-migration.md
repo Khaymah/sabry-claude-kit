@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - The new server is built only from the repo and the password manager (`devops/vps-setup.md` and the provisioning script); a hand-fixed step is written into the repo before the cutover.
-- Never two writable databases. Writes move in one instant: old app read-only (`backend/reliability/maintenance-mode.md` `ReadOnly`), replica caught up, promote, old database stopped.
+- Never two writable databases. Writes move in one instant: old app read-only (`backend/reliability/maintenance-mode.md` `ReadOnly`), then stopped so nothing writes, replica caught up, promote, old database stopped.
 - Same Postgres major version and the same CPU architecture for physical replication or a pgBackRest restore. x86 → ARM or a version change means logical replication or `pg_dump`/`pg_restore`.
 - Timers and the queue worker run on exactly one server: masked on the new one until cutover, stopped and masked on the old one at cutover.
 - Outside dependencies tied to the old IP are updated before the window: payment gateway and SMS provider IP allowlists, partner firewalls, the client's office VPN, SPF records that list the server IP, reverse DNS (PTR) for any mail sent from it.
@@ -45,14 +45,14 @@
 | New server is ARM, old is x86 | Physical replica and pgBackRest restore refused by design; logical replication or dump/restore with a longer window; rehearsal measures it |
 | Payment gateway only accepts calls from the old IP | Updated days ahead with both IPs allowed; a test refund or sandbox call from the new server before the window; otherwise checkout breaks at cutover |
 | A user's resolver still returns the old IP an hour after the switch | The old Nginx proxies to the new server; the user writes to the new database; nothing is written on the old one |
-| Webhook arrives during the 10-minute read-only window | Maintenance `ReadOnly` still records incoming webhooks, or the provider retries after the window; reconciliation afterwards catches any missing one |
+| Webhook arrives during the window | Before the LSN is read the old app records it (it replicates); after that the old app is stopped, Nginx answers `503`, the provider retries and the retry reaches the new server through DNS or the old Nginx proxy; reconciliation catches a provider that gave up |
 | Logical replication finished but new inserts fail with duplicate keys | Sequences are not replicated; after the final sync each sequence is set to `max(Id)` plus a margin before reopening writes |
-| Replica lag at cutover is not zero | Promotion waits until `pg_current_wal_lsn()` on the old primary equals `pg_last_wal_replay_lsn()` on the new one after writes stopped; no promote with lag |
+| Replica lag at cutover is not zero | The old app is stopped first, then promotion waits until `pg_last_wal_replay_lsn()` on the new server is `>=` the old primary's `pg_current_wal_lsn()`; no promote with lag |
 | Old provider keeps the disk after the VM is deleted (snapshots, backups) | Deletion checklist covers volumes, snapshots, automatic backups and the bucket; the provider's billing page shows nothing left |
 | Attacker uses the old server's still-valid credentials after the move | Replication role, tunnel peer, deploy key and API tokens of the old box are revoked on day 7; database passwords used there are rotated |
 | Data at 100×: 300 GB database and 800 GB of uploads | Replica built days ahead by `pg_basebackup`; uploads pre-copied over a week; the window copies only the last day's delta, staying under 15 minutes |
 | Twice / parallel: timers active on both servers during the overlap | Masked on the new one until cutover; masked on the old one at cutover; daily jobs are idempotent per period anyway (`backend/workflows/scheduled-jobs.md`) |
-| Smoke test fails after promotion but before DNS moved | No user and no worker wrote to the new database (its worker starts only after the smoke test), so the old primary is reopened: maintenance row cleared, worker and timers back; the new server is rebuilt as a replica for a second attempt |
+| Smoke test fails after promotion but before DNS moved | No user and no worker wrote to the new database (its worker starts only after the smoke test), so the old primary is reopened: maintenance row cleared, app, worker and timers started again; the new server is rebuilt as a replica for a second attempt |
 
 ## Example — Standard, cutover steps
 
@@ -62,22 +62,23 @@ NewIp="$1"
 [[ "$NewIp" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "bad ip"; exit 1; }
 sudo -u postgres psql -d app -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-UPDATE "SystemSettings" SET "Value" = '{"Mode":"ReadOnly","Message":"Moving to a new server"}' WHERE "Key" = 'Maintenance';
-SELECT pg_notify('SystemSettings', 'Maintenance');
+UPDATE "SystemSettings" SET "Value" = '{"Mode":"ReadOnly","Message":"Moving to a new server"}', "UpdatedAt" = now() WHERE "Key" = 'Maintenance.Mode';
+SELECT pg_notify('system_settings', 'Maintenance.Mode');
 COMMIT;
 SQL
 systemctl stop app-worker
 systemctl mask --now app-prune.timer pg-backup.timer
 sleep 15
+systemctl stop app@3000 app@3001
 Primary=$(sudo -u postgres psql -Atc "select pg_current_wal_lsn()")
-until [ "$(ssh "admin@$NewIp" "sudo -u postgres psql -Atc 'select pg_last_wal_replay_lsn()'")" = "$Primary" ]; do sleep 2; done
+until [ "$(ssh "admin@$NewIp" "sudo -u postgres psql -Atc \"select pg_last_wal_replay_lsn() >= '$Primary'\"")" = "t" ]; do sleep 2; done
 rsync -aH --delete-after /srv/app/shared/uploads/ "admin@$NewIp:/srv/app/shared/uploads/"
 ssh "admin@$NewIp" "sudo pg_ctlcluster 17 main promote"
-curl -fsS --resolve "example.com:443:$NewIp" https://example.com/health
+curl -fsS --resolve "example.com:443:$NewIp" https://example.com/ready
 ssh "admin@$NewIp" "sudo systemctl unmask app-prune.timer pg-backup.timer && sudo systemctl start app-prune.timer pg-backup.timer app-worker"
 ```
 
-Then: switch the `A`/`AAAA` records, replace the old site's `location /` with `proxy_pass https://<new ip>;` plus `proxy_ssl_server_name on;` and `proxy_set_header Host $host;`, stop `app@3000`/`app@3001` and Postgres on the old box, and clear the `Maintenance` row on the new one once the smoke test of a real write passes. The `SystemSettings` update shown is the shortest form (it skips the history row); use the admin action of `backend/reliability/maintenance-mode.md` when it exists, which writes history. `--delete-after` is safe here because the target is a copy of the source taken minutes ago and both sides are frozen; the nightly backup of the old uploads still exists. `admin` on the new server needs a passwordless sudo rule for these commands during the window only. Other stacks: managed databases move by the new provider's import or logical replication; Docker hosts move images by registry, data the same way.
+The old app is stopped before the LSN is read, so nothing (not even an allow-listed webhook) writes to the old database after it; Nginx serves its `503` maintenance page meanwhile and providers retry. `>=` because checkpoints can still add WAL after the read. Then: set `Maintenance.Mode` back to `Off` on the new database, pass a real-write smoke test by IP, switch the `A`/`AAAA` records, replace the old site's `location /` with `proxy_pass https://<new ip>;` plus `proxy_ssl_server_name on;` and `proxy_set_header Host $host;`, and stop Postgres on the old box. The `SystemSettings` update shown is the shortest form (it skips the history row); use the admin action of `backend/reliability/maintenance-mode.md` when it exists, which writes history. `--delete-after` is safe here because the target is a copy of the source taken minutes ago and both sides are frozen; the nightly backup of the old uploads still exists. `admin` on the new server needs a passwordless sudo rule for these commands during the window only. Other stacks: managed databases move by the new provider's import or logical replication; Docker hosts move images by registry, data the same way.
 
 ## Verify
 

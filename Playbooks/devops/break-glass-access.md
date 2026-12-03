@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- A hardware security key generates the break-glass SSH key (`ssh-keygen -t ed25519-sk -O verify-required`), so a copied key file is useless without the device and its PIN; its public key sits in `admin`'s `authorized_keys` with a `breakglass` comment; the device is in the client's safe, the PIN in the vault.
+- A hardware security key generates the break-glass SSH key (`ssh-keygen -t ed25519-sk -O verify-required`), so a copied key file is useless without the device and its PIN; its public key sits in `admin`'s `authorized_keys` as `verify-required sk-ssh-ed25519@openssh.com … acme breakglass` (the option makes sshd demand the PIN); the device is in the client's safe, the PIN in the vault.
 - A watcher unit alerts on every SSH login with the break-glass key fingerprint and every console login, naming the host and source IP, to the owner and the client.
 - The vault uses the password manager's emergency-access feature (or a sealed printout in the client's safe): the client's named person can request it, and the owner is notified with a waiting period they can deny.
 - After any use, within 24 hours: rotate what was seen (admin password, vault items opened, any key used), review the journal for what was done, and write a short incident note (`practices/incident-postmortem.md`).
@@ -41,7 +41,7 @@
 |---|---|
 | Owner in hospital, site down, client's contact must act | Contact requests emergency access, the waiting period passes, they follow the runbook: provider console, restart the unit, or call the backup engineer named in the runbook |
 | Owner's laptop with the daily SSH key is stolen | Break-glass key used from another machine to remove the stolen key from `authorized_keys`; the alert confirms the use; the CI deploy key is unaffected (`devops/ci-cd.md`) |
-| The private key file of the break-glass key is copied by an attacker | Useless without the hardware device and its PIN (`verify-required`) |
+| The private key file of the break-glass key is copied by an attacker | Useless without the hardware device (the file holds only a handle), and the `verify-required` option on the `authorized_keys` line makes sshd refuse a signature made without the PIN |
 | Someone logs in with the break-glass key at 03:00 without an incident | The alert reaches the owner and the client within a minute; the owner revokes the key, rotates, and investigates from shipped logs |
 | SSH daemon broken by a bad config | Provider web console, login as `admin` with the password from the vault, fix `/etc/ssh/sshd_config.d/`, `sshd -t`, reload |
 | 2FA phone for the DNS provider lost | Recovery codes from the vault; new 2FA device enrolled; the used codes regenerated |
@@ -62,7 +62,7 @@ ssh-keygen -lf ~/.ssh/acme_breakglass.pub
 set -uo pipefail
 Fingerprint=$(cat /etc/app/breakglass.fpr)
 [[ "$Fingerprint" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || { echo "bad fingerprint file"; exit 1; }
-journalctl -f -n 0 -o cat SYSLOG_IDENTIFIER=sshd + SYSLOG_IDENTIFIER=login | while read -r Line; do
+journalctl -f -n 0 -o cat SYSLOG_IDENTIFIER=sshd + SYSLOG_IDENTIFIER=sshd-session + SYSLOG_IDENTIFIER=login | while read -r Line; do
   case "$Line" in
     *"Accepted publickey for admin"*"$Fingerprint"*) /usr/local/bin/notify "$(hostname): BREAK-GLASS SSH login: ${Line:0:200}" ;;
     *"session opened for user admin"*) [[ "$Line" == *"login"* ]] && /usr/local/bin/notify "$(hostname): console login as admin" ;;
@@ -84,7 +84,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-The first command runs on the owner's machine with the hardware key inserted; `-O resident` stores the key handle on the device so it can be used from any machine (`ssh-keygen -K` recovers it), and `verify-required` asks for the PIN on every use. The fingerprint printed by `ssh-keygen -lf` goes into `/etc/app/breakglass.fpr` (root, `600`), and the `.pub` line into `/home/admin/.ssh/authorized_keys`. sshd logs the fingerprint of the key that logged in, so the watcher alerts only on the break-glass key; `notify` is the alert script of `devops/process-manager-systemd.md`. `Restart=always` is right here: this watcher is meant to run forever. Other stacks: AWS uses an emergency IAM role with MFA and a CloudTrail alarm on its `AssumeRole` instead of an SSH key (`devops/client-cloud-aws-basics.md`).
+The first command runs on the owner's machine with the hardware key inserted; `-O resident` stores the key handle on the device so it can be used from any machine (`ssh-keygen -K` recovers it), and `verify-required` asks for the PIN on every use. The fingerprint printed by `ssh-keygen -lf` goes into `/etc/app/breakglass.fpr` (root, `600`), and the `.pub` line into `/home/admin/.ssh/authorized_keys` prefixed with the `verify-required` option, because sshd enforces the PIN only when that option is on the line. OpenSSH 9.8+ logs logins as `sshd-session`, hence both identifiers. sshd logs the fingerprint of the key that logged in, so the watcher alerts only on the break-glass key; `notify` is the alert script of `devops/process-manager-systemd.md`. `Restart=always` is right here: this watcher is meant to run forever. Other stacks: AWS uses an emergency IAM role with MFA and a CloudTrail alarm on its `AssumeRole` instead of an SSH key (`devops/client-cloud-aws-basics.md`).
 
 ## Verify
 

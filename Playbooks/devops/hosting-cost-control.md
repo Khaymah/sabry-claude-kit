@@ -46,17 +46,17 @@
 | Client stops paying for three months | Hosting is on their account, so their provider suspends it, not us; with pass-through billing, the contract's notice and suspension terms apply, and their data export is offered before deletion |
 | EGP falls 20% against USD mid-contract | The contract's rate rule re-prices the next invoice; past invoices keep the rate stored on them |
 | "Do we need a bigger server?" with CPU at 90% for 10 minutes a day | Not by itself: find the job or query causing the spike (`quality/performance/slow-query-triage.md`); upsize only when p95 over 30 days says so |
-| A client asks to see their hosting costs in our portal | Rows are filtered by their `ClientId`; another client's id returns `404`, and provider account ids and credentials are never in the report |
+| A client user asks for another client's costs in our portal (edited id in the URL) | `ClientId` comes from the session, never from the URL; another client's resource id returns `404`, and provider account ids and credentials are never in the report |
 | Downsizing needs a reboot | Done in the announced maintenance window with a snapshot first; with blue/green the app recovers in seconds after boot |
 | Data at 100×: 60 clients, 400 resources | Labels and the billing-API import replace manual matching; the monthly report is one query grouped by client and currency over an index on `(ClientId, EffectiveFrom)` |
-| Twice / parallel: the month's re-billing runs twice | The unique key `(ClientId, Month, Currency)` on the invoice rows makes the second insert a no-op; the client gets one invoice |
+| Twice / parallel: the month's re-billing runs twice | The unique index `(ClientId, Month, Currency)` on `HostingRebills` makes the second insert a no-op (`RecordRebills` returns `[]`); the client gets one invoice |
 | Committed-use discount bought, client moves provider 4 months later | The commitment is paid until its end; that is why it needs 3 stable months and a 12-month outlook first |
 
 ## Example — Standard, inventory and monthly total (Bun + Drizzle)
 
 ```ts
 export const HostingItems = pgTable("HostingItems", {
-  Id: uuid("Id").primaryKey(),
+  Id: uuid("Id").primaryKey().defaultRandom(),
   ClientId: uuid("ClientId").notNull(),
   Provider: text("Provider").notNull(),
   ResourceRef: text("ResourceRef").notNull(),
@@ -68,7 +68,18 @@ export const HostingItems = pgTable("HostingItems", {
   EffectiveFrom: date("EffectiveFrom").notNull(),
   EffectiveTo: date("EffectiveTo"),
   ReviewBy: date("ReviewBy").notNull(),
-}, (T) => [index("HostingItems_Client_From").on(T.ClientId, T.EffectiveFrom)])
+}, (T) => [
+  index("HostingItems_Client_From").on(T.ClientId, T.EffectiveFrom),
+  check("HostingItems_To_After_From", sql`${T.EffectiveTo} > ${T.EffectiveFrom}`),
+])
+
+export const HostingRebills = pgTable("HostingRebills", {
+  Id: uuid("Id").primaryKey().defaultRandom(),
+  ClientId: uuid("ClientId").notNull(),
+  Month: char("Month", { length: 7 }).notNull(),
+  Currency: char("Currency", { length: 3 }).notNull(),
+  AmountMinor: bigint("AmountMinor", { mode: "bigint" }).notNull(),
+}, (T) => [uniqueIndex("HostingRebills_Client_Month_Currency").on(T.ClientId, T.Month, T.Currency)])
 
 export async function MonthlyTotals(ClientId: string, Month: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(Month)) throw new AppError("VALIDATION_FAILED", 400, { Month: "YYYY-MM" })
@@ -77,14 +88,23 @@ export async function MonthlyTotals(ClientId: string, Month: string) {
     .from(HostingItems)
     .where(and(
       eq(HostingItems.ClientId, ClientId),
-      lte(HostingItems.EffectiveFrom, sql`(${Start}::date + interval '1 month' - interval '1 day')::date`),
+      lt(HostingItems.EffectiveFrom, sql`(${Start}::date + interval '1 month')::date`),
       or(isNull(HostingItems.EffectiveTo), gt(HostingItems.EffectiveTo, sql`${Start}::date`)),
     ))
     .groupBy(HostingItems.Currency)
 }
+
+export async function RecordRebills(ClientId: string, Month: string) {
+  const Totals = await MonthlyTotals(ClientId, Month)
+  if (Totals.length === 0) return []
+  return db.insert(HostingRebills)
+    .values(Totals.map((T) => ({ ClientId, Month, Currency: T.Currency, AmountMinor: BigInt(T.TotalMinor) })))
+    .onConflictDoNothing({ target: [HostingRebills.ClientId, HostingRebills.Month, HostingRebills.Currency] })
+    .returning({ Id: HostingRebills.Id })
+}
 ```
 
-A price change is a new row with a new `EffectiveFrom` and the old row's `EffectiveTo` set, so past months keep their cost. A resource active for part of a month counts the full monthly figure here; the provider's bill is the source for exact proration, and the review reconciles the two. Totals come back as strings per currency, never summed across currencies or turned into a JS `number`. Other stacks: a spreadsheet with the same columns works for a handful of clients; move to the table when re-billing starts.
+A price change is a new row starting on the 1st of a month, and the old row's `EffectiveTo` is that same date (exclusive), so past months keep their cost and no month counts both rows. A resource active for part of a month counts the full monthly figure here; the provider's bill is the source for exact proration, and the review reconciles the two. Totals come back as strings per currency, never summed across currencies or turned into a JS `number`. Other stacks: a spreadsheet with the same columns works for a handful of clients; move to the table when re-billing starts.
 
 ## Verify
 

@@ -29,9 +29,9 @@
 - Blue/green exactly like `devops/deploy-zero-downtime.md`: `web@3100` and `web@3101`, release directories, health check on `/api/health`, Nginx switch; `deploy`'s sudoers lists the two `web@` units by name.
 - `/_next/static/` is served by Nginx from `/srv/web/shared/_next/static`, copied without delete on every deploy and pruned after 30 days, with `public, max-age=31536000, immutable`; open tabs keep loading old chunks (`quality/performance/cdn-static-assets.md`).
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (from `openssl rand -base64 32`) is set in the env file and stays the same across builds and instances; the client handles "Failed to find Server Action" after a deploy with one full reload.
-- ISR and the data cache are written under the release's `.next` directory, which `app` cannot write (`ProtectSystem=strict`). Either keep pages dynamic with HTTP caching, or configure a `cacheHandler` on a shared store; never give `app` write access to the release.
+- ISR and the data cache are written under the release's `.next` directory (`.next/server`, `.next/cache/fetch-cache`), which `app` cannot write (`ProtectSystem=strict`). Either keep pages dynamic with HTTP caching, or configure a `cacheHandler` on a shared store; never give `app` write access to the release. The image optimizer's cache (`.next/cache/images`) is moved out instead: the deploy makes `.next/cache/images` a symlink to `/srv/web/shared/image-cache` and the unit adds `ReadWritePaths=/srv/web/shared/image-cache`; otherwise every image is re-optimised on every request (the write error is only logged).
 - `sharp` is a production dependency for image optimisation; `MemoryMax=1G` and `NODE_OPTIONS=--max-old-space-size=768` on a 2–4 GB box.
-- `SIGTERM` lets in-flight requests finish (`TimeoutStopSec=30`); checked in Verify, because the behaviour depends on the Next version.
+- `SIGTERM` lets in-flight requests finish (`TimeoutStopSec=30`): the standalone server closes its listener, waits for open requests and exits `143`, hence `SuccessExitStatus=143` so a stop is not a failure (Next 16.5; `NEXT_MANUAL_SIG_HANDLE` must stay unset). Checked in Verify, because the behaviour depends on the Next version.
 
 ### Advanced — adds
 
@@ -47,7 +47,7 @@
 | Tab opened before the deploy calls a server action | Encryption key is unchanged; if the action id no longer exists the client gets the action-not-found error and reloads once |
 | User with the old HTML open loads a lazy chunk | Served from `shared/_next/static`, `200`; no `ChunkLoadError` |
 | Staging artifact promoted to production | Environment values come from the env file at runtime; nothing staging-specific is baked into the bundle |
-| `revalidatePath` on a page while releases are read-only | With no `cacheHandler`, the write fails (logged `EROFS`) and stale HTML stays; hence the Standard rule: dynamic pages or a shared cache handler |
+| `revalidatePath` on a page while releases are read-only | With no `cacheHandler`, the new HTML lives only in that instance's 50 MB memory cache and the disk write fails (logged `EROFS`); the other slot, a restart or an eviction serves the build-time HTML again; hence the Standard rule: dynamic pages or a shared cache handler (checked on Next 16.5) |
 | A dashboard page cached with `revalidate = 60` reads the session | Another tenant could get the cached HTML; forbidden: pages reading `cookies()` stay dynamic and the cross-tenant test from `frontend/server-actions-rsc.md` runs on staging |
 | Data at 100×: 300 SSR requests/s on a 4-core box | One Node process saturates a core; run one instance per core behind `least_conn`, cache public pages with `s-maxage` at the CDN, keep per-request queries batched (no N+1 across components) |
 | Image optimisation spikes CPU on a product grid of 100 images | Fixed sizes only, results cached; past that, pre-sized images from upload (`backend/files/image-thumbnails.md`) |
@@ -84,7 +84,9 @@ WorkingDirectory=/srv/web/slots/%i
 EnvironmentFile=/etc/app/web.env
 Environment=PORT=%i HOSTNAME=127.0.0.1 NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NODE_OPTIONS=--max-old-space-size=768
 ExecStart=/usr/local/bin/node server.js
+ReadWritePaths=/srv/web/shared/image-cache
 Restart=on-failure
+SuccessExitStatus=143
 TimeoutStopSec=30
 MemoryMax=1G
 NoNewPrivileges=true
