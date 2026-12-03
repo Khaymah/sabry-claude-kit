@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Amounts follow `backend/data/money.md`: `bigint` minor units with currency, lines store unit price and quantity, header stores `SubtotalMinor`, `DiscountMinor`, `TaxMinor` (rate and rounding from the tax table per `domains/billing/vat-egypt.md`, never a literal), `TotalMinor`, with a `CHECK` that they add up.
-- Totals are computed on the server from the lines; a client-sent total is ignored or must match (`422 TOTAL_MISMATCH`).
+- Totals are computed on the server from the lines; a client-sent total is ignored or must match (`422 TOTAL_MISMATCH`). Lines are validated at the edge: 1 to 200 per version, integer `Quantity` 1 to 1,000,000, unit price and discount non-negative integers below 10^12 minor units, discount never above the line amount; anything else → `400`.
 - Quote number is per tenant and sequential (`QuoteNumber` unique per `(TenantId, QuoteNumber)`), allocated by an atomic counter, never `MAX()+1`.
 - Every read and write filters by tenant; a quote for another tenant's contact → `404`.
 
@@ -51,7 +51,8 @@
 | Customer accepts v1 after v2 was sent | `409 QUOTE_SUPERSEDED`; the response names the current version |
 | Product price raised after the quote was accepted | The order uses the quote's stored prices |
 | Old quotes from before versions existed | Migration wraps each as version 1 with its current status; none is left without a version |
-| Data at 100×: 50k quotes, nightly expiry job | Expiry is one batched `UPDATE … WHERE "Status" = 'sent' AND "ValidUntil" < $today` per batch on an index `(Status, ValidUntil)` |
+| Data at 100×: 5M quote versions, nightly expiry job | Expiry is a batched `UPDATE … WHERE "Status" = 'sent' AND "ValidUntil" < $today`, 1,000 rows per statement, on a partial index `(ValidUntil) WHERE "Status" = 'sent'` |
+| Rep opens or converts a quote id from another tenant, or a customer uses an acceptance token for a different quote | `404 NOT_FOUND`; the quote is loaded with `TenantId`, the token's hash is matched together with the quote id |
 | Twice / parallel: two clicks on "Convert to order" | One order; the second returns the same order id (unique `SourceQuoteId`) |
 | Twice / parallel: two managers approve and reject at once | The first transition wins; the second gets `409` with the current status |
 

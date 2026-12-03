@@ -53,13 +53,14 @@
 | Session's `OverbookLimit` lowered below `OverbookUsed` | Existing overbooks stay; new ones are refused until `OverbookUsed < OverbookLimit` |
 | Old appointments from before `DoctorSessions` existed | Backfill sessions from the appointments' dates, set counters from counted rows in the migration, before enabling the counter check |
 | `PatientId` of another tenant or branch sent in the body | Not found through the scoped lookup: 404, nothing created |
-| Data at 100×: 300 doctors, 20,000 appointments a day | Day view reads by `(TenantId, BranchId, DoctorId, StartsAt)` index; no-show job updates in id-range batches with index on `(Status, StartsAt)` |
+| Data at 100×: 300 doctors, 20,000 appointments a day (7M a year) | Day view reads by `(TenantId, BranchId, DoctorId, StartsAt)` index, one doctor-day at a time; no-show job updates in batches of 1,000 through a partial index `(StartsAt) WHERE "Status" = 'Booked'` |
 | Twice / parallel: "book" tapped twice by the patient | Same `Idempotency-Key` returns the first appointment; without one, the second hits the constraint against the first and gets 409 |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function AddOverbook(Ctx: TCtx, Input: TOverbookInput) {
+  if (!Ctx.Can("Appointments.Overbook")) throw new AppError("FORBIDDEN", 403)
   return db.transaction(async (Tx) => {
     const [Session] = await Tx.update(DoctorSessions)
       .set({ OverbookUsed: sql`${DoctorSessions.OverbookUsed} + 1` })
@@ -70,8 +71,12 @@ export async function AddOverbook(Ctx: TCtx, Input: TOverbookInput) {
         eq(DoctorSessions.Status, "Open"),
         lt(DoctorSessions.OverbookUsed, DoctorSessions.OverbookLimit),
       ))
-      .returning({ Id: DoctorSessions.Id, DoctorId: DoctorSessions.DoctorId, BranchId: DoctorSessions.BranchId })
-    if (!Session) throw new AppError("OVERBOOK_LIMIT", 409)
+      .returning({ Id: DoctorSessions.Id, DoctorId: DoctorSessions.DoctorId, BranchId: DoctorSessions.BranchId, StartsAt: DoctorSessions.StartsAt, EndsAt: DoctorSessions.EndsAt })
+    if (!Session) {
+      const Seen = await ScopedSessionExists(Tx, Ctx, Input.DoctorSessionId)
+      throw Seen ? new AppError("OVERBOOK_LIMIT", 409) : new AppError("NOT_FOUND", 404)
+    }
+    if (Input.StartsAt < Session.StartsAt || Input.EndsAt > Session.EndsAt || Input.EndsAt <= Input.StartsAt) throw new AppError("OUTSIDE_SESSION", 400)
     const Patient = await GetScopedPatient(Tx, Ctx, Input.PatientId)
     const [Row] = await Tx.insert(Appointments).values({
       TenantId: Ctx.TenantId, BranchId: Session.BranchId, DoctorSessionId: Session.Id, DoctorId: Session.DoctorId,
@@ -87,7 +92,11 @@ export async function CheckIn(Ctx: TCtx, AppointmentId: string) {
     const [Appt] = await Tx.update(Appointments).set({ Status: "CheckedIn", CheckedInAt: sql`now()` })
       .where(and(eq(Appointments.TenantId, Ctx.TenantId), inArray(Appointments.BranchId, Ctx.BranchIds), eq(Appointments.Id, AppointmentId), eq(Appointments.Status, "Booked")))
       .returning()
-    if (!Appt) throw new AppError("APPOINTMENT_STATE", 409)
+    if (!Appt) {
+      const [Current] = await Tx.select({ Status: Appointments.Status }).from(Appointments)
+        .where(and(eq(Appointments.TenantId, Ctx.TenantId), inArray(Appointments.BranchId, Ctx.BranchIds), eq(Appointments.Id, AppointmentId)))
+      throw Current ? new AppError("APPOINTMENT_STATE", 409, { Status: Current.Status }) : new AppError("NOT_FOUND", 404)
+    }
     const [Q] = await Tx.update(DoctorSessions).set({ NextQueueNo: sql`${DoctorSessions.NextQueueNo} + 1` })
       .where(and(eq(DoctorSessions.TenantId, Ctx.TenantId), eq(DoctorSessions.Id, Appt.DoctorSessionId))).returning({ No: DoctorSessions.NextQueueNo })
     await Tx.update(Appointments).set({ QueueNo: Q.No }).where(and(eq(Appointments.TenantId, Ctx.TenantId), eq(Appointments.Id, Appt.Id)))
@@ -96,7 +105,7 @@ export async function CheckIn(Ctx: TCtx, AppointmentId: string) {
 }
 ```
 
-`GetScopedPatient` throws 404 for a patient outside the tenant. A closed or cancelled session also yields `OVERBOOK_LIMIT` here; return `409 SESSION_CLOSED` instead when the owner wants the two told apart.
+`GetScopedPatient` and `ScopedSessionExists` apply the same tenant and branch scope, so another branch's session or patient is 404, never 409. Throwing after the counter increment rolls it back. A closed or cancelled session also yields `OVERBOOK_LIMIT` here; return `409 SESSION_CLOSED` instead when the owner wants the two told apart.
 
 Other stacks: the same two conditional updates in one transaction; check affected rows.
 

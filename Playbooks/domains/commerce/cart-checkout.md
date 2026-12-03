@@ -47,7 +47,8 @@
 | Variant or size removed after add | Line is `Unavailable`; never silently swapped for another variant |
 | Checkout on a past order's cart id | Cart is closed (`Status = 'CheckedOut'`) in the same transaction; reuse → `409 CART_CLOSED` |
 | Cart total after VAT/shipping rounds differently than the line sum | Round per line, sum lines; the snapshot is the truth, never recomputed later |
-| Data at 100×: users with 5,000 abandoned carts | Cart read is by `UserId` index, lines capped (default 100 per cart); abandoned carts purged by a job in batches |
+| Data at 100×: 5M carts, 200 checkouts/s at a sale | Cart read by a partial index `(TenantId, UserId) WHERE "Status" = 'Open'`, lines by unique `(CartId, ProductId)`, capped at 100 per cart; stock rows locked in `ProductId` order so parallel checkouts never deadlock; abandoned carts purged by a job in batches of 1,000 |
+| User posts another user's or tenant's `CartId` | `404 CART_NOT_FOUND`; nothing closed, no stock touched |
 | Twice / parallel: double click or two tabs on "Place order" | Same key: the second waits or returns the first order. Different keys on one cart: the first closes the cart with `UPDATE … WHERE Status = 'Open'`; the second matches no row → `409 CART_CLOSED` |
 | Old orders created before totals were snapshotted | Never recompute them from current prices; backfill from stored lines or mark `TotalsEstimated` |
 
@@ -59,7 +60,11 @@ export async function PlaceOrder(TenantId: string, UserId: string, CartId: strin
     const [Cart] = await Tx.update(Carts).set({ Status: "CheckedOut" })
       .where(and(eq(Carts.Id, CartId), eq(Carts.TenantId, TenantId), eq(Carts.UserId, UserId), eq(Carts.Status, "Open")))
       .returning()
-    if (!Cart) throw new AppError("CART_CLOSED", 409)
+    if (!Cart) {
+      const [Mine] = await Tx.select({ Id: Carts.Id }).from(Carts)
+        .where(and(eq(Carts.Id, CartId), eq(Carts.TenantId, TenantId), eq(Carts.UserId, UserId)))
+      throw Mine ? new AppError("CART_CLOSED", 409) : new AppError("CART_NOT_FOUND", 404)
+    }
     const Rows = await Tx.select({ ProductId: CartLines.ProductId, Quantity: CartLines.Quantity, Price: Products.PriceMinor, Name: Products.Name, IsActive: Products.IsActive })
       .from(CartLines)
       .leftJoin(Products, and(eq(Products.Id, CartLines.ProductId), eq(Products.TenantId, TenantId)))

@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - The batch job selects recipients with `Available >= MinimumPayout` and creates payouts in one statement per recipient, each in its own transaction, under an advisory lock (`backend/reliability/background-jobs.md`). One bad recipient never stops the batch.
-- Only amounts older than the holding period are payable: sum entries with `CreatedAt <= $Now - HoldingDays`, minus what was already paid out. Refund and chargeback windows are the reason; the owner sets the days.
+- Only amounts older than the holding period are payable: `Payable = Balance − SUM(credit entries with CreatedAt > $Cutoff)`, where `Cutoff = $Now - HoldingDays`, read on index `LedgerEntries (WalletId, CreatedAt)`, so the sum covers only the holding window, never the wallet's whole history. Refund and chargeback windows are the reason; the owner sets the days.
 - Below the threshold the balance carries over; it is never rounded up, and never paid as a tiny transfer that costs more in fees.
 - Failure (`Failed` before payment, `Returned` by the bank days later, closed account): write a credit entry referencing the payout and mark it `Failed` (from `Pending`/`Submitted`) or `Returned` (from `Paid`) in one transaction, tenant-filtered. Funds return to `Available` once, even if the failure callback repeats. The recipient is flagged and notified; the payout is not auto-retried to the same details.
 - Bank details change: the new details are `Pending` until verified (OTP to the owner, or the owner's own approval step) and cannot receive a payout for the cooling period (default 72 hours, or the owner's value). Any payout created in that window uses the old verified details, or waits. Change events go to the audit log and to the old contact point (`backend/data/audit-log.md`).
@@ -51,7 +51,8 @@
 | Provider call times out | Payout stays `Submitted`; a status check job resolves it by the idempotency key |
 | Details changed 1 hour before the batch | Payout uses the verified old details or waits out the cooling period; never the unverified new ones |
 | Recipient with zero verified bank details | Skipped with a reason row; balance stays |
-| Data at 100×: 200k recipients in one batch | Process in pages by `RecipientId`, one transaction each; the run is resumable and reports counts, not one giant transaction |
+| Data at 100×: 200k recipients in one batch, 500M ledger entries | Process in pages of 500 by keyset on `RecipientId`, one short transaction each; the held amount reads only the holding window on `(WalletId, CreatedAt)`; the run is resumable and reports counts, not one giant transaction |
+| Forged "failed" or "returned" callback, or an admin of tenant A failing tenant B's payout | Callback signature and timestamp verified first (`401` otherwise) and matched by our payout id and the provider reference; the status update carries `TenantId`, so a foreign id changes nothing and the admin route returns `404` |
 | Twice / parallel: Admin clicks "pay now" while the scheduled job runs | The second sees the unique key or the status guard and returns the existing payout |
 | Friday or holiday in Egypt | Submitted but dated for the next banking day; recipients are told the real date |
 
@@ -68,8 +69,8 @@ export async function CreatePayout(TenantId: string, RecipientId: string, Curren
       .where(and(eq(BankDetails.TenantId, TenantId), eq(BankDetails.OwnerId, RecipientId), eq(BankDetails.Status, "Verified"), lte(BankDetails.VerifiedAt, new Date(Now.getTime() - BankDetailsCoolingMs))))
       .orderBy(desc(BankDetails.VerifiedAt)).limit(1)
     if (!Wallet || !Details.length) return null
-    const Payable = await PayableBefore(Tx, Wallet.Id, Cutoff)
-    const Amount = Payable < Wallet.Balance ? Payable : Wallet.Balance
+    const Held = await CreditsSince(Tx, Wallet.Id, Cutoff)
+    const Amount = Wallet.Balance - Held
     if (Amount < Minimum) return null
     const [Row] = await Tx.insert(Payouts)
       .values({ TenantId, RecipientId, AmountMinor: Amount, Currency, PeriodKey, Status: "Pending", BankDetailsSnapshot: Details[0].Encrypted })
@@ -86,7 +87,7 @@ export async function FailPayout(TenantId: string, PayoutId: string) {
     const [Row] = await Tx.update(Payouts).set({ Status: "Failed" })
       .where(and(eq(Payouts.Id, PayoutId), eq(Payouts.TenantId, TenantId), inArray(Payouts.Status, ["Pending", "Submitted"]))).returning()
     if (!Row) return
-    await CreditWallet(Tx, Row.RecipientId, Row.Currency, Row.AmountMinor, "PayoutReturn", Row.Id)
+    await CreditWallet(Tx, TenantId, Row.RecipientId, Row.Currency, Row.AmountMinor, "PayoutReturn", Row.Id)
   })
 }
 ```

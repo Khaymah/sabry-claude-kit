@@ -50,7 +50,8 @@
 | Teacher edits a score while a re-grade request is open | Allowed; the request shows the change; closing it records accepted or rejected |
 | Re-grade request after the deadline | 409 `REGRADE_CLOSED` |
 | Old published grades imported from a previous system | Stored as published version 1 with no scores behind them; not recomputed |
-| Data at 100×: 3,000 students × 40 assessments, publish for a whole grade | One set-based `INSERT … SELECT` computing totals in SQL, in one transaction per course; no per-student loop of queries |
+| Data at 100×: 3,000 students × 40 assessments (120k score rows), publish for a whole grade | One set-based `INSERT … SELECT` computing totals in SQL through `Assessments (TenantId, CourseId)` and the unique `Scores (AssessmentId, StudentId)`, in one transaction per course, under a second per course; no per-student loop of queries |
+| Teacher enters scores or publishes for a course they do not teach, or another school's course id | `404 NOT_FOUND`; the course and assessment lookups carry `TenantId` and the teaching or `Grades.Publish` check, nothing written |
 | Twice / parallel: two teachers enter the same student's score | `Version` on the score row: the second save gets 409 `EDIT_CONFLICT` with the current value |
 | Twice / parallel: "publish" clicked twice | Both carry the same expected version; the course row lock serialises them and the second finds the version already moved and returns it; unique `(CourseId, StudentId, Version)` is the backstop |
 
@@ -60,7 +61,7 @@
 export async function PublishCourse(Ctx: TCtx, CourseId: string, ExpectedVersion: number) {
   return db.transaction(async (Tx) => {
     const [Course] = await Tx.select().from(Courses)
-      .where(and(eq(Courses.TenantId, Ctx.TenantId), eq(Courses.Id, CourseId))).for("update")
+      .where(and(eq(Courses.TenantId, Ctx.TenantId), eq(Courses.Id, CourseId), CanPublish(Ctx, Courses.Id))).for("update")
     if (!Course) throw new AppError("NOT_FOUND", 404)
     if (Course.PublishedVersion !== ExpectedVersion) return { Version: Course.PublishedVersion }
     const [W] = await Tx.select({ Sum: sql<string>`coalesce(sum(${Assessments.WeightBps}), 0)` })
@@ -86,7 +87,7 @@ export async function PublishCourse(Ctx: TCtx, CourseId: string, ExpectedVersion
 }
 ```
 
-`round(numeric, 2)` in PostgreSQL is half away from zero, which equals half-up for non-negative grades; `Missing` scores count as `0` points (`coalesce`). The letter is applied from the boundary table in a following `UPDATE … FROM`.
+`CanPublish` is the teaching or `Grades.Publish` condition as SQL, so a course the caller may not publish reads as not found. `round(numeric, 2)` in PostgreSQL is half away from zero, which equals half-up for non-negative grades; `Missing` scores count as `0` points (`coalesce`). The letter is applied from the boundary table in a following `UPDATE … FROM`.
 
 Other stacks: the same computation in SQL, or a decimal library in code; never native floats.
 

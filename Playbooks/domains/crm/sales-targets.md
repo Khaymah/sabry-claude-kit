@@ -51,7 +51,8 @@
 | Target zero or missing for a rep | Achievement shown as "no target"; no division error, rep still on the leaderboard by amount |
 | Partial payment of an invoice | Credit equals the paid amount (net of VAT share), not the full invoice |
 | Old won deals from before credits existed | A one-time backfill creates credits for open periods only; closed periods keep their reported numbers |
-| Data at 100×: 5,000 reps, dashboard every minute | Reads daily aggregates indexed by `(TenantId, Day, RepId)`; never sums raw invoices per request |
+| Data at 100×: 5,000 reps, 20M credits, dashboard every minute | Reads daily aggregates indexed by `(TenantId, Day, RepId)`, about 150k rows a month; never sums raw invoices or credits per request |
+| Rep requests the numbers of a rep id from another tenant, or of a peer | Foreign rep id → `404`; a peer in the same tenant without `Reports.Sales` → `403`; the query filters by tenant first |
 | Twice / parallel: the payment webhook arrives twice | The second credit insert hits `(SourceType, SourceId, Kind)` unique; achievement unchanged |
 
 ## Example — Standard, Bun + Hono + Drizzle

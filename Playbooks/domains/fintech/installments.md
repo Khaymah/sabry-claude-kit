@@ -21,6 +21,7 @@
 - `DueDate` is a calendar date (`date`), not a timestamp. Month-end rule is stated: a plan starting on the 31st uses the last day of shorter months.
 - Never regenerate or edit a schedule in place. A change is a reschedule: the old rows close, new rows are written, both reference each other.
 - Collection charges are idempotent per `(InstallmentId, Attempt)` (`backend/reliability/idempotency.md`).
+- Inputs are bounded at the edge: `Count` an integer 1–60, principal a positive integer up to the owner's plan limit; the amount applied is read from the stored, captured payment row, never from the request body.
 
 ### Standard — adds
 
@@ -49,7 +50,8 @@
 | Due date falls on Friday or an official holiday | The owner's rule applies (collect next business day, or not); stated once, not guessed |
 | Payoff quote issued, then a payment lands | Payoff re-quoted inside the transaction; stale quote is `409` |
 | Fee job runs twice | Unique `(InstallmentId, FeeType)`: one fee |
-| Data at 100×: millions of installments | Due-today and overdue scans use a partial index on open installments `(DueDate)`; the job pages by id |
+| Data at 100×: 10M installments | Due-today and overdue scans use a partial index `(DueDate) WHERE "PaidMinor" < "AmountMinor"`, 1,000 rows per page by keyset on `Id`; a payment locks only its plan's open installments (at most 60 rows) |
+| Customer pays into or reads another customer's or tenant's plan id | `404 PLAN_NOT_FOUND`; the plan is loaded with `TenantId` (and the customer for customer routes) before any lock or allocation |
 | Twice / parallel: Payment webhook and manual payment for the same installment at once | Both lock the plan's installments in the same order; allocations add up and never exceed `AmountMinor` |
 | Old plans created before late fees existed | Not charged retroactively; rule carries an effective date |
 
@@ -67,20 +69,23 @@ export function BuildSchedule(Principal: bigint, Count: number, Start: Date): { 
   })
 }
 
-export async function ApplyPayment(TenantId: string, PlanId: string, PaymentId: string, Amount: bigint) {
+export async function ApplyPayment(TenantId: string, PlanId: string, PaymentId: string) {
   return db.transaction(async (Tx) => {
     const [Plan] = await Tx.select().from(Plans).where(and(eq(Plans.Id, PlanId), eq(Plans.TenantId, TenantId))).for("update")
     if (!Plan) throw new AppError("PLAN_NOT_FOUND", 404)
+    const [Payment] = await Tx.select({ AmountMinor: Payments.AmountMinor }).from(Payments)
+      .where(and(eq(Payments.Id, PaymentId), eq(Payments.TenantId, TenantId), eq(Payments.PlanId, PlanId), eq(Payments.Status, "captured")))
+    if (!Payment || Payment.AmountMinor <= 0n) throw new AppError("PAYMENT_NOT_FOUND", 404)
     const Done = await Tx.select().from(PaymentAllocations).where(eq(PaymentAllocations.PaymentId, PaymentId)).limit(1)
     if (Done.length) return
     const Open = await Tx.select().from(Installments)
       .where(and(eq(Installments.PlanId, PlanId), lt(Installments.PaidMinor, Installments.AmountMinor)))
       .orderBy(Installments.DueDate, Installments.Number).for("update")
-    let Left = Amount
+    let Left = Payment.AmountMinor
     for (const Row of Open) {
       if (Left === 0n) break
       const Take = Row.AmountMinor - Row.PaidMinor < Left ? Row.AmountMinor - Row.PaidMinor : Left
-      await Tx.update(Installments).set({ PaidMinor: sql`${Installments.PaidMinor} + ${Take}` }).where(eq(Installments.Id, Row.Id))
+      await Tx.update(Installments).set({ PaidMinor: sql`${Installments.PaidMinor} + ${Take}` }).where(and(eq(Installments.Id, Row.Id), eq(Installments.PlanId, PlanId)))
       await Tx.insert(PaymentAllocations).values({ PaymentId, InstallmentId: Row.Id, AmountMinor: Take })
       Left -= Take
     }

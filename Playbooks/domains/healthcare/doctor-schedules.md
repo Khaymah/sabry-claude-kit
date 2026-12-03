@@ -20,7 +20,7 @@
 - `ScheduleRules(TenantId, DoctorId, BranchId, RoomId, Weekday, StartMinute int, EndMinute int, ValidFrom date, ValidTo date null, SlotMinutes)`. A change of hours from a date closes the old rule (`ValidTo`) and inserts a new one; rules are never edited in place once appointments were booked under them.
 - `StartMinute`/`EndMinute` are minutes after local midnight (0–1440, `CHECK ("StartMinute" < "EndMinute")`). A rule that crosses midnight is two rows on two weekdays.
 - Leave and cancelled days are `ScheduleExceptions(DoctorId, Kind, FromAt, ToAt, Reason)` in `timestamptz`, entered as local dates and converted with the branch zone (`Africa/Cairo` default).
-- Every write checks the doctor and room belong to the caller's tenant and branch scope (`backend/auth/scoped-access.md`).
+- Every write checks the doctor and room belong to the caller's tenant and branch scope (`backend/auth/scoped-access.md`); out of scope → 404. Leave and exception input: `FromDate <= ToDate`, at most 365 days, `Reason` at most 500 characters; else 400.
 
 ### Standard — adds
 
@@ -51,6 +51,7 @@
 | Old rules overlapping before the constraint existed | Migration lists the conflicts for the owner; the constraint is added after they are resolved |
 | Doctor deactivated | Future sessions cancelled through the same leave flow; appointments flagged, never deleted |
 | Data at 100×: 500 doctors, 60-day horizon | Session job inserts in batches with a unique index on `("TenantId", "DoctorId", "StartsAt")` and `ON CONFLICT DO NOTHING`; index `(TenantId, BranchId, StartsAt)` for day views |
+| Receptionist of branch A adds leave for a branch B doctor, or another tenant's doctor id | `404`; `GetScopedDoctor` applies tenant and branch scope before any write, no session touched |
 | Twice / parallel: leave added while a patient books into that day | Leave's `UPDATE` locks the affected session rows; the booking reads its session `FOR SHARE` and requires `Status = 'Open'`, so the booking either commits first and is flagged `NeedsReschedule`, or waits and then fails with `409 SESSION_CLOSED` |
 
 ## Example — Standard, Bun + Hono + Drizzle

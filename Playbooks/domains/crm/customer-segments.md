@@ -49,7 +49,8 @@
 | Contact with no orders and a rule "spent < 1000" | Counts as 0 spent and is included; null stats are treated as 0 per the field definition |
 | Contact merged into another during recalculation | The survivor is evaluated on its own data; the loser leaves |
 | Segment rule references a custom field that was deleted | Segment marked `invalid`, recalculation stops, owner notified; members stay as last calculated and are not used for sends |
-| Data at 100×: 2M contacts, segment matches 800k | Recalculation diffs with set SQL in batches; the API pages members with keyset; the count is the stored `MemberCount` |
+| Data at 100×: 2M contacts, segment matches 800k | Recalculation diffs with set SQL in batches of 50k `ContactId`s against the `(SegmentId, ContactId)` primary key; rules read `CustomerStats` by its `ContactId` key, never raw orders; the API pages members with keyset, 100 per page; the count is the stored `MemberCount` |
+| User opens, previews or recalculates a segment id from another tenant | `404 SEGMENT_NOT_FOUND`; segments and members are loaded with `TenantId` in the `WHERE` |
 | Twice / parallel: two "recalculate now" clicks, or the schedule fires during a manual run | The second run fails to take the segment's advisory lock and exits; the second request returns the running job's status |
 
 ## Example — Standard, Bun + Hono + Drizzle

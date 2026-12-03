@@ -19,6 +19,7 @@
 - Every query filters by `TenantId`; a teacher marks only sessions of classes they teach; parents see only their children (`domains/education/parent-portal.md`).
 - `Attendance(SessionId, StudentId, Status, MinutesLate null, MarkedBy, MarkedAt, Note)` with unique `(SessionId, StudentId)`; marking is `INSERT … ON CONFLICT ("SessionId", "StudentId") DO UPDATE`.
 - A student can be marked only for sessions of a class they were enrolled in on the session date (`domains/education/enrollment.md`); others → 400 listing the ids.
+- The submit is validated at the edge: 1 to 500 marks, `Status` from the enum, `MinutesLate` an integer 0–600, each `StudentId` at most once (a duplicate in one upsert makes PostgreSQL fail the whole statement), `Note` at most 500 characters; anything else → 400.
 - Session dates and "today" use `Africa/Cairo` (`backend/data/time-zones.md`).
 
 ### Standard — adds
@@ -27,7 +28,7 @@
 - Late: `MinutesLate` computed from `ArrivedAt - StartsAt` on the server when check-in is timed; above the owner's threshold (default 15 min) the status is `Absent` or stays `Late`, per the regulation.
 - Excuses: an `AbsenceExcuses(StudentId, FromDate, ToDate, Reason, DocumentFileId, ApprovedBy)` row; approving it changes covered `Absent` rows to `Excused` in one statement and records the change. Excuses for future dates apply when sessions are marked.
 - Edit window: teachers edit their marks until the end of the school day (default); later edits need `Attendance.EditPast`, require a reason and write an audit row (`backend/data/audit-log.md`).
-- Absence notification to parents is enqueued once per student and session, unique key `Absence:<SessionId>:<StudentId>`, after the edit window or a short delay (default 30 min) so a corrected mark does not send a false alert.
+- Absence notification to parents is enqueued once per student and session, key `Absence:<SessionId>:<StudentId>` (as a pg-boss `singletonKey` only on a queue created with policy `short`; the notification's own unique dedupe key is the real guard), after the edit window or a short delay (default 30 min) so a corrected mark does not send a false alert.
 - Term rate (default): `(Present + Late) ÷ (Held sessions while enrolled − Excused)`; shown with its numerator and denominator. Rounded once for display.
 
 ### Advanced — adds
@@ -49,7 +50,8 @@
 | Offline device syncs marks from yesterday after the admin already edited them | Server keeps the admin's later edit if its time is later; conflicts are listed for review, never silently lost |
 | Term with 0 held sessions for a student | Rate shown as "n/a", not 0% or a division error |
 | Old attendance imported as daily totals | Stored in a separate `DailyAttendanceImport` table and included in reports for those dates; not turned into fake sessions |
-| Data at 100×: 5,000 students × 8 sessions a day × 180 days | Reports read by `(TenantId, StudentId, SessionDate)`; term reports from the daily summary table or a set-based query with converted date bounds |
+| Data at 100×: 5,000 students × 8 sessions a day × 180 days (7.2M rows a year) | One bulk upsert per submit; `Attendance` carries `SessionDate` copied from the session and reports read by `(TenantId, StudentId, SessionDate)`; term reports come from the daily summary table or one set-based `GROUP BY` with converted date bounds, never a query per student |
+| Teacher submits marks for a session of a class they do not teach, or another tenant's session id | `404 NOT_FOUND`; the session lookup carries `TenantId` and the teaching check, nothing written |
 | Twice / parallel: two teachers (co-teaching) mark the same session at once | Upsert per row: last write wins per student, both recorded in the audit; no duplicate rows |
 
 ## Example — Standard, Bun + Hono + Drizzle

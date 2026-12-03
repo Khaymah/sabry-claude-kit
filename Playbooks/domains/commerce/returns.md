@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `OrderLines.ReturnedQuantity` with `CHECK (ReturnedQuantity <= Quantity)`. A return request raises it with `UPDATE … SET ReturnedQuantity = ReturnedQuantity + $q WHERE Id = $l AND ReturnedQuantity + $q <= Quantity RETURNING`; no row → `409 RETURN_QUANTITY_EXCEEDED`.
-- The order must belong to the caller's tenant and, for customers, to the caller; status must allow returns (`Delivered`, `Completed`) per the state machine. Each item `Quantity` is validated at the edge as an integer from 1 to the line's remaining quantity; zero, negative or fractional values are `400`, and duplicate `OrderLineId` entries are merged first.
+- The order must belong to the caller's tenant and, for customers, to the caller; status must allow returns (`Delivered`, `Completed`, `PartiallyReturned`) per the state machine, else `409 RETURN_NOT_ALLOWED`. At most 100 items per request; each item `Quantity` is validated at the edge as an integer from 1 to 10,000 and capped by the line's remaining quantity in the update; zero, negative or fractional values are `400`, and duplicate `OrderLineId` entries are merged first. `Reason` is at most 500 characters.
 - Refund per unit = the line's paid amount ÷ quantity, from the stored line (`UnitPriceMinor`, `DiscountMinor`, `TaxMinor`); never the current catalog price.
 - Refund total is capped by what is still refundable on the payment (`backend/data/money.md` refund rules).
 - Refunding is idempotent (`backend/reliability/idempotency.md`) and the provider call carries our `ReturnId` as reference.
@@ -51,7 +51,8 @@
 | Returned and `Damaged` | No restock; refund still due unless the owner's policy says otherwise (a config flag, not hardcoded) |
 | Return approved but the parcel never arrives | Stays `Approved` until a job expires it after N days; no refund before `Received` unless the owner chose refund on approval |
 | Old orders without per-line discount columns | Backfill by allocating the order discount proportionally to line totals before enabling returns |
-| Data at 100×: 5M order lines | Returns read by `OrderId` index; the quantity update touches one line row; reports aggregate by month |
+| Data at 100×: 5M order lines, 50k returns a day | Returns read by `(TenantId, OrderId)` index; each quantity update touches one line row by primary key under the order lock; return lines go in one multi-row insert; reports aggregate by month |
+| Customer posts another customer's order id, or a line id from another order | `404 ORDER_NOT_FOUND` for the order; a foreign line matches no row under `OrderId = $order` and fails with `409 RETURN_QUANTITY_EXCEEDED`, nothing written |
 | Twice / parallel: two tabs submit the same return, or customer and admin refund at once | Conditional `ReturnedQuantity` update lets exactly the allowed units through; the refund total is checked with the payment row locked (`FOR UPDATE`) so both cannot pass |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -63,17 +64,19 @@ export async function RequestReturn(TenantId: string, UserId: string, OrderId: s
       .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId), eq(Orders.UserId, UserId)))
       .for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
+    if (!["Delivered", "Completed", "PartiallyReturned"].includes(Order.Status)) throw new AppError("RETURN_NOT_ALLOWED", 409)
     if (!Order.DeliveredAt || !WithinReturnWindow(Order.DeliveredAt, Now)) throw new AppError("RETURN_WINDOW_CLOSED", 409)
-    if (Items.some((I) => !Number.isInteger(I.Quantity) || I.Quantity < 1)) throw new AppError("INVALID_QUANTITY", 400)
     const [Return] = await Tx.insert(Returns).values({ TenantId, OrderId, Status: "Requested", Reason }).returning()
-    for (const Item of [...Items].sort((A, B) => A.OrderLineId.localeCompare(B.OrderLineId))) {
+    const Rows = []
+    for (const Item of MergeItems(Items)) {
       const [Line] = await Tx.update(OrderLines)
         .set({ ReturnedQuantity: sql`${OrderLines.ReturnedQuantity} + ${Item.Quantity}` })
         .where(and(eq(OrderLines.Id, Item.OrderLineId), eq(OrderLines.OrderId, OrderId), sql`${OrderLines.ReturnedQuantity} + ${Item.Quantity} <= ${OrderLines.Quantity}`))
         .returning()
       if (!Line) throw new AppError("RETURN_QUANTITY_EXCEEDED", 409, { OrderLineId: Item.OrderLineId })
-      await Tx.insert(ReturnLines).values({ ReturnId: Return.Id, OrderLineId: Line.Id, Quantity: Item.Quantity, RefundMinor: LineRefund(Line, Item.Quantity) })
+      Rows.push({ ReturnId: Return.Id, OrderLineId: Line.Id, Quantity: Item.Quantity, RefundMinor: LineRefund(Line, Item.Quantity) })
     }
+    await Tx.insert(ReturnLines).values(Rows)
     return Return
   })
 }
@@ -85,7 +88,7 @@ export function LineRefund(Line: { Quantity: number; ReturnedQuantity: number; P
 }
 ```
 
-`LineRefund` takes cumulative shares, so partial returns of an indivisible amount sum exactly to `PaidMinor` after the last unit (the remainder lands on the last unit). Rejecting the request rolls back the quantity updates.
+The route validates `Items` with zod (1–100 entries, integer `Quantity` 1–10,000) before this runs; `MergeItems` sums duplicate line ids and sorts by `OrderLineId` so parallel requests lock lines in one order. `LineRefund` takes cumulative shares, so partial returns of an indivisible amount sum exactly to `PaidMinor` after the last unit (the remainder lands on the last unit). Rejecting the request rolls back the quantity updates.
 
 Other stacks: any language works; what matters is the conditional increment and the cumulative-share rounding.
 

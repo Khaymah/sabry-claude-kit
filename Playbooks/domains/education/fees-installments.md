@@ -18,7 +18,7 @@
 
 - Money in `bigint` piasters (`backend/data/money.md`); every query filters by `TenantId` (school) and the user's scope; parents see only their linked children (`domains/education/parent-portal.md`).
 - `FeeStructures(AcademicYear, GradeId, FeeType, AmountMinor, Refundable, Version)` are the price list; a student's `FeeLines` copy the amounts when generated. Changing the price list never changes a generated schedule.
-- Payments are rows; installments store `AmountMinor` and cached `PaidMinor` changed only in the payment's transaction.
+- Payments are rows; installments store `AmountMinor` and cached `PaidMinor` changed only in the payment's transaction. The allocated amount is read from the payment row (positive, loaded by `TenantId` and the student), never from the request; an accountant's cash entry is validated as an integer from 1 to 10^10 piasters.
 - The academic year runs on dates in `Africa/Cairo` (e.g. 2026-09-01 to 2027-06-30); "due today" compares `date` columns with the Cairo date.
 
 ### Standard — adds
@@ -51,6 +51,7 @@
 | Fee structure raised after schedules were generated | Existing schedules unchanged; a deliberate "regenerate" by an admin creates adjustment lines with an audit entry |
 | Old students with no `FamilyId` | Sibling discount not applied automatically; admin links families, then a reviewed adjustment run applies it from the link date |
 | Data at 100×: 20,000 students, daily overdue job | Scans a partial index on open installments `(TenantId, DueDate) WHERE "PaidMinor" < "AmountMinor"`, pages by id, inserts fees in batches with `ON CONFLICT DO NOTHING` |
+| Parent pays or reads fees for a student id they are not linked to, or another school's student | `404`; the student is resolved through the guardian link and `TenantId`, nothing allocated |
 | Twice / parallel: parent pays online while the accountant records cash for the same installment | Both lock the student's installments in due-date order; allocations never exceed amounts; the extra becomes credit or 409 per the owner's rule |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -61,15 +62,18 @@ export function SiblingDiscountBps(Rank: number, Policy: { SecondBps: bigint; Th
   return Rank === 2 ? Policy.SecondBps : Policy.ThirdPlusBps
 }
 
-export async function AllocatePayment(Ctx: TCtx, StudentId: string, AmountMinor: bigint, PaymentId: string) {
+export async function AllocatePayment(Ctx: TCtx, StudentId: string, PaymentId: string) {
   return db.transaction(async (Tx) => {
+    const [Payment] = await Tx.select({ AmountMinor: Payments.AmountMinor }).from(Payments)
+      .where(and(eq(Payments.TenantId, Ctx.TenantId), eq(Payments.Id, PaymentId), eq(Payments.StudentId, StudentId)))
+    if (!Payment || Payment.AmountMinor <= 0n) throw new AppError("NOT_FOUND", 404)
     const Open = await Tx.select().from(Installments)
       .where(and(eq(Installments.TenantId, Ctx.TenantId), eq(Installments.StudentId, StudentId), lt(Installments.PaidMinor, Installments.AmountMinor)))
       .orderBy(Installments.DueDate, Installments.Id).for("update")
     const [Done] = await Tx.select({ Id: PaymentAllocations.Id }).from(PaymentAllocations)
       .where(and(eq(PaymentAllocations.TenantId, Ctx.TenantId), eq(PaymentAllocations.PaymentId, PaymentId))).limit(1)
     if (Done) return
-    let Left = AmountMinor
+    let Left = Payment.AmountMinor
     for (const I of Open) {
       if (Left === 0n) break
       const Take = I.AmountMinor - I.PaidMinor < Left ? I.AmountMinor - I.PaidMinor : Left

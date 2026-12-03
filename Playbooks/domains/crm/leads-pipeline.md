@@ -52,7 +52,7 @@
 | Lead skips stages (new → won directly) | Allowed unless the tenant requires sequence; history records one row with the real from and to |
 | Old leads imported with no history rows | Time-in-stage reports treat `CreatedAt` as entry into the current stage and mark them "imported", never crash or show negative durations |
 | Data at 100×: 2,000 leads per minute from an ad campaign | Assignment is one indexed statement per lead; board counts use `(TenantId, PipelineId, StageId)` indexes; history table indexed by `(LeadId, ChangedAt)` |
-| Twice / parallel: two leads arrive in the same millisecond for one team | The team row lock serialises them, so they go to two different reps; the same lead posted twice by the ad webhook is deduped by `(TenantId, Source, ExternalId)` unique |
+| Twice / parallel: two leads arrive in the same millisecond for one team | The team row lock serialises them, so they go to two different reps; the same lead posted twice by the ad webhook (signature verified first, else `401`) is deduped by `(TenantId, Source, ExternalId)` unique |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

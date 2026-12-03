@@ -23,12 +23,12 @@
 ### Standard — adds
 
 - Defaults: attempts at +1, +3, +7 days after the first failure (Cairo local date plus N days, never `+ N * 86_400_000` ms); grace period of 7 days from the first failure; suspension after the last failed attempt or the grace end, whichever is later.
-- `DunningAttempts (InvoiceId, AttemptNumber, ScheduledAt, Status, DeclineCode)` with unique `(InvoiceId, AttemptNumber)`. The retry job lists due ids, then claims each attempt inside its own transaction with `FOR UPDATE SKIP LOCKED` and re-checks the status there (a lock taken outside a transaction is released at once) (`backend/reliability/background-jobs.md`).
+- `DunningAttempts (TenantId, InvoiceId, AttemptNumber, ScheduledAt, Status, ClaimedAt, DeclineCode)` with unique `(InvoiceId, AttemptNumber)` and a partial index `(ScheduledAt) WHERE "Status" = 'scheduled'`. The retry job claims a batch in one statement (`UPDATE … SET Status = 'processing' WHERE Id IN (SELECT … FOR UPDATE SKIP LOCKED LIMIT 100) RETURNING`), then charges each attempt outside any transaction and records the result with `WHERE "Status" = 'processing'`. A `processing` row older than 15 minutes goes back to `scheduled`; the idempotency key makes that retry safe (`backend/reliability/background-jobs.md`).
 - Hard declines (stolen card, closed account) skip the schedule and notify immediately; soft declines (insufficient funds) follow it.
 - Notifications are sent once per attempt, tracked by a `NotifiedAt` column; a retried job does not resend.
 - Suspended means read-only or blocked per the product, never deleted; data stays for the owner's retention period.
 - Reactivation: a successful payment on any open invoice of the subscription sets `active` with `WHERE "Status" IN ('past_due','suspended')`, cancels pending attempts, and does not re-bill periods that were skipped while suspended, unless the owner says so.
-- The customer can update the payment method and trigger an immediate retry; that counts as an attempt and is rate-limited.
+- The customer can update the payment method and trigger an immediate retry; that counts as an attempt and is rate-limited (default 3 per invoice per day). The invoice is loaded by `Id` and the caller's `TenantId`; another tenant's id → `404`.
 
 ### Advanced — adds
 
@@ -46,7 +46,8 @@
 | Subscription canceled during grace period | Pending attempts cancelled; the invoice stays open for collection or is voided per the owner |
 | Plan with cancel-at-period-end that fails its last renewal | No renewal was due, so no dunning; the status goes to `canceled` |
 | Old `past_due` rows from before this feature | A one-time migration creates their first attempt row; no immediate burst of charges |
-| Data at 100×: 50k failures after a gateway outage | Gateway-outage errors are not declines: attempts are rescheduled without counting against the limit; jobs run in batches with a rate cap |
+| Data at 100×: 50k failures after a gateway outage, 5M attempt rows | Gateway-outage errors are not declines: attempts are rescheduled without counting against the limit. The claim reads the partial index on `ScheduledAt`, 100 rows per batch, a rate cap on charges; no row lock is held during the gateway call |
+| Customer posts "retry now" with another tenant's invoice id | `404`, nothing charged; the lookup filters by `TenantId` and the subscription's customer |
 | Twice / parallel: reactivation webhook and retry job at once | Conditional status update lets one transition win; the other is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -70,20 +71,16 @@ export async function ScheduleDunning(Tx: TTx, Invoice: TInvoice, FirstFailureAt
 }
 
 export async function RunDueAttempts(Db: TDb, Now: Date) {
-  const Due = await Db.select({ Id: DunningAttempts.Id }).from(DunningAttempts)
-    .where(and(eq(DunningAttempts.Status, "scheduled"), lte(DunningAttempts.ScheduledAt, Now)))
-    .limit(100)
-  for (const { Id } of Due) {
-    await Db.transaction(async (Tx) => {
-      const [Attempt] = await Tx.select().from(DunningAttempts)
-        .where(and(eq(DunningAttempts.Id, Id), eq(DunningAttempts.Status, "scheduled"))).for("update", { skipLocked: true })
-      if (Attempt) await ProcessAttempt(Tx, Attempt)
-    })
-  }
+  const Claimed = await Db.execute<{ Id: string; TenantId: string; InvoiceId: string; AttemptNumber: number }>(sql`
+    UPDATE "DunningAttempts" SET "Status" = 'processing', "ClaimedAt" = ${Now}
+    WHERE "Id" IN (SELECT "Id" FROM "DunningAttempts" WHERE "Status" = 'scheduled' AND "ScheduledAt" <= ${Now}
+      ORDER BY "ScheduledAt" LIMIT 100 FOR UPDATE SKIP LOCKED)
+    RETURNING "Id", "TenantId", "InvoiceId", "AttemptNumber"`)
+  for (const Attempt of Claimed) await ProcessAttempt(Db, Attempt)
 }
 ```
 
-`ProcessAttempt` re-reads the invoice, returns when it is paid, charges with key `${InvoiceId}:${AttemptNumber}`, and on the last failure calls `SetStatus(…, "past_due", "suspended")`.
+`ProcessAttempt` re-reads the invoice by `Id` and `TenantId`, marks the attempt `skipped` when it is paid, charges with key `${InvoiceId}:${AttemptNumber}` outside any transaction, then in one short transaction sets the attempt result (`WHERE "Status" = 'processing'`) and on the last failure calls `SetStatus(…, "past_due", "suspended")`.
 
 ## Verify
 
@@ -95,7 +92,8 @@ export async function RunDueAttempts(Db: TDb, Now: Date) {
 
 ## Pitfalls
 
-- **Retry job charges without checking the invoice again** → paid customers charged twice → re-read under lock.
+- **Retry job charges without checking the invoice again** → paid customers charged twice → claim the attempt, re-read the invoice.
+- **Gateway call inside the transaction that locked the attempt** → locks held for seconds, pool exhausted during an outage → claim, charge outside, record.
 - **Counting provider outages as declines** → good customers suspended → classify errors.
 - **Suspending by deleting access data** → no way back → status only.
 - **Email sent inside the retried transaction** → duplicate emails → `NotifiedAt` flag.

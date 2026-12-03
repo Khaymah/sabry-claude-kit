@@ -19,7 +19,8 @@
 - `Tasks` carries `TenantId`, `AssigneeId`, `ContactId`/`LeadId`, `DueAt timestamptz` (timed) or `DueDate date` (all-day), `CompletedAt`, `Status`. Exactly one of `DueAt`/`DueDate` is set (`CHECK`).
 - The client sends a local date and time plus the zone, or an ISO instant with offset; a bare `"2026-12-06 11:00"` with no zone → `400` (`backend/data/time-zones.md`).
 - Overdue = not completed and `DueAt < now()`, or `DueDate < today` in the assignee's zone; an all-day task is not overdue until that day ends.
-- The assignee must be an active member of the same tenant; another tenant's contact or user → `404`.
+- The assignee must be an active member of the same tenant; another tenant's task, contact or user → `404`.
+- The zone must be one of `Intl.supportedValuesOf("timeZone")` and `DueAt` within 2 years of now; anything else → `400`. Reminder jobs are enqueued after the transaction commits, never inside it.
 
 ### Standard — adds
 
@@ -51,18 +52,22 @@
 | Assignee disabled with open follow-ups | Tasks stay open, flagged "assignee inactive", manager notified; reminders are not sent to a disabled user |
 | Old tasks stored as midnight timestamps for all-day dates | Migration converts them to `DueDate` in the tenant zone; none shifts a day |
 | Data at 100×: 200k open tasks, overdue badge on every page | Count via index `(TenantId, AssigneeId, Status, DueAt)` with a capped count (`99+`), or a cached counter updated by the jobs |
+| Rep reschedules a task id from another tenant, or sends zone `"Mars/Base"` | `404 NOT_FOUND` (the update carries the tenant filter, so nothing changes); the bad zone → `400` before any write |
 | Twice / parallel: the reminder job is retried after a timeout | Notification dedupe key `(TaskId, DueAt)` stops a second send |
 | Twice / parallel: two people complete the same task | `UPDATE … WHERE "CompletedAt" IS NULL RETURNING`; the second gets `409 ALREADY_COMPLETED` or a no-op with the first's data |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ScheduleFollowUp(Tx: TTx, Input: { TaskId: string; LocalDateTime: string; Zone: string }) {
+export async function ScheduleFollowUp(Db: TDb, Input: { TaskId: string; LocalDateTime: string; Zone: string }) {
   const DueAt = LocalToInstant(Input.LocalDateTime, Input.Zone)
-  const [Task] = await Tx.update(Tasks).set({ DueAt, DueDate: null })
-    .where(and(eq(Tasks.Id, Input.TaskId), ForTenant(Tasks), isNull(Tasks.CompletedAt)))
-    .returning()
-  if (!Task) throw new AppError("NOT_FOUND", 404)
+  const Task = await Db.transaction(async (Tx) => {
+    const [Row] = await Tx.update(Tasks).set({ DueAt, DueDate: null })
+      .where(and(eq(Tasks.Id, Input.TaskId), ForTenant(Tasks), isNull(Tasks.CompletedAt)))
+      .returning()
+    if (!Row) throw new AppError("NOT_FOUND", 404)
+    return Row
+  })
   if (DueAt > new Date()) {
     await Boss.send("FollowUpReminder", { TaskId: Task.Id, TenantId: Task.TenantId, DueAt: DueAt.toISOString() }, {
       startAfter: new Date(DueAt.getTime() - 15 * 60_000),
@@ -79,7 +84,7 @@ export async function FollowUpReminder(Job: { data: { TaskId: string; TenantId: 
 }
 ```
 
-`LocalToInstant` uses the project's date library with IANA zones (`Temporal` or `date-fns-tz`), never a fixed `+02:00`.
+The job is sent after commit: a reminder due within 15 minutes runs at once, and enqueued inside the transaction it would read the old `DueAt` and exit, losing the reminder. `LocalToInstant` uses the project's date library with IANA zones (`Temporal` or `date-fns-tz`), never a fixed `+02:00`.
 
 ## Verify
 

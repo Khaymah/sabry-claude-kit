@@ -16,7 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Only an unpaid, open invoice can be split; a paid or partly paid one returns 409 (project's code).
+- Only an unpaid, open invoice can be split; a paid or partly paid one returns 409 (project's code); another tenant's id returns 404.
+- `Parts` is validated at the edge as an integer from 2 to 60 and the remainder index as an integer within it; anything else is 400.
 - Parts are integers in minor units and `SUM(parts) = original TotalMinor`, checked in the transaction and by test. Allocation: `Total / N` floored for every part, remainder on the named part (default last).
 - Split is one transaction: lock the original (`FOR UPDATE`), set it `void` with `WHERE "Status" = 'open'`, insert the children. Any failure leaves the original untouched.
 - Children carry `TenantId`, `ParentInvoiceId`, `PartNumber`, `PartCount`, and inherit `Currency`.
@@ -42,6 +43,7 @@
 | Total smaller than the parts (5 piastres into 10) | 400: each part must be at least 1 minor unit |
 | Billing run reaches the voided period | Its insert conflicts with the voided parent's `(SubscriptionId, PeriodStart)` and does nothing |
 | Customer pays the original at the same moment as the split | Row lock decides: payment wins and the split gets 409, or the split wins and the payment is rejected as void |
+| Admin sends another tenant's invoice id, or `Parts` = 0, 2.5 or 10000 | `404 INVOICE_NOT_FOUND` for the foreign id, nothing written; bad `Parts` → `400` before any query |
 | Split twice | The second call finds the original already void: 409, or the first result if the idempotency key matches |
 | Child later voided | The parent stays void; the child's period is still covered, nothing is reissued |
 | Old invoices with no `PartCount` | Treated as standalone; never selected as children |
@@ -57,13 +59,19 @@ export const SplitAmounts = (Total: bigint, Parts: number, RemainderIndex = Part
   return Array.from({ length: Parts }, (_, I) => (I === RemainderIndex ? Base + Rest : Base))
 }
 
+export const SplitBody = z.object({ Parts: z.number().int().min(2).max(60) })
+
 export async function SplitInvoice(Tx: TTx, TenantId: string, InvoiceId: string, Parts: number) {
   const Voided = await Tx.update(Invoices)
     .set({ Status: "void", VoidReason: "split" })
     .where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId), eq(Invoices.Status, "open")))
     .returning()
   const Original = Voided[0]
-  if (!Original) throw new AppError("INVOICE_NOT_SPLITTABLE", 409)
+  if (!Original) {
+    const [Exists] = await Tx.select({ Id: Invoices.Id }).from(Invoices)
+      .where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId)))
+    throw Exists ? new AppError("INVOICE_NOT_SPLITTABLE", 409) : new AppError("INVOICE_NOT_FOUND", 404)
+  }
   if (BigInt(Parts) > Original.TotalMinor) throw new AppError("SPLIT_TOO_FINE", 400)
   const Amounts = SplitAmounts(Original.TotalMinor, Parts)
   await Tx.insert(Invoices).values(Amounts.map((TotalMinor, I) => ({

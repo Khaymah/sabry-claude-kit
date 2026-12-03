@@ -47,7 +47,8 @@
 | Customer asks to change the name on an issued invoice | Credit note for the whole invoice plus a new one; the old number stays |
 | Zero-rated or exempt line | `VatRateBps = 0` with an `ExemptionReason`; not a missing value |
 | Old invoices with a single total and no line breakdown | Migrated as one line with the stored tax; never recalculated |
-| Data at 100×: monthly run issues 200k invoices | Numbers come from a counter row; use batching with one counter increment per batch, still gapless inside each transaction |
+| Data at 100×: monthly run issues 200k invoices | Batches of 500 drafts per transaction: one `UPDATE "InvoiceCounters" SET "Last" = "Last" + $n RETURNING "Last"` reserves the range, numbers `Last - n + 1 … Last` are set in one `UPDATE … FROM unnest(...)`; the counter lock is held for milliseconds, never across the ETA call |
+| Staff posts another tenant's draft id to issue, or a PATCH of amounts on an issued invoice | `404 INVOICE_NOT_FOUND` for the foreign id, counter unchanged; the amount edit fails on the trigger and returns `409` |
 | Twice / parallel: two requests issue the same draft | Conditional `UPDATE … WHERE "Status" = 'draft'` lets one assign the number; the other gets 409 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -71,7 +72,10 @@ export async function IssueInvoice(Tx: TTx, TenantId: string, InvoiceId: string,
     .set({ Status: "issued", Number: Last })
     .where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId), eq(Invoices.Status, "draft")))
     .returning({ Id: Invoices.Id })
-  if (Issued.length === 0) throw new AppError("INVOICE_NOT_DRAFT", 409)
+  if (Issued.length === 0) {
+    const [Exists] = await Tx.select({ Id: Invoices.Id }).from(Invoices).where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId)))
+    throw Exists ? new AppError("INVOICE_NOT_DRAFT", 409) : new AppError("INVOICE_NOT_FOUND", 404)
+  }
 }
 ```
 

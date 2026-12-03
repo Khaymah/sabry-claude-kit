@@ -50,6 +50,7 @@
 | Holiday declared for 7 December after sessions exist | Those sessions become `Cancelled`; marked attendance on them is kept but excluded |
 | Old timetable rows with overlaps (before constraints) | Migration lists conflicts for the admin; constraints added after they are fixed |
 | Data at 100×: 120 groups × 40 periods, term of 90 days | Session generation is one set-based insert per term change; teacher day view reads `(TenantId, TeacherId, SessionDate)` |
+| Admin posts another school's teacher or room id, or an extra `TenantId` field in the change | `404` for the foreign id; the extra field is rejected by the strict schema (`400`); nothing written |
 | Twice / parallel: two admins edit the timetable for the same period at once | The constraint lets one commit; the other gets 409 with the clash; no `SELECT` pre-check decides |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -78,6 +79,8 @@ export async function ReplaceEntry(Ctx: TCtx, EntryId: string, FromDate: string,
   }
 }
 ```
+
+`Changes` is parsed with a strict Zod schema that allows only `SubjectId`, `TeacherId` and `RoomId`; each id is loaded with the tenant filter before the transaction (foreign → `404`), so a body can never set `TenantId`, `TermId` or `GroupId`. `FromDate` must fall inside the term.
 
 Constraint (hand-written migration), and the same for `RoomId` and `GroupId`:
 

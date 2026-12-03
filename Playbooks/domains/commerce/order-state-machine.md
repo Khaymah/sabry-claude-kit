@@ -46,9 +46,10 @@
 | Status in old rows not in the new enum | Migration maps each to a valid status first; the `CHECK` is added `NOT VALID`, then validated |
 | Email provider down at transition time | Transition commits; the outbox row retries; the order is never rolled back for a notification |
 | Cancel after partial refund | Allowed only if the map says so; refund amounts are summed from refund rows, never assumed full |
-| Data at 100×: 50M history rows | Indexed `(OrderId, CreatedAt)`; the admin timeline is paginated; old history partitioned by month |
+| Data at 100×: 50M history rows, 200 transitions/s | Indexed `(OrderId, CreatedAt)`; the admin timeline is keyset-paginated, 50 per page; the transition locks one order row for a few milliseconds; old history partitioned by month |
 | Twice / parallel: customer double-clicks "Cancel" | First flips status and returns stock; second matches no row, re-read shows `Cancelled`, returned as `409` or as idempotent success when the target equals the current status |
-| Bulk status change of 1,000 orders | One guarded `UPDATE … WHERE Id = ANY($ids) AND Status = $from RETURNING Id`; the response lists applied and skipped ids |
+| Bulk status change of up to 1,000 orders (more → `400`) | One guarded `UPDATE … WHERE "TenantId" = $t AND inArray("Id", ids) AND "Status" IN (allowed from) RETURNING "Id"`, then one `INSERT … SELECT` for the history and outbox rows of the returned ids; the response lists applied and skipped ids |
+| Customer cancels another customer's order id | `404 ORDER_NOT_FOUND`; the customer route adds `CustomerId = $actor` to the guard and the re-read, so the order's existence is not revealed |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

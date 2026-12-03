@@ -22,7 +22,7 @@
 - Normalise at the edge: trim, remove spaces and dashes, map `٠-٩` and `۰-۹` to `0-9`. Then require `^[23]\d{13}$`.
 - Validate the birth date is a real calendar date (no 31 February) and not after today in Africa/Cairo; validate the governorate code against the reference table. Failure → `400 NATIONAL_ID_INVALID` with the failing part (`Format`, `BirthDate`, `Governorate`).
 - Do not reject on the check digit unless the owner supplies an algorithm they have verified; a wrong guess rejects real citizens.
-- Never log it, never put it in a URL or analytics event; lists show a masked value (`security/personal-data.md`).
+- Never log it, never put it in a URL, an error body or an analytics event (the `400` names the failing part, never echoes the value); lists show a masked value (`security/personal-data.md`). Input longer than 32 characters is rejected before normalising.
 
 ### Standard — adds
 
@@ -49,6 +49,7 @@
 | Person registered in Cairo now living in Alexandria | Birth governorate is Cairo; the address comes from the address form, not the ID |
 | Old rows with invalid IDs when validation is introduced | Listed in a report and flagged; reads and existing flows keep working |
 | Data at 100×: millions of people | Lookup by the indexed keyed hash; never decrypt-and-scan |
+| Script tries IDs one by one on a lookup or sign-up endpoint to learn who is registered | Rate limit per account and IP (default 10 lookups a minute); lookup by ID only for staff with the permission, filtered by `TenantId`; the response is a masked record or `404`, and the attempt is audited without the raw ID |
 | Twice / parallel: two registrations with the same ID at once | Unique `(TenantId, NationalIdHash)`: one succeeds, the second `409` |
 
 ## Example — Standard, Bun + Hono + Drizzle

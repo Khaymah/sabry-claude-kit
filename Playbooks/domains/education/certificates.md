@@ -50,6 +50,7 @@
 | Certificates issued before verification codes existed | Backfill random codes in a migration; their serials are unchanged; reprints include the new QR |
 | `CompletedOn` near midnight Cairo | Stored as a `date` from the Cairo date of completion, never derived from a UTC timestamp at render time |
 | Data at 100×: cohort of 10,000 issued at once | Job in chunks of 500, serials from one counter update per chunk (`+ 500 RETURNING`), PDFs rendered in a separate queue |
+| Admin issues for a student or course run id from another tenant | `404`; enrollment and grade are loaded with `TenantId`, nothing issued, no counter consumed |
 | Twice / parallel: "issue" clicked twice, or bulk job retried | Partial unique index on active certificates per student and course run: one certificate; the second call returns it |
 | Twice / parallel: reissue and revoke at the same moment | Both lock the old row; the second sees it no longer `Issued` and gets 409 with the current state |
 

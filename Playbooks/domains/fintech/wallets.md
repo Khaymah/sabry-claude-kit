@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Transfer locks both wallets with `SELECT … FOR UPDATE ORDER BY "Id"` in one transaction (`backend/data/concurrency.md`), then writes two entries sharing one `TransferId`. Debit and credit are the same transaction, always.
-- Transfer to self, zero, negative or fractional-minor amount is `400`. Different currencies is `400`. Different tenants is `404` unless the project defines cross-tenant transfers.
+- Transfer to self, zero, negative, fractional-minor or above the per-transaction limit amount is `400`. Different currencies is `400`. A wallet in another tenant, or a source wallet the caller does not own, is `404 WALLET_NOT_FOUND` (never `403`), unless the project defines cross-tenant transfers.
 - Each entry stores `BalanceAfter`. A nightly check recomputes `SUM(Amount)` per wallet and alerts on any difference from `Balance`; it never fixes it.
 - Statement per period = opening balance (last `BalanceAfter` before the period start) + entries in `[start, end)` + closing balance, with the period cut at midnight Africa/Cairo (`backend/data/time-zones.md`). A closed period is stored, not regenerated.
 - Refund to wallet is a credit entry referencing the original spend; total credited never exceeds the spend.
@@ -52,6 +52,7 @@
 | Statement for a period with no entries | Opening equals closing; still produced |
 | Entry at 23:59:59 Cairo and the job runs in UTC | Lands in the Cairo day it happened in |
 | Data at 100×: wallet with tens of millions of entries | Balance read from the column; statements page by `(WalletId, CreatedAt, Id)` index; the full sum runs only in the nightly check |
+| User transfers from someone else's wallet id, or to a wallet in another tenant | `404 WALLET_NOT_FOUND`; both wallets are locked with `TenantId` and the source with the caller as owner, nothing debited |
 | Twice / parallel: same spend request sent twice | Second hits the unique idempotency key and returns the first entry; one debit |
 | Old wallets with a negative cached balance before the `CHECK` | Migration lists them for review; the `CHECK` is added `NOT VALID`, then validated after correction |
 
@@ -64,19 +65,19 @@ export async function TransferBetweenWallets(TenantId: string, ActorId: string, 
     const Locked = await Tx.select().from(Wallets)
       .where(and(eq(Wallets.TenantId, TenantId), inArray(Wallets.Id, [FromId, ToId])))
       .orderBy(Wallets.Id).for("update")
-    if (Locked.length !== 2 || Locked[0].Currency !== Locked[1].Currency) throw new AppError("WALLET_TRANSFER_INVALID", 400)
-    if (Locked.find((W) => W.Id === FromId)?.OwnerId !== ActorId) throw new AppError("FORBIDDEN", 403)
+    if (Locked.length !== 2 || Locked.find((W) => W.Id === FromId)?.OwnerId !== ActorId) throw new AppError("WALLET_NOT_FOUND", 404)
+    if (Locked[0].Currency !== Locked[1].Currency) throw new AppError("WALLET_TRANSFER_INVALID", 400)
     const Existing = await Tx.select().from(LedgerEntries)
       .where(and(eq(LedgerEntries.TenantId, TenantId), eq(LedgerEntries.WalletId, FromId), eq(LedgerEntries.IdempotencyKey, Key))).limit(1)
     if (Existing.length) return { TransferId: Existing[0].TransferId }
     const Debited = await Tx.update(Wallets)
       .set({ Balance: sql`${Wallets.Balance} - ${Amount}` })
-      .where(and(eq(Wallets.Id, FromId), eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${Amount}`))
+      .where(and(eq(Wallets.TenantId, TenantId), eq(Wallets.Id, FromId), eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${Amount}`))
       .returning({ Balance: Wallets.Balance })
     if (!Debited.length) throw new AppError("INSUFFICIENT_FUNDS", 409)
     const Credited = await Tx.update(Wallets)
       .set({ Balance: sql`${Wallets.Balance} + ${Amount}` })
-            .where(and(eq(Wallets.Id, ToId), ne(Wallets.Status, "Closed"))).returning({ Balance: Wallets.Balance })
+      .where(and(eq(Wallets.TenantId, TenantId), eq(Wallets.Id, ToId), ne(Wallets.Status, "Closed"))).returning({ Balance: Wallets.Balance })
     if (!Credited.length) throw new AppError("WALLET_TRANSFER_INVALID", 400)
     const TransferId = crypto.randomUUID()
     await Tx.insert(LedgerEntries).values([

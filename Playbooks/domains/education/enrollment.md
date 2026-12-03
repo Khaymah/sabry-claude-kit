@@ -19,7 +19,7 @@
 - Every query filters by `TenantId` (school or academy) and the student is resolved from the session or the caller's permitted scope, never trusted from the body (a parent enrolling a child goes through `domains/education/parent-portal.md`).
 - Seat taken with `UPDATE "Classes" SET "Taken" = "Taken" + 1 WHERE "Id" = $1 AND "Taken" < "Capacity" RETURNING`, in the same transaction as the enrollment insert; no row → 409 `CLASS_FULL` (`backend/data/concurrency.md`). `CHECK ("Taken" <= "Capacity")` is not used because capacity may later be lowered; see the edge case.
 - A partial unique index on `(ClassId, StudentId) WHERE "Status" IN ('Held', 'Enrolled', 'Waitlisted', 'Offered')` stops double enrollment and a student waiting for a class they already hold.
-- Dropping is a conditional status change that decrements `Taken` in the same transaction.
+- Dropping is a conditional status change that decrements `Taken` in the same transaction. A student or parent drops only their own enrollment: the student condition is in the `WHERE`, and a foreign or unknown id → 404.
 
 ### Standard — adds
 
@@ -48,7 +48,8 @@
 | Student drops after the deadline | 409 `DROP_DEADLINE_PASSED`, or `Withdrawn` with fee rules, per the owner's setting |
 | Old enrollments created before `Taken` existed | Migration sets `Taken` from counted active rows, in one statement per class, before the counter is used |
 | Student enrolled in another tenant's class id | 404 through the tenant filter |
-| Data at 100×: 5,000 students hit "register" at 09:00 on 40 classes | One `UPDATE … RETURNING` per request on a single class row; p95 measured in a load test; contention per class, not per table |
+| Student posts a drop for another student's enrollment id in the same school | `404 NOT_FOUND`; the update carries `StudentId = $self` for non-staff, so nothing changes and no seat moves |
+| Data at 100×: 5,000 students hit "register" at 09:00 on 40 classes (about 500 requests/s for 10 s) | One `UPDATE … RETURNING` by primary key per request on a single class row, held for milliseconds; no availability read before it; p95 measured in a load test; contention per class, not per table |
 | Twice / parallel: a drop and the waitlist offer job act on the same seat | The drop's transaction creates the offer itself under the class row lock; the job only handles expiries, so the seat is offered once |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,9 +74,13 @@ export async function Enroll(Ctx: TCtx, ClassId: string, StudentId: string) {
 export async function Drop(Ctx: TCtx, EnrollmentId: string) {
   return db.transaction(async (Tx) => {
     const [Row] = await Tx.update(Enrollments).set({ Status: "Dropped", DroppedAt: sql`now()` })
-      .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, EnrollmentId), eq(Enrollments.Status, "Enrolled")))
+      .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, EnrollmentId), eq(Enrollments.Status, "Enrolled"), Ctx.IsStaff ? undefined : eq(Enrollments.StudentId, Ctx.StudentId)))
       .returning()
-    if (!Row) throw new AppError("ENROLLMENT_STATE", 409)
+    if (!Row) {
+      const [Seen] = await Tx.select({ Id: Enrollments.Id }).from(Enrollments)
+        .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, EnrollmentId), Ctx.IsStaff ? undefined : eq(Enrollments.StudentId, Ctx.StudentId)))
+      throw Seen ? new AppError("ENROLLMENT_STATE", 409) : new AppError("NOT_FOUND", 404)
+    }
     const [Cls] = await Tx.select({ Taken: Classes.Taken, Capacity: Classes.Capacity }).from(Classes)
       .where(and(eq(Classes.TenantId, Ctx.TenantId), eq(Classes.Id, Row.ClassId))).for("update")
     const [Next] = Cls.Taken <= Cls.Capacity ? await Tx.select().from(Enrollments)

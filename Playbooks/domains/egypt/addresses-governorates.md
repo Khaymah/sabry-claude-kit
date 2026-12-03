@@ -21,7 +21,8 @@
 - The client sends ids; the server checks they exist and are active for new addresses (`400` otherwise).
 - Names are shown by the user's locale (`NameAr` / `NameEn`); sorting uses `SortOrder` or an Arabic collation, never byte order of the Arabic string.
 - The landmark (`Landmark text`, length-capped, for example 200) is free text shown to couriers and staff, never parsed or validated beyond length and control characters.
-- Addresses belong to a tenant's customer; every query filters by tenant and owner (`backend/data/multi-tenancy.md`).
+- Addresses belong to a tenant's customer; every query, update and delete filters by tenant and owner (`backend/data/multi-tenancy.md`); another customer's address id → `404`.
+- Every text field is length-capped at the edge (default: `Street` and `RecipientName` 200, `Building`, `Floor`, `Apartment` 20, `CityOther` 100) and at most 20 live addresses per customer; above → `400`.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | Building number typed in Arabic-Indic digits `١٢` | Stored as typed for display; normalised only in the search key |
 | Landmark containing a phone number or emoji | Stored as text (length cap applies); never parsed into fields |
 | Customer edits an address used by a shipped order | Order shows the snapshot taken at checkout |
-| Data at 100×: millions of addresses | Indexes `(TenantId, CustomerId)` and `(GovernorateId)` for reports; reference tables stay in memory |
+| Data at 100×: 10M addresses | The address book is one read by `(TenantId, CustomerId)` returning at most 20 rows; reports group by `(TenantId, GovernorateId)`; reference tables stay in memory, so a checkout does no lookup query for names |
+| Customer edits or reads an address id that belongs to another customer or tenant, or posts a 50 KB `Street` | `404` for the foreign id (owner and tenant in the `WHERE`); oversized fields → `400` before any write |
 | Twice / parallel: double click saves the same new address twice | Partial unique index `(TenantId, CustomerId, AddressHash) WHERE IsDeleted = false` over the normalised fields: one row, the second request returns the existing address |
 
 ## Example — Standard, Bun + Hono + Drizzle

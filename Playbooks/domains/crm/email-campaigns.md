@@ -53,7 +53,8 @@
 | Campaign scheduled for 10:00 Cairo, server in UTC | Starts at 08:00Z in winter and 07:00Z in summer (Egypt has DST again since 2023); the zone decides, never a fixed offset |
 | Contact deleted or anonymised after the snapshot | Re-check per batch skips them; no email to an erased person |
 | Old contacts with no consent recorded | Treated as not consented for marketing until the owner imports consent with a source; they are excluded and counted |
-| Data at 100×: 1M recipients | Snapshot is one `INSERT … SELECT` in batches; sending is many parallel claim-and-send jobs; stats come from indexed recipient statuses `(CampaignId, Status)` |
+| Data at 100×: 1M recipients | Snapshot is one `INSERT … SELECT` in batches of 50k; sending is many parallel claim-and-send jobs reading a partial index `(CampaignId, Id) WHERE "Status" = 'pending'`; skipped rows are marked in one statement per batch; stats come from `(CampaignId, Status)` counts |
+| Tampered unsubscribe token, or a campaign id from another tenant | Token HMAC verified with a constant-time compare: invalid → `400`, nothing changed, no hint whether the email exists; the foreign campaign → `404` |
 | Twice / parallel: "Send" clicked twice, or the scheduler fires twice | The `draft/scheduled → sending` transition succeeds once; the second gets `409 CAMPAIGN_ALREADY_SENDING`; the snapshot insert is unique per campaign |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,16 +74,16 @@ export async function SendCampaignBatch(Job: { data: { TenantId: string; Campaig
   })
   if (!Claimed.length) return FinishCampaign(TenantId, CampaignId)
   const Eligible = await FilterStillEligible(TenantId, Claimed)
-  for (const R of Claimed) {
-    if (!Eligible.has(R.Id)) { await MarkRecipient(R.Id, "skipped"); continue }
+  await MarkRecipients(TenantId, Claimed.filter((R) => !Eligible.has(R.Id)).map((R) => R.Id), "skipped")
+  for (const R of Claimed.filter((R) => Eligible.has(R.Id))) {
     const Result = await SendEmail({ To: R.Email, Template: Campaign.TemplateId, Vars: R.Vars, IdempotencyKey: R.Id })
-    await MarkRecipient(R.Id, "sent", Result.MessageId)
+    await MarkRecipient(TenantId, R.Id, "sent", Result.MessageId)
   }
   await Boss.send("SendCampaignBatch", Job.data)
 }
 ```
 
-`FilterStillEligible` re-reads suppression, consent and deletion for the claimed ids in one query.
+`FilterStillEligible` re-reads suppression, consent and deletion for the claimed ids in one query. `MarkRecipients` is one `UPDATE … WHERE "TenantId" = $t AND inArray("Id", ids)`; `MarkRecipient` filters by tenant too.
 
 ## Verify
 

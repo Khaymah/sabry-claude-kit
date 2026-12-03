@@ -20,7 +20,7 @@
 - The timeline orders by `OccurredAt DESC, Id DESC`, never by `CreatedAt` alone (a call logged tonight for this morning goes in the morning) and never by `OccurredAt` alone (ties shuffle between pages).
 - `OccurredAt` is validated at the edge: not more than a few minutes in the future (default 5) for done activities; tasks use a separate `DueAt`.
 - The record an activity is attached to must be in the same tenant; a foreign `ContactId` → `404`.
-- Note bodies are stored as plain text or sanitised rich text; rendering never injects raw HTML (`security/injection.md`).
+- Note bodies are stored as plain text or sanitised rich text, at most 20,000 characters (`400` above); rendering never injects raw HTML (`security/injection.md`). Page size is an integer from 1 to 100.
 
 ### Standard — adds
 
@@ -50,9 +50,10 @@
 | Rep edits a note 3 days later | `403 EDIT_WINDOW_CLOSED` unless a manager; the window value is the default when the owner set none |
 | Manager deletes a note that was edited twice | Soft-deleted; revisions kept for audit, hidden from the timeline |
 | User tries to edit a system activity ("stage changed") | `403`; system rows are immutable |
+| User reads or edits an activity id or a `ContactId` from another tenant | `404`; every select and update carries `TenantId`, so the row is never found, never `403` |
 | Activity attached to a contact that is later merged | It shows on the survivor's timeline with its original `OccurredAt` and author |
 | Author leaves the company | Activities keep `AuthorId`; the name renders from the disabled user, never "unknown" |
-| Data at 100×: a key account with 200k activities | Timeline page is one index range scan on `(TenantId, ContactId, OccurredAt, Id)`; no `COUNT(*)` on open, no `OFFSET` |
+| Data at 100×: 50M activities, a key account with 200k, 100 timeline reads/s | Timeline page is one index range scan on `(TenantId, ContactId, OccurredAt, Id)` returning at most 100 rows; no `COUNT(*)` on open, no `OFFSET` |
 | Twice / parallel: the WhatsApp webhook delivers the same message twice | Second insert hits `(TenantId, Source, ExternalId)` unique and is ignored; one activity |
 | Twice / parallel: user double-clicks "Log call" | Client disables the button; the request carries a client-generated `ClientId` stored unique per author, so the second returns the first row |
 
@@ -82,7 +83,7 @@ export async function Timeline(ContactId: string, Cursor: { At: Date; Id: string
       Cursor ? sql`(${Activities.OccurredAt}, ${Activities.Id}) < (${Cursor.At}, ${Cursor.Id})` : undefined,
     ))
     .orderBy(desc(Activities.OccurredAt), desc(Activities.Id))
-    .limit(Math.min(Limit, 100))
+    .limit(Math.min(Math.max(Math.trunc(Limit) || 50, 1), 100))
 }
 ```
 

@@ -34,7 +34,7 @@
 
 - Custody restriction: an admin sets a link to `Revoked` or reduces permissions with a reason and a document; the restricted guardian sees no trace of the child (404), and the change is audited.
 - Adult students (age set by the owner) choose which guardian links stay active.
-- Guardian-initiated link requests with a code given by the school on paper, expiring and single-use, ending as `Pending` until staff verify.
+- Guardian-initiated link requests with a code given by the school on paper (at least 10 characters from a CSPRNG, stored hashed), expiring and single-use, at most 5 attempts per guardian per hour, ending as `Pending` until staff verify.
 
 ## Edge cases
 

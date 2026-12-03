@@ -21,7 +21,7 @@
 - Never infer the operator from the prefix: numbers are portable between operators, so `010` is not proof of Vodafone. Wallet and carrier routing ask the user or a provider.
 - Display is formatting only (`0101 234 5678` or `+20 …`), always in an LTR span inside Arabic text (`frontend/rtl-i18n.md`); lists show a masked value (`security/personal-data.md`).
 - Search by phone uses a digits-only indexed column (`backend/data/search.md`).
-- Every lookup and uniqueness check includes `TenantId` (`backend/data/multi-tenancy.md`).
+- Every lookup and uniqueness check includes `TenantId` (`backend/data/multi-tenancy.md`). Input longer than 32 characters is `400` before parsing.
 
 ### Standard — adds
 
@@ -47,6 +47,7 @@
 | Saudi number `+966…` for an Egypt-only service | `400` unless the feature allows foreign numbers; then type `Foreign` |
 | Two customers with the same number (husband and wife) | Both saved; duplicate suggestion shown; no automatic merge |
 | User changes login number to one used by another account | `409` without revealing the other account's details, or the recycled-number flow (Advanced) after OTP |
+| Bot submits sign-ups for thousands of premium-rate foreign numbers (SMS pumping) | OTP sends are limited per number, per IP and per tenant (`backend/auth/otp.md`), and only to countries the owner allows (default Egypt); others → `400` before any SMS |
 | Data at 100×: millions of contacts | Btree on `("TenantId", "Phone")` and on the digits column; duplicate report runs as a job with `GROUP BY` |
 | Twice / parallel: two sign-ups with the same number at once | Unique index: one account; the second continues as sign-in after OTP |
 

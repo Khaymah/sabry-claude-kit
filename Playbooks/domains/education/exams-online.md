@@ -19,6 +19,7 @@
 - Every query filters by `TenantId`; a student reads and writes only their own attempt; the exam must be assigned to their class.
 - `DeadlineAt` is computed on the server at start and stored; the client timer is display only and syncs from `DeadlineAt` and the server's `Now` in each response.
 - Answer writes check `now() <= DeadlineAt + GraceSeconds` (default 10 s) in the `UPDATE`/`INSERT` condition, using the database clock; later → 409 `ATTEMPT_CLOSED`.
+- Saves are validated at the edge: `Response` at most 20 KB of JSON matching the question type, `ClientSeq` an integer 0–2,147,483,647, question ids only from the attempt's drawn set; anything else → 400.
 - The question payload sent to the student has no correct answers, scores per option or explanations; those are returned only after the attempt is closed and the exam's review setting allows it.
 
 ### Standard — adds
@@ -51,7 +52,8 @@
 | Student opens the exam in two tabs | Same attempt in both; saves are ordered by `ClientSeq`; the last answer per question wins |
 | Teacher fixes a wrong answer key after grading | Regrade job recomputes scores from stored answers for that exam version; grades follow `domains/education/grading.md` re-publish rules |
 | Attempts from before `DeadlineAt` was stored | Migration sets `DeadlineAt = StartedAt + Duration`; those still open past it are auto-submitted |
-| Data at 100×: 5,000 students start at 10:00 | Start is one insert per student with the unique index; answers are small upserts by `(AttemptId, QuestionId)`; the payload is cached; no per-save full-attempt reads |
+| Data at 100×: 5,000 students start at 10:00, auto-save every 10 s (about 500 saves/s) | Start is one insert per student with the unique index; each save is one conditional upsert by `(AttemptId, QuestionId)` joined to the attempt by primary key; the payload is cached; no per-save full-attempt reads |
+| Student posts a save to another student's attempt id, or a question not in their attempt | Nothing written; `404 NOT_FOUND` because the insert's `SELECT` requires `StudentId = $self` and the question in `AttemptQuestions` |
 | Twice / parallel: "start" pressed twice | Partial unique index on `InProgress`: one attempt; the second request returns it |
 | Twice / parallel: final submit and the auto-submit job at the deadline | Both conditional on `InProgress`; one wins; the other affects 0 rows and exits |
 

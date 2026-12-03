@@ -48,7 +48,8 @@
 | Consent with `ValidUntil` yesterday, procedure today | Not valid: 409 `CONSENT_REQUIRED`; the patient signs again |
 | Stored PDF hash does not match the file on re-check | Alert as tampering or storage corruption; the consent shows as unverifiable |
 | Paper consents from before the system | Imported with `Method = 'Paper'`, a scan and the date written on paper; valid for their stated scope |
-| Data at 100×: millions of consents | Validity check reads by `(TenantId, PatientId, TemplateId)` with the withdrawal joined by unique `ConsentId`; PDFs in object storage, not the database |
+| Data at 100×: 5M consents, procedure starts at 50/s across branches | Validity check reads a handful of rows by index `(TenantId, PatientId, TemplateId)` with the withdrawal joined by unique `ConsentId`; PDFs in object storage, not the database; the start transaction holds one procedure row lock for milliseconds |
+| Staff open, sign against or start a procedure with a patient, consent or procedure id from another tenant or outside their branch | `404 NOT_FOUND`; every lookup carries `TenantId` and the branch scope; the signature image is capped (default 1 MB, PNG only) and the PDF is served only through an expiring signed link |
 | Twice / parallel: "sign" submitted twice from the tablet | Idempotency key per signing session: one consent row, one PDF; the second returns the first |
 | Twice / parallel: withdrawal and procedure start at the same moment | Both lock the consent row; if withdrawal commits first the start gets 409; if the start commits first the withdrawal is recorded after it and staff are alerted |
 
@@ -60,7 +61,11 @@ export async function StartProcedure(Ctx: TCtx, ProcedureId: string) {
     const [Proc] = await Tx.select().from(Procedures)
       .where(and(eq(Procedures.TenantId, Ctx.TenantId), eq(Procedures.Id, ProcedureId), eq(Procedures.Status, "Scheduled")))
       .for("update")
-    if (!Proc) throw new AppError("PROCEDURE_STATE", 409)
+    if (!Proc) {
+      const [Seen] = await Tx.select({ Id: Procedures.Id }).from(Procedures)
+        .where(and(eq(Procedures.TenantId, Ctx.TenantId), eq(Procedures.Id, ProcedureId)))
+      throw Seen ? new AppError("PROCEDURE_STATE", 409) : new AppError("NOT_FOUND", 404)
+    }
     if (Proc.ConsentTemplateCode) {
       const Candidates = await Tx.select({ Id: Consents.Id }).from(Consents)
         .innerJoin(ConsentTemplates, eq(ConsentTemplates.Id, Consents.TemplateId))

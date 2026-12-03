@@ -19,7 +19,7 @@
 - Store the display value exactly as typed (after trimming and rejecting control characters); never overwrite it with the normalised form.
 - `NameKey` is a generated column from the SQL function (or written by the same write path); uniqueness and search use it, never `lower()` or `ILIKE` on the display column.
 - The fold, in order: Unicode NFKC (turns presentation forms such as `ﻻ` into `لا` and full-width Latin into ASCII); remove invisible characters (`U+200B–U+200F`, `U+061C`, `U+FEFF`, bidi controls `U+202A–U+202E`, `U+2066–U+2069`); remove tatweel `U+0640` and marks (`U+0610–U+061A`, `U+064B–U+065F`, `U+0670`, `U+06D6–U+06ED`); fold `أ إ آ ٱ` → `ا`, `ى ی` → `ي`, `ة` → `ه`, `ک` → `ك`; map `٠-٩` and `۰-۹` to `0-9`; lowercase Latin; collapse whitespace; trim.
-- A value whose key is empty (only marks, tatweel or spaces) is `400 NAME_INVALID`.
+- A value whose key is empty (only marks, tatweel or spaces) is `400 NAME_INVALID`; names are capped at 200 characters and search terms at 100 before folding. A search term goes into `LIKE` or `similarity()` only as a bound parameter, with `%`, `_` and `\` escaped.
 - A duplicate is `409 NAME_TAKEN` (default code) with the existing record's display value, so the user sees why "احمد" clashes with "أحمد".
 - The unique index includes `TenantId` (and the parent scope, for example category within a store); never global unless the owner says names are global.
 
@@ -53,6 +53,7 @@
 | Same name in two tenants | Allowed: the index includes `TenantId` |
 | Function v2 adds the `ؤ` fold; 12 existing pairs now collide | Migration recomputes keys, the report lists the 12 pairs, the index is recreated after they are resolved |
 | Data at 100×: 5 million rows | Lookups use the btree unique index on `(TenantId, NameKey)`; a new key version goes into a plain column filled in batches of 10,000 off-peak with the index built `CONCURRENTLY`, never a new generated column that rewrites the table under lock |
+| Search term `%%%_` or a 1 MB pasted string | Wildcards escaped, so it matches literally; over 100 characters → `400`; no full scan triggered by the input |
 | Twice / parallel: `أحمد` and `احمد` created at the same moment | The unique index admits one; the other gets `409` |
 
 ## Example — Standard, Bun + Hono + Drizzle

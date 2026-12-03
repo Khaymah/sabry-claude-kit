@@ -47,30 +47,33 @@
 | Refund requested after a credit note already returned the VAT | The limit is computed from refund rows and credit notes together |
 | Old payments with no stored paid amount | Backfilled from the provider before they can be refunded; refused until then |
 | Data at 100×: a payment with thousands of partial refunds | Lock covers one payment row; sum uses index `(PaymentId, Status)`; or a cached `RefundedMinor` updated in the same transaction |
+| Staff of tenant A posts a refund on tenant B's payment id | `404 PAYMENT_NOT_FOUND`; nothing inserted, no provider call |
 | Twice / parallel: refund button double-clicked | Same idempotency key returns the first refund; without a key, the lock makes the second 409 once the limit is used |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function CreateRefund(Db: TDb, TenantId: string, PaymentId: string, AmountMinor: bigint, Reference?: { Type: string; Id: string }) {
+export async function CreateRefund(Tx: TTx, TenantId: string, PaymentId: string, AmountMinor: bigint, Reference?: { Type: string; Id: string }) {
   if (AmountMinor <= 0n) throw new AppError("REFUND_INVALID_AMOUNT", 400)
-  const Refund = await Db.transaction(async (Tx) => {
-    const Rows = await Tx.select().from(Payments)
-      .where(and(eq(Payments.Id, PaymentId), eq(Payments.TenantId, TenantId))).for("update")
-    const Payment = Rows[0]
-    if (!Payment) throw new AppError("PAYMENT_NOT_FOUND", 404)
-    const Used = await Tx.select({ Sum: sql`coalesce(sum(${Refunds.AmountMinor}), 0)::bigint`.mapWith(BigInt) }).from(Refunds)
-      .where(and(eq(Refunds.PaymentId, PaymentId), ne(Refunds.Status, "failed")))
-    if (AmountMinor > Payment.AmountMinor - Used[0].Sum) throw new AppError("REFUND_EXCEEDS_PAID", 409)
-    const Created = await Tx.insert(Refunds).values({ TenantId, PaymentId, AmountMinor, Status: "pending", ReferenceType: Reference?.Type, ReferenceId: Reference?.Id }).returning()
-    return Created[0]
-  })
+  const [Payment] = await Tx.select({ AmountMinor: Payments.AmountMinor, Status: Payments.Status }).from(Payments)
+    .where(and(eq(Payments.Id, PaymentId), eq(Payments.TenantId, TenantId))).for("update")
+  if (!Payment) throw new AppError("PAYMENT_NOT_FOUND", 404)
+  if (Payment.Status !== "captured") throw new AppError("REFUND_EXCEEDS_PAID", 409)
+  const [Used] = await Tx.select({ Sum: sql`coalesce(sum(${Refunds.AmountMinor}), 0)::bigint`.mapWith(BigInt) }).from(Refunds)
+    .where(and(eq(Refunds.PaymentId, PaymentId), ne(Refunds.Status, "failed")))
+  if (AmountMinor > Payment.AmountMinor - Used.Sum) throw new AppError("REFUND_EXCEEDS_PAID", 409)
+  const [Created] = await Tx.insert(Refunds).values({ TenantId, PaymentId, AmountMinor, Status: "pending", ReferenceType: Reference?.Type, ReferenceId: Reference?.Id }).returning()
+  return Created
+}
+
+export async function RefundPayment(Db: TDb, TenantId: string, PaymentId: string, AmountMinor: bigint) {
+  const Refund = await Db.transaction((Tx) => CreateRefund(Tx, TenantId, PaymentId, AmountMinor))
   await SendRefundToProvider(Refund)
   return Refund
 }
 ```
 
-`SendRefundToProvider` runs after commit with the refund id as idempotency key, then sets `succeeded` or `failed`.
+`CreateRefund` always runs inside the caller's transaction and never calls the provider, so other flows (cancellation, return, dispute) reserve the refund in their own transaction. `SendRefundToProvider` runs after commit with the refund id as idempotency key, then sets `succeeded` or `failed`; a job sends `pending` rows the request did not.
 
 ## Verify
 
