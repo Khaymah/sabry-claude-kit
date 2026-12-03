@@ -663,3 +663,30 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Saudi 15% VAT on invoices: tax vs simplified invoice, inclusive prices, zero-rated and exempt lines, VAT number, foreign currency | `mena/saudi-vat.md` |
 | Integrate with ZATCA Fatoora: onboarding, clearance of B2B invoices, reporting simplified invoices in 24 hours, QR, hash chain | `mena/saudi-zatca-e-invoicing.md` |
 | UAE 5% VAT invoices: TRN, full vs simplified tax invoice, VAT in AED for foreign currency, reverse charge, coming e-invoicing via ASP | `mena/uae-vat.md` |
+
+## Procurement
+
+| Situation | File |
+|---|---|
+| Approval limits per role for purchase orders, split orders to stay under a limit, buyer approving his own PO | `procurement/approval-limits.md` |
+| Supplier or service contracts: approval, signing, terms, auto-renewal notice deadlines, framework caps | `procurement/contract-lifecycle.md` |
+| Employees request purchases, manager approves, buyer turns approved requests into purchase orders without ordering twice | `procurement/purchase-requisitions.md` |
+| Our purchasing asks suppliers for quotes or runs a sealed tender with an opening committee and awards | `procurement/rfq-tendering.md` |
+| Pay a supplier bill only when it matches the purchase order and what was received, within tolerance | `procurement/three-way-match.md` |
+| Supplier list, approving and blocking suppliers, bank-account change fraud, employees related to suppliers | `procurement/vendor-management.md` |
+
+## Projects and tasks
+
+| Situation | File |
+|---|---|
+| Company laptops, phones and tools handed to employees, custody receipts, returns at clearance | `projects/asset-custody-tracking.md` |
+| Controlled policies and procedures: approval, one effective version, read-and-acknowledge, periodic review | `projects/document-management.md` |
+| Sending a document for electronic signature by several signers with OTP, audit trail and final PDF | `projects/e-signature.md` |
+| Gantt plans with dependencies and lag, working days, auto-push, cycles and critical path | `projects/gantt-dependencies.md` |
+| Employees request things from internal teams through typed forms with approvals, fulfilment tasks and SLA | `projects/internal-request-forms.md` |
+| Booking meeting rooms without overlaps, weekly meetings, no-show release, approval rooms | `projects/meeting-rooms.md` |
+| Fixed-price projects billed in milestones after client acceptance, advance recovery and retention | `projects/milestone-billing.md` |
+| Allocating people to projects by percent, capacity with holidays and leave, over-allocation | `projects/resource-planning.md` |
+| Projects with members and tasks on a board, task keys, WIP limits, client-visible tasks | `projects/tasks-boards.md` |
+| Timers on tasks and billing clients from tracked hours with rounding, caps and retainers | `projects/time-tracking-billing.md` |
+| Pre-registering visitors, QR invites, kiosk or reception check-in, watchlist, who is on site | `projects/visitor-management.md` |
