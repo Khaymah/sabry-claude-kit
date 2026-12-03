@@ -44,7 +44,8 @@
 | User changes their Google email | Still the same account: identity is `sub`, the stored email is updated |
 | Apple user hides email, later signs up with real email + password | Two accounts; they can link from settings |
 | Callback opened twice (refresh on the callback page) | The second use of the code fails; the page redirects to the signed-in app if a session exists |
-| 100×: millions of identities | Unique index on `(Provider, Subject)`; lookups constant |
+| Attacker sends a victim a callback link carrying the attacker's `code` (login CSRF) | No matching `state` cookie in the victim's browser → `400 AUTH_OAUTH_STATE`; no session |
+| 100×: millions of identities, 200 sign-ins/s at peak | Unique index on `(Provider, Subject)` makes each lookup one index probe; JWKS cached by `jose` |
 | Twice / parallel: two first sign-ins with the same Google account at once | The unique index lets one create the user; the other retries the lookup and signs in |
 
 ## Example — Standard, Bun + Hono + arctic
@@ -66,8 +67,11 @@ AuthRoutes.get("/oauth/google", (c) => {
 
 AuthRoutes.get("/oauth/google/callback", async (c) => {
   const { code: Code, state: State } = c.req.query()
-  if (!Code || !State || State !== getCookie(c, "OAuthState")) throw new AppError("AUTH_OAUTH_STATE", 400)
-  const Tokens = await GoogleClient().validateAuthorizationCode(Code, getCookie(c, "OAuthVerifier") ?? "")
+  const [SavedState, Verifier] = [getCookie(c, "OAuthState"), getCookie(c, "OAuthVerifier")]
+  deleteCookie(c, "OAuthState", { path: "/api/v1/auth/oauth" })
+  deleteCookie(c, "OAuthVerifier", { path: "/api/v1/auth/oauth" })
+  if (!Code || !State || !Verifier || State !== SavedState) throw new AppError("AUTH_OAUTH_STATE", 400)
+  const Tokens = await GoogleClient().validateAuthorizationCode(Code, Verifier).catch(() => { throw new AppError("AUTH_OAUTH_CODE", 400) })
   const Claims = decodeIdToken(Tokens.idToken()) as { sub: string; email?: string; email_verified?: boolean; name?: string }
   const User = await FindOrLinkUser({ Provider: "Google", Subject: Claims.sub, Email: Claims.email, EmailVerified: Claims.email_verified === true, Name: Claims.name })
   await IssueSession(c, User.Id)

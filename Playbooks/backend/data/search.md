@@ -54,7 +54,7 @@
 | Normalisation function changed | Column regenerated and indexes rebuilt by a migration (`backend/data/migrations.md`); external index fully reindexed |
 | Row edited then searched immediately | Postgres: visible at once; external engine: lag is documented and the list reads from Postgres |
 | Tenant removed or user loses access | Outbox delete events purge the engine; search results are rechecked against Postgres permissions |
-| 100×: 5 million rows | GIN trigram contains on short terms degrades; require 3+ characters, cap results, move to Advanced if p95 > 300 ms on the measured query |
+| 100×: 5 million rows, 50 searches/s | GIN trigram contains on short terms degrades; require 3+ characters, cap offset at 200 and page size at 50, move to Advanced if p95 > 300 ms on the measured query |
 | Twice / parallel: update and delete of one row reach the engine out of order | Outbox is processed in order per row id with a version; a stale event is skipped |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -81,17 +81,17 @@ export const NormalizeArabic = (Text: string) =>
 const EscapeLike = (S: string) => S.replace(/[\\%_]/g, "\\$&")
 
 export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20, Offset = 0) {
-  const Q = NormalizeArabic(Raw).slice(0, 100)
+  const Q = NormalizeArabic(Raw.slice(0, 200)).slice(0, 100)
   if (Q.length < 3) return []
   return db.select({ Id: Customers.Id, Name: Customers.Name })
     .from(Customers)
     .where(and(eq(Customers.TenantId, TenantId), isNull(Customers.DeletedAt), sql`${Customers.SearchText} ILIKE ${"%" + EscapeLike(Q) + "%"}`))
     .orderBy(sql`similarity(${Customers.SearchText}, ${Q}) DESC`, Customers.Id)
-    .limit(Math.min(Limit, 50)).offset(Offset)
+    .limit(Math.min(Math.max(Limit, 1), 50)).offset(Math.min(Math.max(Offset, 0), 200))
 }
 ```
 
-The SQL goes in a migration; the SQL function and the TS function share a test table of inputs and outputs, so they cannot drift. Folding `ة` to `ه` trades a few false matches for finding what users type.
+Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. The SQL goes in a migration; the SQL function and the TS function share a test table of inputs and outputs, so they cannot drift. Folding `ة` to `ه` trades a few false matches for finding what users type.
 
 Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('"SearchText" ILIKE ?', …)`.
 

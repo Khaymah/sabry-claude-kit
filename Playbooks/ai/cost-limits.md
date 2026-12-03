@@ -59,6 +59,7 @@
 
 ```ts
 export async function ReserveBudget(TenantId: string, Period: string, Estimate: number, PlanLimit: number) {
+  if (!Number.isInteger(Estimate) || Estimate < 1) throw new AppError("AI_ESTIMATE_INVALID", 500)
   await db.execute(sql`
     INSERT INTO "AiBudgets" ("TenantId", "Period", "Used", "Limit") VALUES (${TenantId}, ${Period}, 0, ${PlanLimit})
     ON CONFLICT ("TenantId", "Period") DO NOTHING`)

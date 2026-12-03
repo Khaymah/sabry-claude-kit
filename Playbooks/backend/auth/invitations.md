@@ -61,18 +61,26 @@
 export const HashToken = (Token: string) => createHash("sha256").update(Token).digest("hex")
 
 export async function CreateInvitation(Tenant: TTenant, Inviter: TUser, Email: string, Role: TRole) {
-  const Token = randomBytes(32).toString("base64url")
   if (RoleRank(Inviter.Role) < RoleRank(Role)) throw new AppError("FORBIDDEN", 403)
   const Normalized = Email.trim().toLowerCase()
-  await db.transaction(async (Tx) => {
+  const Invite = await db.transaction(async (Tx) => {
     await Tx.update(Invitations).set({ Status: "Revoked" })
       .where(and(eq(Invitations.TenantId, Tenant.Id), eq(Invitations.Email, Normalized), eq(Invitations.Status, "Pending")))
-    await Tx.insert(Invitations).values({
+    const [Row] = await Tx.insert(Invitations).values({
       TenantId: Tenant.Id, Email: Normalized, Role, InvitedBy: Inviter.Id,
-      TokenHash: HashToken(Token), ExpiresAt: new Date(Date.now() + 7 * 86_400_000), Status: "Pending",
-    })
+      TokenHash: HashToken(randomBytes(32).toString("base64url")), ExpiresAt: new Date(Date.now() + 7 * 86_400_000), Status: "Pending",
+    }).returning({ Id: Invitations.Id })
+    return Row
   })
-  await Enqueue("SendInvite", { TenantId: Tenant.Id, Email: Normalized, Token })
+  await Enqueue("SendInvite", { TenantId: Tenant.Id, InvitationId: Invite.Id })
+}
+
+export async function SendInviteJob(Job: { TenantId: string; InvitationId: string }) {
+  const Token = randomBytes(32).toString("base64url")
+  const [Invite] = await db.update(Invitations).set({ TokenHash: HashToken(Token) })
+    .where(and(eq(Invitations.TenantId, Job.TenantId), eq(Invitations.Id, Job.InvitationId), eq(Invitations.Status, "Pending")))
+    .returning({ Email: Invitations.Email })
+  if (Invite) await Mailer.SendInvite(Invite.Email, Token)
 }
 
 export async function AcceptInvitation(User: TUser, Token: string) {
@@ -94,7 +102,7 @@ export async function AcceptInvitation(User: TUser, Token: string) {
 }
 ```
 
-The seat is taken only when the membership insert returned a row (an existing member consumes no seat), by a conditional update in the same transaction as the accept; a throw rolls the invite back to `Pending`. If seats count pending invites too, increment on create and release on revoke or expiry instead. A mismatch also rolls back, so a wrong account never burns the token.
+The seat is taken only when the membership insert returned a row (an existing member consumes no seat), by a conditional update in the same transaction as the accept; a throw rolls the invite back to `Pending`. The raw token exists only in the job's memory and the email: job payloads are stored in the database, so they carry the invitation id, and a retried job mints a fresh token, leaving only the newest email's link valid. If seats count pending invites too, increment on create and release on revoke or expiry instead. A mismatch also rolls back, so a wrong account never burns the token.
 
 Other stacks: Prisma `updateMany` with the status and expiry conditions, check `count`; Laravel `Invitation::where(...)->update(...)` and check affected rows.
 

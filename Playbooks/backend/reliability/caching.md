@@ -44,7 +44,8 @@
 | Cached value's schema changes in a deploy | Key version bumped (`v3` → `v4`), old keys expire |
 | Permission-dependent data | Never cached across users; cache per user only if measured necessary, with short TTL |
 | Redis unavailable | Reads fall through to the database (with timeouts), writes skip the cache; alert |
-| 100×: 100× reads on one hot key | In-process LRU in front of Redis for that key; coalescing on miss |
+| 100×: 5,000 reads/s on one hot product key | In-process LRU (1–5 s TTL) in front of Redis for that key; coalescing on miss, so one database load per expiry |
+| Tenant B requests tenant A's product id | The key includes B's `TenantId` and `LoadProductView` filters by it: a miss, then `404`; never A's cached value |
 | Twice / parallel: write and read race (read loads old value after delete) | Delete again after a short delay, or version the value with `UpdatedAt` and refuse to set an older one |
 
 ## Example — Standard, Bun + Redis
@@ -74,6 +75,7 @@ EventBus.On("Products.Updated", async ({ TenantId, ProductId }) => {
 - [ ] `[M]` A user-data endpoint returns `Cache-Control: private`.
 - [ ] `[S]` Every cache has a named reason and a measured before/after in the PR.
 - [ ] `[S]` Updating a product shows the new value on the next read (test).
+- [ ] `[S]` Tenant B requesting tenant A's product id gets 404, even right after A's value was cached.
 - [ ] `[S]` With Redis stopped, the endpoint still answers from the database.
 - [ ] `[A]` 100 parallel misses on one key cause one database load.
 

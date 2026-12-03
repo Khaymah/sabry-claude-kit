@@ -49,7 +49,8 @@
 | `Mirror` file with 200 rows where the last import had 10,000 | Refused `409 SYNC_SANITY_CHECK`; nothing archived; the admin confirms or uploads the full file |
 | Revert after someone edited 2 imported products | Those 2 listed as `CHANGED_SINCE_IMPORT` and left as they are; the rest reverted |
 | Import exceeding the plan's product quota | Checked at preview with the remaining quota (`backend/reliability/quotas-soft-limits.md`); `AllOrNothing` fails whole, `ValidRowsOnly` applies up to the quota and reports the rest |
-| Data at 100×: 1M-row file | Streamed, staged in `ImportRows`, applied in chunks with a checkpoint; memory flat; progress per chunk |
+| Data at 100×: 1M-row file | Streamed, staged in `ImportRows`, applied in 1,000 chunks of 1,000 rows (one upsert statement each, a few hundred ms per chunk); memory flat; progress per chunk |
+| Another tenant's `ImportId` in confirm or revert | Loaded by `(TenantId, Id)` → `404`; nothing applied |
 | Twice / parallel: confirm clicked twice, or two tabs confirm the same import | Guarded `Previewed → Applying` update; the second gets `409 IMPORT_ALREADY_STARTED` with the current progress |
 
 ## Example — Standard, Bun + Drizzle
@@ -70,18 +71,20 @@ export async function StartImport(Ctx: TCtx, Type: TImportType, FileId: string) 
   return Existing
 }
 
-export async function ApplyChunk(ImportId: string, Rows: TStagedRow[]) {
+export async function ApplyChunk(TenantId: string, ImportId: string, Rows: TStagedRow[]) {
   await Db.transaction(async (Tx) => {
-    const [Imp] = await Tx.select().from(Imports).where(eq(Imports.Id, ImportId)).for("update")
+    const [Imp] = await Tx.select({ TenantId: Imports.TenantId, Status: Imports.Status, LastRow: Imports.LastRow }).from(Imports)
+      .where(and(eq(Imports.TenantId, TenantId), eq(Imports.Id, ImportId))).for("update")
+    if (!Imp || Imp.Status !== "Applying") return
     const Pending = Rows.filter((R) => R.Row > Imp.LastRow)
-    if (Imp.Status !== "Applying" || Pending.length === 0) return
+    if (Pending.length === 0) return
     const Result = await UpsertProducts(Tx, Imp.TenantId, ImportId, Pending)
     await Tx.update(Imports).set({
       LastRow: Pending[Pending.length - 1].Row,
       Created: sql`${Imports.Created} + ${Result.Created}`,
       Updated: sql`${Imports.Updated} + ${Result.Updated}`,
       Unchanged: sql`${Imports.Unchanged} + ${Result.Unchanged}`,
-    }).where(eq(Imports.Id, ImportId))
+    }).where(and(eq(Imports.TenantId, TenantId), eq(Imports.Id, ImportId)))
   })
 }
 ```

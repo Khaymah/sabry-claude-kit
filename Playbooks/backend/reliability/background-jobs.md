@@ -45,8 +45,9 @@
 | Provider down for hours | Retries back off; after the limit the job is failed and alerted, then re-run by an operator |
 | Job enqueued but transaction rolled back | Outbox pattern: no job exists, because the outbox row rolled back too |
 | Long job (10 min) and a deploy | Worker stops taking new jobs; the long job finishes within the deadline or is retried, idempotently |
-| Cron fires while the previous run is still going | `singletonKey` per schedule window on an `exclusive` (or `singleton`) queue prevents overlap |
-| 100×: 1M emails for a campaign | One batching job that enqueues chunks of 1,000, provider bulk API, rate limit below the provider's |
+| Cron fires while the previous run is still going | The queue's policy (`stately` in the example, or `singleton`/`exclusive`) prevents overlap; on a `standard` queue it would not |
+| 100×: 1M emails for a campaign | One batching job that enqueues chunks of 1,000 with `insert` (one statement per chunk, not 1M `send` calls), provider bulk API, rate limit below the provider's |
+| Payload with a forged or another tenant's id (a bug upstream, or a replayed job) | The handler loads by `(TenantId, Id)` from the payload, finds nothing and completes as a no-op; it never acts on a row outside that tenant |
 | Twice / parallel: the same job delivered to two workers | The queue's locking prevents it; the idempotent handler makes it harmless anyway |
 
 ## Example — Standard, Bun + pg-boss
@@ -59,26 +60,26 @@ export const Boss = new PgBoss({ connectionString: Env.DATABASE_URL, schema: "jo
 export async function StartJobs() {
   await Boss.start()
   await Boss.createQueue("Email.OrderConfirmation", { policy: "exclusive", retryLimit: 5, retryBackoff: true, retryDelay: 30 })
-  await Boss.createQueue("Reservations.Expire")
+  await Boss.createQueue("Reservations.Expire", { policy: "stately" })
   await Boss.schedule("Reservations.Expire", "* * * * *")
   await Boss.work("Email.OrderConfirmation", { batchSize: 5 }, async (Jobs) => {
-    await Promise.all(Jobs.map((Job) => SendOrderConfirmation(Job.data.OrderId, Job.id)))
+    await Promise.all(Jobs.map((Job) => SendOrderConfirmation(Job.data.TenantId, Job.data.OrderId, Job.id)))
   })
   await Boss.work("Reservations.Expire", async () => ExpireReservations())
 }
 
-export async function SendOrderConfirmation(OrderId: string, JobId: string) {
-  const Order = await GetOrderForEmail(OrderId)
+export async function SendOrderConfirmation(TenantId: string, OrderId: string, JobId: string) {
+  const Order = await GetOrderForEmail(TenantId, OrderId)
   if (!Order || Order.ConfirmationSentAt) return
   await Mailer.Send({ To: Order.Email, Template: "OrderConfirmation", Data: Order, IdempotencyKey: `order-confirmation:${OrderId}` })
-  await db.update(Orders).set({ ConfirmationSentAt: sql`now()` }).where(and(eq(Orders.Id, OrderId), isNull(Orders.ConfirmationSentAt)))
+  await db.update(Orders).set({ ConfirmationSentAt: sql`now()` }).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId), isNull(Orders.ConfirmationSentAt)))
   Logger.info({ JobId, OrderId }, "order confirmation sent")
 }
 
-await Boss.send("Email.OrderConfirmation", { OrderId }, { singletonKey: `order-confirmation:${OrderId}` })
+await Boss.send("Email.OrderConfirmation", { TenantId, OrderId }, { singletonKey: `order-confirmation:${OrderId}` })
 ```
 
-`batchSize: 5` bounds the `Promise.all`. `ConfirmationSentAt` plus the provider idempotency key make a retry after a crash safe. Check the `pg-boss` major version's API when installing; queue options moved between majors.
+`batchSize: 5` bounds the `Promise.all`. The `stately` policy keeps at most one queued and one active `Reservations.Expire` job, so a slow run never piles up minute crons; `singletonKey` dedupes only because `Email.OrderConfirmation` was created with a policy, and `ConfirmationSentAt` stays the real guard. `ConfirmationSentAt` plus the provider idempotency key make a retry after a crash safe. Check the `pg-boss` major version's API when installing; queue options moved between majors.
 
 Other stacks: `graphile-worker` (Postgres, transactional `add_job` in SQL); BullMQ when Redis already exists; Laravel queues with the database driver.
 

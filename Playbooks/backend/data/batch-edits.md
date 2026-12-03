@@ -42,7 +42,7 @@
 | Id `"99999999999999999999"` or `1e30` | `400` at validation; never a database overflow surfacing as `500` |
 | The same line id twice in one payload | `400 DUPLICATE_LINE`, nothing applied |
 | A line that points at another company's product | `404` or `400` like a missing row; nothing applied, nothing revealed |
-| 100×: 2,000 lines in one request | Rejected over the cap, or applied with set-based statements in one transaction within the time budget |
+| 100×: 2,000 lines in one request, 50 saves/s | Rejected over the cap (default 500 lines), or applied with set-based statements in one transaction: one product lookup with `inArray`, one delete, one multi-row insert; the order row lock is held for milliseconds, not per line |
 | Twice / parallel: the user presses Save twice, or two staff save the same document | The resubmit applies once (idempotency key or version); the parallel save waits on the lock or gets `409`, never a mix of both |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -52,7 +52,7 @@ export async function SaveOrderLines(CompanyId: number, OrderId: number, Input: 
   const Lines = SaveLinesSchema.parse(Input).Lines
   if (new Set(Lines.map((L) => L.ProductId)).size !== Lines.length) throw new AppError("DUPLICATE_LINE", 400)
   return Db.transaction(async (Tx) => {
-    const [Order] = await Tx.select().from(Orders)
+    const [Order] = await Tx.select({ Id: Orders.Id }).from(Orders)
       .where(and(eq(Orders.Id, OrderId), eq(Orders.CompanyId, CompanyId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     const Found = await Tx.select({ Id: Products.Id, Price: Products.Price }).from(Products)
@@ -60,10 +60,10 @@ export async function SaveOrderLines(CompanyId: number, OrderId: number, Input: 
     const PriceOf = new Map(Found.map((P) => [P.Id, P.Price]))
     const Bad = Lines.flatMap((L, I) => (PriceOf.has(L.ProductId) ? [] : [{ Line: I + 1, Code: "PRODUCT_NOT_FOUND" }]))
     if (Bad.length) throw new AppError("LINE_INVALID", 400, Bad)
-    await Tx.delete(OrderLines).where(eq(OrderLines.OrderId, OrderId))
-    await Tx.insert(OrderLines).values(Lines.map((L) => ({ OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
+    await Tx.delete(OrderLines).where(and(eq(OrderLines.CompanyId, CompanyId), eq(OrderLines.OrderId, OrderId)))
+    await Tx.insert(OrderLines).values(Lines.map((L) => ({ CompanyId, OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
       UnitPriceMinor: PriceOf.get(L.ProductId)! })))
-    return RecalculateTotals(Tx, OrderId)
+    return RecalculateTotals(Tx, CompanyId, OrderId)
   })
 }
 ```

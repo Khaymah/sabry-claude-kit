@@ -45,7 +45,8 @@
 | Unique email across the platform vs per tenant | Users global (unique email), memberships per tenant `(TenantId, UserId)` |
 | Report across all tenants (owner's dashboard) | Runs with a separate reporting role that bypasses RLS, read-only, never from tenant endpoints |
 | Connection pooling with RLS | `set_config(…, true)` is transaction-local, so pooled connections never carry another request's tenant |
-| 100×: 5,000 tenants | Same schema; indexes start with `TenantId`; the biggest tenants watched for noisy-neighbour load |
+| Tenant A's user sends tenant B's `ProjectId`, or an `X-Tenant-Id: B` header | `404`; the header is honoured only as a switch request after a membership check, never as the scope itself |
+| 100×: 5,000 tenants, 200M rows, one tenant with 40% of them | Same schema; every index starts with `TenantId` and the RLS predicate equals the explicit filter, so the planner keeps one index range per tenant; the biggest tenants watched for noisy-neighbour load with Advanced per-tenant limits |
 | Twice / parallel: two requests from different tenants on one pooled connection | Each sets its own tenant inside its own transaction; nothing persists on the connection |
 
 ## Example — Standard, Drizzle

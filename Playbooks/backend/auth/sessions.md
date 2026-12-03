@@ -46,7 +46,7 @@
 | Stolen refresh token used after the real client rotated | Reuse detected → whole chain revoked → real user signs in again; event logged |
 | Mobile app offline for 40 days | Refresh token expired → sign-in screen, no silent failure loop |
 | CSRF on the refresh cookie | Refresh endpoint is `POST`, checks `Origin` against allowed origins; the cookie is `SameSite=Lax` and scoped to the auth path |
-| 100×: millions of refresh rows | Index on `TokenHash` (unique) and `(UserId, RevokedAt)`; a daily job deletes expired rows |
+| 100×: millions of refresh rows, 1,000 refreshes/s | Index on `TokenHash` (unique), `ChainId` (for `RevokeChain`) and `(UserId, RevokedAt)`; a daily job deletes expired rows in batches |
 | Twice / parallel: two tabs refresh at once | The grace window returns the same new pair to both |
 
 ## Example — Standard, Bun + Hono
@@ -56,7 +56,8 @@ The sample uses the owner's default token, cookie name and path; keep the projec
 ```ts
 export async function Refresh(c: Context, Presented: string) {
   const Hash = await Sha256Hex(Presented)
-  const Row = await db.query.RefreshTokens.findFirst({ where: eq(RefreshTokens.TokenHash, Hash) })
+  const [Row] = await db.select().from(RefreshTokens).where(and(eq(RefreshTokens.TokenHash, Hash),
+    exists(db.select({ Id: Users.Id }).from(Users).where(and(eq(Users.Id, RefreshTokens.UserId), eq(Users.IsActive, true), NotDeleted(Users))))))
   if (!Row || Row.RevokedAt || Row.ExpiresAt < new Date()) throw new AppError("AUTH_INVALID", 401)
   if (Row.ReplacedById) {
     if (Date.now() - Row.ReplacedAt!.getTime() < 20_000) return ReissueFor(Row.ReplacedById)

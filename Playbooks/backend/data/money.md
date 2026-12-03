@@ -45,6 +45,7 @@ A project at Minimum that takes real payments uses Standard here.
 |---|---|
 | Input `"1,000.50"`, `"١٥٠"` (Arabic-Indic digits), `"١٥٠٫٥٠"` (Arabic decimal `٫`, thousands `٬`), `" 150 "` | Normalised at the edge (digits mapped, separators per locale, trimmed); anything else is a 400 |
 | More decimals than the currency allows (`"10.999"` EGP) | 400, never silently rounded |
+| `"99999999999999999999"` or a 10,000-digit string | 400 `MONEY_INVALID_AMOUNT`: at most 15 integer digits, so the value always fits `bigint` (no database overflow surfacing as `500`) |
 | Discount larger than the subtotal | Discount is clamped to the subtotal; total never goes below zero |
 | 100% coupon, total zero | Order is paid without calling the provider (most reject zero) |
 | Tax-inclusive prices (VAT already in the shelf price) | `Tax = Total × Rate ÷ (1 + Rate)`, rounded once; subtotal = total − tax |
@@ -67,7 +68,7 @@ export function ToMinor(Input: string, Currency: string): bigint {
   const Exp = CURRENCY_EXPONENT[Currency]
   if (Exp === undefined) throw new AppError("MONEY_CURRENCY_UNSUPPORTED", 400)
   const Clean = Input.trim().replace(ARABIC_DIGITS, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/٫/g, ".").replace(/[,٬]/g, "")
-  const Match = /^(\d+)(?:\.(\d+))?$/.exec(Clean)
+  const Match = /^(\d{1,15})(?:\.(\d{1,3}))?$/.exec(Clean)
   if (!Match || (Match[2]?.length ?? 0) > Exp) throw new AppError("MONEY_INVALID_AMOUNT", 400)
   return BigInt(Match[1] + (Match[2] ?? "").padEnd(Exp, "0"))
 }
@@ -75,6 +76,7 @@ export function ToMinor(Input: string, Currency: string): bigint {
 export const ApplyBasisPoints = (Amount: bigint, Bps: bigint) => (Amount * Bps + 5_000n) / 10_000n
 
 export function Allocate(Total: bigint, Parts: number): bigint[] {
+  if (!Number.isInteger(Parts) || Parts < 1 || Parts > 1_000) throw new AppError("MONEY_INVALID_PARTS", 400)
   const Base = Total / BigInt(Parts)
   const Rest = Number(Total - Base * BigInt(Parts))
   return Array.from({ length: Parts }, (_, I) => Base + (I >= Parts - Rest ? 1n : 0n))

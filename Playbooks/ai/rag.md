@@ -49,7 +49,7 @@
 | Document is a scanned PDF with no text | Marked `NO_TEXT`, not embedded as empty chunks; user told OCR is needed |
 | Arabic query with diacritics, document without | Both normalised the same way; match found |
 | Mixed Arabic/English chunk | Embedded as is; keyword part matches both scripts after normalisation |
-| Data at 100×: 5M chunks | HNSW index with the tenant filter still selective; check `EXPLAIN`; if the planner scans, add a partial index or partition per tenant |
+| Data at 100×: 5M chunks, 20 queries/s | HNSW index (about 4 GB at 1,536 dims) kept in RAM; iterative scan fills k for small tenants; check `EXPLAIN`; if the planner scans or one tenant dominates, add a partial index or partition per large tenant |
 | Twice / parallel: two re-index jobs for one document | Advisory lock per document id; the second exits; final state is one consistent set |
 | Embedding provider down mid-index | Job retries with backoff; the document keeps its old chunks until the new set is complete |
 | Embedding model changed | Rows with the old `EmbeddingModel` are not searched; background re-embed, then switch |
@@ -62,7 +62,9 @@ export async function SearchChunks(TenantId: string, Query: string, UserId: stri
   const Normalised = NormaliseArabic(Query)
   const [Vector] = await Embedder.Embed([Normalised])
   const Literal = `[${Vector.join(",")}]`
-  const Rows = await db.execute<{ Id: string; DocumentId: string; Content: string; Distance: number }>(sql`
+  const Rows = await db.transaction(async (Tx) => {
+    await Tx.execute(sql`SET LOCAL hnsw.iterative_scan = relaxed_order`)
+    return Tx.execute<{ Id: string; DocumentId: string; Content: string; Distance: number }>(sql`
     SELECT C."Id", C."DocumentId", C."Content", C."Embedding" <=> ${Literal}::vector AS "Distance"
     FROM "DocumentChunks" AS C
     JOIN "Documents" AS D ON D."Id" = C."DocumentId"
@@ -72,7 +74,8 @@ export async function SearchChunks(TenantId: string, Query: string, UserId: stri
       AND HasDocumentAccess(D."Id", ${UserId})
     ORDER BY C."Embedding" <=> ${Literal}::vector
     LIMIT 8`)
-  return Rows.filter((R) => R.Distance < 0.5)
+  })
+  return Rows.filter((R) => R.Distance < 0.5).sort((A, B) => A.Distance - B.Distance)
 }
 
 export async function ReplaceChunks(TenantId: string, DocumentId: string, Chunks: TChunk[]) {
@@ -83,7 +86,7 @@ export async function ReplaceChunks(TenantId: string, DocumentId: string, Chunks
 }
 ```
 
-`HasDocumentAccess` stands for the project's own access rule; drop it when every tenant member sees every document. The distance threshold (0.5) is a default to tune on the eval set. Embedding calls go through the same adapter rules as `llm-calls.md`.
+`relaxed_order` (pgvector 0.8+) keeps scanning until 8 rows pass the tenant filter and may return them slightly out of order, hence the sort. `HasDocumentAccess` stands for the project's own access rule; drop it when every tenant member sees every document. The distance threshold (0.5) is a default to tune on the eval set. Embedding calls go through the same adapter rules as `llm-calls.md`.
 
 Other stacks: Prisma needs `$queryRaw` for vector operators; Laravel uses `pgvector` package casts. The pattern is the same: tenant in the SQL.
 

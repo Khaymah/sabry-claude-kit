@@ -51,7 +51,8 @@
 | `شاى` added when `شاي` exists in the same tenant | `409 DUPLICATE_NAME` (default code) on the normalised unique index |
 | Existing table with a single `Name` column in mixed languages | Expand: add `NameAr`/`NameEn`; backfill by script detection (Arabic letters → `NameAr`, else `NameEn`); reads switch; contract later (`backend/data/migrations.md`) |
 | Tenant switches primary language from Arabic to English | Rows with `NameEn` NULL are listed for the admin; the `NOT NULL` rule moves only after they are filled |
-| Data at 100×: 2M products, search in both languages | Trigram GIN on `("TenantId", "SearchText")`; one query, no `OR` across four raw columns |
+| Data at 100×: 2M products, search in both languages | Trigram GIN on `("TenantId", "SearchText" gin_trgm_ops)` (needs `CREATE EXTENSION btree_gin` for the uuid column), or GIN on `SearchText` alone plus the tenant filter; one query, no `OR` across four raw columns |
+| Another tenant's product id in an edit, or an `Accept-Language` of 4 KB | Edit loads by `(TenantId, Id)` → `404`; the locale parser reads only supported two-letter codes and falls back |
 | Twice / parallel: an Arabic translator and an English translator save the same product | `PATCH` sends only changed fields with `Version`; the second gets `409 EDIT_CONFLICT` and re-applies its field on the fresh version (`backend/data/concurrency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle

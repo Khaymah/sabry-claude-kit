@@ -57,7 +57,7 @@
 
 ```ts
 export async function MoveNode(TenantId: string, ActorId: string, NodeId: string, NewParentId: string | null) {
-  return Db.transaction(async (Tx) => {
+  const Moved = await Db.transaction(async (Tx) => {
     await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"Categories:" + TenantId}))`)
     const [Node] = await Tx.select().from(Categories).where(and(eq(Categories.Id, NodeId), eq(Categories.TenantId, TenantId)))
     if (!Node) throw new AppError("NODE_NOT_FOUND", 404)
@@ -80,13 +80,14 @@ export async function MoveNode(TenantId: string, ActorId: string, NodeId: string
         "ParentId" = CASE WHEN "Id" = ${NodeId} THEN ${NewParentId} ELSE "ParentId" END
       WHERE "TenantId" = ${TenantId} AND "Path" LIKE ${Node.Path + "%"}`)
     await WriteAudit(Tx, { TenantId, ActorId, Action: "Category.Moved", EntityType: "Category", EntityId: NodeId, Changes: { ParentId: [Node.ParentId, NewParentId] } })
-    await InvalidateTreeCache(TenantId)
     return { ...Node, ParentId: NewParentId, Path: NewPath }
   })
+  await InvalidateTreeCache(TenantId)
+  return Moved
 }
 ```
 
-`Parent.Path.startsWith(Node.Path)` is the cycle check: the target is the node itself or inside its subtree. Ids in the path are the project's ids; `%` and `_` cannot appear in them, so the `LIKE` prefix is safe. Index: `CREATE INDEX ON "Categories" ("TenantId", "Path" text_pattern_ops)`.
+The cache is invalidated after commit: inside the transaction a reader could re-cache the old tree before the move is visible, and the transaction would wait on Redis. `Parent.Path.startsWith(Node.Path)` is the cycle check: the target is the node itself or inside its subtree. Ids in the path are the project's ids; `%` and `_` cannot appear in them, so the `LIKE` prefix is safe. Index: `CREATE INDEX ON "Categories" ("TenantId", "Path" text_pattern_ops)`.
 
 Other stacks: Postgres `ltree` with a GiST index works the same way when ids are integers; `django-treebeard` (materialised path) or Laravel `nestedset` where the project already uses them.
 

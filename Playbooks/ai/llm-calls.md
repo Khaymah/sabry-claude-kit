@@ -66,6 +66,7 @@ export class LlmClient {
   private Sdk = new Anthropic({ apiKey: Env.AnthropicApiKey, maxRetries: 0, timeout: 30_000 })
 
   async Complete(Req: TLlmRequest, Model = Env.LlmModelDefault) {
+    if (!Req.TenantId) throw new AppError("LLM_TENANT_REQUIRED", 500)
     for (let Attempt = 0; ; Attempt++) {
       const Started = Date.now()
       let Res: Anthropic.Message
@@ -92,7 +93,7 @@ export class LlmClient {
   async CompleteJson<T extends z.ZodTypeAny>(Req: TLlmRequest, Schema: T): Promise<z.infer<T>> {
     const First = await this.Complete(Req)
     const Text = First.content.map((B) => (B.type === "text" ? B.text : "")).join("")
-    const Parsed = Schema.safeParse(SafeJson(Text))
+    const Parsed = Schema.safeParse(First.stop_reason === "max_tokens" ? undefined : SafeJson(Text))
     if (Parsed.success) return Parsed.data
     const Retry = await this.Complete({ ...Req, User: `${Req.User}\n\nPrevious output was invalid: ${Parsed.error.message}\nReturn only corrected JSON.\n${Text}` })
     const Again = Schema.safeParse(SafeJson(Retry.content.map((B) => (B.type === "text" ? B.text : "")).join("")))

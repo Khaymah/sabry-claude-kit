@@ -44,7 +44,8 @@
 | Delete called twice | Second call is a no-op returning success (`WHERE "IsDeleted" = false` matches nothing, treated as already deleted) |
 | Foreign key from an active row to a deleted row | Either cascaded soft delete or refused; never an active row pointing at a hidden parent without a decision |
 | Search index or cache holds the deleted row | Deletion emits an event; the index and cache entries are removed |
-| 100×: millions of deleted rows | Partial indexes keep live queries fast; purge job trims the table in batches |
+| Delete of another tenant's project id | The tenant filter matches nothing: same no-op as an already deleted id, nothing changes, no data returned |
+| 100×: 20M rows, 80% deleted | Partial `WHERE "IsDeleted" = false` indexes hold only live rows, so list queries stay index range scans; purge job trims the table in batches of 1,000 |
 | Twice / parallel: delete and update at the same moment | Update's `WHERE` includes `NotDeleted`, so it affects nothing once the delete commits; the user gets 404 |
 
 ## Example — Standard, Drizzle
@@ -54,24 +55,24 @@ The sample uses the owner's default columns and helper; keep the project's own.
 ```ts
 export const NotDeleted = (T: { IsDeleted: AnyPgColumn }) => eq(T.IsDeleted, false)
 
-export async function DeleteProject(Id: string, ActorId: string) {
+export async function DeleteProject(TenantId: string, Id: string, ActorId: string) {
   await db.transaction(async (Tx) => {
     const [Project] = await Tx.update(Projects)
       .set({ IsDeleted: true, DeletedAt: sql`now()`, DeletedBy: ActorId })
-      .where(and(eq(Projects.Id, Id), NotDeleted(Projects)))
+      .where(and(eq(Projects.TenantId, TenantId), eq(Projects.Id, Id), NotDeleted(Projects)))
       .returning({ Id: Projects.Id })
     if (!Project) return
     await Tx.update(Tasks)
       .set({ IsDeleted: true, DeletedAt: sql`now()`, DeletedBy: ActorId })
-      .where(and(eq(Tasks.ProjectId, Id), NotDeleted(Tasks)))
-    await WriteAudit(Tx, { ActorId, Action: "Project.Deleted", EntityType: "Project", EntityId: Id })
+      .where(and(eq(Tasks.TenantId, TenantId), eq(Tasks.ProjectId, Id), NotDeleted(Tasks)))
+    await WriteAudit(Tx, { TenantId, ActorId, Action: "Project.Deleted", EntityType: "Project", EntityId: Id })
   })
 }
 ```
 
 ```sql
 CREATE UNIQUE INDEX "UsersEmailUnique" ON "Users" ("Email") WHERE "IsDeleted" = false;
-CREATE INDEX "TasksProjectActive" ON "Tasks" ("ProjectId", "CreatedAt" DESC) WHERE "IsDeleted" = false;
+CREATE INDEX "TasksProjectActive" ON "Tasks" ("TenantId", "ProjectId", "CreatedAt" DESC) WHERE "IsDeleted" = false;
 ```
 
 ## Verify

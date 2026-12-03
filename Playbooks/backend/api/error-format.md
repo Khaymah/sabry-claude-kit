@@ -19,7 +19,8 @@
 - One shape for every error (the project's existing one, else the default above), produced only by the error middleware (`quality/reliability/error-handling.md`).
 - Codes are stable and specific (`ORDER_NOT_FOUND`, `OUT_OF_STOCK`, `AUTH_INVALID`), not HTTP names (`BAD_REQUEST`) except for generic cases.
 - Validation errors: `400 VALIDATION_FAILED` (`422` if that is the project's validation status) with `Details: [{ Field: "Items.0.Quantity", Code: "too_big", Params: { Max: 50 } }]`, field paths matching the request body.
-- No stack traces, SQL, file paths or provider messages in any response.
+- No stack traces, SQL, file paths or provider messages in any response, and no submitted values: `Details` carries the field path, code and limits, never what the user typed (passwords, card numbers, national ids).
+- A record that is missing or belongs to another tenant or user gets the same `404 <ENTITY>_NOT_FOUND`, never `403` (`backend/auth/rbac.md`).
 
 ### Standard — adds
 
@@ -39,12 +40,14 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Several invalid fields | All reported in `Details`, not only the first |
+| Several invalid fields | All reported in `Details`, not only the first, capped at 50 entries |
 | Error in a nested array item | Field path with index (`Items.2.ProductId`) |
 | Business error with data the UI needs (available stock) | In `Details` (`{ Available: 2 }`), never parsed from `Message` |
 | Arabic user, unknown code in translations | English message, logged as a missing translation |
 | Error from a provider (card declined) | Our code (`PAYMENT_DECLINED`) plus a safe reason code (`insufficient_funds`) if the UI needs it |
-| 100×: many clients and versions | Codes stable across versions; new codes are additive |
+| Another tenant's order id in the path | `404 ORDER_NOT_FOUND`, byte-for-byte the body of a missing id |
+| Invalid password or card field | `Details` names `Password` with `too_small`; the value never appears in the body or the log |
+| 100×: 1,000 invalid requests/s with 500-item arrays | `Details` capped at 50 and built from issues only, so error bodies stay under a few KB; codes stable across versions, new codes additive |
 | Twice / parallel: duplicate create | `409 <ENTITY>_EXISTS`, the same every time |
 
 ## Example — Standard
@@ -68,12 +71,12 @@ The samples use the owner's default shape; keep the project's own.
 ```ts
 export const ValidationHook: Hook<unknown, AppEnv, string> = (Result, c) => {
   if (Result.success) return
-  const Details = Result.error.issues.map((I) => ({ Field: I.path.join("."), Code: I.code, Params: IssueParams(I) }))
+  const Details = Result.error.issues.slice(0, 50).map((I) => ({ Field: I.path.join("."), Code: I.code, Params: IssueParams(I) }))
   return c.json({ Success: false, Error: { Code: "VALIDATION_FAILED", Message: T(c, "VALIDATION_FAILED"), Details } }, 400)
 }
 ```
 
-Passed as the third argument of every `zValidator(...)` (or wrapped once in a project helper), so all validation errors share the format.
+`IssueParams` copies only limits (`Max`, `Min`, `Validation`), never `input` or `received`. Passed as the third argument of every `zValidator(...)` (or wrapped once in a project helper), so all validation errors share the format.
 
 ## Verify
 

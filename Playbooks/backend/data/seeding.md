@@ -26,7 +26,8 @@
 
 ### Standard — adds
 
-- Reference data that code depends on (roles, permissions, tax rates such as VAT 14%, statuses) is applied on every deploy by `seed:reference`, after migrations, in a transaction, and removing a row is a migration, not a seed edit (`backend/data/migrations.md`).
+- Reference data that code depends on (roles, permissions, statuses) is applied on every deploy by `seed:reference`, after migrations, in a transaction, and removing a row is a migration, not a seed edit (`backend/data/migrations.md`).
+- Tax rates and other legal values are dated rows (`EffectiveFrom`) confirmed by the owner's accountant: seeded with `DO NOTHING`, and a change is a new dated row added by a reviewed migration, never an overwrite of the old rate.
 - Tenant defaults (settings, chart of accounts, default warehouse, roles, a sample category) are created by one `CreateTenant` function in the **same transaction** as the tenant, owner user and membership. A failure leaves no tenant (`backend/data/multi-tenancy.md`).
 - Tenant defaults are copied from templates, not referenced, so a tenant can edit theirs without touching others; the `DefaultsVersion` applied is stored on the tenant.
 - Demo data is generated with a seeded PRNG (fixed seed) so it is the same every run, includes boundary cases (zero, long names, Arabic and English, soft-deleted rows, an end-of-month order near midnight in `Africa/Cairo`), and money in integer piasters (`backend/data/money.md`).
@@ -46,7 +47,7 @@
 | Seed run twice, or two deploys seed at once | Second run changes nothing; a Postgres advisory lock lets only one process seed |
 | Tenant owner renamed a default role, then reference seed reruns | Tenant copies untouched; only system reference rows are updated |
 | Signup fails after the tenant row is inserted | Whole transaction rolls back; no half tenant, email stays free to retry |
-| Two signups with the same slug in parallel | Unique `(Slug)` makes one fail with `409`; defaults are never created twice |
+| Two signups with the same slug in parallel | Unique `(Slug)` makes one get `409 SLUG_TAKEN`; defaults are never created twice |
 | Production accidentally pointed at by `seed:demo` | Refuses before connecting to write; requires host allow-list match |
 | Seed references a row an old production database lacks | Seed creates it first inside the same transaction, or fails clearly; never silent skip |
 | Demo order dated on the 31st at 23:30 Cairo time | Stored in UTC; reports for the Cairo month still place it correctly (`backend/data/time-zones.md`) |
@@ -64,15 +65,18 @@ export async function SeedReference() {
       .onConflictDoNothing({ target: Permissions.Code })
     await Tx.insert(Roles).values(SystemRoles)
       .onConflictDoUpdate({ target: Roles.Id, set: { Name: sql`excluded."Name"` } })
-    await Tx.insert(TaxRates).values({ Id: VatId, Code: "VAT", RateBasisPoints: 1400 })
-      .onConflictDoUpdate({ target: TaxRates.Id, set: { RateBasisPoints: sql`excluded."RateBasisPoints"` } })
+    await Tx.insert(TaxRates).values({ Id: VatId, Code: "VAT", RateBasisPoints: ConfirmedVat.Bps, EffectiveFrom: ConfirmedVat.EffectiveFrom })
+      .onConflictDoNothing({ target: TaxRates.Id })
   })
 }
 
 export async function CreateTenant(Input: TSignupInput) {
+  const PasswordHash = await HashPassword(Input.Password)
   return db.transaction(async (Tx) => {
-    const [Tenant] = await Tx.insert(Tenants).values({ Name: Input.Name, Slug: Input.Slug, DefaultsVersion: CurrentDefaultsVersion }).returning()
-    const [Owner] = await Tx.insert(Users).values({ Email: Input.Email, PasswordHash: await HashPassword(Input.Password) })
+    const [Tenant] = await Tx.insert(Tenants).values({ Name: Input.Name, Slug: Input.Slug, DefaultsVersion: CurrentDefaultsVersion })
+      .onConflictDoNothing({ target: Tenants.Slug }).returning()
+    if (!Tenant) throw new AppError("SLUG_TAKEN", 409)
+    const [Owner] = await Tx.insert(Users).values({ Email: Input.Email, PasswordHash })
       .onConflictDoNothing({ target: Users.Email }).returning()
     if (!Owner) throw new AppError("EMAIL_TAKEN", 409)
     await Tx.insert(Memberships).values({ TenantId: Tenant.Id, UserId: Owner.Id, Role: "Owner" })
@@ -89,7 +93,7 @@ export function AssertDemoAllowed(DatabaseUrl: string) {
 }
 ```
 
-`CreateTenant` is the only place defaults are made, so signup, an admin-created tenant and tests all get the same rows or none. If the user already exists, signup becomes "create tenant for the signed-in user" instead of the `EMAIL_TAKEN` branch.
+The password is hashed before the transaction opens, so no row lock waits on argon2. `ConfirmedVat` (rate and effective date) comes from the owner's accountant, not from this file. `CreateTenant` is the only place defaults are made, so signup, an admin-created tenant and tests all get the same rows or none. If the user already exists, signup becomes "create tenant for the signed-in user" instead of the `EMAIL_TAKEN` branch.
 
 Other stacks: Prisma `upsert` with a fixed `where`; Laravel seeders using `updateOrCreate` and `DB::transaction` in the signup action.
 

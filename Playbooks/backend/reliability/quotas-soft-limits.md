@@ -48,6 +48,7 @@
 | Owner lowers the burst from 10% to 0 mid-month for a tenant at 1,050 | Further sends refused; no new warning is sent for thresholds already crossed |
 | 2 GB upload started with 1 GB of storage left | Reservation fails at start with `402 PLAN_LIMIT_REACHED`; no presigned URL issued |
 | Upload reserved 500 MB, actual file 120 MB | Settled to 120 MB at `complete`; 380 MB released |
+| A caller passes `Amount` 0, negative or fractional (a bug, or a crafted batch size) | `400 QUOTA_AMOUNT_INVALID`; usage never goes down through `TakeQuota` |
 | Data at 100×: 50k tenants, millions of sends per day | One counter row per tenant, metric and period; threshold check is arithmetic on the returned value; warnings table grows by at most 3 rows per tenant, metric and period |
 | Twice / parallel: the same send retried after a timeout | The send's idempotency key stops the second effect and the second increment, so neither usage nor warnings double |
 
@@ -57,6 +58,7 @@
 const THRESHOLDS = [{ Key: "80", Mark: (L: number) => Math.ceil(L * 0.8) }, { Key: "100", Mark: (L: number) => L }, { Key: "Burst", Mark: (L: number) => L + 1 }]
 
 export async function TakeQuota(Tx: TTx, TenantId: string, Metric: TMetric, Amount: number, Now: Date) {
+  if (!Number.isInteger(Amount) || Amount < 1 || Amount > 1_000_000) throw new AppError("QUOTA_AMOUNT_INVALID", 400)
   const { Limit, Burst, PeriodKey, ResetsAt } = await EffectiveLimit(Tx, TenantId, Metric, Now)
   await Tx.insert(TenantUsage).values({ TenantId, Key: Metric, PeriodKey, Used: 0, Limit }).onConflictDoNothing()
   const [Row] = await Tx.update(TenantUsage)

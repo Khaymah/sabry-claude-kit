@@ -45,7 +45,8 @@
 | 2 GB upload on a slow mobile network | Multipart upload to storage with resumable parts; the API only issues part URLs |
 | Arabic filename `صورة البطاقة.pdf` | Stored under a UUID; original name returned in `Content-Disposition` with RFC 5987 encoding |
 | User replaces their avatar | New file `Ready` first, then the old one deleted by a job; no broken image in between |
-| 100×: millions of files | Keys prefixed by tenant and date; listings come from the `Files` table, never from bucket listing |
+| `complete` called with another user's or tenant's `FileId` | `404 FILE_NOT_FOUND`; the object is neither read nor deleted |
+| 100×: millions of files, 50 uploads/s | Keys prefixed by tenant; the API only signs URLs (no bytes through Node); listings come from the `Files` table with a `(TenantId, OwnerId, CreatedAt)` index, never from bucket listing |
 | Twice / parallel: the same `complete` called twice | Conditional update from `Pending` to `Ready`; the second is a no-op |
 
 ## Example — Standard, Bun + S3-compatible storage
@@ -58,30 +59,30 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 
 const AVATAR = { Types: ["image/jpeg", "image/png", "image/webp"], MaxBytes: 5 * 1024 * 1024 }
 
-export async function StartAvatarUpload(UserId: string, Body: { ContentType: string; SizeBytes: number; Name: string }) {
-  if (!AVATAR.Types.includes(Body.ContentType) || Body.SizeBytes > AVATAR.MaxBytes) throw new AppError("FILE_NOT_ALLOWED", 400)
+export async function StartAvatarUpload(Ctx: TCtx, Body: { ContentType: string; SizeBytes: number; Name: string }) {
+  if (!AVATAR.Types.includes(Body.ContentType) || !Number.isInteger(Body.SizeBytes) || Body.SizeBytes < 1 || Body.SizeBytes > AVATAR.MaxBytes) throw new AppError("FILE_NOT_ALLOWED", 400)
   const Id = uuidv7()
-  const Key = `avatars/${UserId}/${Id}`
-  await db.insert(Files).values({ Id, OwnerId: UserId, Purpose: "Avatar", StorageKey: Key, MimeType: Body.ContentType, SizeBytes: Body.SizeBytes, OriginalName: Body.Name.slice(0, 200), Status: "Pending" })
+  const Key = `tenants/${Ctx.TenantId}/Avatar/${Id}`
+  await db.insert(Files).values({ Id, TenantId: Ctx.TenantId, OwnerId: Ctx.UserId, Purpose: "Avatar", StorageKey: Key, MimeType: Body.ContentType, SizeBytes: Body.SizeBytes, OriginalName: Body.Name.slice(0, 200), Status: "Pending" })
   const Url = await getSignedUrl(Storage(), new PutObjectCommand({ Bucket: GetSetting("Storage.Bucket"), Key, ContentType: Body.ContentType, ContentLength: Body.SizeBytes }), { expiresIn: 600 })
   return { FileId: Id, UploadUrl: Url }
 }
 
-export async function CompleteUpload(UserId: string, FileId: string) {
-  const Head = await ReadFirstBytes(FileId, UserId, 4100)
+export async function CompleteUpload(Ctx: TCtx, FileId: string) {
+  const Head = await ReadFirstBytes(Ctx, FileId, 4100)
   const Detected = await fileTypeFromBuffer(Head.Bytes)
   if (!Detected || !AVATAR.Types.includes(Detected.mime) || Head.Size > AVATAR.MaxBytes) {
-    await DeleteStoredFile(FileId)
+    await DeleteStoredFile(Ctx, FileId)
     throw new AppError("FILE_NOT_ALLOWED", 400)
   }
   const [Done] = await db.update(Files).set({ Status: "Ready", MimeType: Detected.mime })
-    .where(and(eq(Files.Id, FileId), eq(Files.OwnerId, UserId), eq(Files.Status, "Pending")))
+    .where(and(eq(Files.TenantId, Ctx.TenantId), eq(Files.Id, FileId), eq(Files.OwnerId, Ctx.UserId), eq(Files.Status, "Pending")))
     .returning({ Id: Files.Id })
-  if (Done) await Boss.send("Files.ProcessImage", { FileId })
+  if (Done) await Boss.send("Files.ProcessImage", { TenantId: Ctx.TenantId, FileId })
 }
 ```
 
-`ReadFirstBytes` does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size, scoped to the owner's file row.
+`ReadFirstBytes` loads the `Pending` row by `(TenantId, Id, OwnerId)` (missing → `404 FILE_NOT_FOUND`), then does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size. Keys follow `backend/files/signed-urls-storage.md` (`tenants/<TenantId>/<Purpose>/<FileId>`).
 
 ## Verify
 

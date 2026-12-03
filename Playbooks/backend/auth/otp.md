@@ -46,8 +46,8 @@
 | User requests 3 codes, enters the first | Invalid: only the newest is active |
 | Attacker tries 1,000 numbers from one IP | IP limit and country allow-list stop it; budget alert fires |
 | User loses the authenticator phone | Recovery code, or support flow with identity checks, audit-logged |
-| 100×: SMS volume 100× | Budget per day enforced; provider failover; costs reviewed weekly |
-| Twice / parallel: the same code submitted twice at once | The conditional update lets one succeed; the other is invalid |
+| 100×: 50 code requests/s, 5M code rows a month | Unique `(Destination, Purpose)` index keeps one row per destination; a daily job deletes expired rows; budget per day enforced; provider failover |
+| Twice / parallel: the same code submitted twice at once, or 100 guesses fired in parallel | The single conditional update lets one succeed and the other is invalid; parallel guesses serialise on the row, so at most 5 are evaluated |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -58,22 +58,21 @@ const HmacCode = async (Code: string, Destination: string) => {
   return Buffer.from(Sig).toString("hex")
 }
 
+export const NewOtpCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0")
+
 export async function VerifyOtp(Destination: string, Purpose: string, Code: string) {
+  if (!/^\d{6}$/.test(Code)) return false
   const Candidate = await HmacCode(Code, Destination)
-  const [Hit] = await db.update(OtpCodes)
-    .set({ UsedAt: sql`now()` })
-    .where(and(eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose), eq(OtpCodes.CodeHash, Candidate),
+  const [Row] = await db.update(OtpCodes)
+    .set({ Attempts: sql`${OtpCodes.Attempts} + 1`, UsedAt: sql`CASE WHEN ${OtpCodes.CodeHash} = ${Candidate} THEN now() END` })
+    .where(and(eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose),
       isNull(OtpCodes.UsedAt), gt(OtpCodes.ExpiresAt, sql`now()`), lt(OtpCodes.Attempts, 5)))
-    .returning({ Id: OtpCodes.Id })
-  if (Hit) return true
-  await db.update(OtpCodes)
-    .set({ Attempts: sql`${OtpCodes.Attempts} + 1` })
-    .where(and(eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose), isNull(OtpCodes.UsedAt)))
-  return false
+    .returning({ UsedAt: OtpCodes.UsedAt })
+  return Boolean(Row?.UsedAt)
 }
 ```
 
-`Destination` is the E.164 phone or the lowercased email; a unique index on `(Destination, Purpose)` keeps one code row, replaced with an upsert on resend.
+`randomInt` (`node:crypto`) is a CSPRNG without modulo bias. One `UPDATE` counts the attempt and consumes the code together: the row lock makes parallel guesses queue and re-check `Attempts < 5`, so 100 parallel guesses get at most 5 evaluations. `Destination` is the E.164 phone or the lowercased email; a unique index on `(Destination, Purpose)` keeps one code row, replaced with an upsert on resend (which resets `Attempts`).
 
 ## Verify
 

@@ -25,7 +25,7 @@
 - Audited actions at least: sign-in from a new device, password and email changes, role and permission changes, `SystemSettings` changes (key only for secrets), refunds and manual balance changes, deletions and restores, data exports, impersonation.
 - Secrets, passwords, tokens and full card data never appear in `Changes`; secret settings record `"[changed]"`.
 - The app database role has `INSERT` and `SELECT` on `AuditLogs`, no `UPDATE` or `DELETE`.
-- Index `(EntityType, EntityId, CreatedAt DESC)` for the record's history view, `(ActorId, CreatedAt DESC)` for "what did this admin do".
+- Index `(TenantId, EntityType, EntityId, CreatedAt DESC)` for the record's history view, `(TenantId, ActorId, CreatedAt DESC)` for "what did this admin do"; every history read filters by the caller's tenant and is keyset-paginated (`backend/api/pagination.md`).
 
 ### Advanced — adds
 
@@ -43,7 +43,8 @@
 | Admin impersonates a user | Both ids recorded: `ActorId` = admin, `OnBehalfOf` = user |
 | Bulk operation on 10,000 rows | One audit row with the filter and count, not 10,000 rows, unless the regulation requires per-row |
 | Personal data inside `Changes` after a deletion request | Anonymised by the same purge that anonymises the record (the audit keeps that a change happened) |
-| 100×: hundreds of millions of rows | Monthly partitions; queries always bounded by entity or actor and time |
+| Tenant B asks for the history of tenant A's entity id | The query carries `TenantId`, so it returns nothing: `404` for the entity, never A's rows |
+| 100×: 300M rows, 2,000 audit inserts/s | Monthly partitions; each history page is one range scan on the tenant-first index, bounded by entity or actor and time, 50 rows per page |
 | Twice / parallel: two edits at the same moment | Two rows, each with its own before/after; the `Version` rule (`backend/data/concurrency.md`) prevents silent overwrite |
 
 ## Example — Standard, Drizzle
@@ -53,6 +54,7 @@ The sample uses a `uuidv7` id, the default for new tables with no convention; ke
 ```ts
 export const AuditLogs = pgTable("AuditLogs", {
   Id: uuid("Id").primaryKey().$defaultFn(() => uuidv7()),
+  TenantId: uuid("TenantId").notNull(),
   ActorId: uuid("ActorId"),
   ActorType: text("ActorType").notNull(),
   Action: text("Action").notNull(),
@@ -62,7 +64,7 @@ export const AuditLogs = pgTable("AuditLogs", {
   RequestId: text("RequestId"),
   Ip: text("Ip"),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
-}, (T) => [index().on(T.EntityType, T.EntityId, T.CreatedAt), index().on(T.ActorId, T.CreatedAt)])
+}, (T) => [index().on(T.TenantId, T.EntityType, T.EntityId, T.CreatedAt), index().on(T.TenantId, T.ActorId, T.CreatedAt)])
 
 const SECRET_FIELDS = new Set(["PasswordHash", "SecretValue", "Token", "TokenHash"])
 
@@ -83,7 +85,7 @@ export const WriteAudit = (Tx: TTx, Entry: Omit<typeof AuditLogs.$inferInsert, "
 REVOKE UPDATE, DELETE ON "AuditLogs" FROM app_user;
 ```
 
-`Diff` compares primitives; for `Date` and `bigint` fields, normalise to strings first so the JSON is stable.
+`WriteAudit` callers pass `TenantId` from the request context, never from input. `Diff` compares primitives; for `Date` and `bigint` fields, normalise to strings first so the JSON is stable.
 
 ## Verify
 

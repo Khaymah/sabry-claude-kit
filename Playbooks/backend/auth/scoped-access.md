@@ -51,7 +51,7 @@
 | Related row in another scope (invoice line pointing at a product held by another branch) | Parent scope decides access; the child is loaded through the parent, never by its own id alone |
 | Shared catalogue (products visible to all branches, stock per branch) | Catalogue tables have no `BranchId`; stock and sales tables do |
 | New branch created | All-scopes users see it at once; others only after assignment |
-| 100×: 500 branches, user with 300 | Pass an indexed join to `UserScopes` rather than a 300-item `IN` list; keep `(TenantId, BranchId)` leading |
+| 100×: 500 branches, user with 300, 20M sales rows | `inArray` binds the 300 ids as parameters (or use an indexed join to `UserScopes`); the `(TenantId, BranchId, CreatedAt)` index serves the filter and sort; requested `BranchId` lists are capped at 100 uuids, anything else is `400` |
 | Twice / parallel: two admins reassign the same user's scopes | `Version` check on the user's scope form; both audited; ScopeVersion bumped each time |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -76,7 +76,7 @@ export function InScope(Table: { TenantId: PgColumn; BranchId: PgColumn }, Scope
 app.get("/sales", Require("Sales.View"), async (c) => {
   const Scope = c.get("Scope")
   const Rows = await db.select().from(Sales)
-    .where(InScope(Sales, Scope, c.req.queryAll("BranchId")))
+    .where(InScope(Sales, Scope, z.array(z.string().uuid()).max(100).parse(c.req.queries("BranchId") ?? [])))
     .orderBy(desc(Sales.CreatedAt)).limit(50)
   return c.json({ Data: Rows })
 })
@@ -88,8 +88,8 @@ export async function MoveSale(Scope: TScope, Can: (Permission: string) => boole
       .where(and(eq(Branches.Id, TargetBranchId), eq(Branches.TenantId, Scope.TenantId)))
     const [Sale] = await Tx.select().from(Sales).where(and(eq(Sales.Id, SaleId), InScope(Sales, Scope))).for("update")
     if (!Sale || !Target || !CanAccess(Scope, TargetBranchId)) throw new AppError("NOT_FOUND", 404)
-    await Tx.update(Sales).set({ BranchId: TargetBranchId }).where(eq(Sales.Id, SaleId))
-    await Tx.update(SaleLines).set({ BranchId: TargetBranchId }).where(eq(SaleLines.SaleId, SaleId))
+    await Tx.update(Sales).set({ BranchId: TargetBranchId }).where(and(eq(Sales.TenantId, Scope.TenantId), eq(Sales.Id, SaleId)))
+    await Tx.update(SaleLines).set({ BranchId: TargetBranchId }).where(and(eq(SaleLines.TenantId, Scope.TenantId), eq(SaleLines.SaleId, SaleId)))
     await WriteAudit(Tx, "Sale.Moved", { SaleId, From: Sale.BranchId, To: TargetBranchId })
   })
 }

@@ -50,6 +50,7 @@
 | Action performed in the session | Audit shows `ActorId`, `OnBehalfOf`, session id; user-facing "created by" shows the target and a "via support" mark |
 | Background job started in the session | Job payload carries `ActorId` and runs with the same restrictions, or is refused if it writes |
 | Cached data, files and signed URLs | Keys follow the target's tenant and scope; signed URLs issued in the session expire with it |
+| Support agent sends a `TargetId` from another tenant | `404 USER_NOT_FOUND`, the same as a missing user; nothing is created or audited as a session |
 | Impersonating across tenants | Platform role only (the one exemption from the same-tenant rule); the tenant context is set explicitly and audited (`backend/data/multi-tenancy.md`) |
 | 100×: 100 support sessions a day, millions of audit rows | Audit table partitioned or indexed by `(OnBehalfOf, CreatedAt)`; sessions list paginated |
 | Twice / parallel: actor starts two sessions for the same target, or clicks start twice | Partial unique index on active sessions per `(ActorId, TargetId)`; expired rows are ended inside the start transaction, then the second call returns the existing active session |
@@ -58,16 +59,18 @@
 
 ```ts
 export async function StartImpersonation(Actor: TUser, TargetId: string, Reason: string, AllowWrites: boolean) {
-  if (Reason.trim().length < 10) throw new AppError("REASON_REQUIRED", 422)
+  const Trimmed = Reason.trim()
+  if (Trimmed.length < 10 || Trimmed.length > 500) throw new AppError("REASON_REQUIRED", 422)
   const Scope = IsPlatformRole(Actor.Role) ? undefined : eq(Users.TenantId, Actor.TenantId)
   const Target = await db.query.Users.findFirst({ where: and(eq(Users.Id, TargetId), Scope) })
-  if (!Target || Target.Id === Actor.Id || RoleRank(Target.Role) >= RoleRank(Actor.Role)) throw new AppError("FORBIDDEN", 403)
+  if (!Target) throw new AppError("USER_NOT_FOUND", 404)
+  if (Target.Id === Actor.Id || RoleRank(Target.Role) >= RoleRank(Actor.Role)) throw new AppError("FORBIDDEN", 403)
   const Now = new Date()
   const ExpiresAt = new Date(Now.getTime() + 30 * 60_000)
   const Row = await db.transaction(async (Tx) => {
     await Tx.update(ImpersonationSessions).set({ EndedAt: Now })
       .where(and(eq(ImpersonationSessions.ActorId, Actor.Id), eq(ImpersonationSessions.TargetId, TargetId), isNull(ImpersonationSessions.EndedAt), lt(ImpersonationSessions.ExpiresAt, Now)))
-    const [Created] = await Tx.insert(ImpersonationSessions).values({ ActorId: Actor.Id, TargetId, Reason, AllowWrites, ExpiresAt })
+    const [Created] = await Tx.insert(ImpersonationSessions).values({ ActorId: Actor.Id, TargetId, Reason: Trimmed, AllowWrites, ExpiresAt })
       .onConflictDoNothing().returning()
     if (Created) return Created
     const [Active] = await Tx.select().from(ImpersonationSessions)
@@ -83,6 +86,7 @@ export const ImpersonationGuard = createMiddleware<AppEnv>(async (c, Next) => {
   if (!Claims.Imp) return Next()
   const Session = await GetActiveImpersonation(Claims.Imp)
   if (!Session || Session.ExpiresAt < new Date()) throw new AppError("IMPERSONATION_ENDED", 401)
+  if (Session.TargetChanged) throw new AppError("TARGET_CHANGED", 409)
   if (c.req.method !== "GET" && !Session.AllowWrites) throw new AppError("IMPERSONATION_READ_ONLY", 403)
   if (BlockedWhileImpersonating(c.req.method, c.req.path)) throw new AppError("FORBIDDEN", 403)
   c.set("Impersonation", Session)
@@ -91,7 +95,7 @@ export const ImpersonationGuard = createMiddleware<AppEnv>(async (c, Next) => {
 })
 ```
 
-`WriteAudit` reads `c.get("Impersonation")` and always records both ids. The partial unique index `(ActorId, TargetId) WHERE EndedAt IS NULL` makes the double start safe; the repeat call returns the existing session.
+`GetActiveImpersonation` loads the session with the actor's and target's current status, role and permissions version in one query (cached at most 30 s); it returns null when the actor lost `Users.Impersonate` or the session ended, and sets `TargetChanged` when the target was deleted, suspended or promoted. `WriteAudit` reads `c.get("Impersonation")` and always records both ids. The partial unique index `(ActorId, TargetId) WHERE EndedAt IS NULL` makes the double start safe; the repeat call returns the existing session.
 
 Other stacks: Laravel's `Auth::login` of the target is unsafe here; mint a distinct guard or token with an `act` claim instead.
 

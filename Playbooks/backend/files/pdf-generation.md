@@ -84,7 +84,8 @@ export async function GenerateInvoicePdf(DocumentId: string) {
   const Html = RenderTemplate(`invoice.v${Doc.TemplateVersion}.ar`, Doc.Snapshot)
   const Bytes = await RenderPdf(Html)
   const FileId = await StorePrivateFile(Doc.TenantId, "Invoices", Bytes, "application/pdf", `${Doc.Number}.pdf`)
-  await Db.update(Documents).set({ FileId, Status: "Ready" }).where(and(eq(Documents.Id, DocumentId), eq(Documents.Status, "Pending")))
+  await Db.update(Documents).set({ FileId, Status: "Ready" })
+    .where(and(eq(Documents.TenantId, Doc.TenantId), eq(Documents.Id, DocumentId), eq(Documents.Status, "Pending")))
 }
 ```
 

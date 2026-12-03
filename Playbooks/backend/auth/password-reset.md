@@ -69,15 +69,18 @@ const HashToken = async (Token: string) =>
   Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(Token.trim()))).toString("hex")
 
 export async function RequestReset(Email: string) {
-  const User = await db.query.Users.findFirst({ where: and(eq(Users.Email, Email.trim().toLowerCase()), NotDeleted(Users)) })
-  if (!User) return
+  const User = await db.query.Users.findFirst({ columns: { Id: true }, where: and(eq(Users.Email, Email.trim().toLowerCase()), NotDeleted(Users)) })
+  if (User) await Jobs.Enqueue("Auth.SendResetEmail", { UserId: User.Id })
+}
+
+export async function SendResetEmailJob({ UserId }: { UserId: string }) {
   const Token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
   const Minutes = GetSetting("Auth.ResetTokenMinutes")
   const Fresh = { TokenHash: await HashToken(Token), ExpiresAt: sql`now() + make_interval(mins => ${Minutes})`, UsedAt: null }
   await db.insert(PasswordResetTokens)
-    .values({ UserId: User.Id, ...Fresh })
+    .values({ UserId, ...Fresh })
     .onConflictDoUpdate({ target: PasswordResetTokens.UserId, set: Fresh })
-  await Jobs.Enqueue("Auth.SendResetEmail", { UserId: User.Id, Token })
+  await Mailer.SendPasswordReset(UserId, Token)
 }
 
 export async function ResetPassword(Token: string, NewPassword: string) {
@@ -102,7 +105,7 @@ export async function ResetPassword(Token: string, NewPassword: string) {
 }
 ```
 
-The controller for `RequestReset` always answers `200 { Success: true, Message: "auth.reset_sent_if_exists" }` (the owner's default shape; keep the project's own). Minimum drops the `RefreshTokens` revocation, the queue (send inline) and the settings lookup.
+The token is minted inside the job, so it never sits in the jobs table; a retried job mints a new one and only the newest email works. The routes validate `Email` (max 254) and `Token` (exactly 43 base64url characters) before hashing. The controller for `RequestReset` always answers `200 { Success: true, Message: "auth.reset_sent_if_exists" }` (the owner's default shape; keep the project's own). Minimum drops the `RefreshTokens` revocation, the queue (send inline) and the settings lookup.
 
 Other stacks: Node `crypto.randomBytes(32)` + `createHash("sha256")`; Laravel keeps its broker and adds session revocation in the `PasswordReset` event listener.
 

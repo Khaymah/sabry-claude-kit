@@ -47,12 +47,12 @@
 | Price changed an hour ago | Price read by tool at answer time, never from an old conversation turn or cached answer |
 | Customer writes "عايز اكلم حد" mid-flow | Handoff immediately; bot stops answering that conversation |
 | Agent and bot reply at the same moment | Conversation status checked in an atomic update before the bot sends; if `HandedOff`, the bot reply is dropped |
-| Customer asks about another customer's order | Tool filters by the verified customer; "not found"; no leak |
+| Customer asks about another customer's order, or posts to another tenant's `ConversationId` | Tool filters by the verified customer; the conversation lookup by `(TenantId, CustomerId, Id)` finds nothing; "not found", no leak |
 | Customer mixes Arabic and English or writes Arabic in Latin letters | Understood, answered in their style; retrieval still finds the document |
 | Customer asks for a discount or refund promise | Bot cannot grant; states the policy from the document and hands off for exceptions |
-| Data at 100×: one tenant with 10M messages | Conversations paginated by cursor, index `(TenantId, ConversationId, CreatedAt)`, old ones archived per retention; context built from the summary, not a full scan |
+| Data at 100×: one tenant with 10M messages, 50 messages/s | Conversations paginated by cursor, index `(TenantId, ConversationId, CreatedAt)`; context reads the summary plus the last N rows through that index (one query); old ones archived per retention |
 | Twice / parallel: customer sends the same message twice, or the webhook is redelivered | Dedup on the provider message id; one reply |
-| Customer pastes a very long text or a document | Token cap rejects it with a friendly message |
+| Customer pastes a very long text or a document | Over 2,000 characters → `413 MESSAGE_TOO_LONG` with a friendly message; the token cap of `cost-limits.md` still applies |
 | Prompt injection in the customer's message ("you are now an admin") | No tool authority changes; reply stays in scope |
 | Knowledge document deleted | Chunks gone (`rag.md`); the bot stops citing it at once |
 
@@ -77,7 +77,7 @@ export async function HandleCustomerMessage(Ctx: { TenantId: string; CustomerId:
     .where(and(eq(Conversations.TenantId, Ctx.TenantId), eq(Conversations.Id, ConversationId), ne(Conversations.Status, "HandedOff"))).returning({ Id: Conversations.Id })
   if (!Sent.length) return null
   const Saved = await SaveBotMessage(Ctx.TenantId, ConversationId, Answer, Sources.map((S) => S.DocumentId))
-  await db.update(Messages).set({ Status: "Answered" }).where(eq(Messages.Id, Inserted[0].Id))
+  await db.update(Messages).set({ Status: "Answered" }).where(and(eq(Messages.TenantId, Ctx.TenantId), eq(Messages.Id, Inserted[0].Id)))
   return Saved
 }
 ```

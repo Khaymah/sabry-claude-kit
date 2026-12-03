@@ -47,10 +47,10 @@
 |---|---|
 | Rename a column | Three deploys: add new + dual-write, backfill + read new, drop old. Never `RENAME COLUMN` while old code runs |
 | Change `integer` money to `bigint` minor units | New column, backfill with conversion, switch reads, drop old |
-| Add an enum value (text + `CHECK`) | Drop and re-add the `CHECK` with the new list in one migration; the code that writes the new value deploys after |
+| Add an enum value (text + `CHECK`) | Drop the old `CHECK` and add the new list as `NOT VALID` in one migration, then `VALIDATE CONSTRAINT` in the next (a plain `ADD CHECK` scans the whole table under an exclusive lock); the code that writes the new value deploys after |
 | Migration fails half-way | It ran in a transaction and rolled back (except `CONCURRENTLY` steps, which are separate and idempotent with `IF NOT EXISTS`) |
 | `lock_timeout` hit during deploy | The deploy stops, the old version keeps serving; retry off-peak |
-| 100×: a table of 50M rows | Every step concurrent or batched; no `ALTER` that rewrites the table (type changes, volatile defaults) |
+| 100×: a table of 50M rows | Every step concurrent or batched; no `ALTER` that rewrites the table (type changes, volatile defaults); the backfill walks the primary key 2,000 rows per statement (about 25k statements, each short), sleeping between batches when replicas lag |
 | Twice / parallel: two instances start and both try to migrate | Migrations run once from the deploy script, not on app boot; the migrator takes an advisory lock |
 
 ## Example — Standard, rename `Phone` → `PhoneNumber`

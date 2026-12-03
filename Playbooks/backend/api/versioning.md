@@ -40,8 +40,8 @@
 | Field becomes required in requests | Old clients get a server-side default where safe; otherwise new version |
 | New order status added | Old app versions receive it mapped to the closest known status, or the app shows a generic label |
 | Critical security fix requires breaking old apps | `MinVersion` raised immediately; the upgrade screen explains why |
-| App version header missing | Treated as older than any supported version: `426` with the upgrade details, never as the newest |
-| 100×: many app versions in the wild | Usage dashboard per version; support window enforced by `MinVersion` |
+| App version header missing or malformed (`99999.0.0`, `1.2.3-x`, 2 KB of text) | Treated as `0.0.0`, older than any supported version: `426` with the upgrade details, never as the newest |
+| 100×: 3,000 requests/s from many app versions | `GetSetting` reads the in-memory settings cache, so the gate adds no query; usage dashboard per version; support window enforced by `MinVersion` |
 | Twice / parallel: v1 and v2 write the same data | Both go through the same service and invariants; only shapes differ |
 
 ## Example — Standard, Bun + Hono
@@ -50,7 +50,8 @@
 export const AppVersionGate = createMiddleware<AppEnv>(async (c, Next) => {
   const Platform = c.req.header("X-App-Platform")
   if (Platform !== "ios" && Platform !== "android") return Next()
-  const Current = c.req.header("X-App-Version") ?? "0.0.0"
+  const Raw = c.req.header("X-App-Version") ?? ""
+  const Current = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(Raw) ? Raw : "0.0.0"
   const Minimum = GetSetting(`App.MinVersion.${Platform === "ios" ? "Ios" : "Android"}`)
   if (CompareSemver(Current, Minimum) < 0) {
     return c.json({ Success: false, Error: { Code: "APP_UPGRADE_REQUIRED", Message: T(c, "APP_UPGRADE_REQUIRED"), Details: { Minimum } } }, 426)
@@ -62,7 +63,7 @@ export const Deprecated = (Sunset: string) => createMiddleware(async (c, Next) =
   await Next()
   c.header("Deprecation", "true")
   c.header("Sunset", new Date(Sunset).toUTCString())
-  c.get("Log").info({ Route: c.req.routePath, AppVersion: c.req.header("X-App-Version") }, "deprecated route used")
+  c.get("Log").info({ Route: c.req.routePath, AppVersion: (c.req.header("X-App-Version") ?? "").slice(0, 20) }, "deprecated route used")
 })
 ```
 
@@ -70,6 +71,7 @@ export const Deprecated = (Sunset: string) => createMiddleware(async (c, Next) =
 
 - [ ] `[M]` The PR description lists any non-additive API change and its plan.
 - [ ] `[S]` An app version below the minimum gets 426 with the minimum in `Details`.
+- [ ] `[S]` A malformed or missing `X-App-Version` from a mobile platform gets 426, never a pass.
 - [ ] `[S]` Deprecated routes return `Deprecation` and `Sunset` headers and are logged per app version.
 - [ ] `[A]` Contract snapshot test for v1 passes after v2 changes.
 

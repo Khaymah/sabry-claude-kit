@@ -47,7 +47,7 @@
 | `OrderCancelled` arrives before `OrderCreated` is handled | Same aggregate is processed in `Sequence` order, so it cannot; across aggregates no order is assumed |
 | The transaction rolls back | The outbox row rolls back with it; no phantom email for an order that does not exist |
 | An old event is replayed after the code changed | The handler reads the payload's own facts and stays idempotent; it does not recompute from today's prices |
-| Data at 100×: millions of outbox rows | Index `(Status, AvailableAt)` partial on pending; delivered rows archived; the worker batches 100 per poll |
+| Data at 100×: millions of outbox rows, 500 events/s | Partial indexes on pending rows only (`(AvailableAt, Sequence)` for the poll, `(AggregateId, Sequence)` for the `NOT EXISTS` ordering check), so `Done` rows cost nothing; delivered rows archived; the worker batches 100 per poll |
 | Twice / parallel: events delivered twice, or two workers poll at once | `SKIP LOCKED` stops the second claim; if still delivered twice, `ProcessedEvents` unique `(EventId, Handler)` stops the second effect |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -63,7 +63,10 @@ export const Outbox = pgTable("Outbox", {
   Status: text("Status").notNull().default("Pending"),
   Attempts: integer("Attempts").notNull().default(0),
   AvailableAt: timestamp("AvailableAt", { withTimezone: true }).notNull().defaultNow(),
-})
+}, (T) => [
+  index("OutboxDue").on(T.AvailableAt, T.Sequence).where(sql`"Status" = 'Pending'`),
+  index("OutboxAggregatePending").on(T.AggregateId, T.Sequence).where(sql`"Status" = 'Pending'`),
+])
 
 export const ProcessedEvents = pgTable("ProcessedEvents", {
   EventId: uuid("EventId").notNull(),
