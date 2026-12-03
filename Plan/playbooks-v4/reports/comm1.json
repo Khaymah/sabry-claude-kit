@@ -1,0 +1,283 @@
+{
+ "files": [
+  {
+   "path": "domains/commerce/catalog-categories-attributes.md",
+   "lines": 146,
+   "keywords": [
+    "product categories",
+    "category tree store",
+    "product attributes",
+    "attribute values dropdown",
+    "product specifications",
+    "required attributes",
+    "primary category",
+    "اقسام المنتجات",
+    "مواصفات المنتج",
+    "خصائص المنتج",
+    "تصنيفات المتجر"
+   ],
+   "situation": "Store categories, specs/attributes per category, dropdown values instead of free text, required specs before publishing, duplicate colour names"
+  },
+  {
+   "path": "domains/commerce/product-search-facets.md",
+   "lines": 112,
+   "keywords": [
+    "facet counts",
+    "product filters counts",
+    "disjunctive facets",
+    "filter by brand size",
+    "in stock filter",
+    "price range filter",
+    "category filters slow",
+    "فلتر المنتجات",
+    "فلتر بالماركه",
+    "عدد المنتجات جنب الفلتر",
+    "فلتر المقاس واللون"
+   ],
+   "situation": "Filter sidebar with counts per value, multi-select brands, size plus in stock, \"ticking Red hid other colours\", slow filter queries"
+  },
+  {
+   "path": "domains/commerce/channel-inventory-sync.md",
+   "lines": 132,
+   "keywords": [
+    "multichannel inventory",
+    "sync stock to noon",
+    "amazon jumia stock sync",
+    "marketplace order import",
+    "channel oversell",
+    "stock push marketplace",
+    "sell on noon and website",
+    "مزامنه المخزون",
+    "نون وامازون",
+    "اتباع علي نون وهو خلصان",
+    "ربط المتجر بنون"
+   ],
+   "situation": "Same stock sold on our site and Noon/Amazon/Jumia/Facebook: pushing quantities, importing channel orders, oversold marketplace orders, sync lag"
+  },
+  {
+   "path": "domains/commerce/pre-orders-backorders.md",
+   "lines": 128,
+   "keywords": [
+    "pre-order",
+    "preorder",
+    "backorder",
+    "sell out of stock",
+    "expected ship date",
+    "pre-order limit",
+    "allocate incoming stock",
+    "حجز مسبق",
+    "اطلب قبل ما يوصل",
+    "بيع والمنتج خلصان",
+    "طلب مسبق"
+   ],
+   "situation": "Pre-orders before launch or backorders after stock runs out: cap on units, expected date, who gets the first units on arrival, delays, COD on pre-orders"
+  },
+  {
+   "path": "domains/commerce/bundles-kits.md",
+   "lines": 123,
+   "keywords": [
+    "product bundle price",
+    "bundle partial return",
+    "bundle vat allocation",
+    "kit components refund",
+    "mix and match box",
+    "build your own box",
+    "bundle discount stacking",
+    "باكدج",
+    "عرض 3 قطع",
+    "بوكس مجمع",
+    "مرتجع قطعه من الباكدج"
+   ],
+   "situation": "Bundles sold at one price: splitting the price across components, VAT when components differ, returning one item of a bundle, mix-and-match boxes, editing bundle contents"
+  },
+  {
+   "path": "domains/commerce/flash-sales.md",
+   "lines": 125,
+   "keywords": [
+    "flash sale",
+    "limited time deal",
+    "limited units sale price",
+    "white friday",
+    "countdown sale",
+    "per customer limit",
+    "sale traffic spike",
+    "bot buyers",
+    "عرض لمده ساعه",
+    "فلاش سيل",
+    "الوايت فرايداي",
+    "عرض لعدد محدود"
+   ],
+   "situation": "Flash sale with a unit cap and countdown: exactly N units at the sale price, max per customer, start/end at the exact minute, traffic spike, bots and fake COD orders"
+  },
+  {
+   "path": "domains/commerce/checkout-tax-shipping-totals.md",
+   "lines": 110,
+   "keywords": [
+    "order total calculation",
+    "vat on discount",
+    "prices include vat",
+    "shipping vat",
+    "cod fee",
+    "free shipping threshold",
+    "gift card vat",
+    "checkout totals mismatch",
+    "حساب اجمالي الطلب",
+    "الاسعار شامله الضريبه",
+    "مصاريف الشحن والضريبه",
+    "رسوم الدفع عند الاستلام"
+   ],
+   "situation": "How the order total is built: discounts, governorate shipping, COD fee, VAT inclusive or exclusive, gift card or credit on the same order, one-piastre differences"
+  },
+  {
+   "path": "domains/commerce/guest-checkout.md",
+   "lines": 101,
+   "keywords": [
+    "guest checkout",
+    "order without account",
+    "track order without login",
+    "find my order",
+    "order lookup phone",
+    "claim guest orders",
+    "guest cod fake orders",
+    "شراء بدون حساب",
+    "اطلب من غير تسجيل",
+    "تتبع الطلب برقم الموبايل"
+   ],
+   "situation": "Buying without an account: guest tracking link, find my order by number and phone, OTP for guest COD, attaching guest orders to an account later safely"
+  },
+  {
+   "path": "domains/commerce/split-shipments-fulfilment.md",
+   "lines": 116,
+   "keywords": [
+    "split shipment",
+    "partial shipment",
+    "partial fulfilment",
+    "order shipped in two parcels",
+    "cod split parcels",
+    "shipped quantity",
+    "partial cancel unshipped",
+    "الطلب اتشحن علي مرتين",
+    "شحنه جزئيه",
+    "طرد تاني"
+   ],
+   "situation": "One order shipped in several parcels: shipped quantities per line, order status from parcels, COD amount split across parcels, refused second parcel, cancelling unshipped items"
+  },
+  {
+   "path": "domains/commerce/order-invoices.md",
+   "lines": 125,
+   "keywords": [
+    "order invoice",
+    "invoice for online order",
+    "cod invoice timing",
+    "tax invoice company",
+    "invoice pdf download",
+    "e-receipt online store",
+    "issue invoice twice",
+    "فاتوره الطلب",
+    "فاتوره ضريبيه للطلب",
+    "فاتوره برقم ضريبي",
+    "فاتوره الدفع عند الاستلام"
+   ],
+   "situation": "Turning orders into tax invoices: when to issue for COD vs prepaid, B2B tax id vs B2C e-receipt, PDF download, changes after issue, returns as credit notes"
+  },
+  {
+   "path": "domains/commerce/customer-accounts.md",
+   "lines": 115,
+   "keywords": [
+    "customer account",
+    "storefront login",
+    "customer phone otp login",
+    "address book default",
+    "my orders list",
+    "cod refusal block",
+    "customer account deletion",
+    "حسابي",
+    "تسجيل دخول العميل",
+    "عناوين العميل",
+    "العميل رافض الاستلام"
+   ],
+   "situation": "Shopper accounts on the store: phone OTP login, customers separate from staff, address book with default, my orders, blocking COD after refusals, deleting an account with orders"
+  },
+  {
+   "path": "domains/commerce/store-credit.md",
+   "lines": 128,
+   "keywords": [
+    "store credit",
+    "refund as store credit",
+    "credit balance customer",
+    "goodwill credit",
+    "promotional credit expiry",
+    "pay with store credit",
+    "credit refund cod",
+    "رصيد المتجر",
+    "رصيد في المحفظه للعميل",
+    "استرجاع كرصيد",
+    "رصيد هديه بينتهي"
+   ],
+   "situation": "Store credit balance: refunds as credit, goodwill and expiring promotional credit, paying part of an order with credit, refunds and COD refusals on credit-paid orders"
+  },
+  {
+   "path": "domains/commerce/subscription-boxes.md",
+   "lines": 124,
+   "keywords": [
+    "subscription box",
+    "recurring orders",
+    "monthly box",
+    "skip delivery",
+    "pause subscription",
+    "subscription cutoff",
+    "refill subscription",
+    "duplicate subscription box",
+    "اشتراك شهري بوكس",
+    "توصيل كل شهر",
+    "تخطي الشحنه",
+    "ايقاف الاشتراك"
+   ],
+   "situation": "Boxes or refills shipped every week or month: one order per cycle, skip/pause/swap before cutoff, failed card renewals, COD subscriptions, out-of-stock items, missed cycles"
+  },
+  {
+   "path": "domains/commerce/multi-store-multi-currency.md",
+   "lines": 117,
+   "keywords": [
+    "multi store",
+    "multiple storefronts",
+    "multi currency prices",
+    "price list per currency",
+    "usd prices store",
+    "currency switch cart",
+    "exchange rate repricing",
+    "store per country",
+    "اكتر من متجر",
+    "اسعار بالدولار",
+    "عمله تانيه",
+    "متجر للخليج"
+   ],
+   "situation": "Several storefronts or currencies under one company: store from the domain, price list per currency, exchange-rate changes, coupons per currency, reports across currencies"
+  },
+  {
+   "path": "domains/commerce/product-feeds-seo.md",
+   "lines": 114,
+   "keywords": [
+    "google merchant feed",
+    "product feed",
+    "facebook catalog feed",
+    "shopping feed price mismatch",
+    "merchant center disapproved",
+    "sale price effective date",
+    "product slug redirect",
+    "discontinued product seo",
+    "فيد جوجل ميرشانت",
+    "كتالوج فيسبوك",
+    "المنتجات مرفوضه في جوجل"
+   ],
+   "situation": "Google Merchant/Facebook catalog feeds: price mismatch disapprovals, availability, sale dates, variants as items, renamed or discontinued product URLs"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "COD path through the order state map: the base map has Pending -> Paid/Cancelled only; split-shipments-fulfilment and order-invoices rely on the COD confirmation path (Pending -> Processing after confirmation) that the other group's new domains/commerce/cod-order-confirmation.md defines, so they assume that file lands.",
+  "Tax facts written as accountant-confirmed dated settings, not facts: tax point for prepaid pre-orders and COD invoices, VAT on shipping/COD fees, gift card sale vs redemption VAT, promotional store credit VAT, B2B tax registration number length.",
+  "Legal facts left to the owner's lawyer: whether refund store credit may expire, price-change notice for subscriptions, delay/cancel wording for late pre-orders.",
+  "Examples use StockLevels.ProductId as the variant id (the alias used in inventory/multi-warehouse-allocation.md); inventory/reservations.md itself names it ProductId."
+ ]
+}
