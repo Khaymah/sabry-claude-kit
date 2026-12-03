@@ -1,0 +1,379 @@
+{
+ "files": [
+  {
+   "path": "domains/crm/lead-capture-forms.md",
+   "lines": 112,
+   "keywords": [
+    "lead capture form",
+    "website contact form leads",
+    "landing page form",
+    "embed form snippet",
+    "utm tracking leads",
+    "form spam bots",
+    "honeypot turnstile form",
+    "فورم الموقع",
+    "الليدز من الموقع",
+    "سبام في الفورم"
+   ],
+   "situation": "A form on our website or landing page should create leads in the CRM; UTM source, spam bots, the same person submitting twice"
+  },
+  {
+   "path": "domains/crm/lead-assignment.md",
+   "lines": 121,
+   "keywords": [
+    "lead assignment rules",
+    "claim lead from pool",
+    "speed to lead",
+    "lead response time",
+    "reassign uncontacted lead",
+    "sticky lead owner",
+    "two reps same lead",
+    "توزيع الليدز",
+    "مين ياخد الليد",
+    "الليد محدش كلمه",
+    "سرعه الرد علي الليد"
+   ],
+   "situation": "Who gets each new lead: pool claim, rules, round-robin with caps, rotating a lead nobody called within 15 minutes, returning customers to their old rep"
+  },
+  {
+   "path": "domains/crm/call-logs-telephony.md",
+   "lines": 107,
+   "keywords": [
+    "call logs",
+    "cloud pbx integration",
+    "call center webhook",
+    "click to call",
+    "missed call callback",
+    "call recording",
+    "screen pop caller",
+    "تسجيل المكالمات",
+    "المكالمات الفايته",
+    "السنترال",
+    "كول سنتر"
+   ],
+   "situation": "Logging sales and support calls from a PBX or call center, click-to-call, missed calls that need a callback, call recordings on the customer timeline"
+  },
+  {
+   "path": "domains/crm/whatsapp-sales-inbox.md",
+   "lines": 109,
+   "keywords": [
+    "whatsapp sales inbox",
+    "shared whatsapp number",
+    "click to whatsapp ads",
+    "assign whatsapp chat",
+    "whatsapp follow up template",
+    "reps personal whatsapp",
+    "البيع علي الواتساب",
+    "واتساب السيلز",
+    "رقم واتساب الشركه",
+    "محادثات الواتساب"
+   ],
+   "situation": "Sales reps selling over a shared company WhatsApp number from the CRM: chat ownership, Click-to-WhatsApp ads, follow-ups after 24 hours, opt-outs"
+  },
+  {
+   "path": "domains/crm/deal-forecasting.md",
+   "lines": 114,
+   "keywords": [
+    "sales forecast",
+    "weighted pipeline",
+    "forecast categories commit",
+    "expected close date",
+    "forecast snapshot",
+    "deal slippage",
+    "forecast accuracy",
+    "توقعات المبيعات",
+    "هنقفل كام الشهر",
+    "الفوركاست"
+   ],
+   "situation": "How much will we close this month or quarter: weighted pipeline, commit vs best case, manager calls, which deals slipped since last week"
+  },
+  {
+   "path": "domains/crm/customer-360.md",
+   "lines": 109,
+   "keywords": [
+    "customer 360",
+    "customer profile page",
+    "all customer data one screen",
+    "customer overview",
+    "lifetime value",
+    "mask phone numbers reps",
+    "customer summary",
+    "ملف العميل",
+    "كل حاجه عن العميل",
+    "شاشه العميل"
+   ],
+   "situation": "One screen with everything about a customer (deals, orders, balance, tickets, calls, consent) that stays fast for big accounts and hides what a rep may not see"
+  },
+  {
+   "path": "domains/crm/contract-renewals.md",
+   "lines": 117,
+   "keywords": [
+    "contract renewal",
+    "renewal opportunity",
+    "auto renew notice period",
+    "contract end date",
+    "price uplift renewal",
+    "churn renewal rate",
+    "تجديد العقد",
+    "العقد بيخلص امتي",
+    "تجديد تلقائي",
+    "زياده السعر عند التجديد"
+   ],
+   "situation": "Customer contracts that renew yearly or monthly: renewal deals before the end date, auto-renewal unless notice, price increase, churn reports"
+  },
+  {
+   "path": "domains/crm/territories-teams.md",
+   "lines": 114,
+   "keywords": [
+    "sales territories",
+    "sales teams hierarchy",
+    "rep sees own customers",
+    "team leader visibility",
+    "territory by governorate",
+    "territory realignment",
+    "crm visibility rules",
+    "كل سيلز يشوف عملاءه",
+    "مناطق البيع",
+    "تيم ليدر يشوف فريقه"
+   ],
+   "situation": "Sales teams and territories: each rep sees only their own customers, leaders see their team, managers see all under them, redrawing territories"
+  },
+  {
+   "path": "domains/crm/nps-feedback.md",
+   "lines": 108,
+   "keywords": [
+    "nps survey",
+    "net promoter score",
+    "customer feedback survey",
+    "detractors follow up",
+    "survey link token",
+    "survey fatigue throttle",
+    "تقييم العملاء",
+    "ترشحنا لصاحبك",
+    "استبيان رضا العملاء",
+    "مقياس nps"
+   ],
+   "situation": "Periodic NPS surveys to customers by email, SMS or WhatsApp, a correct score per team, calling back unhappy customers, not surveying the same person too often"
+  },
+  {
+   "path": "domains/crm/complaints.md",
+   "lines": 112,
+   "keywords": [
+    "customer complaints",
+    "complaint handling",
+    "complaint about employee",
+    "complaint root cause",
+    "complaint compensation",
+    "consumer protection complaint",
+    "complaint deadline",
+    "شكوي",
+    "شكاوي العملاء",
+    "جهاز حمايه المستهلك",
+    "تعويض العميل"
+   ],
+   "situation": "Formal customer complaints with deadlines, an owner who is not the person complained about, root cause, compensation approval and regulator escalation"
+  },
+  {
+   "path": "domains/crm/field-sales-visits.md",
+   "lines": 124,
+   "keywords": [
+    "field sales visits",
+    "check in gps",
+    "medical rep visits",
+    "visit plan route",
+    "out of range check in",
+    "offline visit sync",
+    "fake location",
+    "زيارات المندوبين",
+    "المندوب يعمل تشيك ان",
+    "زياره دكتور",
+    "خطه الزيارات"
+   ],
+   "situation": "Field reps visiting customers (doctors, pharmacies, shops) with GPS check-in and check-out, daily plans, offline visits, catching check-ins from home"
+  },
+  {
+   "path": "domains/crm/marketing-journeys.md",
+   "lines": 108,
+   "keywords": [
+    "marketing automation",
+    "drip sequence",
+    "customer journey",
+    "nurture emails",
+    "workflow automation crm",
+    "welcome series",
+    "frequency cap",
+    "quiet hours marketing",
+    "رسايل اوتوماتيك",
+    "حمله تلقائيه",
+    "سلسله رسايل"
+   ],
+   "situation": "Automated sequences: welcome message, then email after two days, then a task for sales; goals and exits, edits while people are inside, no messages at 3 a.m."
+  },
+  {
+   "path": "domains/crm/consent-unsubscribes.md",
+   "lines": 97,
+   "keywords": [
+    "consent duplicate contacts",
+    "consent after merge",
+    "rep cannot grant consent",
+    "unsubscribe by phone number",
+    "do not contact complaint",
+    "delayed consent grant",
+    "consent inheritance",
+    "مش عايز رسايل",
+    "العميل طلب وقف الرسايل",
+    "موافقه بعد الدمج"
+   ],
+   "situation": "CRM side of marketing consent on top of the messaging consent gate: a STOP that must cover duplicate and merged contacts with the same phone, reps who record opt-outs but may not grant consent, complaints marked do-not-contact, delayed form grants"
+  },
+  {
+   "path": "domains/support/sla-policies.md",
+   "lines": 106,
+   "keywords": [
+    "sla policy",
+    "first response target",
+    "next response sla",
+    "resolution target",
+    "vip sla",
+    "sla by channel",
+    "sla compliance report",
+    "سياسه sla",
+    "وقت الرد علي التذاكر",
+    "اتفاقيه مستوي الخدمه"
+   ],
+   "situation": "Which SLA a ticket gets (VIP, contract, channel, priority), first and next response and resolution targets, policy changes that must not rewrite old tickets"
+  },
+  {
+   "path": "domains/support/knowledge-base.md",
+   "lines": 102,
+   "keywords": [
+    "knowledge base",
+    "help center articles",
+    "faq articles",
+    "internal articles agents",
+    "article search arabic",
+    "was this helpful",
+    "ticket deflection",
+    "مركز المساعده",
+    "مقالات المساعده",
+    "الاسئله الشائعه"
+   ],
+   "situation": "A help center with Arabic and English articles, internal-only articles, search, article suggestions before opening a ticket, helpful votes"
+  },
+  {
+   "path": "domains/support/live-chat-widget.md",
+   "lines": 113,
+   "keywords": [
+    "live chat widget",
+    "website chat bubble",
+    "anonymous visitor chat",
+    "chat offline form",
+    "chat flood spam",
+    "verify logged in visitor",
+    "chat transcript email",
+    "شات لايف",
+    "شات علي الموقع",
+    "كلمنا لايف"
+   ],
+   "situation": "A live chat bubble on the website: anonymous visitors, recognising logged-in customers, no agents online, flooding and script injection through chat"
+  },
+  {
+   "path": "domains/support/macros-canned-replies.md",
+   "lines": 111,
+   "keywords": [
+    "canned replies",
+    "macros helpdesk",
+    "saved replies shortcut",
+    "reply templates placeholders",
+    "macro actions status tags",
+    "personal macros",
+    "ردود جاهزه",
+    "رد جاهز",
+    "قوالب الردود",
+    "ماكرو الردود"
+   ],
+   "situation": "Saved replies agents insert with a shortcut, placeholders like the customer's name, macros that also change status or tags, personal vs team macros"
+  },
+  {
+   "path": "domains/support/ticket-routing.md",
+   "lines": 108,
+   "keywords": [
+    "ticket routing",
+    "assign tickets to agents",
+    "skills based routing",
+    "agent capacity",
+    "agent availability",
+    "overflow queue",
+    "chat routing",
+    "توزيع التذاكر",
+    "الايجنت المتاح",
+    "توزيع الشات علي الموظفين"
+   ],
+   "situation": "Pushing tickets and chats to the next available agent with the right skills and free capacity, queues, overflow, agents going offline with open chats"
+  },
+  {
+   "path": "domains/support/csat-surveys.md",
+   "lines": 102,
+   "keywords": [
+    "csat survey",
+    "rate support",
+    "ticket satisfaction rating",
+    "agent csat score",
+    "rating after chat",
+    "exclude unfair rating",
+    "قيم الخدمه",
+    "تقييم الدعم الفني",
+    "تقييم الموظف",
+    "رضا العميل عن التذكره"
+   ],
+   "situation": "Rating support after a ticket is solved or a chat ends: one survey per solve, mail scanners, agent and team scores, bad ratings follow-up"
+  },
+  {
+   "path": "domains/support/omnichannel-inbox.md",
+   "lines": 109,
+   "keywords": [
+    "omnichannel inbox",
+    "unified inbox",
+    "whatsapp email messenger instagram support",
+    "reply same channel",
+    "channel disconnected",
+    "customer across channels",
+    "كل الرسايل في مكان واحد",
+    "انبوكس موحد",
+    "رسايل فيسبوك وانستجرام",
+    "الدعم علي كل القنوات"
+   ],
+   "situation": "One support inbox for email, WhatsApp, Messenger, Instagram, chat, forms and calls; matching the customer across channels and replying on the right one"
+  },
+  {
+   "path": "domains/support/escalations.md",
+   "lines": 119,
+   "keywords": [
+    "ticket escalation",
+    "escalate to tier 2",
+    "escalate to engineering",
+    "handover note",
+    "customer asks for manager",
+    "tickets bouncing between teams",
+    "link bug to tickets",
+    "تصعيد التذكره",
+    "حول للمستوي التاني",
+    "عايز اكلم المدير"
+   ],
+   "situation": "Escalating a ticket to tier 2, another team, engineering or a supervisor with a handover note, without restarting SLA or bouncing between teams"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "domains/crm/sales-commissions",
+   "why": "Already covered by domains/hr/bonuses-commissions.md (commission plans on collected invoices, tiers, splits, approval, clawback as a negative award in a later period, statements per salesperson) together with domains/crm/sales-targets.md (append-only SalesCredits per rep, period close, negative credits on refund); a CRM file would repeat both."
+  }
+ ],
+ "unsure": [
+  "crm/consent-unsubscribes was narrowed to CRM-only rules after domains/messaging/consent-quiet-hours.md appeared concurrently; it reuses that file's Consents table and adds IdentifierValue, Source, Evidence, RecordedBy and CreatedAt columns, which the messaging file does not list.",
+  "Google Play's current restriction on reading the phone call log (call-logs-telephony), Meta's coexistence rules for one number in the WhatsApp Business app plus Cloud API (whatsapp-sales-inbox) and the Messenger/Instagram human-agent window (omnichannel-inbox) are written as 'confirm the current policy', not as facts.",
+  "Sector complaint deadlines (consumer protection, CBE, NTRA, FRA) and whether a reminder before auto-renewal is legally required are left to dated LegalRules rows confirmed by the owner's lawyer.",
+  "Out-of-scope CRM ids return 404 (scoped-access convention) while sales-targets.md answers 403 for a same-tenant peer's numbers; the new files follow 404.",
+  "The new support files use Tickets.ContactId (CRM link) next to helpdesk-tickets.md's RequesterId (portal user); a project with only RequesterId maps one to the other."
+ ]
+}
