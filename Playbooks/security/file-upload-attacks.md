@@ -2,7 +2,7 @@
 
 - **Situation:** someone uploads a file meant to hurt us, not just the wrong type: image decompression bombs, a 100,000 × 100,000 PNG, SVG or HTML with scripts, polyglot files, PDFs with JavaScript, Office files with macros, XML entity attacks in DOCX/XLSX/SVG, a filename that breaks headers, re-uploading different content after the server checked it, "serve user files safely".
 - **Skip when:** the app takes no uploads. The upload flow, presigned URLs, content-type detection, size limits, EXIF and malware scanning: `backend/files/uploads.md`; archives and zip slip: `security/path-traversal-zip-slip.md`; spreadsheet formulas: `backend/files/import-export.md`.
-- **Decision:** every parser that touches an uploaded file runs in a background job with pixel, page and time limits and external entities disabled; the checked bytes are the served bytes (copied to a server-owned key after verification); user files are served from a separate cookieless domain with `nosniff`, a `sandbox` CSP and `attachment` for anything but raster images.
+- **Decision:** every parser that touches an uploaded file runs in a background job with pixel, page and time limits and external entities disabled; the checked bytes are the served bytes (copied to a server-owned key after verification); user files are served from a separate cookieless domain with `nosniff`, a `sandbox` CSP and `attachment` for anything but raster images. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -68,7 +68,7 @@ export async function ProcessImage(Input: Buffer) {
   return Image.rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
 }
 
-const Unsafe = /[\u0000-\u001f\u007f"\\/‪-‮⁦-⁩]/g
+const Unsafe = /[\u0000-\u001f\u007f"\\/\u202a-\u202e\u2066-\u2069]/g
 
 export function SafeFileName(Name: string) {
   const Clean = Name.normalize("NFC").replace(Unsafe, "").trim().slice(0, 200)

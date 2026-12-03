@@ -1,8 +1,8 @@
 # Dependencies and supply chain
 
 - **Situation:** adding an npm package, `bun install` in CI, lockfile changes in a PR, `postinstall` scripts, `bun audit` or Dependabot alerts, "a popular package was compromised", typosquatting, private `@company/*` packages, Docker base images, GitHub Actions versions.
-- **Skip when:** never for a project with dependencies. The CI pipeline itself (frozen install, pinned actions, deploy): `devops/ci-cd.md`.
-- **Decision:** the lockfile is committed and installed frozen everywhere; dependency install scripts run only for packages named in `trustedDependencies`; a new direct dependency is a reviewed decision; updates arrive as grouped PRs after a release-age cooldown; CI fails on high or critical advisories in production dependencies; base images and actions are pinned by digest or SHA.
+- **Skip when:** never for a project with dependencies. When to add a package, the update flow, majors, the severity clock, licences and the advisory log: `practices/dependency-management.md` (this file owns the controls it relies on); the CI pipeline itself: `devops/ci-cd.md`.
+- **Decision:** the lockfile is committed and installed frozen everywhere; dependency install scripts run only for packages named in `trustedDependencies`; a new direct dependency is a reviewed decision; updates arrive as grouped PRs after a release-age cooldown; CI fails on high or critical advisories in production dependencies; base images and actions are pinned by digest or SHA. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -18,14 +18,14 @@
 
 - `bun.lock` is committed; CI and production use `bun install --frozen-lockfile`; a PR that changes the lockfile without a matching `package.json` change is questioned in review.
 - Bun does not run dependency lifecycle scripts unless the package is in `trustedDependencies` (or Bun's own default list); add a package there only after reading its script. npm and pnpm projects use `--ignore-scripts` plus an explicit allowlist (`pnpm.onlyBuiltDependencies`).
-- `bun audit` runs in CI; a high or critical advisory in a production dependency fails the build unless an entry in an accepted-risk file names it, the reason and an expiry date.
+- `bun audit` runs in CI; a high or critical advisory fails the build unless the project's advisory log names it with the reason and a review date (`practices/dependency-management.md`, which also sets the fix deadlines).
 - Exact versions for direct dependencies of auth, crypto, payment and parsing code; ranges elsewhere are frozen by the lockfile anyway.
 - Never `curl | sh`, `npx some-cli@latest` or a floating `latest` tag in CI or Dockerfiles.
 - Libraries do not replace edge validation: input from users is still bounded and schema-checked before it reaches a parser package (YAML, XML, markdown, images).
 
 ### Standard — adds
 
-- A new direct dependency needs a one-line justification in the PR: what it replaces, weekly downloads, age, last release, maintainer count, install scripts, size; rung 3 or 4 of the ladder (standard library, installed dependency) is checked first.
+- A new direct dependency passes the checks in `practices/dependency-management.md` (platform first, maintained, downloads, licence); the supply-chain part checked here is its exact name, age, maintainer count and install scripts.
 - Updates arrive through Renovate or Dependabot, grouped weekly, with a minimum release age of 3 days (`bunfig.toml` `[install] minimumReleaseAge` in seconds on Bun versions that support it; Renovate `minimumReleaseAge` otherwise). Security fixes skip the cooldown after a human looks.
 - Private scopes are pinned to the private registry (`bunfig.toml` `[install.scopes]`), so `@company/utils` is never resolved from the public registry (dependency confusion).
 - Docker base images pinned by digest (`oven/bun:1.2.x@sha256:…`), updated by the same bot; GitHub Actions pinned to a commit SHA (`devops/ci-cd.md`).
@@ -43,9 +43,9 @@
 |---|---|
 | Attacker publishes a compromised patch release of a popular dependency with a `postinstall` that steals tokens | Cooldown keeps it out for 3 days; even if installed, its script does not run because it is not in `trustedDependencies` |
 | PR adds `expresss` or `lodahs` (typosquat) | Caught by the new-dependency review (age, downloads, name); rejected |
-| Lockfile diff where a package resolves to a tarball URL on an unknown host | CI fails: resolved sources must be the configured registries |
-| Critical advisory in a transitive dependency with no fixed parent release | `overrides` to the patched version, tests run; if none exists, accepted-risk entry with expiry and a mitigation note |
-| Advisory only in a devDependency used by the test runner | Reported but not blocking production deploys; fixed in the next weekly update |
+| Lockfile diff where a package resolves to a tarball URL on an unknown host | A CI step that lists resolved hosts in `bun.lock` (a `grep` or `lockfile-lint`) fails: resolved sources must be the configured registries |
+| Critical advisory in a transitive dependency with no fixed parent release | `overrides` to the patched version, tests run; if none exists, an advisory-log entry with a review date and a mitigation note |
+| Advisory only in a devDependency used by the test runner | Fails the audit like any other; when the code never ships to production, an advisory-log entry with the reason and a review date unblocks it, and it is fixed in the next weekly update |
 | `@company/utils` exists privately and someone publishes `@company/utils` publicly | The scope is bound to the private registry; the public one is never fetched |
 | Data at 100×: monorepo with 1,500 transitive packages and 40 update PRs a week | Grouped weekly PRs per ecosystem; audit uses the CI cache and finishes in under a minute |
 | Twice / parallel: two update PRs both rewrite the lockfile | The second is rebased; CI runs `--frozen-lockfile` on the merged result (merge queue), never on a stale lockfile |
@@ -83,9 +83,9 @@ company = { url = "https://npm.company.internal/", token = "$NPM_TOKEN" }
       - run: bun pm untrusted
 ```
 
-Versions above are illustrative; keep the project's. `bun pm untrusted` lists packages whose scripts were blocked, so a reviewer sees any new one. The registry token comes from CI secrets, never committed (`security/secrets.md`). Check that the installed Bun version supports each `bunfig.toml` key before relying on it.
+Versions above are illustrative; keep the project's. `bun pm untrusted` lists packages whose scripts were blocked, so a reviewer sees any new one. The registry token comes from CI secrets, never committed (`security/secrets.md`). Check that the installed Bun version supports each `bunfig.toml` key (`minimumReleaseAge` is recent) and each `bun audit` flag (`bun audit --help`) before relying on it; on an older Bun, keep the cooldown in Renovate only.
 
-Other stacks: npm `npm ci --ignore-scripts` plus `npm audit --omit=dev --audit-level=high`; pnpm `pnpm install --frozen-lockfile` with `onlyBuiltDependencies` and `minimumReleaseAge`; Python `pip install --require-hashes -r requirements.txt` and `pip-audit`.
+Other stacks: npm `npm ci --ignore-scripts` plus `npm audit --audit-level=high`; pnpm `pnpm install --frozen-lockfile` with `onlyBuiltDependencies` and `minimumReleaseAge`; Python `pip install --require-hashes -r requirements.txt` and `pip-audit`.
 
 ## Verify
 

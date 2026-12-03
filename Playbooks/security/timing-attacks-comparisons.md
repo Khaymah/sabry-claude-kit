@@ -2,7 +2,7 @@
 
 - **Situation:** comparing a token, signature, API key, OTP or CSRF token; `===` on a secret; "user enumeration" through response time or different messages; sign-up says "email already registered"; forgot-password reveals which emails exist; a pentest finding about timing or enumeration.
 - **Skip when:** the code compares no secrets and no endpoint answers differently for existing and missing accounts (rare). Password hashing itself: `security/password-storage-hashing.md`; webhook signatures: `security/incoming-webhook-verification.md`.
-- **Decision:** a secret presented by a client is either hashed and looked up by its hash through a unique index, or compared with `timingSafeEqual` on equal-length digests; endpoints that touch accounts give the same status, body and roughly the same time whether the account exists or not, with slow work moved to a job.
+- **Decision:** a secret presented by a client is either hashed and looked up by its hash through a unique index, or compared with `timingSafeEqual` on equal-length digests; endpoints that touch accounts give the same status, body and roughly the same time whether the account exists or not, with slow work moved to a job. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -21,7 +21,7 @@
 - Empty expected value is a configuration error: a missing secret fails at boot (`security/secrets.md`); a comparison of two empty buffers must never return "valid".
 - For variable-length secrets compared directly (a static shared key), compare `HMAC(K, A)` with `HMAC(K, B)`, so lengths are equal and nothing about the secret's length leaks.
 - Sign-in with an unknown identifier runs a dummy password verify with the same parameters and returns the same `401 AUTH_INVALID` body.
-- Forgot-password, magic-link and resend-verification answer `202` with the same body for every well-formed address; the email is sent from a job.
+- Forgot-password, magic-link and resend-verification answer the same status and body for every well-formed address (`200` per `backend/auth/password-reset.md`, or the project's own); the email is sent from a job.
 - Lookups include the tenant: a token for tenant A presented on tenant B's route finds nothing and gets the same `401` as an invalid token.
 - Inputs are bounded at the edge (token length, character set) → `400` for malformed, so garbage never reaches a hash or a query.
 
@@ -44,7 +44,7 @@
 | Signature header shorter or longer than the expected digest | `401`, no exception: length checked before `timingSafeEqual` |
 | Expected secret missing from config (empty string) | The app refused to boot; at runtime an empty expected value is treated as invalid, never as a match |
 | Hex signature in uppercase | Decoded to bytes first, then compared; case does not matter |
-| Password reset for `unknown@x.com` vs `known@x.com` | Same `202`, same body, same median time (email sent by a job in both cases, the unknown one sends nothing) |
+| Password reset for `unknown@x.com` vs `known@x.com` | Same `200`, same body, same median time (email sent by a job in both cases, the unknown one sends nothing) |
 | Sign-in for unknown vs known email with wrong password | Same `401 AUTH_INVALID` and times within a few ms thanks to the dummy verify |
 | Attacker guesses an API key byte by byte measuring response time | Lookup is by hash of the whole key; time does not depend on how many bytes match |
 | Cross-tenant: a valid invite token of tenant A used on tenant B's accept route | Lookup by `(TenantId, TokenHash)` finds nothing → same `401` as an invalid token |
@@ -75,7 +75,7 @@ export async function RedeemInvite(TenantId: string, RawToken: string) {
   if (!Token.success) throw new AppError("VALIDATION_FAILED", 400)
   const [Row] = await db.update(Invites)
     .set({ UsedAt: new Date() })
-    .where(and(eq(Invites.TenantId, TenantId), eq(Invites.TokenHash, Sha256(Token.data)), isNull(Invites.UsedAt), gt(Invites.ExpiresAt, new Date())))
+    .where(and(eq(Invites.TenantId, TenantId), eq(Invites.TokenHash, Sha256(Token.data)), isNull(Invites.UsedAt), gt(Invites.ExpiresAt, sql`now()`)))
     .returning({ Id: Invites.Id, Email: Invites.Email, Role: Invites.Role })
   if (!Row) throw new AppError("AUTH_INVALID", 401)
   return Row
@@ -84,7 +84,7 @@ export async function RedeemInvite(TenantId: string, RawToken: string) {
 AuthRoutes.post("/password/forgot", zValidator("json", z.object({ Email: z.email().max(254) })), async (C) => {
   const { Email } = C.req.valid("json")
   await Boss.send("Auth.SendResetIfExists", { TenantId: C.get("TenantId"), Email: NormalizeEmail(Email) })
-  return C.json({ Message: "If this address has an account, a reset link is on its way." }, 202)
+  return C.json({ Success: true, Message: "auth.reset_sent_if_exists" })
 })
 ```
 

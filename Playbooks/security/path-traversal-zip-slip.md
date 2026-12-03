@@ -2,7 +2,7 @@
 
 - **Situation:** users upload a ZIP of photos or documents, bulk import from a ZIP, unpacking DOCX/XLSX (they are ZIPs), theme or plugin bundles, tar files from integrations, "extract the uploaded archive", a server filled its disk after one upload.
 - **Skip when:** no archive from outside is ever opened. General path rules (ids not paths, `basename` plus prefix check): `security/injection.md`; upload flow and limits: `backend/files/uploads.md`; other malicious file types: `security/file-upload-attacks.md`.
-- **Decision:** archives are never extracted by entry name and never with `unzip`/`tar -x`; a background job streams entries one by one, enforces entry count, per-entry and total uncompressed bytes counted from the actual output (not header claims) and a compression ratio, rejects unsafe names and special entries, and writes each accepted entry to storage under a generated key with its sanitised name kept only as metadata.
+- **Decision:** archives are never extracted by entry name and never with `unzip`/`tar -x`; a background job streams entries one by one, enforces entry count, per-entry and total uncompressed bytes counted from the actual output (not header claims) and a compression ratio, rejects unsafe names and special entries, and writes each accepted entry to storage under a generated key with its sanitised name kept only as metadata. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -69,7 +69,8 @@ export async function ExtractArchive(TenantId: string, FileId: string, Chunks: A
   let Count = 0
   let Total = 0
   let Failure: string | null = null
-  const Writes: Promise<void>[] = []
+  let WriteError: unknown = null
+  const Writes: Promise<unknown>[] = []
   const Reader = new Unzip((Entry) => {
     if (Failure || Entry.name.endsWith("/")) return
     if (++Count > Limits.Entries) return void (Failure = "TooManyEntries")
@@ -86,26 +87,25 @@ export async function ExtractArchive(TenantId: string, FileId: string, Chunks: A
         return Entry.terminate()
       }
       Parts.push(Data)
-      if (Final) Writes.push(SaveEntry(TenantId, FileId, Index, Entry.name, Buffer.concat(Parts)))
+      if (Final) Writes.push(SaveEntry(TenantId, FileId, Index, Entry.name, Buffer.concat(Parts)).catch((E) => { WriteError ??= E }))
     }
     Entry.start()
   })
   Reader.register(UnzipInflate)
   for await (const Chunk of Chunks) {
     Reader.push(Chunk)
-    if (Failure) break
+    if (Failure || WriteError) break
+    if (Writes.length >= 4) await Promise.all(Writes.splice(0))
   }
-  if (!Failure) Reader.push(new Uint8Array(0), true)
-  await Promise.allSettled(Writes)
-  if (Failure) {
-    await DeleteArchiveOutputs(TenantId, FileId)
-    throw new AppError("ARCHIVE_REJECTED", 422, { Reason: Failure })
-  }
+  if (!Failure && !WriteError) Reader.push(new Uint8Array(0), true)
   await Promise.all(Writes)
+  if (Failure || WriteError) await DeleteArchiveOutputs(TenantId, FileId)
+  if (Failure) throw new AppError("ARCHIVE_REJECTED", 422, { Reason: Failure })
+  if (WriteError) throw WriteError
 }
 ```
 
-`Entry.size` is the compressed size from the header; the ratio uses it only as a denominator, while sizes that matter are counted from produced bytes. `SaveEntry` uploads to `files/<TenantId>/<FileId>/<Index>` and inserts the `ArchiveEntries` row with `ON CONFLICT DO NOTHING`. `fflate` does not surface symlink attributes, which is safe here because nothing is written by path; use `yauzl` when external attributes must be inspected. The job maps `ARCHIVE_REJECTED` to the archive's `Rejected` status without retrying.
+`Entry.size` is the compressed size from the header; the ratio uses it only as a denominator, while sizes that matter are counted from produced bytes. `SaveEntry` uploads to `files/<TenantId>/<FileId>/<Index>` and inserts the `ArchiveEntries` row with `ON CONFLICT DO NOTHING`. `fflate` does not surface symlink attributes, which is safe here because nothing is written by path; use `yauzl` when external attributes must be inspected. The loop waits for pending uploads every 4 entries, so finished entries never pile up in memory while storage is slow. The job maps `ARCHIVE_REJECTED` to the archive's `Rejected` status without retrying; a storage write error is rethrown so the job retries from a clean prefix.
 
 Other stacks: Java `ZipInputStream` with `normalize()` and `startsWith(Base)` checks (the classic zip-slip fix), but counting bytes still matters; Python `zipfile` with `ZipInfo.file_size` is a claim, so count the bytes read.
 

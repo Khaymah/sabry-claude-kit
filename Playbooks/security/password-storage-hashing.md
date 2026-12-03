@@ -2,7 +2,7 @@
 
 - **Situation:** storing passwords, choosing argon2id or bcrypt, `Bun.password`, importing users from an old system (MD5, SHA1, Laravel or WordPress hashes), raising hash cost, sign-in is slow or eats memory under load, "are our passwords stored safely".
 - **Skip when:** the app has no passwords (only OAuth, OTP or magic links). Sign-in flow, sessions and lockout: `backend/auth/sessions.md`, `security/brute-force-lockout.md`.
-- **Decision:** passwords are hashed with argon2id through `Bun.password.hash` with explicit parameters stored in the PHC string, verified with `Bun.password.verify`, and rehashed on the next successful sign-in whenever the stored algorithm or parameters are older than the current ones; legacy hashes are wrapped at import, never kept bare.
+- **Decision:** passwords are hashed with argon2id through `Bun.password.hash` with explicit parameters stored in the PHC string, verified with `Bun.password.verify`, and rehashed on the next successful sign-in whenever the stored algorithm or parameters are older than the current ones; legacy hashes are wrapped at import, never kept bare. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -16,10 +16,10 @@
 
 ### Minimum — always, never cut
 
-- `Bun.password.hash(Password, { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 })` (OWASP minimum: 19 MiB, 2 passes, 1 lane) unless the project already uses stronger parameters; never `hashSync` on a request path.
+- `Bun.password.hash(Password, { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 })` (the OWASP Password Storage Cheat Sheet minimum: 19 MiB, 2 passes; Bun's `memoryCost` is in KiB) unless the project already uses stronger parameters; never `hashSync` on a request path.
 - Store the full PHC string (`$argon2id$v=19$m=19456,t=2,p=1$…`) in `PasswordHash text NOT NULL`; it carries the algorithm and parameters, so no separate column is needed.
 - Length bounds at the edge: minimum 10 characters, maximum 256; over the maximum is `400` before any hashing (a 1 MB password is a CPU attack).
-- Normalise with `Password.normalize("NFKC")` before hash and verify; never trim, lowercase or strip characters.
+- Normalise with `Password.normalize("NFKC")` before hash and verify; never trim, lowercase or strip characters. If existing hashes were made without normalising, verify the raw string when the normalised one fails, then rehash, so nobody is locked out by the change.
 - Unknown account: verify against a fixed dummy hash with the same parameters, so the response time does not reveal which emails exist; same `401 AUTH_INVALID` body.
 - The password never appears in logs, errors, audit rows, analytics or validation messages; request logging redacts `Password`, `CurrentPassword`, `NewPassword`.
 - bcrypt only for existing hashes: it truncates input at 72 bytes (an Arabic password reaches that at about 36 characters), so new hashes are argon2id.
@@ -29,7 +29,7 @@
 - After a successful verify, if the stored string's algorithm, `m` or `t` differ from current, rehash and save with a conditional `UPDATE … WHERE "PasswordHash" = <old>`.
 - Imported legacy hashes (`md5`, `sha1`, unsalted `sha256`) are wrapped at import: `argon2id(legacy_hash)`, stored with a `PasswordScheme` marker; on the next sign-in the plain password is rehashed and the marker cleared.
 - Imported bcrypt hashes (`$2y$`, `$2b$`) are verified as bcrypt and upgraded on sign-in; if the library rejects `$2y$`, rewrite the prefix to `$2b$` (same algorithm).
-- At most N hashes run at once (default: CPU cores); beyond that, requests wait in a bounded queue (default 100), then `503 AUTH_BUSY` with `Retry-After`.
+- At most N hashes run at once (default: CPU cores, a starting point to tune with a load test, since each argon2id hash holds its `memoryCost` while it runs); beyond that, requests wait in a bounded queue (default 100), then `503 AUTH_BUSY` with `Retry-After`.
 - New passwords are checked against breached lists (k-anonymity range API, 2 s timeout, fail open with a log); never sent whole.
 - Password change requires the current password and revokes other sessions (`backend/auth/sessions.md`).
 

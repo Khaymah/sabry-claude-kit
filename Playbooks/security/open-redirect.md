@@ -2,7 +2,7 @@
 
 - **Situation:** "redirect back after login", `?next=` / `?returnTo=` handled on the server, OAuth `redirect_uri` and `state`, payment gateway return URLs, click-tracking links in emails and SMS (`/r?u=`), logout redirect, tenant custom domains, "the link sent people to a phishing site".
 - **Skip when:** the app never redirects to a value that came from a request or a stored user field. The Next.js client side (`SafeNext` in middleware): `frontend/auth-ui.md`.
-- **Decision:** a redirect target is never a raw URL from the request: it is a same-origin relative path that passes one validator, a key into a server-side allowlist, or a URL we signed ourselves; external returns (OAuth, payment) are exact URLs from config, built on the server.
+- **Decision:** a redirect target is never a raw URL from the request: it is a same-origin relative path that passes one validator, a key into a server-side allowlist, or a URL we signed ourselves; external returns (OAuth, payment) are exact URLs from config, built on the server. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -49,7 +49,7 @@
 | Cross-tenant: payment return URL for another tenant's order id | The return page loads the order with the session's tenant; not found → `404` |
 | Old rows: invites saved with `ReturnUrl = "https://evil.com"` before validation | Validated on use → fallback `/` |
 | Data at 100×: a campaign to 1M recipients with tracked links | Stateless HMAC: no row per link; the click endpoint does one hash and enqueues the click; under 5 ms p95 |
-| Twice / parallel: the same tracked link clicked twice at once | Both redirect; click counting dedupes by `(CampaignId, RecipientId)` unique if the owner wants unique clicks |
+| Twice / parallel: the same tracked link clicked twice at once | Both redirect and both clicks are enqueued; unique-click counting needs the recipient id inside the signed payload and a unique `(CampaignId, RecipientId)` |
 
 ## Example — Standard, Bun + Hono
 

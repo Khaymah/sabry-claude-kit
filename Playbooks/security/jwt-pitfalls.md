@@ -2,7 +2,7 @@
 
 - **Situation:** verifying JWTs in middleware, `jose` or `jsonwebtoken`, tokens from another service or an identity provider (JWKS), `kid` and key rotation, "alg none", one token type accepted where another was meant, roles inside the token, decoding a token on the client, a pentest finding about JWT.
 - **Skip when:** the app uses opaque session ids looked up in the database and issues no JWTs. Token lifetimes, refresh rotation and sign-out: `backend/auth/sessions.md`; where signing keys live and how they rotate: `security/secrets.md`.
-- **Decision:** every JWT is verified with `jose` `jwtVerify` with the algorithm list, issuer, audience and `typ` pinned per token type, the key chosen by `kid` only from our own key set (or one pinned JWKS URL), and required claims enforced; the token carries identity and a permissions version, never the authority itself.
+- **Decision:** every JWT is verified with `jose` `jwtVerify` with the algorithm list, issuer, audience and `typ` pinned per token type, the key chosen by `kid` only from our own key set (or one pinned JWKS URL), and required claims enforced; the token carries identity and a permissions version, never the authority itself. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -98,7 +98,7 @@ export const RequireFreshPermissions = createMiddleware(async (C, Next) => {
 
 `Config.Jwt.Keys` holds the current and previous keys during rotation; removing the previous one ends its tokens. `GetPermissionsVersion` reads an in-process cache invalidated when roles change. A third-party issuer uses `createRemoteJWKSet(new URL(Issuer.JwksUrl))` in place of the key function, with its own `issuer`, `audience` and `algorithms`.
 
-Other stacks: `jsonwebtoken.verify(T, Key, { algorithms: ["HS256"], issuer, audience })` — never omit `algorithms`; Hono's `hono/jwt` middleware takes `alg` but not `typ`/`aud` checks on older versions: check them yourself or use `jose`.
+Other stacks: `jsonwebtoken.verify(T, Key, { algorithms: ["HS256"], issuer, audience })` — never omit `algorithms`; Hono's `hono/jwt`: confirm which claims your version checks (`aud`, `typ`); check the missing ones yourself or use `jose`.
 
 ## Verify
 

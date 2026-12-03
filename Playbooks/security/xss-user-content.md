@@ -2,7 +2,7 @@
 
 - **Situation:** a rich-text editor (TipTap, Quill, Lexical, CKEditor) for descriptions, comments, emails or announcements; markdown fields; showing user HTML in React; user content inside PDFs or emails; links and images in user text; display names with right-to-left override characters; "a customer's product description ran a script".
 - **Skip when:** user text is only ever rendered as plain text through the framework's default escaping. The base XSS rules (no `dangerouslySetInnerHTML` without sanitising, scheme allowlist, JSON in pages): `security/injection.md`; CSP as the second layer: `security/headers-cors-csrf.md`.
-- **Decision:** rich content is stored as the editor's source (JSON or markdown) plus server-rendered HTML that passed one server-side sanitiser with a tag, attribute and URL-scheme allowlist, tagged with the sanitiser version; clients render only that stored HTML, and every other place (emails, PDFs, notifications, search snippets) uses plain text or the same sanitised HTML, never the raw source.
+- **Decision:** rich content is stored as the editor's source (JSON or markdown) plus server-rendered HTML that passed one server-side sanitiser with a tag, attribute and URL-scheme allowlist, tagged with the sanitiser version; clients render only that stored HTML, and every other place (emails, PDFs, notifications, search snippets) uses plain text or the same sanitised HTML, never the raw source. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Pasted `<img src=x onerror=alert(1)>` | `img` without an allowed `src` scheme, and `onerror` removed; stored HTML has no handler |
+| Pasted `<img src=x onerror=alert(1)>` | `img` is not in the default allowlist: the tag and its handler are removed; stored HTML has no handler |
 | Markdown `[click](javascript:alert(1))`, `[x](JaVaScRiPt:…)`, `[x](java&#x09;script:…)` | Sanitiser parses and decodes before checking the scheme; the `href` is dropped, the text stays |
 | `<a href="//evil.com">` | Protocol-relative rejected; link text kept without `href` |
 | `<svg><animate onbegin=…>` or `<math><mtext><table><mglyph><style>…` (mXSS) | Tags not in the allowlist are removed by a parser-based sanitiser on the final HTML; clients never re-parse through another markdown step |
@@ -72,7 +72,7 @@ const Policy: sanitizeHtml.IOptions = {
 
 export const RenderUserMarkdown = (Source: string) => sanitizeHtml(Markdown.render(Source), Policy)
 
-const Bidi = /[‪-‮⁦-⁩]/g
+const Bidi = /[\u202a-\u202e\u2066-\u2069]/g
 export const CleanDisplayName = (Value: string) => Value.replace(Bidi, "").trim().slice(0, 80)
 
 const SaveComment = z.object({ Body: z.string().trim().min(1).max(50_000) })
@@ -100,7 +100,7 @@ export function CommentBody({ Html }: { Html: string }) {
 }
 ```
 
-`CommentBody` receives only `BodyHtml` from the API. For a TipTap editor, store its JSON as `BodySource` and render with `generateHTML` on the server, then the same `sanitizeHtml(…, Policy)`. `dir="auto"` lets Arabic and English comments align by their own first strong character.
+`CommentBody` receives only `BodyHtml` from the API; that stored column is the sanitised value `security/injection.md` requires before `dangerouslySetInnerHTML`, so the client does not sanitise again. For a TipTap editor, store its JSON as `BodySource` and render with `generateHTML` on the server, then the same `sanitizeHtml(…, Policy)`. `dir="auto"` lets Arabic and English comments align by their own first strong character.
 
 Other stacks: DOMPurify needs a DOM on the server (`isomorphic-dompurify`/`jsdom`), slower than `sanitize-html` for bulk backfills; Rails `sanitize` with an explicit tag list; Laravel `mews/purifier` (HTML Purifier).
 

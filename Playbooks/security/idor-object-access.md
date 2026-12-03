@@ -2,7 +2,7 @@
 
 - **Situation:** a request carries ids other than the record in the URL: `AssigneeId`, `CategoryId`, `CustomerId`, `FileId`, `ParentId`, arrays of `TagIds`, ids in query strings, export or job ids, WebSocket channel names, "a user attached another company's file to their order", a pentest finding about IDOR.
 - **Skip when:** the endpoint takes no ids at all. Ownership of the main record in the URL, 404 vs 403 and role checks: `backend/auth/rbac.md`; the tenant column itself: `backend/data/multi-tenancy.md`.
-- **Decision:** every id a client sends, wherever it sits, is resolved through the caller's tenant and scope before it is used, and a composite foreign key `(TenantId, RefId)` makes a cross-tenant link impossible in the database too; an id that does not resolve is `404`, exactly like a missing record.
+- **Decision:** every id a client sends, wherever it sits, is resolved through the caller's tenant and scope before it is used, and a composite foreign key `(TenantId, RefId)` makes a cross-tenant link impossible in the database too; an id that does not resolve is `404`, exactly like a missing record. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -44,7 +44,7 @@
 |---|---|
 | Create a task with `AssigneeId` of a user in another tenant | `404 REFERENCE_NOT_FOUND` (`Field: "AssigneeId"`), no task row written |
 | `PATCH /orders/:Id` changing `CustomerId` to another tenant's customer | `404 REFERENCE_NOT_FOUND`; the order keeps its customer |
-| `TagIds` with 3 own ids and 1 foreign id | `404` for the whole request; no tag links written, the foreign id is not echoed back |
+| `TagIds` with 3 own ids and 1 foreign id | `404` for the whole request; no tag links written, the foreign id is not echoed back (bulk actions on the caller's own records keep `backend/auth/rbac.md`'s partial "not found" list) |
 | `TagIds` with 10,000 entries, or the same id 50 times | Over 100 → `400`; duplicates collapse to one before the query |
 | Id `"abc"`, `"1 OR 1=1"`, or `99999999999999999999` for a `bigint` key | `400` at the edge; no query runs |
 | Referenced record is soft-deleted | `404`, same as missing; the resolve filters `IsDeleted = false` |
@@ -52,7 +52,7 @@
 | `GET /exports/:Id/download` with another tenant's export id | `404`; no signed URL is generated |
 | Old rows: children created before the composite key point to another tenant's parent | Found by a join on `child.TenantId <> parent.TenantId` before the migration; the key is added `NOT VALID`, rows fixed, then `VALIDATE CONSTRAINT` |
 | Data at 100×: a request referencing 100 products in a 5M-row table | One `inArray` query on the unique `("TenantId", "Id")` index; never 100 lookups |
-| Twice / parallel: the parent is deleted while a child insert that resolved it commits | The foreign key rejects the insert (`23503`), mapped to `404 REFERENCE_NOT_FOUND`; no orphan |
+| Twice / parallel: the parent is deleted while a child insert that resolved it commits | Hard delete: the foreign key rejects the insert (`23503`) → `404 REFERENCE_NOT_FOUND`. Soft delete: the resolve holds `FOR SHARE`, so the delete waits for the insert's commit and then sees the child; no orphan either way |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,7 +77,7 @@ export async function AssertOwned(Tx: TTx, Table: TTenantTable, TenantId: string
   const Unique = [...new Set(Ids)]
   if (Unique.length === 0) return
   const Found = await Tx.select({ Id: Table.Id }).from(Table)
-    .where(and(eq(Table.TenantId, TenantId), inArray(Table.Id, Unique), eq(Table.IsDeleted, false)))
+    .where(and(eq(Table.TenantId, TenantId), inArray(Table.Id, Unique), eq(Table.IsDeleted, false))).for("share")
   if (Found.length !== Unique.length) throw new AppError("REFERENCE_NOT_FOUND", 404, { Field })
 }
 
@@ -102,7 +102,7 @@ ProductRoutes.post("/products", Require("Products.Create"), zValidator("json", C
 })
 ```
 
-`TTenantTable` is the project's type for a table with `Id`, `TenantId` and `IsDeleted`. The insert errors with `23503` when a category is deleted between the check and the commit; the project's error mapper turns that code into `404 REFERENCE_NOT_FOUND`.
+`TTenantTable` is the project's type for a table with `Id`, `TenantId` and `IsDeleted`. `FOR SHARE` makes a concurrent soft delete (an `UPDATE`) wait for this transaction; a hard delete that slips in makes the insert fail with `23503`, which the project's error mapper turns into `404 REFERENCE_NOT_FOUND`.
 
 Other stacks: Prisma `connect` does not check the tenant: resolve first with `findFirst({ where: { id, tenantId } })`; Laravel `exists:categories,id` rules need `->where('tenant_id', $TenantId)`.
 

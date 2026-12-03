@@ -2,7 +2,7 @@
 
 - **Situation:** receiving webhooks or callbacks from a payment gateway, shipping carrier, WhatsApp, email provider, GitHub, or a customer's system; "verify the signature", raw body, replayed or forged callbacks, one endpoint for many tenants' provider accounts, rotating a webhook secret.
 - **Skip when:** no third party calls us. Deduplication and processing in a job: `backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`; Paymob, Kashier and Fawry field recipes: `domains/payments-egypt/gateway-checkout.md`; webhooks we send: `backend/reliability/webhooks-outgoing.md`.
-- **Decision:** the handler verifies the provider's signature over the raw request bytes with a constant-time compare and a timestamp tolerance before parsing or acting, using the secret of the connection named in the URL path; a provider without signatures is never trusted, its event is confirmed by calling the provider's API. After verification the handler only records the event id and enqueues.
+- **Decision:** the handler verifies the provider's signature over the raw request bytes with a constant-time compare and a timestamp tolerance before parsing or acting, using the secret of the connection named in the URL path; a provider without signatures is never trusted, its event is confirmed by calling the provider's API. After verification the handler only records the event id and enqueues. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -86,14 +86,14 @@ WebhookRoutes.post("/webhooks/:Provider/:ConnectionId", bodyLimit({ maxSize: 102
   }
   const Event = WebhookEnvelope.parse(JSON.parse(new TextDecoder().decode(Raw)))
   const [Inserted] = await db.insert(ProcessedWebhooks)
-    .values({ Provider, EventId: Event.Id, ConnectionId, TenantId: Connection.TenantId })
+    .values({ Provider, EventId: Event.Id, ConnectionId, TenantId: Connection.TenantId, Status: "Received" })
     .onConflictDoNothing().returning({ Id: ProcessedWebhooks.Id })
   if (Inserted) await Boss.send("Webhooks.Process", { WebhookId: Inserted.Id })
   return C.body(null, 200)
 })
 ```
 
-`Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255) and the fields the job needs; a parse failure after a valid signature is recorded and answered `200` by the project's handler so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
+If the process dies between the insert and `Boss.send`, a sweeper re-enqueues rows still `Received` after a minute (`backend/reliability/outbound-calls.md`). `Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255) and the fields the job needs; a parse failure after a valid signature is recorded and answered `200` by the project's handler so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
 
 Other stacks: Stripe's `stripe.webhooks.constructEvent(RawBody, Header, Secret)` does the same; Express needs `express.raw({ type: "application/json" })` on the webhook route only; Next.js route handlers read `await req.arrayBuffer()`.
 

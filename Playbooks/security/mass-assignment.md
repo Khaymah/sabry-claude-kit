@@ -2,7 +2,7 @@
 
 - **Situation:** create and update endpoints, "edit profile", PATCH forms, admin vs user editing the same record, a user made themselves admin, a customer changed an order's price or status, `drizzle-zod` schemas, responses that return the whole row.
 - **Skip when:** never for an endpoint that writes. Referenced ids in the body: `security/idor-object-access.md`.
-- **Decision:** every write has its own explicit input schema per action and per role, listing the only fields that action may set; server-owned fields (tenant, owner, role, status, prices, balances, verification flags, timestamps) are set by the server, and responses go through an explicit output shape, never the raw row.
+- **Decision:** every write has its own explicit input schema per action and per role, listing the only fields that action may set; server-owned fields (tenant, owner, role, status, prices, balances, verification flags, timestamps) are set by the server, and responses go through an explicit output shape, never the raw row. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -51,7 +51,8 @@
 | Cross-tenant: `PATCH /products/:Id` with another tenant's product id | `404`; the `UPDATE` filters by tenant and affects no row |
 | Old rows: users who became admins through the hole before the fix | Query users whose role is admin with no matching role-grant row in the audit log; the owner reviews them |
 | Data at 100×: bulk edit of 1,000 products in one request | The same per-item schema, max 1,000 items, one set-based `UPDATE` per batch (`backend/workflows/bulk-operations.md`) |
-| Twice / parallel: two PATCHes change different fields of one record | Each sets only its own fields; with `Version`, the second gets `409 EDIT_CONFLICT` |
+| Twice / parallel: two PATCHes change different fields of one record | Each sets only its own fields, so neither erases the other; when the form sends `Version`, the second gets `409 EDIT_CONFLICT` |
+| Member calls the admin role route with `Role: "Admin"` while holding only `Users.ChangeRole` | `403 FORBIDDEN`: the target role has permissions the actor lacks; no row changes |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,6 +85,7 @@ AdminRoutes.patch("/users/:Id/role", Require("Users.ChangeRole"), zValidator("js
   const Actor = C.get("User")
   const Id = z.uuid().parse(C.req.param("Id"))
   const Body = C.req.valid("json")
+  if (!(await CanGrantRole(Actor, Body.Role))) throw new AppError("FORBIDDEN", 403)
   const Row = await db.transaction(async (Tx) => {
     const [Before] = await Tx.select({ Role: Users.Role }).from(Users)
       .where(and(eq(Users.Id, Id), eq(Users.TenantId, Actor.TenantId))).for("update")
@@ -99,7 +101,7 @@ AdminRoutes.patch("/users/:Id/role", Require("Users.ChangeRole"), zValidator("js
 })
 ```
 
-Undefined keys in `.set()` are skipped by Drizzle, so only the fields the client sent change. A `z.uuid().parse` failure maps to `400` through the project's error handler. Granting a role the actor does not hold is refused in `Require` per `backend/auth/rbac.md`.
+Undefined keys in `.set()` are skipped by Drizzle, so only the fields the client sent change. A `z.uuid().parse` failure maps to `400` through the project's error handler. `Require` only checks that the actor may change roles; `CanGrantRole` checks that every permission of the target role is in the actor's own set, so nobody grants more than they hold (`backend/auth/rbac.md`).
 
 Other stacks: Prisma nested writes (`lines: { create: Body.Lines }`) are mass assignment one level down: map each nested item through its own schema; Laravel uses `$fillable` per model plus `$request->validated()`, never `$request->all()`.
 

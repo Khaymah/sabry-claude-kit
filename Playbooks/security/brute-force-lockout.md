@@ -2,7 +2,7 @@
 
 - **Situation:** "lock the account after 5 wrong passwords", someone is guessing a user's password, credential stuffing with leaked email and password lists, a botnet trying one password on many accounts, attackers locking real users out, CAPTCHA after failures, unlocking an account from support.
 - **Skip when:** there are no passwords or PINs. Per-IP and per-route counters, `429` headers and Nginx limits: `backend/reliability/rate-limit.md`; OTP attempt limits: `backend/auth/otp.md`.
-- **Decision:** failures are counted per normalised identifier (email or phone as typed, whether or not the account exists) with progressive temporary locks capped at one hour, never a permanent lock; the attempt is reserved atomically before the password is checked, and a locked identifier gets the same `429` whether the password is right, wrong, or the account does not exist.
+- **Decision:** failures are counted per normalised identifier (email or phone as typed, whether or not the account exists) with progressive temporary locks capped at one hour, never a permanent lock; the attempt is reserved atomically before the password is checked, and a locked identifier gets the same `429` whether the password is right, wrong, or the account does not exist. The project's existing convention wins where it already decides this.
 
 ## Levels
 

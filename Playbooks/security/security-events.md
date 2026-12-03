@@ -2,7 +2,7 @@
 
 - **Situation:** "log failed logins", "alert us if someone is attacking", who changed a role or created an API key, suspicious activity, a pentest asked for security monitoring, a tenant admin wants a sign-in history, an incident and nobody can tell what happened.
 - **Skip when:** never for production with real users; a prototype still logs sign-in failures. General application logging and log format: `quality/observability/logging.md`; alert routing and on-call: `quality/observability/alerting.md`; business change history: `backend/data/audit-log.md`.
-- **Decision:** a fixed list of security events is written through one `LogSecurityEvent` function as structured records (actor, tenant, IP, user agent, outcome, request id; never secrets or personal values) to the application log and, from Standard, to an append-only `SecurityEvents` table; a job evaluates a small set of threshold rules every minute and alerts a person, deduplicated per rule.
+- **Decision:** a fixed list of security events is written through one `LogSecurityEvent` function as structured records (actor, tenant, IP, user agent, outcome, request id; never secrets or personal values) to the application log and, from Standard, to an append-only `SecurityEvents` table; a job evaluates a small set of threshold rules every minute and alerts a person, deduplicated per rule. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `SecurityEvents` table, append-only for `app_rw` (`INSERT` only, no `UPDATE`/`DELETE` grant), partitioned by month, indexed `("TenantId", "At")`, `("ActorId", "At")` and `("Event", "At")`; retention from a dated setting the owner confirmed (default 12 months), dropped by partition.
+- `SecurityEvents` table, append-only for `app_rw` (`INSERT` only, no `UPDATE`/`DELETE` grant), partitioned by month, indexed `("TenantId", "At")`, `("ActorId", "At")` and `("Event", "At")`; retention from a dated setting recorded in the retention table (`backend/data/data-retention.md`), dropped by partition. 12 months is only a working default, not a legal figure: the owner confirms it (with their lawyer for regulated data).
 - Writes are batched: events go to an in-memory buffer flushed every second or 500 events with one multi-row insert; on shutdown the buffer is flushed (`quality/reliability/graceful-shutdown.md`).
 - Alert rules run every minute in a job on counters, not on full scans: failure ratio of sign-ins over 5 minutes, one IP trying many identifiers, many `Access.ReferenceNotFound` from one user (IDOR probing), any `Data.DecryptFailed`, any `Webhook.SignatureInvalid` burst, a new platform admin, MFA disabled for an admin.
 - Alerts deduplicate per rule and key for 15 minutes and carry the count, the top keys and a link to the query; they go to a named person or channel (`quality/observability/alerting.md`).

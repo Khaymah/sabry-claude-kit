@@ -2,7 +2,7 @@
 
 - **Situation:** turning on RLS for tenant tables, "RLS returns nothing" or "invalid input syntax for type uuid", policies for insert and update, views and functions that bypass RLS, migrations and background jobs under RLS, RLS making queries slow, a CI check that every tenant table has a policy.
 - **Skip when:** one tenant per database, or a Minimum project with the explicit tenant filter only. The tenant model, `ForTenant` filter and why RLS is the second line: `backend/data/multi-tenancy.md`; branch or department scope: `backend/auth/scoped-access.md`.
-- **Decision:** every tenant table has RLS `ENABLE`d and `FORCE`d with one policy whose `USING` and `WITH CHECK` both compare `"TenantId"` to `(SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)`; the app connects as a role that is neither owner nor `BYPASSRLS`, sets the tenant with a transaction-local `set_config` in every transaction, and keeps its explicit tenant filter anyway.
+- **Decision:** every tenant table has RLS `ENABLE`d and `FORCE`d with one policy whose `USING` and `WITH CHECK` both compare `"TenantId"` to `(SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)`; the app connects as a role that is neither owner nor `BYPASSRLS`, sets the tenant with a transaction-local `set_config` in every transaction, and keeps its explicit tenant filter anyway. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -22,13 +22,13 @@
 
 - Roles: `app_owner` owns tables and runs DDL; `app_migrator` (`BYPASSRLS`) runs migrations and backfills; `app_rw` (`NOBYPASSRLS`, not superuser, not owner) is the only role the API and workers use; `app_report` (`BYPASSRLS`, read-only) for cross-tenant reports only.
 - Each tenant table: `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, one `FOR ALL` policy with both `USING` and `WITH CHECK`, so a row can neither be read nor written, nor moved, into another tenant.
-- The setting is read as `(SELECT NULLIF(current_setting('app.tenant_id', true), ''))::uuid`: missing → `NULL` → no rows, never a cast error. On a pooled connection a custom setting reverts to `''`, not `NULL`, after a transaction that set it.
+- The setting is read as `(SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)`: missing → `NULL` → no rows, never a cast error. On a pooled connection a custom setting reverts to `''`, not `NULL`, after a transaction that set it.
 - `set_config('app.tenant_id', $1, true)` (transaction-local) is the first statement of every transaction; requests and jobs run their queries inside that transaction. Session-level `SET` is forbidden.
 - The tenant id passed to `set_config` comes from the session or the job payload, validated as a uuid; it is a parameter, never interpolated.
 - Wrap the setting in a scalar subquery so Postgres evaluates it once per query, and keep `"TenantId"` the first column of every index used by tenant queries.
 - Views over tenant tables are created `WITH (security_invoker = true)` (PG15+); otherwise they run as their owner and bypass RLS.
 - No `SECURITY DEFINER` function touches tenant tables unless it filters by the setting itself and sets `search_path`.
-- Unique keys on tenant tables include `"TenantId"` (`UNIQUE ("TenantId", "Email")`); a global unique key leaks "already taken" across tenants because constraint checks ignore RLS.
+- Unique keys on tenant tables include `"TenantId"` (`UNIQUE ("TenantId", "Slug")`); a global unique key leaks "already taken" across tenants because constraint checks ignore RLS.
 - Every `UPDATE` and `DELETE` still carries the explicit tenant filter (`ForTenant`): RLS is the second line, not the first.
 - CI fails when any table with a `TenantId` column lacks `relrowsecurity` and `relforcerowsecurity`, or has no policy.
 
@@ -46,7 +46,7 @@
 | Pooled connection reused after a transaction for tenant A | `set_config(…, true)` ended with A's transaction; the next request sees `''` until it sets its own |
 | Cross-tenant: tenant A's session requests tenant B's project id | Explicit filter and RLS both exclude it → 0 rows → `404` |
 | `UPDATE "Projects" SET "TenantId" = <B>` from tenant A's context | `WITH CHECK` fails (`42501`), the transaction rolls back, no row moves |
-| Sign-up checks whether an email is taken across the platform | Unique on `("TenantId", "Email")` only; a platform-wide identity table without RLS answers the global question deliberately |
+| Sign-up checks whether an email is taken across the platform | `Users` is the global identity table (unique email, no `TenantId`, no RLS) per `backend/data/multi-tenancy.md`; tenant tables such as `Customers` use `UNIQUE ("TenantId", "Email")` |
 | Report view created without `security_invoker` | CI query on `pg_class.reloptions` flags it; until fixed, the view is not granted to `app_rw` |
 | Migration backfills a new column across all tenants | Runs as `app_migrator` (`BYPASSRLS`); under `app_owner` with `FORCE` it would silently update 0 rows |
 | Old rows: rows with `TenantId IS NULL` before RLS is enabled | Counted first; fixed or deleted in the migration; afterwards `NOT NULL` makes them impossible |

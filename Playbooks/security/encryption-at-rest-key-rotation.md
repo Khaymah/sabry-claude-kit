@@ -2,7 +2,7 @@
 
 - **Situation:** encrypting columns (national ID, bank account, tokens of third-party integrations), "rotate the encryption key", a key leaked, per-tenant keys, deleting a tenant's data by destroying its key, re-encrypting millions of rows, "is disk encryption enough".
 - **Skip when:** no field needs application-level encryption (disk and backup encryption by the host are enough for the threat model). Which personal fields to encrypt, keyed lookup hashes and masking: `security/personal-data.md`; where master keys live: `security/secrets.md`.
-- **Decision:** envelope encryption: each tenant (or the app) has data keys stored only wrapped by a master key from the secret store; every value is AES-256-GCM with a random 12-byte nonce and additional authenticated data that binds it to its tenant, table, column and row; rotation means new writes use the new key and a background job re-encrypts old rows in small batches before the old key is retired.
+- **Decision:** envelope encryption: each tenant (or the app) has data keys stored only wrapped by a master key from the secret store; every value is AES-256-GCM with a random 12-byte nonce and additional authenticated data that binds it to its tenant, table, column and row; rotation means new writes use the new key and a background job re-encrypts old rows in small batches before the old key is retired. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - AES-256-GCM only, a new random 12-byte nonce for every encryption (`randomBytes(12)`), never a counter or a derived nonce; stored format `KeyId.Nonce.Tag.Ciphertext`.
-- AAD is `TenantId|Table|Column|RowId`; decrypting a value copied into another row, column or tenant fails. The row id is generated in the app (uuidv7) before the insert so it is known at encryption time.
+- AAD is `TenantId|Table.Column|RowId`; decrypting a value copied into another row, column or tenant fails. The row id is generated in the app (uuidv7) before the insert so it is known at encryption time.
 - A decrypt failure (bad tag, unknown key id, wrong AAD) throws `500 DATA_DECRYPT_FAILED`, writes a security event, and never returns partial or empty data.
 - `NULL` stays `NULL`; an empty string is encrypted like any value.
 - Keys are never in the database next to the data, never in SQL text (`pgcrypto` with the key in the query puts it in logs and `pg_stat_statements`), never in logs or error messages.
@@ -45,7 +45,7 @@
 |---|---|
 | Attacker with SQL write access copies tenant A's encrypted national ID into tenant B's row | AAD mismatch → `500 DATA_DECRYPT_FAILED` and a security event; the value is never shown to B |
 | Cross-tenant: a bug loads tenant B's data key for tenant A's row | Key id belongs to another tenant → refused before decrypting; AAD would fail anyway |
-| Ciphertext truncated or one byte changed | GCM tag check fails → `500 DATA_DECRYPT_FAILED`; no partial plaintext |
+| Ciphertext truncated, tag shortened, or one byte changed | Nonce must be 12 bytes and tag 16 bytes, then the GCM tag check fails → `500 DATA_DECRYPT_FAILED`; no partial plaintext |
 | Old key removed from config while rows still use it | Prevented by the retire check; if it happens, decrypts fail loudly and the alert fires; restore the wrapped key |
 | Restore of a 6-month-old backup after rotation | Retired keys are still present (wrapped) and decrypt the restored rows |
 | Twice / parallel: the rotation job and a user edit touch the same row | The job's conditional update on the old ciphertext matches nothing and skips; the user's new value (new key) stays |
@@ -70,18 +70,20 @@ function Seal(Key: Buffer, Plain: Buffer, Aad: string) {
 
 function Open(Key: Buffer, Sealed: string, Aad: string) {
   const [Nonce, Tag, Body] = Sealed.split(".").map((P) => Buffer.from(P, "base64url"))
+  if (Nonce?.length !== 12 || Tag?.length !== 16 || !Body) throw new Error("SEALED_FORMAT")
   const Decipher = createDecipheriv("aes-256-gcm", Key, Nonce).setAAD(Buffer.from(Aad)).setAuthTag(Tag)
   return Buffer.concat([Decipher.update(Body), Decipher.final()])
 }
 
 async function DataKey(TenantId: string, KeyId: string) {
-  const Hit = KeyCache.get(KeyId)
+  const CacheKey = `${TenantId}:${KeyId}`
+  const Hit = KeyCache.get(CacheKey)
   if (Hit && Date.now() - Hit.At < 5 * 60_000) return Hit.Key
   const [Row] = await db.select({ Wrapped: DataKeys.WrappedKey }).from(DataKeys)
     .where(and(eq(DataKeys.Id, KeyId), eq(DataKeys.TenantId, TenantId)))
   if (!Row) throw new AppError("DATA_DECRYPT_FAILED", 500)
   const Key = Open(MasterKey, Row.Wrapped, `DataKey|${TenantId}|${KeyId}`)
-  KeyCache.set(KeyId, { Key, At: Date.now() })
+  KeyCache.set(CacheKey, { Key, At: Date.now() })
   return Key
 }
 
@@ -101,7 +103,7 @@ export async function DecryptField(TenantId: string, Field: string, RowId: strin
 }
 ```
 
-`Field` is `"Table.Column"` (`"Employees.NationalIdEnc"`). The rotation job selects `Id` and the ciphertext where the key id prefix is old, decrypts, encrypts with the active key, and updates with `WHERE "Id" = $1 AND "TenantId" = $2 AND "NationalIdEnc" = $3`.
+`Field` is `"Table.Column"` (`"Employees.NationalIdEnc"`). The cache key includes the tenant, so a key id from another tenant is never served from memory; the 16-byte tag check stops truncated-tag forgeries, which `setAuthTag` alone accepts. The rotation job selects `Id` and the ciphertext where the key id prefix is old, decrypts, encrypts with the active key, and updates with `WHERE "Id" = $1 AND "TenantId" = $2 AND "NationalIdEnc" = $3`.
 
 Other stacks: AWS Encryption SDK or Google Tink implement the same envelope and AAD pattern and are preferred where the team already uses that cloud; Laravel's `Crypt` has no AAD: add the row binding yourself or use Tink.
 
