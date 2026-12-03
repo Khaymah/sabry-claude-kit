@@ -374,3 +374,7 @@
 - (rv:member-field) OWNER: Sporting-club bylaws for family members (adult sons, dependants, conversion fees): club legal office
 - (rv:member-field) OWNER: SLA penalty default cap 10% of the monthly fee: owner/contract
 - (rv:member-field) OWNER: Tax treatment of card tips in salons: accountant
+- (rv:member-field) TRAPS candidate: a unique index on a partitioned table must include the partition key; `stock-ledger.md` "partition `StockMovements` by month" conflicts with its unique index. An exclusion constraint over nullable columns never matches NULL with NULL (use `COALESCE`).
+- (rv:egypt-mena) `money.md` `CURRENCY_EXPONENT` lacks QAR; `working-days-holidays-calendar.md` does not export `TDayCalendar`; `arabic-text-search.md`, `national-id.md`, `phone-numbers.md`, `phone-input.md` use one-off validation codes instead of `400 VALIDATION_FAILED` with `Details`. TRAPS candidates: bare `islamic` / `islamic-rgsa` calendar in Bun; a minus sign or `+20` phone shown reversed in Arabic text without isolation.
+- (rv:logi) TRAPS candidate: an untyped parameter under `UNION` or `SELECT DISTINCT` becomes `text` (42804). `tracking-status.md` vs `delivery-assignment.md`: `Created` vs `Unassigned`.
+- (rv:edu) `EnqueueMany` should chunk inside the helper (20,000 jobs exceed the bind-parameter limit); `enrollment.md` and `timetables.md` read `err.code`.
