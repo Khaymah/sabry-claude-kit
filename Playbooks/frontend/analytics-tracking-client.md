@@ -1,7 +1,7 @@
 # Analytics tracking in the browser
 
 - **Situation:** "track page views and clicks", "added to cart" and "checkout started" events from the web app, sending events to our own `/events` endpoint or GA4 / Meta pixel, events lost when the tab closes, duplicate events, "the event carries the customer's phone", tracking before the cookie banner was answered, analytics slowing the page.
-- **Skip when:** no screen or report reads client events. The ingest endpoint, event catalog on the server, dedupe and storage: `backend/reporting/event-tracking.md`; loading third-party tags: `quality/performance/third-party-scripts.md`; personal data rules: `security/personal-data.md`.
+- **Skip when:** no screen or report reads client events. The consent banner that calls `SetAnalyticsConsent`: `frontend/cookie-consent-ui.md`. The ingest endpoint, event catalog on the server, dedupe and storage: `backend/reporting/event-tracking.md`; loading third-party tags: `quality/performance/third-party-scripts.md`; personal data rules: `security/personal-data.md`.
 - **Decision:** one `Track(Name, Properties)` function, typed from the same event catalog the server validates, pushes events into an in-memory queue; the queue sends batches (at most 50 events, under 60 KB) to our first-party `/events` endpoint every few seconds and on page hide through `navigator.sendBeacon`, each event with a `EventId` generated when it happened so retries never double-count. Nothing is queued or sent until the visitor's analytics consent allows it, and properties hold ids and enums only. Batch sizes, intervals and names are defaults that follow the server playbook when the project has none; the project's analytics wrapper wins. Consent, no personal data and "money and orders never come from client events" stay absolute.
 
 ## Levels
@@ -97,11 +97,12 @@ function AnonymousId() {
 
 export async function Flush(Unloading: boolean) {
   if (!Consented || Queue.length === 0 || Date.now() < PausedUntil || (InFlight && !Unloading)) return
-  const Batch = Queue.slice(0, 50)
-  const Body = JSON.stringify({ AnonymousId: AnonymousId(), SentAt: new Date().toISOString(), Events: Batch })
+  const Serialize = (Events: Queued[]) => JSON.stringify({ AnonymousId: AnonymousId(), SentAt: new Date().toISOString(), Events })
+  let Batch = Queue.slice(0, 50)
+  let Body = Serialize(Batch)
+  while (Batch.length > 1 && new Blob([Body]).size > 60_000) Body = Serialize((Batch = Batch.slice(0, Math.ceil(Batch.length / 2))))
   const Sent = new Set(Batch.map((E) => E.EventId))
   const Remove = () => { for (let I = Queue.length - 1; I >= 0; I--) if (Sent.has(Queue[I].EventId)) Queue.splice(I, 1) }
-  if (new Blob([Body]).size > 60_000 && Batch.length > 1) return void Queue.splice(0, 1)
   if (Unloading && navigator.sendBeacon("/events", new Blob([Body], { type: "application/json" }))) return Remove()
   InFlight = true
   try {
@@ -133,7 +134,7 @@ export function PageViews() {
 }
 ```
 
-`PageViews` sits once in the root layout; `usePathname` never contains the query string. Any status other than `429` (including `400` and `413`) removes the batch, so a bad event never blocks the queue; only one send runs at a time (except the page-hide beacon), and sent events are removed by `EventId`, so a cap trim during the request never removes the wrong ones; the server reports rejected events in `Rejected`. An oversized batch drops its oldest event and retries on the next tick. `SetAnalyticsConsent` is called by the consent banner and on load from the stored choice. The anonymous id lives in `localStorage` only after consent. Other stacks: a managed SDK (PostHog, Segment) gets the same consent gate, PII-free properties and `Track` wrapper; Vue calls the same module from a router `afterEach`.
+`PageViews` sits once in the root layout; `usePathname` never contains the query string. Any status other than `429` (including `400` and `413`) removes the batch, so a bad event never blocks the queue; only one send runs at a time (except the page-hide beacon), and sent events are removed by `EventId`, so a cap trim during the request never removes the wrong ones; the server reports rejected events in `Rejected`. A batch over 60 KB is halved until it fits, so no event is dropped for size; a single event over the limit is answered `413` and removed. `SetAnalyticsConsent` is called by the consent banner and on load from the stored choice. The anonymous id lives in `localStorage` only after consent. Other stacks: a managed SDK (PostHog, Segment) gets the same consent gate, PII-free properties and `Track` wrapper; Vue calls the same module from a router `afterEach`.
 
 ## Verify
 
@@ -154,4 +155,4 @@ export function PageViews() {
 
 ## Related
 
-`backend/reporting/event-tracking.md` · `quality/performance/third-party-scripts.md` · `security/personal-data.md` · `frontend/web-performance.md` · `frontend/feature-flags-client.md` · `frontend/client-state.md` · `frontend/env-config-client.md`
+`backend/reporting/event-tracking.md` · `frontend/cookie-consent-ui.md` · `quality/performance/third-party-scripts.md` · `security/personal-data.md` · `frontend/web-performance.md` · `frontend/feature-flags-client.md` · `frontend/client-state.md` · `frontend/env-config-client.md`

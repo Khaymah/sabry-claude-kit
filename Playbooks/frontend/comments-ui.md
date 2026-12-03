@@ -26,7 +26,7 @@
 
 - Mentions: typing `@` at the start or after a space opens a listbox fed by `GET /records/:Id/mentionable?Q=` (1–50 characters, debounced 200 ms, at most 10 results, `frontend/search-as-you-type.md`). Arrow keys move, Enter or Tab picks, Escape closes; the textarea keeps focus with `aria-activedescendant`.
 - A picked person is shown as `@Name` in the textarea and kept in a `Picked` list; at submit, `@Name` text for picked people becomes `<@UserId>`, longest names first. Text that merely looks like a mention stays text.
-- Rendering: split the body on `<@uuid>` tokens; each token shows the name from the response's `Mentions` map, "مستخدم محذوف" when the map has `null`, and the raw token is never shown.
+- Rendering: split the body on `<@uuid>` tokens; a token in the response's `Mentions` map shows `@Name`, or "مستخدم محذوف" when the map has `null`; a token not in the map was never a valid mention (the server stored it as text) and renders as that literal text, never resolved by the client.
 - Optimistic post: show the comment greyed with "جارٍ الإرسال" at the end of the thread; replace it with the server copy matched by `RequestId`.
 - Edit opens the text with tokens turned back into `@Name` and `Picked` filled; save sends `Version`. `409 EDIT_CONFLICT` shows the current body next to the user's text with "استخدم نسختي" or "إلغاء", never a silent overwrite.
 - Delete asks for confirmation (`frontend/modals-dialogs.md`); a deleted comment with replies shows "تم حذف هذا التعليق" in place.

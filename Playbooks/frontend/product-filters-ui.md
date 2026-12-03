@@ -109,13 +109,15 @@ export function useToggleFacet() {
   return { Toggle, Pending }
 }
 
+const FilterKeys = new Set(["Brand", "Size", "Color", "PriceMin", "PriceMax", "InStock", "Sort"])
+
 export async function generateMetadata({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const Filtered = Object.keys(await searchParams).some((K) => K !== "Page")
+  const Filtered = Object.keys(await searchParams).some((K) => FilterKeys.has(K))
   return { robots: Filtered ? { index: false, follow: true } : undefined }
 }
 ```
 
-`Latest` holds the URL just requested, so a second click before the first navigation commits builds on it instead of the stale `useSearchParams` value and keeps both selections. `ToSearch` is the helper from `frontend/filters-url-state.md` (sorts and dedupes arrays, drops defaults, resets the page); this screen's schema lists `Brand`, `Size`, `Color` as arrays of up to 50 ids. `generateMetadata` marks every filtered or sorted URL `noindex, follow`; the category's canonical is set in its layout, and allow-listed combinations override both. `Digits` is `new Intl.NumberFormat("ar-EG")`. Other stacks: `nuqs` parsers for the arrays; Algolia or Meilisearch InstantSearch widgets give disjunctive facets natively, with the same URL and SEO rules.
+`Latest` holds the URL just requested, so a second click before the first navigation commits builds on it instead of the stale `useSearchParams` value and keeps both selections. `ToSearch` is the helper from `frontend/filters-url-state.md` (sorts and dedupes arrays, drops defaults, resets the page); this screen's schema lists `Brand`, `Size`, `Color` as arrays of up to 50 ids. `generateMetadata` marks every filtered or sorted URL `noindex, follow` (tracking parameters such as `utm_source` do not count as filters); the category's canonical is set in its layout, and allow-listed combinations override both. `Digits` is `new Intl.NumberFormat("ar-EG")`. Other stacks: `nuqs` parsers for the arrays; Algolia or Meilisearch InstantSearch widgets give disjunctive facets natively, with the same URL and SEO rules.
 
 ## Verify
 

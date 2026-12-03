@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Statuses drive the screen (server names win): `Validating` (progress), `Previewed` (summary + confirm), `NeedsFix` (errors, no confirm under `AllOrNothing`), `Applying` (progress), `Applied` (summary), `Failed` (reason and request id), `Reverted`.
+- Statuses drive the screen (server names win): `Validating` (progress), `Previewed` (summary + confirm), `NeedsFix` (errors, no confirm under `AllOrNothing`), `Applying` (progress), `Applied` (summary), `Failed` (reason and request id), `Reverted`, `Superseded` ("تم استبداله باستيراد أحدث" with a link). Poll only while the status is `Validating` or `Applying`.
 - Poll `GET /imports/:Id` every 1 s for the first 10 s, then every 5 s, only while the tab is visible and the status is not final; a realtime event, when available, replaces polling (`frontend/realtime-ui.md`).
 - The import id lives in the URL (`/imports/:Id`), so closing the tab, reloading or opening the link from a notification shows the same state.
 - Preview: counts of new, updated, unchanged and failed rows, the policy in words ("لن يُطبَّق أي صف طالما يوجد خطأ" or "سيتم تطبيق الصفوف السليمة فقط"), the first 50 errors in a table, and "تحميل تقرير الأخطاء" for the full list.
@@ -61,7 +61,7 @@
 ## Example — Standard, Next.js + TanStack Query
 
 ```tsx
-const FinalStatuses = new Set(["Applied", "Failed", "Reverted", "NeedsFix", "Previewed"])
+const Working = new Set(["Validating", "Applying"])
 
 export function useImport(Id: string) {
   const Scope = useScope()
@@ -70,7 +70,7 @@ export function useImport(Id: string) {
     queryFn: ({ signal }) => GetImport(Id, signal),
     refetchInterval: (Query) => {
       const Status = Query.state.data?.Status
-      if (Status && FinalStatuses.has(Status)) return false
+      if (Status && !Working.has(Status)) return false
       return Query.state.dataUpdateCount < 10 ? 1_000 : 5_000
     },
   })
@@ -95,7 +95,7 @@ export function ImportProgress({ Done, Total }: { Done: number; Total: number })
 }
 ```
 
-`Previewed` and `NeedsFix` stop polling because they wait for the user; confirming invalidates the key, the status becomes `Applying` and polling resumes. `refetchIntervalInBackground` stays `false`, so hidden tabs do not poll. `inlineSize` grows from the right in RTL. A `409 IMPORT_ALREADY_STARTED` from the confirm is not an error toast: the invalidation shows the progress. Other stacks: SWR `refreshInterval` as a function of the latest data gives the same polling; Vue Query has the same API.
+Polling runs only while the status is `Validating` or `Applying`, so waiting states (`Previewed`, `NeedsFix`), final ones and any status the client does not know (`Superseded`, a newer server's name) stop it; confirming invalidates the key, the status becomes `Applying` and polling resumes. `refetchIntervalInBackground` stays `false`, so hidden tabs do not poll. `inlineSize` grows from the right in RTL. A `409 IMPORT_ALREADY_STARTED` from the confirm is not an error toast: the invalidation shows the progress. Other stacks: SWR `refreshInterval` as a function of the latest data gives the same polling; Vue Query has the same API.
 
 ## Verify
 

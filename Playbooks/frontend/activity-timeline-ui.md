@@ -45,7 +45,7 @@
 |---|---|
 | Event at 2026-07-01 21:30 UTC viewed by a user whose laptop is set to London | Grouped under 2 July (Cairo is UTC+3 in summer); the header follows the tenant zone, not the laptop |
 | Page open across midnight Cairo time | The shared clock re-renders: yesterday's "اليوم" header becomes "أمس" without a reload |
-| Device clock 10 minutes fast | "قبل ١٠ دقائق" for an event that just happened is clamped: future or negative differences display as "الآن" |
+| Device clock 10 minutes fast or slow | `Now` is the device clock plus the offset measured once from the server's `Date` header (`ServerOffsetMs`); an event that just happened shows "الآن", and any negative difference is clamped to "الآن" |
 | Task deleted after 30 events about it | Lines show the snapshot title without a link; nothing requests the missing task |
 | Viewer removed from the project while the tab is open | The next page or refetch returns `404` or fewer rows; the UI shows the empty or not-available state, never cached lines from before |
 | Attacker changes the scope id in the URL to another tenant's project | API answers `404`; the tab shows "غير متاح"; no lines from the cache of another scope (keys include the scope id) |
@@ -91,17 +91,18 @@ export function RelativeLabel(Iso: string, Now: number) {
   return Relative.format(-Math.floor(Seconds / 3600), "hour")
 }
 
-export function useNow(IntervalMs = 60_000) {
-  const [Now, SetNow] = useState(() => Date.now())
+export function useNow(ServerOffsetMs: number, IntervalMs = 60_000) {
+  const [Now, SetNow] = useState(() => Date.now() + ServerOffsetMs)
   useEffect(() => {
-    const Timer = setInterval(() => SetNow(Date.now()), IntervalMs)
+    SetNow(Date.now() + ServerOffsetMs)
+    const Timer = setInterval(() => SetNow(Date.now() + ServerOffsetMs), IntervalMs)
     return () => clearInterval(Timer)
-  }, [IntervalMs])
+  }, [ServerOffsetMs, IntervalMs])
   return Now
 }
 ```
 
-`At` is `CreatedAt` for system events and `OccurredAt` for logged activities; the items arrive already ordered, so grouping only cuts the list where the day key changes. `RelativeLabel` is used under 24 h; older lines use `FormatDate` from `frontend/rtl-i18n.md`. Day headers compare `DayKey(At)` with `DayKey(now)` and the previous day's key in the same zone. Render times only after mount (or from the server with the same `Now`) to avoid a hydration mismatch. Other stacks: `date-fns-tz` `formatInTimeZone` gives the same day key; Vue uses the same helpers.
+`At` is `CreatedAt` for system events and `OccurredAt` for logged activities; the items arrive already ordered, so grouping only cuts the list where the day key changes. `RelativeLabel` is used under 24 h; older lines use `FormatDate` from `frontend/rtl-i18n.md`. Day headers compare `DayKey(At)` with `DayKey(now)` and the previous day's key in the same zone. `ServerOffsetMs` is `Date.parse(Response.headers.get("Date")) − Date.now()` from the first page's response (0 when the header is missing), so a wrong device clock does not shift relative labels. Render times only after mount (or from the server with the same `Now`) to avoid a hydration mismatch. Other stacks: `date-fns-tz` `formatInTimeZone` gives the same day key; Vue uses the same helpers.
 
 ## Verify
 

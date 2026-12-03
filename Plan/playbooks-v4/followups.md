@@ -137,3 +137,8 @@
 - (rv:fe2) frontend/tables-large-data.md line 40: 'filter plus an exclusion list' for select all; backend/workflows/bulk-operations.md has no exclusions (bulk-selection-actions.md falls back to explicit ids)
 - (rv:fe2) domains/booking/double-booking.md line 86: reads only Err.code for 23P01; drizzle-orm 0.44+ puts it on err.cause.code (trap 19)
 - (msg-growth) UNVERIFIED, reviewer must confirm from official docs or soften: WhatsApp messaging tiers and template-edit rules, the Flows signature header name, SES Message-ID rewriting, Gmail handling of X-Entity-Ref-ID. Owner/lawyer: Egyptian promo-SMS hours and sender registration, whether review requests count as marketing.
+- (rv:fe3) quality/observability/error-tracking.md: still uses sendDefaultPii; on @sentry/* v11 it must set dataCollection { userInfo:false, cookies:false, httpHeaders:false, httpBodies:[], urlQueryParams:false } (followup HIGH fe3, still open)
+- (rv:fe3) domains/messaging/notifications.md: define GET /notifications/unread-count capped at 100, mark-all-read with an UpTo bound (its UPDATE has none, so a notification arriving during the click is marked read), and 404 NOTIFICATION_NOT_FOUND
+- (rv:fe3) domains/messaging/in-app-chat.md: define BeforeSeq for older history (validated like AfterSeq)
+- (rv:fe3) backend/files/idempotent-imports.md: name the final statuses (Applied, Failed) the UI shows
+- (rv:fe3) domains/commerce/cart-checkout.md: price-at-add field for the cart PriceChanged line state; 409 PRICE_CHANGED Details carry only Totals while checkout-ui's dialog lists per-line old → new: return the changed lines

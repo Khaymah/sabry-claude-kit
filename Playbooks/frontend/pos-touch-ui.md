@@ -52,7 +52,7 @@
 | Scanner reads `6221234567890` while the Arabic layout is active | Mapped from `event.code` to digits; the product is added; nothing is typed into any field |
 | Scanner reads a code with letters (`ABC-123`) on the Arabic layout | `KeyA`… mapped to `A`…; the lookup succeeds |
 | Unknown barcode | Error tone and "باركود غير معروف" toast; nothing added; the code is not logged with customer data |
-| Cashier tries to void a line sent to the kitchen | Approval dialog; a wrong PIN returns `401` and the dialog stays open with the attempts left; the fifth wrong PIN locks that approver for 15 minutes (server rule); the line stays |
+| Cashier tries to void a line sent to the kitchen | Approval dialog; a wrong PIN returns `401`, handled by the dialog itself (never the session-expired path, so the cashier stays signed in), and the dialog stays open with the attempts left; the fifth wrong PIN locks that approver for 15 minutes (server rule); the line stays |
 | Attacker edits the request to set a line price to 1 | The server ignores client prices and reprices; the order total is unchanged |
 | Internet drops mid-order | Banner turns offline; selling continues within the offline rules; queued operations sync in order when back, each applied once |
 | Data at 100×: 20,000 SKUs and 600 orders a day per terminal | Tiles show one category at a time (or virtualised); search and scans hit the local catalogue index in under 50 ms; the panel holds one open order, history is a separate screen |

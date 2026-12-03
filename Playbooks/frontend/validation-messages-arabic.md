@@ -2,7 +2,7 @@
 
 - **Situation:** the wording of form and import errors for Arabic users: "the error says `String must contain at least 3 character(s)`", Zod messages in English or in machine Arabic, "٣ حرف" instead of "٣ أحرف", the same rule worded differently on the client and the server, messages that blame the user, errors only in red, server errors shown raw.
 - **Skip when:** the app has no Arabic users and no translation layer. Wiring errors to fields, focus and double submit: `frontend/forms.md`; announcing errors: `frontend/accessibility.md`; the server's error shape: `backend/api/error-format.md`.
-- **Decision:** every message the user sees comes from one client catalog keyed by a stable code (`required`, `too_small`, `too_big`, `invalid_format`, ... plus business codes like `PHONE_TAKEN`) with numeric parameters, so client Zod issues and server `Details` produce the same sentence; counts use Arabic plural forms through `Intl.PluralRules("ar")`, numbers are formatted for the locale, and each message says what to enter, not only what is wrong. The catalog's codes follow the server's when the project has some; the project's i18n library and wording win. Never displaying raw server or library text and never echoing what the user typed stay absolute.
+- **Decision:** every message the user sees comes from one client catalog keyed by a stable code (`required`, `too_small`, `too_big`, `invalid_format`, ... plus business codes like `PHONE_TAKEN`) with numeric parameters, so client Zod issues and server `Details` produce the same sentence; counts use Arabic plural forms through `Intl.PluralRules("ar")`, numbers are formatted for the locale, and each message says what to enter, not only what is wrong. The catalog's codes follow the server's when the project has some; the project's i18n library and wording win. Never displaying library text or server internals, never a server `Message` in another language, and never echoing what the user typed stay absolute.
 
 ## Levels
 
@@ -17,14 +17,14 @@
 ### Minimum — always, never cut
 
 - Install one error map on the client (`z.config({ customError })` in Zod 4, `z.setErrorMap` in Zod 3) that turns issues into catalog messages. Do not use `z.locales.ar()` for users: it produces text like "أصغر من اللازم: يفترض لـ string أن يكون >= 3 حرف".
-- Server errors are mapped by `Details[].Code` and `Params` (`backend/api/error-format.md`) to the same catalog; `Message` from the server is a fallback only when the code is unknown, and an unknown code also reports once to the tracker.
+- Server errors are mapped by `Details[].Code` and `Params` (`backend/api/error-format.md`) to the same catalog; `Message` from the server is a fallback only when the code is unknown and the text is in the page's language, and an unknown code also reports once to the tracker.
 - Never show raw English, stack text, SQL, regex sources or the typed value inside a message ("القيمة 0101234 غير صحيحة" leaks and confuses).
 - Each message says how to fix: "اكتب رقم موبايل من ١١ رقمًا يبدأ بـ 01", not "رقم غير صالح". Use neutral imperative ("اكتب"، "اختر") and never blame ("أخطأت").
 - Errors are text with an icon next to the field, linked by `aria-describedby`, never colour alone (`frontend/accessibility.md`).
 
 ### Standard — adds
 
-- Counts: Arabic has one, two, few (3–10), many (11–99) and other (100+, 0); pick the form with `new Intl.PluralRules("ar").select(N)`: "حرف واحد"، "حرفين"، "٣ أحرف"، "١١ حرفًا"، "١٠٠ حرف".
+- Counts: Arabic has zero (0), one (1), two (2), few (3–10, 103–110 …), many (11–99, 111–199 …) and other (100–102, 200–202 …); pick the form with `new Intl.PluralRules("ar").select(N)`: "حرف واحد"، "حرفين"، "٣ أحرف"، "١١ حرفًا"، "١٠٠ حرف".
 - Numbers in messages are formatted with the page locale (`Intl.NumberFormat("ar-EG")` gives `٣`; the project's digit choice in `frontend/rtl-i18n.md` wins); amounts are formatted from minor units (`FormatMoney`), never from a float.
 - Empty text inputs arrive as `""`, so `required` is `too_small` with `Min: 1` on a string (or `invalid_type` with no input); show "هذا الحقل مطلوب", not "يجب ألا يقل عن حرف واحد".
 - Format errors carry their own key from the schema (`z.string().regex(..., { error: "phone_format" })`) so the message can show an example; the generic "الصيغة غير صحيحة" is a last resort.
@@ -44,7 +44,7 @@
 |---|---|
 | Name field with 2 characters, rule min 3 | "يجب ألا يقل عن ٣ أحرف" on the client; the server's `too_small` with `Min: 3` produces the same text |
 | Limit of 11, 2, 1 and 100 in the same template | "١١ حرفًا"، "حرفين"، "حرف واحد"، "١٠٠ حرف" from plural rules, never "١١ حرف" |
-| Server returns a code the client catalog does not know (newer API) | Shows the server's `Message` if present, else "القيمة غير مقبولة"; reported once with the code, never the value |
+| Server returns a code the client catalog does not know (newer API) | Shows the server's translated `Message` only if it is Arabic text (`error-format.md` falls back to English for untranslated codes), else "القيمة غير مقبولة"; reported once with the code, never the value |
 | Server `Message` contains HTML or a value the user typed | Never rendered as HTML; the client uses the code; the server playbook already forbids values in `Details` |
 | `Details` for a field the form does not render (`Lines.3.Quantity` on a collapsed row) | Form-level summary "الصنف رقم ٤ — الكمية: الحد الأقصى ٥٠" with a button that expands and focuses the row |
 | Data at 100×: invoice with 500 lines and 300 errors | Errors computed once per submit; the summary lists the first 20 with "و٢٨٠ خطأ آخر"; messages are looked up from a `Map`, not rebuilt per keystroke |

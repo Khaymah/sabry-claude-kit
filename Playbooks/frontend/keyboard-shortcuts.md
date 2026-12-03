@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Match letters and digits on `event.code` (`KeyN`, `Digit1`), never `event.key`: on the Arabic layout `key` is `"ى"` for the N key. Show the label from the code ("N"), not the Arabic character.
-- Mod = `metaKey` on macOS and iOS, `ctrlKey` elsewhere; show "⌘" or "Ctrl" accordingly.
+- Mod = `metaKey` on macOS and iOS, `ctrlKey` elsewhere; show "⌘" or "Ctrl" accordingly. The other key (Ctrl on a Mac, Windows key elsewhere) matches nothing, so Ctrl+S on a Mac never fires the plain `S` shortcut.
 - Skip when `event.defaultPrevented`, `event.isComposing`, or the target is inside `[data-own-shortcuts]` (rich text editors, code editors, maps).
 - Plain-key shortcuts (no Mod or Alt) never fire when focus is in `input`, `textarea`, `select` or `[contenteditable]`.
 - Never override browser and assistive-technology keys: Ctrl/⌘ + L, T, W, N, Tab, R, F, P, Q, plus F5, F6 and Alt+arrows. Ctrl/⌘+S is allowed only on screens that save.
@@ -49,7 +49,7 @@
 | User holds N for two seconds (Twice / parallel) | `repeat` events ignored: one dialog; the dialog's own save is guarded against double submit |
 | Ctrl/⌘+S pressed twice quickly on a form | The form's `isSubmitting` guard sends one request (`frontend/forms.md`) |
 | Dialog open, user presses G then O | Page and global shortcuts are inactive; nothing navigates behind the dialog |
-| Cashier without the refund permission presses the refund shortcut | Not registered for that role: nothing happens; the API would refuse anyway |
+| Cashier without the refund permission presses the refund shortcut, or a user runs the handler from DevTools | Not registered for that role: nothing happens; a forced call reaches the API, which refuses it (`403`, or `404` for another tenant's record); the shortcut never grants anything |
 | Shortcut for "delete" pressed with a row selected | The confirm dialog opens with focus on Cancel; nothing is deleted by the key alone |
 | Screen-reader user in browse mode presses H | The reader moves by heading; single-key shortcuts are off for that user or work only when focus is in the app region |
 | Barcode scanner types `6221234567890` then Enter on a POS screen | Plain-key shortcuts are off on scanning screens, so the digits trigger nothing; the scanner hook turns the burst ending in Enter into one lookup (`frontend/pos-touch-ui.md`) |
@@ -76,7 +76,7 @@ const IsTyping = (Target: EventTarget | null) =>
   Target instanceof HTMLElement && (Target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(Target.tagName))
 
 export function OnKeyDown(Event: KeyboardEvent, SingleKeysEnabled: boolean) {
-  if (Event.defaultPrevented || Event.isComposing) return
+  if (Event.defaultPrevented || Event.isComposing || (IsApple ? Event.ctrlKey : Event.metaKey)) return
   if (Event.target instanceof Element && Event.target.closest("[data-own-shortcuts]")) return
   const Combo = ComboOf(Event)
   const Plain = !Combo.includes("Mod") && !Combo.includes("Alt")

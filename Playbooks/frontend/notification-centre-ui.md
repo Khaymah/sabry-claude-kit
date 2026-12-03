@@ -46,7 +46,7 @@
 |---|---|
 | Badge says 3, the list loads and shows all read (another device read them) | The list response is the truth: after it loads, the count query is invalidated and refetched; no client recount |
 | User has 40,000 notifications (Data at 100×) | Count stays one capped server query (`99+`); the list loads 20 per page, at most 5 pages kept in memory; nothing loads all rows |
-| Clicking the same unread item twice, or reading it on phone and laptop at once (Twice / parallel) | One optimistic decrement guarded by the cached `ReadAt`; the server call is idempotent; the count never goes below 0 |
+| Clicking the same unread item twice, or reading it on phone and laptop at once (Twice / parallel) | The first click sets `ReadAt` in the list cache and decrements once; the second finds `ReadAt` set and changes nothing; the server call is idempotent; the count never goes below 0 |
 | "Mark all read" while a new notification arrives through the stream | The new one has `CreatedAt` after `UpTo` and stays unread; the badge shows 1 after the refetch |
 | Attacker edits the request to read `/notifications/<another user's id>/read` | `404 NOTIFICATION_NOT_FOUND`; the client removes the item from its cache if present and shows nothing else |
 | Notification `Url` is `https://evil.example`, `//evil.example` or `javascript:alert(1)` | Rendered as plain text without a link; no navigation |
@@ -83,7 +83,16 @@ export function useOpenNotification() {
     mutationFn: (Item: NotificationItem) => PostRead(Item.Id),
     onMutate: async (Item) => {
       await Client.cancelQueries({ queryKey: NotificationKeys.All(Scope) })
-      if (!Item.ReadAt) Client.setQueryData<{ Count: number }>(NotificationKeys.Count(Scope), (Old) => (Old ? { Count: Math.max(0, Old.Count - 1) } : Old))
+      let WasUnread = false
+      Client.setQueryData<InfiniteData<NotificationPage>>(NotificationKeys.List(Scope), (Old) => Old && {
+        ...Old,
+        pages: Old.pages.map((Page) => ({ ...Page, Data: Page.Data.map((N) => {
+          if (N.Id !== Item.Id || N.ReadAt) return N
+          WasUnread = true
+          return { ...N, ReadAt: new Date().toISOString() }
+        }) })),
+      })
+      if (WasUnread) Client.setQueryData<{ Count: number }>(NotificationKeys.Count(Scope), (Old) => (Old ? { Count: Math.max(0, Old.Count - 1) } : Old))
       if (IsInternalPath(Item.Url)) Router.push(Item.Url)
     },
     onSettled: () => Client.invalidateQueries({ queryKey: NotificationKeys.All(Scope) }),
@@ -102,7 +111,7 @@ export function Bell({ PanelId, Open, OnToggle }: { PanelId: string; Open: boole
 }
 ```
 
-`Item.Url` is checked before `Router.push`; an item whose link fails the check renders as text. `onSettled` invalidates the scope's keys, so the server count corrects any optimistic drift, and a `404` read simply disappears on the refetch. `end-0` places the badge on the leading corner in both directions. Other stacks: SWR with `mutate` on the count key; a managed inbox (Knock, Novu) renders its own feed but the internal-link and scope rules still apply.
+The decrement happens only when the cached item flips from unread, so a second click or a stale `Item` prop never counts twice. `Item.Url` is checked before `Router.push`; an item whose link fails the check renders as text. `onSettled` invalidates the scope's keys, so the server count corrects any optimistic drift, and a `404` read simply disappears on the refetch. `end-0` places the badge on the leading corner in both directions. Other stacks: SWR with `mutate` on the count key; a managed inbox (Knock, Novu) renders its own feed but the internal-link and scope rules still apply.
 
 ## Verify
 

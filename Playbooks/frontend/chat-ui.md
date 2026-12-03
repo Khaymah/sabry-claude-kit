@@ -83,7 +83,8 @@ export function useCatchUp(ConversationId: string) {
     Running.current ??= (async () => {
       const Key = ChatKeys.Messages(Scope, ConversationId)
       for (let Guard = 0; Guard < 50; Guard++) {
-        const Last = Client.getQueryData<Confirmed[]>(Key)?.at(-1)?.Seq ?? 0
+        const Last = Client.getQueryData<Confirmed[]>(Key)?.at(-1)?.Seq
+        if (Last === undefined) break
         const Page = await GetMessages(ConversationId, { AfterSeq: Last, Limit: 100 })
         Client.setQueryData<Confirmed[]>(Key, (Old) => MergeMessages(Old ?? [], Page.Data))
         if (Page.Data.length < 100) break
@@ -100,7 +101,7 @@ export function OnComposerKeyDown(Event: React.KeyboardEvent<HTMLTextAreaElement
 }
 ```
 
-The stream handler calls the catch-up function for its conversation; the send mutation adds a `Pending` row, posts `{ ClientMessageId, Body }`, and on success merges the returned message, which removes the bubble through `VisiblePending`. A second doorbell while a catch-up runs reuses the same promise. Other stacks: React Native uses an inverted `FlatList` with the same merge; Socket.IO or a hosted SDK still dedupes by `ClientMessageId`.
+The stream handler calls the catch-up function for its conversation; the send mutation adds a `Pending` row, posts `{ ClientMessageId, Body }`, and on success merges the returned message, which removes the bubble through `VisiblePending`. A second doorbell while a catch-up runs reuses the same promise. A conversation with nothing cached does not catch up from `Seq` 0: its first query loads the latest 50, and catch-up starts from there. Other stacks: React Native uses an inverted `FlatList` with the same merge; Socket.IO or a hosted SDK still dedupes by `ClientMessageId`.
 
 ## Verify
 

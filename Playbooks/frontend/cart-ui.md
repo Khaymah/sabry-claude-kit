@@ -54,6 +54,7 @@
 | Attacker edits the cart cookie to another visitor's id | Server answers `404 CART_NOT_FOUND`; the UI shows an empty cart; no other cart's contents are shown |
 | Data at 100×: a cart at the 100-line cap during a sale with 200 checkouts/s | The cart response is one request with all lines; lines render in a simple list (no virtualisation needed at 100); "Add" beyond the cap shows the server's limit message |
 | Cart updated in another tab | Focus refetch shows the new quantities before checkout |
+| Another device changed the same line and the project versions lines (`409 EDIT_CONFLICT`) | The mutation's `onError` refetches the cart; the stepper shows the server quantity with a toast; the old value is never resent blindly |
 | Price changed since the product was added | The cart shows the current price with the change note; checkout still re-prices and may answer `409 PRICE_CHANGED` (`frontend/checkout-ui.md`) |
 | Request fails with `503 OVERLOADED` | Quantity reverts to the server value, toast with Retry after `Retry-After` |
 

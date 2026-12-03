@@ -19,7 +19,7 @@
 - The summary (lines, shipping, discount, VAT, total) is the server's quote, formatted from minor units; the browser never adds or rounds money.
 - Place order sends ids and choices only (`AddressId` or the address fields, `ShippingMethodId`, `PaymentMethod`, `CouponCode`) plus `ExpectedTotalMinor` as a string; never line prices.
 - The button is disabled while pending and the handler ignores repeats; the `Idempotency-Key` is created once per attempt (`frontend/optimistic-ui.md`).
-- Keep the key while the request body is unchanged (timeout, network failure, `5xx`, `409 IDEMPOTENCY_IN_PROGRESS` after `Retry-After`); renew it whenever the body differs from the last one sent (new total, address, coupon), because the server replays the first answer for a key, 4xx included, and rejects a different body with `422`.
+- Keep the key while the outcome is unknown (timeout, network failure, `5xx`, `409 IDEMPOTENCY_IN_PROGRESS` after `Retry-After`); renew it after any other `4xx` answer (nothing was created, and the server replays a stored `4xx` for the same key, so a fixed cart would still get the old `409 CART_INVALID`) and whenever the body differs from the last one sent (the server answers a reused key with a different body with `422`).
 - Card numbers are entered only on the gateway's hosted page or iframe; no third-party script runs on checkout (`quality/performance/third-party-scripts.md`).
 - After the order is created, the page navigates to the order (COD) or to the payment start (`frontend/payment-return-ui.md`); the form is never shown again for a closed cart.
 
@@ -48,7 +48,7 @@
 | Request times out, user presses again | Same key: the server returns the order created the first time; the page goes to it |
 | Price rose between quote and place order | `409 PRICE_CHANGED`: dialog with old → new; confirm sends the new total under a new key; no order before the confirm |
 | User confirms the new price but the app reused the old key | Prevented: the body changed (new `ExpectedTotalMinor`), so the key is renewed before sending; a reused key would replay the `409` or get `422` |
-| Item sold out at the last step | `409 CART_INVALID` with the line and `Available`; summary marks it; nothing is created |
+| Item sold out at the last step | `409 CART_INVALID` with the line and `Available`; summary marks it; nothing is created; the next press uses a new key, so the fixed cart is checked again instead of replaying the stored `409` |
 | Back button after ordering, or a second tab on checkout | `409 CART_CLOSED`; page shows "تم إنشاء طلبك بالفعل" and the order link |
 | Attacker edits `ExpectedTotalMinor` to `"1"` | The server reprices and answers `409 PRICE_CHANGED`; the expected total is a check, never a price |
 | Attacker sends another customer's `AddressId` | `404` from the server; the UI shows the address step with "اختر عنوانًا" |
@@ -63,17 +63,20 @@
 export function usePlaceOrder(Quote: QuoteView, OnPriceChanged: (Details: PriceChange) => void) {
   const KeyRef = useRef(crypto.randomUUID())
   const LastBody = useRef("")
+  const Renew = useRef(false)
   const Router = useRouter()
   return useMutation({
     mutationFn: (Choices: CheckoutChoices) => {
       const Body = { ...Choices, ExpectedTotalMinor: Quote.TotalMinor }
       const Text = JSON.stringify(Body)
-      if (LastBody.current && LastBody.current !== Text) KeyRef.current = crypto.randomUUID()
+      if (Renew.current || (LastBody.current && LastBody.current !== Text)) KeyRef.current = crypto.randomUUID()
+      Renew.current = false
       LastBody.current = Text
       return PostJson<{ OrderId: string; Next: "Confirmation" | "Payment" }>("/orders", Body, { "Idempotency-Key": KeyRef.current })
     },
     onSuccess: (Order) => Router.replace(Order.Next === "Payment" ? `/checkout/pay/${Order.OrderId}` : `/orders/${Order.OrderId}?Placed=1`),
     onError: (Error: ApiError) => {
+      Renew.current = Error.Status >= 400 && Error.Status < 500 && Error.Code !== "IDEMPOTENCY_IN_PROGRESS"
       if (Error.Code === "PRICE_CHANGED") return OnPriceChanged(Error.Details as unknown as PriceChange)
       if (Error.Code === "CART_CLOSED") return Router.replace("/orders?Latest=1")
       if (Error.Code === "CART_INVALID") return FocusFirstCartProblem(Error.Details ?? [])
@@ -97,7 +100,7 @@ export function PlaceOrderButton({ Quote, Choices, Quoting }: { Quote: QuoteView
 }
 ```
 
-`OnQuoteAccepted` stores the new quote and enables the button again; the user presses Place order once more. The key is renewed only when the request body differs from the last one sent (new total, address or coupon), so a timeout, `5xx` or `409 IDEMPOTENCY_IN_PROGRESS` followed by the same press replays or completes the same attempt, while a changed request never hits the server's `422` for a reused key. The key lives in a ref read inside `mutationFn`, never a value captured at render. `ExpectedTotalMinor` travels as the decimal string the quote returned. Other stacks: Remix actions and SvelteKit form actions keep the key in a hidden input generated per page load; the same error codes drive the same dialogs.
+`OnQuoteAccepted` stores the new quote and enables the button again; the user presses Place order once more. The key is renewed after a definite `4xx` and when the request body differs from the last one sent, so a timeout, `5xx` or `409 IDEMPOTENCY_IN_PROGRESS` followed by the same press replays or completes the same attempt, a cart fixed after `CART_INVALID` is checked afresh, and a changed request never hits the server's `422` for a reused key. The key lives in a ref read inside `mutationFn`, never a value captured at render. `ExpectedTotalMinor` travels as the decimal string the quote returned. Other stacks: Remix actions and SvelteKit form actions keep the key in a hidden input generated per page load; the same error codes drive the same dialogs.
 
 ## Verify
 
