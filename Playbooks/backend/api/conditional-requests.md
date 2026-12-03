@@ -48,7 +48,7 @@
 | `DELETE` with a stale `If-Match` | `412`, nothing deleted |
 | Row changed by a background job (stock sync) | The job bumps `Version` too; any write path that skips the bump makes tags lie |
 | `If-None-Match` with 500 tags or 50 KB | Ignored beyond the bounds; the full `200` is returned |
-| Data at 100×: 800 product reads/s from the app | `304` path selects only the narrow columns by primary key and skips serialisation; p95 stays under 20 ms |
+| Data at 100×: 800 product reads/s from the app | One primary-key lookup (`("TenantId", "Id")` index) of the view's columns; a matching tag returns `304` before JSON serialisation, so most reads send no body; p95 stays under 20 ms |
 | Twice / parallel: the same `PATCH` with `If-Match` retried after a timeout | The retry gets `412` because the first one already bumped the version; the client re-reads and sees its own change |
 
 ## Example — Standard, Bun + Hono + Drizzle

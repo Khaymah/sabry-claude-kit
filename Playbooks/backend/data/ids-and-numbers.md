@@ -49,7 +49,7 @@
 | Offline app retries a create with the same client UUID | Same `201` and body; a different body under that UUID → `409 ID_CONFLICT` |
 | Short code collision on insert | Unique index rejects it; a new code is drawn, at most 3 times, then `500` with an alert |
 | Existing table with `serial` keys, new table added | New table follows the project's existing type, not UUIDv7 |
-| Data at 100×: 50M rows, 2,000 inserts/s | UUIDv7 or `bigint identity` keep inserts at the right edge of the B-tree; random v4 keys would split pages and bloat the index; the counter row per tenant and kind is the hot spot, so very hot kinds move to a Postgres sequence per tenant |
+| Data at 100×: 50M rows, 2,000 inserts/s | UUIDv7 or `bigint identity` keep inserts at the right edge of the B-tree; random v4 keys would split pages and bloat the index; the counter row per tenant, kind and year is the hot spot: its lock is held until commit, so the number is taken as the last statement before commit, and one tenant's kind tops out near one commit per lock hold (a few hundred numbers/s at 2–3 ms commits); past that, a Postgres sequence per tenant and kind (gaps allowed) |
 | Twice / parallel: the same create request retried after a timeout | Idempotency key (`backend/reliability/idempotency.md`) returns the first order and its number; no second number taken |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -85,7 +85,7 @@ export const ShortCode = (Length = 10) => Array.from(crypto.getRandomValues(new 
 export const RandomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url")
 ```
 
-`Orders` has `UNIQUE ("TenantId", "Number")` and `UNIQUE ("TrackingToken")`. `B & 31` is unbiased because 256 is a multiple of 32.
+`Orders` has `UNIQUE ("TenantId", "Number")` and `UNIQUE ("TrackingToken")`. In the order's transaction, stock checks and other slow work run before `CreateOrder`, so the counter row stays locked only from the number to the commit. `B & 31` is unbiased because 256 is a multiple of 32.
 
 ## Verify
 

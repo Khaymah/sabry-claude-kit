@@ -19,7 +19,7 @@
 - Load the file's row (or the export's filter) through the tenant and permission check; not found or not allowed → `404`, before any header is sent.
 - `Content-Type` comes from our stored, validated type, never from the request or the file extension the user chose.
 - User-uploaded content is always `attachment`. `inline` only for an allow-list (`application/pdf`, `image/png`, `image/jpeg`, `image/webp`); never for HTML, SVG or XML, which run script on our origin.
-- File names in headers are sanitised (`"`, `\`, `/`, CR, LF removed, 150 chars) and sent as `filename="<ascii>"; filename*=UTF-8''<percent-encoded>`; a raw Arabic name in a header throws and becomes a `500`.
+- File names in headers are sanitised (`"`, `\`, `/` and control characters removed, lone surrogates repaired, 150 characters) and sent as `filename="<ascii>"; filename*=UTF-8''<percent-encoded>`; a raw Arabic name in a header throws and becomes a `500`.
 - No tokens or signatures in the download URL's query string of an API route: browsers send the session cookie, apps send `Authorization`.
 
 ### Standard — adds
@@ -51,7 +51,7 @@
 | Database error at batch 20 | Stream aborted; the browser reports a failed download, not a truncated file |
 | User closes the tab mid-download | Stream cancelled; no further queries |
 | `Range: bytes=1000-` on a proxied 80 MB video | `206` with `Content-Range`; `Range: bytes=900000000-` → `416` |
-| Data at 100×: 200 parallel downloads of 50k-row CSVs | Each holds one batch in memory and borrows a pooled connection per query; index `("TenantId", "Id")` serves the keyset; the per-user cap stops one user taking the pool |
+| Data at 100×: 200 parallel downloads of 50k-row CSVs | Each holds one batch in memory and borrows a pooled connection per query; index `("TenantId", "CreatedAt", "Id")` serves the date range and the keyset; the per-user cap stops one user taking the pool |
 | Twice / parallel: user clicks "Download" twice | Two independent streams of the same data (reads have no side effects); the third parallel one → `429` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,7 +60,7 @@
 const Rfc5987 = (V: string) => encodeURIComponent(V).replace(/['()*]/g, (C) => `%${C.charCodeAt(0).toString(16).toUpperCase()}`)
 
 export function ContentDisposition(Name: string, Kind: "attachment" | "inline" = "attachment") {
-  const Clean = Name.replace(/[\r\n"\\/]/g, "").slice(0, 150) || "download"
+  const Clean = Array.from(Name.toWellFormed().replace(/[\u0000-\u001F\u007F"\\/]/g, "")).slice(0, 150).join("") || "download"
   const Ascii = Clean.replace(/[^\x20-\x7E]/g, "_")
   return `${Kind}; filename="${Ascii}"; filename*=UTF-8''${Rfc5987(Clean)}`
 }
@@ -74,16 +74,19 @@ ReportsRoutes.get("/orders.csv", Auth, Require("Orders.Export"), zValidator("que
   const Over = await db.select({ Id: Orders.Id }).from(Orders).where(Where).limit(1).offset(SyncCap)
   if (Over.length) throw new AppError("EXPORT_TOO_LARGE", 400, { Max: SyncCap })
   const Encoder = new TextEncoder()
-  let After: string | null = null
+  let After: { At: string; Id: string } | null = null
   const Body = new ReadableStream<Uint8Array>({
     start(Ctl) {
-      Ctl.enqueue(Encoder.encode("﻿Number,Date,Customer,Total\n"))
+      Ctl.enqueue(Encoder.encode("\uFEFFNumber,Date,Customer,Total\n"))
     },
     async pull(Ctl) {
-      const Rows = await db.select({ Id: Orders.Id, Number: Orders.Number, CreatedAt: Orders.CreatedAt, CustomerName: Orders.CustomerName, TotalMinor: Orders.TotalMinor })
-        .from(Orders).where(and(Where, After ? gt(Orders.Id, After) : undefined)).orderBy(asc(Orders.Id)).limit(1000)
+      const Rows = await db.select({ Id: Orders.Id, At: sql<string>`${Orders.CreatedAt}::text`, Number: Orders.Number, CreatedAt: Orders.CreatedAt, CustomerName: Orders.CustomerName, TotalMinor: Orders.TotalMinor })
+        .from(Orders)
+        .where(and(Where, After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${After.At}::timestamptz, ${After.Id}::uuid)` : undefined))
+        .orderBy(asc(Orders.CreatedAt), asc(Orders.Id)).limit(1000)
       if (!Rows.length) return Ctl.close()
-      After = Rows[Rows.length - 1].Id
+      const Last = Rows[Rows.length - 1]
+      After = { At: Last.At, Id: Last.Id }
       Ctl.enqueue(Encoder.encode(Rows.map((R) => CsvLine([R.Number, FormatCairo(R.CreatedAt), R.CustomerName, FormatMinor(R.TotalMinor)])).join("")))
     },
   })
@@ -97,7 +100,7 @@ ReportsRoutes.get("/orders.csv", Auth, Require("Orders.Export"), zValidator("que
 })
 ```
 
-The tenant id is captured before the stream starts, because `pull` runs outside the request's context. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
+The tenant id is captured before the stream starts, because `pull` runs outside the request's context (with RLS, each batch runs in the project's `WithTenant(TenantId, …)` transaction). The keyset is `(CreatedAt, Id)` on index `("TenantId", "CreatedAt", "Id")`, so each batch starts at `From` instead of scanning older rows; the cursor keeps `CreatedAt` as text so microseconds survive. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
 
 Other stacks: Node `res.attachment()` is not enough for Arabic names on old browsers, set `filename*` yourself; Laravel `response()->streamDownload()` with `chunkById`.
 

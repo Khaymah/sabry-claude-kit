@@ -46,7 +46,7 @@
 | Attacker: probes emails at sign-up to learn who has an account | Same neutral response either way; rate-limited (`backend/reliability/rate-limit.md`) |
 | Email `Ahmed@X.com ` when `ahmed@x.com` exists | `409 EMAIL_TAKEN`: normalised column collides |
 | Product deleted, then a new one with the same slug | Allowed (partial index skips deleted); restoring the old one → `409 SLUG_TAKEN` |
-| Two root categories named `مشروبات` and `مشروبات ` (trailing space) or `مشروبٱت` with a different alef | `409`: normalised name with `NULLS NOT DISTINCT` on `ParentId` |
+| Two root categories named `مشروبات` and `مشروبات ` (trailing space) or `مشروبٱت` with a different alef | `409 CATEGORY_NAME_TAKEN`: the normalised name collides and a null `ParentId` counts as equal (sentinel or `NULLS NOT DISTINCT`) |
 | New status `Paused` added to subscriptions | Index predicate reviewed in the same change; `Paused` counts as active or not by explicit decision |
 | Adding `UNIQUE (TenantId, Phone)` with 312 existing duplicates | Migration blocked until duplicates are resolved; report of pairs for the owner |
 | PATCH changes a customer's phone to one already used | `409 PHONE_TAKEN`, nothing written |
@@ -73,7 +73,11 @@ export const Categories = pgTable("Categories", {
   TenantId: uuid("TenantId").notNull().references(() => Tenants.Id),
   ParentId: uuid("ParentId"),
   NameNormalized: text("NameNormalized").notNull(),
-}, (T) => [unique("CategoriesTenantParentName").on(T.TenantId, T.ParentId, T.NameNormalized).nullsNotDistinct()])
+}, (T) => [
+  uniqueIndex("CategoriesTenantParentName")
+    .on(T.TenantId, sql`coalesce(${T.ParentId}, '00000000-0000-0000-0000-000000000000'::uuid)`, T.NameNormalized)
+    .where(sql`"IsDeleted" = false`),
+])
 
 const UniqueFieldByConstraint: Record<string, { Code: string; Field: string }> = {
   CustomersTenantPhoneUnique: { Code: "PHONE_TAKEN", Field: "Phone" },
@@ -83,8 +87,9 @@ const UniqueFieldByConstraint: Record<string, { Code: string; Field: string }> =
 
 export function MapUniqueViolation(E: unknown): never {
   const Pg = (E as { cause?: unknown })?.cause ?? E
-  const Info = (Pg as { code?: string; constraint_name?: string })
-  const Known = Info.code === "23505" && Info.constraint_name ? UniqueFieldByConstraint[Info.constraint_name] : undefined
+  const Info = Pg as { code?: string; constraint?: string; constraint_name?: string }
+  const Name = Info.constraint_name ?? Info.constraint
+  const Known = Info.code === "23505" && Name ? UniqueFieldByConstraint[Name] : undefined
   if (Known) throw new AppError(Known.Code, 409, { Field: Known.Field })
   throw E
 }
@@ -98,7 +103,7 @@ export async function InsertCustomerIfNew(TenantId: string, Input: TNewCustomer)
 }
 ```
 
-`MapUniqueViolation` runs in the service's `catch` for inserts and updates; Drizzle wraps driver errors, so the code reads `cause` first. `NameNormalized` is written by the service with the shared Arabic normaliser.
+`MapUniqueViolation` runs in the service's `catch` for inserts and updates; Drizzle wraps driver errors, so the code reads `cause` first; `postgres` names the field `constraint_name`, `pg` names it `constraint`. The category key maps a null `ParentId` to a sentinel so roots collide while the soft-delete predicate stays; in raw SQL the same is `CREATE UNIQUE INDEX … NULLS NOT DISTINCT WHERE "IsDeleted" = false` (Postgres 15+), which needs a hand-written migration if your Drizzle version has no flag for it. `NameNormalized` is written by the service with the shared Arabic normaliser.
 
 ## Verify
 

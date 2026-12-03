@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `Sagas(Id, TenantId, Type, Version, AggregateId, Status, StepIndex, Data jsonb, NextRunAt, DeadlineAt, LastErrorCode, CreatedAt, UpdatedAt)` and `SagaSteps(SagaId, Step, Attempt, Direction, Outcome, ProviderRef, At)` as the timeline.
+- `Sagas(Id, TenantId, Type, Version, AggregateId, Status, StepIndex, Data jsonb, NextRunAt, DeadlineAt, LastErrorCode, CreatedAt, UpdatedAt)` and `SagaSteps(TenantId, SagaId, Step, Attempt, Direction, Outcome, ProviderRef, At)` as the timeline.
 - One active saga per aggregate: partial unique index `("TenantId", "AggregateId", "Type") WHERE "Status" IN ('Running', 'Compensating')`; a second start → `409 SAGA_IN_PROGRESS`.
 - Errors are classified: retryable (timeout, 5xx, rate limit) → job retry with backoff; permanent (card declined, address rejected) → compensate now.
 - A deadline per saga (default 30 minutes, or the payment authorization's lifetime) moves a stuck saga to compensation.
@@ -68,26 +68,31 @@ export const CheckoutSaga: TStep[] = [
   { Name: "NotifyCustomer", Run: NotifyStep },
 ]
 
-export async function AdvanceSaga(SagaId: string) {
-  const [Saga] = await db.select().from(Sagas).where(eq(Sagas.Id, SagaId))
-  if (!Saga || (Saga.Status !== "Running" && Saga.Status !== "Compensating")) return
-  await WithTenant(Saga.TenantId, async () => {
-    const Forward = Saga.Status === "Running"
-    const Step = CheckoutSaga[Saga.StepIndex]
-    const Key = `${Saga.Id}:${Step.Name}:${Forward ? "run" : "undo"}`
-    const Result = Forward ? await Step.Run(Saga, Key) : await (Step.Compensate?.(Saga, Key) ?? Promise.resolve<TOutcome>({ Kind: "Done" }))
-    if (Result.Kind === "Retry") throw new RetryableError(Result.Code)
-    const Next = NextState(Saga, Forward, Result, CheckoutSaga.length)
-    const [Moved] = await db.update(Sagas)
-      .set({ Status: Next.Status, StepIndex: Next.StepIndex, LastErrorCode: Next.ErrorCode, UpdatedAt: sql`now()` })
-      .where(and(eq(Sagas.Id, Saga.Id), eq(Sagas.TenantId, Saga.TenantId), eq(Sagas.StepIndex, Saga.StepIndex), eq(Sagas.Status, Saga.Status)))
-      .returning({ Status: Sagas.Status })
-    if (Moved && (Moved.Status === "Running" || Moved.Status === "Compensating")) await Boss.send("saga.advance", { SagaId })
+export async function AdvanceSaga(Job: { SagaId: string; TenantId: string }) {
+  const Saga = await WithTenant(Job.TenantId, async (Tx) => {
+    const [Row] = await Tx.select().from(Sagas).where(and(eq(Sagas.TenantId, Job.TenantId), eq(Sagas.Id, Job.SagaId)))
+    return Row
   })
+  if (!Saga || (Saga.Status !== "Running" && Saga.Status !== "Compensating")) return
+  const Forward = Saga.Status === "Running"
+  const Step = CheckoutSaga[Saga.StepIndex]
+  const Key = `${Saga.Id}:${Step.Name}:${Forward ? "run" : "undo"}`
+  const Result = Forward ? await Step.Run(Saga, Key) : await (Step.Compensate?.(Saga, Key) ?? Promise.resolve<TOutcome>({ Kind: "Done" }))
+  if (Result.Kind === "Retry") throw new RetryableError(Result.Code)
+  const Next = NextState(Saga, Forward, Result, CheckoutSaga.length)
+  const Moved = await WithTenant(Saga.TenantId, async (Tx) => {
+    const [Row] = await Tx.update(Sagas)
+      .set({ Status: Next.Status, StepIndex: Next.StepIndex, LastErrorCode: Next.ErrorCode, NextRunAt: sql`now() + interval '5 minutes'`, UpdatedAt: sql`now()` })
+      .where(and(eq(Sagas.TenantId, Saga.TenantId), eq(Sagas.Id, Saga.Id), eq(Sagas.StepIndex, Saga.StepIndex), eq(Sagas.Status, Saga.Status)))
+      .returning({ Status: Sagas.Status })
+    if (Row) await Tx.insert(SagaSteps).values({ TenantId: Saga.TenantId, SagaId: Saga.Id, Step: Step.Name, Direction: Forward ? "Run" : "Undo", Outcome: Result.Kind, ProviderRef: Result.Kind === "Done" ? Result.Ref ?? null : null })
+    return Row
+  })
+  if (Moved && (Moved.Status === "Running" || Moved.Status === "Compensating")) await Boss.send("saga.advance", { SagaId: Saga.Id, TenantId: Saga.TenantId })
 }
 ```
 
-`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. Every step writes a `SagaSteps` row.
+`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. The provider call runs between two short `WithTenant` transactions (read, then conditional update plus the `SagaSteps` row), never inside one; the job payload carries `SagaId` and `TenantId`, never card data or provider tokens. A crash between the commit and `Boss.send` is picked up by the sweeper, which re-enqueues sagas whose `NextRunAt` has passed.
 
 ## Verify
 

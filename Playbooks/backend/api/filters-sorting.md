@@ -76,6 +76,7 @@ export const ListOrdersQuery = z.object({
   Sort: z.enum(Object.keys(SortMap) as [keyof typeof SortMap, ...(keyof typeof SortMap)[]]).default("-CreatedAt"),
   Limit: QueryInt(1, 100, 20),
 }).refine((Q) => !Q.CreatedFrom || !Q.CreatedTo || Q.CreatedFrom <= Q.CreatedTo, { path: ["CreatedTo"] })
+  .refine((Q) => !Q.CreatedFrom || !Q.CreatedTo || Date.parse(Q.CreatedTo) - Date.parse(Q.CreatedFrom) < 366 * 86_400_000, { path: ["CreatedTo"] })
   .refine((Q) => Q.MinTotal === undefined || Q.MaxTotal === undefined || Q.MinTotal <= Q.MaxTotal, { path: ["MaxTotal"] })
 
 export function OrdersWhere(Q: z.infer<typeof ListOrdersQuery>, Zone: string) {
@@ -97,7 +98,7 @@ export const ListOrders = (Q: z.infer<typeof ListOrdersQuery>, Zone: string) =>
     .from(Orders).where(OrdersWhere(Q, Zone)).orderBy(...SortMap[Q.Sort]).limit(Q.Limit + 1)
 ```
 
-`DayBounds` is from `backend/data/time-zones.md` (inclusive `CreatedTo`: its `End` is the next day's start); `QueryList` and `QueryInt` from `backend/api/request-validation.md`. The 366-day range cap is one more `refine`. A `%…%` search on `Number` needs a trigram index (`backend/data/search.md`).
+`DayBounds` is from `backend/data/time-zones.md` (inclusive `CreatedTo`: its `End` is the next day's start); `QueryList` and `QueryInt` from `backend/api/request-validation.md`. Range bounds are tenant-local days turned into a half-open UTC instant range by `DayBounds`; the cap is 366 days. A `%…%` search on `Number` needs a trigram index (`backend/data/search.md`).
 
 ## Verify
 

@@ -53,7 +53,7 @@
 | `Name: "abc\u0000"` or 10,000 characters for a 200 limit | `400` naming the field, nothing written |
 | Body with `TenantId`, `IsAdmin`, `CreatedBy` | Stripped and ignored (`.strict()` APIs: `400`); values come from the session |
 | `?Status=Paid&Status=Shipped` and `?Status=Paid,Shipped` | Both parse to `["Paid", "Shipped"]`; 21 values with a cap of 20 → `400` |
-| Data at 100×: 2,000 requests/s and a 5 MB JSON body sent to a 100 KB route | `413` before the body is read or parsed; schemas are built once at module load, never per request |
+| Data at 100×: 2,000 requests/s and a 5 MB JSON body sent to a 100 KB route | `413` from the `Content-Length` check, or as soon as a chunked body passes 100 KB, before JSON parsing; Nginx `client_max_body_size` stops it earlier; schemas are built once at module load, never per request |
 | Twice / parallel: the same invalid request retried by a client | Same `400` with the same `Details` every time; validation has no side effects |
 
 ## Example — Standard, Bun + Hono + Drizzle

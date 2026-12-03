@@ -2,7 +2,7 @@
 
 - **Situation:** an endpoint that takes more than a few seconds (export, import, report, bulk action, provider sync, PDF batch), "the request times out", "the spinner never ends", the user wants to see progress, cancel, or download the result later.
 - **Skip when:** the work finishes well under the proxy timeout and must answer inline; or a fire-and-forget side effect the user never tracks (`backend/reliability/background-jobs.md`).
-- **Decision:** the POST validates, inserts an `Operations` row and answers `202 { OperationId }` with `Location: /api/v1/operations/<Id>`; a job does the work and moves the row through `Queued → Running → Succeeded | Failed | Cancelled` with conditional updates; the client polls the status route (tenant- and actor-scoped) and reads the result through a link that re-checks permission. Route names, statuses and polling interval are defaults when the project has none; the owner's or project's existing ones win. Tenant scoping, validation before `202` and idempotent job handlers are absolute.
+- **Decision:** the POST validates, inserts an `Operations` row and answers `202 { OperationId }` with `Location: /api/v1/operations/<Id>`; a job does the work and moves the row through `Queued → Running → Succeeded | Failed | Cancelled` (`Cancelling` in between when a cancel arrives) with conditional updates; the client polls the status route (tenant- and actor-scoped) and reads the result through a link that re-checks permission. Route names, statuses and polling interval are defaults when the project has none; the owner's or project's existing ones win. Tenant scoping, validation before `202` and idempotent job handlers are absolute.
 
 ## Levels
 
@@ -21,14 +21,14 @@
 - The status route loads by `Id` with the tenant filter and the actor (or a permission to see others' operations); anything else is `404`.
 - The job claims the row with `UPDATE … SET "Status" = 'Running' WHERE "Id" = $1 AND "Status" = 'Queued' RETURNING`; no row back means another worker has it or it was cancelled, and the job ends quietly.
 - `Failed` carries an error code (`EXPORT_TOO_LARGE`, `PROVIDER_UNAVAILABLE`) and a translated message; never a stack trace or SQL.
-- The job payload holds ids only (`OperationId`); inputs live on the row, validated, so a retried job reads the same input.
+- The job payload holds ids only (`OperationId`, `TenantId`); inputs live on the row, validated, so a retried job reads the same input. The worker sets the tenant context from the payload and claims the row with both ids in the `WHERE`.
 
 ### Standard — adds
 
 - Row: `Operations(Id, TenantId, ActorId, Type, Status, Input jsonb, InputHash, Processed, Total, ResultFileId, ErrorCode, HeartbeatAt, CreatedAt, FinishedAt, ExpiresAt)`.
 - Enqueue after the row commits (or through the outbox, `architecture/events-side-effects.md`); a sweeper re-enqueues `Queued` rows older than 2 minutes, so a crash between commit and enqueue loses nothing.
 - Dedup: an `Idempotency-Key` replays the same `202` and `OperationId` (`backend/reliability/idempotency.md`); a partial unique index `("TenantId", "Type", "InputHash") WHERE "Status" IN ('Queued', 'Running')` returns the running operation instead of starting a second.
-- Per-tenant cap on running operations per type (default 3); over it → `429 OPERATIONS_LIMIT` with `Retry-After`.
+- Per-tenant cap on open (`Queued`/`Running`) operations per type (default 3), checked inside the insert's transaction after `pg_advisory_xact_lock` on the tenant and type, so two parallel POSTs cannot both pass a count of 2; over it → `429 OPERATIONS_LIMIT` with `Retry-After`.
 - Progress (`Processed`, `Total`) and `HeartbeatAt` are written per chunk, not per row; a `Running` row with a heartbeat older than 10 minutes is retried from its checkpoint or marked `Failed`.
 - `202` and every non-final status response carry `Retry-After: 2`; the client backs off to 10 s.
 - Cancel: `POST /operations/:Id/cancel` sets `Cancelling`, which the job checks between chunks; a finished operation → `409 OPERATION_FINISHED`.
@@ -70,7 +70,7 @@ OperationsRoutes.post("/exports/orders", Auth, Require("Orders.Export"), Idempot
     .returning({ Id: Operations.Id })
   const Id = Created?.Id ?? (await FindActive(TenantId, "ExportOrders", InputHash))
   if (!Id) throw new AppError("OPERATION_CONFLICT", 409)
-  if (Created) await Boss.send("operations.export-orders", { OperationId: Id })
+  if (Created) await Boss.send("operations.export-orders", { OperationId: Id, TenantId })
   c.header("Location", `/api/v1/operations/${Id}`)
   c.header("Retry-After", "2")
   return c.json({ Success: true, Data: { OperationId: Id, Status: "Queued" } }, 202)
@@ -86,16 +86,16 @@ OperationsRoutes.get("/:Id", Auth, zValidator("param", IdParam, ValidationHook),
   return c.json({ Success: true, Data: { ...Op, ResultUrl: Op.ResultFileId ? `/api/v1/files/${Op.ResultFileId}/download` : null } })
 })
 
-export async function ClaimOperation(OperationId: string) {
+export async function ClaimOperation(OperationId: string, TenantId: string) {
   const [Op] = await db.update(Operations)
     .set({ Status: "Running", HeartbeatAt: sql`now()` })
-    .where(and(eq(Operations.Id, OperationId), eq(Operations.Status, "Queued")))
+    .where(and(eq(Operations.TenantId, TenantId), eq(Operations.Id, OperationId), eq(Operations.Status, "Queued")))
     .returning()
   return Op ?? null
 }
 ```
 
-`Boss` is `new PgBoss(...)` from `import { PgBoss } from "pg-boss"`; duplicates are stopped by the row claim, not by `singletonKey`. The worker sets the tenant context from `Op.TenantId` before reading data.
+`Boss` is `new PgBoss(...)` from `import { PgBoss } from "pg-boss"`; duplicates are stopped by the row claim, not by `singletonKey`. The worker sets the tenant context from the payload's `TenantId` (RLS needs it before the claim) and never logs `Input`.
 
 ## Verify
 

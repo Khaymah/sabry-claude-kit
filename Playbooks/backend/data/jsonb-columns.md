@@ -73,9 +73,9 @@ export function ReadSettings(Raw: unknown) {
   return TenantSettingsV2.parse(Upgraded)
 }
 
-export async function SetSettingKey(TenantId: string, Key: keyof z.infer<typeof TenantSettingsV2>, Value: unknown) {
-  const Checked = TenantSettingsV2.shape[Key].parse(Value)
-  const Next = Checked === undefined || Checked === null
+export async function SetSettingKey(TenantId: string, Key: Exclude<keyof z.infer<typeof TenantSettingsV2>, "SchemaVersion">, Value: unknown) {
+  const Checked = Value === null ? undefined : TenantSettingsV2.shape[Key].parse(Value)
+  const Next = Checked === undefined
     ? sql`(coalesce(${TenantSettings.Data}, '{}'::jsonb) - ${Key}::text) || '{"SchemaVersion":2}'::jsonb`
     : sql`jsonb_set(coalesce(${TenantSettings.Data}, '{}'::jsonb) || '{"SchemaVersion":2}'::jsonb, ARRAY[${Key}]::text[], ${JSON.stringify(Checked)}::jsonb)`
   const [Row] = await db.update(TenantSettings).set({ Data: Next }).where(eq(TenantSettings.TenantId, TenantId)).returning({ TenantId: TenantSettings.TenantId })

@@ -29,8 +29,8 @@
 - One `LISTEN` connection per instance (not per client); on a wake it reads new `Events` rows in one batch query and dispatches to local connections of that tenant and audience.
 - The batch read overlaps the last 5 seconds (a transaction with a lower id can commit after a higher one) and each connection skips ids it has already sent.
 - `Last-Event-ID` resumes: replay up to 500 missed events; more than 500, or a first missed event older than 10 minutes, → one `reset` event and the client refetches its screen.
-- The session and `PermissionsVersion` are re-checked every 60 s and on a revocation event; a revoked session gets its stream closed.
-- Caps: 5 streams per user (more → `429 TOO_MANY_STREAMS`), and a per-instance cap that returns `503` with `Retry-After`.
+- The session and `PermissionsVersion` are re-checked every 60 s and on a revocation event; a revoked session gets its stream closed. The 60 s check is one batched query per instance over all its open session ids (`inArray`, chunks of 1,000) feeding an in-memory revoked set, never a query per connection.
+- Caps: 5 streams per user per instance (more → `429 TOO_MANY_STREAMS`), and a per-instance cap (default 5,000) that returns `503` with `Retry-After`; both are reserved synchronously before the stream opens, so parallel requests cannot pass the count together.
 - Serve over HTTP/2: on HTTP/1.1 a browser allows 6 connections per origin, and a few tabs with streams starve normal API calls.
 - On shutdown, send `retry: 2000` and close streams first (`quality/reliability/graceful-shutdown.md`).
 - `Events` rows older than 1 day are purged in batches.
@@ -53,7 +53,7 @@
 | Transaction writes an order then rolls back | No event row, no notify; nothing pushed |
 | Idle connection behind Nginx and Bun | Heartbeat every 20 s keeps it open; no reconnect loop every 10 s |
 | Deploy restarts the instance | Clients reconnect within seconds with `Last-Event-ID`; no event lost |
-| Data at 100×: 10,000 open streams on 4 instances, 200 events/s | 4 `LISTEN` connections, one batch query per wake per instance using index `("TenantId", "Id")`; memory per connection a few KB; no query per client |
+| Data at 100×: 10,000 open streams on 4 instances, 200 events/s | 4 `LISTEN` connections, one batch query per wake per instance using index `("TenantId", "Id")`, one session-validity query per instance per 60 s; memory per connection a few KB; no query per client |
 | Twice / parallel: the same event reaches a connection by wake-up and by resume | Sent once: the connection tracks sent ids; clients also ignore an `Id` they have seen |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -67,12 +67,14 @@ export async function PublishChange(Tx: TTx, E: { TenantId: string; Type: string
 EventsRoutes.get("/stream", Auth, async (c) => {
   const User = c.get("User")
   const TenantId = CurrentTenantId()
-  if (Hub.CountFor(User.Id) >= 5) throw new AppError("TOO_MANY_STREAMS", 429)
+  const Slot = Hub.Reserve(User.Id)
+  if (Slot === "UserFull") throw new AppError("TOO_MANY_STREAMS", 429)
+  if (Slot === "InstanceFull") throw new AppError("SERVER_BUSY", 503, { RetryAfter: 5 })
   const Raw = c.req.header("Last-Event-ID")
   const LastId = Raw && /^\d{1,18}$/.test(Raw) ? BigInt(Raw) : null
   c.header("X-Accel-Buffering", "no")
   return streamSSE(c, async (Stream) => {
-    const Conn = Hub.Add({ TenantId, UserId: User.Id, Audiences: AudiencesFor(User), Stream })
+    const Conn = Hub.Add({ TenantId, UserId: User.Id, SessionId: User.SessionId, PermissionsVersion: User.PermissionsVersion, Audiences: AudiencesFor(User), Stream })
     Stream.onAbort(() => Hub.Remove(Conn))
     if (LastId !== null) {
       const Missed = await db.select().from(Events)
@@ -84,7 +86,7 @@ EventsRoutes.get("/stream", Auth, async (c) => {
     }
     while (!Stream.aborted) {
       await Stream.sleep(20_000)
-      if (!(await SessionStillValid(User.SessionId, User.PermissionsVersion))) break
+      if (Hub.IsRevoked(Conn)) break
       await Stream.write(": ping\n\n")
     }
     Hub.Remove(Conn)
@@ -94,7 +96,7 @@ EventsRoutes.get("/stream", Auth, async (c) => {
 export default { fetch: App.fetch, idleTimeout: 60 }
 ```
 
-`Hub.Send` writes `id`, `event` and `data` with `Stream.writeSSE` and records the id. The listener uses one `postgres` client: `Sql.listen("app_events", (TenantId) => Hub.Wake(TenantId))`, where `Wake` reads `Events` with the 5-second overlap.
+`Hub.Reserve` counts synchronously (5 per user, 5,000 per instance) and `Hub.Remove` is idempotent and releases the slot once. `Hub.Send` writes `id`, `event` and `data` with `Stream.writeSSE` and records the id. `Hub.IsRevoked` reads the in-memory set filled by revocation events and the per-instance 60 s batch check. The listener uses one `postgres` client: `Sql.listen("app_events", (TenantId) => Hub.Wake(TenantId))`, where `Wake` reads `Events` with the 5-second overlap.
 
 Other stacks: Node `res.write` with `res.flushHeaders()`; Laravel uses Reverb or a managed service rather than long PHP requests; Socket.IO only if the project already runs it.
 
