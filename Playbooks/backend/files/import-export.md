@@ -27,7 +27,7 @@
 - Import flow: upload file (`backend/files/uploads.md`) → job parses and validates (streaming: `csv-parse`, `exceljs` streaming reader) → preview shows counts (create, update, unchanged, errors) and the first errors → user confirms → job applies in chunks of 1,000 (`quality/performance/round-trips.md`) → summary and error report (CSV) downloadable.
 - Normalisation at parse: trim, Arabic-Indic digits → ASCII, `٫` / `,` decimal separators per declared locale, dates in a declared format (never guessed), phone numbers to E.164.
 - Limits: max file size and max rows per import from `SystemSettings`.
-- One import at a time per tenant and type (`singletonKey`), so two uploads don't interleave.
+- One import at a time per tenant and type, so two uploads don't interleave: a partial unique index on the import row (`UNIQUE ("TenantId", "Type") WHERE "Status" IN ('Validating', 'Applying')`) is the guard; the job's `singletonKey` helps only on a queue created with policy `exclusive`.
 - Exports larger than a few thousand rows run as jobs and email or notify a download link (private, expiring).
 
 ### Advanced — adds
@@ -46,7 +46,7 @@
 | Excel turned a long number into `1.23E+15` or dropped leading zeros | Reported as invalid; the template formats those columns as text |
 | A cell starting with `=HYPERLINK(...)` in a customer name | Imported as text; on export prefixed with `'` |
 | 100×: a 500k-row file | Streamed parse, chunked upserts, progress updates, memory flat |
-| Twice / parallel: the same file uploaded twice at once | `singletonKey` runs one; the natural-key upsert makes the second a no-op anyway |
+| Twice / parallel: the same file uploaded twice at once | The partial unique index on the import row rejects the second (409); the natural-key upsert makes a repeat a no-op anyway |
 
 ## Example — Standard, Bun
 

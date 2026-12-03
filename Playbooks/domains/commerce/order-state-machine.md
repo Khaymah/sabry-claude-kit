@@ -71,7 +71,7 @@ export async function ChangeStatus(Tx: TTx, TenantId: string, OrderId: string, T
   const Changed = await Tx.execute<{ FromStatus: TOrderStatus }>(sql`
     WITH Old AS (
       SELECT "Id", "Status" FROM "Orders"
-      WHERE "Id" = ${OrderId} AND "TenantId" = ${TenantId} AND "Status" = ANY(${From}) FOR UPDATE
+      WHERE "Id" = ${OrderId} AND "TenantId" = ${TenantId} AND ${inArray(sql`"Status"`, From)} FOR UPDATE
     )
     UPDATE "Orders" O SET "Status" = ${To}, "UpdatedAt" = ${Now}
     FROM Old WHERE O."Id" = Old."Id"

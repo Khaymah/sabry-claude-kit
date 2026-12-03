@@ -102,4 +102,4 @@ Other stacks: any queue works; the points that matter are the unique event id an
 
 ## Related
 
-`domains/commerce/order-state-machine.md` · `backend/data/money.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/reliability/background-jobs.md`
+`domains/commerce/order-state-machine.md` · `backend/data/money.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/reliability/background-jobs.md` · `domains/logistics/carrier-labels.md` (per-package shipment reference)

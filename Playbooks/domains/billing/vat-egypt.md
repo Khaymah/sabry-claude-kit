@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Amounts are integer piasters (`backend/data/money.md`); rate stored as basis points (`1400`) per line, not a global constant buried in code.
+- Amounts are integer piasters (`backend/data/money.md`); rate stored as basis points per line, not a global constant buried in code. The rate comes from a dated rate table (`VatRates(RateBps, EffectiveFrom)`) confirmed with the owner's accountant; 14% (`1400`) is the current standard rate.
 - Each invoice line stores `NetMinor`, `VatRateBps`, `VatMinor`, `GrossMinor`; the invoice stores the sums, with a `CHECK` that they add up.
 - Past invoices are never recomputed from today's rate; a rate change applies only to invoices issued after its effective date.
 

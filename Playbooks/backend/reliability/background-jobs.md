@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Retry policy per job type: `retryLimit` 5, `retryBackoff: true`, `retryDelay` start 30 s; non-retryable failures (`4xx` business errors) complete with a recorded reason instead of retrying.
-- Deduplication with `singletonKey` (e.g. `Report:<Id>:<Date>`) for jobs that must not run twice concurrently or be enqueued twice.
+- Deduplication with `singletonKey` (e.g. `Report:<Id>:<Date>`) for jobs that must not run twice concurrently or be enqueued twice. The key dedupes only on a queue created with a `policy` (`short`, `singleton`, `stately`, `exclusive`); on the default `standard` it is ignored.
 - Enqueue in the same transaction as the business write when the job must exist if and only if the write committed: an `Outbox` row written in the transaction, moved to the queue by a poller; or the queue's transactional send if available.
 - Concurrency per queue (`batchSize`, `teamSize`) below the database pool and provider limits.
 - Failed jobs (retries exhausted) are visible on an admin page or alert; they can be retried by an operator.
@@ -45,20 +45,20 @@
 | Provider down for hours | Retries back off; after the limit the job is failed and alerted, then re-run by an operator |
 | Job enqueued but transaction rolled back | Outbox pattern: no job exists, because the outbox row rolled back too |
 | Long job (10 min) and a deploy | Worker stops taking new jobs; the long job finishes within the deadline or is retried, idempotently |
-| Cron fires while the previous run is still going | `singletonKey` per schedule window prevents overlap |
+| Cron fires while the previous run is still going | `singletonKey` per schedule window on an `exclusive` (or `singleton`) queue prevents overlap |
 | 100×: 1M emails for a campaign | One batching job that enqueues chunks of 1,000, provider bulk API, rate limit below the provider's |
 | Twice / parallel: the same job delivered to two workers | The queue's locking prevents it; the idempotent handler makes it harmless anyway |
 
 ## Example — Standard, Bun + pg-boss
 
 ```ts
-import PgBoss from "pg-boss"
+import { PgBoss } from "pg-boss"
 
 export const Boss = new PgBoss({ connectionString: Env.DATABASE_URL, schema: "jobs" })
 
 export async function StartJobs() {
   await Boss.start()
-  await Boss.createQueue("Email.OrderConfirmation", { retryLimit: 5, retryBackoff: true, retryDelay: 30 })
+  await Boss.createQueue("Email.OrderConfirmation", { policy: "exclusive", retryLimit: 5, retryBackoff: true, retryDelay: 30 })
   await Boss.createQueue("Reservations.Expire")
   await Boss.schedule("Reservations.Expire", "* * * * *")
   await Boss.work("Email.OrderConfirmation", { batchSize: 5 }, async (Jobs) => {

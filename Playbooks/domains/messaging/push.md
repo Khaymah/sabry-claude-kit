@@ -26,7 +26,7 @@
 
 - Payload ≤ 4 KB (FCM limit; keep data under ~3 KB). Put an id and a type in `data`, not the full record; the app fetches details when opened (stale or sensitive data should not sit on a lock screen).
 - Visible push: `notification` (title, body) plus `data`; text in the user's locale (`ar` default for Egypt). Silent push: `data` only with `content-available: 1` on iOS and priority normal; it is best-effort, throttled by the OS and never a delivery guarantee or a way to run business logic.
-- Deep link: `data.Link` holds a route (`/orders/123`), validated by the app against its own router; never an arbitrary URL opened without a host allow-list. Cold start, background and foreground taps all handled.
+- Deep link: `data.Link` holds a tenant-scoped route path (`/t/<tenant>/orders/<id>`, `mobile/push-deep-links.md`), validated by the app against its own router; never an arbitrary URL opened without a host allow-list. Cold start, background and foreground taps all handled.
 - Per-device dedupe: `(DeviceId, DedupeKey)` unique on `PushSends` with `Status` `Sending` → `Sent` (or `Failed`); a job retry skips only `Sent` rows and resends the rest; `collapse_key` (Android) and `apns-collapse-id` (iOS) replace an earlier unseen notification of the same kind.
 - Respect preferences and quiet hours (`domains/messaging/notifications.md`); use TTL (for example 4 hours for "driver arriving") so a stale push is dropped, not delivered tomorrow.
 - Android 13+ and iOS need a runtime permission; the server stores `PushEnabled` from the app so it skips devices that declined.
@@ -110,4 +110,4 @@ export async function SendPush(UserId: string, TenantId: string, Message: PushMe
 
 ## Related
 
-`backend/reliability/background-jobs.md` · `backend/data/multi-tenancy.md` · `backend/reliability/idempotency.md` · `domains/messaging/notifications.md`
+`backend/reliability/background-jobs.md` · `backend/data/multi-tenancy.md` · `backend/reliability/idempotency.md` · `domains/messaging/notifications.md` · `mobile/push-deep-links.md`

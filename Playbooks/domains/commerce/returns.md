@@ -107,4 +107,4 @@ Other stacks: any language works; what matters is the conditional increment and 
 
 ## Related
 
-`backend/data/money.md` · `backend/data/concurrency.md` · `backend/reliability/idempotency.md` · `domains/commerce/order-state-machine.md` · `domains/commerce/loyalty-points.md`
+`backend/data/money.md` · `backend/data/concurrency.md` · `backend/reliability/idempotency.md` · `domains/commerce/order-state-machine.md` · `domains/commerce/loyalty-points.md` · `domains/logistics/reverse-logistics.md` (hub inspection step)

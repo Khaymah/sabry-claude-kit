@@ -73,7 +73,7 @@ export function CompileRule(Node: TRuleNode, Depth = 0): SQL {
   if (!Def || !(Def.Ops as readonly string[]).includes(Node.Op)) throw new AppError("SEGMENT_RULE_INVALID", 422)
   if (Node.Op === "withinDays") return sql`${Def.Sql} >= now() - make_interval(days => ${Number(Node.Value)})`
   if (Node.Op === "olderThanDays") return sql`${Def.Sql} < now() - make_interval(days => ${Number(Node.Value)})`
-  if (Node.Op === "in") return sql`${Def.Sql} = ANY(${Node.Value as string[]})`
+  if (Node.Op === "in") return inArray(Def.Sql, Node.Value as string[])
   return sql`${Def.Sql} ${OPS[Node.Op as keyof typeof OPS]} ${Node.Value}`
 }
 

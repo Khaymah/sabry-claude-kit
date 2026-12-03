@@ -112,4 +112,4 @@ Other stacks: the unique `(RecipientId, Currency, PeriodKey)` and the status-gua
 
 ## Related
 
-`domains/fintech/wallets.md` · `domains/fintech/reconciliation.md` · `backend/data/money.md` · `backend/reliability/background-jobs.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/auth/rbac.md`
+`domains/fintech/wallets.md` · `domains/fintech/reconciliation.md` · `backend/data/money.md` · `backend/reliability/background-jobs.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/auth/rbac.md` · `domains/marketplace/vendor-payouts.md` (marketplace exception: vendor balance may go negative, release dates)

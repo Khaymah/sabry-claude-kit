@@ -63,7 +63,7 @@ export async function PostCount(Db: Db, Ctx: Ctx, CountId: string) {
     const Posted = await Tx.execute(sql`
       UPDATE "StockCounts" SET "Status" = 'Posted', "PostedAt" = now(), "PostedBy" = ${Ctx.UserId}
       WHERE "Id" = ${CountId} AND "TenantId" = ${Ctx.TenantId} AND "Status" = 'Approved'
-        AND "BranchId" = ANY(${Ctx.BranchIds})
+        AND ${inArray(sql`"BranchId"`, Ctx.BranchIds)}
       RETURNING "BranchId"`)
     if (Posted.length === 0) throw new AppError("INVALID_STATE", 409)
     const BranchId = Posted[0].BranchId as string
