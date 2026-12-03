@@ -20,6 +20,7 @@
 - Take the lock first, then read and decide: a lock taken after the count or existence check protects nothing.
 - Every writer on that path takes the same lock through the same helper; a lock that one code path skips is not a lock.
 - The key includes `TenantId` (and the resource id), so one tenant's work never waits for another's and a tenant cannot block others by spamming an action.
+- Advisory locks exist only on the server that took them: never take one through a replica client (`ReportDb`), which excludes nothing on the primary.
 - Waiting locks in request paths are bounded: `SET LOCAL lock_timeout = '2s'`; a timeout (`55P03`) becomes `409 OPERATION_IN_PROGRESS` (default code) rather than a hanging request.
 
 ### Standard — adds
@@ -53,7 +54,9 @@
 ## Example — Standard, Bun + Drizzle
 
 ```ts
-export const LockNs = { CategoryTree: 1001, SegmentRecalc: 1002, TenantExport: 1003, PriceSync: 1004 } as const
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
+export const LockNs = { CategoryTree: 1001, SegmentRecalc: 1002, TenantExport: 1003, PriceSync: 1004, BalanceRebuild: 1005 } as const
 
 const KeySql = (Ns: number, TenantId: string, Resource: string) =>
   sql`${Ns}::int, hashtext(${`${TenantId}:${Resource}`})`
@@ -84,7 +87,7 @@ export const RecalcSegment = (TenantId: string, SegmentId: string) =>
   })
 ```
 
-`PgCode` reads `code` from the driver error or its `cause`. Resetting `lock_timeout` to the role's default after the lock keeps the 2 s limit from cancelling later row-lock waits in the same transaction; drop that line if the project wants the limit for the whole transaction. A `lock_timeout` error aborts the transaction, so nothing after it runs.
+`PgCode` reads `cause.code` first (Drizzle 0.44+ wraps driver errors). Ran on PostgreSQL 16 + Bun: 10 parallel `RecalcSegment`-style calls ran the work once; a second `Lock` on a held key failed after 2 s with `55P03` → `409`. Resetting `lock_timeout` to the role's default after the lock keeps the 2 s limit from cancelling later row-lock waits in the same transaction; drop that line if the project wants the limit for the whole transaction. A `lock_timeout` error aborts the transaction, so nothing after it runs.
 
 Other stacks: Laravel `DB::select('select pg_try_advisory_xact_lock(?, hashtext(?))', …)` inside `DB::transaction`; Rails `with_advisory_lock` gem with `transaction: true`.
 

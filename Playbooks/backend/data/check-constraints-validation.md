@@ -50,7 +50,7 @@
 | Order created with another tenant's `CustomerId` | The service loads the customer by `(TenantId, Id)` → `404 CUSTOMER_NOT_FOUND`; if a bug skips that, the composite FK fails with `23503` → `500`, never a stored cross-tenant link |
 | New check `"Status" <> 'Shipped' OR "ShippedAt" IS NOT NULL` added `NOT VALID`; 40 old shipped rows lack dates | New writes obey; any update to one of the 40 fails with `23514` until they are fixed, so the fix runs before `VALIDATE` |
 | Constraint renamed in a migration, mapper not updated | The `pg_constraint` test fails in CI; in production the violation would surface as `500` and alert |
-| Data at 100×: 50M rows, adding `CHECK ("PriceMinor" >= 0)` | `NOT VALID` (instant), `VALIDATE` scans with `SHARE UPDATE EXCLUSIVE` while traffic continues; a check costs microseconds per insert, measured as no change at 2,000 inserts/s |
+| Data at 100×: 50M rows, adding `CHECK ("PriceMinor" >= 0)` | `NOT VALID` (instant), `VALIDATE` scans with `SHARE UPDATE EXCLUSIVE` while traffic continues; a simple check costs well under a microsecond per row, so insert throughput does not change measurably |
 | Twice / parallel: two requests set conflicting fields on one row | Each `UPDATE` is checked on the row it produces; the second sees the first's committed row and fails or passes on the merged result; cross-field rules never depend on read-then-write in JS |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -87,7 +87,7 @@ export function MapCheckViolation(E: unknown): never {
 }
 ```
 
-`OrderLinesPriceNonNegative` is not in `CheckFields`: the price is server-computed, so its violation stays a `500`. The Zod line schema uses `Quantity: z.number().int().min(1).max(100000)`, `DiscountBps: z.number().int().min(0).max(10000)` and `Note: z.string().trim().max(500).nullable()`, matching the checks.
+`OrderLinesPriceNonNegative` is not in `CheckFields`: the price is server-computed, so its violation stays a `500`. The Zod line schema uses `Quantity: z.number().int().min(1).max(100000)`, `DiscountBps: z.number().int().min(0).max(10000)` and `Note: z.string().trim().max(500).nullable()`, matching the checks. The rethrown error goes to the global handler, which logs only its code and constraint (the Drizzle message carries the SQL and every parameter).
 
 Other stacks: Prisma has no `check` in its schema, so add checks in raw migration SQL; Laravel `$table->check(...)` exists only in recent versions, otherwise `DB::statement`.
 

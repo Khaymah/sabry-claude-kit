@@ -34,7 +34,7 @@
 ### Advanced — adds
 
 - PostgreSQL 17 `ALTER COLUMN … SET EXPRESSION AS (…)` still rewrites the table: plan it like a type change.
-- Virtual columns (PG18) only for cheap values never indexed; stored for anything a query filters on.
+- Virtual columns (PG18) only for cheap values never indexed; they may use built-in functions only (no user-defined ones such as `NameKeyV2`); stored for anything a query filters on.
 
 ## Edge cases
 
@@ -76,7 +76,7 @@ export const Products = pgTable("Products", {
 }, (T) => [uniqueIndex("ProductsTenantSkuKey").on(T.TenantId, T.SkuKey)])
 ```
 
-Read the generated migration: each column must end with `STORED`. `upper` and `regexp_replace` are immutable; Drizzle infers both columns as read-only in insert types. The checks keep the product of quantity and price inside `bigint` (`backend/data/check-constraints-validation.md`).
+Read the generated migration: each column must end with `STORED` (drizzle-orm 0.45's `generatedAlwaysAs` records mode `stored`; check your drizzle-kit output). Ran on PostgreSQL 16: both tables, `428C9` on a written generated column, and the `concat` and `::date` rejections. `upper` and `regexp_replace` are immutable; Drizzle infers both columns as read-only in insert types. The checks keep the product of quantity and price inside `bigint` (`backend/data/check-constraints-validation.md`).
 
 Other stacks: Prisma does not model generated columns; declare them in raw migration SQL and mark the field read-only (`@ignore` or unsupported); Laravel `->storedAs('…')`; MySQL has `STORED`/`VIRTUAL` with its own determinism rules.
 

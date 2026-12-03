@@ -23,8 +23,8 @@
 
 ### Standard — adds
 
-- `ProductUnits(TenantId, ProductId, UnitCode, FactorToBase, IsPurchase, IsSale)`, unique `(TenantId, ProductId, UnitCode)`, `CHECK ("FactorToBase" > 0)`; the base unit is a row with factor 1. Physical units of one dimension (g/kg, ml/l, cm/m) use fixed factors; packs (carton, box, dozen) are per product.
-- Lines store `UnitCode`, `QuantityInUnit` (scaled integer, as entered), `FactorToBase` and `QuantityBase`; `CHECK ("QuantityBase" = "QuantityInUnit" * "FactorToBase")` for pack units.
+- `ProductUnits(TenantId, ProductId, UnitCode, FactorToBase bigint, Decimals, IsPurchase, IsSale)`, unique `(TenantId, ProductId, UnitCode)`, `CHECK ("FactorToBase" > 0)`; the base unit is a row with factor 1. Physical units of one dimension (g/kg, ml/l, cm/m) use fixed factors; packs (carton, box, dozen) are per product.
+- Lines store `UnitCode`, `QuantityInUnit` (scaled integer, as entered), `Scale` (`10^Decimals` of that unit, a `bigint`), `FactorToBase` and `QuantityBase`, with `CHECK ("QuantityInUnit" * "FactorToBase" = "QuantityBase" * "Scale")`: integers only, so the line proves its own conversion.
 - Prices state their unit (`PriceMinor` per `PriceUnitCode`): line total = `QuantityBase × PriceMinor ÷ PriceUnitFactor`, rounded once half-up (`backend/data/money.md`). 1,250 g at 180.00 EGP/kg = 1250 × 18000 ÷ 1000 = 22,500 piasters.
 - A factor change (carton 24 → 20) is a new unit row or a dated factor (`backend/data/effective-dating.md`); open purchase orders keep the factor on their lines.
 - Conversion between dimensions (pieces ↔ kg) is never a factor: only catch-weight products record both.
@@ -50,7 +50,7 @@
 | Quantity `"99999999999"` kg, or `"5000000"` kg on a gram product | `400`: more than 9 integer digits, or more than 10^9 base units; the edge caps quantities so `QuantityBase × PriceMinor` stays inside `bigint` (≤ 10^9 base units at prices ≤ 10^9 minor units) |
 | Unit id of another tenant's product unit in a line | Looked up by `(TenantId, ProductId, UnitCode)` → `400 UNIT_NOT_ALLOWED`; never another tenant's factor |
 | Data at 100×: stock report for 200k products in cartons plus pieces | One query returns base quantities and the display unit's factor joined by `(TenantId, ProductId, UnitCode)`; division happens per row in SQL or the stream, never a query per product |
-| Twice / parallel: two cashiers sell the last 700 g of a 1 kg block (400 g left after the first) | Stock decrement is conditional (`"OnHandBase" >= 700`); the second gets `409 OUT_OF_STOCK` (`backend/data/concurrency.md`) |
+| Twice / parallel: two cashiers each sell 700 g from a block with 1,000 g on hand | The first guarded decrement (`"StockLevels"."Quantity" >= 700`, base units) leaves 300 g; the second matches no row → `409 OUT_OF_STOCK` (`domains/inventory/stock-ledger.md`) |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -73,7 +73,7 @@ export async function ToBaseQuantity(TenantId: string, ProductId: string, UnitCo
   const Numerator = InUnitScaled * Unit.Factor
   if (InUnitScaled === 0n || Numerator % Scale !== 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "not_whole_base_unit" }])
   if (Numerator / Scale > 1_000_000_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "too_big", Params: { MaxBase: "1000000000" } }])
-  return { UnitCode, QuantityInUnitScaled: InUnitScaled, Decimals: Unit.Decimals, FactorToBase: Unit.Factor, QuantityBase: Numerator / Scale }
+  return { UnitCode, QuantityInUnit: InUnitScaled, Scale, FactorToBase: Unit.Factor, QuantityBase: Numerator / Scale }
 }
 
 export const LineTotalMinor = (QuantityBase: bigint, PriceMinor: bigint, PriceUnitFactor: bigint) =>

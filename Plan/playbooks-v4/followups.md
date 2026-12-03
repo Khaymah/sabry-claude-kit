@@ -88,3 +88,9 @@
 - (rv:arch) domains/payments-egypt/gateway-checkout.md checks Order.Status 'PendingPayment' but commerce/order-state-machine.md has no such status (starts at 'Pending')
 - (rv:arch) architecture/events-side-effects.md names events `OrderCreated`/`PaymentCaptured`; domain-events-catalog default is `Orders.Created`: align the example names (followup 'Event names' stays for the consistency pass)
 - (rv:arch) OWNER: data-residency: what counts as a cross-border transfer (backups, support access, foreign SMS/LLM) under Law 151/2020 / PDPL / GDPR is for the owner's lawyer
+- (rv:data2) backend/data/time-zones.md: SalesPerDay repeats the parameterised Day expression (with ${Zone}) in SELECT and GROUP BY; PostgreSQL treats them as different parameters (trap 19): group by ordinal or subquery
+- (rv:data2) backend/workflows/sla-timers.md: names Holidays/WorkingHours but not WorkCalendars (Zone) or ExtraWorkingDays defined in working-days-holidays-calendar.md; zone 'from the tenant' vs WorkCalendars.Zone: align
+- (rv:data2) devops/migrations-in-deploy.md: PgCode reads err.code before cause.code; harmless today but order should be cause first like the rest of the kit
+- (rv:data2) backend/reporting/read-replicas-warehouse.md uses time-based (30 s) routing while read-your-writes.md Advanced uses LSN tokens: state LSN as the Advanced refinement there
+- (rv:data2) OWNER: working-days-holidays-calendar.md: Egyptian official holiday list under Labour Law 14/2025 and the Friday/Saturday weekend defaults: confirm with the owner's lawyer/HR adviser
+- (rv:data2) OWNER: data-masking-nonprod.md: the fake phone range (010 + 8 digits) is a real mobile range; owner to pick the placeholder range and confirm provider test mode on staging

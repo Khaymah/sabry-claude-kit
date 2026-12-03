@@ -51,7 +51,7 @@
 | Audit log rows with `Changes` containing old emails and addresses | Wiped (`{}`) or masked through the same map; ids and actions kept |
 | Attacker obtains the masked dump | Finds fakes, no secrets and no reversible hashes: the HMAC key was destroyed after the run |
 | Masking run fails at table 40 of 90 | The box is wiped and the run restarts from the restore; a half-masked copy is never moved |
-| Data at 100×: 50M order rows, 5M customers | Set-based `UPDATE … FROM "MaskMap"` in 50,000-row batches by `Id` range, triggers off for the run on the private box; minutes, not row-by-row app code |
+| Data at 100×: 50M order rows, 5M customers | Set-based `UPDATE … FROM "MaskMap"` in 50,000-row batches by `Seq` range, triggers off and unique indexes on masked columns dropped for the run on the private box, recreated after; minutes, not row-by-row app code |
 | Twice / parallel: two refreshes of staging start at once | The refresh job takes an advisory lock (`backend/data/advisory-locks.md`); the second exits; a copy is never built from two runs' mappings |
 
 ## Example — Standard, Bun + postgres.js on the private restore
@@ -64,11 +64,12 @@ export const MaskRegistry = {
 } as const satisfies Record<string, string>
 
 export async function MapPhones(Sql: TSql, RunKey: string) {
-  await Sql`CREATE TEMP TABLE "MaskMap" ("Hmac" text PRIMARY KEY, "Fake" text NOT NULL)`
+  await Sql`CREATE TEMP TABLE "MaskMap" ("Hmac" text PRIMARY KEY, "Fake" text NOT NULL UNIQUE)`
   await Sql`
     INSERT INTO "MaskMap" ("Hmac", "Fake")
     SELECT H, '010' || lpad((row_number() OVER (ORDER BY H))::text, 8, '0')
-    FROM (SELECT DISTINCT encode(hmac("Phone", ${RunKey}, 'sha256'), 'hex') AS H FROM "Customers" WHERE "Phone" IS NOT NULL) S`
+    FROM (SELECT encode(hmac(P, ${RunKey}, 'sha256'), 'hex') AS H
+      FROM (SELECT "Phone" AS P FROM "Customers" UNION SELECT "CustomerPhone" FROM "Orders") U WHERE P IS NOT NULL) S`
   const [{ Max }] = await Sql<{ Max: string | null }[]>`SELECT max("Seq")::text AS "Max" FROM "Customers"`
   const Last = BigInt(Max ?? "0")
   for (let From = 0n; From <= Last; From += 50_000n) {
@@ -79,6 +80,10 @@ export async function MapPhones(Sql: TSql, RunKey: string) {
       WHERE C."Seq" >= ${From.toString()} AND C."Seq" < ${(From + 50_000n).toString()}
         AND M."Hmac" = encode(hmac(C."Phone", ${RunKey}, 'sha256'), 'hex')`
   }
+  const [{ Left }] = await Sql<{ Left: number }[]>`
+    SELECT count(*)::int AS "Left" FROM "Customers" C
+    WHERE C."Phone" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "MaskMap" M WHERE M."Fake" = C."Phone")`
+  if (Left > 0) throw new Error(`MASK_INCOMPLETE Customers.Phone ${Left}`)
 }
 
 export const VerifyQueries = [
@@ -89,7 +94,7 @@ export const VerifyQueries = [
 ]
 ```
 
-`hmac()` comes from `pgcrypto`, installed only on the private restore. `RunKey` is 32 random bytes generated at the start of the run, passed as a parameter, never logged, and dropped with the process; `MaskMap` is a temp table that dies with the session. The same `MaskMap` pass runs for every table that stores the phone, before the key is destroyed. `Seq` is a monotonically increasing column (or use keyset on `Id`). The `010…` pattern is a placeholder range chosen with the owner; the provider's test mode is what actually guarantees no message is delivered. `VerifyQueries` are fixed strings with no input, each must return `0`.
+`hmac()` comes from `pgcrypto`, installed only on the private restore. `RunKey` is 32 random bytes generated at the start of the run, passed as a parameter, never logged, and dropped with the process; `MaskMap` is a temp table that dies with the session. The map is built from every column the registry marks `Map:Phone` (here `Customers.Phone` and `Orders.CustomerPhone`), so a phone that exists only in orders is masked too; the same batched `UPDATE … FROM "MaskMap"` then runs per column, and the `NOT EXISTS` check per column must find 0 before the key is destroyed. Unique indexes on masked columns are dropped before the run and recreated after it: fakes come from a range real numbers also use, so a batch can collide with a row not yet masked (`23505`, reproduced on PostgreSQL 16), and the recreation proves the final values are unique. `Seq` is a monotonically increasing column (or use keyset on `Id`). The `010…` pattern is a placeholder range chosen with the owner; the provider's test mode is what actually guarantees no message is delivered. `VerifyQueries` are fixed strings with no input, each must return `0`.
 
 Other stacks: `pg_anonymizer` (PostgreSQL extension) implements masking rules declared on columns; Greenmask and similar tools read a column config; the registry-and-CI rule applies to any of them.
 

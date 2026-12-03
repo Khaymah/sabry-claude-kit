@@ -24,11 +24,11 @@
 
 ### Standard — adds
 
-- Per-parent limits (default 20 files and 100 MB total): lock the parent row (`SELECT … FOR UPDATE`), count live attachments and sum `SizeBytes`, then insert, in one transaction; over → `409 ATTACHMENT_LIMIT` with `Details` `{ Max, Current }`.
+- Per-parent limits (default 20 files and 100 MB total): lock the parent row (`SELECT … FOR UPDATE`), count live attachments and sum `SizeBytes`, then insert, in one transaction; over → `409 ATTACHMENT_LIMIT` with `Details` `{ MaxFiles, MaxBytes, Current }`.
 - Locked parents (invoice `Issued`, contract `Signed`, ticket `Closed`): adds and removals → `409 PARENT_LOCKED`; corrections go through the parent's own process (credit note, amendment).
 - Replace keeps history: the new link gets `Version = previous + 1` and the previous one `SupersededAt`; lists show the latest per `DocumentType`, history on demand.
 - Lists of parents show counts from one grouped query over the page's ids (`inArray`), never a count per row; the detail view loads attachments in one query with the parent.
-- Linked files stay `Ready` only after scanning where scanning applies (`backend/files/uploads.md` Advanced); a pending file can be linked but is downloadable only when clean.
+- Where scanning applies, a document becomes `Ready` only after the scan (`backend/files/uploads.md` Advanced); attach accepts only `Ready`, so an unscanned or quarantined file is never linked.
 - A file shared by two parents (an email attachment copied to a ticket) gets a second `Files` row for the same `StorageKey` and its own link; the purge job deletes the object only when no `Files` row with a live link (or a retention hold) still uses that key.
 
 ### Advanced — adds
@@ -77,13 +77,15 @@ export async function AttachToTicket(Ctx: TCtx, TicketId: string, FileId: string
       throw new AppError("ATTACHMENT_LIMIT", 409, { MaxFiles: 20, MaxBytes: 104857600, Current: Usage.Count })
     const [Row] = await Tx.insert(Attachments)
       .values({ TenantId: Ctx.TenantId, TicketId, FileId, DocumentType, Caption, AttachedBy: Ctx.UserId })
+      .onConflictDoNothing({ target: Attachments.FileId, where: sql`"IsDeleted" = false` })
       .returning({ Id: Attachments.Id, TicketId: Attachments.TicketId })
+    if (!Row) throw new AppError("FILE_NOT_FOUND", 404)
     return Row
   })
 }
 ```
 
-`LockTicketForUser` is the ticket screen's loader with `.for("update")`, so the count and insert are serialised per ticket and the scope check is the same one the screen uses. The unique index `(FileId) WHERE "IsDeleted" = false` backs the "one live link per upload" rule; a file shared on purpose is copied to a new `Files` row pointing at the same object. `Caption` and `DocumentType` were validated by the route schema.
+`LockTicketForUser` is the ticket screen's loader with `.for("update")`, so the count and insert are serialised per ticket and the scope check is the same one the screen uses. The unique index `(FileId) WHERE "IsDeleted" = false` backs the "one live link per upload" rule, and `onConflictDoNothing` on it turns a parallel attach of the same file to another ticket (a different parent lock) into `404`, not a `23505` → `500`; a file shared on purpose is copied to a new `Files` row pointing at the same object. `Caption` and `DocumentType` were validated by the route schema.
 
 Other stacks: Laravel Media Library and Rails Active Storage provide the link table; keep the tenant column, the uploader check and the parent-based download check on top of them.
 

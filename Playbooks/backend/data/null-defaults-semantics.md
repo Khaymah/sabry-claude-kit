@@ -71,7 +71,7 @@ export async function OpenOrdersExcept(RawTenantId: string | undefined, Reason: 
       sql`${Orders.CancelReason} IS DISTINCT FROM ${Reason}`,
     ))
     .orderBy(sql`${Orders.DueDate} ASC NULLS LAST`, asc(Orders.Id))
-    .limit(Math.min(Limit, 100))
+    .limit(Math.min(Math.max(Limit, 1), 100))
 }
 
 export async function DayTotal(TenantId: string, Start: SQL, End: SQL) {

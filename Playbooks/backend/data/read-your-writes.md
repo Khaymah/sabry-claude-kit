@@ -40,7 +40,7 @@
 | User creates an order and lands on the orders list | The client puts the returned order into the list cache; the list refetch is from the primary (or a caught-up replica); the order is visible on the first paint |
 | Service calls `GetCustomer(Id)` (uses `db`) inside `db.transaction` right after updating the customer | Returns the old row and takes a second connection; fixed by passing `Tx` to every helper; a test asserts the helper sees the update |
 | Job enqueued with `Boss.send` before commit; worker picks it in 5 ms | Worker loads nothing and completes as a no-op, the email is never sent; fixed by enqueuing through the Outbox |
-| Cache deleted, then a slow reader that loaded before the commit writes the old value | Stale until TTL (default 60 s) unless keys are versioned; the item page reads by `Version`-keyed entry, so it misses and reloads |
+| Cache deleted, then a slow reader that loaded before the commit writes the old value | Stale until the TTL expires (`backend/reliability/caching.md`) unless keys are versioned; the item page reads by `Version`-keyed entry, so it misses and reloads |
 | Two tabs: tab A saves `Version 5`, tab B's older request returns `Version 4` later | Client keeps `Version 5`; tab B's next save gets `409 EDIT_CONFLICT` (`backend/data/concurrency.md`) |
 | Replica 3 s behind; user edits a product and reloads | Session `LastWriteLsn` not yet replayed on the replica → primary read; the edit is visible |
 | `pg_current_wal_lsn()` read inside the write transaction | Wrong: it is before the commit record; read it after commit, which is later and therefore safe |
@@ -65,7 +65,7 @@ export async function RenameProduct(TenantId: string, Id: string, Version: numbe
     await Enqueue(Tx, TenantId, "Search.IndexProduct", { ProductId: Id, Version: Updated.Version })
     return Updated
   })
-  await Cache.Delete(`T:${TenantId}:Product:${Id}`)
+  await Redis.del(ProductKey(TenantId, Id))
   return Row
 }
 
@@ -76,7 +76,7 @@ export async function ReadDbForSession(Session: TSession) {
 }
 ```
 
-The existence check reads through `Tx`, so it sees the same snapshot rules as the update. The cache delete runs after `InTenant` resolves, which is after commit; the indexing job carries `Version` so an older job never overwrites a newer index entry.
+The existence check reads through `Tx`, so it sees the same snapshot rules as the update. The cache delete (`Redis`, `ProductKey` from `backend/reliability/caching.md`) runs after `InTenant` resolves, which is after commit; the indexing job carries `Version` so an older job never overwrites a newer index entry.
 
 Other stacks: Laravel `sticky => true` on read/write connections; Rails `connects_to` with automatic role switching (`database_selector` delay); Prisma `$primary()` with the read-replicas extension.
 

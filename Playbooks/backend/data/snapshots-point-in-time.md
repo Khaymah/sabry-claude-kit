@@ -26,7 +26,7 @@
 
 - `BalanceCheckpoints(TenantId, AccountId, Day, BalanceMinor, Stale)`, unique `(TenantId, AccountId, Day)`, written by a nightly or month-end job from the ledger; as-of = checkpoint with the greatest `Day <= $D` and `Stale = false`, plus entries with `EffectiveDate` in `(Day, $D]`.
 - Every entry with `EffectiveDate` earlier than today marks checkpoints of that key with `Day >= EffectiveDate` as stale in the same transaction (`UPDATE … SET "Stale" = true`), and enqueues a rebuild through the Outbox; reads skip stale checkpoints, so they stay correct while the job runs.
-- The rebuild recomputes from the last good checkpoint forward, under an advisory lock per key (`backend/data/advisory-locks.md`), and clears `Stale` only for the days it rewrote.
+- A backdated posting and the rebuild take the same waiting advisory lock per account (`Lock`, `backend/data/advisory-locks.md`) before they read or mark anything; without it a rebuild that summed the ledger before the posting committed writes `Stale = false` over the fresh mark with a wrong balance. The rebuild recomputes from the last good checkpoint forward and clears `Stale` only for the days it rewrote.
 - Checkpoint cadence by volume: monthly for most accounts, daily for accounts with thousands of entries a day; the same pattern for stock (`domains/inventory/stock-ledger.md` `StockSnapshots`).
 
 ### Advanced — adds
@@ -46,9 +46,9 @@
 | As-of request while the rebuild job runs | Reads skip stale rows; the answer is correct, only slower |
 | Another tenant's `AccountId` in a statement request | Account loaded with `TenantId` → `404 ACCOUNT_NOT_FOUND`; no checkpoint or entry read |
 | Date `2026-02-30`, or a range over 366 days | `400 VALIDATION_FAILED` at the edge |
-| Data at 100×: 30M entries on one account, statement as of last year | One checkpoint lookup (unique index) plus at most one month of entries on `(TenantId, AccountId, EffectiveDate)`; milliseconds, never a scan from the first entry |
+| Data at 100×: 30M entries on one account, statement as of last year | One checkpoint lookup (unique index) plus the entries of at most one checkpoint interval (a day, at this account's daily cadence) on `(TenantId, AccountId, EffectiveDate)`; milliseconds, never a scan from the first entry |
 | Statement of 500 accounts as of one date | One query with `DISTINCT ON ("AccountId")` over checkpoints for `inArray` ids, one grouped sum of entries after them; never one query per account |
-| Twice / parallel: two backdated entries on one account commit together, both enqueue a rebuild | Both mark stale; the rebuild takes the per-account advisory lock, the second run finds nothing stale and exits |
+| Twice / parallel: two backdated entries on one account, and the rebuild job, run at once | All three take the per-account lock in turn; each posting marks stale after the previous one committed; the rebuild sees every entry; a second rebuild run finds nothing stale and exits |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -70,8 +70,10 @@ export async function BalanceAsOf(TenantId: string, AccountId: string, Day: stri
 }
 
 export async function PostEntry(Tx: TTx, TenantId: string, Entry: TLedgerEntryInput, LocalToday: string) {
+  const Backdated = Entry.EffectiveDate < LocalToday
+  if (Backdated) await Lock(Tx, LockNs.BalanceRebuild, TenantId, Entry.AccountId)
   await Tx.insert(LedgerEntries).values({ ...Entry, TenantId })
-  if (Entry.EffectiveDate >= LocalToday) return
+  if (!Backdated) return
   const Marked = await Tx.update(BalanceCheckpoints).set({ Stale: true })
     .where(and(eq(BalanceCheckpoints.TenantId, TenantId), eq(BalanceCheckpoints.AccountId, Entry.AccountId),
       gte(BalanceCheckpoints.Day, Entry.EffectiveDate), eq(BalanceCheckpoints.Stale, false)))
@@ -80,7 +82,7 @@ export async function PostEntry(Tx: TTx, TenantId: string, Entry: TLedgerEntryIn
 }
 ```
 
-The account was loaded with the tenant filter before `BalanceAsOf` runs; `Day` and `EffectiveDate` are validated `YYYY-MM-DD` strings, so string comparison follows date order. `LocalToday` is the tenant's local date. A checkpoint at `Day` includes every entry of that day, hence the strict `>` after it.
+The account was loaded with the tenant filter before `BalanceAsOf` runs; `Day` and `EffectiveDate` are validated `YYYY-MM-DD` strings, so string comparison follows date order. `LocalToday` is the tenant's local date. A checkpoint at `Day` includes every entry of that day, hence the strict `>` after it. The rebuild job opens its transaction with the same `Lock(Tx, LockNs.BalanceRebuild, TenantId, AccountId)`; the `Balances.Rebuild` queue uses policy `stately` so the singleton key dedupes (`backend/reliability/background-jobs.md`). `BalanceAsOf` ran on PostgreSQL 16 against a stale checkpoint, a good one and none.
 
 Other stacks: the same two-part query in any SQL; Laravel and Rails models only wrap it. Event-sourced systems call checkpoints "snapshots" and follow the same stale-on-backdate rule.
 

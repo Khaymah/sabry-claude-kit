@@ -56,7 +56,7 @@
 | Data at 100×: 500M rows, backfill of one column | Keyset batches of 5,000 by `Id` (~100k statements), each under 200 ms, throttled on replica lag, resumable from the last `Id`; WAL volume budgeted with the backup owner |
 | Integer `Id` at 1.9 billion | Alert fired at 50%; the bigint swap runs over a week of batches; at the limit inserts fail with `nextval: reached maximum value`, which is the outage this avoids |
 | Backfill computes a tenant-scoped value (per-tenant number) | Each batch joins on `TenantId` as well as the id; a batch never mixes values across tenants; RLS bypass is limited to the migration role |
-| Twice / parallel: the deploy retries while the first migration still runs | The migrator holds an advisory lock; the second run waits or exits; every step is idempotent (`IF NOT EXISTS`, `WHERE "IdNew" IS NULL`) |
+| Twice / parallel: the deploy retries while the first migration still runs | The migration runner holds `pg_try_advisory_lock` (`devops/migrations-in-deploy.md`); the second run waits or exits; every step is idempotent (`IF NOT EXISTS`, `WHERE "IdNew" IS NULL`) |
 
 ## Example — Standard, add a foreign key and `NOT NULL` online
 
@@ -77,6 +77,8 @@ ALTER TABLE "Orders" DROP CONSTRAINT "OrdersCustomerNotNull";
 ```
 
 ```ts
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export async function RunWithLockRetry(Statement: SQL, Attempts = 5) {
   for (let I = 1; I <= Attempts; I++) {
     try {
@@ -92,7 +94,7 @@ export async function RunWithLockRetry(Statement: SQL, Attempts = 5) {
 }
 ```
 
-The second file runs as a later migration, after the first deployed; `VALIDATE` scans with a weak lock, so the open `statement_timeout` is safe there and only there. `PgCode` reads `code` from the driver error or its `cause` (Drizzle wraps it), as in `backend/data/unique-business-keys.md`. `55P03` is `lock_not_available`.
+The second file runs as a later migration, after the first deployed; `VALIDATE` scans with a weak lock, so the open `statement_timeout` is safe there and only there. `PgCode` reads `cause.code` first because Drizzle 0.44+ wraps driver errors; `55P03` is `lock_not_available`. `db` here is the migrator's own `max: 1` connection; `CONCURRENTLY` statements cannot run inside `db.transaction`, so they go one per file outside it (`devops/migrations-in-deploy.md`). The composite FK needs a unique key on `Customers (TenantId, Id)`.
 
 Other stacks: Laravel and Rails migrations need the same raw SQL for `NOT VALID` and `CONCURRENTLY` (Rails: `disable_ddl_transaction!`); `strong_migrations` / `squawk` flag the rewriting forms.
 

@@ -29,7 +29,7 @@
 - A notification triggers a full reload (one query), not a single-key patch, so ordering of notifications never matters.
 - The listener's (re)connect callback also triggers a full reload: notifications sent while it was disconnected are lost, and the reload catches them. A 60-second timer reloads as the last safety net.
 - A reload that fails validation keeps the previous snapshot, logs the key and alerts; a bad value never replaces a good one in a running process.
-- Admin edits carry the `UpdatedAt` they loaded: `UPDATE … WHERE "Key" = $k AND "UpdatedAt" = $loaded`; no row → `409 EDIT_CONFLICT` with the current (non-secret) value.
+- Admin edits carry the `UpdatedAt` they loaded: `UPDATE … WHERE "Key" = $k AND date_trunc('milliseconds', "UpdatedAt") = $loaded::timestamptz`; no row → `409 EDIT_CONFLICT` with the current (non-secret) value. The `date_trunc` matters: Postgres stores microseconds and a JS `Date` keeps milliseconds, so a plain `=` never matches and every save would be a conflict (reproduced).
 - Workers and the web process share the same loader; a job reads its settings once at start, like a request.
 
 ### Advanced — adds
@@ -87,7 +87,7 @@ export async function StartSettings() {
 export const GetSetting = <K extends TSettingKey>(Key: K) => Snapshot.get(Key) as TSettingValue<K>
 ```
 
-`StartSettings` lets the first `ReloadSettings` throw, so boot fails on an invalid value; later reloads only log and alert, keeping the old snapshot. `Sql` is the postgres.js client behind Drizzle; its `listen` keeps its own connection, re-listens after a drop and calls the third argument on every (re)connect. The 200 ms debounce coalesces bursts. The timers are process plumbing for the cache, not scheduled business work. `Rows.find` over a few hundred keys is fine; use a `Map` beyond that.
+`StartSettings` lets the first `ReloadSettings` throw, so boot fails on an invalid value; later reloads only log and alert, keeping the old snapshot. `Sql` is the postgres.js client behind Drizzle; its `listen` keeps its own connection, re-listens after a drop and calls the third argument (`onlisten`) on the initial connect and every reconnect (postgres.js README; check your version). The 200 ms debounce coalesces bursts. The timers are process plumbing for the cache, not scheduled business work. `Rows.find` over a few hundred keys is fine; use a `Map` beyond that.
 
 Other stacks: Redis pub/sub instead of `LISTEN` when Redis already exists (same full-reload rule); .NET `IOptionsMonitor` with a database provider; Laravel cache tags flushed on save.
 

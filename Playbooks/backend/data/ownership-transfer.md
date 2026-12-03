@@ -18,7 +18,7 @@
 
 - The transfer request names the record, the target and the expected current owner; the `UPDATE` matches `TenantId`, `Id` and `OwnerId = expected`. No row: record missing or another tenant's → `404`; owner already changed → `409 OWNER_CHANGED` with the current owner.
 - The target is loaded by `(TenantId, UserId)` and must be active and hold the permission to own the record type; anything else is `400 TRANSFER_TARGET_INVALID` (another tenant's user id gets the same `400` as a missing one, revealing nothing).
-- Only the current owner or a user with the transfer permission (`Records.Transfer`) may transfer; checked on the server per record.
+- Only the current owner or a user with the type's transfer permission (`Deals.Transfer`) may transfer; checked on the server per record.
 - A history row `(EntityType, EntityId, FromUserId, ToUserId, ActorId, Reason, At)` and an audit entry in the same transaction (`backend/data/audit-log.md`). Reason ≤ 300 characters.
 - Access follows the current owner at request time: permission checks read `OwnerId`, never a cached "my records" list that outlives the transfer.
 
@@ -74,14 +74,14 @@ export async function TransferDeal(TenantId: string, ActorId: string, DealId: st
     await Tx.update(Tasks).set({ AssigneeId: ToUserId })
       .where(and(eq(Tasks.TenantId, TenantId), eq(Tasks.DealId, DealId), eq(Tasks.AssigneeId, ExpectedOwnerId), eq(Tasks.Status, "Open")))
     await Tx.insert(OwnershipHistory).values({ TenantId, EntityType: "Deal", EntityId: DealId, FromUserId: ExpectedOwnerId, ToUserId, ActorId, Reason })
-    await WriteAudit(Tx, { Action: "Deal.Transferred", EntityType: "Deal", EntityId: DealId, Changes: { OwnerId: [ExpectedOwnerId, ToUserId] } })
+    await WriteAudit(Tx, { TenantId, ActorId, Action: "Deal.Transferred", EntityType: "Deal", EntityId: DealId, Changes: { OwnerId: [ExpectedOwnerId, ToUserId] } })
     await Enqueue(Tx, TenantId, "Notify.OwnershipTransferred", { DealId, FromUserId: ExpectedOwnerId, ToUserId })
     return { Changed: true }
   })
 }
 ```
 
-`AssertCan` throws `404 DEAL_NOT_FOUND` when the actor cannot see the deal, so a foreign id and a missing one look the same. Only the deal's open tasks of the old owner move; closed tasks keep their history.
+`AssertCan` and `HasPermission` are the project's RBAC checks (`backend/auth/rbac.md`); `AssertCan` throws `404 DEAL_NOT_FOUND` when the actor cannot see the deal, so a foreign id and a missing one look the same. Only the deal's open tasks of the old owner move; closed tasks keep their history.
 
 Other stacks: the same conditional update in Prisma (`updateMany` with `OwnerId` in `where`, check `count`) or Laravel (`where('owner_id', $from)->update(...)`).
 
