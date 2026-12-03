@@ -54,7 +54,7 @@ class RouteTest(unittest.TestCase):
     def test_injection_stays_small(self):
         text = self.prompt("webhook الدفع من Paymob بيخصم مرتين والسعر والكوبون والضريبة غلط")
         self.assertLessEqual(text.count("### "), 3)
-        self.assertLess(len(text), 3 * 2700 + 800)
+        self.assertLess(len(text), 4000 + 1600)
 
     def test_repeated_playbook_is_named_not_repeated(self):
         first = self.prompt("المخزون بيتباع أكتر من الموجود")
@@ -99,6 +99,23 @@ class RouteTest(unittest.TestCase):
         self.assertIsNone(self.stop(path))
         self.assertIsNone(self.stop(path, stop_hook_active=True))
 
+    def test_stop_is_quiet_when_a_test_was_written(self):
+        self.prompt("المخزون بيتباع أكتر من الموجود")
+        steps = [{"type": "user", "message": {"content": "صلح المخزون"}}]
+        for path in ("/p/Src/Shop.Service.ts", "/p/Tests/Shop.test.ts"):
+            steps.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit",
+                                                                       "input": {"file_path": path}}]}})
+        self.assertIsNone(self.stop(self.transcript(*steps)))
+
+    def test_stop_counts_bash_writes_and_asks_for_a_short_answer(self):
+        self.prompt("المخزون بيتباع أكتر من الموجود")
+        write = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {
+            "command": "cat > Src/Shop.Service.ts <<'EOF'\nexport const A = 1\nEOF"}}]}}
+        out = self.stop(self.transcript({"type": "user", "message": {"content": "صلح المخزون"}}, write))
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("at most three lines", out["reason"])
+        self.assertNotIn("one line per case", out["reason"])
+
     def test_stop_is_quiet_without_code_edits_or_playbooks(self):
         self.prompt("المخزون بيتباع أكتر من الموجود")
         doc = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write",
@@ -140,7 +157,14 @@ class RouteTest(unittest.TestCase):
         self.assertIn("Cases to cover:", lean)
         self.assertIn("Precedence:", lean)
         self.assertLess(len(lean), len(full))
-        self.assertNotIn("Cases to cover:", full)
+        self.assertIn("Cases to cover:", full)
+        self.assertIn("Minimum:", full)
+        self.assertNotIn("Minimum:", lean)
+
+    def test_three_playbooks_share_one_budget(self):
+        text = self.prompt("webhook الدفع من Paymob بيخصم مرتين والمخزون بيتباع أكتر والكوبون غلط")
+        body = text.split("Always, whatever the playbook")[0]
+        self.assertLessEqual(len(body), 4000 + 1200)
 
 
 if __name__ == "__main__":

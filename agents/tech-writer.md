@@ -1,6 +1,6 @@
 ---
 name: tech-writer
-description: Writes and improves technical documentation — READMEs, API references, architecture notes, ADRs, runbooks, and onboarding guides. Call this when documentation is missing, stale, or requested, after a significant architectural change, or when the user asks to "وثّق" / "document" / "اكتب README".
+description: "Writes and improves technical docs: READMEs, API references, architecture notes, ADRs, runbooks, onboarding guides. Keywords - documentation, README, API docs, runbook, وثّق, اكتب README"
 tools: Read, Grep, Glob, Write, Edit
 model: sonnet
 tier: balanced

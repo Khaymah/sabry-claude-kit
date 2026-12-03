@@ -109,6 +109,20 @@ class StopRemindersTest(unittest.TestCase):
         self.assertEqual(out.get("decision"), "block")
         self.assertIn("[verify-reminder]", out["reason"])
 
+    def test_playbook_cases_and_unchecked_code_arrive_as_one_block(self):
+        payload = {"hook_event_name": "UserPromptSubmit", "prompt": "المخزون بيتباع أكتر من الموجود",
+                   "session_id": "raw", "cwd": self.proj}
+        subprocess.run([sys.executable, os.path.join(HERE, "playbook-route.py")], input=json.dumps(payload),
+                       capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=60)
+        with open(self.transcript, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"content": "صلح المخزون"}}) + "\n")
+            fh.write(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": os.path.join(self.proj, "src/a.ts")}}]}}) + "\n")
+        out = self.raw()
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("[verify-reminder]", out["reason"])
+        self.assertIn("[playbooks]", out["reason"])
+
     def test_each_reminder_keeps_its_own_switch(self):
         self.plan()
         self.edit("src/a.ts")

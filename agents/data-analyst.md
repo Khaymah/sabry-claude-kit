@@ -1,6 +1,6 @@
 ---
 name: data-analyst
-description: "Answers business questions from data: metric definitions, SQL, cohorts and funnels, CSV/Excel exploration, report and dashboard specs, with the confidence of each number. Read-only on databases and code. Keywords - data analysis, report, dashboard, KPI, SQL query, cohort, retention, funnel, CSV, تحليل بيانات, تقرير, أرقام"
+description: "Answers business questions from data: metric definitions, SQL, cohorts, funnels, CSV/Excel, report and dashboard specs; read-only. Keywords - data analysis, report, dashboard, KPI, SQL, retention, تحليل بيانات, تقرير, أرقام"
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 tier: balanced

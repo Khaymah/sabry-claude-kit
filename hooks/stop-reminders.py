@@ -2,10 +2,11 @@
 """
 Stop hook: one closing note instead of several.
 
-Runs the kit's three end-of-turn reminders with the same payload and merges whatever
-they return into a single additionalContext:
+Runs the kit's end-of-turn reminders with the same payload and merges whatever they
+return into one message, so the model is stopped at most once per turn:
 
     verify-reminder.py        code changed and no check ran after the last edit
+    playbook-route.py --stop  code changed for a request with playbooks and no test was written
     kit_plans.py --stop       an active plan was not updated after the work
     team-review-reminder.py   enough code changed this session to deserve a review
 
@@ -14,7 +15,7 @@ file only decides how they reach the model. Separately, each could be answered w
 own short message after the real report. Merged, the model is told to answer all of
 them in one short addition and not to restate the report.
 
-The three run side by side, so one that hangs costs its own 25 seconds and never the others.
+They run side by side, so one that hangs costs its own 25 seconds and never the others.
 A reminder that blocks the stop (verify-reminder, when code changed and nothing was
 checked) keeps blocking: the merged text goes out as the block reason, so the model
 acts on it before it ends the turn. Quiet when none of them has anything to say.
@@ -27,7 +28,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REMINDERS = (("verify-reminder.py",), ("kit_plans.py", "--stop"), ("team-review-reminder.py",))
+REMINDERS = (("verify-reminder.py",), ("playbook-route.py", "--stop"), ("kit_plans.py", "--stop"),
+             ("team-review-reminder.py",))
 CLOSING = ("\n\nAnswer the points above in ONE short addition to your reply: do what can be done now "
            "(run the check, tick the boxes), state the rest in a line each. Do not repeat the report "
            "you already gave; it stays the main message.")
