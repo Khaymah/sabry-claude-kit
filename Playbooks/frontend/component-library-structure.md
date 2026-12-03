@@ -62,7 +62,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/cn"
 
 const ButtonStyles = cva(
-  "inline-flex items-center justify-center gap-2 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+  "inline-flex items-center justify-center gap-2 rounded-md font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
   {
     variants: {
       Variant: { primary: "bg-primary text-primary-fg", secondary: "bg-surface text-fg border border-border", danger: "bg-danger text-danger-fg", ghost: "text-fg" },
@@ -84,16 +84,14 @@ export function Button({ Variant, Size, Loading = false, className, disabled, ch
 }
 ```
 
-```json
-{
-  "rules": {
-    "no-restricted-imports": ["error", { "patterns": [{ "group": ["@radix-ui/*", "radix-ui", "react-aria-components", "vaul"], "message": "Use src/components/ui" }] }]
-  },
-  "overrides": [{ "files": ["src/components/ui/**"], "rules": { "no-restricted-imports": "off" } }]
-}
+```js
+export default [
+  { rules: { "no-restricted-imports": ["error", { patterns: [{ group: ["@radix-ui/*", "radix-ui", "react-aria-components", "vaul"], message: "Use src/components/ui" }] }] } },
+  { files: ["src/components/ui/**"], rules: { "no-restricted-imports": "off" } },
+]
 ```
 
-React 19 passes `ref` as a normal prop, so `React.ComponentProps<"button">` includes it and `forwardRef` is not needed. `type="button"` by default stops accidental form submits. Other stacks: Vue keeps the same tiers with `components/ui` and `class-variance-authority`; Angular uses a `ui` library with the CDK.
+The lint block is ESLint flat config (`eslint.config.js`); merge it into the project's own. `outline-hidden` (Tailwind v4) keeps an outline in Windows high-contrast mode, where the ring is not drawn. React 19 passes `ref` as a normal prop, so `React.ComponentProps<"button">` includes it and `forwardRef` is not needed. `type="button"` by default stops accidental form submits. Other stacks: Vue keeps the same tiers with `components/ui` and `class-variance-authority`; Angular uses a `ui` library with the CDK.
 
 ## Verify
 

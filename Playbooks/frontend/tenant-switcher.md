@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Before switching, if the current page has unsaved changes, show the unsaved-changes dialog (`frontend/forms.md`); switching never discards input silently.
-- Other tabs learn through `BroadcastChannel("auth")` with `{ Type: "TenantChanged", TenantId }`: a tab with no unsaved work reloads; a tab with unsaved work shows a blocking banner "This tab shows Company A; you switched to Company B in another tab" with "Switch back to A" and "Reload", and its submit stays disabled, because the shared session cookie now points at B.
+- Other tabs learn through `BroadcastChannel("auth")` with `{ Type: "TenantChanged", TenantId }`: a tab with no unsaved work reloads; a tab with unsaved work shows a blocking banner "This tab shows Company A; you switched to Company B in another tab" with "Switch back to A" and "Reload", and its submit stays disabled: the device session now points at B, so this tab's next token refresh would move its writes to B (`backend/auth/multi-org-membership-switching.md`). Every token refresh returns `TenantId`; a tab that gets a `TenantId` other than the one it shows shows the same banner, which covers a missed broadcast.
 - Deep links: routes live under `/t/[Slug]/…`; when the slug differs from the session's tenant and the user is a member, a client step calls switch, then reloads the same URL and shows "Switched to Acme"; not a member → the generic not-found page, same as a missing record.
 - `401 TENANT_ACCESS_ENDED` on any request: load `/me/tenants`, land on the first remaining tenant with "Your access to B has ended"; zero memberships → the "no workspace" screen.
 - `403 MFA_SETUP_REQUIRED` or `403 SSO_REQUIRED` on switch: stay in the current tenant and route to the required setup or SSO login with the target remembered.
@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Switch from A to B while an orders list loads | Old requests aborted, full load of B's home; no A row ever appears under B's name |
-| Tab 2 has a half-filled invoice for A when tab 1 switches to B | Tab 2 shows the blocking banner and disables Save; "Switch back to A" re-switches and re-enables Save; nothing is written into B |
+| Tab 2 has a half-filled invoice for A when tab 1 switches to B | Tab 2 shows the blocking banner and disables Save (from the broadcast, or from the `TenantId` its next token refresh returns); "Switch back to A" re-switches and re-enables Save; nothing is written into B |
 | Link `/t/acme/invoices/9` opened while active in `beta`, user is a member of both | Switch to `acme`, reload the same URL, invoice shown with "Switched to Acme" |
 | Same link opened by a user who is not in `acme` | Generic not-found page; nothing says the tenant exists |
 | Attacker posts a `TenantId` they do not belong to | `404 TENANT_NOT_FOUND`; the session stays on the current tenant |
@@ -61,7 +61,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 
-const Channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("auth") : null
+const Channel = typeof window !== "undefined" && "BroadcastChannel" in window ? new BroadcastChannel("auth") : null
 
 export function useSwitchTenant() {
   const Client = useQueryClient()
@@ -97,7 +97,7 @@ export function useTenantChangedListener(ShownTenantId: string, HasUnsavedWork: 
 }
 ```
 
-`Next` is used only after `SafeNext` (`frontend/auth-ui.md`). The full load closes the SSE stream and empties every store, so no per-store reset code is needed. Other stacks: SPAs without server rendering still do a full reload or `QueryClient.clear()` plus every store reset and a realtime reconnect.
+`Next` is used only after `SafeNext` (`frontend/auth-ui.md`). The token-refresh helper calls the same `Block` when the refreshed `TenantId` differs from `ShownTenantId`. The full load closes the SSE stream and empties every store, so no per-store reset code is needed. Other stacks: SPAs without server rendering still do a full reload or `QueryClient.clear()` plus every store reset and a realtime reconnect.
 
 ## Verify
 

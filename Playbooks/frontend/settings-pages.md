@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Each section is a route the server checks (`Settings.Manage` for company sections); a user without it gets the no-access state on that route, and the section is absent from the settings menu (`frontend/permission-aware-ui.md`).
-- Secret fields (API keys, SMTP password, webhook secret) show "Set, ending 4f2a" or "Not set" and a Replace button; the input is empty and `autoComplete="off"`; an empty field on save means "unchanged"; clearing is a separate explicit action. Secrets never appear in the page source, toasts, logs or analytics.
+- Secret fields (API keys, SMTP password, webhook secret) show "Set, ending 4f2a" or "Not set" and a Replace button; the input is empty and `autoComplete="new-password"` (browsers ignore `off` on password inputs and would fill the user's saved login password); an empty field on save means "unchanged"; clearing is a separate explicit action. Secrets never appear in the page source, toasts, logs or analytics.
 - The server validates every value; the form shows the server's `400 VALIDATION_FAILED` `Details` on the fields (`frontend/forms.md`).
 - Never send `UserId` or `TenantId` in a settings body; the session decides the target.
 - A save shows "Saved" only after the server confirms.
@@ -88,7 +88,7 @@ export function SecretField({ Name, Status, OnReplace }: { Name: string; Status:
   return (
     <form onSubmit={async (E) => { E.preventDefault(); if (Draft) await OnReplace(Draft); SetDraft(""); SetEditing(false) }}>
       <label htmlFor={Name}>{Labels.NewValue}</label>
-      <input id={Name} type="password" autoComplete="off" dir="ltr" value={Draft} onChange={(E) => SetDraft(E.target.value)} />
+      <input id={Name} type="password" autoComplete="new-password" dir="ltr" value={Draft} onChange={(E) => SetDraft(E.target.value)} />
       <button type="submit">{Labels.Save}</button>
     </form>
   )

@@ -59,7 +59,7 @@
 ```tsx
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 type TSelection = { Mode: "Ids"; Ids: Set<string> } | { Mode: "Filter"; Filter: TOrderFilters; Count: number; ConfirmToken: string }
@@ -67,7 +67,7 @@ type TSelection = { Mode: "Ids"; Ids: Set<string> } | { Mode: "Filter"; Filter: 
 const MaxIds = 1000
 
 export function Toggle(S: TSelection, Id: string, Loaded: string[]): TSelection {
-  if (S.Mode === "Filter") return { Mode: "Ids", Ids: new Set(Loaded.filter((X) => X !== Id)) }
+  if (S.Mode === "Filter") return { Mode: "Ids", Ids: new Set(Loaded.filter((X) => X !== Id).slice(0, MaxIds)) }
   const Ids = new Set(S.Ids)
   if (Ids.has(Id)) Ids.delete(Id)
   else if (Ids.size < MaxIds) Ids.add(Id)
@@ -84,17 +84,16 @@ export function HeaderCheckbox({ Selected, PageIds, OnChange }: THeaderProps) {
 }
 
 export function useBulkArchive(Scope: TScope) {
-  const [Key] = useState(() => crypto.randomUUID())
   const Client = useQueryClient()
   return useMutation({
-    mutationFn: (S: TSelection) =>
+    mutationFn: ({ S, Key }: { S: TSelection; Key: string }) =>
       S.Mode === "Ids" ? PostBulkArchive({ Ids: [...S.Ids] }, Key) : PostBulkArchiveConfirm({ ConfirmToken: S.ConfirmToken }, Key),
     onSettled: () => Client.invalidateQueries({ queryKey: Keys.Orders.All(Scope) }),
   })
 }
 ```
 
-The action bar renders `Succeeded` and `Failed` from the response (`200 { Succeeded, Failed: [{ Id, Code }] }` for ids, `202 { OperationId }` for a filter) and resets the selection to the failed ids. A new key is created per confirmation dialog. Other stacks: TanStack Table's row selection state works if it stores ids, not row indexes.
+The action bar renders `Succeeded` and `Failed` from the response (`200 { Succeeded, Failed: [{ Id, Code }] }` for ids, `202 { OperationId }` for a filter) and resets the selection to the failed ids. The confirmation dialog creates the key once when it opens (`useState(() => crypto.randomUUID())`) and passes it with every Confirm and Retry, so a retry reuses it and the next action gets a new one. Other stacks: TanStack Table's row selection state works if it stores ids, not row indexes.
 
 ## Verify
 

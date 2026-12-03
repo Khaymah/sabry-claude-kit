@@ -2,7 +2,7 @@
 
 - **Situation:** a map on a web screen: branches or listings on a map, "drop a pin for your address" at checkout, drivers or orders on a dispatcher map, drawing a delivery zone, "the map is slow with many points", "the map shows the whole bundle", "Arabic street names look broken", "our Google Maps key leaked", "the pin landed in the sea".
 - **Skip when:** a static image of one location is enough (a store page with one address): use a static map image or a link to the maps app.
-- **Decision:** one map library loaded only on the client and only on screens that need it (MapLibre GL through `react-map-gl/maplibre` by default, Google Maps when the owner chose it); the map asks the server for what is inside the visible box after the user stops moving (`moveend`, debounced), and the server returns at most 500 pins or clusters (`backend/data/geo-postgis.md`); the user's pin is the source of truth for an address (`domains/maps/geocoding-distance.md`); every map has a list view with the same results. The project's map provider, tile source and limits win over the defaults below; server-side tenant filter, coordinate validation and server-only provider keys stay absolute.
+- **Decision:** one map library loaded only on the client and only on screens that need it (MapLibre GL through `react-map-gl/maplibre` by default, Google Maps when the owner chose it); the map asks the server for what is inside the visible box after the user stops moving (`moveend`, debounced), and the server returns at most 500 pins, or at most 400 clusters when zoomed out (`backend/data/geo-postgis.md`); the user's pin is the source of truth for an address (`domains/maps/geocoding-distance.md`); every map has a list view with the same results. The project's map provider, tile source and limits win over the defaults below; server-side tenant filter, coordinate validation and server-only provider keys stay absolute.
 
 ## Levels
 
@@ -46,7 +46,7 @@
 | Geolocation returns 2 km accuracy | Accuracy circle shown, user asked to move the pin; stored precision is not "Rooftop" |
 | User pans quickly across Cairo | One request per pause; superseded requests aborted; old responses never replace the current box |
 | Twice / parallel: two viewport responses arrive out of order | Each is keyed by its box; only the current key renders, the late one is dropped |
-| Data at 100×: 200k listings, zoomed out on all of Egypt | Server returns at most 400 clusters with counts; the client draws them as one layer; panning stays above 30 fps on a mid-range phone |
+| Data at 100×: 200k listings, zoomed out on all of Egypt | The server's GiST index on `Location` answers the box query; it returns at most 400 clusters with counts (at most 500 pins when zoomed in); the client draws them as one layer; panning stays above 30 fps on a mid-range phone |
 | 2,000 points in view drawn as React markers | Not allowed: a GeoJSON layer draws them on the GPU; DOM stays small |
 | Attacker sends a box of the whole world, `NaN` or `MinLng > MaxLng` | Malformed → `400`; a huge valid box returns clusters, never all rows; no other tenant's points ever appear |
 | Someone copies the browser map key from the bundle | It works only from our referrers and only for map display, with a daily quota; server keys were never in the bundle |

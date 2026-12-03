@@ -132,3 +132,7 @@
 - (rv:api) Stacks/GraphQL.md: DataLoader batch query without tenant filter, and any Yoga setup there should not rely on the default logger (it prints raw error messages)
 - (rv:api) quality/TRAPS.md candidates: GraphQL Yoga default logger prints raw resolver error messages (Drizzle SQL+params); an exception thrown in a Bun/Hono WebSocket onMessage is an unhandled rejection; text_pattern_ops index does not serve ORDER BY under a non-C collation (use COLLATE "C" btree)
 - (rv:api) backend/data/search.md: if it relies on text_pattern_ops for ordered prefix queries, same collation issue
+- (rv:fe2) Stacks/NextJS.md §Styling line 192: theme saved in localStorage 'no flash'; theming-dark-mode.md and client-state.md use a cookie read on the server (localStorage flashes)
+- (rv:fe2) frontend/navigation-shell.md line 30/48 and frontend/auth-ui.md line 30: 'other tabs reload' on company switch; tenant-switcher.md: tabs with unsaved work block Save and ask instead
+- (rv:fe2) frontend/tables-large-data.md line 40: 'filter plus an exclusion list' for select all; backend/workflows/bulk-operations.md has no exclusions (bulk-selection-actions.md falls back to explicit ids)
+- (rv:fe2) domains/booking/double-booking.md line 86: reads only Err.code for 23P01; drizzle-orm 0.44+ puts it on err.cause.code (trap 19)

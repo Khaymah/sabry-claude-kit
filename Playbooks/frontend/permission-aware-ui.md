@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Per-record rules travel with the record: `{ Id, Status, …, AllowedActions: ["Edit", "Cancel"] }`, computed by the server in the same list query (one pass, no call per row). The client never re-implements "creator only" or "Draft only".
-- Hide vs disable: hide when the role lacks the permission; disable with a visible reason when the role has it but this record does not allow it now ("Cannot refund: already refunded"). The reason is real text linked by `aria-describedby`, not only a `title` tooltip that touch and screen-reader users never get.
+- Hide vs disable: hide when the role lacks the permission; disable with a visible reason when the role has it but this record does not allow it now ("Cannot refund: already refunded"). The reason is real text linked by `aria-describedby`, not only a `title` tooltip that touch and screen-reader users never get; the button uses `aria-disabled="true"` (not `disabled`), so it stays focusable and the reason is read on focus.
 - Read-only fields show as text, not as disabled inputs that look editable.
 - One helper (`useCan("Orders.Refund")`, `Record.AllowedActions.includes("Refund")`); no ad-hoc `Role === "Admin"` checks in components (roles change, permissions do not).
 - When the server bumps the user's permissions version, the next refresh brings a new list and the screen re-renders; open dialogs for an action that is no longer allowed show the message on submit.
@@ -77,7 +77,7 @@ export function RecordAction({ Permission, Action, Record, BlockedReason, OnRun,
   const Allowed = Record.AllowedActions.includes(Action)
   return (
     <>
-      <button type="button" disabled={!Allowed} aria-describedby={Allowed ? undefined : ReasonId} onClick={OnRun}>{Children}</button>
+      <button type="button" aria-disabled={!Allowed} aria-describedby={Allowed ? undefined : ReasonId} onClick={Allowed ? OnRun : undefined}>{Children}</button>
       {!Allowed && <span id={ReasonId} className="text-sm text-muted">{BlockedReason(Record)}</span>}
     </>
   )

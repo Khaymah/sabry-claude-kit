@@ -48,7 +48,7 @@
 | Leave entered as all-day on 2026-12-25 | Shows on the 25th for every viewer in every zone |
 | Twice / parallel: two receptionists drag different patients onto the same 10:00 slot | The exclusion constraint lets one win; the other gets `409 SLOT_TAKEN`, its event returns, the range refetches and shows who took it |
 | Same appointment edited in two tabs | Second save gets `409 EDIT_CONFLICT` with the current times; no silent overwrite |
-| URL edited to `?From=2020-01-01&To=2030-01-01` | Client schema falls back to the default week; the server returns `400 VALIDATION_FAILED` |
+| URL edited to `?View=year&Date=2026-13-45`, or the API called directly with `From=2020-01-01&To=2030-01-01` | The client's URL schema falls back to the default week at today; the server answers the oversized range with `400 VALIDATION_FAILED` |
 | Attacker reschedules an appointment id of another tenant | `404`; nothing moves and the response does not reveal the id exists |
 | Data at 100×: 60 doctors × 40 appointments a day, month view | Server returns per-day counts plus the first 3 events per cell for the 42-day grid, using an index on `(TenantId, ResourceId, StartsAt)`; payload stays under ~200 KB; full events load on "+N more" |
 | Drop on a holiday or outside working hours | Target greyed during drag; forced through the API, the server refuses with its availability `409` and the event returns |

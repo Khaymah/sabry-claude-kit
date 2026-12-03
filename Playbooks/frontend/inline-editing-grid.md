@@ -66,16 +66,17 @@ export function useCellSave(ListKey: QueryKey, RowId: string) {
   const Client = useQueryClient()
   return useMutation({
     scope: { id: `row-${RowId}` },
-    mutationFn: ({ Field, Value }: TCellEdit) => {
+    mutationFn: async ({ Field, Value }: TCellEdit): Promise<TProductRow> => {
       const Row = FindRow(Client.getQueryData<TPage>(ListKey), RowId)
-      return PatchProduct(RowId, { [Field]: Value, Version: Row.Version })
-    },
-    onSuccess: (Saved: TProductRow) => Client.setQueryData<TPage>(ListKey, (P) => P && ReplaceRow(P, Saved)),
-    onError: (Error: ApiError, Edit) => {
-      if (Error.Code === "EDIT_CONFLICT" && Error.Current?.[Edit.Field] === Edit.Value) {
-        Client.setQueryData<TPage>(ListKey, (P) => P && ReplaceRow(P, Error.Current))
+      if (!Row) throw new ApiError("ROW_NOT_FOUND")
+      try {
+        return await PatchProduct(RowId, { [Field]: Value, Version: Row.Version })
+      } catch (E) {
+        if (E instanceof ApiError && E.Code === "EDIT_CONFLICT" && E.Current?.[Field] === Value) return E.Current
+        throw E
       }
     },
+    onSuccess: (Saved) => Client.setQueryData<TPage>(ListKey, (P) => P && ReplaceRow(P, Saved)),
   })
 }
 

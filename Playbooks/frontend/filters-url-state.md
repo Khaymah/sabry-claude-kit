@@ -63,7 +63,7 @@ const Statuses = ["Pending", "Paid", "Cancelled"] as const
 
 export const OrderFilters = z.object({
   Status: z.preprocess(
-    (V) => (typeof V === "string" ? [...new Set(V.split(","))].sort() : undefined),
+    (V) => (typeof V === "string" ? [...new Set(V.split(","))].slice(0, 50).sort() : undefined),
     z.array(z.enum(Statuses)).max(50),
   ).optional().catch(undefined),
   Range: z.enum(["today", "last7", "thisMonth", "custom"]).catch("last7"),
@@ -91,7 +91,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 }
 ```
 
-The client side calls `startTransition(() => Router.replace(`${Pathname}?${ToSearch(Search, Patch)}`))` and reads `isPending` to dim the list. Other stacks: `nuqs` parsers (`parseAsArrayOf`, `parseAsStringLiteral`, `createSearchParamsCache` on the server) give the same behaviour; Vue Router uses `router.replace({ query })` with the same schema.
+The client side calls `startTransition(() => Router.replace(`${Pathname}?${ToSearch(Search, Patch)}`))` and reads `isPending` to dim the list. On load, when `ToSearch(Search, Filters)` differs from the current query (a hand-edited or stale link), the client `replace`s the URL with it, so the address bar shows the clean view. Other stacks: `nuqs` parsers (`parseAsArrayOf`, `parseAsStringLiteral`, `createSearchParamsCache` on the server) give the same behaviour; Vue Router uses `router.replace({ query })` with the same schema.
 
 ## Verify
 

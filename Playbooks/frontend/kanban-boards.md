@@ -47,10 +47,11 @@
 | Board filtered to "my cards", dropped after a visible card | `AfterId` is that visible card; the server places it right after it in the full list, so clearing the filter shows the expected order |
 | User drags the same card twice quickly | Mutations share the board `scope`; the second waits for the first, the final position is the last drop |
 | Twice / parallel: two users drop different cards after the same card at the same second | The server serialises both under the list lock; both clients receive the SSE hint and converge on the server order within a second |
+| Two users move the same card to different columns at once | The second gets `409 EDIT_CONFLICT`; its card returns, the board refetches and shows where the card went |
 | Attacker edits the request to put `ListId` of another tenant's board | `404 LIST_NOT_FOUND`; nothing moves; the UI never decides access from the board it rendered |
 | Data at 100×: 6,000 cards across 8 columns | Board loads 8 × 50 cards plus counts in one request; "Show more" pages by cursor; virtualised columns keep DOM under ~800 nodes; a move updates one row on the server |
-| Network drops during an optimistic move | Snapshot restored on the touched card only, toast "Could not move, restored" with Retry using the same idempotency key |
-| Keyboard-only user | Tab to the card, Space picks up, arrows move (mirrored in RTL), Space drops, Escape cancels; each step announced in Arabic |
+| Network drops during an optimistic move | Only the two touched columns are restored from the snapshot; toast "Could not move, restored" with Retry, which resends the same `{ CardId, ListId, AfterId }` (a repeated move lands in the same place) |
+| Keyboard-only user | Tab to the card, Space picks up, arrows move in the direction shown on screen (also in RTL), Space drops, Escape cancels; each step announced in the UI language |
 | Phone user scrolls the board horizontally | The 250 ms press delay lets the swipe scroll; a long press starts the drag |
 | SSE event arrives while the user is mid-drag | Ignored until the drop; the board refetches after the move settles |
 
@@ -86,6 +87,7 @@ export function Board({ BoardId, Scope, Lists }: TBoardProps) {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
   const Move = useMutation({
+    mutationKey: ["BoardMove", BoardId],
     scope: { id: `board-${BoardId}` },
     mutationFn: (M: TMove) => PostMove({ CardId: M.CardId, ListId: M.ListId, AfterId: M.AfterId }),
     onMutate: async (M) => {
@@ -94,11 +96,14 @@ export function Board({ BoardId, Scope, Lists }: TBoardProps) {
       Client.setQueryData<TBoard>(Key, (B) => B && ApplyMove(B, M))
       return { Before }
     },
-    onError: (Error: ApiError, _M, Ctx) => {
-      if (Ctx?.Before) Client.setQueryData(Key, Ctx.Before)
+    onError: (Error: ApiError, M, Ctx) => {
+      const Saved = Ctx?.Before?.Lists.filter((L) => L.Id === M.FromListId || L.Id === M.ListId) ?? []
+      Client.setQueryData<TBoard>(Key, (B) => B && { ...B, Lists: B.Lists.map((L) => Saved.find((S) => S.Id === L.Id) ?? L) })
       Toast.Error(MoveErrorText(Error.Code))
     },
-    onSettled: () => Client.invalidateQueries({ queryKey: Key }),
+    onSettled: () => {
+      if (Client.isMutating({ mutationKey: ["BoardMove", BoardId] }) === 1) Client.invalidateQueries({ queryKey: Key })
+    },
   })
   const OnDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over) return
@@ -113,7 +118,7 @@ export function Board({ BoardId, Scope, Lists }: TBoardProps) {
 }
 ```
 
-`ApplyMove` patches only the two touched columns; status boards skip `onMutate` and show the pending card until `onSuccess`. Other stacks: Vue uses `vue-draggable-plus` or `@dnd-kit/vue` with the same move payload; Pragmatic drag and drop sends the same `AfterId`.
+`ApplyMove` patches only the two touched columns and rollback restores only those two; the board refetches once the last queued move settles; status boards skip `onMutate` and show the pending card until `onSuccess`. Other stacks: Vue uses `vue-draggable-plus` or `@dnd-kit/vue` with the same move payload; Pragmatic drag and drop sends the same `AfterId`.
 
 ## Verify
 

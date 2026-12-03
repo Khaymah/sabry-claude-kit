@@ -47,7 +47,7 @@
 | Native `<input type="date">` and scrollbars in dark | Follow the theme through `color-scheme`; no white boxes |
 | Tenant's brand colour is dark navy on a dark surface | Dark variant used; a pair below 3:1 is refused when the tenant saves it |
 | User prints an invoice while in dark mode | Print stylesheet forces light tokens |
-| Twice / parallel: toggle clicked rapidly, or two devices change it at once | Attribute follows the last click; per-key preference write, last write wins; the other device updates at its next sign-in or refresh |
+| Twice / parallel: toggle clicked rapidly, or two devices change it at once | Attribute follows the last click; per-key preference write, last write wins; the other device picks it up at its next sign-in, when the server rewrites the cookie |
 | Data at 100×: a table with 2,000 visible cells when the theme changes | Only the attribute on `<html>` changes; CSS variables restyle without a React re-render |
 | A third-party widget (chat, map) has no dark mode | Wrapped on a token-coloured surface; its own theme option set if it has one; never inverted with `filter: invert` |
 
@@ -63,6 +63,7 @@
   --color-muted: var(--muted);
   --color-primary: var(--primary);
   --color-border: var(--border);
+  --color-control-border: var(--control-border);
 }
 
 :root {
@@ -73,6 +74,7 @@
   --muted: oklch(0.48 0.02 280);
   --primary: oklch(0.52 0.09 290);
   --border: oklch(0.88 0.01 280);
+  --control-border: oklch(0.62 0.02 280);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -84,6 +86,7 @@
     --muted: oklch(0.75 0.02 280);
     --primary: oklch(0.75 0.09 290);
     --border: oklch(0.34 0.01 280);
+    --control-border: oklch(0.55 0.02 280);
   }
 }
 
@@ -95,6 +98,7 @@
   --muted: oklch(0.75 0.02 280);
   --primary: oklch(0.75 0.09 290);
   --border: oklch(0.34 0.01 280);
+  --control-border: oklch(0.55 0.02 280);
 }
 ```
 
@@ -115,7 +119,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 }
 ```
 
-The dark values appear twice (system and explicit) on purpose; a build step or a shared partial can generate them from one list. Other stacks: `next-themes` gives the same attribute switch with its own pre-paint script; keep semantic tokens either way.
+`border` is for decorative dividers; input and control outlines use `control-border`, which reaches 3:1 on both surfaces in both themes. The dark values appear twice (system and explicit) on purpose; a build step or a shared partial can generate them from one list. Other stacks: `next-themes` gives the same attribute switch with its own pre-paint script; keep semantic tokens either way.
 
 ## Verify
 

@@ -50,7 +50,7 @@
 | A pasted URL of 300 characters in a comment | Wraps with `overflow-wrap: anywhere`; layout width unchanged |
 | iPhone with the home bar, sticky "Pay" button | Button sits above the home indicator through `env(safe-area-inset-bottom)` |
 | Server rendered a desktop layout from the user agent, phone hydrates | Not done: layout is CSS, so the first paint is already right; no shift |
-| Admin column hidden on phones with CSS, cashier on desktop | The column's data is not in the cashier's response at all; CSS hiding never protects data |
+| Cashier removes `hidden md:block` in devtools to reveal the admin-only cost column | Nothing to reveal: the cost data is not in the cashier's response at all; CSS hiding never protects data |
 | Data at 100×: 1,000 order cards on a phone list | Paginated or virtualised (`frontend/infinite-lists.md`); never 1,000 cards plus a hidden 1,000-row table in the DOM |
 | Twice / parallel: window resized repeatedly on a dashboard | Container queries restyle without re-rendering React; no resize listeners refetching data |
 | Card used in a 300 px sidebar and in a 900 px main column | Container query gives the stacked layout in the sidebar and two columns in the main area |

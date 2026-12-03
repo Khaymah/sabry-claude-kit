@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- Custom gestures go through one library (`@use-gesture/react` or the project's) with thresholds (swipe at 30 % of the row width or a fast flick) and RTL-aware direction (a swipe toward the start edge is "back").
+- Custom gestures go through one library (`@use-gesture/react` or the project's) with thresholds (swipe at 30 % of the row width or a fast flick) and RTL-aware direction (a swipe toward the end edge is "back": left to right in English, right to left in Arabic).
 - Haptic feedback with `navigator.vibrate` only as an extra where supported; never the only signal (iOS Safari does not support it).
 - Measure INP on real phones (`frontend/web-performance.md`); keep tap handlers under 50 ms of main-thread work.
 

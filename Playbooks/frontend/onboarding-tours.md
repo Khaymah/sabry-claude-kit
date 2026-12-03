@@ -90,7 +90,7 @@ export function useTour(Tour: { Id: string; Version: number; Steps: TStep[] }, S
 }
 ```
 
-The tooltip component renders `Step` as a labelled non-modal dialog anchored to the `data-tour` element, with placement flipped by `dir`. "What's new" passes only steps added after `Seen.Version`. Other stacks: driver.js, Shepherd or react-joyride work behind the same hook if their state is fed from the server preference.
+The hook is mounted only after the preferences query has loaded (`Seen` undefined must mean "never seen", not "still loading", or a dismissed tour flashes on every login). The tooltip component renders `Step` as a labelled non-modal dialog anchored to the `data-tour` element, with placement flipped by `dir`. "What's new" passes only steps added after `Seen.Version`. Other stacks: driver.js, Shepherd or react-joyride work behind the same hook if their state is fed from the server preference.
 
 ## Verify
 
