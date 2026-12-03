@@ -113,11 +113,14 @@ if ! curl -fsS "http://127.0.0.1:$Idle/health" >/dev/null; then
   Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1
 fi
 echo "$Idle" > $Root/live-port
+ln -sfn "$Root/releases/$Release" "$Root/current.tmp"
+mv -Tf "$Root/current.tmp" "$Root/current"
+sudo systemctl restart app-worker
 sudo systemctl stop "app@$Live"
 ls -1dt $Root/releases/* | tail -n +6 | xargs -r rm -rf
 ```
 
-`Point` is called in an `if`/`||` context, so a failed `nginx -t` does not stop the script before it points Nginx back at the live port; `live-port` is written and the old instance stopped only after the new one is still healthy 10 s after the switch. The Nginx upstream block in `nginx-tls.md` does `include /etc/nginx/app-live/live.inc;`; the directory and file are created once at provisioning, owned by `deploy`, so no `sudo tee` is needed. `deploy` has passwordless sudo only for `systemctl restart|stop app@*` and `nginx` (a `sudoers.d` file), not for everything, once the server goes past Minimum.
+`Point` is called in an `if`/`||` context, so a failed `nginx -t` does not stop the script before it points Nginx back at the live port; `live-port` is written and the old instance stopped only after the new one is still healthy 10 s after the switch. The Nginx upstream block in `nginx-tls.md` does `include /etc/nginx/app-live/live.inc;`; the directory and file are created once at provisioning, owned by `deploy`, so no `sudo tee` is needed. `/srv/app/current` is repointed and `app-worker` (which runs from `current`, `devops/process-manager-systemd.md`) restarted only after the switch holds. `deploy` has passwordless sudo only for `systemctl restart|stop|start` of the named units (`app@3000`, `app@3001`, `app-worker`) and `nginx -t` / `nginx -s reload` (a `sudoers.d` file), never `app@*`: a sudoers `*` also matches spaces, so `systemctl stop app@x ssh` would pass.
 
 Rollback is the same script with the previous release name. Other stacks: PM2 cluster `reload` gives similar results for Node; Docker setups use the same two-port pattern with two containers.
 

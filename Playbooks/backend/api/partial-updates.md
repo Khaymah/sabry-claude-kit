@@ -83,8 +83,7 @@ export async function UpdateCustomer(Id: string, Body: z.infer<typeof UpdateCust
       .returning({ Id: Customers.Id, Name: Customers.Name, Phone: Customers.Phone, Email: Customers.Email, IsActive: Customers.IsActive, Version: Customers.Version })
     if (Row) return Row
   } catch (E) {
-    if (IsUniqueViolation(E, "CustomersTenantEmailUnique")) throw new AppError("EMAIL_TAKEN", 409, { Field: "Email" })
-    throw E
+    MapUniqueViolation(E)
   }
   const Current = await GetCustomer(Id)
   if (!Current) throw new AppError("CUSTOMER_NOT_FOUND", 404)
@@ -92,7 +91,7 @@ export async function UpdateCustomer(Id: string, Body: z.infer<typeof UpdateCust
 }
 ```
 
-The create schema composes the same `CustomerFields` and adds its defaults there, so the PATCH schema never inherits one. `GetCustomer` reads through `ForTenant`.
+The create schema composes the same `CustomerFields` and adds its defaults there, so the PATCH schema never inherits one. `GetCustomer` reads through `ForTenant`. `MapUniqueViolation` (`backend/data/unique-business-keys.md`) turns `23505` on `CustomersTenantEmailUnique` into `409 EMAIL_TAKEN` with `Field: "Email"` and rethrows anything else.
 
 Other stacks: Laravel `$request->only([...])` with `sometimes|nullable` rules and `array_key_exists` to tell absent from null; Prisma passes `undefined` to skip and `null` to clear, like Drizzle.
 
@@ -112,4 +111,4 @@ Other stacks: Laravel `$request->only([...])` with `sometimes|nullable` rules an
 
 ## Related
 
-`backend/api/rest-design.md` · `backend/api/request-validation.md` · `backend/data/concurrency.md` · `backend/api/conditional-requests.md` · `backend/data/audit-log.md`
+`backend/api/rest-design.md` · `backend/api/request-validation.md` · `backend/data/concurrency.md` · `backend/api/conditional-requests.md` · `backend/data/audit-log.md` · `backend/data/unique-business-keys.md`

@@ -2,7 +2,7 @@
 
 - **Situation:** one business action that calls several outside systems or services in order: reserve stock, charge the card, book the courier, send the SMS; "payment succeeded but shipment failed", "we charged the customer and the order failed", undo steps that already happened, a provisioning flow that half-finished.
 - **Skip when:** every step is a write in our own database: one transaction (`backend/data/batch-edits.md`). A single external call plus our write: `backend/reliability/outbound-calls.md` and `backend/reliability/idempotency.md`. Side effects that never need undoing (emails): `architecture/events-side-effects.md`.
-- **Decision:** the action is a persisted saga: a `Sagas` row holds the type, the current step and the status, each step runs in a job, calls the outside system with an idempotency key `<SagaId>:<Step>`, and records its outcome with a conditional update; a permanent failure runs the compensations of completed steps in reverse order, each idempotent and retried until done, and a compensation that keeps failing stops in `CompensationFailed` with an alert for a human. No database transaction spans a network call. Status names, retry counts and deadlines are defaults when the project has none; tenant scoping, idempotent steps and never-silent compensation failures are absolute.
+- **Decision:** the action is a persisted saga: a `Sagas` row holds the type, the current step and the status, each step runs in a job, calls the outside system with an idempotency key `<SagaId>:<Step>:<run|undo>`, and records its outcome with a conditional update; a permanent failure runs the compensations of completed steps in reverse order, each idempotent and retried until done, and a compensation that keeps failing stops in `CompensationFailed` with an alert for a human. No database transaction spans a network call. Status names, retry counts and deadlines are defaults when the project has none; tenant scoping, idempotent steps and never-silent compensation failures are absolute.
 
 ## Levels
 
@@ -25,11 +25,11 @@
 
 ### Standard — adds
 
-- `Sagas(Id, TenantId, Type, Version, AggregateId, Status, StepIndex, Data jsonb, NextRunAt, DeadlineAt, LastErrorCode, CreatedAt, UpdatedAt)` and `SagaSteps(TenantId, SagaId, Step, Attempt, Direction, Outcome, ProviderRef, At)` as the timeline.
+- `Sagas(Id, TenantId, Type, Version, AggregateId, Status, StepIndex, CancelRequested boolean, Data jsonb, NextRunAt, DeadlineAt, LastErrorCode, CreatedAt, UpdatedAt)` and `SagaSteps(TenantId, SagaId, Step, Attempt, Direction, Outcome, ProviderRef, At)` as the timeline.
 - One active saga per aggregate: partial unique index `("TenantId", "AggregateId", "Type") WHERE "Status" IN ('Running', 'Compensating')`; a second start → `409 SAGA_IN_PROGRESS`.
 - Errors are classified: retryable (timeout, 5xx, rate limit) → job retry with backoff; permanent (card declined, address rejected) → compensate now.
 - A deadline per saga (default 30 minutes, or the payment authorization's lifetime) moves a stuck saga to compensation.
-- User cancel sets `CancelRequested`; the runner finishes the step in flight, then compensates; after the pivot step (capture) cancel is a refund flow, not a saga cancel.
+- User cancel sets the `CancelRequested` flag (a column, not a status, so the runner's conditional update on `Status` and `StepIndex` still records the step in flight); the runner finishes that step, then compensates; after the pivot step (capture) cancel is a refund flow, not a saga cancel.
 - The client sees `202` and a status (`backend/api/long-running-operations.md`); the order shows `Processing`, `Confirmed` or `Failed` with a reason code.
 - Provider webhooks for a step find the saga by `ProviderRef` and only wake the runner; the runner decides.
 
@@ -51,7 +51,7 @@
 | Attacker: `GET /sagas/<another tenant's id>` or a status for a foreign order | `404`, same as a missing id |
 | Provider webhook arrives before our step outcome is written | Looked up by `ProviderRef`; the runner retries until the step is recorded, the webhook only wakes it |
 | Saga still `Running` past `DeadlineAt` | A sweeper moves it to compensation; stock is not held forever |
-| Data at 100×: 5,000 sagas per hour | One job per step on pg-boss; sweeper reads a partial index `("NextRunAt") WHERE "Status" IN ('Running', 'Compensating')`; `SagaSteps` purged after 90 days |
+| Data at 100×: 5,000 sagas per hour | One job per step on pg-boss; the sweeper runs every minute and reads due sagas in batches of 500 through a partial index `("NextRunAt") WHERE "Status" IN ('Running', 'Compensating')`; `SagaSteps` purged after 90 days in batches |
 | Twice / parallel: the same step job delivered twice | The second conditional update (`WHERE "StepIndex" = $s AND "Status" = 'Running'`) matches nothing; the provider call is deduplicated by its key |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -80,19 +80,18 @@ export async function AdvanceSaga(Job: { SagaId: string; TenantId: string }) {
   const Result = Forward ? await Step.Run(Saga, Key) : await (Step.Compensate?.(Saga, Key) ?? Promise.resolve<TOutcome>({ Kind: "Done" }))
   if (Result.Kind === "Retry") throw new RetryableError(Result.Code)
   const Next = NextState(Saga, Forward, Result, CheckoutSaga.length)
-  const Moved = await WithTenant(Saga.TenantId, async (Tx) => {
+  await WithTenant(Saga.TenantId, async (Tx) => {
     const [Row] = await Tx.update(Sagas)
       .set({ Status: Next.Status, StepIndex: Next.StepIndex, LastErrorCode: Next.ErrorCode, NextRunAt: sql`now() + interval '5 minutes'`, UpdatedAt: sql`now()` })
       .where(and(eq(Sagas.TenantId, Saga.TenantId), eq(Sagas.Id, Saga.Id), eq(Sagas.StepIndex, Saga.StepIndex), eq(Sagas.Status, Saga.Status)))
       .returning({ Status: Sagas.Status })
     if (Row) await Tx.insert(SagaSteps).values({ TenantId: Saga.TenantId, SagaId: Saga.Id, Step: Step.Name, Direction: Forward ? "Run" : "Undo", Outcome: Result.Kind, ProviderRef: Result.Kind === "Done" ? Result.Ref ?? null : null })
-    return Row
+    if (Row && (Row.Status === "Running" || Row.Status === "Compensating")) await Enqueue(Tx, Saga.TenantId, "saga.advance", { SagaId: Saga.Id })
   })
-  if (Moved && (Moved.Status === "Running" || Moved.Status === "Compensating")) await Boss.send("saga.advance", { SagaId: Saga.Id, TenantId: Saga.TenantId })
 }
 ```
 
-`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. The provider call runs between two short `WithTenant` transactions (read, then conditional update plus the `SagaSteps` row), never inside one; the job payload carries `SagaId` and `TenantId`, never card data or provider tokens. A crash between the commit and `Boss.send` is picked up by the sweeper, which re-enqueues sagas whose `NextRunAt` has passed.
+`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. A forward run that reads `CancelRequested` before the pivot step skips `Run` and moves to `Compensating` at the previous step with the same conditional update. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. The provider call runs between two short `WithTenant` transactions (read, then conditional update plus the `SagaSteps` row), never inside one; the job payload carries `SagaId` and `TenantId`, never card data or provider tokens. The next step is enqueued with `Enqueue(Tx, TenantId, …)` (`backend/reliability/background-jobs.md`, an `Outbox` row) in the same transaction as the step's outcome, so it exists if and only if the outcome committed; the sweeper re-enqueues sagas whose `NextRunAt` has passed (a job lost to a crash, or a deadline).
 
 ## Verify
 

@@ -24,11 +24,11 @@
 ### Standard — adds
 
 - Compare normalised values through a stored column: `EmailNormalized` (`lower(trim(Email))`), `PhoneE164` (`domains/egypt/phone-numbers.md`), `SlugNormalized`; the index and the lookups use that column, so `Ahmed@x.com` and `ahmed@x.com ` collide.
-- Arabic names that must be unique (category, branch) use the same normalisation as search (alef forms, ya/alef maqsura, ta marbuta, diacritics, tatweel: `domains/egypt/arabic-text-search.md`).
+- Arabic names that must be unique (category, branch) use the project's one fold, `NameKeyV2` (SQL and TS twins in `domains/egypt/arabic-text-search.md`: alef forms, ya/alef maqsura, ta marbuta, diacritics, tatweel); no second normalisation function.
 - With soft delete the index is partial: `WHERE "IsDeleted" = false`. Restoring a row whose key was taken meanwhile → `409` on restore, not a silent duplicate.
 - Status rules ("one active subscription") use `WHERE "Status" IN (…)` listing exactly the statuses the state machine treats as active; a new status added to the machine is a reviewed change to this index.
 - A nullable column in the key (`ParentId` null for root categories) needs `NULLS NOT DISTINCT` (Postgres 15+) or a sentinel; by default two roots named "Drinks" are both allowed.
-- `ON CONFLICT` against a partial index must repeat its predicate (`targetWhere`), otherwise Postgres reports that no matching constraint exists.
+- `ON CONFLICT` against a partial index must repeat its predicate (Drizzle: `where` in `onConflictDoNothing`, `targetWhere` in `onConflictDoUpdate`), otherwise Postgres reports that no matching constraint exists.
 - One `INSERT … ON CONFLICT DO UPDATE` with the same key twice in its rows fails ("cannot affect row a second time"): deduplicate the batch first.
 - Adding a unique index to a live table: a query lists duplicates (`GROUP BY … HAVING count(*) > 1`), the owner decides merge or rename, then `CREATE UNIQUE INDEX CONCURRENTLY`; a failed concurrent build leaves an `INVALID` index to drop before retrying (`backend/data/migrations.md`).
 
@@ -103,7 +103,7 @@ export async function InsertCustomerIfNew(TenantId: string, Input: TNewCustomer)
 }
 ```
 
-`MapUniqueViolation` runs in the service's `catch` for inserts and updates; Drizzle wraps driver errors, so the code reads `cause` first; `postgres` names the field `constraint_name`, `pg` names it `constraint`. The category key maps a null `ParentId` to a sentinel so roots collide while the soft-delete predicate stays; in raw SQL the same is `CREATE UNIQUE INDEX … NULLS NOT DISTINCT WHERE "IsDeleted" = false` (Postgres 15+), which needs a hand-written migration if your Drizzle version has no flag for it. `NameNormalized` is written by the service with the shared Arabic normaliser.
+`MapUniqueViolation` runs in the service's `catch` for inserts and updates; Drizzle wraps driver errors, so the code reads `cause` first; `postgres` names the field `constraint_name`, `pg` names it `constraint`. The category key maps a null `ParentId` to a sentinel so roots collide while the soft-delete predicate stays; in raw SQL the same is `CREATE UNIQUE INDEX … NULLS NOT DISTINCT WHERE "IsDeleted" = false` (Postgres 15+), which needs a hand-written migration if your Drizzle version has no flag for it. `NameNormalized` is written by the service with `NameKeyV2(Name)`.
 
 ## Verify
 

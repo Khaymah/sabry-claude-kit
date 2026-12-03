@@ -58,7 +58,7 @@ export const Outbox = pgTable("Outbox", {
   TenantId: uuid("TenantId").notNull(),
   AggregateId: uuid("AggregateId").notNull(),
   Sequence: bigserial("Sequence", { mode: "bigint" }).notNull(),
-  Type: text("Type").notNull(),
+  Topic: text("Topic").notNull(),
   Payload: jsonb("Payload").notNull(),
   Status: text("Status").notNull().default("Pending"),
   Attempts: integer("Attempts").notNull().default(0),
@@ -103,7 +103,7 @@ export async function DeliverBatch() {
 }
 
 async function RunHandlers(Tx: TTx, Row: TOutboxRow) {
-  for (const Handler of Handlers[Row.Type] ?? []) {
+  for (const Handler of Handlers[Row.Topic] ?? []) {
     const Claimed = await Tx.insert(ProcessedEvents).values({ EventId: Row.Id, Handler: Handler.Name }).onConflictDoNothing().returning()
     if (Claimed.length) await Handler.Run(Tx, Row)
   }

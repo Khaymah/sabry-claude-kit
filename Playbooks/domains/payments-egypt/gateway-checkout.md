@@ -68,7 +68,7 @@ A project taking real card payments uses Standard.
 export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Date) {
   return db.transaction(async (Tx) => {
     const [Attempt] = await Tx.select().from(PaymentAttempts)
-      .where(eq(PaymentAttempts.MerchantOrderId, Result.MerchantOrderId))
+      .where(and(eq(PaymentAttempts.TenantId, Result.TenantId), eq(PaymentAttempts.MerchantOrderId, Result.MerchantOrderId)))
       .for("update")
     if (!Attempt) throw new RetryableError("ATTEMPT_NOT_FOUND_YET")
     if (Attempt.Status === "Paid") return "AlreadyPaid"
@@ -94,7 +94,7 @@ export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Dat
 }
 ```
 
-`ChangeStatus` is the guarded transition of the state machine; if it still finds the order not payable, its `INVALID_TRANSITION` rolls the attempt back and the job records `PaidOnClosedOrder` and alerts. `VerifiedPaymentResult` is built only after the HMAC passes (or after our own status inquiry). Paymob concatenates selected transaction fields in a fixed order and signs with HMAC-SHA512; Stripe signs the raw body with a timestamp; Kashier and Geidea each have their own recipe. Verify against current docs.
+`ChangeStatus` is the guarded transition of the state machine; if it still finds the order not payable, its `INVALID_TRANSITION` rolls the attempt back and the job records `PaidOnClosedOrder` and alerts. `VerifiedPaymentResult` is built only after the HMAC passes (or after our own status inquiry), and its `TenantId` comes from the merchant account whose secret verified it (the tenant in the callback URL), never from the payload. Paymob concatenates selected transaction fields in a fixed order and signs with HMAC-SHA512; Stripe signs the raw body with a timestamp; Kashier and Geidea each have their own recipe. Verify against current docs.
 
 ## Verify
 

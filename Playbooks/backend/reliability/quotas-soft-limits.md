@@ -74,7 +74,7 @@ export async function TakeQuota(Tx: TTx, TenantId: string, Metric: TMetric, Amou
   const Crossed = THRESHOLDS.filter((T) => (T.Key !== "Burst" || Burst > 0) && Row.Used - Amount < T.Mark(Limit) && T.Mark(Limit) <= Row.Used)
   if (Crossed.length) {
     await Tx.insert(Outbox).values(Crossed.map((T) => ({
-      TenantId, Topic: "quota.threshold", Key: `${TenantId}:${Metric}:${PeriodKey}:${T.Key}`,
+      TenantId, AggregateId: TenantId, Topic: "quota.threshold", Key: `${TenantId}:${Metric}:${PeriodKey}:${T.Key}`,
       Payload: { Metric, Threshold: T.Key, Used: Row.Used, Limit, Burst },
     }))).onConflictDoNothing()
   }

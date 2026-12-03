@@ -86,7 +86,7 @@ export async function RunDeletionRequests() {
       for (const { TenantId, UserId } of Due) {
         await AnonymiseUser(Tx, UserId)
         await Tx.update(DeletionRequests).set({ Status: "Done" }).where(and(eq(DeletionRequests.TenantId, TenantId), eq(DeletionRequests.UserId, UserId)))
-        await Tx.insert(Outbox).values({ TenantId, AggregateId: UserId, Type: "PurgeUserFiles", Payload: { TenantId, UserId } })
+        await Tx.insert(Outbox).values({ TenantId, AggregateId: UserId, Topic: "PurgeUserFiles", Payload: { TenantId, UserId } })
       }
       return Due.length
     })

@@ -2,7 +2,7 @@
 
 - **Situation:** "search box", search products, customers or orders by name or phone, Arabic search that misses results, autocomplete, "search is slow", "should we add Elasticsearch".
 - **Skip when:** the list is under a few hundred rows and a plain filter is enough; or a managed search service is already part of the project.
-- **Decision:** Postgres first. Search a stored, normalised copy of the text: trigram index (`pg_trgm`) for names, codes and partial matches; full-text (`simple` config) for long text. Leave Postgres for Meilisearch or Typesense only when measured results or features say so, fed through an outbox.
+- **Decision:** Postgres first. Search a stored, normalised copy of the text, folded by the project's one Arabic fold `NameKeyV2` (`domains/egypt/arabic-text-search.md`) on both the stored text and the query: trigram index (`pg_trgm`) for names, codes and partial matches; full-text (`simple` config) for long text. Leave Postgres for Meilisearch or Typesense only when measured results or features say so, fed through an outbox. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -51,7 +51,7 @@
 | Query typed with Arabic digits `٠١٠١٢٣` | Converted to Latin digits before the phone search |
 | Query `%` or `_` | Escaped; matches those characters literally, not everything |
 | One-character query | Rejected with an empty result and a hint, no table scan |
-| Normalisation function changed | Column regenerated and indexes rebuilt by a migration (`backend/data/migrations.md`); external index fully reindexed |
+| Arabic fold changes (`NameKeyV2` → `NameKeyV3`) | New plain column filled in batches, trigram index built `CONCURRENTLY`, reads switched, old column dropped (`domains/egypt/arabic-text-search.md`); external index fully reindexed |
 | Row edited then searched immediately | Postgres: visible at once; external engine: lag is documented and the list reads from Postgres |
 | Tenant removed or user loses access | Outbox delete events purge the engine; search results are rechecked against Postgres permissions |
 | 100×: 5 million rows, 50 searches/s | GIN trigram contains on short terms degrades; require 3+ characters, cap offset at 200 and page size at 50, move to Advanced if p95 > 300 ms on the measured query |
@@ -61,27 +61,16 @@
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE OR REPLACE FUNCTION "NormalizeArabic"(T text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT btrim(regexp_replace(lower(translate(
-    regexp_replace(T, '[ً-ْـ]', '', 'g'),
-    'أإآٱىة٠١٢٣٤٥٦٧٨٩', 'اااايه0123456789')), '\s+', ' ', 'g'))
-$$;
 ALTER TABLE "Customers" ADD COLUMN "SearchText" text
-  GENERATED ALWAYS AS ("NormalizeArabic"("Name" || ' ' || coalesce("Phone", ''))) STORED;
+  GENERATED ALWAYS AS ("NameKeyV2"("Name" || ' ' || coalesce("Phone", ''))) STORED;
 CREATE INDEX "IdxCustomersSearch" ON "Customers" USING gin ("SearchText" gin_trgm_ops);
 ```
 
 ```ts
-export const NormalizeArabic = (Text: string) =>
-  Text.replace(/[ً-ْـ]/g, "")
-    .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
-    .replace(/[٠-٩]/g, (D) => String("٠١٢٣٤٥٦٧٨٩".indexOf(D)))
-    .toLowerCase().replace(/\s+/g, " ").trim()
-
 const EscapeLike = (S: string) => S.replace(/[\\%_]/g, "\\$&")
 
 export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20, Offset = 0) {
-  const Q = NormalizeArabic(Raw.slice(0, 200)).slice(0, 100)
+  const Q = NameKeyV2(Raw.slice(0, 200)).slice(0, 100)
   if (Q.length < 3) return []
   return db.select({ Id: Customers.Id, Name: Customers.Name })
     .from(Customers)
@@ -91,7 +80,7 @@ export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20,
 }
 ```
 
-Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. The SQL goes in a migration; the SQL function and the TS function share a test table of inputs and outputs, so they cannot drift. Folding `ة` to `ه` trades a few false matches for finding what users type.
+Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration. Folding `ة` to `ه` trades a few false matches for finding what users type.
 
 Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('"SearchText" ILIKE ?', …)`.
 
@@ -112,4 +101,4 @@ Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('
 
 ## Related
 
-`backend/data/multi-tenancy.md` · `backend/auth/scoped-access.md` · `backend/api/pagination.md` · `backend/reliability/background-jobs.md` · `backend/data/migrations.md` · `backend/data/soft-delete.md`
+`backend/data/multi-tenancy.md` · `backend/auth/scoped-access.md` · `backend/api/pagination.md` · `backend/reliability/background-jobs.md` · `backend/data/migrations.md` · `backend/data/soft-delete.md` · `domains/egypt/arabic-text-search.md`

@@ -18,7 +18,7 @@
 
 - Never `sql.raw(Q.Sort)`, `Orders[Q.Field]`, or a column name built from input. The request picks a key from a map; the map holds the columns.
 - The tenant and ownership conditions are added by the server; a `TenantId` or `OwnerId` query parameter is not in the schema.
-- `LIKE`/`ILIKE` input escapes `\`, `%` and `_`, has a minimum of 2 characters and a maximum of 50; a lone `%` must not become a full scan.
+- `LIKE`/`ILIKE` input escapes `\`, `%` and `_`, has a minimum of 3 characters (a trigram index cannot serve fewer, `backend/data/search.md`) and a maximum of 50; a lone `%` must not become a full scan.
 - Every multi-value filter is capped (default 20 values) and uses `inArray`; an empty value (`?Status=`) means "no filter", never "match nothing".
 - Every sort ends with `Id` so ties are stable (`backend/api/pagination.md`).
 
@@ -43,13 +43,13 @@
 | `?Sort=PasswordHash` or `?Sort=CreatedAt;DROP TABLE` | `400 VALIDATION_FAILED`; nothing reaches SQL |
 | Attacker: cashier sends `?Sort=-CostMinor` to infer costs | `400` (the key is not in the cashier's schema), same as an unknown key |
 | `?TenantId=<other tenant>` | Stripped; results stay the session's tenant |
-| `?Q=%` or `?Q=_` | Escaped to a literal; `Q` shorter than 2 characters → `400` |
+| `?Q=50%` or `?Q=A_1` | `%` and `_` escaped to literals, so only numbers containing `50%` match; `?Q=%` or any `Q` under 3 characters → `400`, never a full scan |
 | `?Status=` (empty) | No status filter applied |
 | `?CreatedFrom=2026-03-01&CreatedTo=2026-03-31` as days | `>= 2026-03-01 00:00 Cairo` and `< 2026-04-01 00:00 Cairo`, the 31st included |
 | `CreatedFrom` after `CreatedTo`, or a 5-year range on orders | `400` naming the field |
 | `?MinTotal=9007199254740993` | Parsed as `BigInt`, exact; `?MinTotal=1.5` → `400` |
 | Filter changed while paging with an old cursor | `400 INVALID_CURSOR`; the client restarts from page one |
-| Data at 100×: 20M orders, filter `Status=Pending` sorted `-CreatedAt` | Index `("TenantId", "Status", "CreatedAt" DESC, "Id" DESC)` gives an index scan with `LIMIT`, no sort node; an unindexed combination is not offered |
+| Data at 100×: 20M orders, filter `Status=Pending` sorted `-CreatedAt` | Index `("TenantId", "Status", "CreatedAt" DESC, "Id" DESC) WHERE "IsDeleted" = false` (the predicate `NotDeleted` adds) gives an index scan that stops after `Limit + 1` rows (max 101), no sort node; an unindexed combination is not offered |
 | Twice / parallel: the same filter sent by 50 users at once | Read-only and stateless; identical requests may share a 10-second cache keyed with tenant and permission view (`backend/reliability/caching.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -72,7 +72,7 @@ export const ListOrdersQuery = z.object({
   CreatedTo: z.string().date().optional(),
   MinTotal: MinorString.optional(),
   MaxTotal: MinorString.optional(),
-  Q: z.string().trim().min(2).max(50).optional(),
+  Q: z.string().trim().min(3).max(50).optional(),
   Sort: z.enum(Object.keys(SortMap) as [keyof typeof SortMap, ...(keyof typeof SortMap)[]]).default("-CreatedAt"),
   Limit: QueryInt(1, 100, 20),
 }).refine((Q) => !Q.CreatedFrom || !Q.CreatedTo || Q.CreatedFrom <= Q.CreatedTo, { path: ["CreatedTo"] })
@@ -104,7 +104,7 @@ export const ListOrders = (Q: z.infer<typeof ListOrdersQuery>, Zone: string) =>
 
 - [ ] `[M]` `grep -rn "sql.raw" src/` finds no use with request data.
 - [ ] `[M]` `?Sort=Anything` outside the enum returns 400.
-- [ ] `[M]` `?Q=%` returns only rows containing a literal `%`.
+- [ ] `[M]` `?Q=50%` returns only rows containing a literal `50%`; `?Q=%` returns 400.
 - [ ] `[S]` A cashier's request sorting or filtering by cost returns 400.
 - [ ] `[S]` `EXPLAIN` for every allowed sort with the default filters shows an index scan, no sort node.
 - [ ] `[S]` `CreatedTo=2026-03-31` includes an order at 23:30 Cairo on the 31st.

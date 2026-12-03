@@ -90,4 +90,4 @@ setInterval(() => {
 
 ## Related
 
-`quality/performance/memory.md` · `backend/reliability/background-jobs.md` · `quality/performance/profiling.md` · `quality/TRAPS.md`
+`quality/performance/memory.md` · `backend/reliability/background-jobs.md` · `quality/performance/slow-query-triage.md` · `quality/TRAPS.md`

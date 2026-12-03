@@ -74,7 +74,7 @@ export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
     if (Allowed.length) {
       await Tx.insert(CommentMentions).values(Allowed.map((UserId) => ({ CommentId: Comment.Id, UserId }))).onConflictDoNothing()
       await Tx.insert(Outbox).values(Allowed.map((UserId) => ({
-        TenantId: Ctx.TenantId, Topic: "comment.mentioned", Key: `Comment:${Comment.Id}:Mention:${UserId}`,
+        TenantId: Ctx.TenantId, AggregateId: Comment.Id, Topic: "comment.mentioned", Key: `Comment:${Comment.Id}:Mention:${UserId}`,
         Payload: { CommentId: Comment.Id, UserId },
       }))).onConflictDoNothing()
     }

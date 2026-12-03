@@ -19,7 +19,7 @@
 - Drizzle query builder or `sql` template for everything; interpolated values inside `sql\`\`` become placeholders. `sql.raw()` and string concatenation never receive user input.
 - `ORDER BY`, column names and sort direction come from an allowlist map (`{ CreatedAt: Orders.CreatedAt }`) read with `Object.hasOwn` (or a `Map`), never from `sql.raw(Query.sort)` or a template string; on a plain object `sort=constructor` resolves to an inherited function.
 - `LIKE` input escapes `%`, `_` and `\` so a user cannot turn a search into a full scan; the term is length-capped (for example 2–100 characters), the query selects listed columns with a `LIMIT`, and `%term%` on a large table is backed by a `pg_trgm` GIN index on the searched column.
-- Never `dangerouslySetInnerHTML`, `innerHTML`, `v-html` or `{@html}` with user content unless it went through a sanitiser (DOMPurify with a tag allowlist) in the same function.
+- Never `dangerouslySetInnerHTML`, `innerHTML`, `v-html` or `{@html}` with user content unless it is the stored server-sanitised `*Html` column (`security/xss-user-content.md`) or went through a sanitiser (DOMPurify with a tag allowlist) in the same function.
 - Markdown from users renders with raw HTML disabled, or output goes through the sanitiser; links get `rel="noopener noreferrer nofollow"` and only `http`, `https`, `mailto` schemes (`javascript:` and `data:` are rejected).
 - JSON embedded in a page escapes `<` as `\u003c`; user data never lands in `<script>`, inline event handlers or `style` attributes.
 - Files are never opened by a user-supplied path: take an id, look up the stored key, and build the path from that. If a name must be used, `basename` plus a check that the resolved path starts with the base directory.

@@ -77,7 +77,7 @@ export async function DisposeReturnItem(Ctx: TCtx, ItemId: string, Input: TInspe
       const Location = Input.Disposition === "Restock" ? Item.HubSellableLocationId : Item.HubHoldLocationId
       await MoveStock(Tx, { TenantId: Ctx.TenantId, LocationId: Location, SkuId: Item.SkuId, Delta: 1, Reason: Input.Disposition, ReferenceType: "ReturnItem", ReferenceId: Item.Id })
     }
-    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "ReturnItemInspected", Payload: { ReturnItemId: Item.Id, Grade: Input.Grade } })
+    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, AggregateId: Item.Id, Topic: "ReturnItemInspected", Payload: { ReturnItemId: Item.Id, Grade: Input.Grade } })
     return Item
   })
 }

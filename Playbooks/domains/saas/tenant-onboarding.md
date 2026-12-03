@@ -65,7 +65,7 @@ export async function SignUp(Input: TSignUpInput, SessionUserId: string | null) 
   return db.transaction(async (Tx) => {
     const User = SessionUserId ? await LoadUser(Tx, SessionUserId) : await CreateUserIfNew(Tx, Email, Input.Name)
     if (!User) {
-      await Tx.insert(Outbox).values({ Type: "AccountExistsEmail", Payload: { Email } })
+      await Tx.insert(Outbox).values({ TenantId: PlatformTenantId, AggregateId: crypto.randomUUID(), Topic: "AccountExistsEmail", Payload: { Email } })
       return { Status: "CheckEmail" as const }
     }
     const [Tenant] = await Tx.insert(Tenants).values({
@@ -74,7 +74,7 @@ export async function SignUp(Input: TSignUpInput, SessionUserId: string | null) 
     if (!Tenant) throw new AppError("SLUG_TAKEN", 409, { Suggestions: SuggestSlugs(Slug) })
     await Tx.insert(Memberships).values({ TenantId: Tenant.Id, UserId: User.Id, Role: "owner", Status: "active" })
     await SeedTenantDefaults(Tx, Tenant.Id)
-    await Tx.insert(Outbox).values({ TenantId: Tenant.Id, Type: "TenantCreated", Payload: { TenantId: Tenant.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Tenant.Id, AggregateId: Tenant.Id, Topic: "TenantCreated", Payload: { TenantId: Tenant.Id } })
     return { Status: "Created" as const, TenantId: Tenant.Id, UserId: User.Id }
   })
 }
@@ -86,7 +86,7 @@ export async function CompleteStep(Tx: TTx, Step: TOnboardingStep, Raw: unknown)
 }
 ```
 
-The `TenantCreated` outbox row starts sample data, provisioning and the welcome email after commit. An email that already has an account is never attached to a new tenant by an anonymous request: the response is the same "check your email" as a new signup, and the real owner gets a sign-in link, so signup neither hijacks nor reveals accounts. Each step's `Data` is parsed by that step's Zod schema (bounded strings and arrays, body ≤ 64 KB).
+`PlatformTenantId` is the nil UUID, reserved for outbox rows that belong to no tenant yet. The `TenantCreated` outbox row starts sample data, provisioning and the welcome email after commit. An email that already has an account is never attached to a new tenant by an anonymous request: the response is the same "check your email" as a new signup, and the real owner gets a sign-in link, so signup neither hijacks nor reveals accounts. Each step's `Data` is parsed by that step's Zod schema (bounded strings and arrays, body ≤ 64 KB).
 
 ## Verify
 

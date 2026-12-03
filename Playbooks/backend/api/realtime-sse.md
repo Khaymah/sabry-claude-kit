@@ -26,11 +26,11 @@
 ### Standard — adds
 
 - `Events(Id bigint identity, TenantId, Type, EntityId, Version, Audience, CreatedAt)` inserted in the same transaction as the change, then `SELECT pg_notify('app_events', <TenantId>)`; `NOTIFY` is delivered on commit, never for a rolled-back change.
-- One `LISTEN` connection per instance (not per client); on a wake it reads new `Events` rows in one batch query and dispatches to local connections of that tenant and audience.
+- One `LISTEN` connection per instance (not per client); wakes are coalesced (at most one read per 100 ms per instance), and each read fetches new `Events` rows for all woken tenants in one batch query (`LIMIT 1000`) and dispatches to local connections of that tenant and audience.
 - The batch read overlaps the last 5 seconds (a transaction with a lower id can commit after a higher one) and each connection skips ids it has already sent.
 - `Last-Event-ID` resumes: replay up to 500 missed events; more than 500, or a first missed event older than 10 minutes, → one `reset` event and the client refetches its screen.
 - The session and `PermissionsVersion` are re-checked every 60 s and on a revocation event; a revoked session gets its stream closed. The 60 s check is one batched query per instance over all its open session ids (`inArray`, chunks of 1,000) feeding an in-memory revoked set, never a query per connection.
-- Caps: 5 streams per user per instance (more → `429 TOO_MANY_STREAMS`), and a per-instance cap (default 5,000) that returns `503` with `Retry-After`; both are reserved synchronously before the stream opens, so parallel requests cannot pass the count together.
+- Caps: 5 streams per user per instance (more → `429 TOO_MANY_STREAMS`), and a per-instance cap (default 5,000) that returns `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`); both are reserved synchronously before the stream opens, so parallel requests cannot pass the count together.
 - Serve over HTTP/2: on HTTP/1.1 a browser allows 6 connections per origin, and a few tabs with streams starve normal API calls.
 - On shutdown, send `retry: 2000` and close streams first (`quality/reliability/graceful-shutdown.md`).
 - `Events` rows older than 1 day are purged in batches.
@@ -50,10 +50,11 @@
 | Reconnect after 2 hours, or 3,000 missed events | One `reset` event; the client refetches; no flood |
 | User signed out on another device or role removed | Stream closed within 60 s; reconnect gets `401` |
 | Sixth stream for the same user | `429 TOO_MANY_STREAMS`; existing tabs keep working |
+| Instance already holds 5,000 streams | `503 OVERLOADED` with `Retry-After: 5`; the client's `EventSource` retries, the load balancer sends it elsewhere |
 | Transaction writes an order then rolls back | No event row, no notify; nothing pushed |
 | Idle connection behind Nginx and Bun | Heartbeat every 20 s keeps it open; no reconnect loop every 10 s |
 | Deploy restarts the instance | Clients reconnect within seconds with `Last-Event-ID`; no event lost |
-| Data at 100×: 10,000 open streams on 4 instances, 200 events/s | 4 `LISTEN` connections, one batch query per wake per instance using index `("TenantId", "Id")`, one session-validity query per instance per 60 s; memory per connection a few KB; no query per client |
+| Data at 100×: 10,000 open streams on 4 instances, 200 events/s | 4 `LISTEN` connections; wakes coalesced to at most 10 batch reads/s per instance (`LIMIT 1000`, index `("TenantId", "Id")`), not one per event; one session-validity query per instance per 60 s; memory per connection a few KB; no query per client |
 | Twice / parallel: the same event reaches a connection by wake-up and by resume | Sent once: the connection tracks sent ids; clients also ignore an `Id` they have seen |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -69,34 +70,38 @@ EventsRoutes.get("/stream", Auth, async (c) => {
   const TenantId = CurrentTenantId()
   const Slot = Hub.Reserve(User.Id)
   if (Slot === "UserFull") throw new AppError("TOO_MANY_STREAMS", 429)
-  if (Slot === "InstanceFull") throw new AppError("SERVER_BUSY", 503, { RetryAfter: 5 })
+  if (Slot === "InstanceFull") throw new AppError("OVERLOADED", 503, { RetryAfter: 5 })
   const Raw = c.req.header("Last-Event-ID")
   const LastId = Raw && /^\d{1,18}$/.test(Raw) ? BigInt(Raw) : null
   c.header("X-Accel-Buffering", "no")
   return streamSSE(c, async (Stream) => {
-    const Conn = Hub.Add({ TenantId, UserId: User.Id, SessionId: User.SessionId, PermissionsVersion: User.PermissionsVersion, Audiences: AudiencesFor(User), Stream })
+    const Conn = Hub.Add({ TenantId, UserId: User.Id, SessionId: User.SessionId, PermissionsVersion: User.PermissionsVersion, Audiences: AudiencesFor(User), Stream, Replaying: LastId !== null })
     Stream.onAbort(() => Hub.Remove(Conn))
-    if (LastId !== null) {
-      const Missed = await db.select().from(Events)
-        .where(and(eq(Events.TenantId, TenantId), gt(Events.Id, LastId), inArray(Events.Audience, Conn.Audiences)))
-        .orderBy(asc(Events.Id)).limit(501)
-      const TooOld = Missed.length > 0 && Missed[0].CreatedAt.getTime() < Date.now() - 10 * 60_000
-      if (Missed.length > 500 || TooOld) await Stream.writeSSE({ event: "reset", data: "{}" })
-      else for (const E of Missed) await Hub.Send(Conn, E)
+    try {
+      if (LastId !== null) {
+        const Missed = await db.select().from(Events)
+          .where(and(eq(Events.TenantId, TenantId), gt(Events.Id, LastId), inArray(Events.Audience, Conn.Audiences)))
+          .orderBy(asc(Events.Id)).limit(501)
+        const TooOld = Missed.length > 0 && Missed[0].CreatedAt.getTime() < Date.now() - 10 * 60_000
+        if (Missed.length > 500 || TooOld) await Stream.writeSSE({ event: "reset", data: "{}" })
+        else for (const E of Missed) await Hub.Send(Conn, E)
+        await Hub.EndReplay(Conn)
+      }
+      while (!Stream.aborted) {
+        await Stream.sleep(20_000)
+        if (Hub.IsRevoked(Conn)) break
+        await Stream.write(": ping\n\n")
+      }
+    } finally {
+      Hub.Remove(Conn)
     }
-    while (!Stream.aborted) {
-      await Stream.sleep(20_000)
-      if (Hub.IsRevoked(Conn)) break
-      await Stream.write(": ping\n\n")
-    }
-    Hub.Remove(Conn)
   })
 })
 
 export default { fetch: App.fetch, idleTimeout: 60 }
 ```
 
-`Hub.Reserve` counts synchronously (5 per user, 5,000 per instance) and `Hub.Remove` is idempotent and releases the slot once. `Hub.Send` writes `id`, `event` and `data` with `Stream.writeSSE` and records the id. `Hub.IsRevoked` reads the in-memory set filled by revocation events and the per-instance 60 s batch check. The listener uses one `postgres` client: `Sql.listen("app_events", (TenantId) => Hub.Wake(TenantId))`, where `Wake` reads `Events` with the 5-second overlap.
+`Hub.Reserve` counts synchronously (5 per user, 5,000 per instance) and `Hub.Remove` is idempotent and releases the slot once; the `finally` releases it even when the replay query throws. While `Replaying`, live events for the connection are buffered and `Hub.EndReplay` flushes them after the replay, skipping ids already sent, so a live event never overtakes a missed one (the client's `Last-Event-ID` would otherwise skip it on the next reconnect). `Hub.Send` writes `id`, `event` and `data` with `Stream.writeSSE` and records the id. `Hub.IsRevoked` reads the in-memory set filled by revocation events and the per-instance 60 s batch check. The listener uses one `postgres` client: `Sql.listen("app_events", (TenantId) => Hub.Wake(TenantId))`, where `Wake` reads `Events` with the 5-second overlap.
 
 Other stacks: Node `res.write` with `res.flushHeaders()`; Laravel uses Reverb or a managed service rather than long PHP requests; Socket.IO only if the project already runs it.
 

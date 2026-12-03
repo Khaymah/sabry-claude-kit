@@ -79,10 +79,11 @@ export async function CompleteUpload(Ctx: TCtx, FileId: string) {
     .where(and(eq(Files.TenantId, Ctx.TenantId), eq(Files.Id, FileId), eq(Files.OwnerId, Ctx.UserId), eq(Files.Status, "Pending")))
     .returning({ Id: Files.Id })
   if (Done) await Boss.send("Files.ProcessImage", { TenantId: Ctx.TenantId, FileId })
+  return { Status: "Ready" as const }
 }
 ```
 
-`ReadFirstBytes` loads the `Pending` row by `(TenantId, Id, OwnerId)` (missing → `404 FILE_NOT_FOUND`), then does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size. Keys follow `backend/files/signed-urls-storage.md` (`tenants/<TenantId>/<Purpose>/<FileId>`).
+The route answers `200 { Status }`, the shape `frontend/file-upload-ui.md` waits for; a parallel `complete` that loses the conditional update also gets `Ready`, set by the winner. `ReadFirstBytes` loads the `Pending` row by `(TenantId, Id, OwnerId)` (missing → `404 FILE_NOT_FOUND`), then does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size. Keys follow `backend/files/signed-urls-storage.md` (`tenants/<TenantId>/<Purpose>/<FileId>`).
 
 ## Verify
 

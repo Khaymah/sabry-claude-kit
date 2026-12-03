@@ -1,6 +1,6 @@
 # Consumer installment plans
 
-- **Situation:** buy now pay later, split a purchase over months, monthly dues, late fees, early payoff, partial payment, "قسّط على ٦ شهور", rescheduling a customer's dues. Context only: valU, Sympl and similar products; their exact terms are the owner's.
+- **Situation:** buy now pay later, split a purchase over months, monthly dues, late fees, early payoff, partial payment, "قسّط على ٦ شهور", rescheduling a customer's dues. This file is for dues the business itself carries; offering valU, Sympl or similar third-party BNPL at checkout is `domains/fintech/bnpl-providers.md`.
 - **Skip when:** an invoice is merely split into a few pre-agreed payments with no interest or late fee: `domains/billing/invoice-splits.md`.
 - **Decision:** a plan is a fixed schedule of `Installments` rows generated once at approval; payments are rows allocated to the oldest due first; nothing is ever recomputed from today's rate. Rate, fee and grace values the owner or contract states win over every default here.
 

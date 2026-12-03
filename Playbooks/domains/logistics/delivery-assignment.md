@@ -71,7 +71,7 @@ export async function AssignDelivery(Ctx: TCtx, DeliveryId: string, DriverId: st
       .returning()
     if (!Delivery) throw new AppError("ALREADY_ASSIGNED", 409)
     await Tx.insert(DeliveryAssignments).values({ TenantId, DeliveryId, DriverId, Status: "Offered", OfferedAt: Now, AssignedBy: ActorId })
-    await Tx.insert(Outbox).values({ TenantId, Topic: "DriverAssigned", Payload: { DeliveryId, DriverId } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: DeliveryId, Topic: "DriverAssigned", Payload: { DeliveryId, DriverId } })
     return Delivery
   })
 }

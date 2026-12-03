@@ -25,13 +25,13 @@
 
 ### Standard — adds
 
-- Row: `Operations(Id, TenantId, ActorId, Type, Status, Input jsonb, InputHash, Processed, Total, ResultFileId, ErrorCode, HeartbeatAt, CreatedAt, FinishedAt, ExpiresAt)`.
-- Enqueue after the row commits (or through the outbox, `architecture/events-side-effects.md`); a sweeper re-enqueues `Queued` rows older than 2 minutes, so a crash between commit and enqueue loses nothing.
+- Row: `Operations(Id, TenantId, ActorId, Type, Status, Input jsonb, InputHash, Processed, Total, Attempts, ResultFileId, ErrorCode, HeartbeatAt, CreatedAt, FinishedAt, ExpiresAt)`.
+- Enqueue in the insert's transaction with `Enqueue(Tx, TenantId, …)` (`backend/reliability/background-jobs.md`, an `Outbox` row), so the job exists if and only if the row committed; a sweeper still re-enqueues `Queued` rows older than 2 minutes.
 - Dedup: an `Idempotency-Key` replays the same `202` and `OperationId` (`backend/reliability/idempotency.md`); a partial unique index `("TenantId", "Type", "InputHash") WHERE "Status" IN ('Queued', 'Running')` returns the running operation instead of starting a second.
 - Per-tenant cap on open (`Queued`/`Running`) operations per type (default 3), checked inside the insert's transaction after `pg_advisory_xact_lock` on the tenant and type, so two parallel POSTs cannot both pass a count of 2; over it → `429 OPERATIONS_LIMIT` with `Retry-After`.
-- Progress (`Processed`, `Total`) and `HeartbeatAt` are written per chunk, not per row; a `Running` row with a heartbeat older than 10 minutes is retried from its checkpoint or marked `Failed`.
+- Progress (`Processed`, `Total`) and `HeartbeatAt` are written per chunk, not per row; a `Running` row with a heartbeat older than 10 minutes is put back to `Queued` by the sweeper (`WHERE "Status" = 'Running' AND "HeartbeatAt" < now() - interval '10 minutes'`, so a live worker's row is never stolen) and retried from its checkpoint, or marked `Failed` after 3 attempts.
 - `202` and every non-final status response carry `Retry-After: 2`; the client backs off to 10 s.
-- Cancel: `POST /operations/:Id/cancel` sets `Cancelling`, which the job checks between chunks; a finished operation → `409 OPERATION_FINISHED`.
+- Cancel: `POST /operations/:Id/cancel` is one conditional update: `Queued` → `Cancelled` at once (no job will claim it), `Running` → `Cancelling`, which the job checks between chunks and ends as `Cancelled`; a finished operation → `409 OPERATION_FINISHED`.
 - Results are files in private storage served through `backend/files/signed-urls-storage.md`; rows and files expire (default 7 days) and a purge job deletes both.
 
 ### Advanced — adds
@@ -48,13 +48,13 @@
 | Two different users export the same filter at once | Each gets their own operation (different `ActorId` in the hash); the cap applies per tenant |
 | The job is enqueued twice (sweeper and original) | The second claim updates no row and exits; work runs once |
 | Worker killed at 60% | Heartbeat goes stale; the retry resumes from the last checkpoint; `Processed` never counts a chunk twice |
-| Cancel after `Succeeded` | `409 OPERATION_FINISHED`; the result stays downloadable |
+| Cancel while `Queued`, or after `Succeeded` | `Queued` → `Cancelled` at once and the job's claim later finds no row; after `Succeeded` → `409 OPERATION_FINISHED`, the result stays downloadable |
 | Result requested after `ExpiresAt` | `404`; the client starts a new operation |
 | Client polls every 100 ms | `Retry-After` ignored → the route's rate limit answers `429`; the status read is a primary-key lookup either way |
 | The actor loses the permission while the job runs | Checked per chunk; the operation ends `Failed` with `PERMISSION_REVOKED` |
 | Input with 2 million ids in the body | `400` at the edge (cap 1,000; larger sets go by filter or an uploaded file id) |
 | Data at 100×: 20,000 operations/day, 300 status reads/s | Status by primary key; list by index `("TenantId", "ActorId", "CreatedAt" DESC, "Id" DESC)`; expired rows purged daily in batches |
-| Twice / parallel: user double-clicks "Export" | Idempotency key or the partial unique index returns the first operation; never two jobs |
+| Twice / parallel: user double-clicks "Export" | Idempotency key or the partial unique index returns the first operation; never two jobs. A fourth different export while 3 are open → `429 OPERATIONS_LIMIT`, even when sent in parallel (advisory lock) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,13 +64,18 @@ OperationsRoutes.post("/exports/orders", Auth, Require("Orders.Export"), Idempot
   const TenantId = CurrentTenantId()
   const ActorId = c.get("User").Id
   const InputHash = HashJson({ ActorId, Input })
-  const [Created] = await db.insert(Operations)
-    .values({ TenantId, ActorId, Type: "ExportOrders", Status: "Queued", Input, InputHash, ExpiresAt: sql`now() + interval '7 days'` })
-    .onConflictDoNothing()
-    .returning({ Id: Operations.Id })
-  const Id = Created?.Id ?? (await FindActive(TenantId, "ExportOrders", InputHash))
-  if (!Id) throw new AppError("OPERATION_CONFLICT", 409)
-  if (Created) await Boss.send("operations.export-orders", { OperationId: Id, TenantId })
+  const { Id } = await WithTenant(TenantId, async (Tx) => {
+    await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${TenantId}:ExportOrders`}, 0))`)
+    const Active = await FindActive(Tx, TenantId, "ExportOrders", InputHash)
+    if (Active) return { Id: Active }
+    const Open = await Tx.$count(Operations, and(eq(Operations.TenantId, TenantId), eq(Operations.Type, "ExportOrders"), inArray(Operations.Status, ["Queued", "Running"])))
+    if (Open >= 3) throw new AppError("OPERATIONS_LIMIT", 429, { RetryAfter: 30 })
+    const [Row] = await Tx.insert(Operations)
+      .values({ TenantId, ActorId, Type: "ExportOrders", Status: "Queued", Input, InputHash, ExpiresAt: sql`now() + interval '7 days'` })
+      .returning({ Id: Operations.Id })
+    await Enqueue(Tx, TenantId, "operations.export-orders", { OperationId: Row.Id })
+    return { Id: Row.Id }
+  })
   c.header("Location", `/api/v1/operations/${Id}`)
   c.header("Retry-After", "2")
   return c.json({ Success: true, Data: { OperationId: Id, Status: "Queued" } }, 202)
@@ -95,7 +100,7 @@ export async function ClaimOperation(OperationId: string, TenantId: string) {
 }
 ```
 
-`Boss` is `new PgBoss(...)` from `import { PgBoss } from "pg-boss"`; duplicates are stopped by the row claim, not by `singletonKey`. The worker sets the tenant context from the payload's `TenantId` (RLS needs it before the claim) and never logs `Input`.
+The advisory lock serialises creates per tenant and type, so the active-operation lookup, the count of open operations (index `("TenantId", "Type", "Status")`) and the insert cannot interleave; the partial unique index stays as the last guard. `Enqueue` writes an `Outbox` row in the same transaction and adds `TenantId` to the job data; duplicates are stopped by the row claim, not by `singletonKey`. The worker sets the tenant context from the payload's `TenantId` (RLS needs it before the claim) and never logs `Input`.
 
 ## Verify
 
@@ -108,7 +113,7 @@ export async function ClaimOperation(OperationId: string, TenantId: string) {
 ## Pitfalls
 
 - **Doing the work in the request with a raised timeout** → Nginx or the client gives up, the work runs twice on retry → `202` and a job.
-- **Enqueue inside the transaction before commit** → the job runs and finds no row → enqueue after commit plus the sweeper.
+- **`Boss.send` straight to the queue inside the transaction** → the job runs before commit and finds no row, or runs for a rolled-back one → `Enqueue` writes an outbox row in the transaction.
 - **Status route by id only** → any user reads any export → tenant and actor in the `WHERE`.
 
 ## Related

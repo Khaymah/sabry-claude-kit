@@ -83,7 +83,7 @@ export async function ConfirmCancellation(TenantId: string, ContractId: string, 
       .where(and(eq(Units.TenantId, TenantId), eq(Units.Id, Contract.UnitId), eq(Units.Status, "Contracted")))
     await Tx.update(Installments).set({ Status: "Cancelled" })
       .where(and(eq(Installments.TenantId, TenantId), eq(Installments.ContractId, ContractId), inArray(Installments.Status, ["Scheduled", "Due", "Overdue"])))
-    await Tx.insert(Outbox).values({ TenantId, Type: "ContractCancelled", Payload: { ContractId } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: ContractId, Topic: "ContractCancelled", Payload: { ContractId } })
     return Result
   })
 }

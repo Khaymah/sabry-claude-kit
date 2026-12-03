@@ -75,7 +75,7 @@ export async function ResolveDispute(Ctx: TCtx, DisputeId: string, Outcome: TOut
     }
     await Tx.update(PayoutHolds).set({ ReleasedAt: sql`now()` })
       .where(and(eq(PayoutHolds.TenantId, TenantId), eq(PayoutHolds.ReferenceId, D.Id), isNull(PayoutHolds.ReleasedAt)))
-    await Tx.insert(Outbox).values({ TenantId, AggregateId: D.Id, Type: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: D.Id, Topic: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
     return D
   })
 }

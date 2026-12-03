@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- RLS on every tenant table: `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `USING ("TenantId" = current_setting('app.tenant_id')::uuid)`; the app connects with a role that is not the table owner; each request's transaction runs `SELECT set_config('app.tenant_id', $1, true)`.
+- RLS on every tenant table: `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `USING ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))` (a reused pooled connection holds `''`, which a bare `::uuid` cast rejects); the app connects with a role that is not the table owner; each request's transaction runs `SELECT set_config('app.tenant_id', $1, true)`.
 - Every cache key, file path, queue job and search index entry includes the tenant id.
 - Background jobs carry `TenantId` in their payload and set the same context before touching data.
 - Tests: for every endpoint, a request with tenant A's session for tenant B's resource returns 404.
@@ -72,8 +72,8 @@ export const ListProjects = (Limit: number) =>
 ALTER TABLE "Projects" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Projects" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "TenantIsolation" ON "Projects"
-  USING ("TenantId" = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK ("TenantId" = current_setting('app.tenant_id', true)::uuid);
+  USING ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+  WITH CHECK ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
 ```
 
 The explicit `ForTenant` condition stays even with RLS: it uses the index and keeps behaviour correct if a policy is ever missing.

@@ -85,7 +85,7 @@ export async function SendResetEmailJob({ UserId }: { UserId: string }) {
 
 export async function ResetPassword(Token: string, NewPassword: string) {
   PasswordPolicy.parse(NewPassword)
-  const PasswordHash = await Bun.password.hash(NewPassword)
+  const PasswordHash = await HashPassword(NewPassword)
   const UserId = await db.transaction(async (Tx) => {
     const [Row] = await Tx.update(PasswordResetTokens)
       .set({ UsedAt: sql`now()` })
@@ -105,7 +105,7 @@ export async function ResetPassword(Token: string, NewPassword: string) {
 }
 ```
 
-The token is minted inside the job, so it never sits in the jobs table; a retried job mints a new one and only the newest email works. The routes validate `Email` (max 254) and `Token` (exactly 43 base64url characters) before hashing. The controller for `RequestReset` always answers `200 { Success: true, Message: "auth.reset_sent_if_exists" }` (the owner's default shape; keep the project's own). Minimum drops the `RefreshTokens` revocation, the queue (send inline) and the settings lookup.
+The token is minted inside the job, so it never sits in the jobs table; a retried job mints a new one and only the newest email works. The routes validate `Email` (max 254) and `Token` (exactly 43 base64url characters) before hashing. The controller for `RequestReset` always answers `200 { Success: true, Message: "auth.reset_sent_if_exists" }` (the owner's default shape; keep the project's own). `HashPassword` is the argon2id + NFKC helper from `security/password-storage-hashing.md` (explicit parameters, bounded concurrency), never `Bun.password.hash` with defaults. Minimum drops the `RefreshTokens` revocation, the queue (send inline) and the settings lookup.
 
 Other stacks: Node `crypto.randomBytes(32)` + `createHash("sha256")`; Laravel keeps its broker and adds session revocation in the `PasswordReset` event listener.
 

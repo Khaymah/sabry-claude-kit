@@ -27,7 +27,7 @@
 
 - Rotation: every refresh issues a new refresh token and marks the old one replaced (`ReplacedById`). Presenting a replaced token → revoke that device's chain and return `401`.
 - A 20-second grace window for the just-replaced token returns the same new pair, so two tabs refreshing at once don't trigger reuse detection.
-- Sign-in throttling: per account (e.g. 5 failures → 15 min backoff) and per IP (`backend/reliability/rate-limit.md`); never a permanent lock an attacker can trigger.
+- Sign-in throttling: per identifier with progressive temporary locks (5 failures → 1 min, doubling to a 60 min cap, `security/brute-force-lockout.md`) and per IP (`backend/reliability/rate-limit.md`); never a permanent lock an attacker can trigger.
 - Devices view: list active refresh tokens with device name and last use; revoke one or all.
 - Access tokens carry `PermissionsVersion`; a role change bumps it, and the auth middleware rejects stale tokens for permission-sensitive routes (cached lookup, not a DB hit per request).
 

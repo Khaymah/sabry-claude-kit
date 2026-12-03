@@ -29,6 +29,7 @@
 - The side-effect row carries a unique key `(OrderId, ToStatus, Effect)` so a retried transition never repeats it.
 - Webhook-driven transitions (payment, courier) map the event to a target status and go through the same guarded function; an event for an earlier state than current is ignored and logged, not an error.
 - Timestamps per milestone (`PaidAt`, `ShippedAt`, `DeliveredAt`) are set by the transition, `COALESCE` so a replay never overwrites.
+- `Orders.BalanceDueMinor bigint NOT NULL DEFAULT 0` is set by an edit that raises a paid order's total (`domains/commerce/order-editing.md`); while it is above zero fulfilment is held: the guard of `→ Processing` also requires `"BalanceDueMinor" = 0`, else `409 BALANCE_DUE`.
 
 ### Advanced — adds
 
@@ -72,19 +73,21 @@ export async function ChangeStatus(Tx: TTx, TenantId: string, OrderId: string, T
   const Changed = await Tx.execute<{ FromStatus: TOrderStatus }>(sql`
     WITH Old AS (
       SELECT "Id", "Status" FROM "Orders"
-      WHERE "Id" = ${OrderId} AND "TenantId" = ${TenantId} AND ${inArray(sql`"Status"`, From)} FOR UPDATE
+      WHERE "Id" = ${OrderId} AND "TenantId" = ${TenantId} AND ${inArray(sql`"Status"`, From)}
+        AND (${To} <> 'Processing' OR "BalanceDueMinor" = 0) FOR UPDATE
     )
     UPDATE "Orders" O SET "Status" = ${To}, "UpdatedAt" = ${Now}
     FROM Old WHERE O."Id" = Old."Id"
     RETURNING Old."Status" AS "FromStatus"`)
   if (Changed.length === 0) {
-    const [Current] = await Tx.select({ Status: Orders.Status }).from(Orders).where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId)))
+    const [Current] = await Tx.select({ Status: Orders.Status, BalanceDueMinor: Orders.BalanceDueMinor }).from(Orders).where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId)))
     if (!Current) throw new AppError("ORDER_NOT_FOUND", 404)
+    if (To === "Processing" && Current.BalanceDueMinor > 0n && From.includes(Current.Status)) throw new AppError("BALANCE_DUE", 409, { BalanceDueMinor: String(Current.BalanceDueMinor) })
     throw new AppError("INVALID_TRANSITION", 409, { Current: Current.Status, Requested: To })
   }
   await Tx.insert(OrderStatusHistory).values({ OrderId, FromStatus: Changed[0].FromStatus, ToStatus: To, ActorId, Reason })
   if (To === "Cancelled") await ReturnStock(Tx, OrderId)
-  await Tx.insert(Outbox).values({ TenantId, Topic: "order.status", Key: `${OrderId}:${To}`, Payload: { OrderId, To } }).onConflictDoNothing()
+  await Tx.insert(Outbox).values({ TenantId, AggregateId: OrderId, Topic: "order.status", Key: `${OrderId}:${To}`, Payload: { OrderId, To } }).onConflictDoNothing()
 }
 ```
 

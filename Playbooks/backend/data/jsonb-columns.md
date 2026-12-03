@@ -51,7 +51,7 @@
 | Attacker: filter on another tenant's attribute key | Definitions are loaded with the tenant filter; unknown key → `400` |
 | `{ "Color": null }` in a PATCH of attributes | Key removed (`"Attributes" - 'Color'`); not stored as JSON `null` |
 | Webhook payload with `card_number` and `token` fields | Redacted before insert; the stored payload keeps ids and amounts only |
-| Data at 100×: 5M products, filter `Color=Red AND Size=XL` | `@>` with GIN `jsonb_path_ops` on `"Attributes"`, combined with the `TenantId` B-tree index; no `->>` comparison on unindexed rows |
+| Data at 100×: 5M products, filter `Color=Red AND Size=XL` | `@>` with GIN `jsonb_path_ops` on `"Attributes"`, combined with the `TenantId` B-tree index; at most 10 filter keys of 100 characters, `LIMIT 100`; no `->>` comparison on unindexed rows |
 | Twice / parallel: the same settings PATCH retried after a timeout | `jsonb_set` to the same value again; the result is identical |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -89,6 +89,7 @@ export const Products = pgTable("Products", {
 }, (T) => [index("ProductsAttributesGin").using("gin", T.Attributes.op("jsonb_path_ops"))])
 
 export async function FilterByAttributes(TenantId: string, Filters: Record<string, string>, Allowed: Set<string>) {
+  if (Object.keys(Filters).length > 10 || Object.values(Filters).some((V) => V.length > 100)) throw new AppError("VALIDATION_FAILED", 400, { Field: "Attributes" })
   for (const K of Object.keys(Filters)) if (!Allowed.has(K) || !SafeKey.safeParse(K).success) throw new AppError("VALIDATION_FAILED", 400, { Field: `Attributes.${K}` })
   return db.select({ Id: Products.Id, Name: Products.Name }).from(Products)
     .where(and(eq(Products.TenantId, TenantId), NotDeleted(Products), sql`${Products.Attributes} @> ${JSON.stringify(Filters)}::jsonb`))

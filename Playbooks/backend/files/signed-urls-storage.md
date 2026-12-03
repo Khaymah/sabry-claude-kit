@@ -66,11 +66,10 @@ export async function SignDownload(Ctx: TCtx, FileId: string, Seconds = 300) {
   const [File] = await Db.select().from(Files)
     .where(and(eq(Files.Id, FileId), eq(Files.TenantId, Ctx.TenantId), eq(Files.Status, "Ready"), NotDeleted(Files)))
   if (!File || !(await CanReadParent(Ctx, File))) throw new AppError("FILE_NOT_FOUND", 404)
-  const Name = encodeURIComponent(File.OriginalName).replace(/['()*]/g, (Ch) => `%${Ch.charCodeAt(0).toString(16).toUpperCase()}`)
   return getSignedUrl(Storage(), new GetObjectCommand({
     Bucket: GetSetting("Storage.PrivateBucket"),
     Key: File.StorageKey,
-    ResponseContentDisposition: `attachment; filename="file"; filename*=UTF-8''${Name}`,
+    ResponseContentDisposition: ContentDisposition(File.OriginalName),
     ResponseContentType: File.MimeType,
   }), { expiresIn: Seconds })
 }
@@ -83,7 +82,7 @@ FilesRoutes.get("/:Id/download", async (c) => {
 })
 ```
 
-`CanReadParent` applies the same rule as reading the invoice, contract or record the file belongs to. Signing with the AWS SDK is local (no network call).
+`ContentDisposition` is the one helper from `backend/api/file-downloads.md` (control characters stripped, ASCII fallback plus RFC 5987 `filename*`). `CanReadParent` applies the same rule as reading the invoice, contract or record the file belongs to. Signing with the AWS SDK is local (no network call).
 
 Other stacks: Laravel `Storage::temporaryUrl($key, now()->addMinutes(5), ['ResponseContentDisposition' => …])`; Nginx `X-Accel-Redirect` to an internal location when files live on the VPS disk.
 

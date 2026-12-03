@@ -59,7 +59,7 @@ usermod -aG sudo deploy
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 install -m 600 -o deploy -g deploy /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
 cat > /etc/sudoers.d/90-deploy <<'CONF'
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@*, /usr/bin/systemctl stop app@*, /usr/sbin/nginx -t, /usr/sbin/nginx -s reload
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@3000, /usr/bin/systemctl restart app@3001, /usr/bin/systemctl stop app@3000, /usr/bin/systemctl stop app@3001, /usr/bin/systemctl start app@3000, /usr/bin/systemctl start app@3001, /usr/bin/systemctl restart app-worker, /usr/sbin/nginx -t, /usr/sbin/nginx -s reload
 CONF
 chmod 440 /etc/sudoers.d/90-deploy
 visudo -cf /etc/sudoers.d/90-deploy

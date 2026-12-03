@@ -71,7 +71,7 @@ export async function SendToKitchen(TenantId: string, OrderId: string) {
     for (const [StationId, StationLines] of ByStation) {
       const [T] = await Tx.insert(KitchenTickets).values({ TenantId, BranchId: Order.BranchId, OrderId, StationId, TableLabel: Order.TableLabel }).returning()
       await Tx.insert(KitchenTicketLines).values(StationLines.map((L) => ({ TicketId: T.Id, OrderLineId: L.Id, Kind: "New", NameSnapshot: L.NameSnapshot, Quantity: L.Quantity })))
-      await Tx.insert(Outbox).values({ TenantId, Type: "PrintKitchenTicket", Payload: { TicketId: T.Id } })
+      await Tx.insert(Outbox).values({ TenantId, AggregateId: T.Id, Topic: "PrintKitchenTicket", Payload: { TicketId: T.Id } })
       Tickets.push(T)
     }
     return Tickets

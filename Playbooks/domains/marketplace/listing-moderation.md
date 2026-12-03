@@ -69,7 +69,7 @@ export async function ApproveRevision(Ctx: TCtx, RevisionId: string) {
     if (!Rev) throw new AppError("REVISION_SUPERSEDED", 409)
     await Tx.update(Listings).set({ LiveRevisionId: Rev.Id, Status: "Live" })
       .where(and(eq(Listings.Id, Rev.ListingId), eq(Listings.TenantId, TenantId)))
-    await Tx.insert(Outbox).values({ TenantId, Topic: "ListingPublished", Payload: { ListingId: Rev.ListingId, RevisionId: Rev.Id } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: Rev.ListingId, Topic: "ListingPublished", Payload: { ListingId: Rev.ListingId, RevisionId: Rev.Id } })
     return Rev
   })
 }

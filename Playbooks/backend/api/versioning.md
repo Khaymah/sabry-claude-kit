@@ -63,9 +63,11 @@ export const Deprecated = (Sunset: string) => createMiddleware(async (c, Next) =
   await Next()
   c.header("Deprecation", "true")
   c.header("Sunset", new Date(Sunset).toUTCString())
-  c.get("Log").info({ Route: c.req.routePath, AppVersion: (c.req.header("X-App-Version") ?? "").slice(0, 20) }, "deprecated route used")
+  c.get("Log").info({ Route: routePath(c, -1), AppVersion: (c.req.header("X-App-Version") ?? "").slice(0, 20) }, "deprecated route used")
 })
 ```
+
+`routePath` comes from `hono/route` (`c.req.routePath` is deprecated in current Hono 4); `-1` is the last matched pattern, the handler's own once `Next()` returns.
 
 ## Verify
 

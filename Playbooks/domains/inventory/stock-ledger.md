@@ -2,7 +2,7 @@
 
 - **Situation:** on-hand quantity per branch and product, sales that decrement stock, returns, receiving goods, "الكمية في المخزن مش مظبوطة", stock going negative.
 - **Skip when:** the product is not tracked (services, digital goods) or an ERP already owns stock and this project only reads it.
-- **Decision:** `StockMovements` is the truth, append-only. `StockLevels.Quantity` is a cache changed in the same transaction as its movement by a guarded relative `UPDATE`, never negative.
+- **Decision:** `StockMovements` is the truth, append-only. `StockLevels.Quantity` is a cache changed in the same transaction as its movement by a guarded relative `UPDATE`, never negative. `MoveStock` changes quantity only; a tenant that values stock (COGS, stock value) moves goods through `ReceiveAtCost` / `IssueAtAverage` in `domains/inventory/inventory-valuation.md`, which keep `ValueMinor` beside `Quantity` in the same transaction.
 
 ## Levels
 
@@ -96,7 +96,7 @@ export async function MoveStock(Tx: Tx, M: { TenantId: string; BranchId: string;
 }
 ```
 
-The thrown error rolls back the movement insert, so a failed decrement leaves no movement. A positive `Delta` upserts the row, so receiving into a missing pair works.
+The thrown error rolls back the movement insert, so a failed decrement leaves no movement. A positive `Delta` upserts the row, so receiving into a missing pair works. `MoveStock` never touches value: with valuation on, receive and issue call the valued helpers of `domains/inventory/inventory-valuation.md` instead, never `MoveStock` directly.
 
 Other stacks: any SQL database works the same; without `RETURNING` (MySQL) check the affected-row count.
 
@@ -117,4 +117,4 @@ Other stacks: any SQL database works the same; without `RETURNING` (MySQL) check
 
 ## Related
 
-`backend/data/concurrency.md` · `backend/data/multi-tenancy.md` · `backend/data/audit-log.md` · `backend/reliability/idempotency.md` · `domains/inventory/transfers.md` · `domains/inventory/reservations.md`
+`backend/data/concurrency.md` · `backend/data/multi-tenancy.md` · `backend/data/audit-log.md` · `backend/reliability/idempotency.md` · `domains/inventory/transfers.md` · `domains/inventory/reservations.md` · `domains/inventory/inventory-valuation.md`

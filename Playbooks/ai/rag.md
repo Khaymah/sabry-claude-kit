@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Chunk by structure first (headings, paragraphs), then by size: about 300–500 tokens with 10–15% overlap. Keep the document title and heading path in the chunk text.
-- Keyword and trigram matching use the project's one Arabic normalisation function on both the stored text and the query (`backend/data/search.md` `NormalizeArabic`, which folds `ة` → `ه`, `ى` → `ي` and alef forms; `domains/egypt/arabic-text-search.md`); never a second, different fold here. Embeddings get the original text (only whitespace collapsed): the model already handles tashkeel and letter variants, and folding changes the words it learned.
+- Keyword and trigram matching use the project's one Arabic fold, `NameKeyV2` (`domains/egypt/arabic-text-search.md`, SQL + TS twin, which folds `ة` → `ه`, `ى` → `ي` and alef forms), on both the stored text and the query; never a second, different fold here. Embeddings get the original text (only whitespace collapsed): the model already handles tashkeel and letter variants, and folding changes the words it learned.
 - Hybrid retrieval: vector similarity plus trigram/full-text, merged by reciprocal rank fusion; pure vector search misses exact codes, names and numbers.
 - Re-index on change: compare `ContentHash` per chunk; re-embed only changed chunks in a background job; replace a document's chunks in one transaction so readers never see half-old half-new.
 - Bound retrieval: top-k at most 8, a minimum similarity threshold, a token budget for the context.
@@ -47,7 +47,7 @@
 | Document edited | Old chunks replaced in one transaction; stale answers cannot cite removed text |
 | Document deleted while a re-index job runs | The job finds no document and exits; no orphan chunks (foreign key plus cascade) |
 | Document is a scanned PDF with no text | Marked `NO_TEXT`, not embedded as empty chunks; user told OCR is needed |
-| Arabic query with diacritics, document without | Keyword side: both folded by the project's `NormalizeArabic`, match found; vector side: the embedding of the raw query still ranks the chunk near the top |
+| Arabic query with diacritics, document without | Keyword side: both folded by `NameKeyV2`, match found; vector side: the embedding of the raw query still ranks the chunk near the top |
 | Mixed Arabic/English chunk | Embedded as is; keyword part matches both scripts after normalisation |
 | Data at 100×: 5M chunks, 20 queries/s | HNSW index (about 4 GB at 1,536 dims) kept in RAM; iterative scan fills k for small tenants; check `EXPLAIN`; if the planner scans or one tenant dominates, add a partial index or partition per large tenant |
 | Twice / parallel: two re-index jobs for one document | Advisory lock per document id; the second exits; final state is one consistent set |
@@ -102,7 +102,7 @@ Other stacks: Prisma needs `$queryRaw` for vector operators; Laravel uses `pgvec
 ## Pitfalls
 
 - **Post-filtering by tenant** → leaks and empty results → filter in SQL.
-- **A RAG-only Arabic fold that differs from search's** → the same word matches in search but not in RAG keyword retrieval → call the project's one `NormalizeArabic` for keyword matching; embed the original text.
+- **A RAG-only Arabic fold that differs from search's** → the same word matches in search but not in RAG keyword retrieval → call `NameKeyV2` for keyword matching; embed the original text.
 - **Chunks without the heading path** → "the limit is 5" with no subject → prefix the context.
 - **Re-embedding the whole corpus on every edit** → cost and lag → hash per chunk.
 - **Deleting documents but not vectors in a separate store** → ghost answers → one database, cascade.

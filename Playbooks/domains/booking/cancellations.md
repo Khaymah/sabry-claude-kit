@@ -77,7 +77,7 @@ export async function CancelBooking(Input: { TenantId: string; BookingId: string
     if (RefundMinor > 0n) {
       await CreateRefund(Tx, Input.TenantId, Row.PaymentId, RefundMinor, { Type: "Booking", Id: Row.Id })
     }
-    await Tx.insert(Outbox).values({ TenantId: Input.TenantId, Kind: "BookingCancelled", Payload: { BookingId: Row.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Input.TenantId, AggregateId: Row.Id, Topic: "BookingCancelled", Payload: { BookingId: Row.Id } })
     await WriteAudit(Tx, { TenantId: Input.TenantId, ActorId: Input.ActorId, Action: "BookingCancelled", EntityId: Row.Id })
     return Row
   })
