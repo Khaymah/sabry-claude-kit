@@ -50,8 +50,8 @@
 | Client posts `PricesIncludeVat: false` to an inclusive checkout | Ignored; totals computed from the price list's mode |
 | Old invoices with no mode flag | Backfilled from their price list's mode at issue, or flagged `Unknown` for the accountant; amounts never recomputed |
 | Staff of tenant A edits tenant B's price list id | `404 PRICE_LIST_NOT_FOUND`; nothing written |
-| Data at 100×: rate change over 200k price rows | Job by keyset on `Id`, 1,000 rows per transaction, `INSERT … SELECT` of new dated rows; reads use index `(PriceListId, ProductId, EffectiveFrom DESC)` |
-| Twice / parallel: the reprice job runs twice for the same date | Unique `(PriceListId, ProductId, EffectiveFrom)`: the second run inserts nothing |
+| Data at 100×: rate change over 200k price rows | Job reads 1,000 rows per transaction by keyset on `Id`, computes `RepriceForRate` in memory, writes one multi-row insert of new dated rows; reads use index `(TenantId, PriceListId, ProductId, EffectiveFrom DESC)` |
+| Twice / parallel: the reprice job runs twice for the same date | Unique `(TenantId, PriceListId, ProductId, EffectiveFrom)` with `ON CONFLICT DO NOTHING`: the second run inserts nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -79,7 +79,7 @@ export function RepriceForRate(PriceMinor: bigint, PricesIncludeVat: boolean, Ru
 }
 ```
 
-The job calls `RepriceForRate` per row and inserts the new row with `EffectiveFrom` = the rate's date and `ON CONFLICT DO NOTHING`. "Keep net" on an inclusive list may give an odd gross (114.00 → 115.00 is clean, 99.00 → 99.87 is not); the owner reviews the job's preview before it commits.
+The job calls `RepriceForRate` per row in memory and inserts each batch's new rows in one statement with `EffectiveFrom` = the rate's date and `ON CONFLICT DO NOTHING`. "Keep net" on an inclusive list may give an odd gross (114.00 → 115.00 is clean, 99.00 → 99.87 is not); the owner reviews the job's preview before it commits.
 
 ## Verify
 

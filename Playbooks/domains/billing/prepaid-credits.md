@@ -58,14 +58,14 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ConsumeCredits(Tx: TTx, TenantId: string, CreditType: string, Quantity: bigint, EventKey: string, Now: Date) {
+export async function ConsumeCredits(Tx: TTx, TenantId: string, CreditType: string, Quantity: bigint, EventKey: string, OccurredAt: Date) {
   if (Quantity <= 0n || Quantity > 1_000_000n) throw new AppError("VALIDATION_FAILED", 400)
-  const [Usage] = await Tx.insert(UsageEvents).values({ TenantId, Meter: CreditType, Quantity, OccurredAt: Now, EventKey })
+  const [Usage] = await Tx.insert(UsageEvents).values({ TenantId, Meter: CreditType, Quantity, OccurredAt, EventKey })
     .onConflictDoNothing().returning({ Id: UsageEvents.Id })
   if (!Usage) return "AlreadyCounted"
   const Grants = await Tx.select({ Id: CreditGrants.Id, Remaining: CreditGrants.Remaining }).from(CreditGrants)
     .where(and(eq(CreditGrants.TenantId, TenantId), eq(CreditGrants.CreditType, CreditType), eq(CreditGrants.Status, "Active"),
-      gt(CreditGrants.Remaining, 0n), or(isNull(CreditGrants.ExpiresAt), gt(CreditGrants.ExpiresAt, Now))))
+      gt(CreditGrants.Remaining, 0n), or(isNull(CreditGrants.ExpiresAt), gt(CreditGrants.ExpiresAt, sql`now()`))))
     .orderBy(sql`${CreditGrants.ExpiresAt} ASC NULLS LAST`, sql`${CreditGrants.Source} = 'Promo' DESC`, asc(CreditGrants.CreatedAt), asc(CreditGrants.Id))
     .for("update")
   let Left = Quantity
@@ -88,7 +88,7 @@ export async function ConsumeCredits(Tx: TTx, TenantId: string, CreditType: stri
 }
 ```
 
-The `AppError` rolls back the usage row too, so a refused send leaves nothing counted. For soft-stop plans the caller catches `CREDITS_EXHAUSTED`, consumes what is left, and records the rest as overage usage on its own meter in a new transaction. Grants are locked in one fixed order, so two consumers cannot deadlock.
+`OccurredAt` is the fact's own time, identical on every retry (`domains/saas/usage-metering.md`). The `AppError` rolls back the usage row too, so a refused send leaves nothing counted. For soft-stop plans the caller catches `CREDITS_EXHAUSTED`, consumes what is left, and records the rest as overage usage on its own meter in a new transaction. Grants are locked in one fixed order, so two consumers cannot deadlock.
 
 ## Verify
 

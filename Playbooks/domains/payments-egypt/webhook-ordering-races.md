@@ -2,7 +2,7 @@
 
 - **Situation:** payment callbacks that arrive in the wrong order or race each other: "refund came before the payment", "failed" after "paid", two partial refunds in reverse order, a chargeback before we marked the order paid, the callback beating our own database commit, the redirect racing the callback, a replay of a day of events after an outage, "the order went back to pending".
 - **Skip when:** receiving, verifying and deduplicating the HTTP call (`security/incoming-webhook-verification.md`); the generic inbox and exactly-once consumer (`backend/reliability/inbox-exactly-once-consumers.md`), which this file applies to payment states; the checkout flow itself (`domains/payments-egypt/gateway-checkout.md`).
-- **Decision:** payment records move only forward on a fixed ladder, where each event names the states it may move from in a conditional `UPDATE … WHERE "Status" IN (…)` (a verified `Paid` may overtake `Pending`, `Failed` and `Expired`; nothing moves a `Paid` attempt back), cumulative figures such as the refunded total only grow (`GREATEST`), an event that needs a state we have not reached yet (refund before paid) is retried with backoff and then settled by a status inquiry, and an event that does not apply is stored `Stale` and, for money, triggers an inquiry whose answer is the truth; provider timestamps and arrival order are never used to decide the final state. Status names and retry counts are defaults when the project has none; forward-only transitions, conditional updates and inquiry over guessing are absolute.
+- **Decision:** payment records move only forward on a fixed ladder, where each event names the states it may move from in a conditional `UPDATE … WHERE "Status" IN (…)` (a verified `Paid` may overtake `Pending`, `Failed`, `Expired` and `CreateFailed`; nothing moves a `Paid` attempt back), cumulative figures such as the refunded total only grow (`GREATEST`), an event that needs a state we have not reached yet (refund before paid) is retried with backoff and then settled by a status inquiry, and an event that does not apply is stored `Stale` and, for money, triggers an inquiry whose answer is the truth; provider timestamps and arrival order are never used to decide the final state. Status names and retry counts are defaults when the project has none; forward-only transitions, conditional updates and inquiry over guessing are absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Transitions are a table in code, one entry per target state with its allowed source states; every write is `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" IN (<sources>) RETURNING`. No read-then-write.
-- Ladder for `PaymentAttempts`: `Pending` → `Paid`; `Pending` → `Failed` or `Expired`; `Failed`/`Expired` → `Paid` (a verified success always wins); `Paid` never goes back. Refund, void and dispute effects live in their own rows (`Refunds`, `Chargebacks`), never as a status that hides `Paid`.
+- Ladder for `PaymentAttempts`: `Pending` → `Paid`; `Pending` → `Failed` or `Expired`; `Failed`/`Expired`/`CreateFailed` → `Paid` (a verified success always wins, including a late one on an attempt given up after a failover, `multi-gateway-routing.md`); `Paid` never goes back. Refund, void and dispute effects live in their own rows (`Refunds`, `Chargebacks`), never as a status that hides `Paid`.
 - Events for one attempt are applied one at a time: the job locks the attempt row (`FOR UPDATE`) before deciding (`domains/payments-egypt/gateway-checkout.md` `ApplyPaymentResult`).
 - An event for a record we do not have yet (callback before our commit, refund before the payment event) is retried with backoff, never dropped and never applied to "something close".
 - Amounts and currency are compared with our row before any money state changes; a mismatch is flagged, not applied (`backend/data/money.md`).
@@ -58,7 +58,7 @@
 
 ```ts
 const AllowedFrom: Record<string, string[]> = {
-  Paid: ["Pending", "Failed", "Expired"],
+  Paid: ["Pending", "Failed", "Expired", "CreateFailed"],
   Failed: ["Pending"],
   Expired: ["Pending"],
 }
@@ -83,7 +83,7 @@ export async function ApplyRefundTotal(Tx: TTx, TenantId: string, MerchantOrderI
 }
 ```
 
-Both run inside the consumer transaction that flips the inbox row from `Received` to `Done` (`inbox-exactly-once-consumers.md`); the returned value is stored as its `Outcome`. A cumulative figure above the paid amount matches no row and ends as an inquiry plus an alert, never a write. `inArray` builds the `IN` list safely (never `= ANY(${Array})`).
+Both run inside the consumer transaction that flips the inbox row from `Received` to `Done` (`inbox-exactly-once-consumers.md`); the returned value is stored as its `Outcome`. `InquirePayment` applies the provider's answer through the same two functions, payment state first, then the refunded total. A cumulative figure above the paid amount matches no row and ends as an inquiry plus an alert, never a write. `inArray` builds the `IN` list safely (never `= ANY(${Array})`).
 
 ## Verify
 

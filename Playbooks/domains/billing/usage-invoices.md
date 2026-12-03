@@ -2,7 +2,7 @@
 
 - **Situation:** turning a month of usage into invoice lines: "first 1,000 messages free then 0.20 each", tiers, prices below one piaster per unit ("0.355 جنيه للرسالة"), a minimum monthly commitment, overage billed with next month's subscription fee, "estimated bill so far", "the usage invoice is wrong, fix it".
 - **Skip when:** recording and aggregating usage events, late events and period close (`domains/saas/usage-metering.md`, which this file starts from); flat plans with count limits only (`domains/saas/plans-limits.md`); a billing provider (Stripe Billing, Orb, Lago) rates and invoices usage itself.
-- **Decision:** a usage line is rated once, from the frozen total of a closed period (`UsageTotals` after close), by one pure function using the price version recorded on the line (included units, then graduated or volume tiers, unit prices as integer piasters per `PerUnits` units, as in the `MeterPrices` rows of `domains/saas/usage-alerts-overages.md`), rounded once per line half-up, and added to that period's invoice under a unique `(InvoiceId, Meter)`; after the invoice is issued a correction is a credit note or a next-period adjustment, never a re-rating of the issued invoice. Tier shapes, rounding and codes are defaults when the project has none; the owner's price list wins, while integer arithmetic, rating only closed totals and immutability of issued invoices are absolute.
+- **Decision:** a usage line is rated once, from the frozen total of a closed period (`UsageTotals` after close), by one pure function using the price version recorded on the line (included units, then graduated or volume tiers, unit prices as integer piasters per `PerUnits` units, as in the `MeterPrices` rows of `domains/saas/usage-alerts-overages.md`), rounded once per line half-up, and added to that period's invoice under a unique `(TenantId, InvoiceId, Meter)`; after the invoice is issued a correction is a credit note or a next-period adjustment, never a re-rating of the issued invoice. Tier shapes, rounding and codes are defaults when the project has none; the owner's price list wins, while integer arithmetic, rating only closed totals and immutability of issued invoices are absolute.
 
 ## Levels
 
@@ -19,7 +19,7 @@
 - Rate only a closed `UsagePeriods` row; the quantity comes from `UsageTotals` on the server, never from a request.
 - The line stores `Meter`, `PeriodStart`, `PeriodEnd`, `Quantity`, `IncludedQuantity`, `BillableQuantity`, `PriceVersionId`, `Breakdown` (units and price per tier) and `AmountMinor`, so the amount can be reproduced later.
 - Prices are `UnitPriceMinor` per `PerUnits` units (`3550` piasters per 100 messages), one `PerUnits` per price version; the line multiplies first, sums tiers, then divides once by `PerUnits`, half-up (`backend/data/money.md`). Never `Quantity * 0.355`.
-- Unique `(InvoiceId, Meter)` on usage lines: a rerun adds nothing.
+- Unique `(TenantId, InvoiceId, Meter)` on usage lines: a rerun adds nothing.
 - VAT per line by `domains/billing/vat-egypt.md`; the usage line is a normal net line.
 - Issued invoices are immutable (`domains/billing/vat-egypt.md`): over-billing is corrected by a credit note against the line (`domains/accounting/credit-notes.md`), under-billing by an adjustment line on the next invoice.
 
@@ -53,8 +53,8 @@
 | Meter bug reports 10^16 units on the 0.15 tier | `409 USAGE_AMOUNT_OUT_OF_RANGE`, invoice held as draft, alert; no charge |
 | Tenant opens another tenant's usage invoice or estimate | `404 INVOICE_NOT_FOUND`; the estimate endpoint uses the caller's `TenantId` only |
 | Old invoices with usage lines lacking `PriceVersionId` | Left as issued; new lines always carry it; reports treat old ones as "version unknown" |
-| Data at 100×: 50k tenants × 5 meters rated at month close | Batches of 500 invoices: one `UsageTotals` read per batch with `inArray`, rated in memory, one multi-row insert of lines; no query per meter |
-| Twice / parallel: the rating job runs twice for one period | Unique `(InvoiceId, Meter)` with `ON CONFLICT DO NOTHING`: one line per meter |
+| Data at 100×: 50k tenants × 5 meters rated at month close | Batches of 500 invoices: one `UsageTotals` read per batch with `inArray`, rated in memory, one `AddUsageLines` multi-row insert per batch; no query per meter |
+| Twice / parallel: the rating job runs twice for one period | Unique `(TenantId, InvoiceId, Meter)` with `ON CONFLICT DO NOTHING`: one line per meter |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,17 +84,22 @@ export function RateUsage(Quantity: bigint, Included: bigint, Tiers: TTier[], Mo
   return { BillableQuantity: Billable, AmountMinor, Breakdown }
 }
 
-export async function AddUsageLine(Tx: TTx, TenantId: string, InvoiceId: string, Meter: string, Quantity: bigint, Version: TPriceVersion) {
-  const Rated = RateUsage(Quantity, Version.IncludedQuantity, Version.Tiers, Version.Mode, Version.PerUnits)
-  await Tx.insert(UsageInvoiceLines).values({
-    TenantId, InvoiceId, Meter, Quantity, IncludedQuantity: Version.IncludedQuantity, BillableQuantity: Rated.BillableQuantity,
-    PriceVersionId: Version.Id, Breakdown: Rated.Breakdown.map((B) => ({ Units: String(B.Units), UnitPriceMinor: String(B.UnitPriceMinor) })),
-    AmountMinor: Rated.AmountMinor,
-  }).onConflictDoNothing({ target: [UsageInvoiceLines.InvoiceId, UsageInvoiceLines.Meter] })
+export type TUsageItem = { InvoiceId: string; Meter: string; PeriodStart: string; PeriodEnd: string; Quantity: bigint; Version: TPriceVersion }
+
+export async function AddUsageLines(Tx: TTx, TenantId: string, Items: TUsageItem[]) {
+  if (Items.length === 0) return
+  await Tx.insert(UsageInvoiceLines).values(Items.map(({ InvoiceId, Meter, PeriodStart, PeriodEnd, Quantity, Version }) => {
+    const Rated = RateUsage(Quantity, Version.IncludedUnits, Version.Tiers, Version.Mode, Version.PerUnits)
+    return {
+      TenantId, InvoiceId, Meter, PeriodStart, PeriodEnd, Quantity, IncludedQuantity: Version.IncludedUnits, BillableQuantity: Rated.BillableQuantity,
+      PriceVersionId: Version.Id, Breakdown: Rated.Breakdown.map((B) => ({ Units: String(B.Units), UnitPriceMinor: String(B.UnitPriceMinor) })),
+      AmountMinor: Rated.AmountMinor,
+    }
+  })).onConflictDoNothing({ target: [UsageInvoiceLines.TenantId, UsageInvoiceLines.InvoiceId, UsageInvoiceLines.Meter] })
 }
 ```
 
-Tiers are sorted by `UpTo` with `null` last, validated when the price version is saved. JS `bigint` cannot overflow, so the range check runs before the value reaches a Postgres `bigint` column. `Breakdown` is `jsonb` with amounts as strings.
+`TPriceVersion` is the `MeterPrices` row (`IncludedUnits`, `PerUnits`) plus `Mode` and `Tiers`. Tiers are sorted by `UpTo` with `null` last, validated when the price version is saved. JS `bigint` cannot overflow, so the range check runs before the value reaches a Postgres `bigint` column. `Breakdown` is `jsonb` with amounts as strings.
 
 ## Verify
 

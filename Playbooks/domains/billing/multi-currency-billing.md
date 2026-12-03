@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `PlanPrices (PlanId, Currency, PriceMinor, EffectiveFrom)` unique `(PlanId, Currency, EffectiveFrom)`; a plan is sellable in a currency only when a row exists. Requested currency without a row → `409 PLAN_CURRENCY_UNAVAILABLE`.
+- `PlanPrices (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom)` unique `(TenantId, PlanId, Currency, EffectiveFrom)`; a plan is sellable in a currency only when a row exists. Requested currency without a row → `409 PLAN_CURRENCY_UNAVAILABLE`.
 - `Subscriptions.Currency` and `PriceMinor` are copied from that row at subscribe time (`domains/billing/subscriptions.md`); invoices, `PaymentAttempts`, credit balances and refunds carry the same `Currency`, and a `CHECK` or guard refuses any mix.
 - Minor units by the exponent table (`EGP`/`USD`/`SAR`/`AED` 2, `KWD`/`BHD`/`OMR` 3, `backend/data/money.md`); never assume two decimals.
 - Never add amounts of different currencies; totals and reports group by currency first.
@@ -53,7 +53,7 @@
 | Old subscriptions with no `Currency` | Backfilled to the tenant's functional currency (EGP) after checking their invoices; any mismatch is listed for the owner before the next run |
 | Staff of tenant A loads tenant B's plan id | `404 PLAN_NOT_FOUND` |
 | Data at 100×: 1M invoices in 4 currencies, revenue per month | Sums by `(Currency, month)` on index `(TenantId, IssuedAt)` plus one sum of `FunctionalTotalMinor`; no per-row conversion at report time |
-| Twice / parallel: the price-row generation job runs twice for one date | Unique `(PlanId, Currency, EffectiveFrom)`: the second inserts nothing |
+| Twice / parallel: the price-row generation job runs twice for one date | Unique `(TenantId, PlanId, Currency, EffectiveFrom)` with `ON CONFLICT DO NOTHING`: the second inserts nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -63,7 +63,7 @@ export async function PriceForSubscribe(Tx: TTx, TenantId: string, PlanId: strin
     .where(and(eq(Plans.Id, PlanId), eq(Plans.TenantId, TenantId), eq(Plans.Status, "active")))
   if (!Plan) throw new AppError("PLAN_NOT_FOUND", 404)
   const [Price] = await Tx.select({ PriceMinor: PlanPrices.PriceMinor }).from(PlanPrices)
-    .where(and(eq(PlanPrices.PlanId, PlanId), eq(PlanPrices.Currency, Currency), lte(PlanPrices.EffectiveFrom, At)))
+    .where(and(eq(PlanPrices.TenantId, TenantId), eq(PlanPrices.PlanId, PlanId), eq(PlanPrices.Currency, Currency), lte(PlanPrices.EffectiveFrom, At)))
     .orderBy(desc(PlanPrices.EffectiveFrom)).limit(1)
   if (!Price) throw new AppError("PLAN_CURRENCY_UNAVAILABLE", 409)
   if (!(await GatewayAccepts(Tx, TenantId, Currency))) throw new AppError("CURRENCY_NOT_SUPPORTED_BY_GATEWAY", 409)

@@ -378,3 +378,13 @@
 - (rv:egypt-mena) `money.md` `CURRENCY_EXPONENT` lacks QAR; `working-days-holidays-calendar.md` does not export `TDayCalendar`; `arabic-text-search.md`, `national-id.md`, `phone-numbers.md`, `phone-input.md` use one-off validation codes instead of `400 VALIDATION_FAILED` with `Details`. TRAPS candidates: bare `islamic` / `islamic-rgsa` calendar in Bun; a minus sign or `+20` phone shown reversed in Arabic text without isolation.
 - (rv:logi) TRAPS candidate: an untyped parameter under `UNION` or `SELECT DISTINCT` becomes `text` (42804). `tracking-status.md` vs `delivery-assignment.md`: `Created` vs `Unassigned`.
 - (rv:edu) `EnqueueMany` should chunk inside the helper (20,000 jobs exceed the bind-parameter limit); `enrollment.md` and `timetables.md` read `err.code`.
+- (rv:bill-pay) domains/payments-egypt/gateway-checkout.md: add attempt statuses CreateFailed (and Expired) and FailureCategory column to PaymentAttempts, and note that a verified Paid may move from CreateFailed (followup 67)
+- (rv:bill-pay) domains/payments-egypt/gateway-checkout.md: Order.Status 'PendingPayment' (also used by three-ds-failures-retries.md) does not exist in commerce/order-state-machine.md (followup 88)
+- (rv:bill-pay) domains/saas/usage-alerts-overages.md: keep MeterPrices (IncludedUnits, UnitPriceMinor per PerUnits) in step with usage-invoices.md, which adds Mode and Tiers on top
+- (rv:bill-pay) domains/billing/subscriptions.md: PlanPrices shape (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom) is defined only in billing files; subscriptions.md mentions it without columns
+- (rv:bill-pay) OWNER: Must consumer prices be shown VAT-inclusive (default on)?
+- (rv:bill-pay) OWNER: Are card surcharges allowed under the acquirer contracts and consumer law (default off)?
+- (rv:bill-pay) OWNER: Notice period for subscription price increases (default 30 days from delivery)?
+- (rv:bill-pay) OWNER: VAT on deposit/advance invoices and on goodwill credit: separate share per invoice or 'less advance' line?
+- (rv:bill-pay) OWNER: Which EGP fields and rate source the ETA requires on foreign-currency e-invoices?
+- (rv:bill-pay) OWNER: May paid prepaid credits expire, and may late fees be charged on overdue invoices?

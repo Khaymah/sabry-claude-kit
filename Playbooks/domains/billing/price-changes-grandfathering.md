@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- `PriceChangeCampaigns (TenantId, PlanId, Currency, NewPriceMinor, NoticeDays, EarliestEffectiveAt, Status)` and `SubscriptionPriceChanges (TenantId, SubscriptionId, CampaignId, NewPriceMinor, NoticeDeliveredAt, NotBefore, Status)`, unique `(SubscriptionId, CampaignId)` and a partial unique `(SubscriptionId) WHERE "Status" = 'Scheduled'`: one pending change per subscription.
+- `PriceChangeCampaigns (TenantId, PlanId, Currency, NewPriceMinor, NoticeDays, EarliestEffectiveAt, Status)` and `SubscriptionPriceChanges (TenantId, SubscriptionId, CampaignId, NewPriceMinor, NoticeDeliveredAt, NotBefore, Status)`, unique `(TenantId, SubscriptionId, CampaignId)` and a partial unique `(TenantId, SubscriptionId) WHERE "Status" = 'Scheduled'`: one pending change per subscription.
 - Default notice: 30 full days after the day of delivery, Africa/Cairo calendar days; the owner's lawyer confirms the length per market and plan type, kept as a dated setting.
 - Delivery is recorded from the email or WhatsApp provider's delivery status (`domains/messaging/notifications.md`); a bounce leaves `NoticeDeliveredAt` empty, so the change waits; staff may record another channel with proof.
 - Grandfathering: `GrandfatheredUntil date` (or a `Forever` flag) on the subscription; the campaign skips subscriptions grandfathered past its earliest date, and a later campaign picks them up when it ends.
@@ -53,17 +53,18 @@
 | Admin of tenant A creates a campaign on tenant B's plan id, or a price `"-5"` | `404 PLAN_NOT_FOUND` / `400 VALIDATION_FAILED`; nothing created |
 | Old subscriptions without `PriceMinor` | Backfilled from the price row in force at their subscribe date before any campaign may target them |
 | Data at 100×: campaign over 300k subscriptions | Change rows inserted by `INSERT … SELECT` in keyset batches of 5,000; notices sent through the outbox at the provider's rate limit; renewal reads one row by the partial unique index |
-| Twice / parallel: the campaign job runs twice | Unique `(SubscriptionId, CampaignId)`: no second change row, no second notice |
+| Twice / parallel: the campaign job runs twice | Unique `(TenantId, SubscriptionId, CampaignId)` with `ON CONFLICT DO NOTHING`; notices are enqueued only for rows the insert returned: no second change row, no second notice |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function MarkNoticeDelivered(Tx: TTx, TenantId: string, ChangeId: string, DeliveredAt: Date) {
+  const At = DeliveredAt.toISOString()
   const Rows = await Tx.execute<{ Id: string }>(sql`
     UPDATE "SubscriptionPriceChanges" AS C
-    SET "NoticeDeliveredAt" = ${DeliveredAt},
+    SET "NoticeDeliveredAt" = ${At}::timestamptz,
         "NotBefore" = GREATEST(
-          (((${DeliveredAt}::timestamptz AT TIME ZONE 'Africa/Cairo')::date + 1 + K."NoticeDays")::timestamp AT TIME ZONE 'Africa/Cairo'),
+          (((${At}::timestamptz AT TIME ZONE 'Africa/Cairo')::date + 1 + K."NoticeDays")::timestamp AT TIME ZONE 'Africa/Cairo'),
           K."EarliestEffectiveAt")
     FROM "PriceChangeCampaigns" AS K
     WHERE C."Id" = ${ChangeId} AND C."TenantId" = ${TenantId} AND K."Id" = C."CampaignId" AND K."TenantId" = C."TenantId"
@@ -84,7 +85,7 @@ export async function PriceForNewPeriod(Tx: TTx, Sub: { Id: string; TenantId: st
 }
 ```
 
-`PriceForNewPeriod` is called by the billing run after it has locked the subscription and before it inserts the period's invoice (`BillOnePeriod` in `subscriptions.md`); a `NULL` `NotBefore` never matches `lte`, so an undelivered notice can never raise a price.
+A JS `Date` interpolated in a raw `sql` template throws in the postgres driver, so the time goes in as `toISOString()` with `::timestamptz`. `PriceForNewPeriod` is called by the billing run after it has locked the subscription and before it inserts the period's invoice (`BillOnePeriod` in `subscriptions.md`); a `NULL` `NotBefore` never matches `lte`, so an undelivered notice can never raise a price.
 
 ## Verify
 

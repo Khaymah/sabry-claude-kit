@@ -43,7 +43,7 @@
 |---|---|
 | Accepted net 100,000.00, schedule 30% / 70% | Invoices of 30,000.00 and 70,000.00 net |
 | Three equal steps (3,333 / 3,333 / 3,334 bps) on 100,000.00 | 33,330.00, 33,330.00, then 33,340.00 as the remainder |
-| Two staff click "invoice milestone 2" at once | Quote row lock serialises them; the second gets the first's invoice id; one invoice |
+| Staff invoices the 70% final step before the 30% deposit | Final step bills its own 70,000.00; the deposit, now the only pending step, takes the remaining 30,000.00 |
 | Staff tries to invoice a step whose version was superseded and not yet re-accepted | `409 QUOTE_NOT_ACCEPTED` |
 | Change order raises the net to 120,000.00 after 30,000.00 was invoiced | Pending 70% step re-based to 90,000.00; the deposit invoice is untouched |
 | Change order lowers the net to 20,000.00 after 30,000.00 was invoiced | `409 QUOTE_TOTAL_BELOW_INVOICED`; a 10,000.00 credit note first |
@@ -52,7 +52,7 @@
 | Quote id from another tenant, or a schedule with shares summing to 9,999 | `404 QUOTE_NOT_FOUND` / `400 VALIDATION_FAILED` |
 | Old quotes converted before schedules existed | Backfilled with one `Final` step of 10,000 bps and `InvoicedNetMinor` from their existing invoices |
 | Data at 100×: a quote with 2,000 lines invoiced by item | Lines built with one `INSERT … SELECT` from the version's lines; never one insert per line |
-| Twice / parallel: the `OnDate` job and staff invoice the same step | Conditional status update: one invoice; the loser returns it |
+| Twice / parallel: the `OnDate` job and staff invoice the same step | Quote row lock, then the step's status: one invoice; the second call returns the first's invoice id |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -69,9 +69,10 @@ export async function InvoiceQuoteStep(Tx: TTx, TenantId: string, QuoteId: strin
   if (!Step) throw new AppError("QUOTE_STEP_NOT_FOUND", 404)
   if (Step.Status === "Invoiced") return Step.InvoiceId
   if (Step.Status !== "Pending") throw new AppError("QUOTE_STEP_NOT_PENDING", 409)
-  const IsLastPending = Steps.filter((S) => S.Status === "Pending").every((S) => S.StepNo <= StepNo)
-  const Remaining = Version.NetMinor - Quote.InvoicedNetMinor
-  const StepNet = IsLastPending ? Remaining : (Version.NetMinor * BigInt(Step.ShareBps)) / 10_000n
+  const IsLastPending = Steps.every((S) => S.Status !== "Pending" || S.StepNo === StepNo)
+  const AcceptedNet = Version.SubtotalMinor - Version.DiscountMinor
+  const Remaining = AcceptedNet - Quote.InvoicedNetMinor
+  const StepNet = IsLastPending ? Remaining : (AcceptedNet * BigInt(Step.ShareBps)) / 10_000n
   if (StepNet <= 0n || StepNet > Remaining) throw new AppError("QUOTE_OVERBILLED", 409)
   const InvoiceId = await CreateDraftInvoiceForStep(Tx, TenantId, Quote, Version, Step.StepNo, StepNet)
   await Tx.update(QuoteBillingSteps).set({ Status: "Invoiced", InvoiceId })
@@ -82,7 +83,7 @@ export async function InvoiceQuoteStep(Tx: TTx, TenantId: string, QuoteId: strin
 }
 ```
 
-`CreateDraftInvoiceForStep` writes the draft with `QuoteId` and `QuoteStepNo` and splits `StepNet` across the version's VAT rate groups with the remainder on the last; issuing later takes the number and computes VAT per line. A credit note against a step invoice reduces `InvoicedNetMinor` in its own transaction under the same quote lock.
+The accepted net is the version's `SubtotalMinor − DiscountMinor` (`domains/crm/quotes-approvals.md`). Only the one step left `Pending` takes the remainder, so invoicing the final step before an earlier one bills its share, not the whole rest. `CreateDraftInvoiceForStep` writes the draft with `QuoteId` and `QuoteStepNo` and splits `StepNet` across the version's VAT rate groups with the remainder on the last; issuing later takes the number and computes VAT per line. A credit note against a step invoice reduces `InvoicedNetMinor` in its own transaction under the same quote lock.
 
 ## Verify
 

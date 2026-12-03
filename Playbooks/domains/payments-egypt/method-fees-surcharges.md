@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `MethodFeeRates (TenantId, ConnectionId, Method, Brand, Tenor, Bps, FixedMinor, MinMinor, MaxMinor, VatOnFeeBps, EffectiveFrom, Source, ConfirmedBy)`, unique `(ConnectionId, Method, Brand, Tenor, EffectiveFrom) NULLS NOT DISTINCT`; a change is a new dated row, never an overwrite.
+- `MethodFeeRates (TenantId, ConnectionId, Method, Brand, Tenor, Bps, FixedMinor, MinMinor, MaxMinor, VatOnFeeBps, EffectiveFrom, Source, ConfirmedBy)`, unique `(TenantId, ConnectionId, Method, Brand, Tenor, EffectiveFrom) NULLS NOT DISTINCT`; a change is a new dated row, never an overwrite.
 - Fee arithmetic is `ComputeFee` of `fee-pricing-engine.md`: integer basis points, half-up, clamped to min and max, VAT on the fee computed separately; never `Amount * 0.0275`.
 - A surcharge or method fee is computed on the server when the method is chosen and becomes part of the order total before the attempt is created; the gateway is asked for exactly that amount (`domains/payments-egypt/gateway-checkout.md`). A client-sent fee or surcharge is ignored.
 - Changing the method after a quote changes the total: the order is repriced and the old `Pending` attempt can no longer pay it (amount mismatch); the response is `409 PRICE_CHANGED` with the new total, as for the COD fee.
@@ -79,7 +79,7 @@ export async function SurchargeFor(Tx: TTx, TenantId: string, Method: string, Ba
 }
 ```
 
-`ExpectedFeeFor` shows the generic row; with brand or tenor rows the `WHERE` also matches the attempt's `Brand` and `Tenor`, falling back to the row where they are null. `SurchargeFor` runs inside the totals function of `checkout-tax-shipping-totals.md`, in the slot where the COD fee is added, so the VAT treatment and the order's `CHECK` stay in one place. The latest approved row wins; a row with `Active = false` switches the surcharge off from its date.
+`ExpectedFeeFor` shows the generic row; with brand or tenor rows the `WHERE` also matches the attempt's `Brand` and `Tenor`, falling back to the row where they are null. `SurchargeFor` runs inside the totals function of `checkout-tax-shipping-totals.md`, in the slot where the COD fee is added, so the VAT treatment and the order's `CHECK` stay in one place. `EffectiveFrom` is a `timestamptz` at 00:00 Africa/Cairo of the contract date, so `lte` against the capture time picks the right day. The latest approved row wins; a row with `Active = false` switches the surcharge off from its date.
 
 ## Verify
 

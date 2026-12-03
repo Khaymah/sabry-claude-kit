@@ -97,7 +97,7 @@ export async function CreateWithFailover(TenantId: string, AttemptId: string, Or
 }
 ```
 
-`Ordered[0]` is the connection the attempt was created on; when every connection refused, the last attempt is closed and the route answers `503 PROVIDER_UNAVAILABLE` with `Retry-After`. No transaction is open during a provider call; the switch to the next connection is one short transaction whose conditional update fails if a callback moved the attempt meanwhile. `NewAttemptFields` copies tenant, order, method, amount and currency from the closed attempt; the amount is never taken from the request.
+`RouteCandidates(TenantId)` returns the tenant's candidates from the cached `ProviderRoutes` snapshot (as `RouteFor` reads it) with each connection's support list, breaker state and expected fee; the attempt is created on `OrderConnections(...)[0]`, so `Ordered[0]` is the connection the attempt was created on; when every connection refused, the last attempt is closed and the route answers `503 PROVIDER_UNAVAILABLE` with `Retry-After`. No transaction is open during a provider call; the switch to the next connection is one short transaction whose conditional update fails if a callback moved the attempt meanwhile. `NewAttemptFields` copies tenant, order, method, amount and currency from the closed attempt; the amount is never taken from the request.
 
 ## Verify
 

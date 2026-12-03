@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `MrrSnapshots (TenantId, SubscriptionId, CustomerId, Month date, Currency, MrrMinor, PlanId)`, unique `(SubscriptionId, Month)`, written by one `INSERT … SELECT … ON CONFLICT DO UPDATE` per month under an advisory lock. A late run reads statuses as of the month end from the subscription status history, not today's status.
+- `MrrSnapshots (TenantId, SubscriptionId, CustomerId, Month date, Currency, MrrMinor, PlanId)`, unique `(TenantId, SubscriptionId, Month)`, written by one `INSERT … SELECT … ON CONFLICT DO UPDATE` per month under an advisory lock. A late run reads statuses as of the month end from the subscription status history, not today's status.
 - Movements per customer and currency between month M−1 and M: from 0 to positive = `New` (or `Reactivation` if the customer had MRR in any earlier month), positive to 0 = `Churn`, up = `Expansion`, down = `Contraction`. An upgrade and downgrade inside one month net out.
 - Rates in basis points from integers: revenue churn = (churn + contraction) × 10,000 ÷ opening MRR; net revenue retention = (opening + expansion − contraction − churn) × 10,000 ÷ opening; logo churn = churned customers × 10,000 ÷ opening customers. Opening 0 → shown as "n/a", never a division error.
 - Only the open month is recomputed; a month published to the owner or a board pack is frozen as a report snapshot, and a later correction is a new revision with a reason (`backend/reporting/report-snapshots.md`).
@@ -51,7 +51,7 @@
 | Subscriptions created before `IntervalMonths` existed | Backfilled from the plan's billing interval; rows with no interval are listed and excluded until fixed |
 | Tenant-facing report asked for another tenant's id | `404`; nothing returned |
 | Data at 100×: 1M subscriptions, 36 months of history | One `INSERT … SELECT` per month; movements are one grouped query on `MrrSnapshots (TenantId, Month, CustomerId)`; no per-subscription loop in the app |
-| Twice / parallel: the snapshot job runs twice for one month | Advisory lock plus unique `(SubscriptionId, Month)` with `DO UPDATE`: the same figures, no double counting |
+| Twice / parallel: the snapshot job runs twice for one month | Advisory lock plus unique `(TenantId, SubscriptionId, Month)` with `DO UPDATE`: the same figures, no double counting |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

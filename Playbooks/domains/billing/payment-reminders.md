@@ -2,7 +2,7 @@
 
 - **Situation:** reminding customers to pay issued invoices before and after the due date, "فكّر العميل بالفاتورة", "العميل ما دفعش الفاتورة", overdue notices by WhatsApp, SMS or email with a pay link, a final notice before stopping service, "the customer got a reminder after he paid", "he got five messages in one day".
 - **Skip when:** an automatic card renewal failed and must be retried (`domains/billing/dunning.md`); reminders on tasks or tickets (`backend/workflows/reminders-escalations.md`); gym renewals at reception (`domains/memberships/renewal-dunning.md`).
-- **Decision:** reminders are a per-tenant ladder of day offsets from the invoice's `DueDate` (a Cairo calendar date); a daily job claims each `(InvoiceId, StepNo, ForDueDate)` once through a unique `InvoiceReminders` row and sends, after commit, one message per customer per day that lists only invoices still `issued` with `OpenMinor > 0` when the message is built, each with its current open amount and a pay link. Offsets, channels, send hour and codes are defaults when the project has none; the owner's ladder and existing code win, while claim-once, re-reading at send time and the tenant filter are absolute.
+- **Decision:** reminders are a per-tenant ladder of day offsets from the invoice's `DueDate` (a Cairo calendar date); a daily job claims each `(TenantId, InvoiceId, StepNo, ForDueDate)` once through a unique `InvoiceReminders` row, then enqueues one digest per customer with open claims and sends, after commit, one message per customer per day that lists only invoices still `issued` with `OpenMinor > 0` when the message is built, each with its current open amount and a pay link. Offsets, channels, send hour and codes are defaults when the project has none; the owner's ladder and existing code win, while claim-once, re-reading at send time and the tenant filter are absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Only `issued` invoices with `OpenMinor > 0` get reminders; drafts, voided and fully credited invoices never do. The open amount is the receivables one (`domains/accounting/accounts-receivable.md`), never `TotalMinor`.
-- Claim, then send: insert `InvoiceReminders` (`ON CONFLICT DO NOTHING RETURNING`) and enqueue the send job in the same transaction (`EnqueueMany`, `backend/reliability/background-jobs.md`); the message provider is called after commit.
+- Claim, enqueue, then send: insert `InvoiceReminders` rows `Claimed` (`ON CONFLICT DO NOTHING`), then enqueue one digest job per customer that has any `Claimed` row (`EnqueueMany`, `backend/reliability/background-jobs.md`); the message provider is called after commit. The daily run is retried on failure, so a claim whose enqueue was lost is picked up by the next run.
 - The send job re-reads each invoice with the tenant filter just before building the message; one that was paid, voided or moved to another due date since the claim is marked `Skipped` and left out.
 - The amount in the message is the open amount at build time, formatted from integer piasters (`backend/data/money.md`); the pay link reads the invoice's open amount when clicked (`domains/payments-egypt/payment-links.md`), never an amount baked into the URL.
 - "Send reminder now" loads the invoice by `Id` and the caller's `TenantId`; a foreign id is `404 INVOICE_NOT_FOUND`. It is limited to one per invoice per 24 hours → `429 REMINDER_TOO_SOON` with `Retry-After`.
@@ -47,13 +47,13 @@
 | Due date moved from 1 to 15 March after the +3 reminder was claimed | Old claims stay as history; the ladder restarts from 15 March with `ForDueDate = 15 March` |
 | Job down for 3 days, invoice now at +3 and +7 is not yet due | Only step +3 is sent once; step 0 is not sent late |
 | Customer has 12 overdue invoices | One digest listing 12 invoices and the total open, not 12 messages |
-| Invoice disputed, `RemindersPausedUntil` = 30 April | No reminders until 1 May; then the highest due step only |
+| Invoice disputed, `RemindersPausedUntil` = 30 April | No reminders until 1 May; then the highest step dated within the last 2 days, else the next step on its own date (steps missed during the pause are not replayed) |
 | Invoice voided or fully credited after a reminder | Next run finds `Status` ≠ `issued` or `OpenMinor = 0`; nothing more is sent |
 | Staff presses "send now" on another tenant's invoice id | `404 INVOICE_NOT_FOUND`; nothing claimed or sent |
 | Staff presses "send now" twice within an hour | Second → `429 REMINDER_TOO_SOON` with `Retry-After` |
 | Due date 31 March, offset −3, run at 00:30 Cairo on 28 March | "Today" is the Cairo date 28 March: the −3 step is due; never a UTC date one day off |
-| Data at 100×: 300k open invoices, 40k reminders a day | Claim reads a partial index `Invoices (TenantId, DueDate) WHERE "Status" = 'issued' AND "OpenMinor" > 0` in batches of 1,000; sends go through the queue at the provider's rate limit |
-| Twice / parallel: two job instances run the same day | Unique `(InvoiceId, StepNo, ForDueDate)`: the second claims nothing; the digest job's `DedupeKey` stops a second message |
+| Data at 100×: 300k open invoices, 40k reminders a day | Per step, claim reads a `DueDate` range on the partial index `Invoices (TenantId, DueDate) WHERE "Status" = 'issued' AND "OpenMinor" > 0`, 1,000 rows per batch; digests read the partial index on `Claimed` rows; sends go through the queue at the provider's rate limit |
+| Twice / parallel: two job instances run the same day | Unique `(TenantId, InvoiceId, StepNo, ForDueDate)`: the second claims nothing; the digest's `DedupeKey` `reminders:<CustomerId>:<Day>` stops a second message; a row claimed after that day's digest went out rides in the next day's |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -66,32 +66,39 @@ export const InvoiceReminders = pgTable("InvoiceReminders", {
   StepNo: integer("StepNo").notNull(),
   ForDueDate: date("ForDueDate").notNull(),
   Status: text("Status").notNull(),
-}, (T) => [uniqueIndex("InvoiceRemindersOnce").on(T.InvoiceId, T.StepNo, T.ForDueDate)])
+}, (T) => [
+  uniqueIndex("InvoiceRemindersOnce").on(T.TenantId, T.InvoiceId, T.StepNo, T.ForDueDate),
+  index("InvoiceRemindersOpen").on(T.TenantId, T.CustomerId).where(sql`"Status" = 'Claimed'`),
+])
 
 export async function ClaimDueReminders(Tx: TTx, TenantId: string, Today: string) {
-  const Claimed = await Tx.execute<{ CustomerId: string }>(sql`
+  const Claimed = await Tx.execute(sql`
     INSERT INTO "InvoiceReminders" ("TenantId", "InvoiceId", "CustomerId", "StepNo", "ForDueDate", "Status")
     SELECT DISTINCT ON (I."Id") I."TenantId", I."Id", I."CustomerId", S."StepNo", I."DueDate", 'Claimed'
-    FROM "Invoices" I
-    JOIN "ReminderSteps" S ON S."TenantId" = I."TenantId"
-    WHERE I."TenantId" = ${TenantId} AND I."Status" = 'issued' AND I."OpenMinor" > 0
-      AND I."DueDate" + S."OffsetDays" BETWEEN ${Today}::date - 2 AND ${Today}::date
+    FROM "ReminderSteps" S
+    JOIN "Invoices" I ON I."TenantId" = S."TenantId"
+    WHERE S."TenantId" = ${TenantId} AND I."Status" = 'issued' AND I."OpenMinor" > 0
+      AND I."DueDate" BETWEEN ${Today}::date - S."OffsetDays" - 2 AND ${Today}::date - S."OffsetDays"
       AND (I."RemindersPausedUntil" IS NULL OR I."RemindersPausedUntil" < ${Today}::date)
       AND NOT EXISTS (SELECT 1 FROM "InvoiceReminders" R WHERE R."TenantId" = I."TenantId"
         AND R."InvoiceId" = I."Id" AND R."ForDueDate" = I."DueDate" AND R."StepNo" >= S."StepNo")
     ORDER BY I."Id", S."StepNo" DESC
     LIMIT 1000
     ON CONFLICT DO NOTHING
-    RETURNING "CustomerId"`)
-  const Customers = [...new Set(Claimed.map((R: { CustomerId: string }) => R.CustomerId))]
-  await EnqueueMany(Tx, TenantId, Customers.map((CustomerId) => ({
-    Name: "SendInvoiceReminders", Data: { CustomerId, Day: Today }, DedupeKey: `reminders:${CustomerId}:${Today}`,
-  })))
+    RETURNING "Id"`)
   return Claimed.length
+}
+
+export async function EnqueueDigests(Tx: TTx, TenantId: string, Today: string) {
+  const Rows = await Tx.execute<{ CustomerId: string }>(sql`
+    SELECT DISTINCT "CustomerId" FROM "InvoiceReminders" WHERE "TenantId" = ${TenantId} AND "Status" = 'Claimed'`)
+  await EnqueueMany(Tx, TenantId, Rows.map((R: { CustomerId: string }) => ({
+    Name: "SendInvoiceReminders", Data: { CustomerId: R.CustomerId, Day: Today }, DedupeKey: `reminders:${R.CustomerId}:${Today}`,
+  })))
 }
 ```
 
-The caller loops while a batch returns 1,000 rows. `SendInvoiceReminders` loads the customer's `Claimed` rows for that day, re-reads their invoices with `TenantId`, `Status = 'issued'`, `OpenMinor > 0` and `DueDate = ForDueDate`, marks the rest `Skipped`, sends one message and marks the rows `Sent`.
+The daily run loops `ClaimDueReminders` (one transaction per batch) while a batch returns 1,000 rows, then calls `EnqueueDigests` once. The `DedupeKey` carries the day, so it never blocks the next day's digest. `SendInvoiceReminders` loads all of the customer's `Claimed` rows, re-reads their invoices with `TenantId`, `Status = 'issued'`, `OpenMinor > 0` and `DueDate = ForDueDate`, marks the rest `Skipped`, sends one message and marks the rows `Sent`.
 
 ## Verify
 

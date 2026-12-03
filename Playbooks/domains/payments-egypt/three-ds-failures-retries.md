@@ -50,7 +50,7 @@
 | 4 different cards fail authentication on one order in 10 minutes | Card-testing block: `429`, challenge required, risk alert |
 | "Lost card" | `HardDecline`; fingerprint blocked for this customer for 30 days |
 | Bank 3-DS service unavailable | `ProviderError`; not counted against the card; customer offered another method |
-| Customer opens another tenant's order id to pay | `404 ORDER_NOT_FOUND`; no attempt |
+| Customer opens another tenant's or customer's order id to pay | `404 ORDER_NOT_FOUND` before any inquiry; no attempt, no provider call |
 | Old attempts recorded before categories existed | `FailureCategory` null, shown as "failed"; reports group them as `Unknown` |
 | Data at 100×: 1,000 attempts a minute during a sale | Limits read counters by key in one statement; attempts index `(TenantId, OrderId, CreatedAt)`; inquiries run only for `Pending` attempts older than 2 minutes, never for all |
 | Twice / parallel: double click on "Try again" | The order row lock lets one create or reuse the attempt; the second returns the same attempt |
@@ -59,6 +59,9 @@
 
 ```ts
 export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, OrderId: string, Method: string, Now: Date) {
+  const OrderScope = and(eq(Orders.Id, OrderId), eq(Orders.TenantId, Ctx.TenantId), eq(Orders.CustomerId, Ctx.CustomerId))
+  const [Owned] = await db.select({ Id: Orders.Id }).from(Orders).where(OrderScope)
+  if (!Owned) throw new AppError("ORDER_NOT_FOUND", 404)
   const [Last] = await db.select().from(PaymentAttempts)
     .where(and(eq(PaymentAttempts.TenantId, Ctx.TenantId), eq(PaymentAttempts.OrderId, OrderId)))
     .orderBy(desc(PaymentAttempts.CreatedAt)).limit(1)
@@ -68,8 +71,7 @@ export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, 
     if (Inquiry.Kind === "Closed") await ExpireAttempt(Ctx.TenantId, Last.Id)
   }
   const Attempt = await db.transaction(async (Tx) => {
-    const [Order] = await Tx.select().from(Orders)
-      .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, Ctx.TenantId), eq(Orders.CustomerId, Ctx.CustomerId))).for("update")
+    const [Order] = await Tx.select().from(Orders).where(OrderScope).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     if (Order.Status !== "PendingPayment") throw new AppError("ORDER_NOT_PAYABLE", 409)
     const [Live] = await Tx.select().from(PaymentAttempts)
@@ -79,7 +81,8 @@ export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, 
     const [Recent] = await Tx.select({ Count: sql<number>`count(*)::int` }).from(PaymentAttempts)
       .where(and(eq(PaymentAttempts.TenantId, Ctx.TenantId), eq(PaymentAttempts.OrderId, OrderId), gt(PaymentAttempts.CreatedAt, new Date(Now.getTime() - 3_600_000))))
     if (Recent.Count >= 5) throw new AppError("PAYMENT_ATTEMPTS_EXCEEDED", 429, { RetryAfterSeconds: 600 })
-    const Route = await RouteConnection(Tx, Ctx.TenantId, Method, Order.Currency, Order.TotalMinor)
+    const [Route] = OrderConnections(RouteCandidates(Ctx.TenantId), Method, Order.Currency, Order.TotalMinor)
+    if (!Route) throw new AppError("NO_ROUTE_FOR_METHOD", 409)
     const [Row] = await Tx.insert(PaymentAttempts).values({
       TenantId: Ctx.TenantId, OrderId, Provider: Route.Provider, ConnectionId: Route.ConnectionId,
       Method, MerchantOrderId: crypto.randomUUID(), Status: "Pending", AmountMinor: Order.TotalMinor, Currency: Order.Currency,
@@ -90,7 +93,7 @@ export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, 
 }
 ```
 
-The inquiry runs before the transaction, so no lock is held on network time. The caller creates the gateway intention for a new row after commit and returns its redirect; for a reused row it returns the stored redirect. The route handler turns `RetryAfterSeconds` into the `Retry-After` header. `RouteConnection` is the routing function of `multi-gateway-routing.md`; card and IP limits run in the fraud evaluation before this function.
+Ownership is checked before the inquiry, so another customer's order id never triggers a provider call. The inquiry runs before the transaction, so no lock is held on network time. The caller creates the gateway intention for a new row after commit and returns its redirect; for a reused row it returns the stored redirect. The route handler turns `RetryAfterSeconds` into the `Retry-After` header. `OrderConnections` and `RouteCandidates` are the routing of `multi-gateway-routing.md` (a `CreateFailed` there moves the order to the next connection); card and IP limits run in the fraud evaluation before this function.
 
 ## Verify
 

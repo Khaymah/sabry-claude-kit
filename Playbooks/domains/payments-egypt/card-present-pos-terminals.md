@@ -2,7 +2,7 @@
 
 - **Situation:** the cashier takes cards on a POS card machine (ماكينة الفيزا) from a bank or a provider (Geidea, Paymob, NBE, Banque Misr, CIB), an integrated terminal that receives the amount from our POS versus a standalone one where the cashier types it, tap-on-phone (SoftPOS), "the machine approved but the POS froze", the cashier typed 1,500 instead of 150, the end-of-day batch on the machine doesn't match the shift, refunding a card sale at the counter.
 - **Skip when:** online card payment (`domains/payments-egypt/gateway-checkout.md`); the sale, tenders and close themselves (`domains/retail/pos-sale-flow.md`, `domains/restaurants/pos-orders.md`), which this file extends for the `Card` tender only.
-- **Decision:** a card tender is a POS `Payments` row (`Tender = 'Card'`) created `Pending` with a `TerminalRequestId` and the amount from the open order before the terminal is asked; an integrated terminal (local ECR link or the provider's cloud API) receives that amount and its answer (approval code, RRN, masked card) is applied by a conditional update, while a standalone terminal's tender is accepted only when the cashier enters the approval code, RRN and last 4 from the slip for exactly the remaining amount; card data stays in the terminal, and each terminal's end-of-day batch report is matched to our approved card tenders, with differences recorded as variances, never as edits. Terminal protocols, fields and settlement rules are the bank's or provider's: confirm in their integration guide; names and codes the project uses win, while no card data in our system, one charge per request and the tenant and branch scope are absolute.
+- **Decision:** a card tender is a POS `Payments` row (`Tender = 'Card'`) created `Pending` with a `TerminalRequestId` and the amount from the open order before the terminal is asked; an integrated terminal (local ECR link or the provider's cloud API) receives that amount and its answer (approval code, RRN, masked card) is applied by a conditional update, while a standalone terminal's tender is accepted only when the cashier enters the approval code, RRN and last 4 from the slip for at most the remaining due (approved plus pending tenders counted); card data stays in the terminal, and each terminal's end-of-day batch report is matched to our approved card tenders, with differences recorded as variances, never as edits. Terminal protocols, fields and settlement rules are the bank's or provider's: confirm in their integration guide; names and codes the project uses win, while no card data in our system, one charge per request and the tenant and branch scope are absolute.
 
 ## Levels
 
@@ -19,7 +19,7 @@
 - No card number, track data, PIN or CVV ever enters our POS, API or logs; we store at most brand, last 4, approval code, RRN, terminal id, batch number and the masked card the terminal prints. PCI scope stays with the terminal and acquirer.
 - The `Card` payment row is inserted `Pending` with its amount (the order's remaining due, never more) and committed before the terminal is asked; the order is not closed on a card tender until it is `Approved`.
 - One `TerminalRequestId` per cashier action, reused on every retry of that action; a timeout or crash is resolved by asking the terminal or provider for that id, never by sending a second sale.
-- Standalone terminals: `ApprovalCode` 6 letters or digits, `Rrn` 12 digits, `Last4` 4 digits, amount equal to the tender amount; anything else → `400 VALIDATION_FAILED`. Unique `(TenantId, TerminalId, Rrn)`: one slip can be entered once.
+- Standalone terminals: `ApprovalCode` 6 letters or digits, `Rrn` 12 letters or digits (confirm the format your acquirer prints), `Last4` 4 digits, amount equal to the tender amount; anything else → `400 VALIDATION_FAILED`. Unique `(TenantId, TerminalId, Rrn)`: one slip can be entered once.
 - `TerminalId` must belong to the register's branch and tenant; another branch's terminal → `409 TERMINAL_NOT_IN_BRANCH`, another tenant's → `404 TERMINAL_NOT_FOUND`.
 
 ### Standard — adds
@@ -50,7 +50,7 @@
 | Prepaid card approves 80.00 of 120.00 | Tender recorded at 80.00; 40.00 still due |
 | Batch on the machine shows 42 sales / 18,450.00, ours 41 / 18,200.00 | Variance of one sale and 250.00 opened for the branch manager; no tender is edited |
 | Refund after the batch closed | Refund on the terminal with the original RRN, `Refunds` row; never a void |
-| Branch B register uses branch A's terminal id | `409 TERMINAL_NOT_IN_BRANCH`; nothing recorded |
+| Branch B register uses branch A's terminal id, or another tenant's terminal id | `409 TERMINAL_NOT_IN_BRANCH` / `404 TERMINAL_NOT_FOUND`; nothing recorded |
 | Old card tenders stored with only an approval code | Kept as is, matched by amount and time with a "weak match" flag; new tenders require the RRN |
 | Data at 100×: 300 branches, 2,000 card sales per branch a day | Batch matching is one grouped query per terminal on `Payments (TenantId, TerminalId, Status, ApprovedAt)`; settlement import in batches; no per-sale lookup |
 | Twice / parallel: cashier presses "Card" twice | The order row lock finds the `Pending` card payment for the same amount and reuses its `TerminalRequestId`; the terminal receives one sale |
@@ -59,7 +59,7 @@
 
 ```ts
 const Slip = z.object({
-  TerminalId: z.uuid(), ApprovalCode: z.string().regex(/^[A-Za-z0-9]{6}$/), Rrn: z.string().regex(/^\d{12}$/),
+  TerminalId: z.uuid(), ApprovalCode: z.string().regex(/^[A-Za-z0-9]{6}$/), Rrn: z.string().regex(/^[A-Za-z0-9]{12}$/),
   Last4: z.string().regex(/^\d{4}$/), AmountMinor: z.string().regex(/^\d{1,15}$/).transform(BigInt),
 })
 
@@ -71,24 +71,25 @@ export async function RecordStandaloneSlip(Ctx: TPosContext, OrderId: string, Bo
       .where(and(eq(Terminals.Id, Input.data.TerminalId), eq(Terminals.TenantId, Ctx.TenantId), eq(Terminals.Status, "Active")))
     if (!Terminal) throw new AppError("TERMINAL_NOT_FOUND", 404)
     if (Terminal.BranchId !== Ctx.BranchId) throw new AppError("TERMINAL_NOT_IN_BRANCH", 409)
+    if (Terminal.Mode !== "Standalone") throw new AppError("TERMINAL_NOT_STANDALONE", 409)
     const [Order] = await Tx.select().from(Orders)
       .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, Ctx.TenantId), eq(Orders.BranchId, Ctx.BranchId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     if (Order.Status !== "Open") throw new AppError("ORDER_NOT_OPEN", 409)
     const [Paid] = await Tx.select({ Sum: sql<string>`COALESCE(SUM(${Payments.AmountMinor}), 0)::text` }).from(Payments)
-      .where(and(eq(Payments.TenantId, Ctx.TenantId), eq(Payments.OrderId, OrderId), eq(Payments.Status, "Approved")))
+      .where(and(eq(Payments.TenantId, Ctx.TenantId), eq(Payments.OrderId, OrderId), inArray(Payments.Status, ["Approved", "Pending"])))
     if (Input.data.AmountMinor <= 0n || Input.data.AmountMinor > Order.TotalMinor - BigInt(Paid.Sum)) throw new AppError("TENDER_EXCEEDS_DUE", 409)
     const [Row] = await Tx.insert(Payments).values({
       TenantId: Ctx.TenantId, OrderId, Tender: "Card", Status: "Approved", AmountMinor: Input.data.AmountMinor,
       TerminalId: Input.data.TerminalId, ApprovalCode: Input.data.ApprovalCode, Rrn: Input.data.Rrn, Last4: Input.data.Last4, RecordedBy: Ctx.UserId,
-    }).onConflictDoNothing({ target: [Payments.TenantId, Payments.TerminalId, Payments.Rrn] }).returning({ Id: Payments.Id })
+    }).onConflictDoNothing({ target: [Payments.TenantId, Payments.TerminalId, Payments.Rrn], where: sql`"Rrn" IS NOT NULL` }).returning({ Id: Payments.Id })
     if (!Row) throw new AppError("SLIP_ALREADY_RECORDED", 409)
     return Row
   })
 }
 ```
 
-The unique index on `(TenantId, TerminalId, Rrn)` covers only card rows (`WHERE "Rrn" IS NOT NULL`), and `onConflictDoNothing` names the same `where`. Integrated terminals use the same row with `Status = 'Pending'` and `TerminalRequestId` first, then the adapter call after commit.
+The unique index on `(TenantId, TerminalId, Rrn)` covers only card rows (`WHERE "Rrn" IS NOT NULL`), and `onConflictDoNothing` names the same `where`. A slip on an integrated terminal is refused (`409 TERMINAL_NOT_STANDALONE`): its tender comes only from the terminal's answer. A `Pending` card tender counts against the remaining due until it resolves. Integrated terminals use the same row with `Status = 'Pending'` and `TerminalRequestId` first, then the adapter call after commit.
 
 ## Verify
 

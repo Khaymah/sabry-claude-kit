@@ -83,7 +83,7 @@ export async function ApplyCreditBalance(Tx: TTx, TenantId: string, InvoiceId: s
 }
 ```
 
-It runs inside the issue transaction, after the invoice number is taken and before the charge job is enqueued, so the charge reads the reduced `OpenMinor`. Locks are always invoice first, then balance. `CustomerBalances` has primary key `(TenantId, CustomerId, Currency)`; crediting uses the same guarded relative update with `+`, inserting the row on first use with `ON CONFLICT DO UPDATE`.
+It runs inside the issue transaction, after the invoice number is taken and before the charge job is enqueued, so the charge reads the reduced `OpenMinor`. Locks are always invoice first, then balance. `CustomerBalances` has primary key `(TenantId, CustomerId, Currency)`; crediting uses the same guarded relative update with `+`, inserting the row on first use with `ON CONFLICT DO UPDATE`. The `InvoiceApplied` entry is keyed by the invoice, so credit is applied to an invoice once, at issue; credit that arrives later waits for the next invoice.
 
 ## Verify
 
