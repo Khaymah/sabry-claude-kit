@@ -65,13 +65,13 @@ export async function QueueDueReminders(TenantId: string, Today: string) {
   const Due = await db.execute<{ DocumentId: string; OffsetDays: number; ExpiryDate: string }>(sql`
     SELECT D."Id" AS "DocumentId", MIN(O) AS "OffsetDays", D."ExpiryDate"
     FROM "EmployeeDocuments" D
-    JOIN "DocumentTypes" T ON T."Id" = D."TypeId"
-    JOIN "Employees" E ON E."Id" = D."EmployeeId" AND E."Status" = 'Active'
+    JOIN "DocumentTypes" T ON T."Id" = D."TypeId" AND T."TenantId" = D."TenantId"
+    JOIN "Employees" E ON E."Id" = D."EmployeeId" AND E."TenantId" = D."TenantId" AND E."Status" = 'Active'
     CROSS JOIN LATERAL unnest(T."ReminderOffsetsDays") AS O
     WHERE D."TenantId" = ${TenantId} AND D."IsCurrent" AND D."ExpiryDate" - ${Today}::date <= O AND D."ExpiryDate" >= ${Today}::date - 1
     GROUP BY D."Id", D."ExpiryDate"`)
   for (const R of Due) {
-    const [Inserted] = await db.insert(DocumentReminders).values(R).onConflictDoNothing().returning()
+    const [Inserted] = await db.insert(DocumentReminders).values({ TenantId, ...R }).onConflictDoNothing().returning()
     if (Inserted) await Boss.send("NotifyDocumentExpiry", { DocumentId: R.DocumentId, OffsetDays: R.OffsetDays })
   }
 }

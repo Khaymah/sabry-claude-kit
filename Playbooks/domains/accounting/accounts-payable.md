@@ -25,11 +25,11 @@
 
 ### Standard — adds
 
-- Statuses: `Draft` → `PendingApproval` → `Approved` → `InRun` → `PartiallyPaid` | `Paid`; `Rejected` and `Cancelled` from the early states. Every move is a conditional `UPDATE … WHERE "Status" = <expected>`.
+- Statuses: `Draft` → `PendingApproval` → `Approved` → `InRun` → `PartiallyPaid` | `Paid`; a `PartiallyPaid` bill can enter a later run (`PartiallyPaid` → `InRun`); `Rejected` and `Cancelled` from the early states. Every move is a conditional `UPDATE … WHERE "Status" = <expected>`.
 - Approval by amount thresholds per role (`backend/auth/rbac.md`); the person who entered a bill cannot approve it.
 - Soft duplicate check on save: same supplier and gross within the last 90 days, or same supplier number pattern ignoring one character, shows a warning that the user must confirm with a reason; the reason is audited (`backend/data/audit-log.md`).
-- Payment run: select approved bills due by a date (Africa/Cairo), propose one payment per supplier and currency, review, approve, execute. Creating the run moves its bills `Approved` → `InRun` in one statement; bills that fail the condition are reported, not included.
-- Executing a run creates payments and allocations in one transaction per supplier; a failed supplier payment releases its bills back to `Approved`; the rest of the run continues.
+- Payment run: select approved bills due by a date (Africa/Cairo), propose one payment per supplier and currency, review, approve, execute. Creating the run moves its bills `Approved` or `PartiallyPaid` (with `OpenMinor > 0`) → `InRun` in one statement; bills that fail the condition are reported, not included.
+- Executing a run creates payments and allocations in one transaction per supplier; a failed supplier payment releases its bills back to `Approved`, or `PartiallyPaid` when part was already paid (derived from `OpenMinor < GrossMinor`); the rest of the run continues.
 - Withholding tax is deducted at payment when the supplier and service type require it (`domains/accounting/withholding-tax-egypt.md`).
 - Supplier aging uses the same buckets and as-of rules as receivables.
 
@@ -46,13 +46,13 @@
 | Bill "INV-00123" then "inv 123" from the same supplier | Same `NormalisedNo` if the owner strips zeros; 409 `BILL_DUPLICATE` |
 | Same number from two different suppliers | Allowed; uniqueness is per supplier |
 | Same supplier, same amount, different number, 3 days apart | Warning with the earlier bill; saved only after confirm with a reason |
-| Bill in a payment run, accountant also pays it manually | Manual payment requires `Approved` or `PartiallyPaid`; `InRun` → 409 |
-| Two runs created at the same moment for overlapping bills | Each bill moves to `InRun` once; the second run gets only the bills still `Approved` |
-| Bank transfer for one supplier fails inside a run | That supplier's bills return to `Approved`; others stay paid; run status `PartiallyExecuted` |
+| Bill in a payment run, accountant also pays it manually | Manual payment requires `Approved` or `PartiallyPaid`; `InRun` → 409 `BILL_IN_RUN` |
+| Two runs created at the same moment for overlapping bills | Each bill moves to `InRun` once; the second run gets only the bills still `Approved` or `PartiallyPaid` |
+| Bank transfer for one supplier fails inside a run | That supplier's bills return to `Approved` (or `PartiallyPaid` if part was paid before); others stay paid; run status `PartiallyExecuted` |
 | Bank call times out | Payment `Unknown`; next attempt reuses the same idempotency key and queries the bank first |
 | Supplier credit note larger than open bills | Remainder stays as a debit balance with the supplier |
 | Old rows: bills imported without supplier numbers | `NormalisedNo` = `LEGACY-<Id>`; duplicates among them listed for review, not blocked |
-| Data at 100×: payment run over 20k due bills | Bills claimed with one `UPDATE … WHERE "Status" = 'Approved' AND "DueDate" <= $1 RETURNING`; payments grouped per supplier in SQL |
+| Data at 100×: payment run over 20k due bills | Bills claimed with one `UPDATE … WHERE "TenantId" = $1 AND "Status" IN ('Approved', 'PartiallyPaid') AND "DueDate" <= $2 RETURNING`; payments grouped per supplier in SQL |
 | Twice / parallel: double-click on "save bill" or the same import twice | Unique `(TenantId, SupplierId, NormalisedNo)`; second insert → 409 (import: row error) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -69,14 +69,14 @@ export async function CreateRun(TenantId: string, RunId: string, DueBy: string) 
   return db.transaction(async (Tx) => {
     const Claimed = await Tx.update(Bills)
       .set({ Status: "InRun", RunId })
-      .where(and(eq(Bills.TenantId, TenantId), eq(Bills.Status, "Approved"), lte(Bills.DueDate, DueBy), gt(Bills.OpenMinor, 0n)))
+      .where(and(eq(Bills.TenantId, TenantId), inArray(Bills.Status, ["Approved", "PartiallyPaid"]), lte(Bills.DueDate, DueBy), gt(Bills.OpenMinor, 0n)))
       .returning({ Id: Bills.Id, SupplierId: Bills.SupplierId, Currency: Bills.Currency, OpenMinor: Bills.OpenMinor })
     return Claimed
   })
 }
 ```
 
-`CreateRun` claims every eligible bill in one statement; a bill another run claimed a moment earlier no longer matches `Status = 'Approved'`.
+`CreateRun` claims every eligible bill in one statement; a bill another run claimed a moment earlier is `InRun` and no longer matches.
 
 ## Verify
 

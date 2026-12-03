@@ -18,7 +18,7 @@
 
 - One function per document type builds the lines (`BuildInvoiceEntry`, `BuildPaymentEntry`); controllers never write journal lines.
 - `UNIQUE ("TenantId", "SourceType", "SourceId", "Purpose")` on `JournalEntries`. Purpose separates several entries for one document (`Issue`, `Reverse`, `CostOfSales`). Posting the same document twice hits the constraint → treated as already posted, not an error to the user.
-- The document change and its entry commit together. A document marked `Issued` with no entry, or an entry with no document, must be impossible.
+- The document change and its entry commit together. A document marked issued with no entry, or an entry with no document, must be impossible.
 - Accounts come from `AccountMappings` by role (`domains/accounting/chart-of-accounts.md`), resolved inside the transaction.
 - Entry date = the document's accounting date in the tenant's zone, not the posting time.
 - Cancelling a posted document posts its reversal (`Purpose = 'Reverse'`, `domains/accounting/journal-entries.md`); the original entry is never deleted.
@@ -56,16 +56,16 @@
 
 ```ts
 export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: string; Id: string; Purpose: string; Date: string }, Lines: TLine[]) {
+  const PeriodId = await LockOpenPeriod(Tx, TenantId, Source.Date)
   const Inserted = await Tx.insert(JournalEntries).values({
     TenantId, SourceType: Source.Type, SourceId: Source.Id, Purpose: Source.Purpose,
     EntryDate: Source.Date, Status: "Draft",
   }).onConflictDoNothing({ target: [JournalEntries.TenantId, JournalEntries.SourceType, JournalEntries.SourceId, JournalEntries.Purpose] })
     .returning({ Id: JournalEntries.Id })
-  if (Inserted.length === 0) return { AlreadyPosted: true }
+  if (Inserted.length === 0) return { AlreadyPosted: true, EntryId: await ExistingEntryId(Tx, TenantId, Source) }
   const EntryId = Inserted[0].Id
   await Tx.insert(JournalLines).values(Lines.map((L) => ({ ...L, TenantId, EntryId })))
   await PostEntry(Tx, TenantId, EntryId, SYSTEM_USER_ID, FiscalYearOf(Source.Date))
-  const PeriodId = await OpenPeriodIdFor(Tx, TenantId, Source.Date)
   const Sorted = [...Lines].sort((A, B) => A.AccountId.localeCompare(B.AccountId))
   for (const L of Sorted) {
     await Tx.insert(AccountPeriodBalances).values({ TenantId, AccountId: L.AccountId, PeriodId, DebitMinor: L.DebitMinor, CreditMinor: L.CreditMinor })
@@ -78,7 +78,7 @@ export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: st
 }
 ```
 
-`OpenPeriodIdFor` throws 422 when the date falls in a closed period. Lines on the same account should be merged before the loop at volume.
+`LockOpenPeriod` (`domains/accounting/period-close.md`) takes the period's share lock first and throws 422 `PERIOD_CLOSED` or `PERIOD_MISSING`. Lines on the same account should be merged before the loop at volume.
 
 ## Verify
 

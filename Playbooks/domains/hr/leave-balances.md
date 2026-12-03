@@ -19,7 +19,7 @@
 - Amounts are integers in half-days (`Units`, 2 = one day); hourly leave uses minutes in a separate type. Never `numeric` days with floats.
 - The balance is `SUM(Units)` of the ledger; a cached `LeaveBalances` row is changed only in the same transaction as its ledger entry (`backend/data/money.md`, ledger rule).
 - The number of days a request consumes is computed on the server from the work calendar (weekly off days and public holidays per the tenant policy), never taken from the client.
-- Overlap is a constraint, not an `if`: a request stores `Slots int4range` of half-day indexes and `EXCLUDE USING gist ("EmployeeId" WITH =, "Slots" WITH &&) WHERE ("Status" IN ('Pending', 'Approved'))`.
+- Overlap is a constraint, not an `if`: a request stores `Slots int4range` of half-day indexes and `EXCLUDE USING gist ("TenantId" WITH =, "EmployeeId" WITH =, "Slots" WITH &&) WHERE ("Status" IN ('Pending', 'Approved'))`, which needs `CREATE EXTENSION btree_gist` for the uuid columns.
 - Approval is a conditional update `WHERE "Status" = 'Pending'`, and inside the same transaction the balance row is locked `FOR UPDATE`, checked and debited; insufficient balance is `409 LEAVE_BALANCE_INSUFFICIENT` (default code; keep the project's) unless the type allows negative balance.
 - Tenant filter on every query; a manager sees and approves only their scope (`backend/auth/scoped-access.md`), never their own request.
 
@@ -53,7 +53,7 @@
 | Old balances imported with fractions (`2.75` days) | Rejected by the import with row numbers, or converted by an owner-stated rule; never truncated quietly |
 | Data at 100×: 10,000 employees, ten years of ledger | Cached balance row per `(EmployeeId, LeaveTypeId, LeaveYear)`; full sums only in a reconciliation job; index `(TenantId, EmployeeId, LeaveTypeId, LeaveYear)` |
 | Twice / parallel: two managers approve two requests that each need the last 2 days | Balance row locked; first commits, second gets `409 LEAVE_BALANCE_INSUFFICIENT` |
-| Twice / parallel: the same request approved by two managers at once | Conditional `WHERE "Status" = 'Pending'`: one ledger entry; the second gets the current status |
+| Twice / parallel: the same request approved by two managers at once | Conditional `WHERE "Status" = 'Pending'`: one ledger entry; the second gets `409 LEAVE_NOT_PENDING` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -87,7 +87,7 @@ export async function ApproveLeave(TenantId: string, RequestId: string, Approver
 }
 ```
 
-The conditional balance update is the lock and the check in one statement; a type that allows negative balance drops the `gte` condition.
+The conditional balance update is the lock and the check in one statement; a type that allows negative balance drops the `gte` condition. A request that crosses the leave-year boundary carries one consumption part per year, and approval runs the balance update and ledger insert once per part.
 
 ## Verify
 

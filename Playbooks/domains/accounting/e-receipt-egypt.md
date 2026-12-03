@@ -19,7 +19,7 @@
 - A sale is never blocked by the authority being unreachable: the receipt is printed and queued, and submission catches up.
 - Each POS device is registered (`PosDevices (Id, TenantId, BranchId, SerialNumber, Series, LastNumber, Status)`); a receipt number is `Series` + a per-device counter, gapless, assigned in the same local transaction that saves the sale.
 - Server table `EReceipts (Id, TenantId, DeviceId, ReceiptNumber, IssuedAt, Payload, PayloadHash, Status, AuthorityUuid, LastError, ReceivedAt)` with unique `(TenantId, DeviceId, ReceiptNumber)`; uploading the same receipt twice is a no-op returning the stored status.
-- Same key with a different `PayloadHash` → the upload is rejected with 409 and an alert: a device reused a number, which is a bug or tampering.
+- Same key with a different `PayloadHash` → that receipt is rejected (listed in the batch response's `Conflicts`; 409 when it is the only receipt uploaded) and an alert fires: a device reused a number, which is a bug or tampering.
 - Amounts in integer piasters, VAT per line as in `domains/billing/vat-egypt.md`; the receipt stores what was printed and is never recomputed.
 - Device credentials are per device and revocable; the server checks the device belongs to the tenant (`backend/data/multi-tenancy.md`).
 
@@ -44,7 +44,7 @@
 |---|---|
 | Internet down for 6 hours at a branch | Sales continue with local numbers; queue syncs in order when back; deadline alerts only if the configured window passes |
 | Device uploads receipt 1041 twice after a flaky connection | Second upload returns the stored status; one row |
-| Device sends 1041 with a different total than the stored 1041 | 409, alert, both payloads kept for investigation |
+| Device sends 1041 with a different total than the stored 1041 | Rejected: 1041 is listed in `Conflicts` (409 if it was uploaded alone), never in `Accepted`; alert; both payloads kept for investigation |
 | POS app reinstalled and starts again at 1 | Blocked: the device must register as new and get a new series; the server rejects receipts for a closed series |
 | Gap: server has 1040 and 1042, never 1041 | Alert "missing receipt in series"; the device is asked to resend; never auto-filled |
 | Device clock set to last year | Upload flagged for skew; the receipt is still recorded with the device time and the server time side by side |

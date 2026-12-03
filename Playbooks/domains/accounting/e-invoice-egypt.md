@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Submit call times out after 30 s | `SubmitUnknown`; next attempt queries the authority first; found → record its UUID and status; not found → resubmit the stored bytes |
-| Authority returns `Invalid` for a wrong item code | Errors stored and shown; item mapping fixed; new payload signed and resubmitted; invoice amounts and number unchanged |
+| Authority returns `Invalid` for a wrong item code | Errors stored and shown; item mapping fixed; new payload signed and resubmitted; invoice amounts unchanged; the same `InternalId` is reused only if the configured rule allows it after `Invalid` |
 | Batch of 50 with 3 rejected | 47 move to `Submitted`/`Valid`; 3 to `Invalid` with their errors; no batch-level retry of the 47 |
 | Credit note created while the original is still `Submitted` | Held `Pending`; submitted automatically when the original becomes `Valid` |
 | Cancel requested after the configured window | 409 `EINVOICE_CANCEL_WINDOW_PASSED`; offer a credit note |
@@ -53,7 +53,7 @@
 | Invoice issued 23:50 Cairo, submitted 00:10 | Issue date-time in the payload is the stored issue instant, never the submit time |
 | Old rows: invoices issued before e-invoicing went live | Not submitted unless the owner selects them; flagged `NotRequired` |
 | Data at 100×: 200k documents at month end | Queue drains with configured concurrency and batch size; polling uses one job per batch, not per document |
-| Twice / parallel: two workers pick the same document, or user clicks "resend" during a running job | Conditional state update claims it (`WHERE "Status" = 'Signed'`); `singletonKey` per document; the second does nothing |
+| Twice / parallel: two workers pick the same document, or user clicks "resend" during a running job | Conditional state update claims it (`WHERE "Status" IN ('Signed', 'SubmitUnknown')` → `Submitting`); the second matches no row and does nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -67,8 +67,9 @@ export async function SubmitDocument(TenantId: string, DocId: string) {
   if (!Doc) return
   const Config = await EtaConfigFor(TenantId)
   if (Doc.Attempts > 1) {
-    const Found = await Config.Client.FindByInternalId(Doc.InternalId)
-    if (Found) return RecordResult(TenantId, DocId, Found)
+    const Lookup = await Config.Client.Lookup(Doc)
+    if (Lookup.Kind === "Found") return RecordResult(TenantId, DocId, Lookup.Result)
+    if (Lookup.Kind === "Unknown") return MarkNeedsPerson(TenantId, DocId)
   }
   try {
     const Result = await Config.Client.Submit(Doc.SignedPayload)
@@ -82,7 +83,7 @@ export async function SubmitDocument(TenantId: string, DocId: string) {
 }
 ```
 
-`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; `FindByInternalId` stands for the lookup the current ETA API supports, verified against its documentation; nothing ETA-specific is a literal in the job. `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
+`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; `Lookup` stands for the search the current ETA API supports, verified against its documentation, and answers `Found`, `NotFound` or `Unknown`; only `NotFound` lets the stored bytes go out again; nothing ETA-specific is a literal in the job. `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
 
 ## Verify
 

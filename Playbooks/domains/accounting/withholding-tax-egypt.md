@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `WhtCategories (Id, Code, NameAr)` and `WhtRates (Id, CategoryId, RateBps, ThresholdMinor, EffectiveFrom date, EffectiveTo date)` with no overlapping ranges per category (exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")`, which needs `btree_gist` for the category column); seeded from the accountant's list, changed only by a role, audited (`backend/data/audit-log.md`).
+- `WhtCategories (Id, Code, NameAr)` and `WhtRates (Id, CategoryId, RateBps, ThresholdMinor, EffectiveFrom date, EffectiveTo date)` with no overlapping ranges per category (exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")`, which needs `btree_gist` for the category column; `EffectiveTo` is exclusive, null = open-ended); seeded from the accountant's list, changed only by a role, audited (`backend/data/audit-log.md`).
 - Each supplier (or each bill line) carries a `WhtCategoryId`; a supplier with no category → payment blocked with 422 `WHT_CATEGORY_MISSING` when the tenant is a withholding agent.
 - Withholding is computed when the payment is made, not when the bill is entered: base = net amount being paid (excluding VAT, `domains/billing/vat-egypt.md`), rate = the one effective on the payment date in `Africa/Cairo`.
 - `WhtMinor = Base * RateBps / 10000` with the stated rounding (default half-up), integers only (`backend/data/money.md`); the payment stores `WhtCategoryId`, `RateBps`, `BaseMinor`, `WhtMinor` and is never recomputed.
@@ -44,7 +44,7 @@
 |---|---|
 | Bill net 10,000.00 + VAT 1,400.00, rate 1% (example value), paid in full | Base 10,000.00; WHT 100.00; bank 11,300.00; payable cleared 11,400.00 |
 | Same bill paid 60% then 40% | First WHT on 6,000.00 base = 60.00; second on the remaining 4,000.00 = 40.00; total 100.00 |
-| Rate changes on 1 July; bill entered in June, paid on 2 July | Rate effective on 2 July applies |
+| Rate changes on 1 July; bill entered in June, paid on 2 July | Old row ends `EffectiveTo` 1 July (exclusive), new row starts 1 July; the new rate applies to the 2 July payment |
 | Payment below the configured per-payment threshold | WHT 0, stored with reason `BelowThreshold` |
 | Cumulative threshold crossed by the third payment in the period | Third payment withholds on the base the configuration defines; earlier payments are not reopened unless the rule says so |
 | Supplier exemption expired yesterday | Withholds normally; UI shows the expired certificate |
@@ -61,7 +61,7 @@ export async function RateOn(Tx: TTx, CategoryId: string, PaymentDate: string) {
   const [Rate] = await Tx.select().from(WhtRates).where(and(
     eq(WhtRates.CategoryId, CategoryId),
     lte(WhtRates.EffectiveFrom, PaymentDate),
-    or(isNull(WhtRates.EffectiveTo), gte(WhtRates.EffectiveTo, PaymentDate))))
+    or(isNull(WhtRates.EffectiveTo), gt(WhtRates.EffectiveTo, PaymentDate))))
   if (!Rate) throw new AppError("WHT_RATE_MISSING", 422, { CategoryId, PaymentDate })
   return Rate
 }

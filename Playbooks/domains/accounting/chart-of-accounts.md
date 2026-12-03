@@ -50,7 +50,7 @@
 | Import a chart where codes repeat or a parent code is missing | Whole import rejected with row errors before any insert (`backend/files/import-export.md`) |
 | Arabic and English names, search typed in Arabic | `NameAr` searched with the normalised Arabic rules (`backend/data/search.md`) |
 | Old rows: postings that already hit a header account before this rule | Migration report lists them; they are reclassified by a journal entry, never by editing the lines |
-| Account of tenant B referenced in tenant A's entry | 404, as any cross-tenant id |
+| Account of tenant B referenced in tenant A's entry | Posting: 422 `ACCOUNT_NOT_POSTABLE`, the same answer as an unknown id; reading tenant B's account by id: 404 |
 | Data at 100×: 20k accounts, 50 levels deep | Tree read with one recursive query or `Path` prefix on an index `(TenantId, Path)`; no query per node |
 | Twice / parallel: two admins create code `4100` at the same moment | Unique `(TenantId, Code)`; the second gets 409 `ACCOUNT_CODE_TAKEN` |
 

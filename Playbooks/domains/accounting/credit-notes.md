@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `CreditNotes (Id, TenantId, Number, InvoiceId, IssueDate, Reason, Status, NetMinor, VatMinor, GrossMinor, Currency, Rate)` and `CreditNoteLines (Id, CreditNoteId, InvoiceLineId, Quantity, NetMinor, VatRateBps, VatMinor, GrossMinor)`.
+- `CreditNotes (Id, TenantId, Number, InvoiceId, IssueDate, Reason, Status, NetMinor, VatMinor, GrossMinor, Currency, Rate)` and `CreditNoteLines (Id, TenantId, CreditNoteId, InvoiceLineId, Quantity, NetMinor, VatRateBps, VatMinor, GrossMinor)`.
 - A credit note references an issued invoice of the same tenant and customer, in the same currency and rate as that invoice.
 - Lock the invoice (`SELECT … FOR UPDATE`), sum the issued credits per original line, and reject when the new credit would exceed that line's net, VAT or quantity → 409 `CREDIT_EXCEEDS_INVOICE` (or the project's business-rule status) with what is still creditable (`backend/data/concurrency.md`).
 - VAT uses the original line's `VatRateBps`, never today's rate; the line's VAT is computed by the same rounding rule as the invoice, and the last credit of a line takes exactly what remains so credits sum to the original.
@@ -43,7 +43,7 @@
 |---|---|
 | Invoice 1,140.00 (1,000.00 + 14%), credit 500.00 net | Credit VAT 70.00, gross 570.00; creditable left 500.00 net, 70.00 VAT |
 | Second credit for 600.00 net on the same invoice | 409 `CREDIT_EXCEEDS_INVOICE`, `Remaining` 500.00 net |
-| Three credits of 333.33 net on a 1,000.00 line | Third takes 333.34 so the sum equals 1,000.00; VAT sums to the original 140.00 |
+| 1,000.00 line (VAT 140.00) credited 333.33, 333.33, then the rest | Third credit is 333.34 net, the whole remainder, so it takes exactly the remaining VAT (46.66 after 46.67 + 46.67); nets sum to 1,000.00 and VAT to 140.00 |
 | Return 2 of 3 units on a line, then 2 more | Second → 409: only 1 unit remains |
 | Credit on an invoice already fully paid | Credit becomes a customer credit balance or a refund; the invoice's paid state stays |
 | Credit note dated in April for a March invoice, March closed | Posted in April; March reports unchanged; April sales and VAT reduced |
@@ -60,6 +60,7 @@ export async function IssueCredit(Tx: TTx, TenantId: string, InvoiceId: string, 
   const [Invoice] = await Tx.select().from(Invoices)
     .where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId), eq(Invoices.Status, "issued"))).for("update")
   if (!Invoice) throw new AppError("INVOICE_NOT_FOUND", 404)
+  if (Lines.length === 0) throw new AppError("CREDIT_NO_LINES", 400)
   const Ids = Lines.map((L) => L.InvoiceLineId)
   const Remaining = await Tx.execute<{ Id: string; NetLeft: string; VatLeft: string; VatRateBps: string }>(sql`
     SELECT IL."Id", IL."NetMinor" - COALESCE(SUM(CL."NetMinor"), 0) AS "NetLeft",
@@ -67,7 +68,7 @@ export async function IssueCredit(Tx: TTx, TenantId: string, InvoiceId: string, 
     FROM "InvoiceLines" IL
     LEFT JOIN "CreditNoteLines" CL ON CL."InvoiceLineId" = IL."Id"
       AND EXISTS (SELECT 1 FROM "CreditNotes" CN WHERE CN."Id" = CL."CreditNoteId" AND CN."Status" = 'issued')
-    WHERE IL."InvoiceId" = ${InvoiceId} AND IL."Id" IN ${Ids}
+    WHERE IL."TenantId" = ${TenantId} AND IL."InvoiceId" = ${InvoiceId} AND IL."Id" IN ${Ids}
     GROUP BY IL."Id"`)
   const Left = new Map(Remaining.map((R) => [R.Id, R]))
   return Lines.map((L) => {

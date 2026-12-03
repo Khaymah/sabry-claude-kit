@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, Status)`, unique `(LoanId, Number)`, `PostponedMinor`, `CHECK ("RecoveredMinor" >= 0 AND "PostponedMinor" >= 0 AND "RecoveredMinor" + "PostponedMinor" <= "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
+- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (TenantId, LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, PostponedMinor, RecoveredByRunId, Status)`, unique `(LoanId, Number)`, `CHECK ("RecoveredMinor" >= 0 AND "PostponedMinor" >= 0 AND "RecoveredMinor" + "PostponedMinor" <= "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
 - Approval by a role other than the requester, recorded in the audit log; the employee cannot approve their own loan.
 - A payslip deduction line references `LoanInstallmentId`; the installment's `RecoveredMinor` moves only in the transaction that locks the run (`domains/hr/payroll-runs.md`). In a `Draft` or `Calculated` run the deduction is tentative and recalculation recreates it identically.
 - Disbursement is recorded once (`DisbursedAt`, method, reference); a disbursement through payroll is a non-taxable earning line by default, or a payment outside payroll; the owner states which.
@@ -64,11 +64,11 @@ export function PlanDeductions(Due: { InstallmentId: string; OpenMinor: bigint }
   })
 }
 
-export async function RecoverOnLock(Tx: TTx, RunId: string, Lines: { InstallmentId: string; AmountMinor: bigint }[]) {
+export async function RecoverOnLock(Tx: TTx, TenantId: string, RunId: string, Lines: { InstallmentId: string; AmountMinor: bigint }[]) {
   for (const L of Lines) {
     await Tx.update(LoanInstallments)
       .set({ RecoveredMinor: sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor}`, RecoveredByRunId: RunId })
-      .where(and(eq(LoanInstallments.Id, L.InstallmentId), isNull(LoanInstallments.RecoveredByRunId),
+      .where(and(eq(LoanInstallments.TenantId, TenantId), eq(LoanInstallments.Id, L.InstallmentId), isNull(LoanInstallments.RecoveredByRunId),
         sql`${LoanInstallments.RecoveredMinor} + ${LoanInstallments.PostponedMinor} + ${L.AmountMinor} <= ${LoanInstallments.AmountMinor}`))
   }
 }

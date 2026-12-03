@@ -27,7 +27,7 @@
 - A payment received posts debit Bank/Cash, credit Receivables with the customer as party (`domains/accounting/general-ledger.md`); allocation itself posts nothing, it is sub-ledger matching. The customer's ledger balance must equal sum of open invoices − unallocated payments and credits.
 - Default allocation when the customer names no invoice: oldest due date first, then oldest number; the owner's rule wins. The leftover stays as unallocated customer credit.
 - Credit notes allocate like payments (`domains/accounting/credit-notes.md`).
-- Invoice status derived from open amount: `Open`, `PartiallyPaid`, `Paid`; never set by hand.
+- Payment state derived from open amount: `PaymentStatus` = `Open`, `PartiallyPaid`, `Paid`, never set by hand and separate from the invoice's issue status (`draft`/`issued`, `domains/billing/vat-egypt.md`).
 - Aging as of date D (tenant zone, default `Africa/Cairo`): open amount at D = gross − allocations with `AllocationDate <= D`; bucket by `D − DueDate` days: `Current` (not due), `1–30`, `31–60`, `61–90`, `91+`. Buckets are configuration.
 - Unallocated credits appear in aging as a separate negative column, not netted into the oldest bucket.
 - Customer statement: opening balance, documents and payments in date order, running balance, closing balance; from the ledger, so it matches the books.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Invoice 1,000.00, payments 400.00 then 600.00 | Two allocations; status `PartiallyPaid` then `Paid`; open 0 |
+| Invoice 1,000.00, payments 400.00 then 600.00 | Two allocations; payment state `PartiallyPaid` then `Paid`; open 0 |
 | One payment of 2,500.00 for invoices of 1,000.00 and 1,200.00 | Allocated oldest first; 300.00 left as unallocated credit |
 | Payment of 600.00 against an invoice with 500.00 open | 409 if the user forced that invoice; or 500.00 allocated and 100.00 left unallocated, per the user's choice |
 | Cheque bounces after allocation | Reversal allocations and a reversing entry; invoice back to `Open`; aging as of earlier dates unchanged |
@@ -50,8 +50,8 @@
 | Due date 30 April, aging as of 30 April 23:30 Cairo | `Current`; it becomes `1–30` on 1 May |
 | Credit note 200.00 issued before the payment arrives | Allocated to the invoice; payment of 800.00 closes it |
 | Old rows: invoices with a `PaidAmount` column and no allocations | Migrated to one allocation per invoice dated at its last payment date; the column is then derived |
-| Data at 100×: aging for 200k open invoices | One grouped query with `FILTER` per bucket on an index `(TenantId, CustomerId, Status)`; paid invoices excluded by status |
-| Twice / parallel: two cashiers allocate the same payment to different invoices | Locks on payment and invoices in id order; the second sees the reduced remainder and gets 409 if it would exceed it |
+| Data at 100×: aging for 200k open invoices | One grouped query with `FILTER` per bucket; aging as of today reads a partial index `(TenantId, CustomerId, DueDate) WHERE "OpenMinor" > 0`; aging as of a past date D also includes invoices issued on or before D that have allocations dated after D, never excludes them by today's payment state |
+| Twice / parallel: two cashiers allocate the same payment to different invoices | Payment row locked first, then invoices by id; the second waits, sees the reduced unallocated amount and gets 409 `ALLOCATION_EXCEEDS_UNALLOCATED` if its amount no longer fits |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

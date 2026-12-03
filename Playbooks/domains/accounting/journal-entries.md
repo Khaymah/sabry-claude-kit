@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `JournalEntries (Id, TenantId, Number, EntryDate date, Status, SourceType, SourceId, Memo, ReversesEntryId, PostedAt, PostedBy)` and `JournalLines (Id, TenantId, EntryId, AccountId, DebitMinor bigint, CreditMinor bigint, Memo)`.
+- `JournalEntries (Id, TenantId, Number, EntryDate date, Status, SourceType, SourceId, Purpose, Memo, ReversesEntryId, PostedAt, PostedBy)` and `JournalLines (Id, TenantId, EntryId, AccountId, DebitMinor bigint, CreditMinor bigint, Memo)`.
 - Each line has exactly one side: `CHECK (("DebitMinor" > 0 AND "CreditMinor" = 0) OR ("CreditMinor" > 0 AND "DebitMinor" = 0))`. No negative amounts, no zero lines.
 - An entry has at least two lines and balances; checked in the posting transaction and again by a deferred constraint trigger, so a bypassed API still cannot commit an unbalanced entry.
 - Amounts are integers in minor units (`backend/data/money.md`); `EntryDate` is a `date` in the tenant's zone (`Africa/Cairo` default, `backend/data/time-zones.md`), never a timestamp truncated on the server.
@@ -60,7 +60,7 @@
 type TLine = { AccountId: string; DebitMinor: bigint; CreditMinor: bigint; Memo?: string }
 
 export async function PostEntry(Tx: TTx, TenantId: string, EntryId: string, UserId: string, FiscalYear: number) {
-  const [Draft] = await Tx.select({ Id: JournalEntries.Id }).from(JournalEntries)
+  const [Draft] = await Tx.select({ Id: JournalEntries.Id, EntryDate: JournalEntries.EntryDate }).from(JournalEntries)
     .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId), eq(JournalEntries.Status, "Draft")))
     .for("update")
   if (!Draft) throw new AppError("ENTRY_NOT_DRAFT", 409)
@@ -69,9 +69,10 @@ export async function PostEntry(Tx: TTx, TenantId: string, EntryId: string, User
   const Credit = Lines.reduce((S, L) => S + L.CreditMinor, 0n)
   if (Lines.length < 2 || Debit !== Credit || Debit === 0n) throw new AppError("ENTRY_UNBALANCED", 422, { Debit: String(Debit), Credit: String(Credit) })
   await AssertPostable(Tx, TenantId, Lines.map((L) => L.AccountId))
-  const Number = await NextNumber(Tx, TenantId, "Journal", FiscalYear)
+  await LockOpenPeriod(Tx, TenantId, Draft.EntryDate)
+  const EntryNumber = await NextNumber(Tx, TenantId, "Journal", FiscalYear)
   await Tx.update(JournalEntries)
-    .set({ Status: "Posted", Number, PostedAt: new Date(), PostedBy: UserId })
+    .set({ Status: "Posted", Number: EntryNumber, PostedAt: new Date(), PostedBy: UserId })
     .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId)))
 }
 
@@ -83,7 +84,7 @@ export const ReverseLines = (Lines: TLine[]): TLine[] =>
 CREATE UNIQUE INDEX "JournalEntriesOneReversal" ON "JournalEntries" ("TenantId", "ReversesEntryId") WHERE "ReversesEntryId" IS NOT NULL;
 ```
 
-The draft row is locked `FOR UPDATE` before its lines are read; every edit of a draft's lines also updates the draft row (its `Version`, `backend/data/concurrency.md`), so an edit and a post of the same draft serialise and a second post sees `Posted` and gets 409.
+The draft row is locked `FOR UPDATE` before its lines are read, and `LockOpenPeriod` (`domains/accounting/period-close.md`) takes the period's share lock before the entry turns `Posted`; every edit of a draft's lines also updates the draft row (its `Version`, `backend/data/concurrency.md`), so an edit and a post of the same draft serialise and a second post sees `Posted` and gets 409.
 
 ## Verify
 

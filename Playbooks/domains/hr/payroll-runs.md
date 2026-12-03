@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Calculation runs as a job with `singletonKey` `Payroll:<RunId>` (`backend/reliability/background-jobs.md`): per employee, a pure function of snapshotted inputs (salary, attendance days, approved overtime, leave, loan installments, adjustments, rule versions) writes that employee's results by upsert, in chunks; the run becomes `Calculated` only when every employee succeeded, otherwise it stays `Draft` with a per-employee error list.
+- Calculation runs as a job with `singletonKey` `Payroll:<RunId>` on a queue created with a `singleton` or `exclusive` policy (on the default `standard` policy the key is ignored, `backend/reliability/background-jobs.md`): per employee, a pure function of snapshotted inputs (salary, attendance days, approved overtime, leave, loan installments, adjustments, rule versions) writes that employee's results by upsert, in chunks; the run becomes `Calculated` only when every employee succeeded, otherwise it stays `Draft` with a per-employee error list.
 - Rule tables (tax, insurance, overtime rates) are read by effective date for the period, and their version ids are stored on each payslip, so a recalculation next month cannot reach back (`domains/hr/income-tax-egypt.md`, `domains/hr/social-insurance-egypt.md`).
 - Any change to an input of a `Calculated` run (late punch correction, approved overtime, new hire) marks it `Stale`; approval of a stale run is `409` until it is recalculated.
 - Employees included = employed on any day of the period; joiners are pro-rated by the tenant's stated method (calendar days, 30-day month or working days). A leaver whose last working day falls in the period and who has a final settlement is skipped: the settlement pays that month (`domains/hr/end-of-service.md`).
@@ -53,8 +53,8 @@
 | An admin tries to unlock a locked run | No such action; reversal run (Advanced) or adjustments |
 | A different tenant's run id in the URL | `404` |
 | Data at 100×: 10,000 employees | Chunks of a few hundred employees per job, inputs loaded in bulk per chunk, no per-employee query loops (`quality/performance/round-trips.md`) |
-| Twice / parallel: two admins click Calculate at once | `singletonKey` keeps one job; the second request returns the running job's status |
-| Twice / parallel: Lock clicked twice | Conditional update: one lock, adjustments stamped once; the second gets the current status |
+| Twice / parallel: two admins click Calculate at once | `singletonKey` on a `singleton`/`exclusive` queue keeps one job; the second request returns the running job's status |
+| Twice / parallel: Lock clicked twice, or a regular and an off-cycle run carry the same adjustment | Conditional update: one lock, the second click gets `409 PAYROLL_STATE_CONFLICT` with the current status; a run whose adjustment another run already consumed fails its lock with `409 PAYROLL_ADJUSTMENT_TAKEN` and is recalculated, so the adjustment is paid once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -74,15 +74,20 @@ export async function LockRun(TenantId: string, RunId: string, ActorId: string) 
       .where(and(eq(PayrollRuns.Id, RunId), eq(PayrollRuns.TenantId, TenantId), eq(PayrollRuns.Status, "Approved")))
       .returning()
     if (!Run) throw new AppError("PAYROLL_STATE_CONFLICT", 409, { Expected: "Approved" })
-    await Tx.update(PayrollAdjustments).set({ ConsumedByRunId: RunId })
+    const OnLines = await Tx.selectDistinct({ Id: PayslipLines.AdjustmentId }).from(PayslipLines)
+      .where(and(eq(PayslipLines.TenantId, TenantId), eq(PayslipLines.RunId, RunId), isNotNull(PayslipLines.AdjustmentId)))
+    if (OnLines.length === 0) return Run
+    const Stamped = await Tx.update(PayrollAdjustments).set({ ConsumedByRunId: RunId })
       .where(and(eq(PayrollAdjustments.TenantId, TenantId), isNull(PayrollAdjustments.ConsumedByRunId),
-        inArray(PayrollAdjustments.Id, Tx.select({ Id: PayslipLines.AdjustmentId }).from(PayslipLines).where(eq(PayslipLines.RunId, RunId)))))
+        inArray(PayrollAdjustments.Id, OnLines.map((L) => L.Id!))))
+      .returning({ Id: PayrollAdjustments.Id })
+    if (Stamped.length !== OnLines.length) throw new AppError("PAYROLL_ADJUSTMENT_TAKEN", 409, { RunId })
     return Run
   })
 }
 ```
 
-Only adjustments that actually appear on this run's lines are consumed, so an adjustment created after calculation waits for the next run.
+Only adjustments that actually appear on this run's lines are consumed, so an adjustment created after calculation waits for the next run; one already consumed by another run rolls the lock back.
 
 ## Verify
 

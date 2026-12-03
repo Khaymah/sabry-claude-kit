@@ -52,7 +52,7 @@
 | Asset entered on 5 May with in-service 10 January, Jan–Apr closed | One catch-up line in May for January–April plus May's regular line |
 | Old rows: assets imported with accumulated depreciation and no schedule | Opening `DepreciationLines` row at go-live for the imported accumulated amount; schedule continues from there |
 | Data at 100×: 50k assets, monthly run | One set-based insert of lines for all active assets with `ON CONFLICT DO NOTHING`, one summarised journal entry per category and account |
-| Twice / parallel: the monthly job runs twice or a person clicks "run depreciation" during it | Unique `(AssetId, PeriodId)` and `singletonKey` per tenant and period; the second inserts nothing |
+| Twice / parallel: the monthly job runs twice or a person clicks "run depreciation" during it | Unique `(AssetId, PeriodId)` with `ON CONFLICT DO NOTHING`, plus a `singletonKey` per tenant and period on a queue created with a `singleton` or `exclusive` policy; the second inserts nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

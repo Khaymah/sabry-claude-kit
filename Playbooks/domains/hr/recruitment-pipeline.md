@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Soft duplicates (same normalised name, different contacts) are suggestions shown to the recruiter, never merged automatically. A merge moves applications and events to the surviving row in one transaction, locking both candidates ordered by `Id`.
-- Offers: `Offers (ApplicationId, Version, SalaryMinor, Currency, StartDate, ExpiresAt, Status)`; approvers are chosen by policy bands on salary and grade; the requester cannot approve; any edit to an approved offer creates version n+1 and resets approvals.
+- Offers: `Offers (TenantId, ApplicationId, CandidateId, Version, SalaryMinor, Currency, StartDate, ExpiresAt, Status)`; approvers are chosen by policy bands on salary and grade; the requester cannot approve; any edit to an approved offer creates version n+1 and resets approvals.
 - An offer is sent only when `Approved` and not expired; acceptance is a single-use signed token checked against `ExpiresAt` in Africa/Cairo.
 - Acceptance, the application's move to `Hired` and the employee row are one transaction; unique `Employees.CandidateId` makes a replay return the same employee.
 - Rejected candidates' data is kept for the retention period the owner states, then anonymised by a job (`backend/data/data-retention.md`); consent to keep a CV for future roles is recorded with a date.
@@ -55,13 +55,13 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function MoveStage(TenantId: string, ApplicationId: string, Version: number, ToStageId: string, ActorId: string, Reason?: string) {
+export async function MoveStage(TenantId: string, ApplicationId: string, Version: number, FromStageId: string, ToStageId: string, ActorId: string, Reason?: string) {
   return db.transaction(async (Tx) => {
     const [App] = await Tx.update(Applications).set({ StageId: ToStageId, Version: sql`${Applications.Version} + 1` })
-      .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, TenantId), eq(Applications.Version, Version), eq(Applications.Status, "Active")))
+      .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, TenantId), eq(Applications.Version, Version), eq(Applications.StageId, FromStageId), eq(Applications.Status, "Active")))
       .returning()
     if (!App) throw new AppError("APPLICATION_EDIT_CONFLICT", 409)
-    await Tx.insert(ApplicationEvents).values({ TenantId, ApplicationId, ToStageId, ActorId, Reason })
+    await Tx.insert(ApplicationEvents).values({ TenantId, ApplicationId, FromStageId, ToStageId, ActorId, Reason })
     return App
   })
 }
@@ -72,7 +72,8 @@ export async function AcceptOffer(TenantId: string, OfferId: string) {
       .where(and(eq(Offers.Id, OfferId), eq(Offers.TenantId, TenantId), eq(Offers.Status, "Sent"), gt(Offers.ExpiresAt, sql`now()`)))
       .returning()
     if (!Offer) return ExistingEmployeeOrThrow(Tx, TenantId, OfferId)
-    const [Employee] = await Tx.insert(Employees).values(EmployeeFromOffer(Offer)).onConflictDoNothing({ target: Employees.CandidateId }).returning()
+    const [Created] = await Tx.insert(Employees).values(EmployeeFromOffer(Offer)).onConflictDoNothing({ target: Employees.CandidateId }).returning()
+    const Employee = Created ?? (await Tx.select().from(Employees).where(and(eq(Employees.TenantId, TenantId), eq(Employees.CandidateId, Offer.CandidateId))))[0]
     await Tx.update(Applications).set({ Status: "Hired" }).where(and(eq(Applications.TenantId, TenantId), eq(Applications.Id, Offer.ApplicationId)))
     return Employee
   })

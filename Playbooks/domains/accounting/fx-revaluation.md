@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Only monetary items are revalued: bank, cash, receivables, payables, foreign loans. Never inventory, fixed assets, equity, income or expense.
+- Only monetary items are revalued: bank, cash, receivables, payables, foreign loans, marked by an `IsMonetary` flag on `Accounts` (`domains/accounting/chart-of-accounts.md`). Never inventory, fixed assets, equity, income or expense.
 - Revaluation amount per account (and per party) = foreign balance × closing rate − current functional balance, computed in integers (`domains/accounting/multi-currency.md`); one rounding per item.
 - The closing rate is stored with the entry (`Rate`, `RateSource`, `RateDate`); a missing closing rate → the job stops with a visible error, never uses an older rate silently.
 - Gains post to `UnrealisedFxGain`, losses to `UnrealisedFxLoss` (or one `UnrealisedFx` account, per the accountant); never to the realised FX account.

@@ -28,7 +28,7 @@
 - Shift assignments carry `EffectiveFrom` / `EffectiveTo`; each shift date uses the assignment active on that date, so a mid-month change never rewrites past days.
 - Punch matching: a punch belongs to the shift whose window `[Start − EarlyWindow, End + LateWindow]` contains it; if two windows overlap, the nearest scheduled boundary wins. Punches within a dedup window of each other (default 2 minutes) collapse into the first.
 - Late minutes = first in − start, counted only when above `GraceMinutes`; whether a late arrival counts from the start or from the end of grace is a stated rule column. Early leave is symmetric. Rules have `EffectiveFrom`.
-- `AttendanceDays` is upserted per `(TenantId, EmployeeId, ShiftDate)` by a job with that `singletonKey` (`backend/reliability/background-jobs.md`); any new punch, correction, shift or holiday change enqueues the affected dates.
+- `AttendanceDays` is upserted per `(TenantId, EmployeeId, ShiftDate)` (unique) by a job with that `singletonKey` on a queue created with a `singleton` or `exclusive` policy (`backend/reliability/background-jobs.md`); any new punch, correction, shift or holiday change enqueues the affected dates.
 - Weekly off days and public holidays come from tenant calendar tables per year; a punch on a day without a shift is recorded as `WorkedOnOffDay` and routed to `domains/hr/overtime.md`.
 - Once a payroll period is approved, its days are frozen; a later correction for that period becomes a payroll adjustment in the next run (`domains/hr/payroll-runs.md`).
 - Approving corrections follows manager scope (`backend/auth/scoped-access.md`); nobody approves their own.
@@ -53,7 +53,7 @@
 | Mobile check-in from a phone whose clock is two hours off | Server receive time is used; the phone's time is stored only for diagnosis |
 | Punch from a device key of tenant A carrying an employee code that exists only in tenant B | Rejected as unknown employee; no cross-tenant lookup |
 | Data at 100×: 5,000 employees, 4 punches a day, five years | Index `(TenantId, EmployeeId, PunchedAt)`; reports read `AttendanceDays`, never raw punches; the daily job runs per tenant per date in chunks |
-| Twice / parallel: the device pushes the same batch twice at once | Unique `(TenantId, Source, ExternalId)` keeps one copy; the recompute job for each `(EmployeeId, ShiftDate)` runs once via `singletonKey` |
+| Twice / parallel: the device pushes the same batch twice at once | Unique `(TenantId, Source, ExternalId)` keeps one copy; the recompute for each `(EmployeeId, ShiftDate)` is deduplicated by `singletonKey`, and a second run upserts the same row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
