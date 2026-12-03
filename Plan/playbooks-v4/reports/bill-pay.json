@@ -1,0 +1,270 @@
+{
+ "files": [
+  {
+   "path": "domains/billing/payment-reminders.md",
+   "lines": 113,
+   "keywords": [
+    "invoice payment reminder",
+    "overdue invoice reminder",
+    "due date reminder",
+    "reminder after payment",
+    "final notice before suspension",
+    "فكر العميل بالفاتوره",
+    "تذكير بالفاتوره",
+    "فاتوره متاخره",
+    "العميل مادفعش الفاتوره",
+    "رساله تذكير بالدفع"
+   ],
+   "situation": "Remind customers to pay issued invoices before and after the due date, stop when paid, one message per customer per day"
+  },
+  {
+   "path": "domains/billing/customer-credit-balance.md",
+   "lines": 105,
+   "keywords": [
+    "customer credit balance",
+    "account credit",
+    "apply credit to next invoice",
+    "overpayment credit",
+    "goodwill credit",
+    "refund remaining balance",
+    "رصيد دائن للعميل",
+    "خصم الرصيد من الفاتوره",
+    "رصيد العميل عندنا",
+    "الرصيد اتخصم مرتين"
+   ],
+   "situation": "Customer has credit on account (downgrade, overpayment, goodwill) that must be used on the next invoice once, or refunded"
+  },
+  {
+   "path": "domains/billing/tax-inclusive-exclusive-pricing.md",
+   "lines": 101,
+   "keywords": [
+    "tax inclusive prices",
+    "prices include vat",
+    "tax exclusive prices",
+    "net vs gross price",
+    "vat rate change prices",
+    "keep gross or keep net",
+    "الاسعار شامله الضريبه",
+    "السعر قبل الضريبه",
+    "الضريبه علي السعر",
+    "تغيير نسبه الضريبه"
+   ],
+   "situation": "Decide whether prices include VAT or add it on top, extract it per line, and what happens to prices when the VAT rate changes"
+  },
+  {
+   "path": "domains/billing/multi-currency-billing.md",
+   "lines": 100,
+   "keywords": [
+    "bill in usd",
+    "multi currency billing",
+    "plan price per currency",
+    "subscription currency",
+    "usd invoice egp equivalent",
+    "currency switch subscription",
+    "فاتوره بالدولار",
+    "العميل يدفع بالدولار",
+    "اسعار الباقات بالدولار",
+    "عمله الاشتراك"
+   ],
+   "situation": "Bill some customers in USD/SAR and others in EGP: price per currency, locked subscription currency, EGP amounts on foreign invoices"
+  },
+  {
+   "path": "domains/billing/usage-invoices.md",
+   "lines": 116,
+   "keywords": [
+    "usage invoice",
+    "usage based billing tiers",
+    "graduated pricing",
+    "volume pricing",
+    "overage invoice line",
+    "minimum commitment",
+    "price per 1000 calls",
+    "فاتوره الاستهلاك",
+    "سعر الرساله",
+    "شرايح الاستهلاك",
+    "فاتوره حسب الاستخدام"
+   ],
+   "situation": "Turn a month of metered usage into invoice lines: included units, tiers, sub-piaster prices, minimums, corrections after issue"
+  },
+  {
+   "path": "domains/billing/quote-to-invoice.md",
+   "lines": 104,
+   "keywords": [
+    "quote to invoice",
+    "deposit invoice",
+    "milestone billing",
+    "advance payment invoice",
+    "proforma invoice",
+    "change order invoicing",
+    "حول عرض السعر لفاتوره",
+    "دفعه مقدمه",
+    "فاتوره مبدئيه",
+    "فواتير علي مراحل"
+   ],
+   "situation": "Invoice an accepted quote in parts (deposit, milestones, final), proformas, change orders, never billing more than the quote"
+  },
+  {
+   "path": "domains/billing/prepaid-credits.md",
+   "lines": 110,
+   "keywords": [
+    "prepaid credits",
+    "credit pack",
+    "sms credits balance",
+    "auto top up",
+    "credits expiry",
+    "credits exhausted",
+    "باقه رسائل",
+    "شحن رصيد",
+    "الرصيد خلص",
+    "رصيد مسبق الدفع"
+   ],
+   "situation": "Customers buy credits upfront and usage draws them down: expiry, running out, auto top-up, refunds of unused credits"
+  },
+  {
+   "path": "domains/billing/mrr-revenue-reports.md",
+   "lines": 103,
+   "keywords": [
+    "mrr",
+    "arr",
+    "monthly recurring revenue",
+    "churn rate",
+    "expansion mrr",
+    "net revenue retention",
+    "saas revenue report",
+    "الايراد الشهري المتكرر",
+    "معدل الالغاء",
+    "تقرير الاشتراكات"
+   ],
+   "situation": "MRR/ARR, new, expansion, contraction and churned MRR, churn and retention rates that add up month to month"
+  },
+  {
+   "path": "domains/billing/price-changes-grandfathering.md",
+   "lines": 106,
+   "keywords": [
+    "price increase existing subscribers",
+    "grandfathered price",
+    "price change notice",
+    "raise plan price",
+    "old customers keep old price",
+    "annual plan price change",
+    "زياده سعر الباقه",
+    "العملاء القدام بالسعر القديم",
+    "اشعار تغيير السعر",
+    "السعر الجديد من الشهر الجاي"
+   ],
+   "situation": "Raise a plan's price for existing subscribers with notice, keep some customers on the old price, never charge before the notice ends"
+  },
+  {
+   "path": "domains/payments-egypt/card-present-pos-terminals.md",
+   "lines": 110,
+   "keywords": [
+    "card machine pos",
+    "card terminal integration",
+    "pos card payment",
+    "softpos tap on phone",
+    "terminal batch settlement",
+    "approval code rrn",
+    "ماكينه الفيزا",
+    "ماكينه الكارت في الكاشير",
+    "الماكينه وافقت والسيستم وقع",
+    "تقفيل الماكينه اخر اليوم"
+   ],
+   "situation": "Card machine at the cashier: integrated or standalone terminal, POS froze after approval, slip entry, end-of-day batch mismatch, refunds on the terminal"
+  },
+  {
+   "path": "domains/payments-egypt/method-fees-surcharges.md",
+   "lines": 101,
+   "keywords": [
+    "payment method fees",
+    "card surcharge",
+    "gateway fee mdr",
+    "convenience fee",
+    "fee reconciliation",
+    "cod fee",
+    "رسوم الدفع بالكارت",
+    "نحمل العميل رسوم الدفع",
+    "عموله البوابه",
+    "رسوم الجيت واي"
+   ],
+   "situation": "What each payment method costs us, checking the gateway's deducted fees, and whether and how to pass a surcharge to the customer"
+  },
+  {
+   "path": "domains/payments-egypt/three-ds-failures-retries.md",
+   "lines": 112,
+   "keywords": [
+    "3d secure failed",
+    "3ds otp failed",
+    "authentication failed payment",
+    "payment retry limit",
+    "card declined retry",
+    "card testing attack",
+    "الـ otp مجاش",
+    "الدفع فشل من البنك",
+    "العميل يحاول يدفع تاني",
+    "الكارت اترفض"
+   ],
+   "situation": "3-D Secure/OTP failures, abandoned bank pages, soft vs hard declines, letting customers retry safely without double charges or card testing"
+  },
+  {
+   "path": "domains/payments-egypt/webhook-ordering-races.md",
+   "lines": 105,
+   "keywords": [
+    "webhook out of order",
+    "refund before payment webhook",
+    "failed after paid callback",
+    "payment webhook race",
+    "stale webhook event",
+    "late callback",
+    "الكول باك وصل متاخر",
+    "الريفند وصل قبل الدفع",
+    "الاوردر رجع pending",
+    "الويب هوك مش بالترتيب"
+   ],
+   "situation": "Payment callbacks arrive in the wrong order or race each other: refund before paid, failed after paid, partial refunds reversed"
+  },
+  {
+   "path": "domains/payments-egypt/multi-gateway-routing.md",
+   "lines": 119,
+   "keywords": [
+    "multiple payment gateways",
+    "gateway failover",
+    "payment routing",
+    "route by currency gateway",
+    "cheapest gateway routing",
+    "backup payment gateway",
+    "بوابتين دفع",
+    "لو paymob وقع",
+    "توزيع الدفع علي البوابات",
+    "بوابه دفع احتياطي"
+   ],
+   "situation": "Several gateways at once: which one takes each payment, failover when one is down without double charging, refunds on the original gateway"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "domains/billing/payment-methods-management",
+   "why": "Covered by domains/payments-egypt/saved-cards-tokenization.md (default card, removal, expiry, consent) and domains/saas/billing-portal.md (change card, pay each invoice manually, 409 PAYMENT_METHOD_REQUIRED, net terms); a new file would duplicate or contradict them"
+  },
+  {
+   "topic": "domains/billing/offline-payments-proof",
+   "why": "Covered by domains/payments-egypt/wallets-instapay.md (PaymentClaims, receipt upload as evidence, staff confirmation, duplicate receipts), with allocation to invoices in domains/accounting/payment-allocation.md and cheques in domains/accounting/cheques-post-dated.md"
+  },
+  {
+   "topic": "domains/payments-egypt/recurring-card-payments",
+   "why": "Covered by domains/payments-egypt/saved-cards-tokenization.md (MIT charges, recurring consent, idempotent renewal charges, expiry, authentication-required) plus domains/billing/subscriptions.md and dunning.md"
+  },
+  {
+   "topic": "domains/payments-egypt/bank-payouts",
+   "why": "Covered by domains/fintech/payouts.md (lifecycle, idempotent provider call, returns, bank-detail cooling), integrations/corporate-bank-payment-files.md (bank files, IBAN mod-97, status reports) and domains/hr/payroll-bank-files.md"
+  },
+  {
+   "topic": "domains/payments-egypt/settlement-reports",
+   "why": "Covered by domains/fintech/reconciliation.md (loading settlement reports idempotently with revisions, matching, fees, net settlement, lag window, batch to deposit), plus accounting/bank-reconciliation.md and integrations/bank-statement-formats.md"
+  }
+ ],
+ "unsure": [
+  "Legal/tax values are kept as dated settings to confirm: consumer price display incl. VAT, card surcharge legality (default off), notice period for price increases (default 30 days), VAT treatment of advance/deposit invoices and goodwill credit, EGP fields on foreign-currency e-invoices.",
+  "usage-invoices was aligned to the MeterPrices (UnitPriceMinor per PerUnits) design of the parallel new file domains/saas/usage-alerts-overages.md and extends it with tiers; if that file changes its price model, usage-invoices must follow.",
+  "multi-gateway-routing and three-ds-failures-retries add attempt statuses CreateFailed and a FailureCategory column to PaymentAttempts; gateway-checkout.md does not list them yet."
+ ]
+}
