@@ -20,7 +20,7 @@
 - Approval by a role other than the requester, recorded in the audit log; the employee cannot approve their own loan.
 - A payslip deduction line references `LoanInstallmentId`; the installment's `RecoveredMinor` moves only in the transaction that locks the run (`domains/hr/payroll-runs.md`). In a `Draft` or `Calculated` run the deduction is tentative and recalculation recreates it identically.
 - Disbursement is recorded once (`DisbursedAt`, method, reference); a disbursement through payroll is a non-taxable earning line by default, or a payment outside payroll; the owner states which.
-- Every query is tenant-filtered; employees see only their own loans.
+- Every query, UPDATE and DELETE is tenant-filtered; employees see only their own loans; a foreign loan id → 404. Edge bounds: principal 1 piaster up to the policy's maximum (never above 10^12), term 1–60 months, reason ≤ 500 chars.
 
 ### Standard — adds
 
@@ -48,7 +48,7 @@
 | Employee resigns with 5,000 outstanding, final settlement nets 3,000 | Settlement deducts 3,000; a receivable of 2,000 is recorded; no negative payslip |
 | Loan approved after the month's run was calculated | Run becomes stale; the first installment appears after recalculation, or next month per the due period |
 | Loan of another tenant's employee by id | `404` |
-| Data at 100×: thousands of active loans | Payroll loads due installments for the run's employees in one query on `(TenantId, DuePeriod, Status)` |
+| Data at 100×: 10,000 employees, 30,000 open installments | Payroll loads due installments for a chunk of employees in one query on `(TenantId, DuePeriod, Status)`; lock recovers them in one `UPDATE … FROM "PayslipLines"` on index `(TenantId, RunId)` |
 | Twice / parallel: the lock transaction retried after a timeout | Recovery is stamped with the run id; an installment already recovered by that run is skipped |
 | Twice / parallel: two clicks on "settle loan" | Idempotency key on the request (`backend/reliability/idempotency.md`) plus conditional update `WHERE "Status" = 'Active'`: one settlement |
 
@@ -64,17 +64,20 @@ export function PlanDeductions(Due: { InstallmentId: string; OpenMinor: bigint }
   })
 }
 
-export async function RecoverOnLock(Tx: TTx, TenantId: string, RunId: string, Lines: { InstallmentId: string; AmountMinor: bigint }[]) {
-  for (const L of Lines) {
-    await Tx.update(LoanInstallments)
-      .set({ RecoveredMinor: sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor}`, RecoveredByRunId: RunId })
-      .where(and(eq(LoanInstallments.TenantId, TenantId), eq(LoanInstallments.Id, L.InstallmentId), isNull(LoanInstallments.RecoveredByRunId),
-        sql`${LoanInstallments.RecoveredMinor} + ${LoanInstallments.PostponedMinor} + ${L.AmountMinor} <= ${LoanInstallments.AmountMinor}`))
-  }
+export async function RecoverOnLock(Tx: TTx, TenantId: string, RunId: string, Expected: number) {
+  const Rows = await Tx.execute(sql`
+    UPDATE "LoanInstallments" I
+    SET "RecoveredMinor" = I."RecoveredMinor" + L."AmountMinor", "RecoveredByRunId" = ${RunId}
+    FROM "PayslipLines" L
+    WHERE L."TenantId" = ${TenantId} AND L."RunId" = ${RunId} AND L."LoanInstallmentId" = I."Id"
+      AND I."TenantId" = ${TenantId} AND I."RecoveredByRunId" IS NULL
+      AND I."RecoveredMinor" + I."PostponedMinor" + L."AmountMinor" <= I."AmountMinor"
+    RETURNING I."Id"`)
+  if (Rows.length !== Expected) throw new AppError("LOAN_RECOVERY_CONFLICT", 409, { RunId })
 }
 ```
 
-`RecoverOnLock` runs inside the run's lock transaction; `RecoveredByRunId` makes a retry a no-op. Postponed remainders are inserted as new installment rows by the same transaction, and the original's `PostponedMinor` is set to the same amount, so its open amount (`AmountMinor − RecoveredMinor − PostponedMinor`) is zero and the remainder is counted once.
+`RecoverOnLock` runs inside the run's lock transaction as one set-based statement (unique `(RunId, LoanInstallmentId)` on loan lines), so 10,000 installments are one round trip, not 10,000; `Expected` is the count of loan lines on the run, and a retry after a committed lock never reaches it because the run is already `Locked`. Postponed remainders are inserted as new installment rows by the same transaction, and the original's `PostponedMinor` is set to the same amount, so its open amount (`AmountMinor − RecoveredMinor − PostponedMinor`) is zero and the remainder is counted once.
 
 ## Verify
 

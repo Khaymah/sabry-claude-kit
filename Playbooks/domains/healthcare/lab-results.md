@@ -20,7 +20,8 @@
 - `LabOrders` → `LabOrderTests(TestId, snapshot TestName, Status)` → `LabResults(OrderTestId, AnalyteCode, ValueText, ValueNumeric numeric null, Unit, RefLow, RefHigh, RefText, Flag, Version, IsCurrent)`.
 - Keep the value as reported: `"<0.5"`, `">1000"`, `"Positive"`, `"1+"` go to `ValueText`; `ValueNumeric` is set only when the text is a plain number. Never coerce `"<0.5"` to `0.5`.
 - Never convert units silently (mg/dL vs mmol/L). The unit is stored with each value; a conversion, if any, is a separate displayed value with its factor.
-- Arabic-Indic digits and `٫` normalised at the edge before parsing.
+- Arabic-Indic digits and `٫` normalised at the edge before parsing. Bounds at the edge: `ValueText` 1–64 chars, `AnalyteCode` ≤ 32 from the tenant's catalog, amendment `Reason` 3–500 chars, `BaseVersion` a positive integer; a `ValueNumeric` that is not finite is null.
+- Ids (order, test, result) are looked up with `TenantId` and, for portal users, the caller's `PatientId` in the same `WHERE`; a foreign id → 404, never 403 or the result.
 
 ### Standard — adds
 
@@ -28,7 +29,7 @@
 - Reference ranges live in `ReferenceRanges(AnalyteCode, Sex, AgeFromDays, AgeToDays, Low, High, Unit, ValidFrom)`; the matching row is copied onto the result when entered, using the patient's age in days on the **collection** date. Later range edits never change past results.
 - `Flag` (`L`, `H`, `LL`, `HH`, `N`, or `A` for abnormal text) is computed server-side from the numeric value and the snapshot range; the client never sends it.
 - Release to `Final` needs a user with `Lab.Verify` other than the one who entered (four-eyes), unless the owner disables it for a one-person lab.
-- Amendment: insert version N+1 with `IsCurrent = true`, set the previous `IsCurrent = false` in the same transaction (partial unique index on `(OrderTestId, AnalyteCode) WHERE "IsCurrent"`), require a reason, set the test `Amended`, and enqueue a notification to the ordering doctor and to the patient if they had access.
+- Amendment: insert version N+1 with `IsCurrent = true`, set the previous `IsCurrent = false` in the same transaction (partial unique index on `(TenantId, OrderTestId, AnalyteCode) WHERE "IsCurrent"`), require a reason, set the test `Amended`, and enqueue a notification to the ordering doctor and to the patient if they had access.
 - Printed reports show "Amended" with the date and the previous value on request.
 
 ### Advanced — adds
@@ -49,7 +50,8 @@
 | Result amended after the patient saw it in the portal | New version current; patient and doctor notified once; the old value is visible as amended |
 | Result entry for a test cancelled at collection | 409 `TEST_CANCELLED` |
 | The same person enters and verifies | 403 `VERIFY_SELF` when four-eyes is on |
-| Data at 100×: 50M result rows | Patient history reads `(TenantId, PatientId, CollectedAt)` and `WHERE "IsCurrent"`; trend charts read one analyte by `(PatientId, AnalyteCode, CollectedAt)` |
+| Portal patient requests `/results/:id` of another patient or tenant | 404 `NOT_FOUND`; the lookup carries `TenantId` and the caller's `PatientId` |
+| Data at 100×: 50M result rows, 200 history reads/s | `LabResults` carries denormalised `PatientId` and `CollectedAt`; history reads partial index `(TenantId, PatientId, CollectedAt DESC) WHERE "IsCurrent"`, trend reads `(TenantId, PatientId, AnalyteCode, CollectedAt DESC) WHERE "IsCurrent"`, both keyset-paginated, 50 rows per page |
 | Twice / parallel: two technicians amend the same result | Partial unique index on current rows plus a lock on the order test: the second gets 409 `RESULT_CHANGED` with the latest version |
 | Twice / parallel: analyzer re-sends the same message | Unique `(InstrumentId, InstrumentResultId)`: the duplicate is acknowledged and ignored |
 
@@ -59,6 +61,7 @@
 export function ComputeFlag(Value: string | null, Low: string | null, High: string | null): string | null {
   if (Value === null || Low === null || High === null) return null
   const [V, L, H] = [Number(Value), Number(Low), Number(High)]
+  if (!Number.isFinite(V) || !Number.isFinite(L) || !Number.isFinite(H)) return null
   if (V < L) return "L"
   if (V > H) return "H"
   return "N"

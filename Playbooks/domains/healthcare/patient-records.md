@@ -20,7 +20,8 @@ Health data is sensitive: a production system storing clinical notes starts at S
 
 - Every query filters by `TenantId` (`backend/data/multi-tenancy.md`) and goes through the permission and ownership checks of `backend/auth/rbac.md`; a patient id from another tenant is 404.
 - Demographics (name, phone, national id) and clinical data (notes, diagnoses, prescriptions, results) are separate tables with separate permissions: reception reads the first, not the second.
-- Clinical entries are never `UPDATE`d or deleted after signing; no soft delete either.
+- Clinical entries are never `UPDATE`d or deleted after signing; no soft delete either. Writing (draft, sign, correct) needs `Records.Write` checked on the server, not only hidden in the UI.
+- Drafts are visible to their author only: clinical lists return `Status = 'Signed'` rows. Lists are keyset-paginated (50 per page), never the whole file in one response.
 - National id and phone handling: `security/personal-data.md` (normalise, keyed hash for search, encrypt).
 
 ### Standard — adds
@@ -53,30 +54,36 @@ Health data is sensitive: a production system storing clinical notes starts at S
 | The author saves the same draft from two tabs | `UPDATE … WHERE "Version" = $v`: the second save gets `409 EDIT_CONFLICT` with the current draft; another doctor saving it gets 403 (drafts are author-only) |
 | Old free-text notes imported from paper or a previous system | Imported as signed entries with `AuthorId` = the importing user and `Kind = 'Imported'`, dated with their original date |
 | Export of a patient's full file | Runs as a job, logged as one `Export` action with the requester, delivered by private expiring link |
-| Data at 100×: access log with hundreds of millions of rows | Partitioned by month; queries by `(TenantId, PatientId, At)` or `(TenantId, UserId, At)`; never unbounded |
+| Data at 100×: access log with hundreds of millions of rows, a patient with 5,000 entries | Log partitioned by month, queried by `(TenantId, PatientId, At)` or `(TenantId, UserId, At)`; entries page 50 at a time on index `(TenantId, PatientId, SignedAt DESC, Id DESC) WHERE "Status" = 'Signed'`; the access check runs once per request on the patient row, not per entry |
 | Twice / parallel: "sign" clicked twice | Conditional update on `Status = 'Draft'`: the first signs, the second affects 0 rows and returns the signed entry |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export const CanReadClinical = (Ctx: TCtx, PatientIdCol: AnyColumn) => or(
-  inArray(sql`(SELECT "BranchId" FROM "Patients" P WHERE P."Id" = ${PatientIdCol})`, Ctx.BranchIds),
+  exists(db.select({ X: sql`1` }).from(Patients).where(and(eq(Patients.TenantId, Ctx.TenantId), eq(Patients.Id, PatientIdCol), inArray(Patients.BranchId, Ctx.BranchIds)))),
   exists(db.select({ X: sql`1` }).from(Visits).where(and(eq(Visits.TenantId, Ctx.TenantId), eq(Visits.PatientId, PatientIdCol), eq(Visits.DoctorId, Ctx.UserId)))),
 )
 
-export async function ReadEntries(Ctx: TCtx, PatientId: string) {
+export async function ReadEntries(Ctx: TCtx, PatientId: string, Before?: { SignedAt: Date; Id: string }) {
   RequirePermission(Ctx, "Records.Read")
   return db.transaction(async (Tx) => {
-    const Rows = await Tx.select().from(ClinicalEntries)
-      .where(and(eq(ClinicalEntries.TenantId, Ctx.TenantId), eq(ClinicalEntries.PatientId, PatientId), CanReadClinical(Ctx, ClinicalEntries.PatientId)))
-      .orderBy(desc(ClinicalEntries.SignedAt))
-    if (!Rows.length && !(await PatientVisible(Tx, Ctx, PatientId))) throw new AppError("NOT_FOUND", 404)
+    const [Patient] = await Tx.select({ Id: Patients.Id }).from(Patients)
+      .where(and(eq(Patients.TenantId, Ctx.TenantId), eq(Patients.Id, PatientId), CanReadClinical(Ctx, Patients.Id)))
+    if (!Patient) throw new AppError("NOT_FOUND", 404)
+    const Rows = await Tx.select({ Id: ClinicalEntries.Id, Kind: ClinicalEntries.Kind, Body: ClinicalEntries.Body, AuthorId: ClinicalEntries.AuthorId, SignedAt: ClinicalEntries.SignedAt, CorrectsEntryId: ClinicalEntries.CorrectsEntryId })
+      .from(ClinicalEntries)
+      .where(and(eq(ClinicalEntries.TenantId, Ctx.TenantId), eq(ClinicalEntries.PatientId, PatientId), eq(ClinicalEntries.Status, "Signed"),
+        Before ? sql`(${ClinicalEntries.SignedAt}, ${ClinicalEntries.Id}) < (${Before.SignedAt}, ${Before.Id})` : undefined))
+      .orderBy(desc(ClinicalEntries.SignedAt), desc(ClinicalEntries.Id)).limit(50)
     await Tx.insert(RecordAccessLogs).values({ TenantId: Ctx.TenantId, PatientId, UserId: Ctx.UserId, Action: "ReadEntries", RequestId: Ctx.RequestId })
     return Rows
   })
 }
 
 export async function CorrectEntry(Ctx: TCtx, EntryId: string, Body: string, Reason: string) {
+  RequirePermission(Ctx, "Records.Write")
+  if (Body.length < 1 || Body.length > 20_000 || Reason.length < 3 || Reason.length > 500) throw new AppError("INVALID_INPUT", 400)
   const Original = await GetReadableEntry(Ctx, EntryId)
   if (Original.Status !== "Signed") throw new AppError("ENTRY_NOT_SIGNED", 409)
   const [Row] = await db.insert(ClinicalEntries).values({
@@ -87,7 +94,7 @@ export async function CorrectEntry(Ctx: TCtx, EntryId: string, Body: string, Rea
 }
 ```
 
-Revoke `UPDATE, DELETE` on `ClinicalEntries` (except the draft path, through a `Status = 'Draft'` policy or trigger) and on `RecordAccessLogs` from the app's database role.
+The access predicate runs once on the patient row, so the entry query is a plain index range scan. Revoke `UPDATE, DELETE` on `ClinicalEntries` (except the draft path, through a `Status = 'Draft'` policy or trigger) and on `RecordAccessLogs` from the app's database role.
 
 Other stacks: same predicate as a query scope; same rule for the log insert in the request's transaction.
 

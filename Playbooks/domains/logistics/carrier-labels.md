@@ -20,7 +20,8 @@
 - One active shipment per order package: partial unique index `(PackageId) WHERE "Status" NOT IN ('Cancelled', 'Failed')`.
 - Send our `Shipments.Id` as the carrier's reference or idempotency field (an order with several packages has several shipments, so it replaces the `OrderId` reference of `domains/commerce/shipping.md`; a project that already sends `OrderId` with one shipment per order keeps it); store the carrier's tracking number in a unique `(Carrier, TrackingNumber)` column.
 - Label files are fetched once and stored in private storage (`backend/files/uploads.md`); reprints serve the stored file, they never create a new label.
-- Carrier API keys live in secrets per tenant (`security/secrets.md`), never in the shipment row or logs.
+- Carrier API keys live in secrets per tenant (`security/secrets.md`), never in the shipment row, logs or error bodies; carrier error messages are stored after stripping auth headers and the address payload.
+- Every query and UPDATE on `Shipments` carries `TenantId`; create, cancel and reprint check the staff permission on the server, and a shipment or package id of another tenant → 404. Labels download through a short-lived signed URL minted after that check.
 
 ### Standard — adds
 
@@ -51,7 +52,8 @@
 | Label PDF URL from the carrier expires after 24 h | Already stored at creation; reprint reads our copy |
 | Webhook arrives before our job stored the tracking number | Event stored as orphan by tracking number; matched when the job writes it (`domains/commerce/shipping.md`) |
 | Carrier down for an hour during a sale | Jobs back off; with Advanced failover, unpicked shipments switch carrier only if no label exists at the first |
-| Data at 100×: 50k labels in a morning run | Jobs with concurrency below the carrier's rate limit; run progress from counts, never one request creating all labels |
+| Staff of tenant A requests `/shipments/:id/label` with tenant B's id | `404`; no carrier call, no signed URL |
+| Data at 100×: 50k labels in a morning run (≈14/s for an hour) | One job per shipment, queue concurrency set below the carrier's rate limit (e.g. 10 in flight); run progress from one `COUNT … GROUP BY "Status"` on index `(TenantId, RunId, Status)`, never one request creating all labels; polling reads silent shipments by partial index `(Carrier, LastEventAt) WHERE "Status" NOT IN ('Delivered', 'Cancelled', 'Failed')` |
 | Twice / parallel: the create job runs again after a worker crash, or is enqueued twice | `singletonKey = ShipmentId` keeps one job active; the rerun finds `Creating`, looks the reference up at the carrier first, and adopts the label if it exists |
 
 ## Example — Standard, Bun + Hono + Drizzle

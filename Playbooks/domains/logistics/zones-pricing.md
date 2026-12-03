@@ -19,6 +19,8 @@
 - Amounts follow `backend/data/money.md`: integer minor units (`bigint`) plus currency; distances in meters and weights in grams as integers, never floats in km or kg.
 - The client sends addresses or coordinates, never a price; the server prices, and any price field in the request is ignored.
 - A pickup or drop point outside every zone is `409 OUT_OF_SERVICE_AREA` (default code; keep the project's), never a zero or default fee.
+- Edge bounds: latitude −90..90 and longitude −180..180 (and inside the tenant's service bounding box), grams 1–1,000,000, dimensions 1–300 cm, COD amount 0 to 10^9 piasters; anything else is 400.
+- The quote endpoint is rate limited per customer and IP (each call may hit a paid maps API); quotes carry `TenantId` and `CustomerId`, and booking accepts a quote id only when both match the caller, else 404.
 - The booking stores `DeliveryFeeMinor`, the itemised `PriceLines` (base, distance, weight, surcharges, COD fee, VAT) and the `RateVersionId` used.
 
 ### Standard — adds
@@ -50,7 +52,9 @@
 | Request body includes `"Fee": 0` | Ignored; server price used |
 | Weight `0` or negative, or a 2,000 kg parcel on a bike service | `400` for invalid input; over the service maximum → `409 OVER_SERVICE_LIMIT` |
 | Admin edits a rate in a published version | Refused; must create a new version; booked deliveries unchanged |
-| Data at 100×: 1M quotes per day | Quotes expire and are purged by a daily job after 7 days; pricing is pure CPU plus one cached rate lookup per version |
+| Customer books with a quote id issued to another customer or tenant | `404`; the quote lookup filters `TenantId` and `CustomerId` |
+| A script calls the quote endpoint 10,000 times a minute | Rate limit answers `429` after the per-customer budget; the maps provider is called only on a cache miss per (origin cell, destination cell) |
+| Data at 100×: 1M quotes per day (≈12/s) | Quotes are one insert each, read by primary key at booking; purged daily in batches of 10,000 by index `(ExpiresAt)` after 7 days; pricing is pure CPU plus one cached rate lookup per version |
 | Twice / parallel: the app books the same quote twice | Unique `(QuoteId)` on bookings; the second returns the existing booking (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle

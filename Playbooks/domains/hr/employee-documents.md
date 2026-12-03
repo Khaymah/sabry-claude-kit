@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - `DocumentTypes (TenantId, Name, RequiresExpiry, ReminderOffsetsDays int[], Sensitivity)` and `EmployeeDocuments (TenantId, EmployeeId, TypeId, NumberEncrypted, NumberHash, IssueDate, ExpiryDate, FileKey, Version, IsCurrent)`; expiry and issue are `date` columns.
-- Partial unique index `(EmployeeId, TypeId) WHERE "IsCurrent"`: one current version per type. A renewal inserts the new version and clears the old one's flag in one transaction; old versions stay.
-- Files are in private storage (`backend/files/uploads.md`), downloaded only through a signed URL valid for minutes, issued after the access check. Never a public link, never the file key in a list response.
+- Partial unique index `(TenantId, EmployeeId, TypeId) WHERE "IsCurrent"`: one current version per type. A renewal inserts the new version and clears the old one's flag in one transaction; old versions stay.
+- Files are in private storage (`backend/files/uploads.md`, type allow-list and size cap, e.g. PDF/JPEG/PNG ≤ 10 MB), downloaded only through a signed URL valid for minutes, issued after the access check. Never a public link, never the file key in a list response.
 - Document numbers (national ID, passport) are encrypted with a keyed hash for lookup (`security/personal-data.md`); national ID parsing follows `domains/egypt/national-id.md`.
 - Access: the employee sees their own documents; managers see only the types marked visible to managers (never medical); HR by scope (`backend/auth/scoped-access.md`). Another tenant's or another scope's document id → `404`.
 - Every file download and full-number view is written to the audit log with the reason (`backend/data/audit-log.md`).
@@ -49,35 +49,40 @@
 | A manager requests a medical certificate of their team member | `404` (type not visible to managers) |
 | A forwarded download link opened an hour later | Expired; a new link requires a fresh access check |
 | Employee terminated | Reminders stop; documents follow the retention rule |
-| Data at 100×: 50,000 current documents | Partial index `(TenantId, ExpiryDate) WHERE "IsCurrent"`; the job scans only a window of dates |
+| Data at 100×: 500,000 current documents across tenants, ~2,000 due a day | Partial index `(TenantId, ExpiryDate) WHERE "IsCurrent"` range-scanned with `BETWEEN today − 1 AND today + MaxOffset`; one `INSERT … SELECT … ON CONFLICT DO NOTHING RETURNING` and one batched enqueue, no per-row round trip |
+| Employee changes the document id in a download request to a colleague's | `404`; the lookup carries `TenantId` and the caller's scope; no signed URL is minted |
 | Twice / parallel: the reminder job runs twice at midnight | Unique reminder key: one notification |
 | Twice / parallel: two HR users upload a renewal of the same document | Partial unique index: one becomes current, the other gets `409` and is kept as a draft or rejected |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```sql
-CREATE UNIQUE INDEX "EmployeeDocumentsCurrent" ON "EmployeeDocuments" ("EmployeeId", "TypeId") WHERE "IsCurrent";
+CREATE UNIQUE INDEX "EmployeeDocumentsCurrent" ON "EmployeeDocuments" ("TenantId", "EmployeeId", "TypeId") WHERE "IsCurrent";
 CREATE INDEX "EmployeeDocumentsExpiry" ON "EmployeeDocuments" ("TenantId", "ExpiryDate") WHERE "IsCurrent";
 ```
 
 ```ts
-export async function QueueDueReminders(TenantId: string, Today: string) {
-  const Due = await db.execute<{ DocumentId: string; OffsetDays: number; ExpiryDate: string }>(sql`
-    SELECT D."Id" AS "DocumentId", MIN(O) AS "OffsetDays", D."ExpiryDate"
-    FROM "EmployeeDocuments" D
-    JOIN "DocumentTypes" T ON T."Id" = D."TypeId" AND T."TenantId" = D."TenantId"
-    JOIN "Employees" E ON E."Id" = D."EmployeeId" AND E."TenantId" = D."TenantId" AND E."Status" = 'Active'
-    CROSS JOIN LATERAL unnest(T."ReminderOffsetsDays") AS O
-    WHERE D."TenantId" = ${TenantId} AND D."IsCurrent" AND D."ExpiryDate" - ${Today}::date <= O AND D."ExpiryDate" >= ${Today}::date - 1
-    GROUP BY D."Id", D."ExpiryDate"`)
-  for (const R of Due) {
-    const [Inserted] = await db.insert(DocumentReminders).values({ TenantId, ...R }).onConflictDoNothing().returning()
-    if (Inserted) await Boss.send("NotifyDocumentExpiry", { DocumentId: R.DocumentId, OffsetDays: R.OffsetDays })
-  }
+export async function QueueDueReminders(TenantId: string, Today: string, MaxOffset: number) {
+  await db.transaction(async (Tx) => {
+    const Due = await Tx.execute<{ DocumentId: string; OffsetDays: number }>(sql`
+      INSERT INTO "DocumentReminders" ("TenantId", "DocumentId", "OffsetDays", "ExpiryDate")
+      SELECT D."TenantId", D."Id", MIN(O), D."ExpiryDate"
+      FROM "EmployeeDocuments" D
+      JOIN "DocumentTypes" T ON T."Id" = D."TypeId" AND T."TenantId" = D."TenantId"
+      JOIN "Employees" E ON E."Id" = D."EmployeeId" AND E."TenantId" = D."TenantId" AND E."Status" = 'Active'
+      CROSS JOIN LATERAL unnest(T."ReminderOffsetsDays") AS O
+      WHERE D."TenantId" = ${TenantId} AND D."IsCurrent"
+        AND D."ExpiryDate" BETWEEN ${Today}::date - 1 AND ${Today}::date + ${MaxOffset}::int
+        AND D."ExpiryDate" - ${Today}::date <= O
+      GROUP BY D."TenantId", D."Id", D."ExpiryDate"
+      ON CONFLICT DO NOTHING
+      RETURNING "DocumentId", "OffsetDays"`)
+    await EnqueueMany(Tx, Due.map((R) => ({ Name: "NotifyDocumentExpiry", Data: { TenantId, ...R } })))
+  })
 }
 ```
 
-`MIN(O)` picks the nearest passed offset, so a job that missed days sends one reminder, not a burst. The scheduler runs it per tenant with that tenant's local date.
+`MIN(O)` picks the nearest passed offset, so a job that missed days sends one reminder, not a burst. `MaxOffset` is the tenant's largest offset, so the date range uses the partial expiry index. One statement inserts and returns only new reminders; `EnqueueMany` writes outbox rows in the same transaction, so a crash never loses or doubles one. The scheduler runs it per tenant with that tenant's local date.
 
 ## Verify
 

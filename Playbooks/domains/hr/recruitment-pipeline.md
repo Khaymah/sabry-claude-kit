@@ -19,14 +19,14 @@
 - `Candidates (TenantId, FullName, EmailNormalized, Phone)` with a partial unique index `(TenantId, EmailNormalized)` where not null and not deleted; email is lowercased and trimmed, phone is E.164 (`domains/egypt/phone-numbers.md`). Phones repeat inside families, so a phone match is a duplicate suggestion; a unique `(TenantId, Phone)` exists only if the owner chooses it.
 - `Applications (TenantId, CandidateId, JobId, StageId, Status, Version)` unique `(CandidateId, JobId)`: applying twice to one job returns the existing application.
 - A stage move is a conditional update on `Version` plus an append-only `ApplicationEvents` row (from, to, actor, reason, time). Terminal statuses (`Rejected`, `Withdrawn`, `Hired`) need an explicit reopen event.
-- The public apply form is rate limited (`backend/reliability/rate-limit.md`), CV files go through `backend/files/uploads.md` into private storage, and are served by short signed URLs.
-- Candidate data is personal data (`security/personal-data.md`): recruiters see candidates of their tenant and their jobs only.
+- The public apply form is rate limited (`backend/reliability/rate-limit.md`) and bounded at the edge (name ≤ 120 chars, email ≤ 254, cover note ≤ 5,000, one CV of PDF/DOCX ≤ 5 MB checked by magic bytes); CV files go through `backend/files/uploads.md` into private storage, and are served by short signed URLs.
+- Candidate data is personal data (`security/personal-data.md`): recruiters see candidates of their tenant and their jobs only; the job scope is in every query's and every stage move's `WHERE`, and a foreign application, candidate or stage id → 404. The target stage must belong to the application's own job.
 
 ### Standard — adds
 
 - Soft duplicates (same normalised name, different contacts) are suggestions shown to the recruiter, never merged automatically. A merge moves applications and events to the surviving row in one transaction, locking both candidates ordered by `Id`.
 - Offers: `Offers (TenantId, ApplicationId, CandidateId, Version, SalaryMinor, Currency, StartDate, ExpiresAt, Status)`; approvers are chosen by policy bands on salary and grade; the requester cannot approve; any edit to an approved offer creates version n+1 and resets approvals.
-- An offer is sent only when `Approved` and not expired; acceptance is a single-use signed token checked against `ExpiresAt` in Africa/Cairo.
+- An offer is sent only when `Approved` and not expired; acceptance is a single-use random token (≥ 128 bits from `crypto.randomBytes`), stored only as its SHA-256 hash and looked up by that hash, checked against `ExpiresAt` in Africa/Cairo; the token never appears in logs.
 - Acceptance, the application's move to `Hired` and the employee row are one transaction; unique `Employees.CandidateId` makes a replay return the same employee.
 - Rejected candidates' data is kept for the retention period the owner states, then anonymised by a job (`backend/data/data-retention.md`); consent to keep a CV for future roles is recorded with a date.
 
@@ -48,20 +48,25 @@
 | Candidate opens the acceptance link after `ExpiresAt` | `410` (or the project's code); the offer stays unaccepted |
 | Candidate asks for their data to be deleted | Personal fields anonymised, CV files deleted; counts and stage history kept without identity |
 | Two recruiters merge the same pair in opposite directions at once | Both lock in `Id` order; the second sees one candidate already merged and gets `409` |
-| Data at 100×: 100,000 applicants for a mass hiring | Board and lists paginated, search on a normalised column (`backend/data/search.md`), CV parsing in a job |
+| Recruiter moves an application to a `StageId` of another job or tenant | `409 APPLICATION_EDIT_CONFLICT`, no event: the stage must exist for the application's job in the tenant |
+| Recruiter opens an application id of a job they are not assigned to | `404` |
+| Data at 100×: 100,000 applicants for a mass hiring, 50 applies/s at peak | Board columns keyset-paginated 50 per stage on `(TenantId, JobId, StageId, UpdatedAt DESC, Id)`, counts per stage from one `GROUP BY`; search on a normalised column (`backend/data/search.md`); CV parsing in a job |
 | Twice / parallel: candidate double-clicks "accept" | One employee row (unique `CandidateId`), the second request returns it |
 | Twice / parallel: two offers accepted for a job with one opening (Advanced) | Conditional increment: one fills it, the other `409` pending an override |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function MoveStage(TenantId: string, ApplicationId: string, Version: number, FromStageId: string, ToStageId: string, ActorId: string, Reason?: string) {
+export async function MoveStage(Ctx: TCtx, ApplicationId: string, Version: number, FromStageId: string, ToStageId: string, Reason?: string) {
+  if (Reason && Reason.length > 500) throw new AppError("REASON_TOO_LONG", 400)
   return db.transaction(async (Tx) => {
     const [App] = await Tx.update(Applications).set({ StageId: ToStageId, Version: sql`${Applications.Version} + 1` })
-      .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, TenantId), eq(Applications.Version, Version), eq(Applications.StageId, FromStageId), eq(Applications.Status, "Active")))
+      .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, Ctx.TenantId), inArray(Applications.JobId, Ctx.JobIds),
+        eq(Applications.Version, Version), eq(Applications.StageId, FromStageId), eq(Applications.Status, "Active"),
+        sql`EXISTS (SELECT 1 FROM "JobStages" S WHERE S."Id" = ${ToStageId} AND S."TenantId" = ${Ctx.TenantId} AND S."JobId" = ${Applications.JobId})`))
       .returning()
     if (!App) throw new AppError("APPLICATION_EDIT_CONFLICT", 409)
-    await Tx.insert(ApplicationEvents).values({ TenantId, ApplicationId, FromStageId, ToStageId, ActorId, Reason })
+    await Tx.insert(ApplicationEvents).values({ TenantId: Ctx.TenantId, ApplicationId, FromStageId, ToStageId, ActorId: Ctx.UserId, Reason })
     return App
   })
 }
@@ -80,7 +85,7 @@ export async function AcceptOffer(TenantId: string, OfferId: string) {
 }
 ```
 
-`ExistingEmployeeOrThrow` returns the employee for an already-accepted offer and throws the expired or not-sent error otherwise.
+`AcceptOffer` is called after the token hash resolved `TenantId` and `OfferId`; the client never sends either. `ExistingEmployeeOrThrow` returns the employee for an already-accepted offer and throws the expired or not-sent error otherwise.
 
 ## Verify
 

@@ -16,7 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Money follows `backend/data/money.md`: `bigint` minor units, one currency per ledger.
+- Money follows `backend/data/money.md`: `bigint` minor units, one currency per ledger; amounts from the app are integers 0 to 10^8 piasters, sent as strings.
+- Every query and UPDATE carries `TenantId`; a driver sees only his own ledger, a cashier only his hub's drivers.
 - The amount to collect is `Deliveries.CodAmountMinor` set by the server at booking; the driver app confirms the collected amount, it never sets what was due.
 - Collection inserts `DriverCashEntries(DriverId, Kind = 'Collected', AmountMinor, DeliveryId)` in the same transaction as `Delivered`, with unique `(DeliveryId, Kind)` so a retried delivery call never counts the cash twice.
 - The driver's cash in hand is the cached `Drivers.CashInHandMinor`, changed only by relative updates in the same transaction as its entry (`backend/data/money.md` Advanced).
@@ -51,34 +52,39 @@
 | Cashier confirms the same handover twice (double click) | Guarded `UPDATE … WHERE "Status" = 'Counting'`; the second gets `409` or the existing result, no second entries |
 | Amount typed as `"٣٥٠"` in the driver app | Normalised at the edge; amount different from due → partial collection flow with a reason, not a silent accept |
 | Driver leaves the company with an open balance | Offboarding blocked until cash in hand is zero or a supervisor records the write-off |
-| Data at 100×: 5k drivers, 200k collections per day | Index `(DriverId, HandoverId)` for open collections; cash in hand from the cached column; full sums only in the nightly check |
+| Cashier of hub A confirms a handover of hub B, or a driver calls confirm on his own handover | No row matches the guarded `UPDATE`: `409 HANDOVER_NOT_OPEN`, no entries; a handover id of another tenant reads as `404` on `GET` |
+| Data at 100×: 5k drivers, 200k collections per day (≈70M entries a year) | Open collections read by partial index `(TenantId, DriverId) WHERE "HandoverId" IS NULL AND "Kind" = 'Collected'`; cash in hand from the cached column; full sums only in the nightly check, one `GROUP BY "DriverId"` per tenant |
 | Twice / parallel: two cashiers count the same driver at two hubs | One open handover per driver (partial unique index on `DriverId WHERE Status = 'Counting'`); the second gets `409 HANDOVER_IN_PROGRESS` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ConfirmHandover(TenantId: string, HandoverId: string, CashierId: string, CountedMinor: bigint) {
-  if (CountedMinor < 0n) throw new AppError("INVALID_AMOUNT", 400)
+export async function ConfirmHandover(Ctx: TCtx, HandoverId: string, CountedMinor: bigint) {
+  if (CountedMinor < 0n || CountedMinor > 100_000_000n) throw new AppError("INVALID_AMOUNT", 400)
+  RequirePermission(Ctx, "Cash.ConfirmHandover")
   return db.transaction(async (Tx) => {
-    const [H] = await Tx.update(CashHandovers).set({ Status: "Confirmed", CountedMinor, CashierId })
-      .where(and(eq(CashHandovers.Id, HandoverId), eq(CashHandovers.TenantId, TenantId), eq(CashHandovers.Status, "Counting")))
+    const [H] = await Tx.update(CashHandovers).set({ Status: "Confirmed", CountedMinor, CashierId: Ctx.UserId })
+      .where(and(eq(CashHandovers.Id, HandoverId), eq(CashHandovers.TenantId, Ctx.TenantId), inArray(CashHandovers.HubId, Ctx.HubIds),
+        ne(CashHandovers.DriverId, Ctx.UserId), eq(CashHandovers.Status, "Counting")))
       .returning()
     if (!H) throw new AppError("HANDOVER_NOT_OPEN", 409)
+    const Stamped = await Tx.update(DriverCashEntries).set({ HandoverId: H.Id })
+      .where(and(eq(DriverCashEntries.TenantId, Ctx.TenantId), eq(DriverCashEntries.DriverId, H.DriverId), eq(DriverCashEntries.Kind, "Collected"), inArray(DriverCashEntries.Id, H.CollectionIds), isNull(DriverCashEntries.HandoverId)))
+      .returning({ Id: DriverCashEntries.Id })
+    if (Stamped.length !== H.CollectionIds.length) throw new AppError("HANDOVER_STALE", 409)
     const Diff = CountedMinor - H.ExpectedMinor
     const Entries = [{ Kind: "HandedOver", AmountMinor: -CountedMinor }]
     if (Diff < 0n) Entries.push({ Kind: "Shortage", AmountMinor: Diff })
     if (Diff > 0n) Entries.push({ Kind: "Overage", AmountMinor: Diff })
-    await Tx.insert(DriverCashEntries).values(Entries.map((E) => ({ TenantId, DriverId: H.DriverId, HandoverId: H.Id, ...E })))
+    await Tx.insert(DriverCashEntries).values(Entries.map((E) => ({ TenantId: Ctx.TenantId, DriverId: H.DriverId, HandoverId: H.Id, ...E })))
     await Tx.update(Drivers).set({ CashInHandMinor: sql`${Drivers.CashInHandMinor} - ${H.ExpectedMinor}` })
-      .where(and(eq(Drivers.Id, H.DriverId), eq(Drivers.TenantId, TenantId)))
-    await Tx.update(DriverCashEntries).set({ HandoverId: H.Id })
-      .where(and(eq(DriverCashEntries.TenantId, TenantId), eq(DriverCashEntries.DriverId, H.DriverId), eq(DriverCashEntries.Kind, "Collected"), inArray(DriverCashEntries.Id, H.CollectionIds), isNull(DriverCashEntries.HandoverId)))
+      .where(and(eq(Drivers.Id, H.DriverId), eq(Drivers.TenantId, Ctx.TenantId)))
     return H
   })
 }
 ```
 
-Sign convention: `Collected` is positive (cash with the driver), `HandedOver` negative; `Shortage` is negative because the driver owes it, so cash in hand drops by the expected amount and the shortage lives as an open receivable. `CollectionIds` was fixed when counting started.
+Sign convention: `Collected` is positive (cash with the driver), `HandedOver` negative; `Shortage` is negative because the driver owes it, so cash in hand drops by the expected amount and the shortage lives as an open receivable. `CollectionIds` was fixed when counting started; stamping them first and comparing the count means a collection already settled elsewhere rolls the confirm back (`409 HANDOVER_STALE`) instead of closing a wrong expected sum. A cashier outside the handover's hub, or the driver himself, matches no row.
 
 Other stacks: any ledger works; keep the unique `(DeliveryId, Kind)` and the guarded handover status.
 

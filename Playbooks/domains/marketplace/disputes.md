@@ -19,6 +19,7 @@
 - One open dispute per vendor order: partial unique index `(VendorOrderId) WHERE "Status" NOT IN ('Resolved', 'Withdrawn')`.
 - Only the buyer of that order opens it, within the dispute window (default 30 Cairo days after delivery or after the promised date for non-delivery); the vendor and staff see it through tenant and role filters (`backend/auth/rbac.md`).
 - The disputed amount is validated: positive integer minor units, not more than what is still refundable on that vendor order (`backend/data/money.md`); a malformed or non-positive amount is `400`, more than refundable is `409 AMOUNT_EXCEEDS_REFUNDABLE` (default codes; keep the project's).
+- Every query and UPDATE carries `TenantId`; a buyer sees only disputes on his orders, a vendor only those on his vendor orders (ids from the session); anyone else's dispute id → 404. Resolving needs a server-checked staff permission. Notes ≤ 2,000 chars, at most 10 evidence files of ≤ 10 MB each.
 - Refunds from a dispute go through the same refund function as returns, with the payment row locked, so a return and a dispute on the same order cannot together refund more than was paid.
 
 ### Standard — adds
@@ -49,13 +50,16 @@
 | Buyer withdraws while staff are resolving | Whichever guarded update commits first wins; the other gets `409 DISPUTE_STATE_CHANGED` |
 | Chargeback arrives for an order already refunded through a dispute | Linked to the dispute; evidence of the refund sent to the gateway; no second refund |
 | Deadline falls on a Friday or Eid | Counted in calendar days by default; business days only if the owner set it, using the holiday table |
-| Data at 100×: 100k open disputes | Deadline job reads by index `(Status, RespondBy)` in pages; holds summed per vendor by index |
+| Vendor B opens `/disputes/:id` of a dispute against vendor A | `404`; the lookup carries `TenantId` and the session's `VendorId` |
+| Data at 100×: 100k open disputes | Deadline job reads partial index `(RespondBy) WHERE "Status" IN ('AwaitingVendor', 'AwaitingBuyer')` in pages of 500, each escalation its own guarded update; active holds summed per vendor on partial index `(TenantId, VendorId) WHERE "ReleasedAt" IS NULL` |
 | Twice / parallel: buyer double-clicks "open dispute" | Partial unique index: one dispute, one hold; the second request returns the existing dispute |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ResolveDispute(TenantId: string, StaffId: string, DisputeId: string, Outcome: TOutcome) {
+export async function ResolveDispute(Ctx: TCtx, DisputeId: string, Outcome: TOutcome) {
+  RequirePermission(Ctx, "Disputes.Resolve")
+  const { TenantId, UserId: StaffId } = Ctx
   return db.transaction(async (Tx) => {
     const [D] = await Tx.update(Disputes)
       .set({ Status: "Resolved", Outcome: Outcome.Kind, ResolvedBy: StaffId, ResolvedAt: sql`now()` })
@@ -70,7 +74,7 @@ export async function ResolveDispute(TenantId: string, StaffId: string, DisputeI
     }
     await Tx.update(PayoutHolds).set({ ReleasedAt: sql`now()` })
       .where(and(eq(PayoutHolds.TenantId, TenantId), eq(PayoutHolds.ReferenceId, D.Id), isNull(PayoutHolds.ReleasedAt)))
-    await Tx.insert(Outbox).values({ Topic: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
+    await Tx.insert(Outbox).values({ TenantId, Topic: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
     return D
   })
 }

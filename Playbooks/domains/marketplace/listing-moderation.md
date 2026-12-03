@@ -19,7 +19,8 @@
 - Customers see only listings whose current revision is `Approved` and whose vendor is approved (`domains/marketplace/vendor-onboarding.md`); the public query filters both.
 - Review decisions are guarded updates `WHERE "Status" = 'Pending'`; a decision stores reviewer, reason code, free text and time (`backend/data/audit-log.md`).
 - Rejection reasons are a fixed list (prohibited item, wrong category, misleading claim, low-quality images, IP infringement, other) shown to the vendor with the text.
-- Vendor input is rendered as text, never HTML; descriptions are sanitised on save (`security/injection.md`).
+- Vendor input is rendered as text, never HTML; descriptions are sanitised on save (`security/injection.md`) and bounded at the edge (title ≤ 200 chars, description ≤ 20,000, at most 12 images through `backend/files/uploads.md`).
+- Every query and UPDATE carries `TenantId`; a vendor edits only listings whose `VendorId` is his (from the session, checked in the same `WHERE`), and another vendor's listing id → 404. Review actions need a server-checked moderator permission.
 
 ### Standard — adds
 
@@ -50,13 +51,16 @@
 | Same image as another vendor's listing | Flagged as possible copy for the reviewer; not auto-rejected |
 | Vendor suspended with 200 live listings | All hidden by the vendor filter in the public query; nothing rewritten per listing |
 | Old listings created before moderation existed | Treated as approved revisions by a migration; their next sensitive edit goes through review |
-| Data at 100×: 2M listings, 50k pending revisions | Queue index on `(Status, Priority, SubmittedAt)`; public reads only `LiveRevisionId` data, cached or denormalised into the search index |
+| Vendor B submits an edit for vendor A's listing id | `404 NOT_FOUND`; no revision created |
+| Data at 100×: 2M listings, 50k pending revisions | Queue reads partial index `(TenantId, Priority DESC, SubmittedAt) WHERE "Status" = 'Pending'`, 20 per page; public reads only `LiveRevisionId` data, cached or denormalised into the search index |
 | Twice / parallel: vendor double-submits the same edit | One pending revision per listing (partial unique index); the second replaces the first with identical data |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ApproveRevision(TenantId: string, ReviewerId: string, RevisionId: string) {
+export async function ApproveRevision(Ctx: TCtx, RevisionId: string) {
+  RequirePermission(Ctx, "Listings.Moderate")
+  const { TenantId, UserId: ReviewerId } = Ctx
   return db.transaction(async (Tx) => {
     const [Rev] = await Tx.update(ListingRevisions)
       .set({ Status: "Approved", ReviewedBy: ReviewerId, ReviewedAt: sql`now()` })
@@ -65,19 +69,22 @@ export async function ApproveRevision(TenantId: string, ReviewerId: string, Revi
     if (!Rev) throw new AppError("REVISION_SUPERSEDED", 409)
     await Tx.update(Listings).set({ LiveRevisionId: Rev.Id, Status: "Live" })
       .where(and(eq(Listings.Id, Rev.ListingId), eq(Listings.TenantId, TenantId)))
-    await Tx.insert(Outbox).values({ Topic: "ListingPublished", Payload: { ListingId: Rev.ListingId, RevisionId: Rev.Id } })
+    await Tx.insert(Outbox).values({ TenantId, Topic: "ListingPublished", Payload: { ListingId: Rev.ListingId, RevisionId: Rev.Id } })
     return Rev
   })
 }
 
 export async function SubmitEdit(TenantId: string, VendorId: string, ListingId: string, Data: TListingData) {
+  const [Owned] = await db.select({ Id: Listings.Id }).from(Listings)
+    .where(and(eq(Listings.Id, ListingId), eq(Listings.TenantId, TenantId), eq(Listings.VendorId, VendorId)))
+  if (!Owned) throw new AppError("NOT_FOUND", 404)
   return db.insert(ListingRevisions).values({ TenantId, ListingId, VendorId, Data, Status: "Pending", SubmittedAt: sql`now()` })
     .onConflictDoUpdate({ target: ListingRevisions.ListingId, targetWhere: sql`"Status" = 'Pending'`, set: { Data, SubmittedAt: sql`now()`, ClaimedBy: null } })
     .returning()
 }
 ```
 
-The outbox event updates the search index (`domains/marketplace/search-ranking.md`). `SubmitEdit` relies on the partial unique index `(ListingId) WHERE "Status" = 'Pending'`; the caller has already checked the listing belongs to `VendorId` in this tenant.
+The outbox event updates the search index (`domains/marketplace/search-ranking.md`). `SubmitEdit` checks ownership first (`VendorId` from the session) and relies on the partial unique index `(ListingId) WHERE "Status" = 'Pending'`; a replaced revision clears `ClaimedBy`, so a reviewer looking at the old data cannot approve it.
 
 Other stacks: the same partial unique index and guarded status update.
 

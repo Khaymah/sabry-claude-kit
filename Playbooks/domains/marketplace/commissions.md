@@ -31,7 +31,9 @@
 - Refund or cancellation of part of a line: reverse commission = line commission × refunded units ÷ units, by cumulative shares so full refunds reverse exactly the stored commission (same rounding as `domains/commerce/returns.md`).
 - Commission and its reversals are vendor ledger entries (`Kind = 'Commission'`, negative for the vendor) referencing the line (`domains/marketplace/vendor-payouts.md`).
 - VAT on commission (when the platform is VAT-registered; rate from the dated table in `domains/billing/vat-egypt.md`, confirmed with the owner's accountant) is its own line on the vendor's monthly commission invoice, not mixed into the commission amount.
-- Rule changes are audited with before and after (`backend/data/audit-log.md`); only finance roles edit rules.
+- Rule changes are audited with before and after (`backend/data/audit-log.md`); only finance roles edit rules, checked on the server; inputs bounded (`Bps` 0–10,000, `FixedMinor` 0 to 10^9, `ValidFrom < ValidTo`).
+- Vendors read only their own lines, ledger and statements: `VendorId` comes from the session and sits in every query's `WHERE` with `TenantId`; another vendor's statement id → 404.
+- Checkout loads only the candidate rules (`VendorId IN (vendor, null)` and `CategoryId IN (path, null)`, valid at the time) with one indexed query per order, never the whole rules table.
 
 ### Advanced — adds
 
@@ -51,7 +53,8 @@
 | Two rules overlapping for the same vendor and category | Second insert rejected by the exclusion constraint: `409 RULE_OVERLAP` (default code; keep the project's) |
 | Promotional rate valid until 2026-12-31, order at 23:30 Cairo on the 31st | Promotional rate applies; at 00:00 on 2027-01-01 Cairo the next rule applies |
 | Old lines created before commissions were stored | Backfilled once from the rule valid at their placement time, recorded as a migration with a report; never computed on the fly |
-| Data at 100×: 50M order lines | Commission read from the stored column; statements aggregate the ledger by `(VendorId, Month)` index, never re-resolve rules |
+| Vendor A requests `/statements/:id` belonging to vendor B | `404`; the lookup carries `TenantId` and the session's `VendorId` |
+| Data at 100×: 50M order lines, 20k vendors | Commission read from the stored column; statements aggregate the ledger on index `(TenantId, VendorId, CreatedAt)` for one month's range, closed months read from a monthly summary row; rules read by `(TenantId, VendorId, CategoryId, ValidFrom)`; never re-resolve rules |
 | Twice / parallel: a refund webhook arrives twice for the same line | Reversal entry has unique `(RefundAllocationId, Kind)`; the second is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle

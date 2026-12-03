@@ -31,7 +31,7 @@
 - Employees included = employed on any day of the period; joiners are pro-rated by the tenant's stated method (calendar days, 30-day month or working days). A leaver whose last working day falls in the period and who has a final settlement is skipped: the settlement pays that month (`domains/hr/end-of-service.md`).
 - Unconsumed adjustments are picked up by the next run that is calculated, and stamped with its id in the same transaction as the lock.
 - Negative net pay blocks approval of that payslip unless the policy carries the shortfall to the next run as an adjustment.
-- The bank transfer file is generated from the locked run only, once per run version; regenerating returns the same file.
+- The bank transfer file is generated from the locked run only, once per run version; regenerating returns the same file. It holds account numbers: private storage, a short-lived signed URL after a `Payroll.Pay` permission check, never logged or emailed as an attachment.
 
 ### Advanced — adds
 
@@ -51,21 +51,27 @@
 | Calculation job crashes after 4,000 of 10,000 employees | Retry upserts per employee; results identical; the run reaches `Calculated` only when all succeed |
 | No tax or insurance table effective for the period | Those employees fail with a named error; the run cannot reach `Calculated` |
 | An admin tries to unlock a locked run | No such action; reversal run (Advanced) or adjustments |
-| A different tenant's run id in the URL | `404` |
-| Data at 100×: 10,000 employees | Chunks of a few hundred employees per job, inputs loaded in bulk per chunk, no per-employee query loops (`quality/performance/round-trips.md`) |
+| A different tenant's run id in the URL | `404 NOT_FOUND` from the follow-up lookup, never the other tenant's status |
+| The user who calculated clicks Approve | `403 PAYROLL_SELF_APPROVAL`; status unchanged |
+| Data at 100×: 10,000 employees, ≈200,000 payslip lines a run | Chunks of 500 employees per job, inputs loaded with one `inArray` query per input table per chunk, results written by one multi-row upsert per chunk, each chunk its own short transaction (`quality/performance/round-trips.md`); index `(TenantId, RunId, EmployeeId)` on payslips and lines |
 | Twice / parallel: two admins click Calculate at once | `singletonKey` on a `singleton`/`exclusive` queue keeps one job; the second request returns the running job's status |
 | Twice / parallel: Lock clicked twice, or a regular and an off-cycle run carry the same adjustment | Conditional update: one lock, the second click gets `409 PAYROLL_STATE_CONFLICT` with the current status; a run whose adjustment another run already consumed fails its lock with `409 PAYROLL_ADJUSTMENT_TAKEN` and is recalculated, so the adjustment is paid once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function TransitionRun(TenantId: string, RunId: string, From: TRunStatus, To: TRunStatus, ActorId: string) {
-  const [Run] = await db.update(PayrollRuns).set({ Status: To, UpdatedBy: ActorId })
-    .where(and(eq(PayrollRuns.Id, RunId), eq(PayrollRuns.TenantId, TenantId), eq(PayrollRuns.Status, From),
-      To === "Approved" ? ne(PayrollRuns.CalculatedBy, ActorId) : sql`true`))
+export async function TransitionRun(Ctx: TCtx, RunId: string, From: TRunStatus, To: TRunStatus) {
+  RequirePermission(Ctx, To === "Approved" ? "Payroll.Approve" : "Payroll.Run")
+  const [Run] = await db.update(PayrollRuns).set({ Status: To, UpdatedBy: Ctx.UserId })
+    .where(and(eq(PayrollRuns.Id, RunId), eq(PayrollRuns.TenantId, Ctx.TenantId), eq(PayrollRuns.Status, From),
+      To === "Approved" ? ne(PayrollRuns.CalculatedBy, Ctx.UserId) : undefined))
     .returning()
-  if (!Run) throw new AppError("PAYROLL_STATE_CONFLICT", 409, { Expected: From })
-  return Run
+  if (Run) return Run
+  const [Current] = await db.select({ Status: PayrollRuns.Status, CalculatedBy: PayrollRuns.CalculatedBy }).from(PayrollRuns)
+    .where(and(eq(PayrollRuns.Id, RunId), eq(PayrollRuns.TenantId, Ctx.TenantId)))
+  if (!Current) throw new AppError("NOT_FOUND", 404)
+  if (To === "Approved" && Current.CalculatedBy === Ctx.UserId) throw new AppError("PAYROLL_SELF_APPROVAL", 403)
+  throw new AppError("PAYROLL_STATE_CONFLICT", 409, { Expected: From, Current: Current.Status })
 }
 
 export async function LockRun(TenantId: string, RunId: string, ActorId: string) {
@@ -92,7 +98,7 @@ Only adjustments that actually appear on this run's lines are consumed, so an ad
 ## Verify
 
 - [ ] `[M]` No update statement targets `PayslipLines` of a run whose status is `Locked` (code search plus a test that tries).
-- [ ] `[M]` The same user cannot calculate and approve one run.
+- [ ] `[M]` The same user cannot calculate and approve one run (403); another tenant's run id returns 404.
 - [ ] `[S]` Recalculating a run twice with no input change yields byte-identical results.
 - [ ] `[S]` A punch correction after calculation blocks approval until recalculation.
 - [ ] `[A]` Each locked run's journal sums to zero.

@@ -18,6 +18,7 @@
 
 - Documents go to private storage with type checked by content (`backend/files/uploads.md`); national ID and tax numbers are encrypted at rest and masked in lists and logs.
 - A vendor that is not `Approved` cannot publish listings, receive orders or payouts; checked in the listing publish, checkout and payout queries, not only in the UI.
+- Every query and UPDATE carries `TenantId`; a vendor user reads only his own vendor's documents (id from the session), and another vendor's document or vendor id → 404. Review actions need a server-checked reviewer permission. Edge bounds: store name ≤ 120 chars, document numbers ≤ 40 chars of the expected format, files PDF/JPEG/PNG ≤ 10 MB, `ExpiresOn` a real date within 30 years.
 - State changes are guarded updates (`UPDATE … WHERE "Status" = <expected>`); an illegal transition is `409 INVALID_TRANSITION` (default code; keep the project's).
 - Every review action stores reviewer, decision, reason and time (`backend/data/audit-log.md`); rejection and change requests show the reason to the vendor.
 
@@ -49,13 +50,16 @@
 | Same tax number on another vendor | Flagged for review with a link to the other vendor; not blocked automatically |
 | Rejected vendor signs up again with the same phone | Allowed only after the cooldown the owner sets; the old record and reason are shown to the reviewer |
 | A new required document type is added for all vendors | Existing approved vendors get a deadline; no mass suspension on the day of the change |
-| Data at 100×: 50k vendors in the review queue | Queue paginated by `(Status, SubmittedAt)`; documents loaded lazily; expiry job pages by `(ExpiresOn)` index |
+| Vendor A requests `/vendor-documents/:id` of vendor B | `404`; the lookup carries `TenantId` and the session's `VendorId`; no signed URL minted |
+| Data at 100×: 50k vendors in the review queue | Queue keyset-paginated 50 at a time on `(TenantId, Status, SubmittedAt, Id)`; documents loaded for one vendor on open; expiry job pages by partial index `(ExpiresOn) WHERE "Status" = 'Approved'` |
 | Twice / parallel: the vendor double-clicks "submit for review" | Guarded `Draft → Submitted`; the second is a no-op returning the current state |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ApproveVendor(TenantId: string, ReviewerId: string, VendorId: string, Today: string) {
+export async function ApproveVendor(Ctx: TCtx, VendorId: string, Today: string) {
+  RequirePermission(Ctx, "Vendors.Review")
+  const { TenantId, UserId: ReviewerId } = Ctx
   return db.transaction(async (Tx) => {
     const [V] = await Tx.select().from(Vendors).where(and(eq(Vendors.Id, VendorId), eq(Vendors.TenantId, TenantId))).for("update")
     if (!V) throw new AppError("VENDOR_NOT_FOUND", 404)
@@ -63,7 +67,7 @@ export async function ApproveVendor(TenantId: string, ReviewerId: string, Vendor
     const Missing = await Tx.execute<{ Type: string }>(sql`
       SELECT R."Type" FROM "RequiredVendorDocuments" R
       WHERE R."TenantId" = ${TenantId} AND R."VendorType" = ${V.Type}
-        AND NOT EXISTS (SELECT 1 FROM "VendorDocuments" D WHERE D."VendorId" = ${VendorId} AND D."Type" = R."Type"
+        AND NOT EXISTS (SELECT 1 FROM "VendorDocuments" D WHERE D."TenantId" = ${TenantId} AND D."VendorId" = ${VendorId} AND D."Type" = R."Type"
           AND D."Status" = 'Approved' AND (D."ExpiresOn" IS NULL OR D."ExpiresOn" >= ${Today}::date))`)
     if (Missing.length) throw new AppError("DOCUMENTS_INCOMPLETE", 409, { Types: Missing.map((M) => M.Type) })
     const [Approved] = await Tx.update(Vendors).set({ Status: "Approved", ApprovedBy: ReviewerId, ApprovedAt: sql`now()` })

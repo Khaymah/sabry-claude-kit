@@ -20,7 +20,8 @@
 - A sale of a batch-tracked product must resolve to specific batches. Selling "from the product" without a batch is not allowed.
 - Expired means `ExpiryDate < current date in Africa/Cairo`. Compare dates, not timestamps; the last day of expiry is usable unless the owner says otherwise.
 - The sellable predicate lives in the picking query: `ExpiryDate >= $today AND "Status" = 'Active'`. No code path may skip it.
-- `ExpiryDate` is a `date` column, required at receiving for tracked products.
+- `ExpiryDate` is a `date` column, required at receiving for tracked products, validated at the edge (a real date, not more than 20 years ahead; batch number 1–64 chars; quantities integers 1–1,000,000).
+- Every query, UPDATE and DELETE (pick, recall, write-off, quarantine release) filters by `TenantId`; a batch, branch or product id of another tenant → 404. Recall and backdated expiry edits need a server-checked permission.
 
 ### Standard — adds
 
@@ -51,7 +52,8 @@
 | Old rows with no batch or expiry (before this rule) | Migrated to an `Unbatched` batch with `Status = 'Quarantine'` until counted; never silently sellable as unexpired |
 | Backdated expiry edit | Only by a user with the right, with an audit entry; it cannot make a sold batch unsold |
 | Expiry crossing midnight Cairo | `date` compared with `(now() AT TIME ZONE 'Africa/Cairo')::date` |
-| Data at 100× (3 million batch rows) | Picking uses a partial index on `(BranchId, ProductId, ExpiryDate) WHERE "Status" = 'Active' AND "Quantity" > 0` |
+| User of tenant A posts a recall for a `BatchId` of tenant B | `404`; the recall `UPDATE` carries `TenantId`, nothing changes |
+| Data at 100× (3 million batch rows, 50 picks/s) | Picking uses a partial index on `StockBatches (TenantId, BranchId, ProductId) INCLUDE ("BatchId", "Quantity") WHERE "Quantity" > 0`, joined to `Batches` by primary key; a product has a handful of live batches per branch, so the FEFO sort is in memory. A partial index cannot test `Batches.Status` from `StockBatches`; copy `ExpiryDate` and `Status` onto `StockBatches` only if a product has hundreds of live batches |
 | Twice / parallel: two orders pick the same near-expiry batch | Row locks in FEFO order; the second sees the reduced quantity and moves to the next batch |
 | Batch number typed with spaces or case differences | Trimmed and upper-cased at the edge before the unique check |
 
@@ -61,12 +63,12 @@
 export async function PickFefo(Tx: Tx, P: { TenantId: string; BranchId: string; ProductId: string; Quantity: number }) {
   const Rows = await Tx.execute(sql`
     SELECT S."BatchId", S."Quantity" FROM "StockBatches" S
-    JOIN "Batches" B ON B."Id" = S."BatchId"
+    JOIN "Batches" B ON B."Id" = S."BatchId" AND B."TenantId" = S."TenantId"
     WHERE S."TenantId" = ${P.TenantId} AND S."BranchId" = ${P.BranchId} AND S."ProductId" = ${P.ProductId}
       AND S."Quantity" > 0 AND B."Status" = 'Active'
       AND B."ExpiryDate" >= (now() AT TIME ZONE 'Africa/Cairo')::date
     ORDER BY B."ExpiryDate", B."ReceivedAt", B."Id"
-    FOR UPDATE OF S`)
+    FOR UPDATE OF S, B`)
   const Picks: { BatchId: string; Quantity: number }[] = []
   let Left = P.Quantity
   for (const R of Rows) {
@@ -80,7 +82,7 @@ export async function PickFefo(Tx: Tx, P: { TenantId: string; BranchId: string; 
 }
 ```
 
-The caller applies each pick with the guarded decrement and writes one movement per batch with `BatchId`; the locks held by `FOR UPDATE` make the picks safe until commit.
+The caller applies each pick with the guarded decrement and writes one movement per batch with `BatchId`. Locking `B` too makes a concurrent recall serialise with the pick: if the recall commits first, Postgres re-checks `B."Status"` on the new row version and drops the batch. `P.Quantity` is validated as an integer 1–1,000,000 before the call.
 
 Other stacks: where expiry is checked by an external system (pharmacy network), cache nothing; ask it inside the same step and fail closed.
 

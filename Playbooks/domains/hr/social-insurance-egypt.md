@@ -21,7 +21,8 @@
 - The rule used is the one effective for the payroll period; no row → the employee's calculation fails with `409 INSURANCE_RULE_MISSING` (default code), never a zero contribution.
 - Insurable wage = clamp(sum of insurable items on the wage basis, Min, Max); shares = insurable wage × bps, integer math, rounded once by the rule's stated rounding (`backend/data/money.md`).
 - The employee share is a `Deduction` line; the employer share is an `EmployerContribution` line (`domains/hr/payslips.md`); both store the rule id.
-- National id and insurance number are personal data (`security/personal-data.md`).
+- National id and insurance number are personal data (`security/personal-data.md`): never in logs, URLs or error bodies.
+- Platform rows (`TenantId` null) are written only by a platform-admin role; a tenant admin with `Payroll.InsuranceRules` writes only rows carrying their own `TenantId`, so no tenant can change another's payroll. Values are validated at the edge (bps 0–10,000, `Min <= Max`, amounts below 10^15 piasters).
 
 ### Standard — adds
 
@@ -49,7 +50,8 @@
 | Employee hired on the 20th | Proration exactly as the rule's stated method |
 | Employee past pension age, status `Exempt` from the 1st | No insurance lines from that date; earlier payslips untouched |
 | A non-insurable bonus paid in the same month | Excluded from the insurable wage by its item flag |
-| Data at 100×: 10,000 employees | Rules loaded once per run and passed into the per-employee function; no per-employee rule query |
+| Tenant admin sends an UPDATE for a platform default rule or another tenant's rule id | `404`; the write's `WHERE` carries `"TenantId" = $own`, so null-tenant and foreign rows never match |
+| Data at 100×: 10,000 employees in one run | `RuleForPeriod` called once per run (index `(TenantId, EffectiveFrom)`) and passed into the per-employee function: zero per-employee rule queries |
 | Twice / parallel: the run recalculated twice | Same rule ids, same figures: the function is pure over snapshotted inputs |
 
 ## Example — Standard, Bun + Hono + Drizzle

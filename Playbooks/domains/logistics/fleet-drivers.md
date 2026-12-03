@@ -16,7 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Document files go to private storage (`backend/files/uploads.md`); the national ID number is encrypted at rest and shown masked (last 4) outside the review screen.
+- Document files go to private storage (`backend/files/uploads.md`, PDF/JPEG/PNG ≤ 10 MB); the national ID number is encrypted at rest, shown masked (last 4) outside the review screen, and never logged.
+- Every query and UPDATE on drivers, documents and shifts carries `TenantId`; a driver acts only on his own rows (id from the session), and another tenant's driver or document id → 404.
 - `DriverDocuments(DriverId, Type, FileId, ExpiresOn date, Status, ReviewedBy, ReviewedAt)`; a new upload is a new row, never an overwrite; the latest approved row per type is the one that counts.
 - Expiry is a `date` compared with today in `Africa/Cairo` (`backend/data/time-zones.md`): a licence expiring on 2026-12-31 is valid all of that Cairo day.
 - Eligibility is checked when work is assigned, not only when the driver logs in (`domains/logistics/delivery-assignment.md`).
@@ -50,7 +51,7 @@
 | App killed in the background, heartbeat stops | After 5 minutes no new jobs are offered; current jobs stay with him |
 | Driver deleted while holding cash or parcels | Blocked; drivers are deactivated, never deleted, and only after cash in hand is zero (`domains/logistics/cod-settlement.md`) |
 | A driver from tenant A logs in to tenant B's app | Driver identity is per tenant; no cross-tenant jobs or documents |
-| Data at 100×: 20k drivers, 100k documents | Daily expiry job uses an index on `(Status, ExpiresOn)` and processes in pages; eligibility check is one indexed query |
+| Data at 100×: 20k drivers, 100k documents, 5k heartbeats/s | Daily expiry job uses a partial index `(TenantId, ExpiresOn) WHERE "Status" = 'Approved'` and suspends in set-based pages of 500; eligibility is one `NOT EXISTS` on `(TenantId, DriverId, Type, Status)`; heartbeats update `LastSeenAt` at most once per 30 s per driver (write skipped when newer) |
 | Twice / parallel: driver taps "start shift" twice, or the supervisor suspends him while he starts the shift | Guarded update on shift status; suspension and start serialise on the driver row lock; a suspended driver ends with no open shift |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -64,7 +65,7 @@ export async function StartShift(TenantId: string, DriverId: string, ShiftId: st
     const Missing = await Tx.execute<{ Type: string }>(sql`
       SELECT R."Type" FROM "RequiredDocumentTypes" R
       WHERE R."TenantId" = ${TenantId} AND R."VehicleType" = ${Driver.VehicleType}
-        AND NOT EXISTS (SELECT 1 FROM "DriverDocuments" D WHERE D."DriverId" = ${DriverId} AND D."Type" = R."Type"
+        AND NOT EXISTS (SELECT 1 FROM "DriverDocuments" D WHERE D."TenantId" = ${TenantId} AND D."DriverId" = ${DriverId} AND D."Type" = R."Type"
           AND D."Status" = 'Approved' AND D."ExpiresOn" >= ${Today}::date)
         AND (${Driver.GraceUntil}::date IS NULL OR ${Driver.GraceUntil}::date < ${Today}::date OR R."CreatedAt" < ${Driver.CreatedAt})`)
     if (Missing.length) throw new AppError("DOCUMENTS_MISSING", 409, { Types: Missing.map((M) => M.Type) })
@@ -76,7 +77,7 @@ export async function StartShift(TenantId: string, DriverId: string, ShiftId: st
 }
 ```
 
-`Today` is the Cairo calendar date computed once by the caller (`backend/data/time-zones.md`), so the check and the daily job agree on what "expired" means. Suspension takes the same driver row lock.
+`DriverId` comes from the driver's session, never the request body. `Today` is the Cairo calendar date computed once by the caller (`backend/data/time-zones.md`), so the check and the daily job agree on what "expired" means. Suspension takes the same driver row lock.
 
 Other stacks: the same `NOT EXISTS` eligibility query works in any SQL client.
 

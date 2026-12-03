@@ -18,7 +18,7 @@
 
 - Eligibility on the server: an order line that is not the caller's in this tenant is `404` (`backend/auth/rbac.md`); the caller's own line whose vendor order is not `Delivered` (only paid or shipped) is `403 REVIEW_NOT_ALLOWED` (default code; keep the project's).
 - Unique `(OrderLineId)` on reviews: one review per purchased line; buying the same product twice allows two reviews, each tied to its line.
-- `Rating` is an integer 1–5 with a `CHECK`; text length limits validated at the edge; rendered as text, never HTML.
+- `Rating` is an integer 1–5 with a `CHECK`; text 0–2,000 chars and title ≤ 120 validated at the edge; rendered as text, never HTML. Review creation is rate limited per user.
 - `Products.RatingSum` and `RatingCount` change only by relative updates in the review's transaction: insert `+r, +1`; edit `+(new−old), 0`; hide or delete `−r, −1`. Never recompute and overwrite from the app.
 - Display average = `RatingSum / RatingCount` rounded once for display (one decimal); stored values stay integers.
 
@@ -51,7 +51,7 @@
 | Last review deleted, count reaches 0 | Average shown as "no ratings yet", never a division by zero or `NaN` |
 | Review text with an Egyptian phone number to move the sale off-platform | Held `Pending` by the pre-check; not counted until approved |
 | Old products whose counters were computed by a buggy job | One-off backfill from the rows, then the nightly check; mismatches alert, never silent overwrite in production |
-| Data at 100×: 1M reviews on a popular product | Product page reads two counter columns; review list is cursor-paginated by `(ProductId, CreatedAt DESC)` |
+| Data at 100×: 1M reviews on a popular product, 2k product-page reads/s | Product page reads two counter columns; review list is keyset-paginated 20 at a time on partial index `(TenantId, ProductId, CreatedAt DESC, Id) WHERE "Status" = 'Published'`; never `COUNT(*)` or `AVG` per request |
 | Twice / parallel: double submit of the same review, or two moderators hide it at once | Unique `(OrderLineId)` stops the second insert; guarded `WHERE "Status" = 'Published'` makes the second hide a no-op, so counters move once |
 
 ## Example — Standard, Bun + Hono + Drizzle

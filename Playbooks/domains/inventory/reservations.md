@@ -19,7 +19,8 @@
 - Reserve with `UPDATE "StockLevels" SET "Reserved" = "Reserved" + $q WHERE … AND "Quantity" - "Reserved" >= $q RETURNING`; no row back is `409 OUT_OF_STOCK` (defaults; keep the project's codes; `backend/data/concurrency.md`).
 - `CHECK ("Reserved" >= 0 AND "Reserved" <= "Quantity")`.
 - Never compute available in JS from two reads. Return it from SQL as `Quantity - Reserved`.
-- A reservation always has `ExpiresAt`; a hold with no expiry is a leak.
+- A reservation always has `ExpiresAt`; a hold with no expiry is a leak. `Ttl` comes from server config, clamped to the owner's maximum; the client never sends it.
+- Every query, UPDATE and DELETE filters by `TenantId`; extend, change and cancel also filter by the caller's cart or order (`OwnerId`), so another buyer's reservation id → 404. Quantity is an integer 1 to the per-line cap (default 100).
 
 ### Standard — adds
 
@@ -48,7 +49,8 @@
 | Stock count lowers `Quantity` below `Reserved` | Count adjustment is blocked or marks the shortfall for manual resolution; the `CHECK` stops silent breakage |
 | Order cancelled after convert | Return stock with a `Return` movement; there is no reservation to release |
 | Expiry at midnight Cairo | `ExpiresAt` is an absolute `timestamptz`; no day math |
-| Data at 100× (5 million active holds) | Job works on an index `(Status, ExpiresAt)` in bounded batches; availability reads `StockLevels` only |
+| Buyer sends `PATCH /reservations/:id` with another cart's reservation id | `404`; the update's `WHERE` carries `TenantId` and the caller's `OwnerId` |
+| Data at 100× (5 million active holds, 300 reserves/s at a drop) | Job uses partial index `(ExpiresAt) WHERE "Status" = 'Active'` in batches of 500 with one set-based `StockLevels` update per batch; `ReleaseExpiredFor` uses `(TenantId, BranchId, ProductId, ExpiresAt) WHERE "Status" = 'Active'`; availability reads `StockLevels` only |
 | Twice / parallel: release job and payment convert the same hold | The `Status = 'Active'` guard lets one win; the loser sees no row and takes its fallback path |
 | Same checkout request retried | Idempotency key returns the existing reservation (`backend/reliability/idempotency.md`) |
 
@@ -56,7 +58,7 @@
 
 ```ts
 export async function Reserve(Tx: Tx, R: { TenantId: string; BranchId: string; ProductId: string; Quantity: number; OwnerId: string; Ttl: number; Now: Date }) {
-  if (!Number.isSafeInteger(R.Quantity) || R.Quantity <= 0) throw new AppError("INVALID_QUANTITY", 400)
+  if (!Number.isSafeInteger(R.Quantity) || R.Quantity <= 0 || R.Quantity > 100) throw new AppError("INVALID_QUANTITY", 400)
   await ReleaseExpiredFor(Tx, R)
   const Held = await Tx.execute(sql`
     UPDATE "StockLevels" SET "Reserved" = "Reserved" + ${R.Quantity}
@@ -84,21 +86,22 @@ export async function ReleaseExpiredFor(Tx: Tx, R: { TenantId: string; BranchId:
 }
 
 export async function ExpireHolds(Db: Db, Now: Date) {
-  return Db.transaction(async (Tx) => {
-    const Rows = await Tx.execute(sql`
+  const Rows = await Db.execute(sql`
+    WITH E AS (
       UPDATE "Reservations" SET "Status" = 'Expired'
       WHERE "Id" IN (SELECT "Id" FROM "Reservations" WHERE "Status" = 'Active' AND "ExpiresAt" < ${Now} ORDER BY "ExpiresAt" LIMIT 500 FOR UPDATE SKIP LOCKED)
-      RETURNING "TenantId", "BranchId", "ProductId", "Quantity"`)
-    for (const R of Rows) {
-      await Tx.execute(sql`UPDATE "StockLevels" SET "Reserved" = "Reserved" - ${R.Quantity}
-        WHERE "TenantId" = ${R.TenantId} AND "BranchId" = ${R.BranchId} AND "ProductId" = ${R.ProductId}`)
-    }
-    return Rows.length
-  })
+      RETURNING "TenantId", "BranchId", "ProductId", "Quantity"
+    ), G AS (
+      SELECT "TenantId", "BranchId", "ProductId", SUM("Quantity") AS "Q" FROM E GROUP BY 1, 2, 3
+    )
+    UPDATE "StockLevels" L SET "Reserved" = L."Reserved" - G."Q"
+    FROM G WHERE L."TenantId" = G."TenantId" AND L."BranchId" = G."BranchId" AND L."ProductId" = G."ProductId"
+    RETURNING L."ProductId"`)
+  return Rows.length
 }
 ```
 
-Aggregate the quantities per product before the loop when batches are large. `SKIP LOCKED` lets two job instances run without blocking each other.
+One statement expires up to 500 holds and subtracts their per-product sums, so a batch is one round trip and one short transaction. `SKIP LOCKED` lets two job instances run without blocking each other.
 
 Other stacks: Redis TTL keys can mirror holds for speed, but the SQL row stays the truth; a key expiring must still go through the release path.
 

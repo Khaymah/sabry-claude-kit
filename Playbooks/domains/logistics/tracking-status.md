@@ -28,7 +28,7 @@
 - Apply by rank, not arrival: `UPDATE … SET "Status" = $s, "StatusRank" = $r WHERE "StatusRank" < $r AND "Status" NOT IN (finals)`. A lower-rank event is stored in history and ignored for status.
 - `OccurredAt` comes from the device but is clamped: more than 5 minutes in the future → set to `ReceivedAt`; older than the delivery's creation → rejected as `400`. Both times are stored.
 - History and the tracking page sort by `OccurredAt`, then `ReceivedAt`; the UI shows Cairo local time (`backend/data/time-zones.md`).
-- The customer tracking link uses an unguessable token per delivery, expires N days after a final state, and never shows the driver's phone or exact location after delivery.
+- The customer tracking link uses an unguessable token per delivery (≥ 128 bits from `crypto.randomBytes`, stored as its SHA-256 hash, looked up by hash, the public endpoint rate limited per IP), expires N days after a final state, and never shows the driver's phone or exact location after delivery.
 - Side effects of a status (notify customer, settle COD, release stock) go through an outbox row written in the same transaction, keyed by the event that changed the status (`DeliveryId:Status:EventId`), so a replay never notifies twice and a legitimate second attempt (`Failed → OutForDelivery`) still notifies.
 
 ### Advanced — adds
@@ -50,7 +50,8 @@
 | Driver posts an event for a delivery reassigned to someone else | `404` (the delivery is not theirs, `backend/auth/rbac.md`); event not applied |
 | Admin corrects a wrongly `Delivered` delivery | Explicit `CorrectStatus` with a reason and role check; new event row, old one kept |
 | Delivered at 00:10 Cairo time, reported in "yesterday's" deliveries | Day bucket by `OccurredAt` in `Africa/Cairo`; it belongs to the new day |
-| Data at 100×: 20M events | Index `(DeliveryId, OccurredAt)`; partition by month; the current status is a column, never recomputed from history on read |
+| Someone enumerates tracking tokens on the public page | Every unknown token is the same `404`; the per-IP rate limit (e.g. 30/min) stops scanning; 128-bit tokens make guessing hopeless |
+| Data at 100×: 20M events, 500 events/s at peak | Index `(TenantId, DeliveryId, OccurredAt)`; unique `(DeliveryId, ClientEventId)` stays a plain (non-partitioned) unique index, since a partitioned table would force the partition key into it and break the dedupe; the current status is a column, never recomputed from history on read; history pages 50 events at a time |
 | Twice / parallel: the app retries the same `Delivered` tap three times | One event row (unique `ClientEventId`), one status change, one notification; each retry answers 200 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -61,10 +62,12 @@ const Finals = ["Delivered", "ReturnedToHub", "Cancelled"]
 
 export async function PostDeliveryEvent(TenantId: string, DriverId: string, Input: TDeliveryEventInput, Now: Date) {
   const OccurredAt = Input.OccurredAt.getTime() > Now.getTime() + 300_000 ? Now : Input.OccurredAt
+  if (!(Input.Status in Rank)) throw new AppError("STATUS_INVALID", 400)
   return db.transaction(async (Tx) => {
     const [Delivery] = await Tx.select().from(Deliveries)
       .where(and(eq(Deliveries.Id, Input.DeliveryId), eq(Deliveries.TenantId, TenantId), eq(Deliveries.DriverId, DriverId))).for("update")
     if (!Delivery) throw new AppError("DELIVERY_NOT_FOUND", 404)
+    if (OccurredAt < Delivery.CreatedAt) throw new AppError("OCCURRED_AT_INVALID", 400)
     const [Event] = await Tx.insert(DeliveryEvents)
       .values({ TenantId, DeliveryId: Delivery.Id, Status: Input.Status, OccurredAt, ReceivedAt: Now, ActorId: DriverId, ClientEventId: Input.ClientEventId })
       .onConflictDoNothing().returning()
@@ -73,8 +76,8 @@ export async function PostDeliveryEvent(TenantId: string, DriverId: string, Inpu
     const IsRetry = Delivery.Status === "Failed" && Input.Status === "OutForDelivery" && OccurredAt > Delivery.StatusAt
     if (!IsRetry && Rank[Input.Status] <= Delivery.StatusRank) return Delivery
     const [Updated] = await Tx.update(Deliveries).set({ Status: Input.Status, StatusRank: Rank[Input.Status], StatusAt: OccurredAt })
-      .where(eq(Deliveries.Id, Delivery.Id)).returning()
-    await Tx.insert(Outbox).values({ Topic: "DeliveryStatus", DedupKey: `${Delivery.Id}:${Input.Status}:${Event.Id}`, Payload: { DeliveryId: Delivery.Id, Status: Input.Status } })
+      .where(and(eq(Deliveries.Id, Delivery.Id), eq(Deliveries.TenantId, TenantId))).returning()
+    await Tx.insert(Outbox).values({ TenantId, Topic: "DeliveryStatus", DedupKey: `${Delivery.Id}:${Input.Status}:${Event.Id}`, Payload: { DeliveryId: Delivery.Id, Status: Input.Status } })
     return Updated
   })
 }

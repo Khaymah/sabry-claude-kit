@@ -21,6 +21,7 @@
 - Hourly rate = monthly base in effect on the work date ÷ the policy's divisor (days × hours); the divisor is a policy value, stated, never `30 * 8` inline.
 - Amount = `Minutes × HourlyRateMinor × MultiplierBps ÷ (60 × 10,000)`, integer math, rounded once per entry by the stated rule.
 - Only `Approved` entries reach payroll. Approval is a conditional update `WHERE "Status" = 'Pending'`; the approver is in scope and is not the employee (`backend/auth/rbac.md`).
+- Tenant filter on every query, UPDATE and DELETE; an entry id outside tenant or the approver's scope → 404. Manual requests are bounded at the edge: minutes 1–1,440 per day, a work date within the open payroll period or the 31 days before, reason ≤ 500 chars.
 - No rate row effective for the work date → the calculation fails with `409 OVERTIME_RATE_MISSING` (default code), never a zero or a default multiplier.
 
 ### Standard — adds
@@ -50,7 +51,8 @@
 | Approved after the period's payroll was locked | Paid as an adjustment line in the next run, referencing the entry |
 | Public holiday added to the calendar after the fact | Pending entries for that date are recomputed; approved ones in an open run are flagged; locked ones get an adjustment |
 | Rate tables with overlapping effective ranges entered by an admin | Rejected by the exclusion constraint |
-| Data at 100×: 10,000 employees, daily derivation | Job per tenant per date in chunks, index `(TenantId, EmployeeId, WorkDate)`; payroll reads a sum per employee and category |
+| Manager approves an entry id of an employee outside their scope or tenant | 404; the scope predicate is in the approving `UPDATE`'s `WHERE` |
+| Data at 100×: 10,000 employees, daily derivation, ≈3M entries a year | Job per tenant per date in chunks of 500 employees; rates for the date range loaded once per chunk (not `RateFor` per entry); entries written with one multi-row upsert per chunk; index `(TenantId, EmployeeId, WorkDate)`; payroll reads one `GROUP BY EmployeeId, Category` per period |
 | Twice / parallel: derivation job runs twice for one day | Unique `(TenantId, EmployeeId, WorkDate, Category, Source)`: upsert, same result |
 | Twice / parallel: two managers approve the same entry | Conditional update: one approval; the second sees `Approved` |
 
@@ -80,7 +82,7 @@ export function SplitAtLocalMidnight(Start: Date, End: Date, Zone: string) {
 }
 ```
 
-Half-up rounding here is a default; the owner's rule (floor is common for pay in the employee's disfavour, and may not be allowed) is a policy value.
+`RateFor` serves single manual entries; the derivation job loads all categories' rates for its date range once. Half-up rounding here is a default; the owner's rule (floor is common for pay in the employee's disfavour, and may not be allowed) is a policy value.
 
 ## Verify
 

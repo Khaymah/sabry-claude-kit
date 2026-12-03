@@ -19,7 +19,7 @@
 - Batches, FEFO, expiry and recall: `domains/inventory/batches-expiry.md`. Ledger, negative stock and movements: `domains/inventory/stock-ledger.md`. Counts: `domains/inventory/stock-counts.md`. This file adds only the medical specifics.
 - Quantities are integers in the base unit (tablet, ml for liquids dispensed by volume, piece). Packaging is a conversion table `ProductUnits(ProductId, Unit, BaseQty)` (box = 30, strip = 10); receiving and dispensing convert at the edge.
 - Expired or recalled batches are never dispensed: the predicate is in the picking query.
-- Every query filters by `TenantId` and the branch or store scope.
+- Every query, UPDATE and DELETE filters by `TenantId` and the branch or store scope; a prescription line, batch or store id outside the caller's scope → 404. Quantities at the edge are integers 1–100,000 and `Unit` is one of the product's `ProductUnits` rows.
 
 ### Standard — adds
 
@@ -48,8 +48,9 @@
 | Procedure completed with no consumables entered | The default kit is deducted; staff can correct within the day with a reversing movement, audited |
 | Patient returns an unopened box | Stock movement into a quarantine batch; the dispense line keeps its history; no automatic resale |
 | Old stock rows with quantities in boxes (before base units) | Migration multiplies by `BaseQty` in a reviewed script after a count; never mixed units in one column |
+| Pharmacist sends a `LineId` from another tenant or a store outside their scope | 404 `NOT_FOUND`; the locked lookup carries `TenantId`, nothing is read or moved |
 | Controlled drug movement confirmed by the same user | 403 `CONFIRM_SELF` |
-| Data at 100×: 3,000 products × 40 stores, dispensing all day | FEFO pick uses the partial index from `batches-expiry.md`; dispense history reads by `PrescriptionLineId` and `(TenantId, StoreId, CreatedAt)` |
+| Data at 100×: 3,000 products × 40 stores, 20 dispenses/s, 50M dispense lines | FEFO pick uses the partial index from `batches-expiry.md`; the per-line sum reads index `(TenantId, PrescriptionLineId)` (a handful of rows); history pages by keyset on `(TenantId, StoreId, CreatedAt, Id)` |
 | Twice / parallel: two pharmacists dispense the same prescription line at once | The line is locked; the second sees the first's quantity and gets 409 if it would exceed the prescription |
 | Twice / parallel: dispense and recall of the batch at the same moment | Both lock the batch row; if recall commits first the pick moves to the next batch; if dispense commits first the patient appears in the recall trace |
 
@@ -57,7 +58,7 @@
 
 ```ts
 export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: number) {
-  if (!Number.isInteger(Qty) || Qty <= 0) throw new AppError("QUANTITY_INVALID", 400)
+  if (!Number.isInteger(Qty) || Qty <= 0 || Qty > 100_000) throw new AppError("QUANTITY_INVALID", 400)
   return db.transaction(async (Tx) => {
     const [Line] = await Tx.select().from(PrescriptionLines)
       .innerJoin(Prescriptions, eq(Prescriptions.Id, PrescriptionLines.PrescriptionId))

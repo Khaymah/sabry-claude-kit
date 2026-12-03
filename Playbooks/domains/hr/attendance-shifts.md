@@ -21,7 +21,8 @@
 - A shift template stores local `StartTime` and `EndTime` (`time`); `EndTime <= StartTime` means it ends the next calendar day. Instants are computed from the shift date and the tenant's IANA zone (`backend/data/time-zones.md`), never with a hard-coded `+02:00`.
 - Web and mobile check-ins use the server's receive time; a client-sent time is ignored. Device punches keep the device time and store the device's measured clock offset.
 - A day with an in-punch and no out-punch is `MissingOut`: never zero hours, never silently a full day. What it becomes after the correction deadline is a tenant policy.
-- Every query and device endpoint resolves the tenant from the device key or session, then the employee by code inside that tenant (`backend/data/multi-tenancy.md`).
+- Every query and device endpoint resolves the tenant from the device key or session, then the employee by code inside that tenant (`backend/data/multi-tenancy.md`). Device keys travel in a header, are stored as a hash and compared by hash lookup, never in URLs or logs.
+- Edge bounds on a device push: at most 5,000 rows, `ExternalId` ≤ 64 chars, `PunchedAt` within the last 31 days and not more than 5 minutes ahead of server time; a larger or out-of-range batch is 400, never partially trusted.
 
 ### Standard — adds
 
@@ -52,7 +53,7 @@
 | Employee moved from day to night shift on the 15th | Days up to the 14th keep the old shift; from the 15th the new one; past `AttendanceDays` unchanged |
 | Mobile check-in from a phone whose clock is two hours off | Server receive time is used; the phone's time is stored only for diagnosis |
 | Punch from a device key of tenant A carrying an employee code that exists only in tenant B | Rejected as unknown employee; no cross-tenant lookup |
-| Data at 100×: 5,000 employees, 4 punches a day, five years | Index `(TenantId, EmployeeId, PunchedAt)`; reports read `AttendanceDays`, never raw punches; the daily job runs per tenant per date in chunks |
+| Data at 100×: 5,000 employees, 4 punches a day, five years (≈36M punches), devices pushing 50 batches/s at shift start | One multi-row insert per batch; recompute jobs enqueued in one batched outbox write per batch, deduplicated by `(EmployeeId, ShiftDate)` first; index `(TenantId, EmployeeId, PunchedAt)`; reports read `AttendanceDays` by `(TenantId, ShiftDate)`, never raw punches |
 | Twice / parallel: the device pushes the same batch twice at once | Unique `(TenantId, Source, ExternalId)` keeps one copy; the recompute for each `(EmployeeId, ShiftDate)` is deduplicated by `singletonKey`, and a second run upserts the same row |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -78,13 +79,19 @@ export function ShiftWindow(ShiftDate: string, StartTime: string, EndTime: strin
 }
 
 export async function IngestPunches(TenantId: string, Source: string, Rows: { EmployeeId: string; PunchedAt: Date; ExternalId: string }[]) {
-  const Inserted = await db.insert(Punches).values(Rows.map((R) => ({ ...R, TenantId, Source })))
-    .onConflictDoNothing().returning({ EmployeeId: Punches.EmployeeId, PunchedAt: Punches.PunchedAt })
-  for (const R of Inserted) await EnqueueRecompute(TenantId, R.EmployeeId, R.PunchedAt)
+  if (Rows.length === 0) return
+  if (Rows.length > 5_000) throw new AppError("BATCH_TOO_LARGE", 400)
+  await db.transaction(async (Tx) => {
+    const Inserted = await Tx.insert(Punches).values(Rows.map((R) => ({ ...R, TenantId, Source })))
+      .onConflictDoNothing().returning({ EmployeeId: Punches.EmployeeId, PunchedAt: Punches.PunchedAt })
+    const Keys = new Map<string, { EmployeeId: string; ShiftDate: string }>()
+    for (const R of Inserted) for (const ShiftDate of CandidateShiftDates(R.PunchedAt)) Keys.set(`${R.EmployeeId}:${ShiftDate}`, { EmployeeId: R.EmployeeId, ShiftDate })
+    await EnqueueMany(Tx, [...Keys].map(([Key, Data]) => ({ Name: "RecomputeAttendance", Data: { TenantId, ...Data }, SingletonKey: `Attendance:${Key}` })))
+  })
 }
 ```
 
-`EnqueueRecompute` enqueues the shift dates whose window could contain the punch (the punch's local date and the day before) with `singletonKey` `Attendance:<EmployeeId>:<ShiftDate>`.
+`CandidateShiftDates` returns the punch's Cairo-local date and the day before. One outbox write covers the whole batch; the `AttendanceDays` unique key is the real guard, `SingletonKey` only saves work on a `singleton`/`exclusive` queue.
 
 Other stacks: the same model; Luxon or `Temporal` instead of `date-fns-tz` for zone math.
 

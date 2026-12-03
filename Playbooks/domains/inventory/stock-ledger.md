@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Each change inserts a `StockMovements` row in the same transaction: `Delta` (signed), `Reason` (enum: `Sale`, `Return`, `Receive`, `TransferOut`, `TransferIn`, `Adjustment`, `Damage`, `Count`, plus domain reasons such as `Consumption`, `Waste`, `Production`, `Reversal` where a domain playbook adds them), `ReferenceType`, `ReferenceId`, `CreatedBy`, `CreatedAt`. No movement, no change.
-- Unique index on `(ReferenceType, ReferenceId, ProductId, BranchId, Reason)` makes a retried order or webhook insert once (`backend/reliability/idempotency.md`). `ReferenceId` identifies the action, not the parent document: a receive id or request key per receive, a refund id per return, so two partial receives of one purchase order are two rows. A duplicate with the same `Delta` is success; a duplicate with a different `Delta` is `409 MOVEMENT_CONFLICT`, never swallowed.
+- Unique index on `(TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason)` makes a retried order or webhook insert once (`backend/reliability/idempotency.md`). `ReferenceId` identifies the action, not the parent document: a receive id or request key per receive, a refund id per return, so two partial receives of one purchase order are two rows. A duplicate with the same `Delta` is success; a duplicate with a different `Delta` is `409 MOVEMENT_CONFLICT`, never swallowed.
 - Movements are never updated or deleted. A mistake is a compensating movement with `Reason = Adjustment` and a `ReferenceId` pointing at the wrong one (`backend/data/audit-log.md`).
 - Lock rows in `(BranchId, ProductId)` order when one request touches several, so two multi-line orders cannot deadlock.
 - A nightly job compares `Quantity` with `SUM("Delta")` per pair and alerts on any difference; it never auto-fixes.
@@ -50,7 +50,8 @@
 | Row missing for a new (branch, product) pair | Receiving creates it with `INSERT … ON CONFLICT DO UPDATE SET "Quantity" = "StockLevels"."Quantity" + $1`; selling from a missing row is `OUT_OF_STOCK` |
 | Sale at 23:59 Cairo, posted at 00:01 | `CreatedAt` is UTC; daily reports bucket by `Africa/Cairo` day of the business event, not insert time |
 | Integer overflow on quantity | `integer` caps at 2.1 billion; use `bigint` when units are grams or millilitres |
-| Data at 100× (50 million movements) | Reads of "current stock" hit `StockLevels` only; history queries use `(BranchId, ProductId, CreatedAt)` and a date range, never an open scan |
+| Two tenants import an order with the same external number `1001` | Separate movements: the unique key starts with `TenantId`, so one tenant's order never blocks or "dedupes" the other's |
+| Data at 100× (50 million movements, 200 sales/s) | Reads of "current stock" hit `StockLevels` by primary key only; history is keyset-paginated on `(TenantId, BranchId, ProductId, CreatedAt)` within a date range, never an open scan |
 | Twice / parallel: two cashiers sell the last unit | One guarded update matches, the other gets `OUT_OF_STOCK`; one movement exists |
 | Same order webhook delivered twice | Unique movement index absorbs it; stock decrements once |
 | User of branch A requests branch B's stock by id | 404 (not 403), no leak of existence |
@@ -70,11 +71,11 @@ export const StockLevels = pgTable("StockLevels", {
 ])
 
 export async function MoveStock(Tx: Tx, M: { TenantId: string; BranchId: string; ProductId: string; Delta: number; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Delta) || M.Delta === 0) throw new AppError("STOCK_INVALID_DELTA", 400)
+  if (!Number.isSafeInteger(M.Delta) || M.Delta === 0 || Math.abs(M.Delta) > 1_000_000_000) throw new AppError("STOCK_INVALID_DELTA", 400)
   const Inserted = await Tx.insert(StockMovements).values(M).onConflictDoNothing().returning({ Id: StockMovements.Id })
   if (Inserted.length === 0) {
     const [Existing] = await Tx.select({ Delta: StockMovements.Delta }).from(StockMovements).where(and(
-      eq(StockMovements.ReferenceType, M.ReferenceType), eq(StockMovements.ReferenceId, M.ReferenceId),
+      eq(StockMovements.TenantId, M.TenantId), eq(StockMovements.ReferenceType, M.ReferenceType), eq(StockMovements.ReferenceId, M.ReferenceId),
       eq(StockMovements.ProductId, M.ProductId), eq(StockMovements.BranchId, M.BranchId), eq(StockMovements.Reason, M.Reason)))
     if (Existing?.Delta !== M.Delta) throw new AppError("MOVEMENT_CONFLICT", 409)
     return

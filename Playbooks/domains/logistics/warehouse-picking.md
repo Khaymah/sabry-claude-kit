@@ -19,7 +19,8 @@
 - Stock changes go through the stock ledger (`domains/inventory/stock-ledger.md`); picking moves quantity from `Reserved` on the bin to `Picked`, it never writes an absolute quantity.
 - A scan is checked on the server: barcode → SKU (several barcodes per SKU allowed, unique per tenant); a SKU not on the task is `422 WRONG_ITEM` (default code; keep the project's) and changes nothing.
 - Picked quantity per task is raised by a conditional update: `UPDATE … SET "PickedQty" = "PickedQty" + $n WHERE "Id" = $t AND "TenantId" = $tenant AND "PickedQty" + $n <= "ExpectedQty"`; no row → `409 OVER_PICK`.
-- Quantities are integers in the SKU's base unit; a case barcode maps to its pack size (e.g. 12) on the server.
+- Quantities are integers in the SKU's base unit; a case barcode maps to its pack size (e.g. 12) on the server. Edge bounds: barcode 1–64 printable chars, `ScanId` a UUID, short quantity 0 to the task's expected quantity.
+- Every query and UPDATE carries `TenantId` and the picker's warehouse; a task claimed by another picker or in another warehouse → 404.
 
 ### Standard — adds
 
@@ -48,7 +49,8 @@
 | Short pick on the last unit of a line that the customer already paid for | Line goes to the exception queue; no automatic refund until staff choose partial ship or cancel the line |
 | Order cancelled while being picked | Open tasks cancelled; picked units go to a return-to-stock task, never straight back to the bin count without a scan |
 | Expired or recalled batch in the bin | Not offered for picking (`domains/inventory/batches-expiry.md`); FEFO chooses the bin |
-| Data at 100×: 100k tasks per day | Picker's queue reads by index `(WarehouseId, Status, BinSequence)`; one scan touches one task and one stock level row |
+| Picker sends a `TaskId` claimed by another picker or from another tenant | `404 TASK_NOT_FOUND`; nothing moves |
+| Data at 100×: 100k tasks per day, 50 scans/s | Picker's queue reads 50 at a time by partial index `(TenantId, WarehouseId, BinSequence) WHERE "Status" = 'Open'`; one scan is a barcode lookup on unique `(TenantId, Code)`, one task update by primary key and one stock level row |
 | Twice / parallel: two pickers scan the last unit for two orders in the same bin | Each task holds its own reservation; the stock movement is a guarded decrement on `Reserved`, so only reserved units can be picked |
 | Twice / parallel: the scanner re-sends the same scan after a timeout | Unique client scan id; second scan returns the task's current state, `PickedQty` unchanged |
 

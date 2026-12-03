@@ -45,11 +45,11 @@
 | Vendor B cancels its part after payment | Only B's vendor order is `Cancelled`; refund equals B's stored total; A and C continue; parent stays `InProgress` |
 | Customer cancels one line in vendor A's part before shipping | A's line cancelled, A's totals reduced by the line's stored share; refund that share; commission on that line reversed |
 | Vendor A's shipping fee after A is fully cancelled | Refunded with A's part; other vendors' shipping unchanged |
-| Two vendors cancel at the same moment | Each guarded update touches its own vendor order; refunds lock the payment row so their sum never exceeds what was paid |
+| Two vendors cancel at the same moment | Each guarded update touches its own vendor order; refunds lock the payment row so their sum never exceeds what was paid; the parent row lock in `RecomputeParentStatus` makes the second see the first's cancel, so the parent ends `Cancelled` when every part is |
 | Vendor user calls `GET /vendor-orders/{id}` of another vendor | `404`, not `403`, so ids cannot be probed |
 | Product deactivated by the vendor while it sits in carts | Checkout rejects that line with `409 PRODUCT_UNAVAILABLE` (default code; keep the project's); other lines unaffected until the customer confirms |
 | One vendor's stock fails during checkout | The whole checkout transaction rolls back with the failing lines listed; no partial order is created unless the owner asked for it |
-| Data at 100×: 10k vendors, 1M vendor orders per month | Vendor dashboards read by index `(VendorId, Status, CreatedAt)` with cursor pagination; parent status derived on write, not on read |
+| Data at 100×: 10k vendors, 1M vendor orders per month | Vendor dashboards read by index `(TenantId, VendorId, Status, CreatedAt DESC, Id)` with keyset pages of 50 and only list columns; parent status derived on write, not on read |
 | Twice / parallel: customer double-submits checkout | Idempotency on the cart id (`backend/reliability/idempotency.md`): one order, one set of vendor orders, one charge |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,17 +73,18 @@ export function AllocateProportional(Amount: bigint, Weights: bigint[]): bigint[
 }
 
 export async function CancelVendorOrder(Tx: TTx, TenantId: string, VendorId: string, VendorOrderId: string, Reason: string) {
+  if (Reason.length < 3 || Reason.length > 500) throw new AppError("REASON_INVALID", 400)
   const [Vo] = await Tx.update(VendorOrders).set({ Status: "Cancelled", CancelReason: Reason })
     .where(and(eq(VendorOrders.Id, VendorOrderId), eq(VendorOrders.TenantId, TenantId), eq(VendorOrders.VendorId, VendorId), inArray(VendorOrders.Status, ["Pending", "Accepted"])))
     .returning()
   if (!Vo) throw new AppError("VENDOR_ORDER_NOT_CANCELLABLE", 409)
   await CreateRefund(Tx, TenantId, Vo.OrderId, Vo.TotalMinor, { ReferenceType: "VendorOrder", ReferenceId: Vo.Id })
-  await RecomputeParentStatus(Tx, Vo.OrderId)
+  await RecomputeParentStatus(Tx, TenantId, Vo.OrderId)
   return Vo
 }
 ```
 
-Vendors are sorted so the remainder lands on the same vendor every time. `CreateRefund` locks the payment and checks the refundable amount (`backend/data/money.md`).
+Vendors are sorted so the remainder lands on the same vendor every time. `RecomputeParentStatus` first locks the parent `Orders` row (`FOR UPDATE`, with `TenantId`) and only then reads the sibling vendor orders: without that lock, two vendors cancelling at once each see the other's part still open and the parent stays `InProgress` with every part cancelled. `CreateRefund` locks the payment and checks the refundable amount (`backend/data/money.md`).
 
 Other stacks: the allocation and the per-vendor guarded update carry the idea.
 

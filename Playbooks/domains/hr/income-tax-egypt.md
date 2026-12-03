@@ -16,13 +16,14 @@
 
 ### Minimum — always, never cut
 
-- `TaxTables (Id, EffectiveFrom, EffectiveTo, PersonalExemptionMinor, TaxableRoundingMinor, Method, Source)` with no overlapping ranges (exclusion constraint); `TaxTiers (TableId, MinAnnualMinor, MaxAnnualMinor)` and `TaxBrackets (TierId, FromMinor, ToMinor, RateBps)`.
+- `TaxTables (Id, EffectiveFrom, EffectiveTo, PersonalExemptionMinor, TaxableRoundingMinor, Method, Source)` with no overlapping ranges (`EXCLUDE USING gist (daterange("EffectiveFrom", "EffectiveTo") WITH &&)`; tables kept per tenant add `"TenantId" WITH =`, which needs `CREATE EXTENSION btree_gist`); `TaxTiers (TableId, MinAnnualMinor, MaxAnnualMinor)` and `TaxBrackets (TierId, FromMinor, ToMinor, RateBps)`.
 - Tiers exist because amendments since 2020 have taken the lower brackets away from taxpayers above income thresholds (the accountant confirms the current thresholds and which brackets each tier loses); the tier is chosen by total annual taxable income, then its brackets apply. A table with one tier is the simple case.
 - Ranges are half-open `[From, To)` everywhere, with one test exactly at each boundary; the top bracket has `ToMinor` null.
 - Taxable annual income = annualised taxable pay items − the employee's social insurance share (`domains/hr/social-insurance-egypt.md`) − personal exemption − other exempt items flagged on `PayItems`; never below zero.
 - Taxable-base rounding (for example down to a whole unit) is a table column applied once before brackets; bracket tax is integer math in basis points, summed, then divided by 12 and rounded once by the stated rule (`backend/data/money.md`).
 - No table effective for the pay date → `409 TAX_TABLE_MISSING` (default code), never zero tax.
 - No literal bracket, rate or exemption in code; a `grep` for them is part of review.
+- Only a server-checked `Payroll.TaxTables` permission writes tables, tiers and brackets; every change is audited; amounts are validated at the edge (non-negative, below 10^15 piasters, `RateBps` 0–10,000) and brackets are loaded ordered by `FromMinor`.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | Large annual bonus in December | Taxed by the configured variable-pay method, not by annualising December × 12 |
 | Old payslip reopened for an audit after the table changed | Recomputed from the stored `TaxTableId`, giving the stored figure |
 | Executive salary of hundreds of millions of piasters annualised | `bigint` throughout; no `Number()` on intermediate products |
-| Data at 100×: 10,000 employees | The effective table with tiers and brackets loaded once per run, passed into the pure tax function |
+| A payroll clerk without `Payroll.TaxTables` posts a bracket, or sends a `TableId` of another tenant | 403 for the missing permission; the foreign id → 404; no row changes |
+| Data at 100×: 10,000 employees in one run | The effective table with tiers and brackets loaded once per run (one query) and passed into the pure tax function: 10,000 in-memory calls, zero per-employee queries |
 | Twice / parallel: the run recalculated twice | Same table ids, same tax: deterministic over snapshotted inputs |
 
 ## Example — Standard, Bun + Hono + Drizzle

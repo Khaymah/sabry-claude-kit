@@ -19,7 +19,7 @@
 - Enqueue a job with ids (`backend/reliability/background-jobs.md`); the handler loads the data and renders. The HTTP response never waits on the provider.
 - Claim before the provider call: `UPDATE "EmailSends" SET "Status" = 'Sending' WHERE "Id" = $1 AND "Status" = 'Pending' RETURNING`; no row back means another worker owns it. A sweeper returns stale `Sending` rows to `Pending`.
 - The provider sits behind one adapter interface; the core never imports the provider SDK.
-- Reset and verification links carry a hashed, expiring token (`backend/auth/password-reset.md`); never log the full email body or the link.
+- Reset and verification links carry a hashed, expiring token (`backend/auth/password-reset.md`); never log the full email body or the link. A raw token or OTP never sits in `EmailSends.Variables` in plain text: it is stored encrypted with the app key and cleared when the row reaches `Sent`, `Suppressed` or `Failed`.
 - Check the recipient against `EmailSuppressions` immediately before sending; a suppressed address is skipped and recorded, not errored.
 - Normalise addresses at the edge: trim, lowercase the domain, reject more than one `@`, strip CR/LF (header injection).
 - From, Reply-To and provider keys come from config, not from user input.
@@ -29,7 +29,7 @@
 - Send from a subdomain (`mail.example.com`) with SPF, DKIM and DMARC (`p=none` first, then `quarantine` after reports are clean) published; the app checks nothing but the ops checklist must exist.
 - Templates are files with a version; render with an HTML-escaping engine; every email has a plain-text part and a localised subject.
 - Arabic: `<html lang="ar" dir="rtl">`, a web-safe fallback font (Tahoma, Arial) because many clients drop web fonts, numbers in the locale the owner chose, mixed LTR parts (order numbers, URLs) wrapped in `<bdi>` or `dir="ltr"`. Test in Gmail, Outlook and Apple Mail.
-- Webhook endpoint verifies the provider signature on the raw body with a constant-time compare (`timingSafeEqual` after a byte-length check), then upserts by provider event id (idempotent). Hard bounce and spam complaint add the address to `EmailSuppressions`; soft bounces suppress after 3 in a row.
+- Webhook endpoint caps the body (1 MB), verifies the provider signature on the raw body with a constant-time compare (`timingSafeEqual` after a byte-length check), rejects a signed timestamp older than 5 minutes (replay), then inserts all events of the batch in one statement, idempotent by provider event id. Hard bounce and spam complaint add the address to `EmailSuppressions`; soft bounces suppress after 3 in a row.
 - Store `ProviderMessageId` per send so webhooks update the right row.
 - Test mode: a config flag routes every send to a capture sink (log, Mailpit, or the provider's sandbox); production never sends from a non-production environment, and a staging allow-list blocks real customers.
 
@@ -50,7 +50,8 @@
 | Reset email requested 10 times | Per-address and per-IP rate limit (`backend/reliability/rate-limit.md`); one active token |
 | Provider outage for an hour | Retries with backoff; the user sees "check your email" and a resend after 60 s cooldown |
 | Webhook replayed or out of order | Upsert by provider event id; an older status never overwrites a newer one |
-| Data at 100×: 5M sends logged | Partition `EmailSends` by month, keep bodies out of the table (template id plus variables), purge after the retention period |
+| Attacker replays a captured, validly signed bounce webhook a day later | Timestamp outside the 5-minute window: `401`, nothing suppressed; inside it, the event-id unique key makes it a no-op |
+| Data at 100×: 5M sends a month, webhook batches of 1,000 events | `EmailSends` partitioned by month with bodies kept out (template id plus variables), purged after retention; suppression check is one lookup on unique `(Address)`; each webhook batch is two multi-row inserts, not 2,000 round trips |
 | Twice / parallel: the job runs twice | `DedupeKey` unique on `EmailSends`; the second run sees `Sent` and exits |
 | Gmail clips messages over ~102 KB | Keep HTML small; no inline base64 images, host images by URL |
 
@@ -75,16 +76,20 @@ export async function SendEmailJob(Job: { data: { SendId: string } }) {
 
 App.post("/webhooks/email", async (C) => {
   const Raw = await C.req.text()
-  if (!VerifySignature(Raw, C.req.header("signature"))) return C.json({ Error: "Invalid signature" }, 401)
-  for (const E of ParseEvents(Raw)) {
-    await Db.insert(EmailEvents).values(E).onConflictDoNothing()
-    if (E.Type === "hard_bounce" || E.Type === "complaint") await Db.insert(EmailSuppressions).values({ Address: E.Address, Reason: E.Type }).onConflictDoNothing()
-  }
+  if (Raw.length > 1_000_000) return C.json({ Error: "Too large" }, 413)
+  if (!VerifySignature(Raw, C.req.header("signature"), C.req.header("timestamp"), 300)) return C.json({ Error: "Invalid signature" }, 401)
+  const Events = ParseEvents(Raw)
+  if (Events.length === 0) return C.json({ Ok: true })
+  await Db.transaction(async (Tx) => {
+    const Fresh = await Tx.insert(EmailEvents).values(Events).onConflictDoNothing().returning()
+    const Suppress = Fresh.filter((E) => E.Type === "hard_bounce" || E.Type === "complaint")
+    if (Suppress.length > 0) await Tx.insert(EmailSuppressions).values(Suppress.map((E) => ({ Address: NormaliseEmail(E.Address), Reason: E.Type }))).onConflictDoNothing()
+  })
   return C.json({ Ok: true })
 })
 ```
 
-Other stacks: Laravel Mail with a queued Mailable and a `MessageSending` listener for suppression; same flow.
+`VerifySignature` checks the HMAC over timestamp and raw body with `timingSafeEqual` and rejects a timestamp more than 300 s from now. Other stacks: Laravel Mail with a queued Mailable and a `MessageSending` listener for suppression; same flow.
 
 ## Verify
 

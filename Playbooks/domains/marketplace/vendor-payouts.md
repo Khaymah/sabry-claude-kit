@@ -17,14 +17,15 @@
 ### Minimum — always, never cut
 
 - Money and ledger rules from `backend/data/money.md` (Advanced) and `domains/fintech/wallets.md`: signed append-only `VendorLedgerEntries`, `bigint` minor units, cached balances changed in the same transaction. One deliberate difference: `AvailableMinor` has no `>= 0` `CHECK`, because a refund after payout may push it negative (Standard); a payout itself still never takes more than the positive payable amount (`domains/fintech/payouts.md`).
-- Earnings are recorded per vendor order line at delivery: `Sale` (+ the line's `CommissionBaseMinor`: price after vendor-funded discounts only, excluding VAT) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once.
+- Earnings are recorded per vendor order line at delivery: `Sale` (+ the line's `CommissionBaseMinor`: price after vendor-funded discounts only, excluding VAT) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(TenantId, ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once.
+- Vendors read only their own ledger, statements and payouts (`VendorId` from the session, with `TenantId`, in every `WHERE`); another vendor's id → 404. Statement date ranges are bounded (at most 12 months per request) and the entry list is keyset-paginated.
 - Nothing is payable before the customer could no longer cancel: entries become available only after the vendor order is `Delivered` (not `Paid`).
 - The payout itself, its states, bank details and failures follow `domains/fintech/payouts.md`.
 
 ### Standard — adds
 
 - Each entry has `ReleaseOn date` = Cairo date of `DeliveredAt` + `HoldingDays` (for vendors this replaces the `CreatedAt`-based holding sum of `domains/fintech/payouts.md`) (config per tenant or vendor, default 14 = the return window, `domains/commerce/returns.md`); a daily job moves due entries' amounts from `PendingBalance` to `AvailableBalance`, each move guarded by `WHERE "ReleasedAt" IS NULL`.
-- Refunds and chargebacks write negative entries for the vendor's share (sale amount minus reversed commission) at once, against `AvailableBalance` if the sale was released, otherwise against `PendingBalance`.
+- Refunds and chargebacks write negative entries for the vendor's share (sale amount minus reversed commission) at once, against `AvailableBalance` if the sale was released, otherwise against `PendingBalance` with the sale's `ReleaseOn`. The choice is made after locking the vendor balance row (the release job locks it too), so a release running at the same moment cannot leave the refund in the wrong bucket; a pending refund with a past `ReleaseOn` is netted by the next release run.
 - Negative available balance is allowed (a `Debt` state), shown on the vendor's statement, recovered by netting future releases first; a vendor whose debt passes a threshold or ages beyond N days goes to a collection flow (invoice, manual), never an automatic bank debit.
 - Payout run amount = `AvailableBalance` at the run's cutoff minus active holds; nothing is paid when that is below the minimum or ≤ 0.
 - Holds: an open dispute (`domains/marketplace/disputes.md`) places a `Hold` row for the disputed amount on that vendor; holds lower payable balance without moving ledger money; resolution releases or converts them to a refund entry.
@@ -49,7 +50,8 @@
 | Delivery event replayed by the courier | Unique `(ReferenceType, ReferenceId, Kind)`: one `Sale` entry |
 | Vendor order cancelled after delivery was wrongly marked | Reversing entries for sale and commission; the release job skips reversed entries |
 | Holding days changed from 14 to 7 | New deliveries only; existing entries keep their stored `ReleaseOn` |
-| Data at 100×: 20k vendors, 5M entries per month | Release job selects by index `(ReleaseOn, ReleasedAt)` in pages; payout run per vendor in its own transaction |
+| Vendor A calls `/statements?vendorId=B` | Query parameter ignored; `VendorId` comes from the session; a statement id of B → `404` |
+| Data at 100×: 20k vendors, 5M entries per month | Release job finds due vendors through partial index `(ReleaseOn) WHERE "ReleasedAt" IS NULL`, then releases per vendor on `(TenantId, VendorId, ReleaseOn) WHERE "ReleasedAt" IS NULL` in its own short transaction; payout run per vendor in its own transaction; statements read `(TenantId, VendorId, CreatedAt)` |
 | Twice / parallel: release job and a refund touch the same vendor at once | Both use relative updates on the vendor balance row; release guarded per entry by `ReleasedAt IS NULL`; the final balance equals the ledger sum |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -57,6 +59,8 @@
 ```ts
 export async function ReleaseDueEarnings(TenantId: string, VendorId: string, Today: string) {
   return db.transaction(async (Tx) => {
+    await Tx.select({ Id: VendorBalances.VendorId }).from(VendorBalances)
+      .where(and(eq(VendorBalances.TenantId, TenantId), eq(VendorBalances.VendorId, VendorId))).for("update")
     const Released = await Tx.update(VendorLedgerEntries)
       .set({ ReleasedAt: sql`now()` })
       .where(and(eq(VendorLedgerEntries.TenantId, TenantId), eq(VendorLedgerEntries.VendorId, VendorId), lte(VendorLedgerEntries.ReleaseOn, Today), isNull(VendorLedgerEntries.ReleasedAt), eq(VendorLedgerEntries.Bucket, "Pending")))

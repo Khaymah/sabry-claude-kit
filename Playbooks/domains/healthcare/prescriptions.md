@@ -19,7 +19,8 @@
 - Line columns: `DrugId`, snapshot `DrugName`, `Strength`, `Form`; `DoseAmount numeric(10,3)`; `DoseUnit` from an enum (`mg`, `g`, `mcg`, `ml`, `IU`, `Tablet`, `Capsule`, `Drop`, `Puff`, `Sachet`, `Application`); `Route`; `FrequencyPerDay` or `EveryHours`; `IsPrn`; `DurationDays`; `Instructions` text. Never one free-text "dose" field on a structured system.
 - Dose input is parsed from a string at the edge: Arabic-Indic digits and `٫` normalised, `"1/2"` and `"½"` → `0.5`; more than 3 decimals, zero or negative → 400. Never JS float arithmetic on doses.
 - The unit must be allowed for the drug's form (`Tablet` form → `Tablet` or a mass unit; `Syrup` → `ml`); a mismatch is 400 `DOSE_UNIT_INVALID`.
-- Every read and write filters by `TenantId`; prescriptions are clinical data under the access rules of `domains/healthcare/patient-records.md`.
+- Every read and write filters by `TenantId`; prescriptions are clinical data under the access rules of `domains/healthcare/patient-records.md`; another tenant's or an unreadable patient's prescription id → 404.
+- Edge bounds: 1–30 lines per prescription, `FrequencyPerDay` 1–24, `EveryHours` 1–168, `DurationDays` 1–365, `Instructions` ≤ 500 chars, `QuantityBase` 1–100,000.
 
 ### Standard — adds
 
@@ -33,7 +34,7 @@
 ### Advanced — adds
 
 - Allergy and interaction checks at issue produce warnings the doctor must acknowledge; the acknowledgement is stored on the line.
-- Verification code (random, not the number) on the print for an external pharmacy to check status (Issued vs Superseded) on a rate-limited public endpoint showing no patient details beyond initials.
+- Verification code (at least 10 characters from `crypto.randomInt` over a 32-symbol alphabet, never `Math.random` or the number; stored unique per tenant, looked up by index) on the print for an external pharmacy to check status (Issued vs Superseded) on a rate-limited public endpoint showing no patient details beyond initials.
 - Controlled drugs need a second signature or a stricter permission and cannot be reprinted without a reason.
 
 ## Edge cases
@@ -49,7 +50,8 @@
 | Reprint three times | Three access-log rows; the third copy shows "Copy 3"; content identical to the original |
 | Prescription issued at 23:59 on 31 December Cairo | Number uses the year of `IssuedAt` in `Africa/Cairo`: 2026, not 2027 |
 | Old prescriptions stored as free text before structured lines | Kept as read-only text entries; never parsed into structured lines automatically |
-| Data at 100×: 10M prescription lines | Patient history reads by `(TenantId, PatientId, IssuedAt)`; dispensing reads by `PrescriptionLineId` index |
+| Doctor of tenant A calls issue or reprint with a prescription id of tenant B | 404 `NOT_FOUND`; the locked lookup carries `TenantId`, nothing is numbered or logged against B |
+| Data at 100×: 10M prescription lines, 30 issues/s | Patient history pages 20 at a time by keyset on `(TenantId, PatientId, IssuedAt DESC, Id)`; lines load for the page with one `inArray(PrescriptionId, ids)` query; dispensing reads `(TenantId, PrescriptionLineId)`; the counter row is the only hot row and is held for one statement |
 | Twice / parallel: "issue" clicked twice | The draft row is locked first; the second waits, finds it `Issued`, takes no number and returns the issued prescription |
 
 ## Example — Standard, Bun + Hono + Drizzle

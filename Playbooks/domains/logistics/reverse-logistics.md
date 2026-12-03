@@ -49,38 +49,41 @@
 | Unit graded `A` but its batch expired meanwhile | Not restocked to sellable; moves to expired stock per `domains/inventory/batches-expiry.md` |
 | Pickup attempt fails twice (customer absent) | Return request stays `Approved`; after the max attempts it is cancelled per the returns policy and the customer notified |
 | Return arrives at a different hub than expected | Accepted at any hub; stock goes to the receiving hub's location; the expected hub's pending record closes |
-| Data at 100×: 50k returning units per day | Units indexed by `(HubId, Status)`; inspection touches one unit and one stock level; the aging report is paginated |
+| Inspector of hub A, or another tenant's user, posts a disposition for an item at hub B | No row matches (`TenantId` and `HubId` scope in the `WHERE`): `409 ALREADY_INSPECTED` with nothing written; `GET` of that item → 404 |
+| Data at 100×: 50k returning units per day (≈18M a year) | Units indexed by `(TenantId, HubId, Status, ArrivedAt)`; inspection touches one unit and one stock level; the aging report reads `Status = 'AtHub' AND ArrivedAt < $cutoff` as keyset pages of 100 |
 | Twice / parallel: the inspection "Restock" request is sent twice | The second fails the `AtHub` guard and gets `409 ALREADY_INSPECTED` with the recorded disposition; stock raised once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function DisposeReturnItem(TenantId: string, InspectorId: string, ItemId: string, Input: TInspection) {
+export async function DisposeReturnItem(Ctx: TCtx, ItemId: string, Input: TInspection) {
+  RequirePermission(Ctx, "Returns.Inspect")
+  if (Input.PhotoIds.length > 10 || (Input.Reason?.length ?? 0) > 500) throw new AppError("INVALID_INPUT", 400)
   return db.transaction(async (Tx) => {
     const [Item] = await Tx.update(ReturnItems)
-      .set({ Status: "Inspected", Grade: Input.Grade, Disposition: Input.Disposition, InspectedBy: InspectorId, SerialMatches: Input.SerialMatches })
-      .where(and(eq(ReturnItems.Id, ItemId), eq(ReturnItems.TenantId, TenantId), eq(ReturnItems.Status, "AtHub")))
+      .set({ Status: "Inspected", Grade: Input.Grade, Disposition: Input.Disposition, InspectedBy: Ctx.UserId, ScannedSerial: Input.ScannedSerial })
+      .where(and(eq(ReturnItems.Id, ItemId), eq(ReturnItems.TenantId, Ctx.TenantId), inArray(ReturnItems.HubId, Ctx.HubIds), eq(ReturnItems.Status, "AtHub")))
       .returning()
     if (!Item) throw new AppError("ALREADY_INSPECTED", 409)
     if (Input.Grade !== "A" && !Input.PhotoIds.length) throw new AppError("PHOTOS_REQUIRED", 422)
-    if (!Input.SerialMatches) {
-      await Tx.update(ReturnItems).set({ Disposition: "Quarantine" }).where(and(eq(ReturnItems.Id, Item.Id), eq(ReturnItems.TenantId, TenantId)))
-      await Tx.insert(Cases).values({ TenantId, Kind: "SerialMismatch", ReferenceId: Item.Id })
+    if (Item.ShippedSerial !== null && Item.ShippedSerial !== Input.ScannedSerial) {
+      await Tx.update(ReturnItems).set({ Disposition: "Quarantine", SerialMatches: false }).where(and(eq(ReturnItems.Id, Item.Id), eq(ReturnItems.TenantId, Ctx.TenantId)))
+      await Tx.insert(Cases).values({ TenantId: Ctx.TenantId, Kind: "SerialMismatch", ReferenceId: Item.Id })
       return Item
     }
     if (Input.Disposition === "WriteOff") {
-      await Tx.insert(WriteOffs).values({ TenantId, ReturnItemId: Item.Id, SkuId: Item.SkuId, CostMinor: Item.UnitCostMinor, Reason: Input.Reason, Status: "PendingApproval" })
+      await Tx.insert(WriteOffs).values({ TenantId: Ctx.TenantId, ReturnItemId: Item.Id, SkuId: Item.SkuId, CostMinor: Item.UnitCostMinor, Reason: Input.Reason, Status: "PendingApproval" })
     } else {
       const Location = Input.Disposition === "Restock" ? Item.HubSellableLocationId : Item.HubHoldLocationId
-      await MoveStock(Tx, { TenantId, LocationId: Location, SkuId: Item.SkuId, Delta: 1, Reason: Input.Disposition, ReferenceType: "ReturnItem", ReferenceId: Item.Id })
+      await MoveStock(Tx, { TenantId: Ctx.TenantId, LocationId: Location, SkuId: Item.SkuId, Delta: 1, Reason: Input.Disposition, ReferenceType: "ReturnItem", ReferenceId: Item.Id })
     }
-    await Tx.insert(Outbox).values({ Topic: "ReturnItemInspected", Payload: { ReturnItemId: Item.Id, Grade: Input.Grade } })
+    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "ReturnItemInspected", Payload: { ReturnItemId: Item.Id, Grade: Input.Grade } })
     return Item
   })
 }
 ```
 
-The status guard runs first, so a replay never reaches the stock movement. The outbox event lets the returns flow decide the refund from the recorded grade.
+The status guard runs first, so a replay never reaches the stock movement. The serial match is computed on the server from what was shipped; the client sends only the scanned value. An inspector outside the item's hub matches no row. The outbox event lets the returns flow decide the refund from the recorded grade.
 
 Other stacks: one guarded status update, then the movement, in one transaction.
 

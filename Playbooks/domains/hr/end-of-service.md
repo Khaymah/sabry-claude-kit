@@ -16,7 +16,8 @@
 
 ### Minimum — always, never cut
 
-- `Employments (EmployeeId, HireDate, LastWorkingDate, ExitReason, Status)` with dates as `date`; a rehire is a new employment row, so balances and loans never leak between stints.
+- Every query, UPDATE and DELETE filters by `TenantId`; an employment or run id of another tenant or outside the HR user's scope → 404. Creating, approving and paying a settlement need server-checked HR permissions (`backend/auth/rbac.md`), never a hidden button.
+- `Employments (TenantId, EmployeeId, HireDate, LastWorkingDate, ExitReason, Status)` with dates as `date`; `LastWorkingDate` is validated at the edge (not before `HireDate`, not more than 180 days ahead, reason ≤ 500 chars); a rehire is a new employment row, so balances and loans never leak between stints.
 - Exactly one run pays the final partial month: the regular run skips an employment whose `LastWorkingDate` falls in the period and has a final settlement; enforced by unique `(EmploymentId, PeriodStart, Component)` on paid salary components.
 - Pro-rata method (calendar days of the month, fixed 30-day month, or working days) is a tenant policy with an effective date, stated on the payslip line as quantity and rate.
 - Unused leave = the leave ledger balance at `LastWorkingDate` including accrual up to that date (`domains/hr/leave-balances.md`) × daily rate from the policy's divisor; caps on encashable days are policy values. A negative balance is a deduction only when the policy says so.
@@ -51,7 +52,9 @@
 | Last working day 31st, 30-day-month policy | Full 30 days paid; the stated method decides, never a guess |
 | Rehired a year later | New employment; leave balance and service start fresh unless the policy links service |
 | Late overtime approval after the settlement is locked | Off-cycle adjustment run for that employment |
-| Data at 100×: 500 terminations in one month | Batch job, one settlement each, progress visible; failures listed per employee |
+| HR user of tenant A posts a settlement for an `EmploymentId` of tenant B | 404 `NOT_FOUND`; the employment lookup carries `TenantId`, nothing is created |
+| Working-days method in a month with zero scheduled working days | 409 `PRORATA_UNDEFINED`; never a division by zero or a full month by accident |
+| Data at 100×: 500 terminations in one month, 10,000 active employees | Batch job, one settlement each, progress visible; failures listed per employee; each settlement reads leave and loans by `(TenantId, EmploymentId)` indexes with policy tables loaded once per batch, so 500 settlements are ≈ 2,000 indexed queries, not a scan per employee |
 | Twice / parallel: two HR users create a settlement for the same employment | Partial unique index: one settlement; the second gets `409` with the existing run id |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -63,6 +66,7 @@ export function ProRata(MonthlyMinor: bigint, Method: TProRataMethod, PeriodStar
   const [Worked, Of] = Method === "CalendarDays" ? [Day(LastDay), DaysInMonth]
     : Method === "Fixed30" ? [Math.min(Day(LastDay), 30), 30]
     : [WorkingDays.Worked, WorkingDays.Total]
+  if (Of <= 0 || Worked < 0 || Worked > Of) throw new AppError("PRORATA_UNDEFINED", 409)
   return { Quantity: Worked, Of, AmountMinor: (MonthlyMinor * BigInt(Worked) + BigInt(Of) / 2n) / BigInt(Of) }
 }
 

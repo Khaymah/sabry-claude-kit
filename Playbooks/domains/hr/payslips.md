@@ -20,7 +20,8 @@
 - Amounts are `bigint` minor units (`backend/data/money.md`); each line is rounded once at creation by the stated rule (default half-up to the piaster). Totals are sums of rounded lines, never a separately rounded figure.
 - `GrossMinor = SUM(Earning)`, `DeductionsMinor = SUM(Deduction)`, `NetMinor = GrossMinor − DeductionsMinor`; employer contributions are shown separately and are not in net. A `CHECK` on the payslip enforces `NetMinor = GrossMinor - DeductionsMinor`, and a test enforces totals = line sums.
 - Lines and totals of a payslip in a locked run are never updated (`domains/hr/payroll-runs.md`). Money corrections are adjustments in the next run.
-- An employee reads only their own payslips; HR reads by scope. Another employee's id → `404`, not `403` (`backend/auth/scoped-access.md`).
+- An employee reads only their own payslips; HR reads by scope. Another employee's id → `404`, not `403` (`backend/auth/scoped-access.md`). The owner check (`TenantId`, `EmployeeId` or HR scope) is in the same `WHERE` as the id, for the payslip, its lines and its PDF link.
+- Lists return totals and period only (never lines), keyset-paginated 24 per page on `(TenantId, EmployeeId, PeriodStart DESC, Id)`; lines load for one payslip at a time.
 
 ### Standard — adds
 
@@ -48,8 +49,8 @@
 | Salary raise effective on the 10th | Two basic lines (1st–9th, 10th–end) with quantities and rates |
 | Overtime line | Shows minutes, rate and multiplier from the entry, so the employee can check it |
 | PDF link forwarded after it expired | `403` or the project's code for an expired link; a new link needs a fresh access check |
-| Data at 100×: 10,000 PDFs at month end | Rendered by a job in chunks after lock, stored once; downloads never render on request |
-| Twice / parallel: two HR users re-issue the same payslip at once | Unique `(EmployeeId, RunId, Version)` and supersede by conditional update on the current version: one new version, the other `409` |
+| Data at 100×: 10,000 employees × 5 years = 600,000 payslips, 10,000 PDFs at month end | Rendered by a job in chunks of 200 after lock (lines loaded with one `inArray` query per chunk), stored once; downloads never render on request; self-service reads one keyset page by index |
+| Twice / parallel: two HR users re-issue the same payslip at once | Unique `(TenantId, EmployeeId, RunId, Version)` and supersede by conditional update on the current version: one new version, the other `409` |
 | Twice / parallel: PDF job retried after a crash | Same storage key per `(PayslipId, Version)`: overwritten with the identical file, no duplicate |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -65,7 +66,7 @@ export const Payslips = pgTable("Payslips", {
   DeductionsMinor: bigint("DeductionsMinor", { mode: "bigint" }).notNull(),
   NetMinor: bigint("NetMinor", { mode: "bigint" }).notNull(),
 }, (T) => [
-  uniqueIndex("PayslipsVersion").on(T.EmployeeId, T.RunId, T.Version),
+  uniqueIndex("PayslipsVersion").on(T.TenantId, T.EmployeeId, T.RunId, T.Version),
   check("PayslipsNet", sql`${T.NetMinor} = ${T.GrossMinor} - ${T.DeductionsMinor} AND ${T.NetMinor} >= 0`),
 ])
 

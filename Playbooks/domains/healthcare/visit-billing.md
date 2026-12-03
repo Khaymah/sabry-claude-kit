@@ -19,7 +19,8 @@
 - Amounts are `bigint` piasters with `Currency` (`backend/data/money.md`); every query filters by `TenantId` and branch scope.
 - Each line stores `ServiceId`, snapshot `ServiceName`, `UnitPriceMinor`, `Quantity`, `DiscountMinor`, `TotalMinor`; changing the price list never changes existing invoices.
 - Paying and refunding are rows, never edits of an amount. `PaidMinor` cached on the invoice changes only in the same transaction as the payment row, by relative update.
-- Overpayment is refused: a payment above `TotalMinor - PaidMinor` is `409 OVERPAYMENT` unless the owner wants credit balances. With insurance, the patient's ceiling is the sum of the lines' `PatientShareMinor`, not `TotalMinor` (`domains/healthcare/insurance-claims.md`).
+- Overpayment is refused: a payment above `PatientDueMinor - PaidMinor` is `409 OVERPAYMENT` unless the owner wants credit balances. `PatientDueMinor` equals `TotalMinor` for self-pay and the sum of the lines' `PatientShareMinor` with insurance (`domains/healthcare/insurance-claims.md`).
+- Edge bounds: amounts are integers 1 to 10^11 piasters sent as strings, `Method` from the enum, `Quantity` 1–100, discount reason ≤ 200 chars; an invoice id outside the caller's tenant or branch scope → 404.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | Package session used on the day the package expires | Allowed (expiry is a `date` compared with today in `Africa/Cairo`); the next day → 409 `PACKAGE_EXPIRED` |
 | Follow-up visit on day 15 with a 14-day window | Full price; the boundary is tested |
 | Invoices from before line snapshots existed | Read-only; their total stays as stored; never recomputed from the current price list |
-| Data at 100×: daily revenue report across 50 branches | Reads paid sums from payments by `(TenantId, BranchId, PaidAt)` index, grouped by Cairo day with converted bounds; no per-invoice loop |
+| Receptionist of branch A posts a payment to an invoice id of branch B or another tenant | 404 `NOT_FOUND`; the locked lookup filters `TenantId` and `BranchId IN (scope)` |
+| Data at 100×: 5M payments a month, daily revenue report across 50 branches | One `GROUP BY` over payments on index `(TenantId, BranchId, PaidAt)` with Cairo-day bounds converted to UTC; no per-invoice loop; closed months read from a daily summary table |
 | Twice / parallel: reception and the doctor's assistant record the last payment at once | Invoice row locked; the first makes it `Paid`, the second gets 409 `OVERPAYMENT` |
 | Twice / parallel: last package session consumed by two visits at once | Conditional decrement lets one pass; the other gets 409 `PACKAGE_EMPTY` and is billed normally |
 
@@ -58,19 +60,19 @@
 
 ```ts
 export async function RecordPayment(Ctx: TCtx, InvoiceId: string, AmountMinor: bigint, Method: TMethod) {
-  if (AmountMinor <= 0n) throw new AppError("AMOUNT_INVALID", 400)
+  if (AmountMinor <= 0n || AmountMinor > 100_000_000_000n) throw new AppError("AMOUNT_INVALID", 400)
   return db.transaction(async (Tx) => {
     const [Inv] = await Tx.select().from(Invoices)
       .where(and(eq(Invoices.TenantId, Ctx.TenantId), inArray(Invoices.BranchId, Ctx.BranchIds), eq(Invoices.Id, InvoiceId)))
       .for("update")
     if (!Inv) throw new AppError("NOT_FOUND", 404)
     if (Inv.Status === "Void") throw new AppError("INVOICE_VOID", 409)
-    const Remaining = Inv.TotalMinor - Inv.PaidMinor
+    const Remaining = Inv.PatientDueMinor - Inv.PaidMinor
     if (AmountMinor > Remaining) throw new AppError("OVERPAYMENT", 409, { RemainingMinor: String(Remaining) })
     await Tx.insert(Payments).values({ TenantId: Ctx.TenantId, InvoiceId, AmountMinor, Currency: Inv.Currency, Method, ReceivedBy: Ctx.UserId })
     const Paid = Inv.PaidMinor + AmountMinor
     const [Row] = await Tx.update(Invoices)
-      .set({ PaidMinor: sql`${Invoices.PaidMinor} + ${AmountMinor}`, Status: Paid === Inv.TotalMinor ? "Paid" : "PartiallyPaid" })
+      .set({ PaidMinor: sql`${Invoices.PaidMinor} + ${AmountMinor}`, Status: Paid === Inv.PatientDueMinor ? "Paid" : "PartiallyPaid" })
       .where(and(eq(Invoices.TenantId, Ctx.TenantId), eq(Invoices.Id, InvoiceId))).returning()
     return Row
   })

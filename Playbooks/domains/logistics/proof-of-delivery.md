@@ -19,6 +19,7 @@
 - The required proof is decided by the server from the delivery (`ProofPolicy`: amount, prepaid vs COD, category), never from a flag the driver app sends.
 - Photos and signatures upload to private object storage first (`backend/files/uploads.md`); the `Delivered` call references the upload ids, and the server checks they exist, belong to this delivery and were uploaded by this driver.
 - `DeliveryProofs(DeliveryId, Kind, FileId, OtpVerifiedAt, RecipientName, RecipientRelation, Lat, Lng, CapturedAt)` is insert-only; a wrong proof is corrected by a new row with a reason, never an update.
+- Every query and UPDATE on deliveries, proofs and attempts carries `TenantId`, and driver endpoints also `DriverId = caller`; another driver's delivery → 404. Edge bounds: at most 5 proofs per call, `RecipientName` ≤ 100 chars, `CapturedAt` not in the future nor older than 72 h, OTP exactly 6 digits, collected amount 0 to 10^8 piasters. The OTP and its hash are never logged.
 - A failed attempt requires a reason from a fixed list (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text) and, for `CustomerNotAnswering`, a call log or photo of the door.
 
 ### Standard — adds
@@ -48,6 +49,8 @@
 | Third failed attempt | Attempt stored, delivery moves to `ReturnedToHub` (or awaiting return pickup); a fourth attempt is `409 MAX_ATTEMPTS_REACHED` |
 | Customer refuses a COD parcel | Attempt with `Refused`; no cash recorded; parcel goes back to hub |
 | Customer claims non-delivery a week later | Support sees photo, signature, location and OTP time; the claim opens a dispute record, the proof is never edited |
+| Driver posts `Delivered` for a delivery assigned to another driver or tenant | `404 DELIVERY_NOT_FOUND`; the locked lookup filters `TenantId` and `DriverId` |
+| Twenty parallel `Delivered` calls with guessed OTPs | Serialised on the row lock; each wrong guess commits its increment before the next reads the count, so the sixth and later get `423 OTP_LOCKED` |
 | Data at 100×: 5M proof photos | Files in object storage, rows hold ids; old media moved to cold storage or deleted by retention; no blobs in Postgres |
 | Twice / parallel: driver taps `Delivered` twice with the same OTP | First verifies and finalises; the second finds the delivery final and returns 200 with the same state, no second proof row |
 
@@ -65,25 +68,25 @@ export async function ConfirmDelivered(TenantId: string, DriverId: string, Input
     if (Missing.length) throw new AppError("PROOF_REQUIRED", 422, { Missing })
     if (Required.includes("Otp")) {
       if (D.OtpFailedCount >= 5) throw new AppError("OTP_LOCKED", 423)
-      if (!(await VerifyHash(Input.Otp ?? "", D.OtpHash))) return { WrongOtp: D.Id }
+      if (!(await VerifyHash(Input.Otp ?? "", D.OtpHash))) {
+        await Tx.update(Deliveries).set({ OtpFailedCount: sql`${Deliveries.OtpFailedCount} + 1` })
+          .where(and(eq(Deliveries.Id, D.Id), eq(Deliveries.TenantId, TenantId)))
+        return { WrongOtp: true }
+      }
     }
     await AssertUploadsOwned(Tx, TenantId, DriverId, D.Id, Input.Proofs)
     if (D.CodAmountMinor > 0n) await RecordCodCollection(Tx, TenantId, DriverId, D, Input.CollectedMinor)
     await Tx.insert(DeliveryProofs).values(Input.Proofs.map((P) => ({ TenantId, DeliveryId: D.Id, Kind: P.Kind, FileId: P.FileId, CapturedAt: P.CapturedAt, OtpVerifiedAt: P.Kind === "Otp" ? Now : null })))
     const [Done] = await Tx.update(Deliveries).set({ Status: "Delivered", StatusRank: 7, DeliveredAt: Now })
-      .where(and(eq(Deliveries.Id, D.Id), eq(Deliveries.Status, D.Status))).returning()
+      .where(and(eq(Deliveries.Id, D.Id), eq(Deliveries.TenantId, TenantId), eq(Deliveries.Status, D.Status))).returning()
     return { Delivery: Done }
   })
-  if (Result.WrongOtp) {
-    await db.update(Deliveries).set({ OtpFailedCount: sql`${Deliveries.OtpFailedCount} + 1` })
-      .where(and(eq(Deliveries.Id, Result.WrongOtp), eq(Deliveries.TenantId, TenantId)))
-    throw new AppError("OTP_INVALID", 422)
-  }
+  if (Result.WrongOtp) throw new AppError("OTP_INVALID", 422)
   return Result.Delivery
 }
 ```
 
-`RecordCodCollection` writes the `Collected` cash entry of `domains/logistics/cod-settlement.md` (unique per delivery) in this transaction; the `DeliveryEvents` row and outbox row of `domains/logistics/tracking-status.md` are written by the same transaction (left out here). A wrong OTP returns from the transaction instead of throwing, and the counter is incremented after the row lock is released: written inside a throwing transaction it would roll back (unlimited guesses), and written on another connection while the lock is held it would wait on itself.
+`RecordCodCollection` writes the `Collected` cash entry of `domains/logistics/cod-settlement.md` (unique per delivery) in this transaction; the `DeliveryEvents` row and outbox row of `domains/logistics/tracking-status.md` are written by the same transaction (left out here). A wrong OTP increments the counter under the row lock and returns instead of throwing, so the increment commits before the error is raised: thrown inside the transaction it would roll back (unlimited guesses), and incremented after the lock is released, parallel requests could all read the same count and guess past the limit.
 
 Other stacks: same order of checks; the failed-try counter must survive the rejection.
 
@@ -98,7 +101,7 @@ Other stacks: same order of checks; the failed-try counter must survive the reje
 ## Pitfalls
 
 - **Proof policy sent by the app** → drivers skip OTP → server decides.
-- **OTP counter incremented inside the transaction that throws** → unlimited guesses → commit it after the lock is released.
+- **OTP counter incremented inside the transaction that throws, or after the lock is released** → unlimited or parallel guesses → increment under the lock and commit before raising the error.
 - **Proof photos on a public bucket URL** → customers' doors and faces exposed → private, signed URLs.
 
 ## Related
