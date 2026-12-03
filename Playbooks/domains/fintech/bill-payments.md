@@ -58,23 +58,24 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function PayBill(TenantId: string, CustomerId: string, WalletId: string, Input: { BillerId: string; BillingAccount: string; AmountMinor: bigint; FeeMinor: bigint; Currency: string; Key: string; BusinessDate: string }) {
+export async function PayBill(TenantId: string, CustomerId: string, Input: { BillerId: string; BillingAccount: string; AmountMinor: bigint; QuoteId: string; Currency: string; Key: string; BusinessDate: string; Limits: TLimitCheck[] }) {
   return db.transaction(async (Tx) => {
     const [Existing] = await Tx.select().from(BillPayments)
       .where(and(eq(BillPayments.TenantId, TenantId), eq(BillPayments.CustomerId, CustomerId), eq(BillPayments.IdempotencyKey, Input.Key)))
     if (Existing) return Existing
-    const [Payment] = await Tx.insert(BillPayments).values({ TenantId, CustomerId, WalletId, BillerId: Input.BillerId, BillingAccount: Input.BillingAccount,
-      AmountMinor: Input.AmountMinor, FeeMinor: Input.FeeMinor, Currency: Input.Currency, Status: "Pending", IdempotencyKey: Input.Key }).returning()
-    await DebitWallet(Tx, TenantId, WalletId, Input.AmountMinor + Input.FeeMinor, "BillPayment", Payment.Id)
-    const [Customer, Clearing, Fee] = await Promise.all([
-      AccountOf(Tx, TenantId, "CustomerWallet", Input.Currency, CustomerId),
-      AccountOf(Tx, TenantId, "BillerClearing", Input.Currency),
-      AccountOf(Tx, TenantId, "FeeRevenue", Input.Currency),
-    ])
+    const Quote = await ConsumeQuote(Tx, TenantId, CustomerId, Input.QuoteId, "BillPay", Input.AmountMinor)
+    await ConsumeLimits(Tx, TenantId, Input.AmountMinor, Input.Limits)
+    const [Payment] = await Tx.insert(BillPayments).values({ TenantId, CustomerId, BillerId: Input.BillerId, BillingAccount: Input.BillingAccount,
+      AmountMinor: Input.AmountMinor, FeeMinor: Quote.FeeMinor, Currency: Input.Currency, Status: "Pending", IdempotencyKey: Input.Key }).returning()
+    const Wallet = await DebitWallet(Tx, TenantId, CustomerId, Input.Currency, Input.AmountMinor + Quote.FeeMinor, "BillPayment", Payment.Id)
+    await Tx.update(BillPayments).set({ WalletId: Wallet.Id }).where(and(eq(BillPayments.Id, Payment.Id), eq(BillPayments.TenantId, TenantId)))
+    const Customer = await AccountOf(Tx, TenantId, "CustomerWallet", Input.Currency, CustomerId)
+    const Clearing = await AccountOf(Tx, TenantId, "BillerClearing", Input.Currency)
+    const Fee = await AccountOf(Tx, TenantId, "FeeRevenue", Input.Currency)
     await PostJournal(Tx, TenantId, { Kind: "BillPay", ReferenceType: "BillPayment", ReferenceId: Payment.Id, BusinessDate: Input.BusinessDate }, [
-      { AccountId: Customer, AmountMinor: Input.AmountMinor + Input.FeeMinor },
+      { AccountId: Customer, AmountMinor: Input.AmountMinor + Quote.FeeMinor },
       { AccountId: Clearing, AmountMinor: -Input.AmountMinor },
-      { AccountId: Fee, AmountMinor: -Input.FeeMinor },
+      { AccountId: Fee, AmountMinor: -Quote.FeeMinor },
     ].filter((L) => L.AmountMinor !== 0n))
     await Enqueue(Tx, TenantId, "SubmitBillPayment", { PaymentId: Payment.Id }, `bill:${Payment.Id}`)
     return Payment
@@ -89,11 +90,9 @@ export async function FailBillPayment(TenantId: string, PaymentId: string, Refun
     if (!Row) return null
     const Back = Row.AmountMinor + (RefundFee ? Row.FeeMinor : 0n)
     await CreditWallet(Tx, TenantId, Row.CustomerId, Row.Currency, Back, "BillPaymentReversal", Row.Id)
-    const [Customer, Clearing, Fee] = await Promise.all([
-      AccountOf(Tx, TenantId, "CustomerWallet", Row.Currency, Row.CustomerId),
-      AccountOf(Tx, TenantId, "BillerClearing", Row.Currency),
-      AccountOf(Tx, TenantId, "FeeRevenue", Row.Currency),
-    ])
+    const Customer = await AccountOf(Tx, TenantId, "CustomerWallet", Row.Currency, Row.CustomerId)
+    const Clearing = await AccountOf(Tx, TenantId, "BillerClearing", Row.Currency)
+    const Fee = await AccountOf(Tx, TenantId, "FeeRevenue", Row.Currency)
     await PostJournal(Tx, TenantId, { Kind: "BillPayReversal", ReferenceType: "BillPayment", ReferenceId: Row.Id, BusinessDate }, [
       { AccountId: Clearing, AmountMinor: Row.AmountMinor },
       { AccountId: Fee, AmountMinor: RefundFee ? Row.FeeMinor : 0n },
@@ -104,7 +103,7 @@ export async function FailBillPayment(TenantId: string, PaymentId: string, Refun
 }
 ```
 
-`DebitWallet` / `CreditWallet` are `domains/fintech/wallets.md`; `PostJournal` / `AccountOf` are `domains/fintech/wallet-double-entry.md`; the parallel same-key insert hits the unique index and the route maps it to the replay. The submit job calls the aggregator only after its `Pending → Submitted` update commits, and passes `Payment.Id` as the client reference (`backend/reliability/outbound-calls.md`).
+`DebitWallet`, `CreditWallet` and `AccountOf` are defined once in `domains/fintech/agent-cash-in-out.md` (the wallet is found by its owner, so a body cannot name someone else's wallet); `PostJournal` is `domains/fintech/wallet-double-entry.md`; `ConsumeQuote` is `domains/fintech/fee-pricing-engine.md` (when VAT on the fee is configured, the quote's `VatMinor` is debited too and credited to `VatPayable` as there); `ConsumeLimits` with the `BillPay` scope is `domains/fintech/p2p-transfer-limits.md`. For an inquiry biller the route takes `AmountMinor` from the stored `BillInquiries` row, never the body; the parallel same-key insert hits the unique index and the route maps it to the replay. The submit job calls the aggregator only after its `Pending → Submitted` update commits, and passes `Payment.Id` as the client reference (`backend/reliability/outbound-calls.md`).
 
 Other stacks: debit and Outbox in one transaction, a guarded status machine, and a reversal that runs at most once.
 

@@ -18,10 +18,10 @@
 
 - `BusinessDays (TenantId, BusinessDate date, Status, CutOverAt, ClosedAt)`, unique `(TenantId, BusinessDate)` and a partial unique `(TenantId) WHERE "Status" = 'Open'`: there is never a second open date.
 - Every journal (`domains/fintech/wallet-double-entry.md`) carries `BusinessDate` read from the open row in its own transaction, plus its UTC `CreatedAt`. With a cutoff, `BusinessDate` is the business day, not the calendar date of the timestamp.
-- A constraint trigger on `Journals` rejects an insert whose `BusinessDate` is not `Open` or `Closing` for its tenant: nothing is ever posted into a `Closed` day. Corrections post on the open date with a `ValueDate` pointing back.
-- Cut-over is one transaction: `UPDATE … SET "Status" = 'Closing', "CutOverAt" = now() WHERE "TenantId" = $1 AND "Status" = 'Open' RETURNING`, then insert the next date as `Open`. No row back means another runner did it.
+- A `BEFORE INSERT` trigger on `Journals` rejects an insert whose `BusinessDate` is not `Open` or `Closing` for its tenant: nothing is ever posted into a `Closed` day. Corrections post on the open date with a `ValueDate` pointing back.
+- Cut-over is one transaction: `UPDATE … SET "Status" = 'Closing', "CutOverAt" = now() WHERE "TenantId" = $1 AND "BusinessDate" = $2 AND "Status" = 'Open' RETURNING`, with `$2` the date the caller means to close, then insert the next date as `Open`. No row back means another runner did it; without the date guard a retry a minute later closes the day that just opened.
 - The cutoff instant is computed each day from the local cutoff time in `Africa/Cairo` (`DayBounds`, `backend/data/time-zones.md`), never a fixed `+02:00`; Cairo observes DST again.
-- Steps run only after a drain window longer than the maximum transaction lifetime (`transaction_timeout` or `idle_in_transaction_session_timeout`, default 60 s, drain 2 min), so no in-flight transaction can still post to the closing date.
+- Steps run only after a drain window longer than the maximum transaction lifetime (the app role's timeouts from `quality/performance/long-transactions.md`, 60 s; PostgreSQL leaves them off by default; drain 2 min), so no in-flight transaction can still post to the closing date.
 - Customer limits (`domains/fintech/kyc-onboarding.md`, `domains/fintech/p2p-transfer-limits.md`) stay keyed by the Cairo calendar day, not the business date, so a cutoff inside the day (a 15:00 bank cutoff) never grants a second daily allowance.
 - The run never blocks customers: money keeps moving on the new open date while the old one closes.
 
@@ -37,7 +37,7 @@
 
 ### Advanced — adds
 
-- Banking-day products take the next date from the working-days calendar (`backend/data/working-days-holidays-calendar.md`): Friday and holidays are skipped for bank-transfer value dates, while wallet products run seven days.
+- Banking-day products take the next date from the working-days calendar (`backend/data/working-days-holidays-calendar.md`): the bank's non-working days (Friday and Saturday for Egyptian banks at the time of writing, plus holidays; a dated calendar row the owner confirms) are skipped for bank-transfer value dates, while wallet products run seven days.
 - External cutoffs (bank ACH, card network) are separate dated rows; a payout created after the bank cutoff gets the next banking day as value date (`domains/fintech/payouts.md`).
 - `Postings` partitioned by business month; a closed month's partitions can move to cheaper storage.
 
@@ -48,14 +48,14 @@
 | Transfer starts at 23:59:59.9, commits at 00:00:00.3 after the cut-over | Stamped with the date it read (the closing date); the drain window covers it; the trigger accepts `Closing` |
 | A journal for a `Closed` date inserted by a bug or a manual script | Trigger raises; transaction rolls back; the correction is a new journal on the open date with `ValueDate` |
 | EOD crashes during `AccrueInterest` at loan 600,000 of 2M | Re-run resumes from `Cursor`; unique `(LoanId, BusinessDate, Kind)` ignores the ones already posted |
-| Cut-over triggered by the scheduler and by an operator at once | Conditional `UPDATE … WHERE "Status" = 'Open'`: one wins; the partial unique index stops a second open date |
+| Cut-over triggered by the scheduler and by an operator at once, or the operator retries a minute later | Conditional `UPDATE … WHERE "BusinessDate" = <date to close> AND "Status" = 'Open'`: one wins, the other gets no row and returns `null`; the new open date is never closed by the retry; the partial unique index stops a second open date |
 | DST change day in Cairo, cutoff 23:59 local | The cutoff instant is computed from the zone for that day; the business day is 23 or 25 hours long, and accrual counts it as one day |
 | Product with a 15:00 cutoff: customer sends the daily maximum at 14:58 (business date D) and again at 15:05 (business date D+1) | The second is refused: limits key on the Cairo calendar day of the request, so a cutoff inside the day never grants a second allowance |
 | Top-up webhook for yesterday arrives after the close | Posted on the open date, `EventAt` yesterday; reconciliation matches by provider reference |
 | Attacker replays a transfer captured before the close, or splits it across the cutoff to dodge a daily limit | Idempotency key replays the first result whatever the date; limits use calendar days and identity, not account or business date |
 | Attacker holds many tiny balances so daily interest rounds up each night | Accrual is recomputed cumulatively for the period from the start balance and only the difference is posted, so rounding never compounds; credit interest rounds down per account by the stated rule |
 | Operator of tenant A triggers the EOD of tenant B | Run endpoint resolves the tenant from the session; another tenant's date id is `404`; steps filter every query by `TenantId` |
-| Data at 100×: 5M accounts, 2M loans | Steps page 1,000 rows by keyset per short transaction; snapshot is one `INSERT … SELECT` grouped per account for the day's postings using index `(BusinessDate, AccountId)`; whole run fits the night window or alerts |
+| Data at 100×: 5M accounts, 2M loans | Steps page 1,000 rows by keyset per short transaction; snapshot is one `INSERT … SELECT` per batch of accounts, joining the date's `Journals` (index `(TenantId, BusinessDate)`) to `Postings` (index `(JournalId)`), grouped by account; whole run fits the night window or alerts |
 | Twice / parallel: the whole EOD run started twice | Advisory lock: the second exits; even without it, `EodSteps` unique keys make every step a no-op the second time |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -76,12 +76,12 @@ export async function OpenBusinessDate(Tx: TTx, TenantId: string) {
   return Row.BusinessDate
 }
 
-export async function CutOver(TenantId: string, NextDate: string) {
+export async function CutOver(TenantId: string, ClosingDate: string, NextDate: string) {
+  if (NextDate <= ClosingDate) throw new AppError("BUSINESS_DATE_ORDER", 500)
   return db.transaction(async (Tx) => {
     const [Closing] = await Tx.update(BusinessDays).set({ Status: "Closing", CutOverAt: sql`now()` })
-      .where(and(eq(BusinessDays.TenantId, TenantId), eq(BusinessDays.Status, "Open"))).returning()
+      .where(and(eq(BusinessDays.TenantId, TenantId), eq(BusinessDays.BusinessDate, ClosingDate), eq(BusinessDays.Status, "Open"))).returning()
     if (!Closing) return null
-    if (NextDate <= Closing.BusinessDate) throw new AppError("BUSINESS_DATE_ORDER", 500)
     await Tx.insert(BusinessDays).values({ TenantId, BusinessDate: NextDate, Status: "Open" })
     await Enqueue(Tx, TenantId, "EodRun", { BusinessDate: Closing.BusinessDate }, `eod:${TenantId}:${Closing.BusinessDate}`)
     return Closing.BusinessDate
@@ -110,7 +110,7 @@ Other stacks: one open-date row, a guarded flip, and a trigger on the journal ta
 ## Verify
 
 - [ ] `[M]` Inserting a journal for a `Closed` date fails in the database, not only in code.
-- [ ] `[M]` Two parallel cut-overs leave exactly one `Open` and one `Closing` date.
+- [ ] `[M]` Two parallel cut-overs, and a third one a minute later for the same date, leave exactly one `Open` and one `Closing` date.
 - [ ] `[M]` A transfer at 23:59 and one at 00:01 Cairo on the same customer count against two calendar days for limits.
 - [ ] `[S]` Killing the run mid-step and restarting posts each accrual once.
 - [ ] `[S]` A failed step leaves the date `Closing`, alerts, and new transfers still succeed.

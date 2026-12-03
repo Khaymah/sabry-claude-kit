@@ -51,7 +51,7 @@
 | Attacker takes over an account and empties it to many new recipients, or replays a captured request | New-device cooling lowers `Out` limits; the fraud rules count new beneficiaries; the replay returns the first transfer by idempotency key |
 | Attacker splits 100,000.00 into 1,000 transfers of 100.00 | Daily count and amount limits both apply; the count limit stops it first |
 | Customer passes another tenant's wallet id or a phone number in another tenant | Recipient lookup is tenant-filtered: `404 RECIPIENT_NOT_FOUND`; no limit consumed |
-| Data at 100×: 3,000 transfers a second | Four single-row upserts on the unique index per transfer (sender day/month, receiver day/month); rows older than 13 months deleted in batches of 10,000 by `PeriodKey`; no sum over ledger entries |
+| Data at 100×: 3,000 transfers a second | Four single-row upserts on the unique index per transfer (sender day/month, receiver day/month); rows older than 13 months deleted in batches of 10,000 through an index on `(PeriodKey)`; no sum over ledger entries |
 | Twice / parallel: A sends to B and B sends to A at the same moment, near their limits | Wallets locked in `Id` order, counter rows upserted in sorted key order: no deadlock; each counter admits exactly what fits |
 | Twice / parallel: twenty transfers from one identity whose sum passes the daily limit | The conditional update admits transfers until the next would pass; the rest get `409 TRANSFER_LIMIT_EXCEEDED` |
 | Usage before this table existed | Counters start empty on go-live day; the first month is enforced from the go-live date and compliance is told |
@@ -68,10 +68,11 @@ export const IdentityPeriodTotals = pgTable("IdentityPeriodTotals", {
   AmountMinor: bigint("AmountMinor", { mode: "bigint" }).notNull(),
 }, (T) => [uniqueIndex().on(T.TenantId, T.IdentityKey, T.Direction, T.PeriodKey)])
 
-export type TLimitCheck = { IdentityKey: string; Direction: "Out" | "In"; PeriodKey: string; MaxCount: number; MaxAmountMinor: bigint }
+export type TLimitCheck = { IdentityKey: string; Direction: "Out" | "In" | "Cashback" | "Invest"; PeriodKey: string; MaxCount: number; MaxAmountMinor: bigint }
 
 export async function ConsumeLimits(Tx: TTx, TenantId: string, Amount: bigint, Checks: TLimitCheck[]) {
-  const Sorted = [...Checks].sort((A, B) => `${A.IdentityKey}|${A.Direction}|${A.PeriodKey}`.localeCompare(`${B.IdentityKey}|${B.Direction}|${B.PeriodKey}`))
+  const KeyOf = (C: TLimitCheck) => `${C.IdentityKey}|${C.Direction}|${C.PeriodKey}`
+  const Sorted = [...Checks].sort((A, B) => (KeyOf(A) < KeyOf(B) ? -1 : KeyOf(A) > KeyOf(B) ? 1 : 0))
   for (const C of Sorted) {
     const Refuse = () => C.Direction === "Out"
       ? new AppError("TRANSFER_LIMIT_EXCEEDED", 409, { Period: C.PeriodKey, Direction: "Out" })

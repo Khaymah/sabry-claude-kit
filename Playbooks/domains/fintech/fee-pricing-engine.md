@@ -28,7 +28,7 @@
 
 - Quote: `FeeQuotes (Id, TenantId, CustomerId, TxnType, AmountMinor, FeeMinor, VatMinor, ScheduleId, ExpiresAt, UsedAt)`; default life 10 minutes. The money call takes `QuoteId` plus the idempotency key and consumes it with one conditional `UPDATE … SET "UsedAt" = now() WHERE "Id" = $1 AND "TenantId" = $2 AND "CustomerId" = $3 AND "UsedAt" IS NULL AND "ExpiresAt" > now() RETURNING`; no row is `409 FEE_QUOTE_STALE`; amount or type differing from the quote is `409 FEE_QUOTE_MISMATCH`.
 - VAT on fees: whether a fee is subject to VAT and at what rate is a dated `TaxRules` row confirmed with the accountant (`domains/billing/vat-egypt.md`); `VatMinor = HalfUp(FeeMinor × VatBps, 10,000)` per transaction, posted Cr `VatPayable`.
-- Free-count promotions ("first 3 transfers a month free") consume a per-customer monthly counter by conditional upsert in the same transaction (the pattern of `ConsumeDailyLimit`, `domains/fintech/kyc-onboarding.md`), keyed by the Cairo month; a rolled-back transfer gives the free use back.
+- Free-count promotions ("first 3 transfers a month free") consume a per-identity (keyed national ID hash, across accounts) monthly counter by conditional upsert in the same transaction (`ConsumeLimits`, `domains/fintech/p2p-transfer-limits.md`), keyed by the Cairo month, inside a savepoint so an exhausted free count only means the normal fee; a rolled-back transfer gives the free use back.
 - Regulator caps on fees per channel (for example instant bank transfers) are dated rows; a schedule whose `MaxMinor` exceeds the cap is refused when saved, not at transaction time.
 - Schedule edits create a new version with `EffectiveFrom` in the future; existing quotes keep their `ScheduleId` until they expire.
 

@@ -19,7 +19,7 @@
 - Monitor identities, not accounts: facts aggregate every wallet of the same `IdentityKey` (keyed national ID hash); agents and merchants are their own subjects.
 - `MonitoringFacts (TenantId, IdentityKey, BusinessDate, TxnKind, Direction, Count, AmountMinor, MaxMinor)` unique `(TenantId, IdentityKey, BusinessDate, TxnKind, Direction)`, built from `Postings`/`Journals` of the closed date (`domains/fintech/wallet-double-entry.md`) by the end-of-day run (`domains/fintech/end-of-day-cutoffs.md`), never from live tables during the day.
 - `Scenarios (Id, Version, Kind, Params, EffectiveFrom, Mode)` with `Mode` `Live` or `Shadow`; parameters are data, never constants in code.
-- `MonitoringAlerts (TenantId, IdentityKey, ScenarioId, ScenarioVersion, WindowStart, WindowEnd, Evidence, Score, Status)` unique `(TenantId, IdentityKey, ScenarioId, WindowEnd)`; re-running a date creates nothing new. An open alert for the same identity and scenario absorbs new evidence instead of opening another.
+- `MonitoringAlerts (TenantId, IdentityKey, ScenarioId, ScenarioVersion, WindowStart, WindowEnd, Evidence, Score, Status)` unique `(TenantId, IdentityKey, ScenarioId, WindowEnd)`; re-running a date creates nothing new. A later alert for the same identity and scenario needs evidence dated after the previous alert's `WindowEnd`, so a sliding window never re-alerts on the same deposits; the identity's case groups them.
 - Alerts are never shown to the customer, support or agents; actions that follow (holds, closure) use generic wording (no tipping off).
 - Case decisions: `CaseActions (CaseId, Kind, ActorId, At, Note)` insert-only; closing with no action above the risk threshold, and filing an STR, need two different analysts with `Compliance.Decide` (`backend/auth/rbac.md`).
 - STR filings record the date filed, the channel reference and the analysts; the deadline from detection is a dated `ReportingRules` row and the case shows the time left.
@@ -47,7 +47,7 @@
 | The same deposits spread over three wallets of one person and four agents | Facts aggregate by `IdentityKey`, so the pattern is the same; `AgentConcentration` and `Structuring` both see it |
 | 50 new accounts each receive 2,000.00 from different people and cash out within hours | `FanIn` and `RapidInOut` per identity; the Advanced network scenario links them by device |
 | Monitoring run for a date re-executed after a crash | Unique `(TenantId, IdentityKey, ScenarioId, WindowEnd)`: no duplicate alerts; facts upserted to the same values |
-| Analyst closed an alert yesterday as no action; today's window still includes the same deposits | Dedupe by window end and by the open-alert rule: a new alert only if new evidence pushes the scenario over again, linked to the closed one |
+| Analyst closed an alert yesterday as no action; today's window still includes the same deposits | No new alert: the window has no deposit after the last alert's `WindowEnd`; a new deposit that pushes the scenario over again raises one, grouped into the identity's case |
 | A transaction for date D posted late on D+1 | Counted in D+1 facts; D's facts and alerts are not rewritten |
 | Scenario parameters changed mid-month | New version from `EffectiveFrom`; alerts keep the version they ran with |
 | Insider: an analyst closes the alert of a relative, or one analyst files and closes alone | Analyst cannot act on declared relations; closing high-risk and filing need a second analyst: `403 DECISION_NOT_ALLOWED` |
@@ -79,23 +79,25 @@ export async function RunStructuring(Tx: TTx, TenantId: string, Scenario: TStruc
   return Tx.execute<{ IdentityKey: string }>(sql`
     INSERT INTO "MonitoringAlerts" ("TenantId", "IdentityKey", "ScenarioId", "ScenarioVersion", "WindowStart", "WindowEnd", "Evidence", "Score", "Status")
     SELECT ${TenantId}, C."IdentityKey", ${Scenario.Id}, ${Scenario.Version},
-           ${WindowEnd}::date - ${Scenario.Days - 1}, ${WindowEnd}::date,
+           ${WindowEnd}::date - ${Scenario.Days - 1}::int, ${WindowEnd}::date,
            jsonb_build_object('JournalIds', jsonb_agg(J."Id"), 'AmountMinor', SUM(-P."AmountMinor")::text), count(*), ${Scenario.Mode === "Live" ? "Open" : "Shadow"}
     FROM "Journals" J
     JOIN "Postings" P ON P."JournalId" = J."Id"
     JOIN "LedgerAccounts" A ON A."Id" = P."AccountId" AND A."TenantId" = J."TenantId" AND A."Kind" = 'CustomerWallet'
     JOIN "Customers" C ON C."Id" = A."OwnerId" AND C."TenantId" = J."TenantId"
     WHERE J."TenantId" = ${TenantId} AND J."Kind" = 'CashIn'
-      AND J."BusinessDate" BETWEEN ${WindowEnd}::date - ${Scenario.Days - 1} AND ${WindowEnd}::date
+      AND J."BusinessDate" BETWEEN ${WindowEnd}::date - ${Scenario.Days - 1}::int AND ${WindowEnd}::date
       AND -P."AmountMinor" >= ${Scenario.BandFromMinor} AND -P."AmountMinor" < ${Scenario.ThresholdMinor}
     GROUP BY C."IdentityKey"
     HAVING count(*) >= ${Scenario.MinCount}
+      AND MAX(J."BusinessDate") > COALESCE((SELECT MAX(O."WindowEnd") FROM "MonitoringAlerts" O
+        WHERE O."TenantId" = ${TenantId} AND O."IdentityKey" = C."IdentityKey" AND O."ScenarioId" = ${Scenario.Id}), '-infinity'::date)
     ON CONFLICT ("TenantId", "IdentityKey", "ScenarioId", "WindowEnd") DO NOTHING
     RETURNING "IdentityKey"`)
 }
 ```
 
-A wallet's liability account is credited (negative posting) when money comes in, hence the sign tests. `Structuring` reads cash-in journals of the window directly, a small subset found by an index on `Journals (TenantId, Kind, BusinessDate)`, because a band test needs individual amounts; volume scenarios (`FanIn`, `RapidInOut`, `IncomeMismatch`) read only `MonitoringFacts`. Shadow versions write `Status = 'Shadow'` and never open cases.
+A wallet's liability account is credited (negative posting) when money comes in, hence the sign tests. `Structuring` reads cash-in journals of the window directly, a small subset found by an index on `Journals (TenantId, Kind, BusinessDate)`, because a band test needs individual amounts; volume scenarios (`FanIn`, `RapidInOut`, `IncomeMismatch`) read only `MonitoringFacts`. Shadow versions write `Status = 'Shadow'` and never open cases. The `::int` casts matter: an untyped parameter after `date -` is read as a `date`, and the query fails with `operator does not exist: date >= integer`. Ran on PostgreSQL 16: eight 9,900.00 cash-ins over five days across two wallets of one identity give one alert with eight journal ids; re-running the date and the next day's window add nothing.
 
 Other stacks: daily facts per identity plus set-based scenario queries over windows, in any warehouse or database.
 

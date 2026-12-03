@@ -52,7 +52,7 @@
 | Merchant runs many small sales to dodge a fixed fee by rounding, or splits volume across several merchant ids to stay in a low-risk tier | Per-payment minimum fee from the agreement; tiers and reserves per merchant group by identity or commercial register |
 | Replayed capture webhook or a refund submitted twice | `ProcessedWebhooks` and refund idempotency: one payment row, one refund row, each settled once |
 | Merchant user requests another merchant's statement id | `404 SETTLEMENT_NOT_FOUND` |
-| Data at 100×: 50,000 merchants, 4M payments a day | Batch claims by merchant through a partial index `(TenantId, MerchantId, BusinessDate) WHERE "BatchId" IS NULL`; merchants processed in pages of 500, one short transaction each; sums from the `RETURNING` rows, never a second scan |
+| Data at 100×: 50,000 merchants, 4M payments a day | Batch claims by merchant through a partial index `(TenantId, MerchantId, BusinessDate) WHERE "BatchId" IS NULL`; merchants processed in pages of 500, one short transaction each; sums computed in the same statement over the claimed rows (`WITH … UPDATE … RETURNING` then `SUM`), never a second scan |
 | Twice / parallel: the batch job started twice, or for one merchant on two workers | Unique `(TenantId, MerchantId, Currency, CycleKey)` plus the `BatchId IS NULL` claim: the second run finds nothing to claim and returns the existing batch |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -71,16 +71,19 @@ export function PriceCapture(Gross: bigint, P: { MdrBps: bigint; FixedMinor: big
 }
 
 export async function ClaimForBatch(Tx: TTx, TenantId: string, MerchantId: string, Currency: string, BatchId: string, CutoffDate: string) {
-  const Payments = await Tx.update(MerchantPayments).set({ BatchId })
-    .where(and(eq(MerchantPayments.TenantId, TenantId), eq(MerchantPayments.MerchantId, MerchantId), eq(MerchantPayments.Currency, Currency),
-      isNull(MerchantPayments.BatchId), lte(MerchantPayments.BusinessDate, CutoffDate)))
-    .returning({ GrossMinor: MerchantPayments.GrossMinor, FeeMinor: MerchantPayments.FeeMinor, VatMinor: MerchantPayments.VatMinor, NetMinor: MerchantPayments.NetMinor })
-  const Sum = (K: "GrossMinor" | "FeeMinor" | "VatMinor" | "NetMinor") => Payments.reduce((A, R) => A + R[K], 0n)
-  return { Count: Payments.length, GrossMinor: Sum("GrossMinor"), FeesMinor: Sum("FeeMinor"), VatMinor: Sum("VatMinor"), NetMinor: Sum("NetMinor") }
+  const [Row] = await Tx.execute<{ Count: number; GrossMinor: string; FeesMinor: string; VatMinor: string; NetMinor: string }>(sql`
+    WITH "Claimed" AS (
+      UPDATE "MerchantPayments" SET "BatchId" = ${BatchId}
+      WHERE "TenantId" = ${TenantId} AND "MerchantId" = ${MerchantId} AND "Currency" = ${Currency} AND "BatchId" IS NULL AND "BusinessDate" <= ${CutoffDate}::date
+      RETURNING "GrossMinor", "FeeMinor", "VatMinor", "NetMinor")
+    SELECT count(*)::int AS "Count", COALESCE(SUM("GrossMinor"), 0)::text AS "GrossMinor", COALESCE(SUM("FeeMinor"), 0)::text AS "FeesMinor",
+           COALESCE(SUM("VatMinor"), 0)::text AS "VatMinor", COALESCE(SUM("NetMinor"), 0)::text AS "NetMinor"
+    FROM "Claimed"`)
+  return { Count: Row.Count, GrossMinor: BigInt(Row.GrossMinor), FeesMinor: BigInt(Row.FeesMinor), VatMinor: BigInt(Row.VatMinor), NetMinor: BigInt(Row.NetMinor) }
 }
 ```
 
-The batch transaction inserts the `Draft` batch (`onConflictDoNothing` on the cycle key; no row back means it exists), claims payments, refunds, chargebacks and due reserve releases the same way, computes the reserve and carry, writes the totals and posts one journal, then flips to `Final`. `PriceCapture` was run for the edge rows above (1,000.00 → 26.00 / 3.64 / 970.36).
+The batch transaction inserts the `Draft` batch (`onConflictDoNothing` on the cycle key; no row back means it exists), claims payments, refunds, chargebacks and due reserve releases the same way, computes the reserve and carry, writes the totals and posts one journal, then flips to `Final`. `PriceCapture` was run for the edge rows above (1,000.00 → 26.00 / 3.64 / 970.36). The claim and its sums are one statement, so a merchant with 500,000 rows in a cycle never ships them to the app; sums come back as text and become `bigint`. Ran on PostgreSQL 16: two parallel claims for one merchant and cutoff, one took all 50,000 rows and the other got zero.
 
 Other stacks: claim by a conditional update on a nullable batch id, sum what was claimed, one journal per batch.
 

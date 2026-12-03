@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `LoanApplications (Id, TenantId, CustomerId, IdentityKey, ProductId, RequestedMinor, Count, Status, Version)`; statuses `Submitted → Scoring → Approved | Declined | Referred → Offered → Accepted | Expired | Withdrawn`, each move a conditional `UPDATE … WHERE "Status" = <expected>`.
-- One open application per product per identity: partial unique `(TenantId, ProductId, IdentityKey) WHERE "Status" IN ('Submitted','Scoring','Referred','Offered')`, where `IdentityKey` is the keyed national ID hash (`domains/egypt/national-id.md`), so a second account of the same person hits it too.
+- One open application per product per identity: partial unique `(TenantId, ProductId, IdentityKey) WHERE "Status" IN ('Submitted','Scoring','Approved','Referred','Offered')`, where `IdentityKey` is the keyed national ID hash (`domains/egypt/national-id.md`), so a second account of the same person hits it too.
 - Requested amount, count and declared income are validated at the edge (positive integers in piasters, product min and max, count in the product's list); otherwise `400 VALIDATION_FAILED` with `Details`.
 - `CreditDecisions (ApplicationId, RulesVersion, InputsSnapshot, InputsHash, Score, Band, Outcome, ReasonCodes, ApprovedMinor, AnnualRateBps, DecidedBy)` insert-only. An officer override is a new row with `DecidedBy`, a mandatory reason, and the `Credit.Override` permission up to the officer's authority amount (`backend/auth/rbac.md`).
 - Scoring is a pure function `(Inputs, Rules) → Decision`, so re-running a stored snapshot with its version reproduces the decision.
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Income 10,000.00/month, existing installments 2,000.00, cap 50% (dated row) | Room 3,000.00 a month; maximum principal is the largest amount whose payment is at most 3,000.00 at the band's rate, rounded down to the step |
+| Income 10,000.00/month, existing installments 2,000.00, cap 50% (dated row) | Room 3,000.00 a month; at 24% declining over 12 months with a 100.00 step the maximum principal is 31,700.00 (payment 2,997.54; 31,800.00 would need 3,007.00) |
 | Monthly income `0` or missing | Knock-out `IncomeMissing` → `Declined` (or `Referred` per product); never a division by zero |
 | Bureau call times out or returns 5xx | `Referred` with reason `BureauUnavailable`; retried by the job; never declined for our outage |
 | Rules version changes between offer and acceptance; or the customer accepts after `ExpiresAt` | Offer honoured until `ExpiresAt` and the loan stores the offer's version; after expiry `409 OFFER_EXPIRED` and a new application or re-offer is needed |

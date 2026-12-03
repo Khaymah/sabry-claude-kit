@@ -2,7 +2,7 @@
 
 - **Situation:** a campaign raises money from many backers toward a goal by a deadline: donation or reward campaigns, or financing-based campaigns where backers invest or lend; all-or-nothing vs keep-what-you-raise, a hard cap, per-investor limits, a cooling-off period to withdraw, refunds when the goal is missed, platform fee on success, "الحملة وصلت للهدف وبعدين ناس سحبت", the owner funding his own campaign to look successful.
 - **Skip when:** a single donation button with no goal or refund rule (`domains/payments-egypt/payment-links.md`); a freelancer's milestone escrow (`domains/marketplace/freelance-escrow-milestones.md`).
-- **Decision:** every pledge moves real money into the campaign's own escrow ledger account at pledge time (card authorisations expire long before a 30-day deadline), accepted by one conditional update of `RaisedMinor` against the hard cap, status and deadline, and limited per backer identity; at the deadline (Cairo time) a guarded transition decides `Succeeded` or `Failed` from the escrow total after cooling-off withdrawals, then escrow is released once to the owner minus the platform fee, or refunded pledge by pledge. Whether the campaign type needs an FRA licence (financing-based crowdfunding does), investor caps, cooling-off length, disclosure and the owner's KYC are dated rows confirmed with the compliance officer and lawyer; names and codes the project uses win, while escrow, atomic caps, identity limits and once-only release or refund stay absolute.
+- **Decision:** every pledge moves real money into the campaign's own escrow ledger account at pledge time (card authorisations expire long before a 30-day deadline), accepted by one conditional update of `RaisedMinor` against the hard cap, status and deadline, and limited per backer identity; at the deadline (Cairo time) a guarded transition decides `Succeeded` or `Failed` from the escrow total after cooling-off withdrawals, then escrow is released once to the owner minus the platform fee, or refunded pledge by pledge. Whether the campaign type needs an FRA licence (financing-based crowdfunding generally does; the lawyer confirms per campaign type), investor caps, cooling-off length, disclosure and the owner's KYC are dated rows confirmed with the compliance officer and lawyer; names and codes the project uses win, while escrow, atomic caps, identity limits and once-only release or refund stay absolute.
 
 ## Levels
 
@@ -52,30 +52,33 @@
 | Investor splits 200,000.00 across three accounts to pass a per-investor cap | Cap counted per identity; the second account's pledge is refused with `409 INVESTOR_LIMIT_EXCEEDED` |
 | Pledge request replayed, or the release job re-run | Idempotency key replays the pledge; guarded `Succeeded → Released` posts one journal |
 | Backer reads another campaign's backer list or a campaign of another tenant | Backer names shown only if each backer opted in; other-tenant ids are `404 CAMPAIGN_NOT_FOUND` |
-| Data at 100×: a viral campaign takes 300 pledges a second | The campaign row is a hot spot: each pledge holds its lock for one short statement; above that rate pledges are queued and applied in order by one worker per campaign |
+| Data at 100×: a viral campaign takes 300 pledges a second | The campaign row is a hot spot: each pledge updates it as its last statement, so the lock lasts from that update to commit (a few ms); above that rate pledges are queued and applied in order by one worker per campaign |
 | Twice / parallel: two last pledges race for the remaining room | The conditional update admits the one that fits; the other gets `409 CAMPAIGN_NOT_ACCEPTING` and its payment is refunded or never captured |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function Pledge(TenantId: string, Backer: TBacker, CampaignId: string, Amount: bigint, Key: string, BusinessDate: string) {
+export async function Pledge(TenantId: string, Backer: TBacker, CampaignId: string, Amount: bigint, Key: string, BusinessDate: string, Limits: TLimitCheck[]) {
   if (Amount <= 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Amount", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
     const [Existing] = await Tx.select().from(Pledges)
       .where(and(eq(Pledges.TenantId, TenantId), eq(Pledges.BackerId, Backer.Id), eq(Pledges.IdempotencyKey, Key)))
     if (Existing) return Existing
-    const [Campaign] = await Tx.update(Campaigns).set({ RaisedMinor: sql`${Campaigns.RaisedMinor} + ${Amount}` })
+    const [Target] = await Tx.select({ Currency: Campaigns.Currency }).from(Campaigns).where(and(eq(Campaigns.Id, CampaignId), eq(Campaigns.TenantId, TenantId)))
+    if (!Target) throw new AppError("CAMPAIGN_NOT_FOUND", 404)
+    await ConsumeLimits(Tx, TenantId, Amount, Limits).catch((E) => { throw E instanceof AppError ? new AppError("INVESTOR_LIMIT_EXCEEDED", 409) : E })
+    const [Row] = await Tx.insert(Pledges).values({ TenantId, CampaignId, BackerId: Backer.Id, IdentityKey: Backer.IdentityKey, AmountMinor: Amount, Status: "Paid", IdempotencyKey: Key }).returning()
+    await DebitWallet(Tx, TenantId, Backer.Id, Target.Currency, Amount, "Pledge", Row.Id)
+    await PostJournal(Tx, TenantId, { Kind: "Pledge", ReferenceType: "Pledge", ReferenceId: Row.Id, BusinessDate }, [
+      { AccountId: await AccountOf(Tx, TenantId, "CustomerWallet", Target.Currency, Backer.Id), AmountMinor: Amount },
+      { AccountId: await AccountOf(Tx, TenantId, "CampaignEscrow", Target.Currency, CampaignId), AmountMinor: -Amount },
+    ])
+    const [Accepted] = await Tx.update(Campaigns).set({ RaisedMinor: sql`${Campaigns.RaisedMinor} + ${Amount}` })
       .where(and(eq(Campaigns.Id, CampaignId), eq(Campaigns.TenantId, TenantId), eq(Campaigns.Status, "Live"),
         ne(Campaigns.OwnerIdentityKey, Backer.IdentityKey), lt(sql`now()`, Campaigns.ClosesAt),
         sql`${Campaigns.RaisedMinor} + ${Amount} <= ${Campaigns.HardCapMinor}`))
-      .returning({ Currency: Campaigns.Currency })
-    if (!Campaign) throw new AppError("CAMPAIGN_NOT_ACCEPTING", 409)
-    const [Row] = await Tx.insert(Pledges).values({ TenantId, CampaignId, BackerId: Backer.Id, IdentityKey: Backer.IdentityKey, AmountMinor: Amount, Status: "Paid", IdempotencyKey: Key }).returning()
-    await DebitWallet(Tx, TenantId, Backer.WalletId, Amount, "Pledge", Row.Id)
-    await PostJournal(Tx, TenantId, { Kind: "Pledge", ReferenceType: "Pledge", ReferenceId: Row.Id, BusinessDate }, [
-      { AccountId: await AccountOf(Tx, TenantId, "CustomerWallet", Campaign.Currency, Backer.Id), AmountMinor: Amount },
-      { AccountId: await AccountOf(Tx, TenantId, "CampaignEscrow", Campaign.Currency, CampaignId), AmountMinor: -Amount },
-    ])
+      .returning({ Id: Campaigns.Id })
+    if (!Accepted) throw new AppError("CAMPAIGN_NOT_ACCEPTING", 409)
     return Row
   })
 }
@@ -83,7 +86,7 @@ export async function Pledge(TenantId: string, Backer: TBacker, CampaignId: stri
 export const PlatformFee = (Raised: bigint, FeeBps: bigint) => (2n * Raised * FeeBps + 10_000n) / 20_000n
 ```
 
-The backer limit upsert runs between the campaign update and the debit and is left out here. The update excludes the owner's identity (the "refuse" variant of the rule), so the same message covers full, closed and owner pledges; the route reads the campaign afterwards to report the room left. `PlatformFee(12_345_678n, 500n)` returns `617_284n`, checked by running it.
+The campaign row is updated last, so its lock is held only from that statement to commit; a refusal there rolls back the pledge, debit, journal and limit use together. The backer's identity limits (`ConsumeLimits` of `domains/fintech/p2p-transfer-limits.md`, `Direction: "Invest"`) run in the same transaction. `DebitWallet` and `AccountOf` are defined once in `domains/fintech/agent-cash-in-out.md`. The update excludes the owner's identity (the "refuse" variant of the rule), so the same message covers full, closed and owner pledges; the route reads the campaign afterwards to report the room left. `PlatformFee(12_345_678n, 500n)` returns `617_284n`, checked by running it.
 
 Other stacks: the same conditional update on the campaign row, escrow postings per pledge, guarded close, release and refund.
 

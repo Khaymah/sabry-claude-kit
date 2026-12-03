@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - `Circles (Id, TenantId, Size, ContributionMinor, Currency, StartDate, Status, Version)`, statuses `Forming → Active → Completed`, or `Forming → Cancelled`. `Size` 2–36, contribution a positive integer within the product's min and max; otherwise `400 VALIDATION_FAILED`.
-- `CircleMembers (CircleId, Position, IdentityKey, WalletId, FeeMinor, BonusMinor, Status)` unique `(CircleId, Position)` and `(CircleId, IdentityKey)`: one position per person per circle unless the product allows shares. Fee and bonus are stored per position at join, in piasters, from the dated product table; never recomputed.
+- `CircleMembers (Id, CircleId, Position, CustomerId, IdentityKey, FeeMinor, BonusMinor, Status)` unique `(CircleId, Position)` and `(CircleId, IdentityKey)`: one position per person per circle unless the product allows shares. Fee and bonus are stored per position at join, in piasters, from the dated product table; never recomputed.
 - Activation, when the last position fills, generates `CircleContributions (CircleId, MemberId, CycleNo, DueDate, AmountMinor, PaidMinor)` unique `(CircleId, MemberId, CycleNo)` and `CirclePayouts (CircleId, CycleNo, MemberId, AmountMinor, Status)` unique `(CircleId, CycleNo)` in one transaction; due dates anchored to the start day and clamped to month end (`domains/fintech/installments.md`).
-- Contributions: Dr `CustomerWallet` Cr `CircleEscrow` (owner = circle), one journal per contribution row and attempt key, through the wallet's conditional debit (`domains/fintech/wallets.md`); the escrow balance per circle is never negative.
+- Contributions: Dr `CustomerWallet` Cr `CircleEscrow` (owner = circle), one journal per contribution row and attempt key, through the wallet's conditional debit (`DebitWallet`, `domains/fintech/agent-cash-in-out.md`), in a transaction that first locks the circle row `FOR SHARE`, so it serialises with that circle's payout (`FOR UPDATE`) but not with other contributions; the escrow balance per circle is never negative.
 - Payout for cycle k = `Size × ContributionMinor − FeeMinor + BonusMinor` of the position-k member; journal Dr `CircleEscrow` pot, Cr the member's wallet payout, Cr `FeeRevenue` fee, Dr `CircleBonusExpense` bonus. Paid once: `UPDATE "CirclePayouts" … WHERE "Status" = 'Scheduled'`.
 - Payout goes only to the member's own wallet (the identity that joined); a payout destination can never be changed in the 72 hours (or the owner's cooling) before the member's cycle.
 
@@ -90,7 +90,7 @@ export async function PayCycle(TenantId: string, CircleId: string, CycleNo: numb
 }
 ```
 
-Signs follow `domains/fintech/wallet-double-entry.md` (positive is debit): the gap is Dr `GuaranteeFund` Cr `CircleEscrow`, the defaulter's debt Dr `MemberReceivable` Cr `GuaranteeFund`, and the payout Dr `CircleEscrow` for the whole pot, so escrow ends the cycle at zero and the journal sums to zero. `PostJournal` / `AccountOf` are `domains/fintech/wallet-double-entry.md`, `CreditWallet` is `domains/fintech/wallets.md`; the circle row lock serialises this with contributions to the same circle.
+Signs follow `domains/fintech/wallet-double-entry.md` (positive is debit): the gap is Dr `GuaranteeFund` Cr `CircleEscrow`, the defaulter's debt Dr `MemberReceivable` Cr `GuaranteeFund`, and the payout Dr `CircleEscrow` for the whole pot, so escrow ends the cycle at zero and the journal sums to zero. `PostJournal` is `domains/fintech/wallet-double-entry.md`; `AccountOf` and `CreditWallet` are defined once in `domains/fintech/agent-cash-in-out.md`; the circle row lock (`FOR UPDATE` here, `FOR SHARE` in each contribution) serialises this with contributions to the same circle. Whether the guarantee fund is shown net of member receivables is the accountant's call. Ran on PostgreSQL 16 through `PostJournal`'s deferred balance trigger: a 10 × 1,000.00 cycle with one 1,000.00 gap, fee 300.00, commits and leaves the circle's escrow at zero.
 
 Other stacks: one locked circle, a guarded payout status, a journal whose lines sum to zero.
 

@@ -77,9 +77,22 @@ export async function ConsumeBudget(Tx: TTx, TenantId: string, CampaignId: strin
     .returning({ Id: CashbackCampaigns.Id })
   return Rows.length > 0
 }
+
+export async function ConsumeCaps(Tx: TTx, TenantId: string, CampaignId: string, Amount: bigint, IdentityMonth: TLimitCheck) {
+  try {
+    return await Tx.transaction(async (Sp) => {
+      if (!(await ConsumeBudget(Sp, TenantId, CampaignId, Amount))) throw new AppError("CASHBACK_BUDGET_SPENT", 409)
+      await ConsumeLimits(Sp, TenantId, Amount, [IdentityMonth])
+      return Amount
+    })
+  } catch (E) {
+    if (E instanceof AppError) return 0n
+    throw E
+  }
+}
 ```
 
-`ReversalFor` computes the cumulative entitlement after this refund and subtracts what was already reversed, so a series of partial refunds never loses or doubles a piaster. The payment transaction reads the campaign's remaining budget, computes `CashbackFor`, then calls `ConsumeBudget` and the identity upsert; if either refuses (a race), it grants 0 rather than retrying with a smaller amount, unless the owner wants partial grants. Both pure functions were run on the edge-row figures.
+`ReversalFor` computes the cumulative entitlement after this refund and subtracts what was already reversed, so a series of partial refunds never loses or doubles a piaster. The payment transaction reads the campaign's remaining budget, computes `CashbackFor`, then calls `ConsumeCaps`: budget and the identity month row (`ConsumeLimits` of `domains/fintech/p2p-transfer-limits.md`, `Direction: "Cashback"`) share one savepoint, so if either refuses (a race) neither keeps a partial consumption, the payment itself commits, and the grant is 0 rather than retried with a smaller amount, unless the owner wants partial grants. Both pure functions were run on the edge-row figures.
 
 Other stacks: integer floor, caps consumed by conditional updates, cumulative reversal.
 

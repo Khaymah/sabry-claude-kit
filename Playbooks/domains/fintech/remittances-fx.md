@@ -18,7 +18,7 @@
 
 - Rates are integers: `FxRates (Pair, RateE8, Source, ValidFrom, FetchedAt)`; never a float column or `Number` arithmetic. A rate older than the configured age (for example 15 minutes) cannot be quoted: `503 FX_RATE_STALE` with `Retry-After`.
 - Conversion: `Target = Source × RateE8 × 10^TargetExp ÷ (10^8 × 10^SourceExp)`, floored, all `bigint`, exponents from the currency table (`backend/data/money.md`: USD 2, KWD 3, JPY 0, EGP 2). The floored remainder is not lost: it is part of the FX position difference posted below.
-- `FxQuotes (Id, TenantId, Pair, SourceMinor, TargetMinor, MidRateE8, CustomerRateE8, SpreadBps, FeeMinor, ExpiresAt, UsedAt)`; `CustomerRateE8 = MidRateE8 × (10,000 − SpreadBps) ÷ 10,000` floored. Consumed once by a conditional `UPDATE … WHERE "UsedAt" IS NULL AND "ExpiresAt" > now()`; otherwise `409 FX_QUOTE_STALE`.
+- `FxQuotes (Id, TenantId, OwnerId, Pair, SourceMinor, TargetMinor, MidRateE8, CustomerRateE8, SpreadBps, FeeMinor, ExpiresAt, UsedAt)`; `CustomerRateE8 = MidRateE8 × (10,000 − SpreadBps) ÷ 10,000` floored. `OwnerId` is the customer or partner it was issued to. Consumed once by a conditional `UPDATE … WHERE "TenantId" = $t AND "OwnerId" = $o AND "UsedAt" IS NULL AND "ExpiresAt" > now()`; otherwise `409 FX_QUOTE_STALE`, so someone else's quote id is never usable.
 - `Remittances (Id, TenantId, PartnerId, PartnerRef, SenderName, SenderCountry, ReceiverId, SourceMinor, SourceCurrency, TargetMinor, QuoteId, Status)` unique `(TenantId, PartnerId, PartnerRef)`: a repeated instruction returns the first remittance.
 - Journal per currency (`domains/fintech/wallet-double-entry.md` checks each currency sums to zero): source side Dr `PartnerPrefund` (source currency) Cr `FxPosition` (source); target side Dr `FxPosition` (EGP) Cr the receiver's `CustomerWallet` target amount, Cr `FeeRevenue` fee. The EGP value of the position at mid rate minus what was paid out is the spread plus rounding, recognised when the position is sold to the bank (`domains/accounting/multi-currency.md`).
 - Sender and receiver are screened (`domains/fintech/aml-sanctions-screening.md`) before any credit; a potential match holds the remittance as `Held`, never credits and then freezes.
@@ -67,9 +67,9 @@ export function ConvertMinor(SourceMinor: bigint, RateE8: bigint, SourceExp: num
 
 export const CustomerRate = (MidRateE8: bigint, SpreadBps: bigint) => (MidRateE8 * (10_000n - SpreadBps)) / 10_000n
 
-export async function ConsumeFxQuote(Tx: TTx, TenantId: string, QuoteId: string, SourceMinor: bigint) {
+export async function ConsumeFxQuote(Tx: TTx, TenantId: string, OwnerId: string, QuoteId: string, SourceMinor: bigint) {
   const [Quote] = await Tx.update(FxQuotes).set({ UsedAt: sql`now()` })
-    .where(and(eq(FxQuotes.Id, QuoteId), eq(FxQuotes.TenantId, TenantId), isNull(FxQuotes.UsedAt), gt(FxQuotes.ExpiresAt, sql`now()`)))
+    .where(and(eq(FxQuotes.Id, QuoteId), eq(FxQuotes.TenantId, TenantId), eq(FxQuotes.OwnerId, OwnerId), isNull(FxQuotes.UsedAt), gt(FxQuotes.ExpiresAt, sql`now()`)))
     .returning()
   if (!Quote) throw new AppError("FX_QUOTE_STALE", 409)
   if (Quote.SourceMinor !== SourceMinor) throw new AppError("FX_AMOUNT_MISMATCH", 409)

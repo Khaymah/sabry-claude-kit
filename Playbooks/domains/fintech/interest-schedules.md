@@ -29,7 +29,7 @@
 
 - `Flat`: total interest = `HalfUp(P × Bps × n, 10,000 × PeriodsPerYear)`; principal and interest each split evenly, floored, remainders on the last installment. The UI also shows the effective annual rate, because a flat 24% on a 12-month loan is about 41.7% as a nominal annual rate (monthly IRR × 12) and about 50.7% compounded.
 - Effective annual rate (APR) is computed for display only, by bisection on the stored cash flows with `number`, shown to one decimal, never fed back into money.
-- Broken first period: interest for the days from disbursement to the first due date is `HalfUp(Balance × Bps × Days, 10,000 × DaysInYear)` with the product's day count (`Actual365` default; `Actual366` in leap years only when the contract says); it is added to the first installment, never spread.
+- Broken first period: the first installment's interest is `DailyInterest(Balance, Bps, Days, DaysInYear)` for the actual days from disbursement to the first due date, in place of one period's interest, with the product's day count (`Actual365` default; `Actual366` in leap years only when the contract says); the principal part is unchanged and the difference is never spread over later rows.
 - Due dates follow `domains/fintech/installments.md` (anchored to the start day, clamped to month end); weekly products step 7 calendar days, holidays handled by the owner's rule.
 - Early settlement quote = unpaid principal + interest accrued to the settlement date + fees incurred + any prepayment fee in the contract; it expires end of the Cairo day and is re-checked inside the settlement transaction (`409 PAYOFF_QUOTE_STALE`).
 - Penalty on late installments is a separate fee row (`domains/fintech/installments.md`, `domains/fintech/collections-delinquency.md`), not extra interest compounded into the schedule, unless the contract and the lawyer say otherwise.
@@ -54,7 +54,7 @@
 | Rate table changes the day after approval | The loan keeps the rate and `RateTableVersion` it was approved with; only new loans use the new row |
 | Attacker: borrows 1.00 EGP many times so per-installment interest rounds to zero, or splits one loan across several accounts | Product minimum principal and minimum interest per loan; one active loan per product per identity (keyed national ID hash, across accounts); a quote request replayed returns the stored schedule, never a new rate |
 | Data at 100×: 50,000 schedules generated in a morning disbursement run | Pure function, under 1 ms each for 60 rows; rows inserted in one multi-row insert per loan inside its own transaction; no rate lookup per row |
-| Twice / parallel: approval retried with the same idempotency key while the first is generating | Unique `(LoanId, Number)` on installments and the loan's guarded `Approved → Scheduled` update: one schedule; the retry returns it |
+| Twice / parallel: approval retried with the same idempotency key while the first is generating | Unique `(PlanId, Number)` on `Installments` and the loan's guarded `Approved → Scheduled` update: one schedule; the retry returns it |
 | Old loans computed with floats before this rule | Stored rows stay as issued; a report lists loans whose rows do not sum to the principal for the owner to correct by an adjustment, never by regeneration |
 
 ## Example — Standard, Bun + Hono + Drizzle

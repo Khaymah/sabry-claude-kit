@@ -19,7 +19,7 @@
 - `Loans (Id, TenantId, BranchId, OfficerId, CustomerId, GroupId, ProductId, Cycle, PrincipalMinor, UpfrontFeeMinor, InsuranceMinor, NetDisbursedMinor, PlanId, Status, Version)` with `CHECK ("NetDisbursedMinor" = "PrincipalMinor" - "UpfrontFeeMinor" - "InsuranceMinor" AND "NetDisbursedMinor" > 0)`. Status: `Applied → Approved → Disbursed → Closed`, plus `Cancelled` (before disbursement) and `WrittenOff`.
 - The schedule is generated on the gross principal at approval (`domains/fintech/interest-schedules.md`) and stored; the upfront fee is not interest and is not spread into installments, unless the product says so.
 - Disbursement journal, posted once with `Journals` key `(TenantId, 'Loan', LoanId, 'Disburse')`: Dr `LoanReceivable` principal; Cr the channel (`BranchCash`, `BankSafeguard` or the customer's wallet) net; Cr `FeeRevenue` fee; Cr `InsurancePayable` premium (`domains/fintech/wallet-double-entry.md`, these kinds added to its list).
-- The transition is `UPDATE … SET "Status" = 'Disbursed' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Approved'`; no row is `409 LOAN_NOT_DISBURSABLE`. A disbursement that leaves the system (wallet credit or bank transfer) is an Outbox job after commit (`backend/reliability/background-jobs.md`), never inside the transaction.
+- The transition is `UPDATE … SET "Status" = 'Disbursed' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Approved'`; no row is `409 LOAN_NOT_DISBURSABLE`. A wallet disbursement is credited in the same transaction; one that leaves the system (bank transfer, agent cash) is an Outbox job after commit (`backend/reliability/background-jobs.md`), never inside the transaction.
 - Approver differs from the officer who created the application (maker-checker, `backend/auth/rbac.md`); a self-approval is `403 FORBIDDEN_SELF_APPROVAL`.
 - Officers and branch staff see only their branch's loans; a loan id from another branch or tenant is `404 LOAN_NOT_FOUND`.
 - Ceilings per loan and per customer, required documents, rate and fee disclosure (an effective-rate statement in Arabic on the contract), and whether the product is interest-based or Murabaha (a **product decision** for the owner and their Sharia adviser) are dated `LendingRules` rows.
@@ -88,12 +88,13 @@ export async function DisburseGroup(TenantId: string, BranchId: string, GroupId:
       const Wallet = await AccountOf(Tx, TenantId, "CustomerWallet", M.Currency, M.CustomerId)
       const Fee = await AccountOf(Tx, TenantId, "FeeRevenue", M.Currency)
       const Insurance = await AccountOf(Tx, TenantId, "InsurancePayable", M.Currency)
-      await PostJournal(Tx, TenantId, { Kind: "Disburse", ReferenceType: "Loan", ReferenceId: M.Id, BusinessDate }, [
+      const JournalId = await PostJournal(Tx, TenantId, { Kind: "Disburse", ReferenceType: "Loan", ReferenceId: M.Id, BusinessDate }, [
         { AccountId: Receivable, AmountMinor: M.PrincipalMinor },
         { AccountId: Wallet, AmountMinor: -M.NetDisbursedMinor },
         { AccountId: Fee, AmountMinor: -M.UpfrontFeeMinor },
         { AccountId: Insurance, AmountMinor: -M.InsuranceMinor },
       ].filter((L) => L.AmountMinor !== 0n))
+      if (!JournalId) continue
       await CreditWallet(Tx, TenantId, M.CustomerId, M.Currency, M.NetDisbursedMinor, "LoanDisbursement", M.Id)
     }
     return Members.map((M) => M.Id)
@@ -101,7 +102,7 @@ export async function DisburseGroup(TenantId: string, BranchId: string, GroupId:
 }
 ```
 
-`PostJournal` and `AccountOf` (lookup by the unique key of `LedgerAccounts`) are `domains/fintech/wallet-double-entry.md`; `CreditWallet` is the cached-balance update of `domains/fintech/wallets.md`; `BusinessDate` comes from `domains/fintech/end-of-day-cutoffs.md`. Zero fee or insurance lines are dropped before posting. Disbursing to a bank account instead credits `PayoutClearing` and enqueues the transfer.
+`PostJournal` is `domains/fintech/wallet-double-entry.md`; `AccountOf` and `CreditWallet` are defined once in `domains/fintech/agent-cash-in-out.md`; `BusinessDate` comes from `domains/fintech/end-of-day-cutoffs.md`. Zero fee or insurance lines are dropped before posting. Disbursing to a bank account instead credits `PayoutClearing` and enqueues the transfer.
 
 Other stacks: lock the group in id order, one journal per member, one transaction for the group.
 

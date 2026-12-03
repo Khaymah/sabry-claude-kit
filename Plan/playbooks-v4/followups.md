@@ -416,3 +416,9 @@
 - (rv:npo-legal-agri) OWNER: Donation tax deductibility and statement wording: accountant
 - (rv:npo-legal-agri) OWNER: Client-money rules (invoice before transfer, two signatories, interest on pooled trust money): firm's lawyers and accountant
 - (rv:npo-legal-agri) OWNER: Kg per ardeb per commodity and season (150 wheat / 140 maize often quoted): buyer or official season announcement
+- (rv:fin1) domains/fintech/wallet-double-entry.md: list the new ledger kinds centrally (LoanReceivable, InterestIncome, InsurancePayable, InsuranceReceivable, OfficerCash, BranchCash, AgentWallet, CommissionExpense, BillerClearing, AggregatorReceivable, CommissionIncome, CardSettlement, CardholderReceivable, MerchantPending, MerchantReserve, MerchantCashbackReceivable, VatPayable, CashbackPending, CashbackExpense, CircleEscrow, CircleBonusExpense, GuaranteeFund, MemberReceivable, CampaignEscrow, PartnerPrefund, FxPosition, FxGainLoss, LoanLossAllowance, Recoveries)
+- (rv:fin1) domains/fintech/wallets.md or wallet-double-entry.md: consider moving AccountOf/DebitWallet/CreditWallet from agent-cash-in-out.md to its natural home and pointing callers there (payouts.md already calls CreditWallet with the same signature)
+- (rv:fin1) domains/fintech/p2p-transfer-limits.md ConsumeLimits now also serves Cashback and Invest directions; kyc-onboarding.md ConsumeDailyLimit remains a second limit helper that the consistency pass may fold into it
+- (rv:fin1) OWNER: Compliance officer: CBE wallet/P2P/card/agent limits, FRA microfinance ceilings and crowdfunding caps and licence per campaign type, EMLCU reporting thresholds and STR deadlines, list set for screening, bank calendar
+- (rv:fin1) OWNER: Accountant: VAT on fees and MDR, provisioning rates, guarantee-fund presentation net of member receivables, cashback accounting
+- (rv:fin1) OWNER: Owner + Sharia/legal adviser: interest vs fee vs margin, gameya position fees/bonuses, late charges, MDR returned on refund

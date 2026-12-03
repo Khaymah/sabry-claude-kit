@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Never store or log the PAN or CVV: `Cards (Id, TenantId, CustomerId, WalletId, ProcessorCardId, Last4, ExpiryMonth, ExpiryYear, Status, Kind)`; full card details are shown through the processor's secure SDK or iframe. This keeps us out of most of PCI DSS scope.
+- Never store or log the PAN or CVV: `Cards (Id, TenantId, CustomerId, WalletId, ProcessorCardId, Last4, ExpiryMonth, ExpiryYear, Status, Kind)`; full card details are shown through the processor's secure SDK or iframe. This keeps most of PCI DSS out of our systems; the exact scope (SAQ type) is confirmed with the processor and the sponsor bank.
 - Every processor message is signature-verified (and mTLS or IP allow-list where offered) before parsing (`security/incoming-webhook-verification.md`).
 - `CardAuths (TenantId, ProcessorAuthId, CardId, AmountMinor, Currency, BillingAmountMinor, Mcc, Decision, DeclineCode, HoldId, Status)` unique `(TenantId, ProcessorAuthId)`. A repeated message returns the stored decision; a new decision is never computed for the same id.
 - Approve path, all in one short transaction: card `Active` and the channel allowed (e-commerce, ATM, international toggles), limits consumed (`domains/fintech/p2p-transfer-limits.md` scope `CardSpend`), hold placed by one conditional `UPDATE "Wallets" SET "Held" = "Held" + $a WHERE "Balance" - "Held" >= $a` plus a `WalletHolds` row (`domains/fintech/wallets.md` Advanced). No row back is a decline with the processor's insufficient-funds code.
@@ -75,17 +75,26 @@ export async function Authorise(TenantId: string, Msg: TAuthMessage): Promise<TA
     const [Card] = await Tx.select().from(Cards).where(and(eq(Cards.TenantId, TenantId), eq(Cards.ProcessorCardId, Msg.CardId)))
     if (!Card || Card.Status !== "Active") return Decide(false, "62", null)
     if ((Msg.Ecommerce && !Card.EcommerceOn) || (Msg.International && !Card.InternationalOn)) return Decide(false, "57", null)
-    const Held = await Tx.update(Wallets).set({ Held: sql`${Wallets.Held} + ${Msg.BillingAmountMinor}` })
-      .where(and(eq(Wallets.Id, Card.WalletId), eq(Wallets.TenantId, TenantId), eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${Msg.BillingAmountMinor}`))
-      .returning({ Id: Wallets.Id })
-    if (!Held.length) return Decide(false, "51", null)
-    const [Hold] = await Tx.insert(WalletHolds).values({ TenantId, WalletId: Card.WalletId, Amount: Msg.BillingAmountMinor, Status: "Open", ExpiresAt: HoldExpiry(Msg.Mcc) }).returning({ Id: WalletHolds.Id })
-    return Decide(true, "00", Hold.Id)
+    try {
+      const HoldId = await Tx.transaction(async (Sp) => {
+        await ConsumeLimits(Sp, TenantId, Msg.BillingAmountMinor, await CardSpendChecks(Sp, TenantId, Card))
+        const Held = await Sp.update(Wallets).set({ Held: sql`${Wallets.Held} + ${Msg.BillingAmountMinor}` })
+          .where(and(eq(Wallets.Id, Card.WalletId), eq(Wallets.TenantId, TenantId), eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${Msg.BillingAmountMinor}`))
+          .returning({ Id: Wallets.Id })
+        if (!Held.length) throw new AppError("INSUFFICIENT_FUNDS", 409)
+        const [Hold] = await Sp.insert(WalletHolds).values({ TenantId, WalletId: Card.WalletId, Amount: Msg.BillingAmountMinor, Status: "Open", ExpiresAt: HoldExpiry(Msg.Mcc) }).returning({ Id: WalletHolds.Id })
+        return Hold.Id
+      })
+      return Decide(true, "00", HoldId)
+    } catch (E) {
+      if (!(E instanceof AppError)) throw E
+      return Decide(false, E.Code === "INSUFFICIENT_FUNDS" ? "51" : "61", null)
+    }
   })
 }
 ```
 
-Decline codes follow the ISO 8583 style most processors use (`51` insufficient funds, `57` not permitted, `62` restricted card); take the exact list from the processor's docs. Limit consumption (`ConsumeLimits`) runs before the hold and is left out here; a limit refusal returns its own decline code. Two parallel deliveries of one message: the second waits on the unique insert, then reads the stored answer.
+Decline codes follow the ISO 8583 style most processors use (`51` insufficient funds, `57` not permitted, `62` restricted card); take the exact list from the processor's docs. Limits and the hold share one savepoint (`Tx.transaction` inside a transaction): a limit refusal (`61`) or a short balance (`51`) rolls back both, while the stored decline survives, so a retried message replays it instead of deciding again. `ConsumeLimits` is `domains/fintech/p2p-transfer-limits.md`; `CardSpendChecks` builds the card owner's identity `Out` day and month checks for the `CardSpend` scope from `TransferLimits`. Two parallel deliveries of one message: the second waits on the unique insert, then reads the stored answer.
 
 Other stacks: dedupe by the processor id, one conditional hold, no outbound calls in the auth path.
 

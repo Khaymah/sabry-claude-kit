@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `ScreeningListVersions (Id, Source, Version, LoadedAt, EntryCount, Hash, Status)` and `ScreeningEntries (ListVersionId, EntryId, NameKey, LatinKey, NamesRaw, BirthDate, Nationality, IdNumberHash)`; a new version is loaded whole, validated (count within the expected range, parsable), then made `Active` by one update; the old version stays for audits.
-- Names are folded once, the same way for lists and subjects: `NameKeyV2` for Arabic (`domains/egypt/arabic-text-search.md`), a transliteration fold for Latin (Mohamed, Mohammed, Muhammad → one key; `El`/`Al` prefixes, hyphens and spaces normalised), and zero-width or mixed-script characters stripped.
+- Names are folded once, the same way for lists and subjects: `NameKeyV2` for Arabic (`domains/egypt/arabic-text-search.md`), and `LatinFold`, a consonant skeleton that takes Arabic or Latin input (محمد, Mohamed, Mohammed, Muhammad → `mhmd`; vowels, `w`/`y`, spaces, hyphens and doubled letters dropped; `kh`/`sh`/`gh`/`th`/`dh` → one letter, `j` → `g`, `q` → `k`; a word-final `h` dropped), so an Arabic-only subject still meets a Latin-only list entry; zero-width and mixed-script characters are stripped by `NameKeyV2` first. The skeleton favours recall (محمود and محمد share it); the score and identifiers separate them.
 - Candidates come from a trigram index (`pg_trgm`, GIN) on `NameKey` and `LatinKey`, then a score in code that raises on matching birth date, nationality or ID hash and lowers on a conflicting birth date. The threshold per list is a dated row.
 - `ScreeningRuns (Id, TenantId, SubjectType, SubjectId, Trigger, ListVersionIds, Result)` and `ScreeningHits (TenantId, RunId, EntryId, Score, Status, DecidedBy, DecidedAt, Reason)` are insert-only, except a hit's one `Open → FalsePositive | TrueMatch` update guarded by `WHERE "Status" = 'Open'`.
 - A potential match sets the customer `OnHold` (debits frozen, `domains/fintech/wallets.md` `Frozen`) or holds the transaction; money is never released to a counterparty with an open hit.
@@ -58,28 +58,38 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const ArabicToLatin: Record<string, string> = { ب: "b", ت: "t", ث: "t", ج: "g", ح: "h", خ: "k", د: "d", ذ: "z", ر: "r", ز: "z", س: "s", ش: "s", ص: "s", ض: "d", ط: "t", ظ: "z", غ: "g", ف: "f", ق: "k", ك: "k", ل: "l", م: "m", ن: "n", ه: "h" }
+
+export const LatinFold = (Name: string) =>
+  NameKeyV2(Name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u0621-\u064a]/g, (C) => ArabicToLatin[C] ?? "")
+    .replace(/kh|gh|sh|th|dh/g, (D) => D[0]).replace(/[jq]/g, (C) => (C === "j" ? "g" : "k")).replace(/[aeiouwy]/g, "")
+    .split(/[^a-z]+/).map((W) => W.replace(/h$/, "")).join("").replace(/(.)\1+/g, "$1")
+
 export async function ScreenSubject(Tx: TTx, TenantId: string, Subject: TScreeningSubject, VersionIds: string[], Threshold: number) {
   const NameKey = NameKeyV2(Subject.Name)
-  const LatinKey = LatinFold(Subject.LatinName ?? "")
+  const LatinKey = LatinFold(Subject.LatinName ?? Subject.Name)
+  const RunKey = { TenantId, SubjectType: Subject.Type, SubjectId: Subject.Id, Trigger: Subject.Trigger, ListVersionIds: VersionIds }
+  const [Prior] = await Tx.select({ Id: ScreeningRuns.Id, Result: ScreeningRuns.Result }).from(ScreeningRuns).where(and(eq(ScreeningRuns.TenantId, TenantId),
+    eq(ScreeningRuns.SubjectType, Subject.Type), eq(ScreeningRuns.SubjectId, Subject.Id), eq(ScreeningRuns.Trigger, Subject.Trigger), sql`${ScreeningRuns.ListVersionIds} = ${`{${VersionIds.join(",")}}`}::uuid[]`))
+  if (Prior) return { RunId: Prior.Id, Hold: Prior.Result === "PotentialMatch" }
   const Candidates = await Tx.select({ EntryId: ScreeningEntries.EntryId, BirthDate: ScreeningEntries.BirthDate, IdNumberHash: ScreeningEntries.IdNumberHash,
       NameScore: sql<number>`GREATEST(similarity(${ScreeningEntries.NameKey}, ${NameKey}), similarity(${ScreeningEntries.LatinKey}, ${LatinKey}))` })
     .from(ScreeningEntries)
     .where(and(inArray(ScreeningEntries.ListVersionId, VersionIds), or(sql`${ScreeningEntries.NameKey} % ${NameKey}`, sql`${ScreeningEntries.LatinKey} % ${LatinKey}`)))
-    .limit(50)
+    .orderBy(sql`4 DESC`).limit(50)
   const Scored = Candidates.map((C) => ({ EntryId: C.EntryId, Score: ScoreCandidate(C.NameScore, C, Subject) })).filter((C) => C.Score >= Threshold)
   const Suppressed = Scored.length ? await Tx.select({ EntryId: ScreeningWhitelist.EntryId }).from(ScreeningWhitelist)
     .where(and(eq(ScreeningWhitelist.TenantId, TenantId), eq(ScreeningWhitelist.SubjectId, Subject.Id), eq(ScreeningWhitelist.SubjectNameKey, NameKey),
       inArray(ScreeningWhitelist.EntryId, Scored.map((S) => S.EntryId)))) : []
   const Skip = new Set(Suppressed.map((S) => S.EntryId))
   const Hits = Scored.filter((S) => !Skip.has(S.EntryId))
-  const [Run] = await Tx.insert(ScreeningRuns).values({ TenantId, SubjectType: Subject.Type, SubjectId: Subject.Id, Trigger: Subject.Trigger,
-    ListVersionIds: VersionIds, Result: Hits.length ? "PotentialMatch" : "Clear" }).returning({ Id: ScreeningRuns.Id })
+  const [Run] = await Tx.insert(ScreeningRuns).values({ ...RunKey, Result: Hits.length ? "PotentialMatch" : "Clear" }).returning({ Id: ScreeningRuns.Id })
   if (Hits.length) await Tx.insert(ScreeningHits).values(Hits.map((H) => ({ TenantId, RunId: Run.Id, EntryId: H.EntryId, Score: H.Score, Status: "Open" })))
   return { RunId: Run.Id, Hold: Hits.length > 0 }
 }
 ```
 
-`%` and `similarity` come from `pg_trgm` (`CREATE EXTENSION pg_trgm`, GIN indexes with `gin_trgm_ops` on both keys; set `pg_trgm.similarity_threshold` low enough that the index returns every candidate the score might keep). `ScoreCandidate` is pure and versioned; the whitelist check also compares the entry hash in real code. The caller sets the hold in the same transaction when `Hold` is true.
+`%` and `similarity` come from `pg_trgm` (`CREATE EXTENSION pg_trgm`, GIN indexes with `gin_trgm_ops` on both keys; set `pg_trgm.similarity_threshold` low enough that the index returns every candidate the score might keep). Candidates are ordered by name score before the cap of 50 (ordinal `4`, so the parameterised expression is not repeated). `ScoreCandidate` is pure and versioned; the whitelist check also compares the entry hash in real code. The caller sets the hold in the same transaction when `Hold` is true; a parallel duplicate run hits the unique run key (`23505` on `err.cause.code`) and is retried once, finding `Prior`. Ran on PostgreSQL 16 with `pg_trgm` over 200,000 entries: "محمد عبد الله" and "احمد السيد" each find their Latin-only entry through a `BitmapOr` of both GIN indexes in about 3 ms.
 
 Other stacks: the same fold on both sides, a trigram or n-gram index for candidates, scoring in code, insert-only runs.
 

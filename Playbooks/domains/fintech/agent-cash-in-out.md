@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Agents are `Agents (Id, TenantId, OwnerIdentityKey, WalletId, Status, Tier)`; their float is a `Wallets` row (`domains/fintech/wallets.md`), `Balance >= 0` by `CHECK`. An agent never holds a negative float or a credit line unless the owner designs one.
+- Agents are `Agents (Id, TenantId, OwnerIdentityKey, WalletId, Status, Tier, FeeShareBps)`; their float is a `Wallets` row owned by the agent (`OwnerId = Agents.Id`, `domains/fintech/wallets.md`), `Balance >= 0` by `CHECK`. An agent never holds a negative float or a credit line unless the owner designs one.
 - Cash-in: lock agent and customer wallets `ORDER BY "Id"`, debit the agent conditionally (`409 INSUFFICIENT_FUNDS` for the agent), credit the customer, consume the customer's `In` limits (`domains/fintech/p2p-transfer-limits.md`, scope `CashIn`), post one journal (Dr `AgentWallet`, Cr `CustomerWallet`; commission Dr `CommissionExpense` Cr `AgentWallet`).
 - Cash-out: the customer creates a request in the app for an amount; the server returns a 6-digit code valid 15 minutes, stored only as an HMAC, bound to the customer wallet and amount. The agent submits customer phone, code and amount; the code is consumed by a conditional `UPDATE … WHERE "Status" = 'Open' AND "ExpiresAt" > now()`.
 - Cash-out journal: Dr `CustomerWallet` amount + fee, Cr `AgentWallet` amount, Cr `FeeRevenue` fee; the agent's share of the fee is a second pair Dr `FeeRevenue` Cr `AgentWallet` (`domains/fintech/fee-pricing-engine.md` fee sharing). Commission is floored to the piaster; the remainder stays with the platform.
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Cash-in 1,000.00 with agent float 800.00 | `409 INSUFFICIENT_FUNDS` to the agent; customer not credited |
-| Cash-out 500.00, fee 1% (5.00), agent share 40% of the fee | Customer debited 505.00; agent credited 500.00 + 2.00; platform keeps 3.00; journal sums to zero |
+| Cash-out 500.00, fee 1% (5.00), agent share 40% of the fee | Customer debited 505.00; agent credited 500.00 + 2.00; platform keeps 3.00; journal Dr customer 505.00, Cr agent 500.00, Cr fee 5.00, Dr fee 2.00, Cr agent 2.00 sums to zero |
 | Agent share of a 3-piaster fee at 40% | 1.2 → agent gets 1 piaster (floor), platform keeps 2 |
 | Agent submits the right code with a different amount | `409 CASHOUT_CODE_INVALID`; counts as a failed attempt; the code stays open until expiry or lock |
 | Agent's network drops after submitting a cash-out | Status inquiry with the same key returns the result; the agent pays cash only on a success receipt |
@@ -58,7 +58,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function RedeemCashOut(TenantId: string, AgentId: string, CustomerWalletId: string, Code: string, Amount: bigint, Key: string, BusinessDate: string) {
+export async function RedeemCashOut(TenantId: string, AgentId: string, CustomerWalletId: string, Code: string, Amount: bigint, Key: string, BusinessDate: string, Limits: TLimitCheck[]) {
   return db.transaction(async (Tx) => {
     const [Agent] = await Tx.select().from(Agents).where(and(eq(Agents.Id, AgentId), eq(Agents.TenantId, TenantId), eq(Agents.Status, "Active")))
     if (!Agent) throw new AppError("AGENT_NOT_ACTIVE", 403)
@@ -67,30 +67,62 @@ export async function RedeemCashOut(TenantId: string, AgentId: string, CustomerW
         eq(CashOutRequests.AmountMinor, Amount), eq(CashOutRequests.Status, "Open"), gt(CashOutRequests.ExpiresAt, sql`now()`)))
       .returning()
     if (!Request) throw new AppError("CASHOUT_CODE_INVALID", 409)
+    if (Request.IdentityKey === Agent.OwnerIdentityKey) throw new AppError("AGENT_SELF_TRANSACTION", 409)
     const Locked = await Tx.select().from(Wallets)
       .where(and(eq(Wallets.TenantId, TenantId), inArray(Wallets.Id, [CustomerWalletId, Agent.WalletId]))).orderBy(Wallets.Id).for("update")
     const Customer = Locked.find((W) => W.Id === CustomerWalletId)
     if (!Customer || Locked.length !== 2) throw new AppError("CUSTOMER_NOT_FOUND", 404)
-    if (Request.IdentityKey === Agent.OwnerIdentityKey) throw new AppError("AGENT_SELF_TRANSACTION", 409)
-    const AgentShare = (Request.FeeMinor * Agent.FeeShareBps) / 10_000n
-    await DebitWallet(Tx, TenantId, CustomerWalletId, Amount + Request.FeeMinor, "CashOut", Request.Id)
-    await CreditWallet(Tx, TenantId, Agent.OwnerId, Customer.Currency, Amount + AgentShare, "CashOut", Request.Id)
-    const [CustomerAcc, AgentAcc, Fee] = await Promise.all([
-      AccountOf(Tx, TenantId, "CustomerWallet", Customer.Currency, Customer.OwnerId),
-      AccountOf(Tx, TenantId, "AgentWallet", Customer.Currency, Agent.OwnerId),
-      AccountOf(Tx, TenantId, "FeeRevenue", Customer.Currency),
-    ])
+    await ConsumeLimits(Tx, TenantId, Amount, Limits)
+    const Share = (Request.FeeMinor * Agent.FeeShareBps) / 10_000n
+    await DebitWallet(Tx, TenantId, Customer.OwnerId, Customer.Currency, Amount + Request.FeeMinor, "CashOut", Request.Id)
+    await CreditWallet(Tx, TenantId, Agent.Id, Customer.Currency, Amount + Share, "CashOut", Request.Id)
+    const CustomerAcc = await AccountOf(Tx, TenantId, "CustomerWallet", Customer.Currency, Customer.OwnerId)
+    const AgentAcc = await AccountOf(Tx, TenantId, "AgentWallet", Customer.Currency, Agent.Id)
+    const Fee = await AccountOf(Tx, TenantId, "FeeRevenue", Customer.Currency)
     await PostJournal(Tx, TenantId, { Kind: "CashOut", ReferenceType: "CashOutRequest", ReferenceId: Request.Id, BusinessDate }, [
       { AccountId: CustomerAcc, AmountMinor: Amount + Request.FeeMinor },
-      { AccountId: AgentAcc, AmountMinor: -(Amount + AgentShare) },
-      { AccountId: Fee, AmountMinor: -(Request.FeeMinor - AgentShare) },
-    ])
+      { AccountId: AgentAcc, AmountMinor: -Amount },
+      { AccountId: Fee, AmountMinor: -Request.FeeMinor },
+      { AccountId: Fee, AmountMinor: Share },
+      { AccountId: AgentAcc, AmountMinor: -Share },
+    ].filter((L) => L.AmountMinor !== 0n))
     return { RequestId: Request.Id }
   })
 }
 ```
 
-`DebitWallet` / `CreditWallet` are the conditional balance updates of `domains/fintech/wallets.md`; `PostJournal` and `AccountOf` are `domains/fintech/wallet-double-entry.md`; the fee was fixed when the customer created the request (`domains/fintech/fee-pricing-engine.md` quote). The customer's `CashOut` limits and the agent's limits are consumed with `ConsumeLimits` (`domains/fintech/p2p-transfer-limits.md`) right after the wallet locks; that call is left out here. A failed code attempt is counted by the route in its own transaction after this one throws. A replay with the same `Key` is answered by the idempotency middleware before this runs (`backend/reliability/idempotency.md`).
+The shared wallet helpers, defined once here and called by the other fintech playbooks (`bill-payments.md`, `microfinance-loans.md`, `crowdfunding.md`, `savings-groups-gameya.md`, `payouts.md`):
+
+```ts
+export async function AccountOf(Tx: TTx, TenantId: string, Kind: string, Currency: string, OwnerId: string | null = null) {
+  const [Row] = await Tx.select({ Id: LedgerAccounts.Id }).from(LedgerAccounts).where(and(eq(LedgerAccounts.TenantId, TenantId), eq(LedgerAccounts.Kind, Kind),
+    eq(LedgerAccounts.Currency, Currency), OwnerId === null ? isNull(LedgerAccounts.OwnerId) : eq(LedgerAccounts.OwnerId, OwnerId)))
+  if (!Row) throw new AppError("LEDGER_ACCOUNT_NOT_FOUND", 404)
+  return Row.Id
+}
+
+async function MoveWallet(Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Delta: bigint, ReferenceType: string, ReferenceId: string) {
+  if (Delta === 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Amount", Code: "out_of_range" }])
+  const Mine = and(eq(Wallets.TenantId, TenantId), eq(Wallets.OwnerId, OwnerId), eq(Wallets.Currency, Currency))
+  const [Row] = await Tx.update(Wallets).set({ Balance: sql`${Wallets.Balance} + ${Delta}` })
+    .where(and(Mine, Delta < 0n ? and(eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${-Delta}`) : ne(Wallets.Status, "Closed")))
+    .returning({ Id: Wallets.Id, Balance: Wallets.Balance })
+  if (!Row) {
+    const [Exists] = await Tx.select({ Id: Wallets.Id }).from(Wallets).where(Mine)
+    throw Exists ? new AppError(Delta < 0n ? "INSUFFICIENT_FUNDS" : "WALLET_CLOSED", 409) : new AppError("WALLET_NOT_FOUND", 404)
+  }
+  await Tx.insert(LedgerEntries).values({ TenantId, WalletId: Row.Id, Amount: Delta, BalanceAfter: Row.Balance,
+    IdempotencyKey: `${ReferenceType}:${ReferenceId}:${Delta < 0n ? "out" : "in"}`, ReferenceType, ReferenceId })
+  return Row
+}
+
+export const DebitWallet = (Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Amount: bigint, ReferenceType: string, ReferenceId: string) =>
+  MoveWallet(Tx, TenantId, OwnerId, Currency, Amount > 0n ? -Amount : 0n, ReferenceType, ReferenceId)
+export const CreditWallet = (Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Amount: bigint, ReferenceType: string, ReferenceId: string) =>
+  MoveWallet(Tx, TenantId, OwnerId, Currency, Amount > 0n ? Amount : 0n, ReferenceType, ReferenceId)
+```
+
+Wallets are found by owner (`domains/fintech/wallets.md`: one per `(TenantId, OwnerId, Currency)`), so a caller can never debit a wallet id it does not own; an agent's float wallet is owned by its `Agents.Id`. The entry key `<ReferenceType>:<ReferenceId>:out|in` is unique per wallet, so a replayed reference cannot move money twice. `PostJournal` is `domains/fintech/wallet-double-entry.md`, `ConsumeLimits` and `TLimitCheck` are `domains/fintech/p2p-transfer-limits.md` (the caller passes the customer's `CashOut` checks and the agent's own); the fee was fixed when the customer created the request (`domains/fintech/fee-pricing-engine.md` quote). A failed code attempt is counted by the route in its own transaction after this one throws; a replay with the same `Key` is answered by the idempotency middleware before this runs (`backend/reliability/idempotency.md`). Ran on PostgreSQL 16: two parallel redemptions of one code debit once; the journal of the 500.00 row sums to zero.
 
 Other stacks: a single-use code consumed by a conditional update, then two wallets locked in id order and one journal.
 

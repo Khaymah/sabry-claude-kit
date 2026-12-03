@@ -29,7 +29,7 @@
 - `CollectionCases (LoanId, Status, AssignedTo, NextActionAt)` opened when DPD first exceeds the product's threshold, closed when DPD returns to 0; one open case per loan (partial unique).
 - `CollectionActions (CaseId, Kind, Channel, Outcome, ActorId, At)` insert-only: calls, messages, visits.
 - Promise to pay: `PromisesToPay (CaseId, AmountMinor, DueDate, Status)`, one open per case (partial unique). If the Cairo date passes `DueDate` and payments since creation are below the amount, the EOD step marks it `Broken` and escalates.
-- Wallet sweep on the due date (only with consent stored in the contract): debit `LEAST(Available, Overdue)` with one conditional `UPDATE` on the wallet, then allocate; idempotent per `(LoanId, BusinessDate)`.
+- Wallet sweep on the due date (only with consent stored in the contract, only from an `Active` wallet): debit `LEAST(Available, Overdue)` with one conditional `UPDATE` on the wallet, then allocate; idempotent per `(LoanId, BusinessDate)`.
 - Write-off after the product's DPD threshold with two approvers: journal Dr `LoanLossAllowance` Cr `LoanReceivable` for outstanding principal; accrued interest stops; the loan stays collectable as `WrittenOff`. A later payment is Dr cash Cr `Recoveries`, never re-opening the receivable.
 - Identity-level block: any loan of the same identity (national ID hash) at 30+ DPD refuses new credit for every account of that person (`domains/fintech/loan-origination-scoring.md`).
 - Changing the borrower's phone or address during collection needs OTP to the old number or a branch visit, and both contacts are kept on the case.
@@ -55,7 +55,7 @@
 | Attacker takes over the borrower's account and changes the phone to hide reminders, or the borrower opens a second account to borrow again | Phone change requires OTP to the old number; new credit refused for every account of the identity at 30+ DPD |
 | Replayed payment webhook, or a collector rounding a partial waiver to leave a piaster | `ProcessedWebhooks` dedupe: one allocation; waivers are exact amounts validated as positive integers up to the open fee |
 | Collector of team A opens a case of team B or of another tenant | `404 CASE_NOT_FOUND`; scope from the session, `TenantId` in every query |
-| Data at 100×: 2M active loans, 150,000 in arrears | Ageing is one set-based `INSERT … SELECT` per 50,000 loans using the partial index `(DueDate) WHERE "PaidMinor" < "AmountMinor"`; queues keyset-paged on `(TenantId, AssignedTo, NextActionAt, Id)` |
+| Data at 100×: 2M active loans, 150,000 in arrears | Ageing is one set-based `INSERT … SELECT` per batch of 1,000 loans (the EOD batch size) using the partial index `(PlanId, DueDate) WHERE "PaidMinor" < "AmountMinor"` on `Installments`; queues keyset-paged on `(TenantId, AssignedTo, NextActionAt, Id)` |
 | Twice / parallel: EOD ageing re-run for the same date, or two collectors logging a promise at once | Unique `(LoanId, AsOfDate)` makes ageing an upsert of the same values; partial unique on open promises admits one, the other gets `409 PROMISE_ALREADY_OPEN` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -89,9 +89,10 @@ export async function AgeLoans(Tx: TTx, TenantId: string, AsOfDate: string, Afte
 
 export async function SweepWallet(Tx: TTx, TenantId: string, WalletId: string, LoanId: string, OverdueMinor: bigint, Key: string) {
   if (OverdueMinor <= 0n) return 0n
-  const [Wallet] = await Tx.select({ Balance: Wallets.Balance, Held: Wallets.Held }).from(Wallets)
-    .where(and(eq(Wallets.Id, WalletId), eq(Wallets.TenantId, TenantId), ne(Wallets.Status, "Closed"))).for("update")
+  const [Wallet] = await Tx.select({ Balance: Wallets.Balance, Held: Wallets.Held, Status: Wallets.Status }).from(Wallets)
+    .where(and(eq(Wallets.Id, WalletId), eq(Wallets.TenantId, TenantId))).for("update")
   if (!Wallet) throw new AppError("WALLET_NOT_FOUND", 404)
+  if (Wallet.Status !== "Active") return 0n
   const [Done] = await Tx.select({ Amount: LedgerEntries.Amount }).from(LedgerEntries)
     .where(and(eq(LedgerEntries.TenantId, TenantId), eq(LedgerEntries.WalletId, WalletId), eq(LedgerEntries.IdempotencyKey, Key)))
   if (Done) return -Done.Amount
@@ -107,7 +108,7 @@ export async function SweepWallet(Tx: TTx, TenantId: string, WalletId: string, L
 }
 ```
 
-The ageing step calls `AgeLoans` with the last returned id until it returns no rows, storing the cursor in `EodSteps`. The sweep key is `sweep:<LoanId>:<BusinessDate>`, unique on `LedgerEntries (TenantId, WalletId, IdempotencyKey)`, and the wallet row lock makes a parallel sweep wait and then find it. The caller allocates `Taken` through `domains/fintech/installments.md` and posts the journal Dr `CustomerWallet` Cr `LoanReceivable` / `InterestIncome`.
+The ageing step starts from the nil UUID and calls `AgeLoans` with the largest returned `LoanId` (`RETURNING` has no order) until it returns no rows, storing that cursor in `EodSteps`; ran on PostgreSQL 16 with untyped parameters: DPD 45, bucket 31–60, a re-run leaves one row per loan. A `Frozen` or `Closed` wallet is never swept (`domains/fintech/wallets.md`). The sweep key is `sweep:<LoanId>:<BusinessDate>`, unique on `LedgerEntries (TenantId, WalletId, IdempotencyKey)`, and the wallet row lock makes a parallel sweep wait and then find it. The caller allocates `Taken` through `domains/fintech/installments.md` and posts the journal Dr `CustomerWallet` Cr `LoanReceivable` / `InterestIncome`.
 
 Other stacks: set-based ageing per batch, and a sweep bounded by available balance in one statement.
 
