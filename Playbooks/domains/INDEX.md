@@ -710,3 +710,40 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Projects with members and tasks on a board, task keys, WIP limits, client-visible tasks | `projects/tasks-boards.md` |
 | Timers on tasks and billing clients from tracked hours with rounding, caps and retainers | `projects/time-tracking-billing.md` |
 | Pre-registering visitors, QR invites, kiosk or reception check-in, watchlist, who is on site | `projects/visitor-management.md` |
+
+## Agriculture
+
+| Situation | File |
+|---|---|
+| Farm crop cycles: plots in feddan and qirat, no overlapping cycles, field operations with inputs from the store, harvest blocked inside the spray interval, corrections as new rows | `agriculture/crop-cycles.md` |
+| Seeds and fertiliser on credit to farmers: limit by contracted area, guarded issue, recovery from crop settlements oldest first with a cap, season roll-over | `agriculture/farmer-input-credit.md` |
+| Livestock and poultry records: append-only events for births, deaths, sales and treatments, head count never negative, withdrawal periods block milk and slaughter sales | `agriculture/livestock.md` |
+| Weighbridge tickets for crop trading: readings from the indicator, net weight, moisture and impurity deductions, price per tonne or ardeb, void and replace instead of editing | `agriculture/weighbridge-trading.md` |
+
+## Government services
+
+| Situation | File |
+|---|---|
+| Service hall queue: ticket numbers per branch, service and day from an atomic counter, counters call next without collisions, priority interleave, closing cut-off | `government/branch-queue-management.md` |
+| Citizen complaints for a government body: tracking number plus token, identity hidden from the department, the accused employee and managers cannot see it, statutory reply deadline | `government/citizen-complaints.md` |
+| Online government-style service applications: state machine, fees frozen at submit and paid before review, every decision with a reason code and legal reference, appeals | `government/e-service-applications-fees.md` |
+| Licence and permit register: renewal terms that continue from the old expiry, late penalties from dated rows, suspension and revocation, public QR verification | `government/licences-permits-renewals.md` |
+
+## Legal practice
+
+| Situation | File |
+|---|---|
+| Law firm matters and case files: per-matter access for the team only, conflict check before opening, privileged documents with logged access, powers of attorney | `legal/case-management.md` |
+| Law firm holding client money: separate trust ledger per client and matter, never use one client's money for another, fees only after invoicing, monthly three-way reconciliation | `legal/client-trust-accounts.md` |
+| Court sessions and legal deadlines: record each hearing outcome, compute appeal deadlines from confirmed rule rows and the court calendar, escalate until filed | `legal/court-sessions-deadlines.md` |
+| Billing legal fees: fixed stages, retainers, hourly time, success fee on what is collected, court fees passed through at cost, nothing billed twice | `legal/legal-billing.md` |
+
+## Nonprofits and donations
+
+| Situation | File |
+|---|---|
+| Charity case files for families in need: research visits, committee approval, re-assessment, who may read a case, audited access, nothing identifying in messages or exports | `nonprofit/beneficiary-cases.md` |
+| Handing out food boxes, Ramadan bags or Eid meat to approved households: stock through the ledger, one collection per household per round, vouchers, offline points | `nonprofit/in-kind-distribution.md` |
+| Monthly or weekly donations by card, Fawry, standing order or collector: one charge per period, no back-charging missed months, receipts, donor cancels | `nonprofit/recurring-donations.md` |
+| Donors sponsoring a specific orphan, student or family monthly: no over-sponsoring, stipend from the fund, lapses and endings, minimal child profile for sponsors | `nonprofit/sponsorships.md` |
+| Charity collecting zakat, sadaqa and campaign donations: keep each fund separate, spend only on allowed uses, no zakat for admin costs, campaign targets | `nonprofit/zakat-campaigns.md` |
