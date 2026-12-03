@@ -47,7 +47,7 @@
 | Refund 5 days after the payout was sent | Negative entry on `AvailableBalance`; balance −250.00; next week's releases cover it first; no bank reversal |
 | Vendor with −250.00 available and 400.00 released this week | Payout run pays 150.00 if ≥ minimum; else carries 150.00 over |
 | Open dispute of 300.00 on a vendor with 1,000.00 available | Payout run pays 700.00; the hold stays until the dispute closes |
-| Delivery event replayed by the courier | Unique `(ReferenceType, ReferenceId, Kind)`: one `Sale` entry |
+| Delivery event replayed by the courier | Unique `(TenantId, ReferenceType, ReferenceId, Kind)`: one `Sale` entry |
 | Vendor order cancelled after delivery was wrongly marked | Reversing entries for sale and commission; the release job skips reversed entries |
 | Holding days changed from 14 to 7 | New deliveries only; existing entries keep their stored `ReleaseOn` |
 | Vendor A calls `/statements?vendorId=B` | Query parameter ignored; `VendorId` comes from the session; a statement id of B → `404` |

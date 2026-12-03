@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Earnings sit in the recipient's wallet ledger (`domains/fintech/wallets.md`). A payout is a debit entry plus a `Payouts` row in one transaction; the balance never goes negative.
-- `Payouts` carries `RecipientId`, `AmountMinor`, `Currency`, `BankDetailsSnapshot` (copied at creation), `Status`, `PeriodKey`, with unique `(RecipientId, Currency, PeriodKey)`. A second run for the same period hits the constraint and does nothing.
+- `Payouts` carries `RecipientId`, `AmountMinor`, `Currency`, `BankDetailsSnapshot` (copied at creation), `Status`, `PeriodKey`, with unique `(TenantId, RecipientId, Currency, PeriodKey)` (without `TenantId`, a recipient paid by two tenants gets only the first tenant's payout). A second run for the same period hits the constraint and does nothing.
 - Statuses only move forward: `Pending → Submitted → Paid`, `Pending|Submitted → Failed`, and `Paid → Returned` for money the bank sends back later. Each transition is a conditional `UPDATE … WHERE "Status" = <expected>`.
 - The call to the bank or provider carries the payout `Id` as its idempotency key (`backend/reliability/outbound-calls.md`). A timeout leaves the payout `Submitted`; it is never resent as new.
 - Bank account numbers and IBANs are encrypted at rest and masked in every response and log; only the last 4 digits are shown.
@@ -77,7 +77,7 @@ export async function CreatePayout(TenantId: string, RecipientId: string, Curren
       .onConflictDoNothing().returning()
     if (!Row) return null
     await Tx.update(Wallets).set({ Balance: sql`${Wallets.Balance} - ${Amount}` }).where(and(eq(Wallets.Id, Wallet.Id), eq(Wallets.TenantId, TenantId)))
-    await Tx.insert(LedgerEntries).values({ WalletId: Wallet.Id, Amount: -Amount, ReferenceType: "Payout", ReferenceId: Row.Id, BalanceAfter: Wallet.Balance - Amount })
+    await Tx.insert(LedgerEntries).values({ TenantId, WalletId: Wallet.Id, Amount: -Amount, ReferenceType: "Payout", ReferenceId: Row.Id, BalanceAfter: Wallet.Balance - Amount })
     return Row
   })
 }
@@ -92,7 +92,7 @@ export async function FailPayout(TenantId: string, PayoutId: string) {
 }
 ```
 
-Other stacks: the unique `(RecipientId, Currency, PeriodKey)` and the status-guarded `UPDATE` carry the whole idea.
+Other stacks: the unique `(TenantId, RecipientId, Currency, PeriodKey)` and the status-guarded `UPDATE` carry the whole idea.
 
 ## Verify
 

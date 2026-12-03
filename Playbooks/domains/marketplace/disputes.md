@@ -69,18 +69,19 @@ export async function ResolveDispute(Ctx: TCtx, DisputeId: string, Outcome: TOut
     const Amount = Outcome.Kind === "RefundFull" ? D.AmountMinor : Outcome.Kind === "RefundPartial" ? Outcome.AmountMinor : 0n
     if (Amount < 0n || Amount > D.AmountMinor) throw new AppError("INVALID_AMOUNT", 400)
     if (Amount > 0n) {
-      const Refund = await CreateRefund(Tx, TenantId, D.OrderId, Amount, { ReferenceType: "Dispute", ReferenceId: D.Id })
+      const [Order] = await Tx.select({ PaymentId: Orders.PaymentId }).from(Orders).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, D.OrderId)))
+      const Refund = await CreateRefund(Tx, TenantId, Order.PaymentId, Amount, { Type: "Dispute", Id: D.Id })
       await DebitVendorForRefund(Tx, TenantId, D.VendorId, D.VendorOrderId, Refund)
     }
     await Tx.update(PayoutHolds).set({ ReleasedAt: sql`now()` })
       .where(and(eq(PayoutHolds.TenantId, TenantId), eq(PayoutHolds.ReferenceId, D.Id), isNull(PayoutHolds.ReleasedAt)))
-    await Tx.insert(Outbox).values({ TenantId, Topic: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: D.Id, Type: "DisputeResolved", Payload: { DisputeId: D.Id, Outcome: Outcome.Kind } })
     return D
   })
 }
 ```
 
-`CreateRefund` locks the payment and checks what is refundable; the provider call itself goes through the outbox (`domains/payments-egypt/gateway-refunds-voids.md`). `DebitVendorForRefund` writes the vendor share and the commission reversal.
+`CreateRefund(Tx, TenantId, PaymentId, AmountMinor, { Type, Id })` is the one function of `domains/billing/refunds.md`: it locks the payment, checks what is refundable and inserts a `pending` refund; the provider call runs after commit (`domains/payments-egypt/gateway-refunds-voids.md`), never inside this transaction. `DebitVendorForRefund` writes the vendor share and the commission reversal.
 
 Other stacks: one transaction with the guarded status update first; everything after it runs once.
 
@@ -100,4 +101,4 @@ Other stacks: one transaction with the guarded status update first; everything a
 
 ## Related
 
-`domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/commerce/returns.md` · `domains/payments-egypt/gateway-refunds-voids.md` · `domains/logistics/proof-of-delivery.md` · `backend/files/uploads.md` · `backend/reliability/background-jobs.md`
+`domains/marketplace/vendor-payouts.md` · `domains/marketplace/commissions.md` · `domains/billing/refunds.md` · `domains/commerce/returns.md` · `domains/payments-egypt/gateway-refunds-voids.md` · `domains/logistics/proof-of-delivery.md` · `backend/files/uploads.md` · `backend/reliability/background-jobs.md`

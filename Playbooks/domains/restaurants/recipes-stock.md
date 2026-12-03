@@ -19,7 +19,7 @@
 - Ingredient quantities are integers in a base unit (`g`, `ml`, `pc`); a purchase unit (`Box 12 kg`) is a conversion row `(IngredientId, Unit, FactorToBase)` with an integer factor. Never floats.
 - Stock changes are movements in `StockMovements` with a reason and reference, applied by relative updates in the same transaction (`domains/inventory/stock-ledger.md`). This file adds the reasons `Consumption`, `Reversal`, `Waste` and `Production` to the ledger's `Reason` enum; the ledger's uniqueness, idempotency and lock-order rules apply unchanged.
 - Every stock query, update and movement filters `TenantId` and `BranchId`; the branch comes from the user's or device's scope, never from the body. A manual waste or adjustment quantity is a positive integer of base units under a per-ingredient ceiling.
-- Consumption is idempotent through the ledger's unique `(ReferenceType, ReferenceId, ProductId, BranchId, Reason)` with the order line as reference: re-sending or re-syncing a line never consumes twice. Re-fire and waste movements reference the re-fire ticket or waste entry, so two re-fires of one line are two movements.
+- Consumption is idempotent through the ledger's unique `(TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason)` with the order line as reference: re-sending or re-syncing a line never consumes twice. Re-fire and waste movements reference the re-fire ticket or waste entry, so two re-fires of one line are two movements.
 
 ### Standard — adds
 

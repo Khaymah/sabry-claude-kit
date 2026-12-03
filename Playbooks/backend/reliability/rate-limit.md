@@ -16,9 +16,10 @@
 
 ### Minimum — always, never cut
 
-- Nginx: a `limit_req_zone` per IP for `/api/v1/auth/` (e.g. 10/min, burst 5) and a general one for the API (e.g. 20/s, burst 40).
+- Nginx: a `limit_req_zone` per IP for `/api/v1/auth/` (e.g. 10/min, burst 5) and a general one for the API (e.g. 20/s, burst 40); `devops/nginx-tls.md` uses the same paths and numbers.
 - The real client IP comes from Nginx (`X-Real-IP` / `X-Forwarded-For` set by Nginx); the app trusts it only from the proxy address, never from the client directly.
 - Sign-in, OTP send, password reset request and sign-up are limited per IP **and** per target (email or phone), so a botnet can't hammer one account and one IP can't spray many.
+- Every limit, per IP or per target (email, phone number), is one atomic counter increment that returns the new count (`INCR`, or `INSERT … ON CONFLICT DO UPDATE SET "Count" = "Count" + 1 RETURNING "Count"` in Postgres), checked against the limit; never count rows and then insert, which lets parallel requests all pass (`domains/messaging/sms.md` relies on this).
 
 ### Standard — adds
 
@@ -100,4 +101,4 @@ location /api/ { limit_req zone=api burst=40 nodelay; limit_req_status 429; prox
 
 ## Related
 
-`backend/auth/sessions.md` · `backend/auth/otp.md` · `quality/reliability/backpressure.md` · `backend/auth/api-keys.md`
+`backend/auth/sessions.md` · `backend/auth/otp.md` · `quality/reliability/backpressure.md` · `backend/auth/api-keys.md` · `devops/nginx-tls.md` · `domains/messaging/sms.md`

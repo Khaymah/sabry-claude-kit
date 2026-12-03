@@ -78,13 +78,14 @@ export async function CancelVendorOrder(Tx: TTx, TenantId: string, VendorId: str
     .where(and(eq(VendorOrders.Id, VendorOrderId), eq(VendorOrders.TenantId, TenantId), eq(VendorOrders.VendorId, VendorId), inArray(VendorOrders.Status, ["Pending", "Accepted"])))
     .returning()
   if (!Vo) throw new AppError("VENDOR_ORDER_NOT_CANCELLABLE", 409)
-  await CreateRefund(Tx, TenantId, Vo.OrderId, Vo.TotalMinor, { ReferenceType: "VendorOrder", ReferenceId: Vo.Id })
+  const [Order] = await Tx.select({ PaymentId: Orders.PaymentId }).from(Orders).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, Vo.OrderId)))
+  await CreateRefund(Tx, TenantId, Order.PaymentId, Vo.TotalMinor, { Type: "VendorOrder", Id: Vo.Id })
   await RecomputeParentStatus(Tx, TenantId, Vo.OrderId)
   return Vo
 }
 ```
 
-Vendors are sorted so the remainder lands on the same vendor every time. `RecomputeParentStatus` first locks the parent `Orders` row (`FOR UPDATE`, with `TenantId`) and only then reads the sibling vendor orders: without that lock, two vendors cancelling at once each see the other's part still open and the parent stays `InProgress` with every part cancelled. `CreateRefund` locks the payment and checks the refundable amount (`backend/data/money.md`).
+Vendors are sorted so the remainder lands on the same vendor every time. `RecomputeParentStatus` first locks the parent `Orders` row (`FOR UPDATE`, with `TenantId`) and only then reads the sibling vendor orders: without that lock, two vendors cancelling at once each see the other's part still open and the parent stays `InProgress` with every part cancelled. `CreateRefund(Tx, TenantId, PaymentId, AmountMinor, { Type, Id })` is the one function of `domains/billing/refunds.md`: it locks the payment, checks the refundable amount and inserts a `pending` refund; the provider call runs after commit, never inside this transaction.
 
 Other stacks: the allocation and the per-vendor guarded update carry the idea.
 
@@ -104,4 +105,4 @@ Other stacks: the allocation and the per-vendor guarded update carry the idea.
 
 ## Related
 
-`domains/commerce/cart-checkout.md` · `domains/commerce/order-state-machine.md` · `domains/marketplace/commissions.md` · `domains/marketplace/vendor-payouts.md` · `backend/data/money.md` · `backend/data/multi-tenancy.md` · `backend/auth/rbac.md`
+`domains/commerce/cart-checkout.md` · `domains/commerce/order-state-machine.md` · `domains/marketplace/commissions.md` · `domains/marketplace/vendor-payouts.md` · `backend/data/money.md` · `backend/data/multi-tenancy.md` · `backend/auth/rbac.md` · `domains/billing/refunds.md`

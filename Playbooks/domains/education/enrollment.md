@@ -89,7 +89,7 @@ export async function Drop(Ctx: TCtx, EnrollmentId: string) {
     if (Next) {
       await Tx.update(Enrollments).set({ Status: "Offered", OfferExpiresAt: sql`now() + interval '24 hours'` })
         .where(and(eq(Enrollments.TenantId, Ctx.TenantId), eq(Enrollments.Id, Next.Id)))
-      await Enqueue(Tx, "NotifyOffer", { EnrollmentId: Next.Id }, `Offer:${Next.Id}`)
+      await Enqueue(Tx, Ctx.TenantId, "NotifyOffer", { EnrollmentId: Next.Id }, `Offer:${Next.Id}`)
     } else {
       await Tx.update(Classes).set({ Taken: sql`${Classes.Taken} - 1` }).where(and(eq(Classes.TenantId, Ctx.TenantId), eq(Classes.Id, Row.ClassId)))
     }

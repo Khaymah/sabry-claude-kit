@@ -79,6 +79,27 @@ export async function SendOrderConfirmation(TenantId: string, OrderId: string, J
 await Boss.send("Email.OrderConfirmation", { TenantId, OrderId }, { singletonKey: `order-confirmation:${OrderId}` })
 ```
 
+Transactional enqueue, the one `EnqueueMany` / `Enqueue` helper other playbooks call inside a transaction (the `Outbox` table, worker and `Handlers` map are `architecture/events-side-effects.md`):
+
+```ts
+export type TJob = { Name: string; Data: Record<string, unknown>; SingletonKey?: string; StartAfterSeconds?: number }
+
+export async function EnqueueMany(Tx: TTx, TenantId: string, Jobs: TJob[]) {
+  if (Jobs.length === 0) return
+  await Tx.insert(Outbox).values(Jobs.map((J) => ({ TenantId, AggregateId: crypto.randomUUID(), Type: "Job", Payload: { ...J, Data: { ...J.Data, TenantId } } })))
+}
+
+export const Enqueue = (Tx: TTx, TenantId: string, Name: string, Data: Record<string, unknown>, SingletonKey?: string) =>
+  EnqueueMany(Tx, TenantId, [{ Name, Data, SingletonKey }])
+
+Handlers.Job = [{ Name: "SendToQueue", Run: async (_Tx: TTx, Row: TOutboxRow) => {
+  const J = Row.Payload as TJob
+  await Boss.send(J.Name, J.Data, { singletonKey: J.SingletonKey, startAfter: J.StartAfterSeconds })
+} }]
+```
+
+One multi-row insert per call, rolled back with the business write; every job's data carries `TenantId`. The outbox delivers at least once, so a job can be sent twice: the `singletonKey` (on a queue with a policy) and the idempotent handler absorb it.
+
 `batchSize: 5` bounds the `Promise.all`. The `stately` policy keeps at most one queued and one active `Reservations.Expire` job, so a slow run never piles up minute crons; `singletonKey` dedupes only because `Email.OrderConfirmation` was created with a policy, and `ConfirmationSentAt` stays the real guard. `ConfirmationSentAt` plus the provider idempotency key make a retry after a crash safe. Check the `pg-boss` major version's API when installing; queue options moved between majors.
 
 Other stacks: `graphile-worker` (Postgres, transactional `add_job` in SQL); BullMQ when Redis already exists; Laravel queues with the database driver.
@@ -100,4 +121,4 @@ Other stacks: `graphile-worker` (Postgres, transactional `add_job` in SQL); Bull
 
 ## Related
 
-`backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `quality/reliability/graceful-shutdown.md` · `quality/reliability/backpressure.md`
+`backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `quality/reliability/graceful-shutdown.md` · `quality/reliability/backpressure.md` · `architecture/events-side-effects.md`

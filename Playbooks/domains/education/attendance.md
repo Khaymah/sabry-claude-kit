@@ -72,7 +72,7 @@ export async function MarkSession(Ctx: TCtx, SessionId: string, Marks: { Student
       .onConflictDoUpdate({ target: [Attendance.SessionId, Attendance.StudentId], set: { Status: sql`excluded."Status"`, MinutesLate: sql`excluded."MinutesLate"`, MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now } })
     await Tx.update(Sessions).set({ Status: "Held" }).where(and(eq(Sessions.TenantId, Ctx.TenantId), eq(Sessions.Id, SessionId)))
     const Absent = Marks.filter((M) => M.Status === "Absent")
-    await EnqueueMany(Tx, Absent.map((M) => ({ Name: "NotifyAbsence", Data: { SessionId, StudentId: M.StudentId }, SingletonKey: `Absence:${SessionId}:${M.StudentId}`, StartAfterSeconds: 1800 })))
+    await EnqueueMany(Tx, Ctx.TenantId, Absent.map((M) => ({ Name: "NotifyAbsence", Data: { SessionId, StudentId: M.StudentId }, SingletonKey: `Absence:${SessionId}:${M.StudentId}`, StartAfterSeconds: 1800 })))
   })
 }
 ```

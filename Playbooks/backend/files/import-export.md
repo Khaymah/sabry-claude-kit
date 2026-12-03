@@ -19,7 +19,7 @@
 - Row schema = the API's create schema (plus column-name mapping), so imports can't bypass validation.
 - Every row validated before anything is written; errors reported as `{ Row, Column, Code }` with the spreadsheet's row number (header = 1).
 - Writes are upserts on a natural key (`Sku`, `Email`), so re-importing the same file changes nothing.
-- Export cells starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` (CSV/formula injection).
+- Export cells starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'` (CSV/formula injection), and every text cell is quoted with embedded quotes doubled (`CsvCell`).
 - CSV exports are UTF-8 with a BOM (`﻿`) so Excel shows Arabic correctly.
 
 ### Standard — adds

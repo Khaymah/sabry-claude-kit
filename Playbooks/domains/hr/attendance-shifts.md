@@ -86,7 +86,7 @@ export async function IngestPunches(TenantId: string, Source: string, Rows: { Em
       .onConflictDoNothing().returning({ EmployeeId: Punches.EmployeeId, PunchedAt: Punches.PunchedAt })
     const Keys = new Map<string, { EmployeeId: string; ShiftDate: string }>()
     for (const R of Inserted) for (const ShiftDate of CandidateShiftDates(R.PunchedAt)) Keys.set(`${R.EmployeeId}:${ShiftDate}`, { EmployeeId: R.EmployeeId, ShiftDate })
-    await EnqueueMany(Tx, [...Keys].map(([Key, Data]) => ({ Name: "RecomputeAttendance", Data: { TenantId, ...Data }, SingletonKey: `Attendance:${Key}` })))
+    await EnqueueMany(Tx, TenantId, [...Keys].map(([Key, Data]) => ({ Name: "RecomputeAttendance", Data, SingletonKey: `Attendance:${Key}` })))
   })
 }
 ```

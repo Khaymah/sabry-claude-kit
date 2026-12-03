@@ -55,6 +55,7 @@
 
 ```ts
 import pino from "pino"
+import { routePath } from "hono/route"
 import { version as AppVersion } from "../../package.json"
 
 const RedactKeys = ["password", "Password", "PasswordHash", "token", "Token", "RefreshToken", "authorization", "cookie", "ApiKey", "Secret", "Otp", "NationalId", "CardNumber"]
@@ -73,7 +74,7 @@ export const AccessLog = createMiddleware<AppEnv>(async (c, Next) => {
   const Start = performance.now()
   await Next()
   if (c.req.path === "/health") return
-  c.get("Log").info({ Method: c.req.method, Route: c.req.routePath, Status: c.res.status, DurationMs: Math.round(performance.now() - Start) }, "request")
+  c.get("Log").info({ Method: c.req.method, Route: routePath(c, -1), Status: c.res.status, DurationMs: Math.round(performance.now() - Start) }, "request")
 })
 ```
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Deletion requests are rows (`DeletionRequests`: `UserId`, `Status`, `RequestedAt`, `ScheduledFor`) with a 7–30 day grace period, cancellable by signing in; a job executes them.
+- Deletion requests are rows (`DeletionRequests`: `TenantId`, `UserId`, `Status`, `RequestedAt`, `ScheduledFor`) with a 7–30 day grace period, cancellable by signing in; a job executes them.
 - Purge jobs run in batches (e.g. 1,000 ids per transaction, ordered by id, loop until none), idempotent, with a per-run limit and a metric of deleted rows (`backend/reliability/background-jobs.md`).
 - Delete in dependency order or let `ON DELETE CASCADE`/`SET NULL` do it; decide per foreign key, and test with real data shapes.
 - Files and derived data are included: uploads by key prefix (`backend/files/uploads.md`), search index entries, caches, email-provider and analytics copies. A checklist table lists every place a user's data lands.
@@ -80,13 +80,13 @@ export async function RunDeletionRequests() {
   let Count = 0
   do {
     Count = await db.transaction(async (Tx) => {
-      const Due = await Tx.select({ UserId: DeletionRequests.UserId }).from(DeletionRequests)
+      const Due = await Tx.select({ TenantId: DeletionRequests.TenantId, UserId: DeletionRequests.UserId }).from(DeletionRequests)
         .where(and(eq(DeletionRequests.Status, "Pending"), lte(DeletionRequests.ScheduledFor, new Date())))
         .orderBy(DeletionRequests.UserId).limit(100).for("update", { skipLocked: true })
-      for (const { UserId } of Due) {
+      for (const { TenantId, UserId } of Due) {
         await AnonymiseUser(Tx, UserId)
-        await Tx.update(DeletionRequests).set({ Status: "Done" }).where(eq(DeletionRequests.UserId, UserId))
-        await Tx.insert(Outbox).values({ Type: "PurgeUserFiles", Payload: { UserId } })
+        await Tx.update(DeletionRequests).set({ Status: "Done" }).where(and(eq(DeletionRequests.TenantId, TenantId), eq(DeletionRequests.UserId, UserId)))
+        await Tx.insert(Outbox).values({ TenantId, AggregateId: UserId, Type: "PurgeUserFiles", Payload: { TenantId, UserId } })
       }
       return Due.length
     })
@@ -94,7 +94,7 @@ export async function RunDeletionRequests() {
 }
 ```
 
-Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued through the outbox so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe.
+Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued through the outbox (`architecture/events-side-effects.md`: `TenantId` and `AggregateId` are required) so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe.
 
 Other stacks: Laravel scheduled command with `chunkById`; Prisma `updateMany` in id-range batches.
 

@@ -68,7 +68,13 @@ import { createPublicKey, randomBytes, verify } from "node:crypto"
 App.post("/auth/biometric/challenge", RateLimit("BiometricChallenge"), async (C) => {
   const Body = BiometricChallengeSchema.parse(await C.req.json())
   const Nonce = randomBytes(32).toString("base64url")
-  await db.insert(BiometricChallenges).values({ CredentialId: Body.CredentialId, Nonce, Purpose: "Login", ExpiresAt: new Date(C.get("Now").getTime() + 120_000) })
+  const Now = C.get("Now")
+  await db.transaction(async (Tx) => {
+    await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${Body.CredentialId}))`)
+    await Tx.insert(BiometricChallenges).values({ CredentialId: Body.CredentialId, Nonce, Purpose: "Login", ExpiresAt: new Date(Now.getTime() + 120_000) })
+    await Tx.execute(sql`DELETE FROM "BiometricChallenges" WHERE "CredentialId" = ${Body.CredentialId} AND "Nonce" NOT IN (
+      SELECT "Nonce" FROM "BiometricChallenges" WHERE "CredentialId" = ${Body.CredentialId} AND "ExpiresAt" > ${Now} ORDER BY "ExpiresAt" DESC LIMIT 5)`)
+  })
   return C.json({ Data: { Nonce } })
 })
 
@@ -89,7 +95,7 @@ App.post("/auth/biometric/verify", RateLimit("BiometricVerify"), async (C) => {
 })
 ```
 
-The challenge is issued for any well-formed id without revealing whether it exists; verification fails the same way for every reason. `IssueSession` is the project's normal session issuer.
+The per-credential advisory lock serialises parallel challenge requests, so after each insert at most 5 unexpired challenges remain (the newest) and expired ones for that credential are gone. The challenge is issued for any well-formed id without revealing whether it exists; verification fails the same way for every reason. `IssueSession` is the project's normal session issuer.
 
 Other stacks: `react-native-biometrics` or `expo-local-authentication` + `expo-secure-store` on the device; Flutter `local_auth` with a Keystore-backed key.
 

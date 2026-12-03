@@ -28,6 +28,7 @@
 - Apply events by status rank, not arrival: `Delivered` (rank 5) is never overwritten by a late `OutForDelivery` (rank 4). Application goes through `ChangeStatus` (`domains/commerce/order-state-machine.md`), and the order status is reconciled from the stored shipment status, so a failed `ChangeStatus` is repaired by the job retry.
 - Respond 200 within the courier's timeout; heavy work goes to a job (`backend/reliability/background-jobs.md`). Outbound calls to the courier use timeouts and retries (`backend/reliability/outbound-calls.md`).
 - Creating a courier shipment is idempotent: store the courier's tracking id in a unique column, and send our `OrderId` as the courier's reference so a retry finds the existing shipment.
+- `(Provider, ExternalEventId)` and `(Provider, TrackingId)` are global on purpose: the courier issues them across all its accounts, the platform-level webhook carries no tenant, and the tenant is read from the matched shipment. When each tenant connects its own courier account with its own webhook secret, the tenant comes from that connection's route and both keys start with `TenantId`; a tracking id typed in by staff is always keyed `(TenantId, Provider, TrackingId)`.
 - COD: the order stores `CodAmountMinor` (the total to collect, zero when prepaid). A COD order is never marked `Paid` at placement; it becomes paid when the courier reports delivery with collection.
 
 ### Advanced — adds

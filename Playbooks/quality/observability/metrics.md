@@ -48,6 +48,7 @@
 
 ```ts
 import { Counter, Histogram, Registry, collectDefaultMetrics } from "prom-client"
+import { routePath } from "hono/route"
 
 export const Metrics = new Registry()
 collectDefaultMetrics({ register: Metrics })
@@ -60,7 +61,8 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"])
 export const RecordMetrics = createMiddleware(async (c, Next) => {
   const End = Duration.startTimer()
   await Next()
-  const Route = c.res.status === 404 && c.req.routePath === "*" ? "unmatched" : c.req.routePath
+  const Path = routePath(c, -1)
+  const Route = c.res.status === 404 && Path.endsWith("*") ? "unmatched" : Path
   const Labels = { route: Route, method: METHODS.has(c.req.method) ? c.req.method : "OTHER" }
   End(Labels)
   Requests.inc({ ...Labels, status_class: `${Math.floor(c.res.status / 100)}xx` })
@@ -69,7 +71,7 @@ export const RecordMetrics = createMiddleware(async (c, Next) => {
 InternalApp.get("/metrics", async (c) => c.text(await Metrics.metrics(), 200, { "Content-Type": Metrics.contentType }))
 ```
 
-`InternalApp` listens on `127.0.0.1:9100`; Prometheus scrapes it locally or through a private network.
+`routePath(c, -1)` (from `hono/route`; `c.req.routePath` is deprecated in current Hono 4) is the last matched pattern, the handler's own once `Next()` returns; a 404 matched only wildcard middleware, so it becomes `unmatched`. `InternalApp` listens on `127.0.0.1:9100`; Prometheus scrapes it locally or through a private network.
 
 ## Verify
 

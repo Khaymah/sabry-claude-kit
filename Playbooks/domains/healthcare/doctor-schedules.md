@@ -70,7 +70,7 @@ export async function AddLeave(Ctx: TCtx, Input: TLeaveInput) {
     const Affected = await Tx.update(Appointments).set({ Status: "NeedsReschedule" })
       .where(and(eq(Appointments.TenantId, Ctx.TenantId), inArray(Appointments.DoctorSessionId, Sessions.map((S) => S.Id)), eq(Appointments.Status, "Booked")))
       .returning({ Id: Appointments.Id, PatientId: Appointments.PatientId })
-    await EnqueueMany(Tx, Affected.map((A) => ({ Name: "NotifyReschedule", Data: { AppointmentId: A.Id }, SingletonKey: `Resched:${A.Id}` })))
+    await EnqueueMany(Tx, Ctx.TenantId, Affected.map((A) => ({ Name: "NotifyReschedule", Data: { AppointmentId: A.Id }, SingletonKey: `Resched:${A.Id}` })))
     return { Affected }
   })
 }

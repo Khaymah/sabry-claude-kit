@@ -41,6 +41,8 @@ Detect legend: `grep` = a search on the diff · `lint` = an ESLint / Biome rule 
 | Timestamps without time zone | `grep` `timestamp(` without `withTimezone: true` | `timestamptz` for new columns; no migration of existing columns without a plan |
 | Duplicate submits create duplicates | `test` double POST | Unique natural key / idempotency key → `backend/reliability/idempotency.md` |
 | Migration that locks a big table | `look` `ALTER TABLE … NOT NULL` / index without `CONCURRENTLY` | Expand → migrate → contract → `backend/data/migrations.md` |
+| Unique key or index on a business column without `TenantId` (codes, references, ledger movement keys) | `grep` `uniqueIndex(` / `UNIQUE (` lines without `TenantId` in a tenant table | `TenantId` first in the key → `backend/data/unique-business-keys.md` |
+| `FOR UPDATE OF` naming one table in a join whose other rows the write also decides on | `grep` `FOR UPDATE OF` in a query with `JOIN` · `look` which tables the following `UPDATE`s touch | List every table whose rows the write depends on (`FOR UPDATE OF S, B`) → `backend/data/concurrency.md` |
 
 ## Memory
 
@@ -83,6 +85,12 @@ Detect legend: `grep` = a search on the diff · `lint` = an ESLint / Biome rule 
 | Secret or token in logs | `test` grep logs after auth flows | Logger redaction → `quality/observability/logging.md` |
 | Different response for "user exists" | `test` known vs unknown email | One generic answer → `backend/auth/password-reset.md` |
 | `Bun.env` / `process.env` read outside config | `grep` `env\.` outside `Config/Env.ts` | `GetSetting` → `Stacks/Database.md` §1 |
+| Allowlist or lookup object read with `Obj[Input]` / `Input in Obj` | `grep` `\[.*(Query\|Body\|Input\|Param).*\]` on a plain object literal | `Object.hasOwn` or a `Map`; `constructor` / `__proto__` resolve on plain objects → `security/injection.md` |
+| pino `redact` path with one `*` expected to match any depth | `grep` `redact` paths with a single `*.` · `test` log a nested secret | List each depth (`K`, `*.K`, `*.*.K`) → `quality/observability/logging.md` |
+| AES-GCM decrypt without a fixed tag length | `grep` `createDecipheriv("aes-` without `authTagLength` | `{ authTagLength: 16 }` on cipher and decipher → `security/personal-data.md` |
+| Secret or token passed as a `curl` argument (URL, `-H`, `-d`) in scripts | `grep` `curl` lines containing `$(cat` / `TOKEN` / `bot` | Feed it through `-K -` (stdin) or a `0600` config file; arguments show in `ps` → `devops/monitoring-logs.md` |
+| `NOPASSWD: ALL` (or a shell, editor or `tee` that gives root) in sudoers for the deploy user | `grep` `NOPASSWD` in `/etc/sudoers.d/` | Name each command it may run → `devops/vps-setup.md` |
+| Nginx `map $http_upgrade` maps the non-upgrade case to `close` with an upstream `keepalive` | `grep` `close;` in the `map` block | Empty string `""`, so the header is not sent and keepalive works → `devops/nginx-tls.md` |
 
 ## Observability
 
@@ -91,4 +99,5 @@ Detect legend: `grep` = a search on the diff · `lint` = an ESLint / Biome rule 
 | `console.log` in server code | `grep` `console\.` | Project logger → `quality/observability/logging.md` |
 | Error logged at every layer | `look` `log.error` before `throw` | Log once where handled |
 | Health check touching the DB | `look` `/health` handler | DB only in `/ready` → `quality/observability/health-checks.md` |
+| Client-supplied value (raw path, method, header, tenant slug, user id) as a metric label | `grep` label values built from `c.req` / headers | Route pattern, closed method set, status class only → `quality/observability/metrics.md` |
 | Cron job with no success heartbeat | `look` crontab / job definitions | Heartbeat ping → `quality/observability/alerting.md` |

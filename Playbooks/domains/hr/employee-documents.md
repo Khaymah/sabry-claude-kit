@@ -77,7 +77,7 @@ export async function QueueDueReminders(TenantId: string, Today: string, MaxOffs
       GROUP BY D."TenantId", D."Id", D."ExpiryDate"
       ON CONFLICT DO NOTHING
       RETURNING "DocumentId", "OffsetDays"`)
-    await EnqueueMany(Tx, Due.map((R) => ({ Name: "NotifyDocumentExpiry", Data: { TenantId, ...R } })))
+    await EnqueueMany(Tx, TenantId, Due.map((R) => ({ Name: "NotifyDocumentExpiry", Data: R })))
   })
 }
 ```

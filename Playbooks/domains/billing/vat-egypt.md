@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Amounts are integer piasters (`backend/data/money.md`); rate stored as basis points per line, not a global constant buried in code. The rate comes from a dated rate table (`VatRates(RateBps, EffectiveFrom)`) confirmed with the owner's accountant; 14% (`1400`) is the current standard rate.
+- Amounts are integer piasters (`backend/data/money.md`); rate stored as basis points per line, not a global constant buried in code. The rate comes from the dated `TaxRates` table (`Code`, `RateBasisPoints`, `EffectiveFrom`) of `backend/data/seeding.md`: each row confirmed by the owner's accountant, seeded with `ON CONFLICT DO NOTHING`, and a change is a new dated row from a reviewed migration, never an overwrite. 14% (`1400`) is the standard rate at the time of writing and is used in the examples; confirm it before seeding.
 - Each invoice line stores `NetMinor`, `VatRateBps`, `VatMinor`, `GrossMinor`; the invoice stores the sums, with a `CHECK` that they add up.
 - Past invoices are never recomputed from today's rate; a rate change applies only to invoices issued after its effective date.
 
@@ -98,4 +98,4 @@ If the update matches no row the transaction throws and the counter increment ro
 
 ## Related
 
-`backend/data/money.md` · `backend/data/audit-log.md` · `domains/billing/refunds.md` · `domains/billing/invoice-splits.md` · `backend/reliability/background-jobs.md`
+`backend/data/money.md` · `backend/data/audit-log.md` · `domains/billing/refunds.md` · `domains/billing/invoice-splits.md` · `backend/reliability/background-jobs.md` · `backend/data/seeding.md`
