@@ -251,6 +251,17 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Egyptian phone numbers: one format, duplicates, landlines, OTP target, changing the number | `egypt/phone-numbers.md` |
 | Governorate and city pickers, Arabic and English names, landmarks, importing free-text addresses | `egypt/addresses-governorates.md` |
 | "أحمد" vs "احمد" duplicates: full Arabic normalisation for search and unique names | `egypt/arabic-text-search.md` |
+| Write invoice, cheque or contract amounts in Arabic words with piasters (فقط ... لا غير), correct number agreement, SAR/AED/KWD | `egypt/amount-in-words-arabic.md` |
+| Match Arabic person names across sources (عبد الرحمن vs عبدالرحمن, short vs full name, bank sender name, payee check) without auto-merging | `egypt/arabic-name-matching.md` |
+| Arabic PDF or printout shows numbers, minus signs or phones reversed, broken letters in filled forms, testing PDF text | `egypt/arabic-pdf-printing.md` |
+| Arabic SMS costing two or three segments, keeping templates inside one segment, long customer names, Arabic punctuation turning SMS into Unicode | `egypt/arabic-sms-length.md` |
+| Collect and validate bank accounts as IBANs (Egypt and Gulf), bank from IBAN, SWIFT, masking, approving account changes | `egypt/bank-accounts-iban.md` |
+| Collect a company's commercial register (number, office, extract date, expiry) and suspend when it expires | `egypt/commercial-register.md` |
+| Show or accept Hijri dates, convert Hijri to Gregorian, Ramadan and Eid dates that differ by a day | `egypt/hijri-dates.md` |
+| Branch opening hours for Ramadan (iftar break, open until suhoor), Eid and holiday closures, "open now" and orders after midnight | `egypt/holidays-ramadan-hours.md` |
+| Pay out or refund to Vodafone Cash and other wallets or an InstaPay address, wallet number validation, limits and failures | `egypt/mobile-wallet-numbers.md` |
+| Validate an Egyptian tax registration number on customers, suppliers or e-invoice receivers, individuals and foreign buyers without one | `egypt/tax-registration-validation.md` |
+| When money arrives: banking days, gateway settlement T+N, bank cut-off, payouts falling on weekends or bank holidays, Gulf weekends | `egypt/weekend-business-days.md` |
 
 ## Clinics and healthcare
 
@@ -406,6 +417,19 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Monthly targets per rep or team, who gets credit, refunds after close, target changed mid-month | `crm/sales-targets.md` |
 | Customer segments by rules, recalculation, segments with hundreds of thousands of members | `crm/customer-segments.md` |
 | Marketing email campaigns to a segment, unsubscribe, sending in batches, a send that crashed half-way | `crm/email-campaigns.md` |
+| Logging sales and support calls from a PBX or call center, click-to-call, missed calls that need a callback, call recordings on the customer timeline | `crm/call-logs-telephony.md` |
+| Formal customer complaints with deadlines, an owner who is not the person complained about, root cause, compensation approval and regulator escalation | `crm/complaints.md` |
+| Recording marketing consent and honouring unsubscribes across email, SMS and WhatsApp at once: STOP words, imports without proof, reps who keep messaging | `crm/consent-unsubscribes.md` |
+| Customer contracts that renew yearly or monthly: renewal deals before the end date, auto-renewal unless notice, price increase, churn reports | `crm/contract-renewals.md` |
+| One screen with everything about a customer (deals, orders, balance, tickets, calls, consent) that stays fast for big accounts and hides what a rep may not see | `crm/customer-360.md` |
+| How much will we close this month or quarter: weighted pipeline, commit vs best case, manager calls, which deals slipped since last week | `crm/deal-forecasting.md` |
+| Field reps visiting customers (doctors, pharmacies, shops) with GPS check-in and check-out, daily plans, offline visits, catching check-ins from home | `crm/field-sales-visits.md` |
+| Who gets each new lead: pool claim, rules, round-robin with caps, rotating a lead nobody called within 15 minutes, returning customers to their old rep | `crm/lead-assignment.md` |
+| A form on our website or landing page should create leads in the CRM; UTM source, spam bots, the same person submitting twice | `crm/lead-capture-forms.md` |
+| Automated sequences: welcome message, then email after two days, then a task for sales; goals and exits, edits while people are inside, no messages at 3 a.m | `crm/marketing-journeys.md` |
+| Periodic NPS surveys to customers by email, SMS or WhatsApp, a correct score per team, calling back unhappy customers, not surveying the same person too often | `crm/nps-feedback.md` |
+| Sales teams and territories: each rep sees only their own customers, leaders see their team, managers see all under them, redrawing territories | `crm/territories-teams.md` |
+| Sales reps selling over a shared company WhatsApp number from the CRM: chat ownership, Click-to-WhatsApp ads, follow-ups after 24 hours, opt-outs | `crm/whatsapp-sales-inbox.md` |
 
 ## SaaS
 
@@ -443,6 +467,14 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Situation | File |
 |---|---|
 | Support tickets from web, email and WhatsApp, internal notes, assignment, SLA, reopen and merge | `support/helpdesk-tickets.md` |
+| Rating support after a ticket is solved or a chat ends: one survey per solve, mail scanners, agent and team scores, bad ratings follow-up | `support/csat-surveys.md` |
+| Escalating a ticket to tier 2, another team, engineering or a supervisor with a handover note, without restarting SLA or bouncing between teams | `support/escalations.md` |
+| A help center with Arabic and English articles, internal-only articles, search, article suggestions before opening a ticket, helpful votes | `support/knowledge-base.md` |
+| A live chat bubble on the website: anonymous visitors, recognising logged-in customers, no agents online, flooding and script injection through chat | `support/live-chat-widget.md` |
+| Saved replies agents insert with a shortcut, placeholders like the customer's name, macros that also change status or tags, personal vs team macros | `support/macros-canned-replies.md` |
+| One support inbox for email, WhatsApp, Messenger, Instagram, chat, forms and calls; matching the customer across channels and replying on the right one | `support/omnichannel-inbox.md` |
+| Which SLA a ticket gets (VIP, contract, channel, priority), first and next response and resolution targets, policy changes that must not rewrite old tickets | `support/sla-policies.md` |
+| Pushing tickets and chats to the next available agent with the right skills and free capacity, queues, overflow, agents going offline with open chats | `support/ticket-routing.md` |
 
 ## Growth (referrals, loyalty games)
 
@@ -604,3 +636,13 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Prepaid packs of sessions or visits, which pack is used first, expiry, refunding a credit for a cancelled session, unused-part refunds | `memberships/session-credit-packages.md` |
 | Kids' football, swimming or martial-arts academies: groups by age and level, monthly fees, sibling discount, make-up sessions, cancellations | `memberships/sports-academies.md` |
 | Personal-training packages with one trainer, booking and confirming sessions, trainer paid per delivered session, trainer leaving mid-package | `memberships/training-packages-sessions.md` |
+
+## Gulf and MENA
+
+| Situation | File |
+|---|---|
+| Gulf customers' phone numbers (Saudi, UAE, Kuwait, Qatar, Bahrain, Oman) and national ID or iqama formats | `mena/gulf-phone-id-formats.md` |
+| Opening the product in Saudi, UAE or other Gulf countries: currency decimals, tax per entity, digits per country, zones, weekends, addresses | `mena/multi-country-localisation.md` |
+| Saudi 15% VAT on invoices: tax vs simplified invoice, inclusive prices, zero-rated and exempt lines, VAT number, foreign currency | `mena/saudi-vat.md` |
+| Integrate with ZATCA Fatoora: onboarding, clearance of B2B invoices, reporting simplified invoices in 24 hours, QR, hash chain | `mena/saudi-zatca-e-invoicing.md` |
+| UAE 5% VAT invoices: TRN, full vs simplified tax invoice, VAT in AED for foreign currency, reverse charge, coming e-invoicing via ASP | `mena/uae-vat.md` |
