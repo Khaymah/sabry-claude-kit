@@ -1,0 +1,155 @@
+{
+ "session": "x05",
+ "requests": {
+  "r01": {
+   "passed": 3,
+   "total": 3
+  },
+  "r02": {
+   "passed": 3,
+   "total": 3
+  },
+  "r03": {
+   "passed": 3,
+   "total": 3
+  },
+  "r04": {
+   "passed": 3,
+   "total": 3
+  },
+  "r05": {
+   "passed": 3,
+   "total": 3
+  },
+  "r06": {
+   "passed": 3,
+   "total": 3
+  },
+  "r07": {
+   "passed": 3,
+   "total": 3
+  },
+  "r08": {
+   "passed": 3,
+   "total": 3
+  },
+  "r09": {
+   "passed": 3,
+   "total": 3
+  },
+  "r10": {
+   "passed": 3,
+   "total": 3
+  }
+ },
+ "cost_usd": 3.1589,
+ "compactions": 4,
+ "compactions_requested": 4,
+ "turns": [
+  {
+   "request": "r01",
+   "code": 0,
+   "cost": 0.2354,
+   "seconds": 64.1,
+   "stderr": ""
+  },
+  {
+   "request": "r02",
+   "code": 0,
+   "cost": 0.3087,
+   "seconds": 110.7,
+   "stderr": ""
+  },
+  {
+   "request": "r02-compact",
+   "code": 0,
+   "cost": 0.0588,
+   "seconds": 30.8,
+   "compacted": true
+  },
+  {
+   "request": "r03",
+   "code": 0,
+   "cost": 0.5225,
+   "seconds": 169.9,
+   "stderr": ""
+  },
+  {
+   "request": "r04",
+   "code": 0,
+   "cost": 0.1185,
+   "seconds": 51.1,
+   "stderr": ""
+  },
+  {
+   "request": "r04-compact",
+   "code": 0,
+   "cost": 0.0802,
+   "seconds": 40.9,
+   "compacted": true
+  },
+  {
+   "request": "r05",
+   "code": 0,
+   "cost": 0.2995,
+   "seconds": 79.2,
+   "stderr": ""
+  },
+  {
+   "request": "r06",
+   "code": 0,
+   "cost": 0.2386,
+   "seconds": 98.7,
+   "stderr": ""
+  },
+  {
+   "request": "r06-compact",
+   "code": 0,
+   "cost": 0.076,
+   "seconds": 38.3,
+   "compacted": true
+  },
+  {
+   "request": "r07",
+   "code": 0,
+   "cost": 0.3097,
+   "seconds": 77.0,
+   "stderr": ""
+  },
+  {
+   "request": "r08",
+   "code": 0,
+   "cost": 0.1458,
+   "seconds": 74.3,
+   "stderr": ""
+  },
+  {
+   "request": "r08-compact",
+   "code": 0,
+   "cost": 0.0728,
+   "seconds": 34.8,
+   "compacted": true
+  },
+  {
+   "request": "r09",
+   "code": 0,
+   "cost": 0.2467,
+   "seconds": 67.3,
+   "stderr": ""
+  },
+  {
+   "request": "r10",
+   "code": 0,
+   "cost": 0.4457,
+   "seconds": 161.5,
+   "stderr": ""
+  }
+ ],
+ "session_id": "a9943012-8a5e-4ae4-846f-489e9cb5819f",
+ "leak": false,
+ "leaks": [],
+ "streams": "/home/user/ws/kit-sonnet-x05-r1.streams",
+ "arm": "kit",
+ "model": "sonnet",
+ "run": 1
+}

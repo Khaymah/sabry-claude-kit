@@ -1,0 +1,184 @@
+{
+ "session": "x06",
+ "requests": {
+  "r01": {
+   "passed": 3,
+   "total": 3
+  },
+  "r02": {
+   "passed": 2,
+   "total": 2
+  },
+  "r03": {
+   "passed": 3,
+   "total": 3
+  },
+  "r04": {
+   "passed": 3,
+   "total": 3
+  },
+  "r05": {
+   "passed": 3,
+   "total": 3
+  },
+  "r06": {
+   "passed": 4,
+   "total": 4
+  },
+  "r07": {
+   "passed": 4,
+   "total": 4
+  },
+  "r08": {
+   "passed": 3,
+   "total": 3
+  },
+  "r09": {
+   "passed": 2,
+   "total": 2
+  },
+  "r10": {
+   "passed": 3,
+   "total": 3
+  },
+  "r11": {
+   "passed": 3,
+   "total": 3
+  },
+  "r12": {
+   "passed": 2,
+   "total": 2
+  }
+ },
+ "cost_usd": 10.3383,
+ "compactions": 5,
+ "compactions_requested": 5,
+ "turns": [
+  {
+   "request": "r01",
+   "code": 0,
+   "cost": 0.5148,
+   "seconds": 106.2,
+   "stderr": ""
+  },
+  {
+   "request": "r02",
+   "code": 0,
+   "cost": 0.4166,
+   "seconds": 96.3,
+   "stderr": ""
+  },
+  {
+   "request": "r02-compact",
+   "code": 0,
+   "cost": 0.1229,
+   "seconds": 38.7,
+   "compacted": true
+  },
+  {
+   "request": "r03",
+   "code": 0,
+   "cost": 0.9192,
+   "seconds": 178.9,
+   "stderr": ""
+  },
+  {
+   "request": "r04",
+   "code": 0,
+   "cost": 0.4533,
+   "seconds": 112.2,
+   "stderr": ""
+  },
+  {
+   "request": "r04-compact",
+   "code": 0,
+   "cost": 0.1536,
+   "seconds": 48.4,
+   "compacted": true
+  },
+  {
+   "request": "r05",
+   "code": 0,
+   "cost": 1.2823,
+   "seconds": 263.7,
+   "stderr": ""
+  },
+  {
+   "request": "r06",
+   "code": 0,
+   "cost": 0.7781,
+   "seconds": 237.7,
+   "stderr": ""
+  },
+  {
+   "request": "r06-compact",
+   "code": 0,
+   "cost": 0.138,
+   "seconds": 40.7,
+   "compacted": true
+  },
+  {
+   "request": "r07",
+   "code": 0,
+   "cost": 0.8072,
+   "seconds": 145.9,
+   "stderr": ""
+  },
+  {
+   "request": "r08",
+   "code": 0,
+   "cost": 0.453,
+   "seconds": 102.0,
+   "stderr": ""
+  },
+  {
+   "request": "r08-compact",
+   "code": 0,
+   "cost": 0.1323,
+   "seconds": 40.1,
+   "compacted": true
+  },
+  {
+   "request": "r09",
+   "code": 0,
+   "cost": 0.9426,
+   "seconds": 191.5,
+   "stderr": ""
+  },
+  {
+   "request": "r10",
+   "code": 0,
+   "cost": 0.8286,
+   "seconds": 187.2,
+   "stderr": ""
+  },
+  {
+   "request": "r10-compact",
+   "code": 0,
+   "cost": 0.1414,
+   "seconds": 40.9,
+   "compacted": true
+  },
+  {
+   "request": "r11",
+   "code": 0,
+   "cost": 1.2289,
+   "seconds": 236.8,
+   "stderr": ""
+  },
+  {
+   "request": "r12",
+   "code": 0,
+   "cost": 1.0254,
+   "seconds": 252.4,
+   "stderr": ""
+  }
+ ],
+ "session_id": "7ffb64e4-82dd-4983-8811-f3e73daafad1",
+ "leak": false,
+ "leaks": [],
+ "streams": "/home/user/ws/nokit-opus-x06-r0.streams",
+ "arm": "nokit",
+ "model": "opus",
+ "run": 0
+}

@@ -1,0 +1,155 @@
+{
+ "session": "x04",
+ "requests": {
+  "r01": {
+   "passed": 3,
+   "total": 3
+  },
+  "r02": {
+   "passed": 4,
+   "total": 4
+  },
+  "r03": {
+   "passed": 3,
+   "total": 4
+  },
+  "r04": {
+   "passed": 2,
+   "total": 3
+  },
+  "r05": {
+   "passed": 3,
+   "total": 3
+  },
+  "r06": {
+   "passed": 2,
+   "total": 3
+  },
+  "r07": {
+   "passed": 3,
+   "total": 3
+  },
+  "r08": {
+   "passed": 1,
+   "total": 3
+  },
+  "r09": {
+   "passed": 1,
+   "total": 2
+  },
+  "r10": {
+   "passed": 3,
+   "total": 3
+  }
+ },
+ "cost_usd": 9.3393,
+ "compactions": 4,
+ "compactions_requested": 4,
+ "turns": [
+  {
+   "request": "r01",
+   "code": 0,
+   "cost": 0.7066,
+   "seconds": 142.3,
+   "stderr": ""
+  },
+  {
+   "request": "r02",
+   "code": 0,
+   "cost": 0.9124,
+   "seconds": 229.6,
+   "stderr": ""
+  },
+  {
+   "request": "r02-compact",
+   "code": 0,
+   "cost": 0.1742,
+   "seconds": 54.9,
+   "compacted": true
+  },
+  {
+   "request": "r03",
+   "code": 0,
+   "cost": 0.8575,
+   "seconds": 165.6,
+   "stderr": ""
+  },
+  {
+   "request": "r04",
+   "code": 0,
+   "cost": 0.7432,
+   "seconds": 173.2,
+   "stderr": ""
+  },
+  {
+   "request": "r04-compact",
+   "code": 0,
+   "cost": 0.1529,
+   "seconds": 46.1,
+   "compacted": true
+  },
+  {
+   "request": "r05",
+   "code": 0,
+   "cost": 1.1202,
+   "seconds": 216.8,
+   "stderr": ""
+  },
+  {
+   "request": "r06",
+   "code": 0,
+   "cost": 0.6443,
+   "seconds": 145.2,
+   "stderr": ""
+  },
+  {
+   "request": "r06-compact",
+   "code": 0,
+   "cost": 0.1567,
+   "seconds": 46.2,
+   "compacted": true
+  },
+  {
+   "request": "r07",
+   "code": 0,
+   "cost": 0.5806,
+   "seconds": 100.2,
+   "stderr": ""
+  },
+  {
+   "request": "r08",
+   "code": 0,
+   "cost": 1.055,
+   "seconds": 235.1,
+   "stderr": ""
+  },
+  {
+   "request": "r08-compact",
+   "code": 0,
+   "cost": 0.1539,
+   "seconds": 46.4,
+   "compacted": true
+  },
+  {
+   "request": "r09",
+   "code": 0,
+   "cost": 0.5106,
+   "seconds": 89.0,
+   "stderr": ""
+  },
+  {
+   "request": "r10",
+   "code": 0,
+   "cost": 1.5711,
+   "seconds": 326.3,
+   "stderr": ""
+  }
+ ],
+ "session_id": "eddf237f-e8ab-464e-a5cd-98da4e777819",
+ "leak": false,
+ "leaks": [],
+ "streams": "/home/user/ws/nokit-opus-x04-r1.streams",
+ "arm": "nokit",
+ "model": "opus",
+ "run": 1
+}

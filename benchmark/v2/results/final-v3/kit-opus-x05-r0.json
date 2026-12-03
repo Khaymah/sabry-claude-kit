@@ -1,0 +1,155 @@
+{
+ "session": "x05",
+ "requests": {
+  "r01": {
+   "passed": 3,
+   "total": 3
+  },
+  "r02": {
+   "passed": 3,
+   "total": 3
+  },
+  "r03": {
+   "passed": 3,
+   "total": 3
+  },
+  "r04": {
+   "passed": 3,
+   "total": 3
+  },
+  "r05": {
+   "passed": 3,
+   "total": 3
+  },
+  "r06": {
+   "passed": 3,
+   "total": 3
+  },
+  "r07": {
+   "passed": 2,
+   "total": 3
+  },
+  "r08": {
+   "passed": 3,
+   "total": 3
+  },
+  "r09": {
+   "passed": 3,
+   "total": 3
+  },
+  "r10": {
+   "passed": 3,
+   "total": 3
+  }
+ },
+ "cost_usd": 6.9965,
+ "compactions": 4,
+ "compactions_requested": 4,
+ "turns": [
+  {
+   "request": "r01",
+   "code": 0,
+   "cost": 0.5176,
+   "seconds": 84.1,
+   "stderr": ""
+  },
+  {
+   "request": "r02",
+   "code": 0,
+   "cost": 0.452,
+   "seconds": 105.6,
+   "stderr": ""
+  },
+  {
+   "request": "r02-compact",
+   "code": 0,
+   "cost": 0.148,
+   "seconds": 46.9,
+   "compacted": true
+  },
+  {
+   "request": "r03",
+   "code": 0,
+   "cost": 1.1059,
+   "seconds": 200.4,
+   "stderr": ""
+  },
+  {
+   "request": "r04",
+   "code": 0,
+   "cost": 0.2467,
+   "seconds": 61.4,
+   "stderr": ""
+  },
+  {
+   "request": "r04-compact",
+   "code": 0,
+   "cost": 0.159,
+   "seconds": 49.2,
+   "compacted": true
+  },
+  {
+   "request": "r05",
+   "code": 0,
+   "cost": 0.7267,
+   "seconds": 110.5,
+   "stderr": ""
+  },
+  {
+   "request": "r06",
+   "code": 0,
+   "cost": 0.6202,
+   "seconds": 164.4,
+   "stderr": ""
+  },
+  {
+   "request": "r06-compact",
+   "code": 0,
+   "cost": 0.1686,
+   "seconds": 51.5,
+   "compacted": true
+  },
+  {
+   "request": "r07",
+   "code": 0,
+   "cost": 0.7212,
+   "seconds": 116.9,
+   "stderr": ""
+  },
+  {
+   "request": "r08",
+   "code": 0,
+   "cost": 0.2991,
+   "seconds": 75.2,
+   "stderr": ""
+  },
+  {
+   "request": "r08-compact",
+   "code": 0,
+   "cost": 0.1314,
+   "seconds": 39.2,
+   "compacted": true
+  },
+  {
+   "request": "r09",
+   "code": 0,
+   "cost": 0.7225,
+   "seconds": 128.4,
+   "stderr": ""
+  },
+  {
+   "request": "r10",
+   "code": 0,
+   "cost": 0.9776,
+   "seconds": 189.7,
+   "stderr": ""
+  }
+ ],
+ "session_id": "30886895-a553-456c-b949-9b3959121451",
+ "leak": false,
+ "leaks": [],
+ "streams": "/home/user/ws/kit-opus-x05-r0.streams",
+ "arm": "kit",
+ "model": "opus",
+ "run": 0
+}
