@@ -1,0 +1,327 @@
+{
+ "files": [
+  {
+   "path": "domains/content/reactions-counters.md",
+   "lines": 131,
+   "keywords": [
+    "likes count",
+    "emoji reactions",
+    "upvote downvote",
+    "view counter",
+    "fake votes",
+    "vote fraud",
+    "like twice",
+    "عدد اللايكات",
+    "لايك اتحسب مرتين",
+    "عدد المشاهدات",
+    "تصويت وهمي",
+    "رياكت"
+   ],
+   "situation": "Likes, emoji reactions, up/down votes and view counts; fake accounts inflating votes, likes counted twice, counts going negative"
+  },
+  {
+   "path": "domains/content/report-block-users.md",
+   "lines": 120,
+   "keywords": [
+    "block user",
+    "mute user",
+    "report user",
+    "harassment",
+    "doxxing",
+    "blocked still sees",
+    "impersonation",
+    "بلوك",
+    "حظر مستخدم",
+    "تحرش",
+    "نشر رقمي",
+    "ابلاغ عن حساب",
+    "مضايقه"
+   ],
+   "situation": "Block or mute a user, report harassment, doxxing or impersonation; blocked people must disappear at once and not be told"
+  },
+  {
+   "path": "domains/content/social-follow-feeds.md",
+   "lines": 132,
+   "keywords": [
+    "follow user",
+    "followers count",
+    "home feed",
+    "timeline fan-out",
+    "celebrity fan-out",
+    "private account follow request",
+    "unfollow still see posts",
+    "متابعه",
+    "فولو",
+    "الفولورز",
+    "تايم لاين",
+    "الفيد بطيء"
+   ],
+   "situation": "Follow users, followers counts, a home feed of people I follow, private accounts; slow feeds and celebrity posts"
+  },
+  {
+   "path": "domains/content/profiles-privacy.md",
+   "lines": 131,
+   "keywords": [
+    "public profile",
+    "username change",
+    "handle taken",
+    "profile privacy",
+    "minor profile",
+    "teen account",
+    "hide phone on profile",
+    "بروفايل",
+    "اسم المستخدم",
+    "خصوصيه الحساب",
+    "حساب قاصر",
+    "اخفاء رقمي"
+   ],
+   "situation": "Public user profiles, who sees phone or birthday, private accounts, changing usernames safely, teenagers' accounts"
+  },
+  {
+   "path": "domains/content/comment-threads.md",
+   "lines": 138,
+   "keywords": [
+    "comment threads",
+    "nested replies",
+    "article comments",
+    "top comments sort",
+    "close comments",
+    "pinned comment",
+    "تعليقات المقال",
+    "الردود علي التعليقات",
+    "قفل التعليقات",
+    "تثبيت تعليق"
+   ],
+   "situation": "Public comments and replies under articles or posts: sorting, show more replies, pinned, closed threads, creator hiding"
+  },
+  {
+   "path": "domains/content/forums-q-and-a.md",
+   "lines": 130,
+   "keywords": [
+    "forum",
+    "q&a site",
+    "accepted answer",
+    "reputation points",
+    "stack overflow clone",
+    "duplicate question",
+    "serial voting",
+    "منتدي",
+    "اسئله واجوبه",
+    "افضل اجابه",
+    "نقاط السمعه"
+   ],
+   "situation": "Forum or Q&A site: questions, answers, votes, accepted answer, reputation and privileges, duplicates, private sections"
+  },
+  {
+   "path": "domains/content/polls-voting.md",
+   "lines": 124,
+   "keywords": [
+    "poll",
+    "voting",
+    "poll results",
+    "multiple choice poll",
+    "poll closes",
+    "live poll",
+    "percentages 101",
+    "استطلاع",
+    "تصويت",
+    "نتيجه التصويت",
+    "صوت اكتر من مره"
+   ],
+   "situation": "Polls in posts or groups: single or multiple choice, results after voting, closing time, change vote, live polls"
+  },
+  {
+   "path": "domains/content/blog-news-publishing.md",
+   "lines": 119,
+   "keywords": [
+    "news site",
+    "breaking news",
+    "news sitemap",
+    "article correction",
+    "live blog",
+    "embargo",
+    "most read",
+    "day archive",
+    "موقع اخبار",
+    "خبر عاجل",
+    "تصحيح الخبر",
+    "الاكثر قراءه",
+    "تاريخ الخبر غلط"
+   ],
+   "situation": "News site on top of the CMS: dated URLs and Cairo day archives, corrections, breaking push, live blogs, takedowns, news sitemap"
+  },
+  {
+   "path": "domains/content/paywall-content.md",
+   "lines": 116,
+   "keywords": [
+    "paywall",
+    "premium articles",
+    "metered paywall",
+    "free articles per month",
+    "subscriber only content",
+    "gift article link",
+    "isaccessibleforfree",
+    "محتوي مدفوع",
+    "مقالات للمشتركين",
+    "عدد مقالات مجانيه",
+    "باي وول"
+   ],
+   "situation": "Premium or members-only articles, free monthly meter, gift links, paid media, Google with paywalls"
+  },
+  {
+   "path": "domains/content/media-library.md",
+   "lines": 126,
+   "keywords": [
+    "media library",
+    "image alt text",
+    "reuse images",
+    "photo credit",
+    "image licence expiry",
+    "delete used image",
+    "storage quota",
+    "مكتبه الصور",
+    "مكتبه الميديا",
+    "نص بديل للصوره",
+    "حقوق الصوره"
+   ],
+   "situation": "CMS media library: upload once and reuse, alt text per language, credits and licences, replace, safe delete, quota"
+  },
+  {
+   "path": "domains/content/video-streaming-hls.md",
+   "lines": 124,
+   "keywords": [
+    "hls",
+    "adaptive bitrate",
+    "video streaming",
+    "m3u8",
+    "video buffering",
+    "members only video",
+    "continue watching",
+    "subtitles vtt",
+    "بث فيديو",
+    "الفيديو بيقطع",
+    "جوده الفيديو",
+    "فيديوهات للمشتركين"
+   ],
+   "situation": "Long videos with adaptive quality (HLS), CDN delivery, members-only playback tokens, subtitles, watch progress, re-encodes"
+  },
+  {
+   "path": "domains/content/podcasts-audio.md",
+   "lines": 119,
+   "keywords": [
+    "podcast",
+    "podcast rss feed",
+    "episode guid",
+    "apple podcasts",
+    "spotify podcast",
+    "podcast downloads stats",
+    "private podcast feed",
+    "بودكاست",
+    "حلقات البودكاست",
+    "فيد البودكاست"
+   ],
+   "situation": "Hosting a podcast: episodes, RSS feed for Apple and Spotify, download stats, private or paid feeds, moving hosts"
+  },
+  {
+   "path": "domains/content/newsletters.md",
+   "lines": 122,
+   "keywords": [
+    "newsletter signup",
+    "double opt-in",
+    "daily digest email",
+    "newsletter archive",
+    "newsletter topics",
+    "subscribe form spam",
+    "one-click unsubscribe",
+    "نيوزليتر",
+    "اشتراك في النشره",
+    "النشره اليوميه",
+    "تاكيد الاشتراك"
+   ],
+   "situation": "Newsletter signup on a site with double opt-in, topics, daily digest from yesterday's articles, archive, imports"
+  },
+  {
+   "path": "domains/content/tags-content-search.md",
+   "lines": 113,
+   "keywords": [
+    "tag pages",
+    "topic pages",
+    "merge tags",
+    "thin tag pages",
+    "site search",
+    "zero results search",
+    "search page noindex",
+    "related articles",
+    "صفحه التاج",
+    "دمج التاجات",
+    "البحث في الموقع",
+    "مقالات ذات صله"
+   ],
+   "situation": "Public tags and topic pages, merging duplicate tags with redirects, thin pages, the site search box and related articles"
+  },
+  {
+   "path": "domains/content/translation-workflow.md",
+   "lines": 113,
+   "keywords": [
+    "translate article",
+    "translation workflow",
+    "hreflang",
+    "outdated translation",
+    "translator role",
+    "language switcher",
+    "machine translation review",
+    "ترجمه المقال",
+    "نسخه انجليزي",
+    "الترجمه قديمه",
+    "مبدل اللغه"
+   ],
+   "situation": "Same article in Arabic and English: translation requests, machine draft and review, outdated translations, hreflang, switcher"
+  },
+  {
+   "path": "domains/content/events-listings.md",
+   "lines": 116,
+   "keywords": [
+    "event listings",
+    "events calendar",
+    "this weekend events",
+    "recurring events",
+    "rsvp capacity",
+    "event cancelled",
+    "add to calendar ics",
+    "فعاليات",
+    "ايفنتات",
+    "الويك اند",
+    "حجز مجاني للفعاليه"
+   ],
+   "situation": "What's-on calendar: event pages, today and this weekend, recurring events, free RSVP with capacity, cancel or reschedule, ics"
+  },
+  {
+   "path": "domains/content/directories.md",
+   "lines": 125,
+   "keywords": [
+    "business directory",
+    "listings directory",
+    "claim business",
+    "open now",
+    "opening hours",
+    "near me",
+    "suggest an edit",
+    "duplicate listings",
+    "دليل الاماكن",
+    "دليل الشركات",
+    "مفتوح دلوقتي",
+    "مواعيد العمل",
+    "توثيق النشاط"
+   ],
+   "situation": "Directory of businesses or places: owner claims, suggested edits, opening hours and open now, near me, duplicates, phone scraping"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "blog-news-publishing was narrowed to newsroom additions (Cairo-dated URLs and archives, corrections, breaking push, takedowns, live blogs) because domains/content/cms-publishing.md already covers drafts, scheduling, slugs and redirects.",
+  "Cairo summer-time start at 00:00 on the last Friday of April was checked against the local tz database (2026-04-24: 23:59 -> 01:00); the files still say confirm in tzdata.",
+  "Minors: the platform minimum age and adult age are dated LegalRules rows for the owner's lawyer; no age is stated as fact.",
+  "paywall-content: serving full text to verified Googlebot is an owner opt-in; default is the same preview for crawlers.",
+  "New cross-file names introduced here (not in older playbooks): UserBlocks/NotBlocked, ReactionCounts, Profiles.BlockVersion/IsLarge, FeedItems, Handles, ReputationEvents, PollBallots, ArticleCorrections, MediaUsages, FeedTokens, NewsletterSubscribers, TagRedirects, EventOccurrences, ListingClaims."
+ ]
+}
