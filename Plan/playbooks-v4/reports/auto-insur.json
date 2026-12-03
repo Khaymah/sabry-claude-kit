@@ -1,0 +1,281 @@
+{
+ "files": [
+  {
+   "path": "domains/automotive/workshop-job-cards.md",
+   "lines": 110,
+   "keywords": [
+    "job card",
+    "workshop",
+    "service center",
+    "repair order",
+    "labour hours",
+    "parts issue to job",
+    "technician clock",
+    "gate pass",
+    "امر شغل",
+    "كارت الشغل",
+    "مركز صيانه",
+    "ورشه",
+    "الفني لقي حاجه تانيه"
+   ],
+   "situation": "Workshop or service-centre job cards: estimate the customer approves, extra work found during repair, flat-rate labour, parts issued from the store to the job, release the car only when paid"
+  },
+  {
+   "path": "domains/automotive/vehicle-history.md",
+   "lines": 117,
+   "keywords": [
+    "vin",
+    "chassis number",
+    "plate number history",
+    "odometer rollback",
+    "vehicle history",
+    "car owners history",
+    "duplicate vehicle",
+    "رقم الشاسيه",
+    "رقم اللوحه",
+    "العداد",
+    "عداد مرجوع",
+    "تاريخ صيانه العربيه"
+   ],
+   "situation": "Car records by VIN or chassis number, plate changes and owners over time, odometer readings and rollback, the same car entered twice"
+  },
+  {
+   "path": "domains/automotive/car-sales-installments.md",
+   "lines": 112,
+   "keywords": [
+    "car dealer",
+    "showroom",
+    "car reservation deposit",
+    "car installments",
+    "bank car loan",
+    "trade-in",
+    "over price",
+    "lien release",
+    "معرض عربيات",
+    "عربون العربيه",
+    "تقسيط العربيه",
+    "حظر بيع",
+    "اوفر برايس",
+    "قرض سياره"
+   ],
+   "situation": "Car showroom sales: reserve a chassis with a deposit, importer price changes before delivery, trade-in, bank loan or in-house installments with cheques, deliver only when paid, release the lien"
+  },
+  {
+   "path": "domains/automotive/parts-compatibility.md",
+   "lines": 109,
+   "keywords": [
+    "parts compatibility",
+    "fitment",
+    "part number supersession",
+    "oem part number",
+    "aftermarket equivalent",
+    "parts by car model",
+    "يركب علي",
+    "قطع غيار",
+    "رقم القطعه",
+    "بديل اصلي",
+    "وكاله ولا تجاري",
+    "القطعه اتغير رقمها"
+   ],
+   "situation": "Spare parts that fit which car model, year and engine, OEM numbers typed many ways, replaced part numbers, aftermarket equivalents, wrong part issued to a job"
+  },
+  {
+   "path": "domains/automotive/insurance-repair-claims.md",
+   "lines": 101,
+   "keywords": [
+    "insurance repair",
+    "workshop insurance claim",
+    "insurer approval",
+    "depreciation deductible customer share",
+    "supplementary approval",
+    "insurer short payment",
+    "تصليح علي التامين",
+    "موافقه شركه التامين",
+    "الاستهلاك والتحمل",
+    "مطالبه التامين للورشه"
+   ],
+   "situation": "A workshop repairing cars paid by an insurer: approved amounts per line, depreciation and deductible the customer pays, supplementary approval for hidden damage, insurer paying less"
+  },
+  {
+   "path": "domains/automotive/service-reminders-mileage.md",
+   "lines": 108,
+   "keywords": [
+    "service reminder",
+    "mileage reminder",
+    "oil change reminder",
+    "maintenance due km",
+    "recall campaign",
+    "whichever comes first",
+    "ميعاد الصيانه",
+    "غيار الزيت",
+    "تذكير صيانه",
+    "صيانه الكيلومترات",
+    "استدعاء العربيات"
+   ],
+   "situation": "Remind customers their car is due for service by km or months, estimate when the car reaches the km, stop after a sale or a visit, recall campaigns"
+  },
+  {
+   "path": "domains/insurance/policies-quotes.md",
+   "lines": 123,
+   "keywords": [
+    "insurance quote",
+    "issue policy",
+    "policy number",
+    "premium breakdown",
+    "stamp duty insurance",
+    "sum insured",
+    "policy period",
+    "insurance broker system",
+    "عرض سعر تامين",
+    "اصدار وثيقه",
+    "وثيقه التامين",
+    "قسط التامين",
+    "مبلغ التامين",
+    "شامل ولا اجباري"
+   ],
+   "situation": "Insurance quote with an expiry, issuing the policy, premium with taxes, stamp duty and fees, cover start and end dates, the price changed after the quote"
+  },
+  {
+   "path": "domains/insurance/underwriting-rules.md",
+   "lines": 126,
+   "keywords": [
+    "underwriting rules",
+    "refer to underwriter",
+    "decline risk",
+    "premium loading",
+    "no claims discount",
+    "underwriter authority",
+    "risk acceptance",
+    "الاكتتاب",
+    "موافقه الاكتتاب",
+    "تحميل علي القسط",
+    "خصم عدم المطالبات",
+    "نقبل الخطر"
+   ],
+   "situation": "Which risks we accept, load, refer or decline, loadings and no-claims discount, underwriter authority limits and the referral queue"
+  },
+  {
+   "path": "domains/insurance/premium-installments.md",
+   "lines": 118,
+   "keywords": [
+    "premium installments",
+    "insurance installments",
+    "grace period",
+    "cancel for non-payment",
+    "earned premium",
+    "unearned premium",
+    "claim offset unpaid premium",
+    "تقسيط قسط التامين",
+    "فتره سماح",
+    "الغاء الوثيقه لعدم السداد",
+    "القسط المكتسب"
+   ],
+   "situation": "Insurance premium paid in installments, grace and notice, cancelling the policy for non-payment, earned vs paid premium, a claim or total loss with unpaid installments"
+  },
+  {
+   "path": "domains/insurance/claims-workflow.md",
+   "lines": 112,
+   "keywords": [
+    "insurance claim",
+    "first notice of loss",
+    "claim reserves",
+    "claim payment authority",
+    "claim fraud",
+    "subrogation recovery",
+    "reopen claim",
+    "بلاغ حادث",
+    "مطالبه تامين",
+    "احتياطي المطالبه",
+    "صرف التعويض",
+    "تعويض التامين"
+   ],
+   "situation": "Insurer or TPA claims: register the loss, check cover on the loss date, reserves and payments, payment limits per adjuster, suspicious claims, recoveries, reopen"
+  },
+  {
+   "path": "domains/insurance/broker-commissions.md",
+   "lines": 102,
+   "keywords": [
+    "insurance broker commission",
+    "insurance agent commission",
+    "commission clawback cancellation",
+    "commission on collected premium",
+    "sub-agent split",
+    "insurer commission statement",
+    "عموله وسيط التامين",
+    "عموله التامين",
+    "وسيط تامين",
+    "استرداد العموله",
+    "كشف عمولات شركه التامين"
+   ],
+   "situation": "Insurance brokerage commission from insurers per line of business, on collected net premium, split with sub-agents, clawed back on cancellation, matching the insurer statement"
+  },
+  {
+   "path": "domains/insurance/renewals-endorsements.md",
+   "lines": 118,
+   "keywords": [
+    "endorsement",
+    "policy change mid-term",
+    "pro rata premium",
+    "cancel policy refund",
+    "short period scale",
+    "policy renewal",
+    "no claims discount renewal",
+    "ملحق وثيقه",
+    "تعديل الوثيقه",
+    "تجديد الوثيقه",
+    "الغاء الوثيقه",
+    "استرداد قسط"
+   ],
+   "situation": "Change a policy mid-term (add driver, change car, raise sum insured), pro-rata premium, cancellation refund, renewal next year, back-dated changes"
+  },
+  {
+   "path": "domains/insurance/medical-network-approvals.md",
+   "lines": 105,
+   "keywords": [
+    "medical network",
+    "pre-authorization",
+    "tpa",
+    "provider tariff",
+    "benefit limits",
+    "waiting period",
+    "co-insurance",
+    "member eligibility",
+    "شبكه طبيه",
+    "موافقه طبيه",
+    "اداره نفقات طبيه",
+    "سقف التغطيه",
+    "نسبه التحمل",
+    "فتره الانتظار"
+   ],
+   "situation": "Health insurer or TPA side: provider network and price lists, pre-approval requests, member eligibility, annual and category limits, waiting periods, approvals that expire"
+  },
+  {
+   "path": "domains/insurance/motor-claims-surveys.md",
+   "lines": 110,
+   "keywords": [
+    "motor claim",
+    "car accident claim",
+    "surveyor report",
+    "parts depreciation",
+    "total loss",
+    "salvage",
+    "underinsurance average",
+    "police report",
+    "المعاين",
+    "معاينه الحادث",
+    "هلاك كلي",
+    "نسبه الاستهلاك",
+    "تعويض العربيه",
+    "محضر الحادث"
+   ],
+   "situation": "Insurer side car accident claims: surveyor report and photos, depreciation by part and car age, deductible, underinsurance, total loss and salvage, supplementary damage"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian regulatory values are left to dated rows confirmed by the owner's lawyer/accountant: stamp duty and FRA fees on premiums, VAT on brokerage, commission caps, notice period before non-payment cancellation, whether a safety recall overrides marketing opt-out, and whether dealer in-house installments need a consumer-finance licence.",
+  "Defaults chosen where practice varies, stated as owner/wording decisions: charges collected on installment 1; non-payment cancellation effective at the end of grace; endorsement pro-rata rounded half away from zero; floors for depreciation and co-insurance; settlement order depreciation, average, deductible, unpaid premium; total loss judged on the gross estimate against market value.",
+  "Out-of-sequence endorsements are rejected (409) at Standard; automatic re-rating is only sketched at Advanced.",
+  "Verification: every example typechecked with TypeScript 7.0.2 + drizzle-orm 0.45.4 (postgres-js driver) against stub tables; the recursive supersession CTE (with a cycle), Cairo date-to-instant expressions, date + int and make_interval ran on PostgreSQL 16; worked numbers (pro-rata 148,767 and 595,068, schedules, commissions, motor settlements 9,500/7,400, VIN check digit, service due 5 Apr 2026) computed with bun."
+ ]
+}
