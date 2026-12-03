@@ -44,7 +44,7 @@
 |---|---|
 | S2 report Thursday 16:30 Cairo, freeze window | Rollback or flag first; if neither works, hotfix through the pipeline, labelled `hotfix`, with you watching for 30 minutes after |
 | Client labels a wrong colour on the receipt "urgent, fix today" | S4: next release; the reply gives the date. No hotfix |
-| Data at 100×: production queries time out after the orders table grew 100× (missing index on `Orders("TenantId", "CreatedAt")`) | Hotfix is one migration with `CREATE INDEX CONCURRENTLY` outside a transaction, with `lock_timeout` set (`backend/data/migrations.md`); `EXPLAIN` on production-sized staging shows the index used |
+| Data at 100×: production queries time out after the orders table grew 100× (missing index on `Orders("TenantId", "CreatedAt")`) | Hotfix is one `CREATE INDEX CONCURRENTLY IF NOT EXISTS` run as its own script outside any transaction (`drizzle-kit migrate` wraps pending files in one transaction, where `CONCURRENTLY` fails), with `lock_timeout` set (`backend/data/migrations.md`); a failed build leaves an `INVALID` index that `IF NOT EXISTS` skips, so `pg_index.indisvalid` is checked and an invalid one dropped and rebuilt; `EXPLAIN` on production-sized staging shows the index used |
 | Release exposed another tenant's data | Roll back at once; then the hotfix adds the tenant condition to the query and a test that another tenant's id returns `404`; incident process runs in parallel |
 | Developer fixes it by editing a file on the server over SSH | Forbidden; the next deploy would overwrite it and nobody can review it. The edit is reverted by redeploying the current release, then the fix goes through a PR |
 | Twice / parallel: two hotfixes needed the same day | Serialized by the deploy concurrency group; the second branches from the first hotfix's tag, so it includes it |
@@ -68,7 +68,7 @@ git switch -c "hotfix/$Id" "$Prod"
 Hotfix BUG-52 (S1, money) — checklist
 - [ ] Rollback or flag considered: not enough because the bug exists in the previous release too
 - [ ] Branch from production tag v2026.03.01.1
-- [ ] Fix + test "two parallel refunds → one 201, one 409" (fails before, passes after)
+- [ ] Fix + test "two parallel full-amount refunds → one 201, one 409" (fails before, passes after)
 - [ ] CI gate green; artifact on staging; smoke test pass
 - [ ] Tag v2026.03.02.1; deployed 13:05 Cairo; watched 30 min, error rate normal
 - [ ] Client told at 12:10 (start) and 13:40 (live)

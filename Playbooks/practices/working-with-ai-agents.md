@@ -60,7 +60,7 @@
 Goal: refunds endpoint for SCOPE-13 (partial refunds per payment).
 Done when: POST /orders/:id/refunds validates amount (positive integer minor units → else 400 VALIDATION_FAILED),
 refuses above refundable (409), returns 404 for another tenant's order, is idempotent by Idempotency-Key,
-and has tests for each plus two parallel requests → one 201, one 409. CI green on the branch.
+and has tests for each plus two parallel full-amount refunds with different keys → one 201, one 409. CI green on the branch.
 In scope: src/orders/refunds.ts, src/orders/refunds.test.ts, one migration for "Refunds".
 Out of scope: UI, Paymob refund call (stub the provider port), any other file.
 Rules: Playbooks backend/data/money.md (Standard); no new dependencies; no comments except IMPORTANT:/shortcut:.

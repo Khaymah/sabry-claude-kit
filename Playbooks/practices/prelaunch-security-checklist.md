@@ -30,7 +30,7 @@
 
 - Headers: HSTS, `X-Content-Type-Options: nosniff`, a CSP, `Referrer-Policy`; cookies `Secure`, `HttpOnly`, `SameSite`; CORS never `*` with credentials (`security/headers-cors-csrf.md`, `security/cookie-security.md`).
 - Rate limits and lockout on login, OTP, password reset and signup (`security/brute-force-lockout.md`, `security/sms-pumping-otp-fraud.md`).
-- `bun audit` (or the project's tool) shows no high or critical advisory in production dependencies.
+- `bun audit --production --audit-level=high` (flags as in Bun 1.4; check your version) or the project's tool shows no high or critical advisory in production dependencies.
 - Uploads: size limit, type checked by content, stored outside the web root or in object storage, never executed (`security/file-upload-attacks.md`).
 - Staging and preview hosts behind basic auth with `noindex`; no DNS record points at a deleted host (`security/dns-subdomain-takeover.md`).
 - Logs and alerts carry no passwords, tokens, card numbers or national IDs (`security/log-scrubbing-pii.md`).
@@ -90,7 +90,7 @@ Run it from outside the server's network against production and staging (staging
 
 - [ ] `[M]` The scan script exits 0 against production on launch day; its output is saved with the go/no-go record.
 - [ ] `[M]` The tenant isolation and auth matrix tests ran green on the release SHA being launched.
-- [ ] `[M]` `gitleaks detect` on the full history and a search of the built frontend for key prefixes find nothing.
+- [ ] `[M]` `gitleaks git` (`gitleaks detect` on older versions) on the full history and a search of the built frontend for key prefixes find nothing.
 - [ ] `[S]` 20 failed logins for one account in a minute produce `429` and a lockout.
 - [ ] `[A]` The pentest report's S1/S2 findings each show a retest result.
 

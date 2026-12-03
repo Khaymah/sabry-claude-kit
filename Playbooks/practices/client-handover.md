@@ -47,7 +47,7 @@
 | SMS provider account and its billing are yours | Client opens their own account; new keys deployed; your old keys revoked after one day of traffic on the new ones; sender name re-registered if the provider requires it |
 | App published under your Apple developer account | Use the store's app transfer to the client's organisation account; never delete and republish (users and reviews are lost) |
 | Client wants you to keep admin access "just in case" | Only under a signed maintenance contract, as your own named account with the least role; otherwise removed on handover day |
-| Attacker: an old contractor's SSH key is still in `authorized_keys` on production | Found by the access inventory (`grep -c ssh- ~/.ssh/authorized_keys` per user on each server), removed, and the deploy key rotated |
+| Attacker: an old contractor's SSH key is still in `authorized_keys` on production | Found by the access inventory (`ssh-keygen -lf <home>/.ssh/authorized_keys` for every user on each server lists each key's fingerprint and comment, ed25519 and ecdsa alike), compared with the agreed list, removed, and the deploy key rotated |
 | Client's staff member who received the credentials leaves a week later | Client rotates by the RUNBOOK's rotation steps; your handover record shows who received what and when |
 | Data at 100×: database is 200 GB and restore takes 3 hours | The RUNBOOK states the measured restore time and the backup schedule, so the client knows the real recovery time |
 | Twice / parallel: handing over to the client's IT and their new vendor in the same week | One checklist and one vault; each party gets their own accounts; nobody shares a login |
@@ -71,7 +71,7 @@
 - [x] Restore to a scratch server: 38 min for 12 GB, recorded
 - [x] Training sessions 1 and 2 recorded; user guide delivered
 - [x] Local dumps and exports deleted on 2026-03-15
-Open items: BUG-40 (Minor, due 2026-04-10). Warranty: 2026-03-14 to 2026-05-13, SCOPE defects only.
+Open items: BUG-40 (Minor, due 2026-04-10). Warranty: 2026-03-14 to 2026-05-12 (60 days), SCOPE defects only.
 Received by: <name, title, date> · Delivered by: <owner, date>
 ```
 

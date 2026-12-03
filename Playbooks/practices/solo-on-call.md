@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Coverage hours are in the contract (default: Sunday–Thursday 09:00–21:00 Cairo for S1 and S2; outside them best effort unless paid). Nothing outside coverage is promised verbally.
+- Coverage hours are in the contract (default: the business-hours tier of `practices/maintenance-contracts-sla.md`, Sunday–Thursday 09:00–18:00 Cairo, for S1 and S2; outside them best effort unless paid). Nothing outside coverage is promised verbally.
 - Alerts are symptoms users feel, from `quality/observability/alerting.md`: site down 2 minutes, error spike, disk over 80%, backup heartbeat missing. One phone channel, distinct sound for "site down", project name first in every alert.
 - Inside coverage: acknowledge an S1 alert within 15 minutes and send the client the first update within 1 hour (`practices/bug-triage-severity.md`).
 - Services restart themselves (`Restart=on-failure` in systemd, `devops/process-manager-systemd.md`); the alert still fires if the restart loops.
@@ -57,13 +57,13 @@
 ```markdown
 # <Client> · <Project> — on-call card
 Health: https://app.client.com/health · Uptime: <monitor link> · Errors: <tracker link>
-Coverage: Sun–Thu 09:00–21:00 Cairo (S1, S2) · Weekend: paid, S1 only
+Coverage: Sun–Thu 09:00–18:00 Cairo (S1, S2) · Weekend: paid, S1 only
 Client contact for incidents: <name, phone> · Decision maker: <name>
 
 Rollback:      ssh deploy@app "deploy <previous release SHA>"   (SHA in deploy log)
 Maintenance:   ssh me@app "sudo touch /var/www/maintenance/ON"   (remove the file to end it)
 Block an IP:   Cloudflare → Security → WAF → custom rule (2FA app needed)
-Restart:       ssh me@app "sudo systemctl restart app"
+Restart:       ssh me@app "sudo systemctl restart app@<live port> app-worker"   (live port in deploy log)
 Providers:     Paymob status <link> · SMS provider status <link> · Hetzner status <link>
 
 First message to client (S1):
@@ -75,7 +75,7 @@ The `deploy` user's key is restricted to the `deploy-entry` forced command (`dev
 ## Verify
 
 - [ ] `[M]` Every client contract states coverage hours; the card for each project exists and opens on your phone.
-- [ ] `[M]` Killing the app process on staging brings it back within 10 seconds and the alert path still fires on a restart loop.
+- [ ] `[M]` `sudo systemctl kill -s SIGKILL app@<port>` on staging brings it back within 10 seconds (a plain SIGTERM counts as a clean exit, which `Restart=on-failure` does not restart) and the alert path still fires on a restart loop.
 - [ ] `[S]` The weekly test alert arrived on the phone for the last 4 weeks.
 - [ ] `[S]` The backup developer performed one rollback on staging this year with their own account.
 - [ ] `[A]` An unacknowledged test page escalated to the second person after 15 minutes.

@@ -71,7 +71,7 @@ Binding language: Arabic. Signed by: <name, title, date>.
 
 ## Verify
 
-- [ ] `[M]` `grep -inE "etc\.|and so on|like (amazon|odoo|talabat)|all reports"` on the scope document finds nothing.
+- [ ] `[M]` `grep -inE "etc\.|and so on|like (amazon|odoo|talabat)|all reports|إلخ|الخ"` on the scope document finds nothing.
 - [ ] `[M]` Every SCOPE line has acceptance criteria; the out-of-scope and client-deliverables sections exist.
 - [ ] `[S]` Non-functional numbers (users, branches, rows/year) are present and each report has columns and filters.
 - [ ] `[S]` Branch or company visibility per role is written.

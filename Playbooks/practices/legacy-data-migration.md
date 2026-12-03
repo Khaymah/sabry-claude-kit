@@ -50,6 +50,7 @@
 | Export contains users' plaintext passwords and national IDs | Passwords dropped at load and the file's copy handled as a sensitive-data incident risk; national IDs migrated only if the scope needs them, validated (`domains/egypt/national-id.md`) |
 | One legacy database holds 6 branches; 4% of rows have no branch | Each branch mapped to its `TenantId` or `BranchId` in the mapping; rows without a branch go to the reject report, never to a default branch |
 | Data at 100×: 15 years and 8 million transaction rows | Scope limits history to open documents plus 2 years (about 1.1 million rows); loaded with `COPY` into a staging table and inserted set-based in batches (`backend/data/bulk-upsert-copy.md`); the trial load time is measured against the window |
+| Attacker or careless source: names or notes start with `=`, `+`, `-`, `@` (`=HYPERLINK(...)`) or contain `<script>` | Stored as text unchanged; every reject report and export we send back prefixes such cells with `'` through `SafeCell` (`backend/files/import-export.md`, `security/csv-formula-injection.md`); the UI escapes them on output |
 | Twice / parallel: the trial load is run again after the client fixed some rows | Idempotent on `(TenantId, LegacyId)`: only new and fixed rows change; the reject report shrinks and is compared with the previous run |
 | Client finds a second Excel of "special customers" in week 10 | Change request with profiling, mapping and load effort; it does not enter the signed mapping silently |
 
@@ -59,22 +60,22 @@
 SELECT count(*) AS "Rows",
   count(*) FILTER (WHERE nullif(btrim("Phone"), '') IS NULL) AS "NoPhone",
   count(*) FILTER (WHERE "Balance" !~ '^-?[0-9]{1,12}(\.[0-9]{1,2})?$') AS "BadBalance",
-  count(*) FILTER (WHERE "CreatedOn" ~ '^(1[3-9]|2[0-9]|3[01])/[0-9]{2}/[0-9]{4}$') AS "DayFirstEvidence",
-  count(*) FILTER (WHERE "CreatedOn" ~ '^[0-9]{2}/(1[3-9]|2[0-9]|3[01])/[0-9]{4}$') AS "MonthFirstEvidence",
+  count(*) FILTER (WHERE "CreatedOn" ~ '^(1[3-9]|2[0-9]|3[01])/[0-9]{1,2}/[0-9]{4}$') AS "DayFirstEvidence",
+  count(*) FILTER (WHERE "CreatedOn" ~ '^[0-9]{1,2}/(1[3-9]|2[0-9]|3[01])/[0-9]{4}$') AS "MonthFirstEvidence",
   count(*) FILTER (WHERE "Name" ~ '[ØÙ]') AS "Mojibake",
   count(*) FILTER (WHERE "Name" ~ '[٠-٩]' OR "Balance" ~ '[٠-٩]') AS "ArabicDigits"
 FROM "RawCustomers"
-WHERE "ImportRunId" = $1;
+WHERE "TenantId" = $1 AND "ImportRunId" = $2;
 
 SELECT "Code", count(*) AS "Copies", min("RowNo") AS "FirstRow"
 FROM "RawCustomers"
-WHERE "ImportRunId" = $1
+WHERE "TenantId" = $1 AND "ImportRunId" = $2
 GROUP BY "Code" HAVING count(*) > 1
 ORDER BY count(*) DESC
 LIMIT 100;
 ```
 
-`RawCustomers` holds the export as text columns exactly as received, one `ImportRunId` per load; the run row carries the `TenantId` taken from the operator's session. The numbers go into the profiling report sent to the client with the mapping draft. Other stacks: the same queries over any SQL staging table; for Excel-only sources, load each sheet as CSV first.
+`RawCustomers` holds the export as text columns exactly as received, one `ImportRunId` per load, with `TenantId` from the operator's session on every row and an index on `("TenantId", "ImportRunId")`; each query is one pass over the run (8 million rows: seconds, not a row-by-row script). Both queries ran on PostgreSQL 16. The numbers go into the profiling report sent to the client with the mapping draft. Other stacks: the same queries over any SQL staging table; for Excel-only sources, load each sheet as CSV first.
 
 ## Verify
 

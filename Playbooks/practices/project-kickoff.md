@@ -42,12 +42,13 @@
 |---|---|
 | Client asks to "start now, the deposit comes next week" | Only unpaid preparation you choose to give (reading, questions); no code, no servers. Start date counts from the deposit |
 | Client asks you to buy the domain and hosting on your card "to save time" | Refused, or bought and invoiced with a written transfer at handover; the default is the client's account and card from day one |
-| Client's IT sends the server root password in the WhatsApp group | Use it once to create your personal user with an SSH key, disable password login for root (`devops/vps-setup.md`), ask them to rotate it, and say so in the group without repeating it |
+| Client's IT sends the server root password in the WhatsApp group | Use it once to create your personal user with an SSH key, disable root login and password authentication (`devops/vps-setup.md`), ask them to rotate it, and say so in the group without repeating it |
 | Two partners of the client give opposite instructions | Only the named decision maker decides; you reply in the group asking them to confirm, and record the answer in the tracker |
 | Gulf client works Sunday–Thursday or Monday–Friday (UAE); you work Sunday–Thursday | The overlap days and the meeting slot are written in the kickoff note; S1 coverage outside the overlap follows `practices/solo-on-call.md` |
 | Decision maker travels for 3 weeks during design approvals | The deputy approves; with no deputy, dates move by the absence and the status report says so |
 | Data at 100×: 20 people from the client join the project group | Questions are collected into the tracker; one weekly status and one demo cadence; nobody gets answers only in private chats |
 | Twice / parallel: you kick off two projects the same month | Each has its own kickoff note and calendar from your real hours (`practices/estimation.md`); the later start date is written, not promised verbally |
+| Attacker: an unknown number in the group, claiming to be the client's CEO, asks for the admin password or a new admin user "urgently" | Refused in chat; access changes only on the named decision maker's request through the known channel, confirmed by a call; nobody gets a password by message |
 | Client wants you to use their existing developer's account and password | Refused: each person has their own account; shared logins break the audit trail and offboarding |
 | Merchant account approval is still pending in week 6 of an 8-week project | The risk was logged on day 1; payment is built against the sandbox, and go-live waits for live keys or launches with cash on delivery, by the decision maker's written choice |
 

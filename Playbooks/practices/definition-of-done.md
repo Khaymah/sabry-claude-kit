@@ -26,7 +26,7 @@
 
 - Arabic and English (or whatever languages the scope names) both complete; RTL layout checked; no untranslated keys.
 - Checked on the devices and browsers listed in the scope's non-functional line, including the client's printer if the line prints.
-- The line's edge cases are covered: double submit or two users at once on any state change, the large-data case (a list with 10,000 rows paginates, a report over 366 days is refused), empty, loading and error states.
+- The line's edge cases are covered: double submit or two users at once on any state change, the large-data case (a list over a seeded 100,000-row table paginates with a capped page size, a report over 366 days is refused), empty, loading and error states.
 - Docs touched in the same PR: README or RUNBOOK if setup or operations changed, API docs if an endpoint changed (`practices/documentation.md`).
 - A client-facing changelog line exists for the release that ships it.
 - Demoed to the decision maker on staging; a milestone is invoiced when every line in it is `Done` and demoed, or as the contract defines.

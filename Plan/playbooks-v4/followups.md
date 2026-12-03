@@ -160,3 +160,9 @@
 - (rv:fe4) frontend/forms.md: ArabicToAscii does not strip bidi marks (U+200F, U+061C from ar-EG output); amount inputs need AsciiDigits first
 - (rv:fe4) OWNER: Lawyer: status of drawn signatures vs Egypt's e-signature Law 15 of 2004 per document type
 - (rv:fe4) OWNER: Lawyer: treating Sec-GPC: 1 as reject-marketing for Egyptian/EU visitors, and the 180-day consent cookie lifetime
+- (rv:pract) backend/data/migrations.md: still says CREATE INDEX CONCURRENTLY 'in its own migration, outside a transaction' although drizzle-kit migrate wraps pending files in one transaction (existing followup); hotfix-process.md now states the separate script
+- (rv:pract) practices/incident-postmortem.md: SEV1 'money wrong for many users' vs bug-triage S1 for any single-customer money error; consider saying a single-customer money error is SEV2 for cadence
+- (rv:pract) practices/dependency-management.md: licence line should point to the licence gate in practices/open-source-licences.md (license-checker --onlyAllow is a substring test)
+- (rv:pract) quality/TRAPS.md candidate: license-checker 25.0.1 --onlyAllow substring match passes '(MIT AND GPL-3.0)' and non-SPDX strings reported as 'MIT*'; systemd Restart=on-failure does not restart after SIGTERM
+- (rv:pract) OWNER: Confirm defaults: coverage Sun-Thu 09:00-18:00 Cairo, response S1 1 h / S2 4 h / S3 2 working days, out-of-hours 1.5x weekdays and 2x Fri/Sat/holidays, retainer 8-16 h with one-month rollover, 60-day warranty from sign-off, 14-day quote validity, change bucket 10% of build hours, deposit 30-50% of first milestone (solo-on-call, maintenance-contracts-sla, estimation, change-requests, project-kickoff, client-handover)
+- (rv:pract) OWNER: Lawyer: GPL libraries in App Store apps, AGPL/SSPL in client SaaS, and the IP-assignment/pre-existing-components contract wording (open-source-licences)

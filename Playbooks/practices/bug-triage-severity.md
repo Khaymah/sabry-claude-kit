@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Type first: bug (violates a signed SCOPE line or worked before), change request, usage question, data problem (wrong data entered), third-party outage, cannot reproduce.
-- Severity by impact: S1 = incident SEV1, S2 = SEV2, S3 = SEV3 in `practices/incident-postmortem.md`; S4 = cosmetic or wording. UAT mapping: Blocker = S1 or S2, Major = S3, Minor = S4 (`quality/testability/uat-checklists.md`).
+- Severity by impact, mapped to `practices/incident-postmortem.md`: S1 = SEV1 (a money error for a single customer is still S1 and takes the hotfix path, while its incident update cadence is SEV2's), S2 = SEV2, S3 = SEV3, S4 = cosmetic or wording. UAT mapping: Blocker = S1 or S2, Major = S3, Minor = S4 (`quality/testability/uat-checklists.md`).
 - Any money error, even for one customer, is S1. Any report of seeing another company's or branch's data is S1 and an incident.
 - Security reports are S1 until shown otherwise and are handled privately, never discussed in the shared client group.
 - Reproduce before fixing: exact steps, account and role, time in Cairo, device and browser, expected and actual. Ask for exactly what is missing, once, in one message.
@@ -63,13 +63,13 @@ Reproduced: yes, double click on "Refund" on Chrome, staging build v2026.03.01.1
 Evidence: two Refunds rows 40 ms apart, no idempotency key on POST /orders/:id/refunds
 Cause: missing idempotency key and no lock on the order (`backend/data/money.md`)
 Path: hotfix (`practices/hotfix-process.md`) · Workaround: none · Client update: 12:10, next by 14:00
-Test to add: two parallel refund requests → one 201, one 409
+Test to add: two parallel full-amount refunds with different Idempotency-Keys → one 201, one 409; the same key twice → one refund, the second gets 409 in progress or the replayed 201
 ```
 
 ## Verify
 
 - [ ] `[M]` Every open item has a type and an S1–S4 severity; no item older than one working day lacks them.
-- [ ] `[M]` The tracker contains no card numbers, passwords or national IDs (`grep -E "\b[0-9]{14,16}\b"` on an export finds none).
+- [ ] `[M]` The tracker contains no card numbers, passwords or national IDs (`grep -E "\b[0-9]{4}([ -]?[0-9]{4}){2}[ -]?[0-9]{2,4}\b|\b[23][0-9]{13}\b"` on an export finds none: card numbers with or without spaces, and 14-digit Egyptian national IDs).
 - [ ] `[S]` First replies in the last month met the response clock per severity.
 - [ ] `[S]` Every closed bug links a test that failed before the fix.
 - [ ] `[A]` The monthly status shows time to triage and reopen rate.

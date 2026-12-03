@@ -48,6 +48,7 @@
 | EGP loses 20% against USD in month 4 of a 6-month fixed-price project | The exchange-rate clause or USD price in the signed quote applies; without one, the owner decides, and the next quote has the clause |
 | Data at 100×: estimate assumed 50 users, client says at signing they launch with 5,000 and 30 branches | Re-estimate: lines added for pagination and indexes on every list, a load test, and bigger hosting; the assumption change is written in the quote |
 | Twice / parallel: two clients want to start the same week | Calendar dates come from your available hours; the second project's start date moves, its effort figure does not shrink |
+| Hostile prospect asks for the per-task sheet, architecture and database design "to compare" before paying anything | Only the range, assumptions, exclusions and biggest unknown are sent; the task sheet and design come inside a paid discovery, so the free quote is not a spec handed to a cheaper vendor |
 | Client sends a competitor's lower quote | Compare scope line by line and list what theirs excludes; never lower hours to match |
 | Feature depends on content the client must provide (menus, 2,000 product photos) | Content entry is excluded or priced as its own line; the date assumes delivery by a stated day, and every day of delay moves the delivery by a day |
 
