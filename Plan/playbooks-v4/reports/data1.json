@@ -1,0 +1,269 @@
+{
+ "files": [
+  {
+   "path": "backend/data/partitioning-time-series.md",
+   "lines": 127,
+   "keywords": [
+    "table partitioning",
+    "partition by range",
+    "monthly partitions",
+    "drop old partitions",
+    "detach partition",
+    "time series table",
+    "events table too big",
+    "pg_partman",
+    "تقسيم الجدول",
+    "partitions شهريه",
+    "الجدول كبير جدا"
+   ],
+   "situation": "A huge events, logs or movements table: partition by month, drop old months fast, inserts failing on missing partitions"
+  },
+  {
+   "path": "backend/data/full-text-search-postgres.md",
+   "lines": 114,
+   "keywords": [
+    "full text search",
+    "tsvector",
+    "websearch_to_tsquery",
+    "ts_rank",
+    "search highlight snippet",
+    "search articles",
+    "search ticket comments",
+    "phrase search",
+    "بحث في النصوص",
+    "بحث في المقالات",
+    "تمييز كلمات البحث"
+   ],
+   "situation": "Search long text (articles, tickets with comments, notes): title first, phrase search, highlighted snippets, one box over several types"
+  },
+  {
+   "path": "backend/data/geo-postgis.md",
+   "lines": 119,
+   "keywords": [
+    "postgis polygon",
+    "service area polygon",
+    "geojson upload",
+    "point in polygon",
+    "st_covers",
+    "map viewport",
+    "map clustering",
+    "zone overlap",
+    "st_subdivide",
+    "رسم منطقه علي الخريطه",
+    "نطاق التوصيل",
+    "الخريطه بطيئه"
+   ],
+   "situation": "Draw or upload service areas and zones, point inside an area, overlapping zones, map screens with thousands of pins"
+  },
+  {
+   "path": "backend/data/tags-labels.md",
+   "lines": 125,
+   "keywords": [
+    "tags",
+    "labels",
+    "tag filter",
+    "merge tags",
+    "rename tag",
+    "colored labels",
+    "customer tags",
+    "تاجات",
+    "وسوم",
+    "لابل",
+    "فلتر بالتاج"
+   ],
+   "situation": "Tags or colored labels on customers, orders or tickets: filter by any or all tags, rename or merge tags, duplicate tag names"
+  },
+  {
+   "path": "backend/data/custom-fields.md",
+   "lines": 119,
+   "keywords": [
+    "custom fields",
+    "tenant defined fields",
+    "field definitions",
+    "dropdown options",
+    "custom field filter",
+    "change field type",
+    "حقول مخصصه",
+    "حقول اضافيه",
+    "كل عميل يضيف حقوله",
+    "خانات اضافيه"
+   ],
+   "situation": "Each client adds its own fields (text, number, date, dropdown): rename, required fields, retired options, filter and export"
+  },
+  {
+   "path": "backend/data/versioned-records-history.md",
+   "lines": 126,
+   "keywords": [
+    "version history",
+    "restore previous version",
+    "document versions",
+    "contract versions",
+    "compare versions",
+    "published version",
+    "snapshot history",
+    "نسخه سابقه",
+    "استرجاع نسخه قديمه",
+    "تاريخ النسخ",
+    "اصدارات العقد"
+   ],
+   "situation": "Keep versions of a contract, quote, menu or policy: view or restore an old version, compare, invoices pointing at the version they used"
+  },
+  {
+   "path": "backend/data/effective-dating.md",
+   "lines": 117,
+   "keywords": [
+    "effective date",
+    "valid from",
+    "valid to",
+    "price from next month",
+    "scheduled price change",
+    "as of date",
+    "date ranges overlap",
+    "exclusion constraint",
+    "سعر من اول الشهر",
+    "تاريخ سريان",
+    "ساري من",
+    "تغيير السعر بتاريخ"
+   ],
+   "situation": "A price, salary or rate that changes on a date: schedule it ahead, value as of a date, no overlapping periods, retroactive changes"
+  },
+  {
+   "path": "backend/data/polymorphic-associations.md",
+   "lines": 123,
+   "keywords": [
+    "polymorphic association",
+    "entitytype entityid",
+    "comments on any entity",
+    "attachments on many tables",
+    "exclusive arc",
+    "morph relation",
+    "activity feed parents",
+    "تعليقات علي اي حاجه",
+    "مرفقات لاكتر من جدول",
+    "علاقه متعدده الانواع"
+   ],
+   "situation": "Comments, attachments or notes that belong to orders, customers or tickets: one table or many, foreign keys, access checks, mixed feeds"
+  },
+  {
+   "path": "backend/data/manual-ordering-positions.md",
+   "lines": 124,
+   "keywords": [
+    "drag and drop order",
+    "reorder items",
+    "sort order position",
+    "kanban card order",
+    "move card between lists",
+    "fractional indexing",
+    "manual sort",
+    "ترتيب بالسحب",
+    "ترتيب يدوي",
+    "سحب وافلات",
+    "الترتيب بيرجع"
+   ],
+   "situation": "Drag-and-drop ordering of menu items, kanban cards or form questions; order jumps back; two users reordering; moving between lists"
+  },
+  {
+   "path": "backend/data/denormalised-counters.md",
+   "lines": 125,
+   "keywords": [
+    "counter cache",
+    "stored count column",
+    "orders count",
+    "comments count",
+    "count drift",
+    "recompute counts",
+    "reconcile counters",
+    "denormalized total",
+    "العداد غلط",
+    "عدد الطلبات مش مظبوط",
+    "عداد مخزن"
+   ],
+   "situation": "Counts or totals stored on the parent (orders count, open tickets): keep them right on deletes, moves and imports, fix drift"
+  },
+  {
+   "path": "backend/data/archiving-cold-data.md",
+   "lines": 109,
+   "keywords": [
+    "archive old data",
+    "cold data",
+    "archive schema",
+    "move old orders",
+    "include archived",
+    "archive to s3",
+    "restore archived record",
+    "ارشفه البيانات القديمه",
+    "ارشيف الطلبات القديمه",
+    "نقل البيانات القديمه"
+   ],
+   "situation": "Old closed records slow the app: move them to an archive but keep them readable, archived search, restore, export to files"
+  },
+  {
+   "path": "backend/data/lookup-tables-enums.md",
+   "lines": 117,
+   "keywords": [
+    "enum or lookup table",
+    "postgres enum",
+    "status values",
+    "cancellation reasons",
+    "lookup table",
+    "add enum value",
+    "deactivate value",
+    "dropdown values admin",
+    "قائمه اختيارات",
+    "اسباب الالغاء",
+    "حالات الطلب",
+    "enum ولا جدول"
+   ],
+   "situation": "Statuses and dropdown lists: enum or table, admins adding reasons without a deploy, Arabic and English labels, retiring a used value"
+  },
+  {
+   "path": "backend/data/data-backfills.md",
+   "lines": 128,
+   "keywords": [
+    "data backfill",
+    "data fix script",
+    "fix production data",
+    "recompute totals",
+    "dry run",
+    "resumable backfill",
+    "undo data fix",
+    "تصليح الداتا",
+    "تعديل بيانات علي البرودكشن",
+    "سكريبت تصحيح",
+    "ملء عمود جديد"
+   ],
+   "situation": "Fill a new column or fix wrong data in production: dry run, batches, resume after a crash, no emails sent, undo the fix"
+  },
+  {
+   "path": "backend/data/record-merge-dedup.md",
+   "lines": 126,
+   "keywords": [
+    "merge records",
+    "merge duplicates",
+    "duplicate products",
+    "merge suppliers",
+    "unmerge",
+    "mergedintoid",
+    "duplicate candidates",
+    "دمج المكرر",
+    "دمج منتجين",
+    "منتج متكرر",
+    "مورد متسجل مرتين"
+   ],
+   "situation": "The same product, supplier or account exists twice: merge them, move orders and links, unique conflicts, undo, old ids and integrations"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "vector-storage-pgvector",
+   "why": "ai/semantic-search.md already covers pgvector storage end to end (Embeddings table and unique key, vector(N) vs halfvec, HNSW partial index per model with CONCURRENTLY, ef_search, iterative scan for small tenants, dimension check at startup, model switch by backfill), with ai/rag.md for chunks; a backend/data file would duplicate it"
+  }
+ ],
+ "unsure": [
+  "full-text-search-postgres was narrowed to long text and multi-field documents because backend/data/search.md already owns the basic simple-config tsvector; snippet highlighting is done in TS with NameKeyV2 because ts_headline does not match folded Arabic forms",
+  "geo-postgis was narrowed to polygons, uploads and map viewports; points, nearest and distance stay in domains/maps/geocoding-distance.md",
+  "record-merge-dedup uses 400 VALIDATION_FAILED for self-merge per the cross-kit error rules, while domains/crm/contacts-dedup.md uses 422 INVALID_MERGE",
+  "partitioning-time-series states DETACH PARTITION CONCURRENTLY is not allowed while a DEFAULT partition exists (PostgreSQL docs, PG14+); worth a reviewer double-check",
+  "manual-ordering-positions reuses the SortOrder integer-with-gaps name of backend/data/hierarchies-trees.md"
+ ]
+}
