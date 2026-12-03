@@ -66,7 +66,7 @@ const Providers: Record<TSearchType, { Permission: string; Fuzzy: (Tx: TTx, Tena
   Products: { Permission: "Products.View", Fuzzy: SearchProductHits },
 }
 
-const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
 
 async function RunLimited<T>(Items: T[], Max: number, Work: (I: T) => Promise<void>) {
   const Queue = [...Items]

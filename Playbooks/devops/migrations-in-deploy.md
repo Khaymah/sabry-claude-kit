@@ -64,7 +64,7 @@ const LOCK_KEY = 73140520
 const Url = new URL(process.env.MIGRATION_DATABASE_URL!)
 if (Url.port === "6432") throw new Error("migrations must connect to Postgres directly, not PgBouncer")
 const Sql = postgres(Url.toString(), { max: 1, max_lifetime: null, onnotice: () => {} })
-const PgCode = (Err: unknown) => (Err as { cause?: { code?: string } }).cause?.code ?? (Err as { code?: string }).code
+const PgCode = (Err: unknown) => { const C = (Err as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (Err as { code?: string }).code }
 
 async function RunOnline() {
   await Sql`CREATE TABLE IF NOT EXISTS "OnlineMigrations" ("Name" text PRIMARY KEY, "AppliedAt" timestamptz NOT NULL DEFAULT now())`

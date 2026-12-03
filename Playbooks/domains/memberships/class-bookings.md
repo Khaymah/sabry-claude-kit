@@ -58,7 +58,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
 
 export async function BookClass(TenantId: string, MemberId: string, SessionId: string, Now: Date) {
   try {

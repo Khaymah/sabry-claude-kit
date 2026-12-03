@@ -56,7 +56,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
 
 export async function CreateGroup(TenantId: string, OrganizerId: string, Plan: TGroupPlan, Clock: TClock) {
   if (Plan.Members.length < 2 || Plan.Members.length > 50) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Members", Code: "out_of_range", Params: { Min: 2, Max: 50 } }])

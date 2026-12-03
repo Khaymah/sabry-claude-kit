@@ -75,7 +75,7 @@ export const Budget = (Class: keyof typeof BudgetClasses): MiddlewareHandler => 
   }
 }
 
-const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
 
 export const Remaining = (c: Context, CapMs: number) => Math.max(0, Math.min(CapMs, c.get("Deadline") - Date.now() - 50))
 
