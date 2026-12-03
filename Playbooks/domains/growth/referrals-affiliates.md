@@ -2,7 +2,7 @@
 
 - **Situation:** "invite a friend and both get 50 EGP", referral codes and links, influencer or affiliate links with a commission per sale, "the reward was given twice", "he referred himself with a second number", affiliate payouts.
 - **Skip when:** a one-off promo code with no referrer (`domains/billing/coupons.md`), or an affiliate network (Impact, Tapfiliate) owns attribution and pays.
-- **Decision:** attribution is written once, at signup (or the first order for affiliates), into a `Referrals` row with the reward terms snapshotted, and never changes afterwards; a reward is earned only on a qualifying event (default: the referee's first order delivered and past the return window), written as a ledger row with a unique `(ReferralId, RewardKind)` key, and reversed by another ledger row if that order is refunded. Reward amounts, windows and codes are defaults when the project has none; the owner's terms and existing code win. Amounts in integer minor units, tenant filter, idempotent reward writes and validation at the edge stay absolute.
+- **Decision:** attribution is written once, at signup (or the first order for affiliates), into a `Referrals` row with the reward terms snapshotted, and never changes afterwards; a reward is earned only on a qualifying event (default: the referee's first order delivered and past the return window), written as a ledger row with a unique `(TenantId, ReferralId, RewardKind)` key, and reversed by another ledger row if that order is refunded. Reward amounts, windows and codes are defaults when the project has none; the owner's terms and existing code win. Amounts in integer minor units, tenant filter, idempotent reward writes and validation at the edge stay absolute.
 
 ## Levels
 
@@ -19,12 +19,12 @@
 - Codes are 8 characters from an unambiguous alphabet (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), unique per tenant, matched uppercase; vanity codes are unique per tenant case-insensitively.
 - Unknown, expired or other-tenant code → `404 REFERRAL_CODE_NOT_FOUND` with the same body; code lookups are rate-limited per IP (10/min).
 - A user can be referred once: unique `(TenantId, RefereeId)` on `Referrals`; a code applied after the referee's first order → `409 REFERRAL_TOO_LATE`.
-- Self-referral (same user, or the referee's verified phone or national ID equals the referrer's) → `400 REFERRAL_SELF`.
+- The referee is always the signed-in user (`Ctx.UserId`), never an id from the body. Self-referral (same user, or the referee's verified phone or national ID equals the referrer's) → `400 REFERRAL_SELF`.
 - Rewards are ledger rows (`domains/commerce/loyalty-points.md` for points, `domains/fintech/wallets.md` for money), never a field incremented in app code.
 
 ### Standard — adds
 
-- The qualifying event is processed by an idempotent job; the reward insert uses `onConflictDoNothing` on `(ReferralId, RewardKind)`.
+- The qualifying event is processed by an idempotent job; the reward insert uses `onConflictDoNothing` on `(TenantId, ReferralId, RewardKind)`.
 - Reward terms (`RewardMinor`, `Currency`, `QualifyRule`) are copied onto the `Referrals` row at attribution; a later campaign change does not alter pending referrals.
 - Refund or cancellation of the qualifying order inside the window writes a reversal row (`Kind = 'Reversal'`, same reference); a referrer's money balance may go negative and is netted from future rewards or payouts, never silently ignored.
 - Fraud signals (same device id, same payment card fingerprint, same delivery address as the referrer, more than 20 referrals a day) put the reward in `Held` for review instead of `Granted`.
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Code `ab12cd34` typed in lowercase, or with spaces | Trimmed and uppercased at the edge; matched; anything outside the alphabet or length → `400 INVALID_CODE` |
+| Code `ab12cd34` typed in lowercase, or with leading/trailing spaces | Trimmed and uppercased at the edge; matched; anything outside the alphabet or length → `400 INVALID_CODE` |
 | Code from tenant A entered on tenant B's signup | `404 REFERRAL_CODE_NOT_FOUND`; identical to a code that never existed |
 | User enters their own code, or a second account with their own national ID | `400 REFERRAL_SELF`; no `Referrals` row |
 | Code applied after the referee already ordered | `409 REFERRAL_TOO_LATE`; attribution unchanged |
@@ -51,7 +51,7 @@
 | Script tries 10,000 codes from one IP | After 10 lookups per minute → `429`; codes stay unguessable at 32^8 combinations |
 | Referrer is banned or deleted before the reward | Reward goes to `Held`; nothing is credited to an inactive account |
 | Data at 100×: an influencer with 200k referees, 1M referrals per tenant | Dashboard reads daily counters per referrer, not `COUNT(*)`; list keyset-paged on `(TenantId, ReferrerId, CreatedAt, Id)` |
-| Twice / parallel: the "order delivered" webhook arrives twice, or two first orders complete at once | Unique `(ReferralId, RewardKind)`: one reward row, the second insert does nothing |
+| Twice / parallel: the "order delivered" webhook arrives twice, or two first orders complete at once | Unique `(TenantId, ReferralId, RewardKind)`: one reward row, the second insert does nothing |
 | Old referrals created before the snapshot columns existed | Migration fills the terms from the campaign active at their `CreatedAt`; rows with no campaign are `Held` for the owner to decide |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -59,8 +59,9 @@
 ```ts
 const CodeSchema = z.string().trim().toUpperCase().regex(/^[A-HJ-NP-Z2-9]{8}$/)
 
-export async function ApplyReferral(Ctx: TCtx, RefereeId: string, Input: unknown) {
+export async function ApplyReferral(Ctx: TCtx, Input: unknown) {
   const Code = CodeSchema.parse(Input)
+  const RefereeId = Ctx.UserId
   return Db.transaction(async (Tx) => {
     const [Owner] = await Tx.select({ UserId: ReferralCodes.UserId, CampaignId: ReferralCodes.CampaignId }).from(ReferralCodes)
       .where(and(ForTenant(ReferralCodes), eq(ReferralCodes.Code, Code), eq(ReferralCodes.Active, true)))
@@ -84,14 +85,16 @@ export async function GrantReferralReward(TenantId: string, ReferralId: string) 
       .where(and(eq(Referrals.Id, ReferralId), eq(Referrals.TenantId, TenantId), eq(Referrals.Status, "Qualified")))
       .returning({ ReferrerId: Referrals.ReferrerId, RewardMinor: Referrals.RewardMinor, Currency: Referrals.Currency })
     if (!Ref) return
-    await Tx.insert(ReferralRewards).values({ TenantId, ReferralId, RewardKind: "Referrer", UserId: Ref.ReferrerId, AmountMinor: Ref.RewardMinor, Currency: Ref.Currency })
-      .onConflictDoNothing({ target: [ReferralRewards.ReferralId, ReferralRewards.RewardKind] })
+    const [Reward] = await Tx.insert(ReferralRewards).values({ TenantId, ReferralId, RewardKind: "Referrer", UserId: Ref.ReferrerId, AmountMinor: Ref.RewardMinor, Currency: Ref.Currency })
+      .onConflictDoNothing({ target: [ReferralRewards.TenantId, ReferralRewards.ReferralId, ReferralRewards.RewardKind] })
+      .returning({ Id: ReferralRewards.Id })
+    if (!Reward) return
     await CreditWallet(Tx, { TenantId, UserId: Ref.ReferrerId, AmountMinor: Ref.RewardMinor, Currency: Ref.Currency, Reference: `Referral:${ReferralId}` })
   })
 }
 ```
 
-The job that flips `Pending → Qualified` runs after the return window from the order's delivery time; `GrantReferralReward` is guarded on status, so a replayed job finds no `Qualified` row and does nothing. `CreditWallet` dedupes on its reference too.
+The job that flips `Pending → Qualified` runs after the return window from the order's delivery time; `GrantReferralReward` is guarded on status, so a replayed job finds no `Qualified` row and does nothing; the wallet is credited only when the reward row was inserted, and `CreditWallet` dedupes on its reference too.
 
 Other stacks: the same unique keys in Prisma (`@@unique`) or Laravel migrations; affiliate cookies set by the backend, not by a client script.
 

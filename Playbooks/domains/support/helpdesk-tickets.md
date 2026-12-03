@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - Customer reads use `WHERE "RequesterId" = $me` (or the requester's organisation when the tenant enables shared tickets) inside the query; a foreign ticket number or id is `404`.
-- Ticket numbers come from `UPDATE "TenantCounters" SET "Next" = "Next" + 1 … RETURNING` in the ticket's transaction; unique `(TenantId, Number)`. Gaps after a rollback are accepted; the number is never `MAX()+1`.
+- Ticket numbers come from the per-tenant counter row of `backend/data/ids-and-numbers.md` (`NextNumber(Tx, TenantId, "Ticket", Year)` on `DocumentCounters`) in the ticket's transaction; unique `(TenantId, Number)`. Gaps after a rollback are accepted; the number is never `MAX()+1`.
 - Status changes only through `Transition()` with the allowed-from guard; a generic edit never touches `Status`.
-- Message bodies are 1–20,000 characters, HTML sanitised; attachments via `backend/files/uploads.md`.
+- Message bodies are 1–20,000 characters, HTML sanitised by `security/xss-user-content.md`; attachments via `backend/files/uploads.md`.
 
 ### Standard — adds
 
@@ -80,15 +80,16 @@ export async function AgentReply(Ctx: TCtx, TicketId: string, Input: unknown) {
   })
 }
 
-export const CustomerThread = (Ctx: TCtx, TicketId: string) =>
+export const CustomerThread = (Ctx: TCtx, TicketId: string, Limit = 100) =>
   Db.select({ Id: TicketMessages.Id, Body: TicketMessages.Body, AuthorKind: TicketMessages.AuthorKind, CreatedAt: TicketMessages.CreatedAt })
     .from(TicketMessages)
     .innerJoin(Tickets, and(eq(Tickets.Id, TicketMessages.TicketId), eq(Tickets.TenantId, TicketMessages.TenantId)))
     .where(and(ForTenant(TicketMessages), eq(Tickets.Id, TicketId), eq(Tickets.RequesterId, Ctx.UserId), CustomerVisible(TicketMessages)))
     .orderBy(TicketMessages.CreatedAt, TicketMessages.Id)
+    .limit(Math.min(Limit, 100))
 ```
 
-The ticket row is locked before the status read, so a concurrent close cannot slip between check and insert. The outbox job sends the email from `Public` messages only.
+Older messages page by keyset on `(CreatedAt, Id)`. The ticket row is locked before the status read, so a concurrent close cannot slip between check and insert. The outbox job sends the email from `Public` messages only.
 
 Other stacks: Laravel/Prisma keep the same `Visibility` helper as a global scope for customer queries.
 

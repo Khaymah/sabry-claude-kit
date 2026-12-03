@@ -19,7 +19,7 @@
 - Write the `AiDecisions` row in the same transaction as the effect (comment hidden, extraction marked, refund drafted); an effect without its row, or a row without its effect, is impossible.
 - Columns: `Id`, `TenantId`, `Feature`, `SubjectType`, `SubjectId`, `ActorUserId` (who triggered it, nullable for jobs), `Model`, `PromptVersion`, `SchemaVersion`, `InputRefs` (ids of records read), `InputHash`, `Output` (validated JSON), `Action`, `Confidence`, `RunId`, `CreatedAt`.
 - Model id is the exact id returned by the API response, not the config alias, so a later provider change is visible.
-- The app's database role can `INSERT` and `SELECT` on `AiDecisions`, never `UPDATE` or `DELETE` (`REVOKE` in the migration); corrections are new rows.
+- The app's database role (not the table owner) can `INSERT` and `SELECT` on `AiDecisions`, never `UPDATE` or `DELETE` (`REVOKE` in the migration); corrections are new rows.
 - No raw prompt, document text, secret or tool credential in the row; tool arguments are stored only after the redaction of `ai/pii-redaction.md`, or as a hash.
 - Reading decisions goes through the tenant filter and a permission (`AiAudit.Read`); a subject's own decisions are visible to that subject only through a dedicated, filtered endpoint (`backend/auth/rbac.md`).
 
@@ -33,8 +33,8 @@
 
 ### Advanced — adds
 
-- Tamper evidence: each row stores `PrevHash` of the tenant's previous row; a nightly job verifies the chain and alerts on a break.
-- Monthly partitions by `CreatedAt`; old partitions moved to cheaper storage per retention.
+- Tamper evidence: each row stores `PrevHash` of the tenant's previous row, written under `pg_advisory_xact_lock` on the tenant so parallel inserts cannot fork the chain; a nightly job verifies the chain and alerts on a break.
+- Monthly partitions by `CreatedAt`; old partitions moved to cheaper storage per retention. A partitioned table's primary key and unique indexes must include `CreatedAt`, so the retry dedupe moves to a small unpartitioned `AiDecisionRuns` key table inserted in the same transaction.
 - Reports per model and prompt version: decisions, override rate, appeal outcomes; a rising override rate blocks the next model rollout (`ai/evals.md`).
 
 ## Edge cases
@@ -43,7 +43,7 @@
 |---|---|
 | The moderation job hides a comment and crashes before writing the decision | Both are in one transaction; the job retries and does both or neither |
 | Retry of the same job after a timeout | Unique `("TenantId", "Feature", "SubjectType", "SubjectId", "RunId")`: the second insert is a no-op; one decision row |
-| Twice / parallel: two reviewers override the same decision | The override is a conditional update on the subject's current state; one wins, the other gets `409 ALREADY_DECIDED`; both attempts are never two effective overrides |
+| Twice / parallel: two reviewers override the same decision | The override is a conditional update on the subject (`ReviewedBy IS NULL`); one wins, the other gets `409 ALREADY_DECIDED`; both attempts are never two effective overrides |
 | Customer asks "why was my review hidden" | Explanation endpoint returns label, date, policy version and review status for their own content; another customer's review id → `404` |
 | Staff of tenant A queries decisions with a tenant B `SubjectId` | Query carries tenant A's filter → empty result / `404`, never B's rows |
 | Agent tool call contained an API key in its arguments | Arguments redacted before storage; the secret never appears in `AiDecisions` or logs |
@@ -86,7 +86,7 @@ export async function OverrideDecision(Ctx: { TenantId: string; UserId: string }
       .from(AiDecisions).where(and(eq(AiDecisions.TenantId, Ctx.TenantId), eq(AiDecisions.Id, DecisionId)))
     if (!Original || Original.SubjectType !== "Comment") throw new AppError("NOT_FOUND", 404)
     const Changed = await Tx.update(Comments).set({ Status: NewAction === "Allow" ? "Visible" : "Hidden", ReviewedBy: Ctx.UserId })
-      .where(and(eq(Comments.TenantId, Ctx.TenantId), eq(Comments.Id, Original.SubjectId), eq(Comments.Status, "PendingModeration")))
+      .where(and(eq(Comments.TenantId, Ctx.TenantId), eq(Comments.Id, Original.SubjectId), isNull(Comments.ReviewedBy)))
       .returning({ Id: Comments.Id })
     if (!Changed.length) throw new AppError("ALREADY_DECIDED", 409)
     await Tx.insert(AiDecisions).values({ ...Original, TenantId: Ctx.TenantId, ActorUserId: Ctx.UserId, RunId: `override:${DecisionId}`, InputRefs: [DecisionId], InputHash: "", Output: {}, Action: "Overridden", OverridesId: DecisionId, Reason: Reason.slice(0, 500) })
@@ -95,7 +95,7 @@ export async function OverrideDecision(Ctx: { TenantId: string; UserId: string }
 }
 ```
 
-Migration adds `REVOKE UPDATE, DELETE ON "AiDecisions" FROM app_role;`. The override keeps the original row untouched and only succeeds while the comment is still pending, which is what makes two parallel overrides resolve to one. `Reason` is validated at the route (1–500 characters).
+Migration adds `REVOKE UPDATE, DELETE ON "AiDecisions" FROM app_role;`. The override keeps the original row untouched and only succeeds while no person has reviewed the comment (held, auto-hidden or auto-allowed alike, so appeals work), which is what makes two parallel overrides resolve to one. `Reason` is validated at the route (1–500 characters).
 
 Other stacks: the same append-only table; an external log store is acceptable only as a copy, with the database row as the record written in the same transaction.
 

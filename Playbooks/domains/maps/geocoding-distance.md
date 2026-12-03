@@ -24,10 +24,12 @@
 
 ### Standard — adds
 
+- When addresses already store `Latitude`/`Longitude numeric(9,6)` (`domains/egypt/addresses-governorates.md`), those stay the record and the `geography` column is written from them in the same statement. Use `geography` (metres, correct over any distance), not `geometry` in 4326, whose distances are in degrees.
 - `CREATE EXTENSION postgis; CREATE EXTENSION btree_gist;` then `CREATE INDEX … USING gist ("TenantId", "Location")`, so tenant and space are one index scan.
 - Service area: a polygon per tenant or zone; a pin outside it → `422 OUT_OF_SERVICE_AREA` at quote time, before any order exists.
 - Geocoding is a job (`backend/reliability/background-jobs.md`) with timeouts and backoff (`backend/reliability/outbound-calls.md`); the request saves the address and the pin and never waits on the provider.
-- Cache `GeocodeCache(AddressHash, Lat, Lng, Precision, Provider, FetchedAt)`; respect the provider's terms on how long results may be stored.
+- Cache `GeocodeCache(AddressHash, Lat, Lng, Precision, Provider, FetchedAt)` keyed by `sha256` of the normalised address (no tenant data in the row); respect the provider's terms on how long results may be stored.
+- Cost cap: a per-tenant daily call counter (default 1,000 geocodes, 500 route quotes) claimed with a conditional `UPDATE … WHERE "Used" < "Cap" RETURNING` before each provider call; past the cap, geocoding falls back to the pin and quotes to the zone price.
 - `Precision` (`Rooftop`, `Street`, `Area`, `City`) is stored; delivery and pricing require a pin or `Street` or better; Egyptian addresses with only a landmark ask the user to drop a pin.
 - A delivery quote calls the routing API once, stores `RoadDistanceM`, `DurationS` and `QuotedAt` on the quote, and the order uses the stored values.
 - Nearest queries always have a radius and a `LIMIT` (default 20, max 100).
@@ -36,17 +38,17 @@
 
 - Live driver positions: one `DriverLocations` row per driver upserted (`ON CONFLICT ("DriverId") DO UPDATE`), history, if needed, to a monthly-partitioned table written in batches.
 - Distance matrices (many drivers × one pickup) go through the provider's matrix endpoint in batches, after a straight-line prefilter to the nearest 25.
-- Monthly provider spend per tenant is metered; above the cap, geocoding falls back to the pin only.
+- Monthly provider spend per tenant is metered in money and alerts at 80% of the owner's budget.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| Client sends `{ Lat: 31.23, Lng: 29.95 }` for a Cairo address (swapped) | Passes range validation but lands in the Mediterranean, outside the service area → `422 OUT_OF_SERVICE_AREA`; never silently swapped |
+| Client sends `{ Lat: 31.24, Lng: 30.04 }` for a Cairo pin (true `30.04, 31.24`, swapped) | Passes range validation but lands near the Beheira coast, ~150 km away and outside the Cairo service area → `422 OUT_OF_SERVICE_AREA`; never silently swapped |
 | `Lat: 95`, `Lng: "abc"`, `NaN` | `400 INVALID_COORDINATES`; nothing queried |
 | Address geocodes only to the Giza governorate centroid | Stored with `Precision = 'City'`; checkout asks for a pin; no delivery fee is computed from the centroid |
 | Provider times out during checkout | The order keeps the user's pin; the geocode job retries later; checkout is not blocked |
-| The same address geocoded 10,000 times a day | One provider call per normalised address per cache lifetime; the rest hit `GeocodeCache` |
+| The same address geocoded 10,000 times a day, or a script submitting 50k new addresses | One provider call per normalised address per cache lifetime; past the tenant's 1,000/day cap new addresses keep the pin only and no call is made |
 | Branch across the Nile is 2 km straight-line, 9 km by road | Filtering uses straight-line; the quoted fee and ETA use the stored road distance |
 | Nearest-branch query with a tenant A token | Only tenant A branches; the composite GiST index filters tenant and distance together |
 | API error message from the provider contains the key in the URL | The adapter strips query strings before logging; the client sees `502 GEOCODER_UNAVAILABLE` only |
@@ -96,7 +98,7 @@ Other stacks: without PostGIS, store `Lat`/`Lng` as `numeric(9,6)`, prefilter wi
 ## Verify
 
 - [ ] `[M]` `EXPLAIN` of the nearest query shows the GiST index, not a sequential scan.
-- [ ] `[M]` A swapped Cairo pin is refused with `422 OUT_OF_SERVICE_AREA`.
+- [ ] `[M]` A swapped Cairo pin (`31.24, 30.04`) is refused with `422 OUT_OF_SERVICE_AREA`.
 - [ ] `[S]` Provider down: checkout with a pin succeeds; the geocode job retries.
 - [ ] `[S]` `grep` of logs for the provider key finds nothing after a forced provider error.
 - [ ] `[A]` 5,000 simulated drivers at one ping per 10 s keep p95 upsert under 20 ms.

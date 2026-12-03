@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `BookingReminders (TenantId, BookingId, Kind, ForStartsAt, Status, SentAt)` unique `(BookingId, Kind, ForStartsAt)`; the job claims with `INSERT … ON CONFLICT DO NOTHING RETURNING` and sends only what it inserted.
+- `BookingReminders (TenantId, BookingId, Kind, ForStartsAt, Status, SentAt)` unique `(TenantId, BookingId, Kind, ForStartsAt)`; the job claims with `INSERT … ON CONFLICT DO NOTHING RETURNING` and sends only what it inserted.
 - At claim time the job re-reads the booking in the same statement: `Status = 'Confirmed'` and `StartsAt = ForStartsAt`; otherwise nothing is claimed.
 - The scan looks only forward: reminder instants between `now − 10 minutes` and `now`; a deploy or an outage never sends a burst of stale reminders, and a booking made after its reminder instant does not get that reminder.
 - Message times are rendered in the tenant zone (default Africa/Cairo) from the UTC `StartsAt`, with the zone's current rules (`backend/data/time-zones.md`).
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Offsets per tenant or service, for example 24 hours and 2 hours before. "The day before at 18:00 local" is computed per date in the zone, never as `StartsAt − 24h`.
-- Quiet hours (default 22:00–09:00 local): a reminder instant inside them moves to the last allowed minute before, never later than the booking.
+- Quiet hours (default 22:00–09:00 local): the regular scan skips instants inside them; the run at the last allowed minute (21:59 local) also claims every reminder whose instant falls in the coming quiet period, so it goes out early, never later than the booking.
 - `ConfirmationStatus` (`Pending`, `Confirmed`, `Declined`) is separate from the booking status. A confirm link uses a 32-byte random token stored hashed, valid until `StartsAt`; `GET` shows a page with buttons, `POST` changes state, because WhatsApp and email link previews fetch `GET`.
 - Inbound replies ("1", "نعم", "تمام", "اكد") match the sender's open confirmation requests in the tenant; exactly one → confirm it; several → reply with a choice list and confirm none; zero → hand to the inbox.
 - Decline runs the cancellation flow with the policy evaluated at the reply time (`domains/booking/cancellations.md`).
@@ -51,14 +51,14 @@
 | Customer replies "1" with two upcoming bookings | A choice list is sent; neither is confirmed |
 | Attacker guesses or alters a confirm token, or uses an expired one | Unknown hash → `404 CONFIRMATION_NOT_FOUND` (tokens are 256-bit, rate-limited per IP); past `StartsAt` → `410 CONFIRMATION_EXPIRED` |
 | WhatsApp provider down | The outbox retries; the reminder row stays claimed, so recovery never sends it twice |
-| Data at 100×: 200k bookings tomorrow | The scan uses index `(Status, StartsAt)` over a 10-minute window, inserts claims in batches of 500, enqueues only |
+| Data at 100×: 200k bookings tomorrow | The scan uses index `(TenantId, Status, StartsAt)` over a 10-minute window, inserts claims in batches of 500, enqueues only |
 | Twice / parallel: two job instances run the same minute | The unique key lets one claim each reminder; the other inserts nothing |
 | Bookings created before reminders existed | The forward-only window ignores them unless their instant is still ahead |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ClaimDueReminders(Kind: string, OffsetMs: number, Now: Date, Limit = 500) {
+export async function ClaimDueReminders(TenantId: string, Kind: string, OffsetMs: number, Now: Date, Limit = 500) {
   const From = new Date(Now.getTime() + OffsetMs - 10 * 60_000)
   const To = new Date(Now.getTime() + OffsetMs)
   return db.transaction(async (Tx) => {
@@ -66,12 +66,12 @@ export async function ClaimDueReminders(Kind: string, OffsetMs: number, Now: Dat
       INSERT INTO "BookingReminders" ("TenantId", "BookingId", "Kind", "ForStartsAt", "Status")
       SELECT B."TenantId", B."Id", ${Kind}, B."StartsAt", 'Claimed'
       FROM "Bookings" B
-      WHERE B."Status" = 'Confirmed' AND B."StartsAt" > ${From} AND B."StartsAt" <= ${To} AND B."CreatedAt" <= B."StartsAt" - ${`${OffsetMs} milliseconds`}::interval
+      WHERE B."TenantId" = ${TenantId} AND B."Status" = 'Confirmed' AND B."StartsAt" > ${From} AND B."StartsAt" <= ${To} AND B."CreatedAt" <= B."StartsAt" - ${`${OffsetMs} milliseconds`}::interval
       ORDER BY B."StartsAt" LIMIT ${Limit}
-      ON CONFLICT ("BookingId", "Kind", "ForStartsAt") DO NOTHING
+      ON CONFLICT ("TenantId", "BookingId", "Kind", "ForStartsAt") DO NOTHING
       RETURNING "BookingId", "TenantId"`)
     if (Claimed.length) {
-      await Tx.insert(Outbox).values(Claimed.map((R) => ({ TenantId: R.TenantId, Kind: "BookingReminder", Payload: { BookingId: R.BookingId, Reminder: Kind } })))
+      await Tx.insert(Outbox).values(Claimed.map((R) => ({ TenantId: R.TenantId, Topic: "BookingReminder", Payload: { BookingId: R.BookingId, Reminder: Kind } })))
     }
     return Claimed.length
   })
@@ -90,7 +90,7 @@ export async function ConfirmByToken(Token: string, Now: Date) {
 }
 ```
 
-The claim and the outbox rows commit together; the channel job reads the booking again before rendering. `ConfirmByToken` is the `POST` handler; the token hash is unique per booking, so the token itself identifies the tenant. Quiet-hours shifting is applied when computing the offset per tenant.
+The claim and the outbox rows commit together; the channel job reads the booking again before rendering. `ConfirmByToken` is the `POST` handler; the token hash is unique per booking, so the token itself identifies the tenant. The job runs once a minute per tenant and reminder kind with that tenant's offset; the quiet-hours run calls the same query with the quiet period as its window.
 
 ## Verify
 

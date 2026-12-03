@@ -16,17 +16,18 @@
 
 ### Minimum — always, never cut
 
-- `Chargebacks (TenantId, PaymentAttemptId, Provider, ProviderCaseId, Stage, Status, AmountMinor, Currency, ReasonCode, RespondBy)` with unique `(Provider, ProviderCaseId, Stage)`; payments and refund rows are never edited because of a chargeback.
-- Intake verifies the gateway signature first (`gateway-checkout.md`), then inserts with `ON CONFLICT DO NOTHING`; a replay changes nothing.
+- `Chargebacks (TenantId, PaymentAttemptId, Provider, ProviderCaseId, Stage, Status, AmountMinor, Currency, ReasonCode, RespondBy)` with unique `(TenantId, Provider, ProviderCaseId, Stage)`; payments and refund rows are never edited because of a chargeback.
+- Intake verifies the gateway signature first (`domains/payments-egypt/gateway-checkout.md`), then inserts with `ON CONFLICT DO NOTHING`; a replay changes nothing.
 - While a chargeback on a payment is not final, a refund request on it is `409 PAYMENT_UNDER_DISPUTE` (default code), checked with the payment row locked (`domains/billing/refunds.md`).
 - Refundable = paid − refunds − chargebacks not won. A chargeback that pushes total returned above paid is stored as received and flagged `OverRecovered` for finance; we never refund more to balance it.
-- Money: the provider's debit is a `ChargebackDebit` ledger entry, its fee a separate `ChargebackFee` entry, a win a `ChargebackReversal`; each entry is unique per `(ChargebackId, Kind)`.
+- Money: the provider's debit is a `ChargebackDebit` ledger entry, its fee a separate `ChargebackFee` entry, a win a `ChargebackReversal`; each entry carries `ReferenceType = 'Chargeback'`, `ReferenceId` = the case id, and is unique per `(TenantId, ReferenceType, ReferenceId, Kind)`.
 - `RespondBy` is stored as a UTC instant from the provider and shown in Africa/Cairo; evidence files are private, validated uploads, never carry full card numbers (`backend/files/uploads.md`).
 - Staff actions (submit evidence, accept) need `Payments.Chargebacks` (`backend/auth/rbac.md`) and are audited.
 
 ### Standard — adds
 
-- Status moves forward only: `Open → EvidenceSubmitted → Won | Lost`, or `Open → Accepted`; each a conditional `UPDATE … WHERE "Status" = <expected>`.
+- Status moves forward only: `Open → EvidenceSubmitted → Won | Lost`, `Open → Lost` (deadline missed, provider says so) or `Open → Accepted`; each a conditional `UPDATE … WHERE "Status" = <expected>`.
+- In a marketplace the case also opens or attaches to the vendor-order dispute (`domains/marketplace/disputes.md` Advanced), which places the vendor payout hold; this file keeps the chargeback record and its ledger entries.
 - An evidence pack is assembled automatically: order and lines, delivery proof (`domains/logistics/proof-of-delivery.md`), the attempt's 3-D Secure result, customer messages, the accepted terms and refund policy version; staff add notes and submit.
 - A chargeback on a payment we already refunded submits the refund as evidence; it never triggers a second refund.
 - Deadline alerts at 5 and 1 days before `RespondBy` from a job reading `(Status, RespondBy)`; a missed deadline becomes `Lost` only when the provider says so.
@@ -46,14 +47,14 @@
 |---|---|
 | Chargeback webhook arrives before our payment callback was processed | The job retries "payment not found yet" with backoff; after the budget it is stored `Unmatched` and alerted, never dropped |
 | Chargeback of 600.00 on a 1,000.00 payment already refunded 500.00 | Stored; flagged `OverRecovered` (1,100.00 returned); refund evidence submitted; no new refund |
-| Partial chargeback of 250.00 on 1,000.00 | Refundable becomes 750.00 minus earlier refunds while open |
+| Partial chargeback of 250.00 on 1,000.00 | While open, refunds are `409 PAYMENT_UNDER_DISPUTE`; once `Lost` or `Accepted`, refundable is 750.00 minus earlier refunds; once `Won`, 1,000.00 minus earlier refunds |
 | Staff requests a refund while the case is open | `409 PAYMENT_UNDER_DISPUTE`; no refund row |
 | Case won, then the bank escalates to a second stage | New row for the new stage; a new `ChargebackDebit` entry; the earlier reversal stays |
 | Staff of tenant B opens tenant A's chargeback id or evidence | `404`; the signed URL is issued only after the tenant-filtered lookup |
 | Evidence upload of 30 MB or an executable | `400` at the edge by size and magic bytes; provider limits come from config |
 | `RespondBy` on a Friday or during Eid | The provider's instant is the deadline; alerts count back from it in calendar days, no shifting |
 | Data at 100×: 5,000 open cases, millions of payments | Deadline job reads by index `(Status, RespondBy)` in pages; the ratio comes from a monthly aggregate, not a scan |
-| Twice / parallel: the same webhook delivered twice at once | Unique `(Provider, ProviderCaseId, Stage)` and unique ledger `(ChargebackId, Kind)`: one row, one debit |
+| Twice / parallel: the same webhook delivered twice at once | Unique `(TenantId, Provider, ProviderCaseId, Stage)` and unique ledger `(TenantId, ReferenceType, ReferenceId, Kind)`: one row, one debit |
 | Legacy payment with no attempt row | Stored `Unmatched` with the provider reference for manual linking |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -82,7 +83,7 @@ export async function ApplyChargebackEvent(Event: VerifiedChargebackEvent) {
       TenantId: Attempt.TenantId, AccountKind: "MerchantSettlement", Amount: -Event.AmountMinor,
       ReferenceType: "Chargeback", ReferenceId: Case.Id, Kind: "ChargebackDebit",
     }).onConflictDoNothing()
-    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, Kind: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, Topic: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
     return "Opened"
   })
 }

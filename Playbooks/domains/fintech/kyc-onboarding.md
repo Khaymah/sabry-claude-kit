@@ -18,7 +18,7 @@ A project that holds customer money uses Standard here whatever its overall leve
 
 ### Minimum — always, never cut
 
-- `KycProfiles (TenantId, CustomerId, Level, Status, Version)` unique `(TenantId, CustomerId)`; `KycChecks (TenantId, CustomerId, Kind, Provider, ProviderRef, Result, ExpiresAt, FileIds)` insert-only, unique `(Provider, ProviderRef)`.
+- `KycProfiles (TenantId, CustomerId, Level, Status, Version)` unique `(TenantId, CustomerId)`; `KycChecks (TenantId, CustomerId, Kind, Provider, ProviderRef, Result, ExpiresAt, FileIds)` insert-only, unique `(TenantId, Provider, ProviderRef)`; `ExpiresAt` is `NULL` for checks that do not expire.
 - The national ID is validated and stored as `domains/egypt/national-id.md` says (encrypted value plus keyed hash). A second profile with the same hash in the tenant is `409 KYC_DUPLICATE_IDENTITY` and both go to review; the response never names the other account.
 - ID and selfie images: JPEG or PNG by magic bytes, at most 5 MB, stored private, shown to reviewers only through short-lived signed URLs (`backend/files/uploads.md`, `backend/files/signed-urls-storage.md`). Never in logs, URLs or error messages.
 - Level changes are one conditional `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Version" = $3`, by an actor holding `Kyc.Review` (`backend/auth/rbac.md`), written to the audit log with the checks relied on (`backend/data/audit-log.md`).
@@ -70,7 +70,7 @@ export async function ApproveKyc(TenantId: string, Reviewer: AuthUser, ProfileId
     const Required = await Tx.select({ Kind: KycRequirements.Kind }).from(KycRequirements)
       .where(and(eq(KycRequirements.TenantId, TenantId), eq(KycRequirements.Level, TargetLevel)))
     const Passed = await Tx.select({ Kind: KycChecks.Kind }).from(KycChecks)
-      .where(and(eq(KycChecks.TenantId, TenantId), eq(KycChecks.CustomerId, Profile.CustomerId), eq(KycChecks.Result, "Pass"), gt(KycChecks.ExpiresAt, Now)))
+      .where(and(eq(KycChecks.TenantId, TenantId), eq(KycChecks.CustomerId, Profile.CustomerId), eq(KycChecks.Result, "Pass"), or(isNull(KycChecks.ExpiresAt), gt(KycChecks.ExpiresAt, Now))))
     const Have = new Set(Passed.map((P) => P.Kind))
     const Missing = Required.filter((R) => !Have.has(R.Kind)).map((R) => R.Kind)
     if (Missing.length) throw new AppError("KYC_CHECKS_MISSING", 409, { Missing })

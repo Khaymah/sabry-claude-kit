@@ -50,7 +50,7 @@
 | Content of 20,000 characters | `413` at the edge before any model call |
 | Threshold lowered by the owner | New items use it; existing items are not re-judged unless a backfill job is started deliberately |
 | Model returns `Label: "Toxic"` (not in the enum) | Invalid output → treated as failure → `Hold` and retry |
-| Data at 100×: 200 new comments per second at a live event | Pre-checks drop spam floods without model calls; the rest queue with a concurrency cap; results cached per `(TenantId, NormalisedTextHash, PolicyVersion)` so copy-paste floods cost one call |
+| Data at 100×: 200 new comments per second at a live event | Pre-checks drop spam floods without model calls; the rest queue with a concurrency cap (default 10 per tenant, 50 global); results cached per `(TenantId, NormalisedTextHash, PolicyVersion)` so copy-paste floods cost one call |
 | Twice / parallel: the job runs twice for the same content version | Unique `("TenantId", "ContentId", "ContentVersion", "PolicyVersion")` on decisions; the second insert is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -68,6 +68,7 @@ export async function ModerateComment(TenantId: string, CommentId: string, Versi
   const Policy = await LoadThresholds(TenantId)
   const Pre = PreCheck(TenantId, Comment.Body, Policy)
   let Result: { Label: (typeof Labels)[number]; Confidence: number; Decision: "Allow" | "Hold" | "Block" }
+  let ModelId = "precheck"
   if (Pre) Result = Pre
   else {
     try {
@@ -78,6 +79,7 @@ export async function ModerateComment(TenantId: string, CommentId: string, Versi
         messages: [{ role: "user", content: `<comment>${Comment.Body.replaceAll("</comment>", "")}</comment>` }],
         output_config: { format: zodOutputFormat(Verdict) },
       })
+      ModelId = Res.model
       const V = Res.stop_reason === "end_turn" ? Verdict.safeParse(Res.parsed_output) : null
       Result = V?.success ? { ...V.data, Decision: Decide(Policy, V.data.Label, V.data.Confidence) } : { Label: "Other", Confidence: 0, Decision: "Hold" }
     } catch {
@@ -85,16 +87,17 @@ export async function ModerateComment(TenantId: string, CommentId: string, Versi
     }
   }
   await db.transaction(async (Tx) => {
-    const [Saved] = await Tx.insert(ModerationDecisions).values({ TenantId, ContentId: CommentId, ContentVersion: Version, PolicyVersion: Policy.Version, Model: Env.LlmModelModeration, ...Result, DecidedBy: "Auto" })
+    const [Saved] = await Tx.insert(ModerationDecisions).values({ TenantId, ContentId: CommentId, ContentVersion: Version, PolicyVersion: Policy.Version, Model: ModelId, ...Result, DecidedBy: "Auto" })
       .onConflictDoNothing().returning({ Id: ModerationDecisions.Id })
     if (!Saved) return
     const Status = Result.Decision === "Allow" ? "Visible" : Result.Decision === "Hold" ? "PendingModeration" : "Hidden"
     await Tx.update(Comments).set({ Status }).where(and(eq(Comments.TenantId, TenantId), eq(Comments.Id, CommentId), eq(Comments.Version, Version)))
+    await RecordAiDecision(Tx, { TenantId, Feature: "Moderation", SubjectType: "Comment", SubjectId: CommentId, RunId: `${Version}:${Policy.Version}`, Model: ModelId, Output: Result, Action: Status })
   })
 }
 ```
 
-`Decide` reads the label's hold and block thresholds; `SelfHarm` never maps to `Block`. A `Hold` from a failure also enqueues a retry; the retry uses a new `PolicyVersion` row only when the policy changed. The model id comes from config (a small model such as `claude-haiku-5-5`).
+`RecordAiDecision` writes the `AiDecisions` row of `ai/audit-logging.md` in the same transaction; `Model` is the id the response reports, not the config alias. `Decide` reads the label's hold and block thresholds; `SelfHarm` never maps to `Block`. A `Hold` from a failure also enqueues a retry; the retry uses a new `PolicyVersion` row only when the policy changed. The model id comes from config (a small model such as `claude-haiku-5-5`).
 
 Other stacks: the same flow; a provider's dedicated moderation endpoint can replace the classifier call, keeping our labels, thresholds and stored decisions.
 

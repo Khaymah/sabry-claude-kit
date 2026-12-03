@@ -53,7 +53,7 @@
 | Customer queries a `ModelId` or `UnitId` of another tenant | `404 UNIT_NOT_FOUND` |
 | Model booking while one unit is in maintenance | The maintenance row blocks that unit; another unit is chosen |
 | Data at 100×: 5,000 units, availability for a 7-day range | One query per model with `NOT EXISTS` on overlapping rentals using the gist index; no loop per unit |
-| Twice / parallel: return pressed twice, or return and extend at the same moment | Both are conditional on `Status = 'Out'`; the first wins; the other gets `409 RENTAL_STATE_CHANGED` |
+| Twice / parallel: return pressed twice, or return and extend at the same moment | The second return waits on the row lock, sees `Returned` and gets `409 RENTAL_STATE_CHANGED`; an extend after the return gets the same `409`; an extend that commits first just moves `ReturnDueAt` and the return bills against it |
 | Old rentals saved without a buffer overlap | The constraint migration fails; overlaps are listed and fixed with the owner before it is added |
 
 ## Example — Standard, Bun + Hono + Drizzle

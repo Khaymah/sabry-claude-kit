@@ -27,8 +27,8 @@
 - Conditional logic is a small JSON rule language evaluated by one shared module in client and server; a required question hidden by logic is not required, and answers to hidden questions are dropped on the server.
 - Close date stored as an instant from the admin's local time in the tenant zone; a submit after it → `410 FORM_CLOSED`.
 - Response limit: `UPDATE "Forms" SET "ResponseCount" = "ResponseCount" + 1 WHERE "Id" = $1 AND "ResponseCount" < "MaxResponses" RETURNING` in the submit transaction; no row → `409 FORM_FULL`.
-- One response per respondent: unique `(FormId, RespondentId)` for logged-in forms; public forms use an unguessable slug, per-IP rate limit (10/min), a honeypot field and optional captcha, and say plainly that they cannot guarantee one per person.
-- Every submit carries a client `SubmissionId` (uuid); unique `(FormId, SubmissionId)` makes a double click return the first response.
+- One response per respondent: unique `(TenantId, FormId, RespondentId)` for logged-in forms (a violation rolls back the count and returns `409 ALREADY_RESPONDED`); public forms use an unguessable slug, per-IP rate limit (10/min), a honeypot field and optional captcha, and say plainly that they cannot guarantee one per person.
+- Every submit carries a client `SubmissionId` (uuid); unique `(TenantId, FormId, SubmissionId)` makes a double click return the first response.
 - Choice answers are also written to `ResponseChoices(FormId, QuestionId, OptionId)` so summaries are an indexed `GROUP BY`; free text stays in the response jsonb.
 - Exports run as jobs (`backend/reporting/large-exports.md`) with one column per `QuestionId` across versions, header = latest label.
 
@@ -52,7 +52,7 @@
 | A bot posts 1,000 submissions a minute to a public form | After 10 per IP per minute → `429`; honeypot-filled posts are accepted with `201` and discarded |
 | Admin requests `/forms/<other tenant's id>/responses` | `404`; no counts or labels leak |
 | Data at 100×: one form with 1M responses, summary page | `GROUP BY "QuestionId", "OptionId"` on index `(FormId, QuestionId, OptionId)` in ResponseChoices; lists keyset-paged; export runs as a job |
-| Twice / parallel: Submit double-clicked | Unique `(FormId, SubmissionId)`: the second returns the first response with `200`; the count rises once |
+| Twice / parallel: Submit double-clicked | Unique `(TenantId, FormId, SubmissionId)`: the second returns the first response with `200`; the count rises once |
 | Old responses stored before versioning existed | Migration creates version 1 from the definition at that time and points them to it; labels kept as they were |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -88,7 +88,7 @@ export async function SubmitResponse(Ctx: TCtx, FormSlug: string, Input: unknown
 }
 ```
 
-The `Forms` row is locked before the duplicate check, so a parallel double click waits, then finds the first response and returns it without counting; unique `(FormId, SubmissionId)` stays as the backstop. `FormRefusal` re-reads the form and throws `410 FORM_CLOSED` or `409 FORM_FULL`. `LoadVersion` resolves the public slug to its tenant; a logged-in respondent's tenant must match.
+The `Forms` row is locked before the duplicate check, so a parallel double click waits, then finds the first response and returns it without counting; unique `(TenantId, FormId, SubmissionId)` stays as the backstop. `FormRefusal` re-reads the form and throws `410 FORM_CLOSED` or `409 FORM_FULL`. `LoadVersion` resolves the public slug to its tenant and accepts only a published `FormVersionId` of that form; a logged-in respondent's tenant must match.
 
 Other stacks: JSON Schema plus Ajv can replace `ValidateAnswers` when the definition is stored as JSON Schema; the conditional rules still need the shared evaluator.
 

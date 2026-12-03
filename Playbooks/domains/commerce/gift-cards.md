@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `GiftCardEntries(Id, TenantId, GiftCardId, Kind, AmountMinor, ReferenceType, ReferenceId)` with `Kind` in `Issue`, `Hold`, `Capture`, `Release`, `Refund`, `Expire`, `Adjust`; unique `(GiftCardId, Kind, ReferenceType, ReferenceId)` so a retried webhook or job writes once (`backend/reliability/idempotency.md`).
+- `GiftCardEntries(Id, TenantId, GiftCardId, Kind, AmountMinor, ReferenceType, ReferenceId)` with `Kind` in `Issue`, `Hold`, `Capture`, `Release`, `Refund`, `Expire`, `Adjust`; unique `(TenantId, GiftCardId, Kind, ReferenceType, ReferenceId)` so a retried webhook or job writes once; a hold references the checkout attempt, not the order, so a re-hold after expiry is a new attempt. `Hold` is negative, `Release`/`Refund`/`Issue` positive, `Capture` zero (the hold already debited), so `SUM(AmountMinor)` always equals the cached balance (`backend/reliability/idempotency.md`).
 - Split tender: the gift card covers `min(Balance, OrderTotal)` as a `Hold`; the gateway charges the rest; gateway success writes `Capture`, failure or the hold's `ExpiresAt` (default 30 min, job) writes `Release` and adds the amount back.
 - A refund of an order paid partly by gift card returns that part to the same card (`Refund` entry) unless the owner's policy says otherwise; never to the gateway.
 - Issue amount validated at the edge: positive minor units in the tenant currency, between the tenant's min and max (default 50.00–20,000.00 EGP) → else `400 GIFT_CARD_AMOUNT_INVALID`.
@@ -46,7 +46,7 @@
 | Tenant B's code entered on tenant A's store | `404 GIFT_CARD_NOT_FOUND`, identical to a typo |
 | Card balance 150 EGP, order 400 EGP | Hold 150; gateway charges 250; card balance 0 |
 | Gateway payment fails after the hold | `Release` entry; balance back to 150; order not placed |
-| Payment callback arrives after the hold expired and was released | Re-hold with the guarded update; if the balance is gone the order goes to the refund path for the gateway part, never a negative balance |
+| Payment callback arrives after the hold expired and was released | Re-hold under a new attempt id with the guarded update; if the balance is gone the order goes to the refund path for the gateway part, never a negative balance |
 | Order cancelled after capture | `Refund` entry back to the card, keyed by the cancellation id; a second cancel event adds nothing |
 | Card used in EGP store, issued in USD | `409 GIFT_CARD_CURRENCY_MISMATCH`; never converted |
 | Expired card with balance at checkout | `409 GIFT_CARD_EXPIRED`; balance shown only to the logged-in owner |
@@ -69,13 +69,15 @@ export function HashGiftCode(Code: string) {
   return new Bun.CryptoHasher("sha256", Env.GiftCardPepper).update(Normalised).digest("hex")
 }
 
-export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, OrderId: string, WantedMinor: bigint, Now: Date) {
+export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, AttemptId: string, Currency: string, WantedMinor: bigint, Now: Date) {
+  if (WantedMinor <= 0n) throw new AppError("GIFT_CARD_AMOUNT_INVALID", 400)
   const Hash = HashGiftCode(Code)
   const [Card] = await Tx.select({ Id: GiftCards.Id, BalanceMinor: GiftCards.BalanceMinor, Currency: GiftCards.Currency })
     .from(GiftCards)
     .where(and(eq(GiftCards.TenantId, TenantId), eq(GiftCards.CodeHash, Hash), eq(GiftCards.Status, "Active")))
     .for("update")
   if (!Card) throw new AppError("GIFT_CARD_NOT_FOUND", 404)
+  if (Card.Currency !== Currency) throw new AppError("GIFT_CARD_CURRENCY_MISMATCH", 409)
   const Amount = Card.BalanceMinor < WantedMinor ? Card.BalanceMinor : WantedMinor
   if (Amount === 0n) throw new AppError("GIFT_CARD_INSUFFICIENT_BALANCE", 409)
   const Updated = await Tx.update(GiftCards)
@@ -84,12 +86,12 @@ export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, Order
       or(isNull(GiftCards.ExpiresAt), gt(GiftCards.ExpiresAt, Now))))
     .returning({ BalanceMinor: GiftCards.BalanceMinor })
   if (Updated.length === 0) throw new AppError("GIFT_CARD_EXPIRED", 409)
-  await Tx.insert(GiftCardEntries).values({ TenantId, GiftCardId: Card.Id, Kind: "Hold", AmountMinor: -Amount, ReferenceType: "Order", ReferenceId: OrderId })
+  await Tx.insert(GiftCardEntries).values({ TenantId, GiftCardId: Card.Id, Kind: "Hold", AmountMinor: -Amount, ReferenceType: "CheckoutAttempt", ReferenceId: AttemptId })
   return { GiftCardId: Card.Id, HeldMinor: Amount, Currency: Card.Currency }
 }
 ```
 
-The row lock makes "use what is left" safe; the guarded update is still the last line of defence. `B % 31` has a tiny bias over 256 values; acceptable for 16 characters, or use rejection sampling. The currency check against the order runs right after the select.
+The row lock makes "use what is left" safe; the guarded update is still the last line of defence. `B % 31` has a tiny bias over 256 values; acceptable for 16 characters, or use rejection sampling. Capture and release of one attempt each start with a guarded `UPDATE "GiftCardHolds" SET "Status" = 'Captured' | 'Released' WHERE "TenantId" = $t AND "AttemptId" = $a AND "Status" = 'Open' RETURNING`, so only one of them applies; a capture that finds the hold released takes the re-hold path.
 
 Other stacks: same design; Laravel `lockForUpdate()` plus a conditional `decrement`.
 

@@ -1,7 +1,7 @@
 # Credit limits and drawdowns
 
 - **Situation:** we lend: a customer has an approved credit limit ("الحد الائتماني"), each purchase or cash loan draws it down, repayments restore it, limit increase or decrease, freeze for overdue payments, "الليميت مش راجع بعد ما دفعت".
-- **Skip when:** a B2B customer's credit limit on unpaid invoices (`domains/accounting/accounts-receivable.md`); a third-party BNPL provider owns the limit (`domains/fintech/bnpl-providers.md`). The repayment schedule itself is `domains/fintech/installments.md`.
+- **Skip when:** a B2B trader buying on terms against open invoices (`domains/commerce/b2b-price-lists-credit-terms.md`, `domains/accounting/accounts-receivable.md`); a third-party BNPL provider owns the limit (`domains/fintech/bnpl-providers.md`). The repayment schedule itself is `domains/fintech/installments.md`.
 - **Decision:** one `CreditLines` row per customer and product holds `LimitMinor`, `UsedMinor` and `HeldMinor`; a drawdown is one conditional `UPDATE` checking `UsedMinor + HeldMinor + Amount <= LimitMinor` in the same transaction that creates the plan or loan, and only the principal part of a repayment restores it. Interest, fees, scoring cut-offs and limit bands are dated configuration rows confirmed with the owner, the licence holder and the current CBE/FRA rules; codes and names the project uses win, while the atomic check, tenant filter and idempotency stay absolute.
 
 ## Levels

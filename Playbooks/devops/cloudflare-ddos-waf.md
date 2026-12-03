@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Edge rate-limit rules: login and OTP 10 requests/minute per IP, search and exports 60/minute per IP, answered with `429`; Nginx `limit_req` and the app's per-account limits stay behind them.
+- Edge rate-limit rules: login and OTP 10 requests/minute per IP, search and exports 60/minute per IP, answered with `429`; Nginx `limit_req` and the app's per-account limits stay behind them. Rule count and window length depend on the plan (the free plan allows few rules and short windows): check yours and scale the numbers to the window it allows.
 - WAF managed rules on; challenges (managed challenge, Under Attack mode) only on browser paths. `/api/*` for mobile apps and `/webhooks/*` for providers (Paymob, Fawry) are excluded from challenges; they rely on rate limits and signature checks.
 - A weekly systemd timer downloads `https://www.cloudflare.com/ips-v4` and `ips-v6`, refuses an empty or malformed list, and regenerates the Nginx include and ufw rules; `nginx -t` passes before reload.
 - Origin response timeout is 100 s (error `524`); exports and reports longer than that run as jobs (`backend/reporting/large-exports.md`).
@@ -47,7 +47,7 @@
 | User A's dashboard HTML cached at the edge and served to user B | Prevented: HTML and `/api/*` bypass cache; a cache rule that caches them requires `Cache-Control: private` handling verified by a test with two sessions |
 | User of tenant B requests `/api/invoices/<tenant A id>` | Cloudflare does not change access: the app returns `404` through the tenant filter; edge caching never stores that response |
 | Data at 100×: 50,000 requests/s L7 flood on `/search` | The edge rule limits each IP to 60/minute with `429`; a distributed flood triggers Under Attack mode on browser paths; the origin sees a fraction, still behind Nginx `limit_req` |
-| Twice / parallel: the IP refresh timer runs while a deploy reloads Nginx | The refresh writes a temp file, runs `nginx -t`, moves it into place and reloads; both reloads are safe; ufw rules are rebuilt idempotently |
+| Twice / parallel: the IP refresh timer runs while a deploy reloads Nginx | The refresh writes a temp file, moves it into place, runs `nginx -t` and reloads; both reloads are safe; ufw rules are added idempotently and only stale ranges are removed |
 | Cloudflare publishes a new range and the list is not refreshed | Visitors routed through it fail at the origin; the weekly timer and a monthly diff check catch it |
 | Paymob webhook blocked by a bot challenge | `/webhooks/*` is excluded from challenges and bot rules; authenticity comes from the HMAC check in the app |
 | Mobile app gets `403` HTML from a managed challenge | `/api/*` excluded from challenges; abuse there is handled by rate limits and app auth |
@@ -61,20 +61,21 @@ set -euo pipefail
 Tmp=$(mktemp -d)
 curl -fsS -m 20 https://www.cloudflare.com/ips-v4 -o "$Tmp/v4"
 curl -fsS -m 20 https://www.cloudflare.com/ips-v6 -o "$Tmp/v6"
-cat "$Tmp/v4" "$Tmp/v6" > "$Tmp/all"
+cat "$Tmp/v4" <(echo) "$Tmp/v6" <(echo) | sed '/^$/d' > "$Tmp/all"
 [ "$(wc -l < "$Tmp/all")" -ge 10 ] || { echo "range list too short"; exit 1; }
 grep -vqE '^[0-9a-f:.]+/[0-9]+$' "$Tmp/all" && { echo "malformed range"; exit 1; }
 { while read -r Range; do echo "set_real_ip_from $Range;"; done < "$Tmp/all"
   echo "real_ip_header CF-Connecting-IP;"; } > /etc/nginx/conf.d/cloudflare-realip.conf.tmp
 mv -f /etc/nginx/conf.d/cloudflare-realip.conf.tmp /etc/nginx/conf.d/cloudflare-realip.conf
 nginx -t && systemctl reload nginx
-ufw status numbered | awk -F'[][]' '/cloudflare/ {print $2}' | sort -rn | while read -r N; do ufw --force delete "$N"; done
 while read -r Range; do ufw allow proto tcp from "$Range" to any port 80,443 comment cloudflare; done < "$Tmp/all"
-ufw status | grep -qE '^(80|443)(/tcp)? +ALLOW +Anywhere' && ufw delete allow 80/tcp && ufw delete allow 443/tcp
+ufw status numbered | awk -F'[][]' '/# cloudflare/ {n=split($3, F, " "); for (i = 1; i < n; i++) if (F[i] == "IN") print $2, F[i+1]}' | sort -rn | while read -r N Src; do grep -qxF "$Src" "$Tmp/all" || ufw --force delete "$N"; done
+if ufw status | grep -qE '^80(/tcp)? +ALLOW +Anywhere'; then ufw delete allow 80/tcp; fi
+if ufw status | grep -qE '^443(/tcp)? +ALLOW +Anywhere'; then ufw delete allow 443/tcp; fi
 rm -rf "$Tmp"
 ```
 
-Run it from a weekly timer (`devops/cron-systemd-timers.md`) with an `OnFailure` alert. The `.tmp` file is written into `conf.d` without the `.conf` suffix, so Nginx never loads a half-written list. Delete-then-add leaves a few seconds without rules, so run it in a quiet hour (UTC timer). Other providers: Hetzner and DigitalOcean cloud firewalls can hold the same ranges in front of ufw.
+Run it from a weekly timer (`devops/cron-systemd-timers.md`) with an `OnFailure` alert. The `.tmp` file is written into `conf.d` without the `.conf` suffix, so Nginx never loads a half-written list. Cloudflare's files may end without a newline, so a blank line is inserted between them; otherwise the last v4 range and the first v6 range merge into one malformed line. New ranges are added first (`ufw allow` skips existing rules) and only ranges missing from the new list are deleted, highest number first, so the origin is never left without rules. Other providers: Hetzner and DigitalOcean cloud firewalls can hold the same ranges in front of ufw.
 
 ## Verify
 

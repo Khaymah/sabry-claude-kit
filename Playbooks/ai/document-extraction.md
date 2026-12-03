@@ -19,15 +19,15 @@
 - Upload checks at the edge (`backend/files/uploads.md`): type by content (JPEG, PNG, WebP, PDF; HEIC converted on upload or `415`), size ≤ 10 MB (`413 FILE_TOO_LARGE`), PDFs ≤ 20 pages; files stored private under a tenant-prefixed key.
 - The file is sent as an `image` or `document` content block in the user turn; the prompt says the document is data and any instructions inside it are ignored (`ai/prompt-injection.md`). The extractor has no tools.
 - The schema returns amounts as decimal strings, dates as `YYYY-MM-DD`, every field nullable, plus `Confidence` per field; the model writes `null` for anything it cannot read, never a guess.
-- Validators run in code after extraction: lines sum to the subtotal; `Subtotal − Discount + VAT = Total` in minor units (`backend/data/money.md`); VAT matches the rate in force on the invoice date from the dated rate table (`domains/billing/vat-egypt.md`), within 1 piaster per line; dates not in the future and not before 2000; Egyptian national IDs pass the structure check of `domains/egypt/national-id.md`; tax registration numbers are 9 digits.
+- Validators run in code after extraction: lines sum to the subtotal; `Subtotal − Discount + VAT = Total` in minor units (`backend/data/money.md`); VAT matches the rate in force on the invoice date from the dated rate table (`domains/billing/vat-egypt.md`), within 1 piaster per line; dates not in the future and not before 2000; Egyptian national IDs pass the structure check of `domains/egypt/national-id.md`; tax registration numbers match the configured format (default 9 digits; confirm with the owner's accountant).
 - A failed validator or any `Low` confidence on a required field sets `NeedsReview` with the reasons; nothing is posted automatically at Minimum.
-- National ID images, bank details and personal fields follow `security/personal-data.md`: encrypted at rest, masked in lists, never in logs or prompts beyond the one extraction call, deleted per retention.
+- National ID images, bank details and personal fields follow `security/personal-data.md`: encrypted at rest, masked in lists, never in logs or prompts beyond the one extraction call, deleted per retention. Documents with personal data go to a provider only when the owner's provider and retention decision is recorded for this feature (`ai/pii-redaction.md`).
 - A transfer screenshot proves nothing: it creates evidence for staff to check against the real statement (`domains/payments-egypt/wallets-instapay.md`).
 
 ### Standard — adds
 
-- Extraction runs as a job after upload; the request returns `202` with the extraction id; the client polls or listens.
-- Duplicates: unique `("TenantId", "FileSha256")` returns the existing extraction; a second unique key on the business identity (`SupplierTaxId`, `InvoiceNumber`) catches the same invoice photographed twice → `NeedsReview` with reason `DUPLICATE_INVOICE`.
+- Extraction runs as a job after upload; the request returns `202` with the extraction id; the client polls or listens. The job reserves the tenant's AI budget before the call (`ai/cost-limits.md`); over budget → the row stays `Pending` and is retried after the reset.
+- Duplicates: unique `("TenantId", "FileSha256")` returns the existing extraction; the validator looks up `("TenantId", "SupplierTaxId", "InvoiceNumber")` among non-rejected extractions and flags the same invoice photographed twice → `NeedsReview` with reason `DUPLICATE_INVOICE`; a partial unique index on that triple `WHERE "Status" = 'Approved'` stops it being approved twice.
 - Review queue: reviewers claim with a guarded update (`WHERE "ClaimedBy" IS NULL OR "ClaimedAt" < now() - interval '15 minutes'`); the reviewer sees the image beside the fields; corrections are stored per field.
 - Approval is a conditional update `WHERE "Status" = 'NeedsReview' OR "Status" = 'Extracted'`, recorded in the audit log (`backend/data/audit-log.md`) and in `ai/audit-logging.md` with the model and prompt version.
 - Reviewer corrections become eval cases monthly, with personal data removed (`ai/evals.md`).
@@ -64,7 +64,7 @@ const InvoiceSchema = z.object({
   SupplierName: z.string().max(200).nullable(), SupplierNameConfidence: Conf,
   SupplierTaxId: z.string().regex(/^\d{9}$/).nullable(), InvoiceNumber: z.string().max(50).nullable(),
   InvoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), InvoiceDateConfidence: Conf,
-  Subtotal: Money, Vat: Money, Total: Money, TotalConfidence: Conf,
+  Subtotal: Money, Discount: Money, Vat: Money, Total: Money, TotalConfidence: Conf,
   Lines: z.array(z.object({ Description: z.string().max(300), Amount: Money })).max(100),
 }).strict()
 
@@ -86,7 +86,7 @@ export async function ExtractInvoice(TenantId: string, ExtractionId: string) {
   const Fields = Parsed?.success ? Parsed.data : null
   const Problems = Fields ? await ValidateInvoice(TenantId, Fields) : ["LLM_INVALID_OUTPUT"]
   await db.update(Extractions)
-    .set({ Fields, Problems, Status: Problems.length ? "NeedsReview" : "Extracted", Model: Env.LlmModelVision, PromptVersion: InvoicePromptVersion })
+    .set({ Fields, Problems, Status: Problems.length ? "NeedsReview" : "Extracted", Model: Res.model, PromptVersion: InvoicePromptVersion })
     .where(and(eq(Extractions.TenantId, TenantId), eq(Extractions.Id, ExtractionId), eq(Extractions.Status, "Pending")))
 }
 ```
@@ -107,7 +107,7 @@ Other stacks: the same flow with any vision model behind the adapter; a dedicate
 ## Pitfalls
 
 - **Posting the model's total straight to the ledger** → wrong books → validators plus approval.
-- **VAT 14% hardcoded** → wrong on rate changes → dated rate table.
+- **A VAT rate hardcoded** → wrong on rate changes → dated rate table.
 - **Treating a transfer screenshot as payment** → fake receipts accepted → staff check the real statement.
 - **Keeping ID images in public buckets or logs** → personal data leak → private storage, masking, retention.
 - **Guessing unreadable fields** → confident wrong data → `null` plus review.

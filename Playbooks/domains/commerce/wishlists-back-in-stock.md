@@ -2,7 +2,7 @@
 
 - **Situation:** favourites or wishlist ("المفضلة"), sharing a wishlist, "notify me when available" ("بلغني لما يتوفر"), price-drop alerts on saved items, "10,000 people were notified for 5 units", "I got the same alert three times".
 - **Skip when:** marketing campaigns to a segment (`domains/crm/email-campaigns.md`); the platform (Shopify app, Klaviyo) already owns alerts and only receives stock events.
-- **Decision:** a wishlist item is a unique `(UserId, VariantId)` row; a back-in-stock request is a one-shot subscription unique per `(TenantId, ContactId, VariantId)` while `Waiting`, fired by a stock-crossing event written as an outbox row in the same transaction as the movement that made the variant sellable; a job notifies waiting subscribers in oldest-first waves sized to the available quantity and marks each `Notified` with a guarded update, so nobody is alerted twice for one restock. Alerts never reserve stock.
+- **Decision:** a wishlist item is a unique `(TenantId, UserId, VariantId)` row; a back-in-stock request is a one-shot subscription unique per `(TenantId, ContactId, VariantId)` while `Waiting`, fired by a stock-crossing event written as an outbox row in the same transaction as the movement that made the variant sellable; a job notifies waiting subscribers in oldest-first waves sized to the available quantity and marks each `Notified` with a guarded update, so nobody is alerted twice for one restock. Alerts never reserve stock.
 
 ## Levels
 
@@ -77,14 +77,21 @@ export async function ClaimWave(TenantId: string, VariantId: string, Size: numbe
 }
 
 export async function Subscribe(TenantId: string, ContactId: string, VariantId: string) {
-  const [Variant] = await db.select({ Id: ProductVariants.Id }).from(ProductVariants)
-    .where(and(eq(ProductVariants.TenantId, TenantId), eq(ProductVariants.Id, VariantId), eq(ProductVariants.IsDeleted, false)))
-  if (!Variant) throw new AppError("VARIANT_NOT_FOUND", 404)
-  await db.insert(StockAlerts).values({ TenantId, ContactId, VariantId, Status: "Waiting" }).onConflictDoNothing()
+  if (!IsUuid(VariantId)) throw new AppError("VARIANT_NOT_FOUND", 404)
+  return db.transaction(async (Tx) => {
+    const [Variant] = await Tx.select({ Id: ProductVariants.Id }).from(ProductVariants)
+      .where(and(eq(ProductVariants.TenantId, TenantId), eq(ProductVariants.Id, VariantId), eq(ProductVariants.IsDeleted, false)))
+    if (!Variant) throw new AppError("VARIANT_NOT_FOUND", 404)
+    await Tx.select({ Id: Contacts.Id }).from(Contacts).where(and(eq(Contacts.TenantId, TenantId), eq(Contacts.Id, ContactId))).for("update")
+    const [{ Active }] = await Tx.select({ Active: count() }).from(StockAlerts)
+      .where(and(eq(StockAlerts.TenantId, TenantId), eq(StockAlerts.ContactId, ContactId), eq(StockAlerts.Status, "Waiting")))
+    if (Active >= 50) throw new AppError("LIMIT_REACHED", 409)
+    await Tx.insert(StockAlerts).values({ TenantId, ContactId, VariantId, Status: "Waiting" }).onConflictDoNothing()
+  })
 }
 ```
 
-The outbox `DedupeKey` has a unique index, so a re-run of the claim cannot queue a message twice; the sender marks each outbox row done after the provider accepts it. The per-contact cap is checked before the insert with a count on `(TenantId, ContactId, Status)`.
+The outbox `DedupeKey` has a unique index, so a re-run of the claim cannot queue a message twice; the sender marks each outbox row done after the provider accepts it. The per-contact cap is counted on `(TenantId, ContactId, Status)` with the contact row locked first, so parallel requests cannot pass 50 together.
 
 Other stacks: with pg-boss as the sender queue, `singletonKey` dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive`; the outbox unique key stays the real guard.
 

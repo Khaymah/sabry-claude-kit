@@ -2,7 +2,7 @@
 
 - **Situation:** "upgrade Postgres 14 to 17", the running major reaches end of life, an Ubuntu release upgrade brings a new Postgres, an extension needs a newer major, "how long will the site be down".
 - **Skip when:** minor updates (17.2 → 17.4: a package update and a restart, `devops/postgres-ops.md`); managed Postgres, where the provider's upgrade button replaces the commands below but the rehearsal, backup and analyze steps still apply.
-- **Decision:** rehearse on a restored copy first, then in an announced window: stop writers, take a fresh verified backup and a provider snapshot, run `pg_upgradecluster` in copy mode (dump/restore when the database is under 10 GB, link mode only when disk is short), analyze in stages, smoke-test before reopening, and keep the old cluster stopped but intact for 7 days. The go/no-go decision is made before traffic returns; after that, the way back is a restore that loses new writes.
+- **Decision:** rehearse on a restored copy first, then in an announced window: stop writers, take a fresh verified backup and a provider snapshot, run `pg_upgradecluster -m upgrade` (pg_upgrade in copy mode; `-m dump` is fine under 10 GB; `--link` only when disk is short, and only after a snapshot), analyze in stages, smoke-test before reopening, and keep the old cluster stopped but intact for 7 days. The go/no-go decision is made before traffic returns; after that, the way back is a restore that loses new writes.
 
 ## Levels
 
@@ -60,10 +60,13 @@ set -euo pipefail
 Old=14
 New=17
 apt-get install -y "postgresql-$New" "postgresql-$New-pgvector"
-systemctl stop 'app@*' app-worker app-backup.timer app-prune.timer
 exec 9>/var/lock/app-deploy.lock
 flock -n 9 || { echo "deploy running"; exit 1; }
-sudo -u postgres pg_dump -Fc --no-owner -d app -f "/var/backups/pre-upgrade-$(date -u +%Y%m%dT%H%MZ).dump"
+systemctl stop 'app@*' app-worker app-backup.timer app-prune.timer
+Stamp=$(date -u +%Y%m%dT%H%MZ)
+sudo -u postgres pg_dumpall --globals-only -f "/var/backups/db/pre-upgrade-$Stamp-globals.sql"
+sudo -u postgres pg_dump -Fc --no-owner -d app -f "/var/backups/db/pre-upgrade-$Stamp.dump"
+sudo -u postgres pg_restore --list "/var/backups/db/pre-upgrade-$Stamp.dump" >/dev/null
 pg_dropcluster --stop "$New" main
 pg_upgradecluster -v "$New" -m upgrade "$Old" main
 sudo -u postgres vacuumdb --all --analyze-in-stages --jobs "$(nproc)"
@@ -78,7 +81,7 @@ ORDER BY coalesce(last_analyze, last_autoanalyze) NULLS FIRST
 LIMIT 10;
 ```
 
-`pg_dropcluster` removes the empty cluster the package created, so the upgrade can take the name `main`; `pg_upgradecluster` moves the old cluster to another port and leaves it down. Start the app only after the counts match the rehearsal and the smoke test passes; then start the timers and run the first full base backup. Other setups: Docker clients upgrade with `pg_dump` into a new volume on the new image; managed Postgres keeps the rehearsal and analyze steps.
+The lock is taken before anything stops, so a running deploy is never cut in half; `/var/backups/db` is the `postgres`-owned `700` directory from `devops/backups-restore.md`, and the globals file keeps roles and their grants. `pg_dropcluster` removes the empty cluster the package created, so the upgrade can take the name `main`; `pg_upgradecluster` moves the old cluster to another port and leaves it down. Start the app only after the counts match the rehearsal and the smoke test passes; then start the timers and run the first full base backup. Other setups: Docker clients upgrade with `pg_dump` into a new volume on the new image; managed Postgres keeps the rehearsal and analyze steps.
 
 ## Verify
 

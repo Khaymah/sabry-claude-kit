@@ -17,14 +17,15 @@
 ### Minimum — always, never cut
 
 - General admission: `TicketTiers (TenantId, EventId, Quota, Sold, Held)` with `CHECK ("Sold" + "Held" <= "Quota")`; take with `UPDATE … SET "Held" = "Held" + $n WHERE "Id" = $1 AND "TenantId" = $2 AND "Sold" + "Held" + $n <= "Quota" RETURNING`; no row is `409 TIER_SOLD_OUT` (default code).
-- Reserved: `EventSeats (TenantId, EventId, SeatId, Status, HoldId, HoldExpiresAt, TicketId)` primary key `(EventId, SeatId)`. One `UPDATE` holds every requested seat where `Status = 'Available'` or `(Status = 'Held' AND HoldExpiresAt <= now)`; fewer rows back than requested rolls back and answers `409 SEATS_UNAVAILABLE` with the taken seat ids. Seat ids are passed with `inArray`.
+- Reserved: `EventSeats (TenantId, EventId, SeatId, Status, HoldId, HoldExpiresAt, TicketId)` primary key `(TenantId, EventId, SeatId)`. One `UPDATE` holds every requested seat where `Status = 'Available'` or `(Status = 'Held' AND HoldExpiresAt <= now)`; fewer rows back than requested rolls back and answers `409 SEATS_UNAVAILABLE` with the taken seat ids. Seat ids are passed with `inArray`.
 - Seats per request: at least 1, at most the owner's limit (default 10); duplicates removed; anything else is `400`.
 - The price, fees and tier are copied onto each ticket at sale; the event's later price edits never change sold tickets.
-- Ticket code: 128 random bits; the QR carries the code plus an HMAC so scanners reject forgeries offline; the code is stored hashed and never appears in URLs other than the ticket page's own token.
+- Ticket code: 128 random bits; the QR carries the code plus an HMAC so scanners reject forgeries offline; the code is stored hashed (unique `(TenantId, EventId, CodeHash)`) and never appears in URLs other than the ticket page's own token.
 - Check-in: `UPDATE "Tickets" SET "CheckedInAt" = $now, "Gate" = $g WHERE "CodeHash" = $h AND "EventId" = $e AND "TenantId" = $t AND "Status" = 'Valid' AND "CheckedInAt" IS NULL RETURNING`; no row means used, cancelled or foreign, and the scanner shows which (`409 TICKET_ALREADY_USED` with time and gate, or `404 TICKET_NOT_FOUND`).
 
 ### Standard — adds
 
+- General admission holds are `TierHolds (TenantId, TierId, Quantity, Status, ExpiresAt)` rows. Confirm and expiry each flip the hold with `WHERE "Status" = 'Open'` (to `Confirmed` or `Expired`) and, in the same transaction, move the tier's `Held` to `Sold` or release it by the same quantity, so a hold counts once; the expiry job runs every minute, because the tier counter cannot see lapsed holds by itself.
 - Holds last 10 minutes by default. Payment confirmation converts seats to `Sold` only `WHERE "HoldId" = $h AND "Status" = 'Held'`; a payment for a hold that lost its seats goes to the refund path (`domains/payments-egypt/gateway-checkout.md` `PaidOnClosedOrder`).
 - Per-buyer limit per event counts sold tickets plus open holds, checked with the buyer's row locked in the hold transaction.
 - The seat map layout is static JSON per layout version, cached; seat status is served as a compact list per event cached for about 2 seconds; never one query per seat.
@@ -51,7 +52,7 @@
 | Request for 50 seats or the same seat twice | `400`; duplicates are removed before counting |
 | Tenant B's staff scans a ticket of tenant A's event | `404 TICKET_NOT_FOUND`; `TenantId` and `EventId` are in the `WHERE` |
 | Organiser removes a sold seat from the layout | `409 SEAT_HAS_TICKET` |
-| Data at 100×: 50k-seat stadium on-sale, 5,000 requests a second | Holds are single `UPDATE`s on the `(EventId, SeatId)` key; seat status from a 2-second cache; a virtual queue meters entry; no table locks |
+| Data at 100×: 50k-seat stadium on-sale, 5,000 requests a second | Holds are single `UPDATE`s on the `(TenantId, EventId, SeatId)` key; seat status from a 2-second cache; a virtual queue meters entry; no table locks |
 | Twice / parallel: buyer double-clicks "pay" | Idempotency key on the order (`backend/reliability/idempotency.md`): one payment, one set of tickets |
 | Twice / parallel: GA tier with 5 left and 20 buyers of 1 | The conditional increment admits exactly 5 |
 

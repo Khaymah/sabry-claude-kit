@@ -30,7 +30,7 @@
 - Squash merge only; the PR title becomes the commit, so it follows `type(scope): summary` with `feat`, `fix`, `perf`, `refactor`, `chore`, `docs`, `test`, and `!` for breaking changes.
 - Required checks before merge: typecheck, lint, tests, build, secret scan (`devops/ci-cd.md`); "require branches to be up to date" on.
 - CODEOWNERS for `.github/`, deploy scripts, `migrations/` and auth code, so those always get the owner's review.
-- Release = annotated tag on `main` (`practices/release-rollback.md`). A hotfix branches from `main`; only if `main` holds unreleasable work does it branch from the last tag, get its own tag, and get cherry-picked back to `main` the same day.
+- Release = annotated tag on `main`, in the version format of `practices/release-rollback.md` (date-based for apps, semver for libraries). A hotfix branches from `main`; only if `main` holds unreleasable work does it branch from the last tag, get its own tag, and get cherry-picked back to `main` the same day.
 
 ### Advanced — adds
 
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Hotfix needed while `main` has a merged, unreleased migration | Branch `hotfix/…` from the last release tag, fix, tag `vX.Y.Z+1` there, deploy, cherry-pick to `main` the same day; `main`'s migration is not dragged into production |
+| Hotfix needed while `main` has a merged, unreleased migration | Branch `hotfix/…` from the last release tag, fix, tag the next release version there (format from `practices/release-rollback.md`), deploy, cherry-pick to `main` the same day; `main`'s migration is not dragged into production |
 | Two PRs each add migration `0042_*` | The second to merge rebases and regenerates its migration (`0043_*`) and the journal; never hand-edit the other PR's migration |
 | PR reverted after merge, and it contained a migration | `git revert` removes the code only; the schema change stays and a new forward migration undoes it if needed (`backend/data/migrations.md`) |
 | A database dump with customer data was pushed to the remote | Treat as a personal-data leak: remove access, rotate credentials in it, purge with `git filter-repo`, force-push with the owner's approval, and follow `security/personal-data.md` for notification |
@@ -58,11 +58,11 @@
 const File = Bun.argv[2]
 const Message = await Bun.file(File).text()
 const Title = Message.split("\n")[0] ?? ""
-const TitleRule = /^(feat|fix|perf|refactor|chore|docs|test|build|ci|revert)(\([a-z0-9-]+\))?!?: \S.{0,70}$/
+const TitleRule = /^(feat|fix|perf|refactor|chore|docs|test|build|ci|revert)(\([a-z0-9-]+\))?!?: \S.*$/
 const Forbidden = [/co-authored-by:.*(claude|gpt|copilot|anthropic|openai)/i, /generated (with|by) .*(claude|gpt|copilot|\bai\b)/i, /claude\.ai\/code/i, /🤖/u]
 
 const Errors: string[] = []
-if (!Title.startsWith("Merge ") && !TitleRule.test(Title)) Errors.push("title must be `type(scope): summary`, at most 72 characters")
+if (!Title.startsWith("Merge ") && (!TitleRule.test(Title) || Title.length > 72)) Errors.push("title must be `type(scope): summary`, at most 72 characters")
 if (Forbidden.some((R) => R.test(Message))) Errors.push("remove AI attribution lines")
 if (Errors.length > 0) {
   console.error(Errors.join("\n"))
@@ -75,7 +75,7 @@ gh api -X PUT "repos/$Owner/$Repo/branches/main/protection" --input - <<'JSON'
 {
   "required_status_checks": { "strict": true, "contexts": ["check"] },
   "enforce_admins": true,
-  "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": true },
+  "required_pull_request_reviews": { "required_approving_review_count": 0, "require_code_owner_reviews": true, "dismiss_stale_reviews": true },
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false
@@ -83,7 +83,7 @@ gh api -X PUT "repos/$Owner/$Repo/branches/main/protection" --input - <<'JSON'
 JSON
 ```
 
-Install the hook with the project's hook manager (`lefthook` or `simple-git-hooks`) as `bun scripts/commit-msg.ts $1`. Solo projects keep `required_approving_review_count` at 0 and self-review against `practices/code-review.md`. Other hosts: GitLab protected branches and push rules give the same controls.
+Install the hook with the project's hook manager (`lefthook` or `simple-git-hooks`) as `bun scripts/commit-msg.ts $1`. Solo projects keep `required_approving_review_count` at 0, set `require_code_owner_reviews` to `false` (GitHub never lets an author approve their own PR, so with `enforce_admins` the owner could not merge), and self-review against `practices/code-review.md`. Other hosts: GitLab protected branches and push rules give the same controls.
 
 ## Verify
 

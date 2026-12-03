@@ -80,7 +80,7 @@ export async function ComputeSuggestions(Tx: Tx, TenantId: string, BranchId: str
 }
 ```
 
-`ReorderPosition` is a view of available + open PO quantity + in-transit per `(TenantId, BranchId, VariantId)`, built from `StockLevels`, `PurchaseOrderLines` and transfers, tenant-filtered inside. `DailySales` only holds rows for days the item existed; sales on non-sellable days still count in the sum. Manual min/max overrides are applied in the same statement with `COALESCE` when present; omitted here for length. Every value goes in as a parameter.
+`ReorderPosition` is a view of available + open PO quantity + in-transit per `(TenantId, BranchId, VariantId)`, built from `StockLevels`, `PurchaseOrderLines` and transfers, tenant-filtered inside. `DailySales` holds one row per day the item existed, zero-sale days included (otherwise only selling days are counted and demand is overstated); sales on non-sellable days still count in the sum. `SupplierItems` has a partial unique index `(TenantId, VariantId) WHERE "IsPreferred"`, so the join yields one row per variant and the upsert never hits the same row twice. Manual min/max overrides are applied in the same statement with `COALESCE` when present; omitted here for length. Every value goes in as a parameter.
 
 Other stacks: the same set-based statement in any SQL database; pandas or Python only when the forecast model needs it, reading the rollup, not raw movements.
 

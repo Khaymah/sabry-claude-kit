@@ -62,7 +62,7 @@
 - Date: 2026-12-03
 
 ## Context
-Two app instances since November; per-instance limits in Postgres let each IP through twice and cost one write per request.
+Two app instances since November; in-memory limits let each IP through twice, and Postgres counters cost one write per request.
 
 ## Decision
 Redis cache instance (allkeys-lru) holds rate-limit counters; Nginx limit_req stays as the outer wall.
@@ -72,7 +72,7 @@ Redis cache instance (allkeys-lru) holds rate-limit counters; Nginx limit_req st
 - Nginx only: cannot limit per account or API key.
 
 ## Consequences
-Redis becomes a dependency; when it is down, limits fail open except login and OTP, which fall back to Postgres.
+Redis becomes a dependency; when it is down, limits fail open except login and OTP, which fail closed onto the in-memory fallback limiter.
 ```
 
 ```markdown

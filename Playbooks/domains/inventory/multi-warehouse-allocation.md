@@ -2,7 +2,7 @@
 
 - **Situation:** several warehouses, branches or dark stores fulfilling online orders, "which warehouse ships this order?", split shipments, the storefront shows stock from all warehouses, nearest warehouse to the customer's governorate, a warehouse not used for online sales, "the site said available but no warehouse could ship it", re-allocating after a short pick.
 - **Skip when:** one warehouse; or a fulfilment provider decides allocation and we only receive its result. Moving stock between warehouses is `domains/inventory/transfers.md`.
-- **Decision:** each order line is allocated at place-order by one deterministic, versioned rule (default: the single eligible warehouse that can fill the whole order, ranked by the zone table for the delivery governorate, then by warehouse priority; otherwise the fewest warehouses that cover it), and the result is stored as `OrderAllocations(OrderLineId, WarehouseId, Quantity)` with a guarded reservation per warehouse in the same transaction; storefront availability is the sum of available stock over warehouses enabled for that channel minus a per-warehouse safety buffer. The owner's split policy and ranking win over these defaults.
+- **Decision:** each order line is allocated at place-order by one deterministic, versioned rule (default: the single eligible warehouse that can fill the whole order, ranked by the zone table for the delivery governorate, then by warehouse priority; otherwise each line filled greedily from the best-ranked warehouses), and the result is stored as `OrderAllocations(OrderLineId, WarehouseId, Quantity)` with a guarded reservation per warehouse in the same transaction; storefront availability is the sum of available stock over warehouses enabled for that channel minus a per-warehouse safety buffer. The owner's split policy and ranking win over these defaults.
 
 ## Levels
 
@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - `WarehouseZones(TenantId, WarehouseId, Governorate, Rank)` decides "nearest"; ranking ties break by `Warehouse.Priority`, then by id, so the same inputs always give the same allocation.
-- Split policy per tenant: `SingleOnly` (fail rather than split), `MinimiseShipments` (default), `AllowAny`; split orders get one shipment per warehouse and the shipping fee rule states whether the customer pays once (`domains/commerce/shipping.md`).
+- Split policy per tenant: `SingleOnly` (fail rather than split), `MinimiseShipments` (default: one warehouse when any can fill the whole order, else greedy by rank; a true fewest-warehouses search is Advanced), `AllowAny`; split orders get one shipment per warehouse and the shipping fee rule states whether the customer pays once (`domains/commerce/shipping.md`).
 - If a guarded reservation fails at the chosen warehouse (lost race), the allocator re-reads stock for the failed lines inside the same transaction and tries the next candidate once; still failing → `409 OUT_OF_STOCK`.
 - Safety buffer per warehouse and variant (`OnlineBuffer`) is subtracted from what online sales can take; in-store sales ignore it.
 - Re-allocation (short pick, warehouse closed) is a new allocation version written with the same guards; the old reservation is released in the same transaction (`domains/logistics/warehouse-picking.md`).
@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Order of A × 2 and B × 1; Cairo warehouse has both, Alexandria is nearer but has only A | `MinimiseShipments`: whole order from Cairo, one shipment |
-| No single warehouse has everything | Split across the fewest warehouses; under `SingleOnly` → `409 OUT_OF_STOCK` with the lines |
+| No single warehouse has everything | Each line filled from the best-ranked warehouses in order (greedy split); under `SingleOnly` → `409 OUT_OF_STOCK` with the lines |
 | Storefront shows 5 (3 + 2 in two warehouses), customer orders 5 under `SingleOnly` | `409 OUT_OF_STOCK`; the product page under `SingleOnly` shows the largest single-warehouse quantity instead |
 | Reservation at the chosen warehouse fails because another order just took the stock | Next candidate tried once in the same transaction; then `409 OUT_OF_STOCK` |
 | Warehouse switched off for online sales while orders are allocated to it | Existing allocations stay until picked or re-allocated by staff; new orders skip it |
@@ -81,6 +81,7 @@ export function ChooseWarehouses(Lines: { VariantId: string; Quantity: number }[
 
 export async function LoadCandidates(Tx: Tx, TenantId: string, Governorate: string, VariantIds: string[]) {
   if (VariantIds.length === 0) return []
+  if (VariantIds.length > 200) throw new AppError("CART_TOO_LARGE", 400)
   return Tx.select({ WarehouseId: StockLevels.BranchId, VariantId: StockLevels.ProductId, Available: sql<number>`${StockLevels.Quantity} - ${StockLevels.Reserved} - ${StockLevels.OnlineBuffer}`, Rank: sql<number>`COALESCE(${WarehouseZones.Rank}, 999)`, Priority: Warehouses.Priority })
     .from(StockLevels)
     .innerJoin(Warehouses, and(eq(Warehouses.Id, StockLevels.BranchId), eq(Warehouses.TenantId, TenantId), eq(Warehouses.SellsOnline, true)))

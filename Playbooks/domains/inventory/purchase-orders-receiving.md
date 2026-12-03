@@ -58,7 +58,8 @@
 
 ```ts
 export async function PostReceipt(Ctx: { TenantId: string; UserId: string; WarehouseIds: string[] }, Input: { PurchaseOrderId: string; WarehouseId: string; GrnId: string; Lines: { LineId: string; Quantity: number }[] }) {
-  if (Input.Lines.length === 0 || Input.Lines.length > 1_000 || Input.Lines.some((L) => !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("RECEIPT_INVALID", 400)
+  if (Input.Lines.length === 0 || Input.Lines.length > 1_000 || new Set(Input.Lines.map((L) => L.LineId)).size !== Input.Lines.length
+    || Input.Lines.some((L) => !IsUuid(L.LineId) || !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("RECEIPT_INVALID", 400)
   if (!Ctx.WarehouseIds.includes(Input.WarehouseId)) throw new AppError("WAREHOUSE_NOT_FOUND", 404)
   return db.transaction(async (Tx) => {
     const [Po] = await Tx.select({ Id: PurchaseOrders.Id, Status: PurchaseOrders.Status }).from(PurchaseOrders)
@@ -75,16 +76,31 @@ export async function PostReceipt(Ctx: { TenantId: string; UserId: string; Wareh
       RETURNING L."Id", L."VariantId", L."UnitCostMinor", V."Quantity"`)
     if (Updated.length !== Sorted.length) throw new AppError("OVER_RECEIPT", 409, { LineIds: Sorted.map((L) => L.LineId).filter((Id) => !Updated.some((U) => U.Id === Id)) })
     await Tx.insert(GoodsReceipts).values({ Id: Input.GrnId, TenantId: Ctx.TenantId, PurchaseOrderId: Po.Id, WarehouseId: Input.WarehouseId, CreatedBy: Ctx.UserId })
-    for (const U of Updated) {
-      const [GrnLine] = await Tx.insert(GoodsReceiptLines).values({ TenantId: Ctx.TenantId, GoodsReceiptId: Input.GrnId, PurchaseOrderLineId: U.Id, Quantity: U.Quantity, UnitCostMinor: BigInt(U.UnitCostMinor) }).returning({ Id: GoodsReceiptLines.Id })
-      await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId: Input.WarehouseId, ProductId: U.VariantId, Delta: U.Quantity, Reason: "Receive", ReferenceType: "GoodsReceiptLine", ReferenceId: GrnLine.Id, UserId: Ctx.UserId })
+    const GrnLines = await Tx.insert(GoodsReceiptLines).values(Updated.map((U) => ({
+      TenantId: Ctx.TenantId, GoodsReceiptId: Input.GrnId, PurchaseOrderLineId: U.Id, VariantId: U.VariantId, Quantity: U.Quantity,
+      UnitCostMinor: BigInt(U.UnitCostMinor), TotalCostMinor: BigInt(U.UnitCostMinor) * BigInt(U.Quantity),
+    }))).returning({ Id: GoodsReceiptLines.Id, VariantId: GoodsReceiptLines.VariantId, Quantity: GoodsReceiptLines.Quantity, TotalCostMinor: GoodsReceiptLines.TotalCostMinor })
+    await Tx.insert(StockMovements).values(GrnLines.map((G) => ({
+      TenantId: Ctx.TenantId, BranchId: Input.WarehouseId, ProductId: G.VariantId, Delta: G.Quantity, Reason: "Receive",
+      ReferenceType: "GoodsReceiptLine", ReferenceId: G.Id, TotalCostMinor: G.TotalCostMinor, CreatedBy: Ctx.UserId,
+    })))
+    const ByVariant = new Map<string, { Quantity: number; ValueMinor: bigint }>()
+    for (const G of GrnLines) {
+      const Cur = ByVariant.get(G.VariantId) ?? { Quantity: 0, ValueMinor: 0n }
+      ByVariant.set(G.VariantId, { Quantity: Cur.Quantity + G.Quantity, ValueMinor: Cur.ValueMinor + G.TotalCostMinor })
     }
+    await Tx.insert(StockLevels)
+      .values([...ByVariant].sort(([A], [B]) => A.localeCompare(B)).map(([VariantId, V]) => ({ TenantId: Ctx.TenantId, BranchId: Input.WarehouseId, ProductId: VariantId, Quantity: V.Quantity, ValueMinor: V.ValueMinor })))
+      .onConflictDoUpdate({
+        target: [StockLevels.TenantId, StockLevels.BranchId, StockLevels.ProductId],
+        set: { Quantity: sql`${StockLevels.Quantity} + excluded."Quantity"`, ValueMinor: sql`${StockLevels.ValueMinor} + excluded."ValueMinor"` },
+      })
     await RefreshPoStatus(Tx, Ctx.TenantId, Po.Id)
   })
 }
 ```
 
-The PO row lock serialises receipts against cancellation; the guarded `UPDATE` still enforces the tolerance. A line id of another PO matches no row and is reported as `OVER_RECEIPT`; return `404` instead if the project prefers, by checking membership first. `GrnId` is the client-generated id, so a retry hits the primary key and the idempotency layer returns the first result. For very large GRNs, batch the line and movement inserts.
+The PO row lock serialises receipts against cancellation; the guarded `UPDATE` still enforces the tolerance. A line id of another PO matches no row and is reported as `OVER_RECEIPT`; return `404` instead if the project prefers, by checking membership first. `GrnId` is the client-generated id, so a retry hits the primary key and the idempotency layer returns the first result. Lines, movements and the stock/value upsert are three multi-row statements whatever the GRN size; quantities are summed per variant first, because one `ON CONFLICT DO UPDATE` cannot touch the same row twice. Value is added at receipt cost, as `ReceiveAtCost` in `inventory-valuation.md` does for one line.
 
 Other stacks: same pattern; the guard must be in the `UPDATE`, not a prior `SELECT`.
 

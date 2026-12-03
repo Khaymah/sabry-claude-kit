@@ -57,8 +57,7 @@
 
 ```nginx
 server {
-    listen 443 ssl;
-    http2 on;
+    listen 443 ssl http2;
     server_name staging.example.com;
     ssl_certificate /etc/letsencrypt/live/staging.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/staging.example.com/privkey.pem;
@@ -71,7 +70,10 @@ server {
     }
     location / {
         proxy_pass http://127.0.0.1:4000;
-        include /etc/nginx/snippets/proxy-headers.conf;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
@@ -93,7 +95,7 @@ export function GuardEnvironment(Config: AppConfig) {
 }
 ```
 
-`ProductionDatabaseHost` is a non-secret constant in config; add each provider's live markers (Paymob live integration ids) to the list. Other stacks: the same guard in any boot path; Docker users get one Compose project per environment with separate volumes.
+`listen … ssl http2` works on Ubuntu 24.04's nginx 1.24; `http2 on;` needs 1.25.1+ (`devops/nginx-tls.md`). `ProductionDatabaseHost` is a non-secret constant in config; add each provider's live markers (Paymob live integration ids) to the list. Other stacks: the same guard in any boot path; Docker users get one Compose project per environment with separate volumes.
 
 ## Verify
 

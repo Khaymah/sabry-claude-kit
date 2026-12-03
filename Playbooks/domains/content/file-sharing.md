@@ -84,7 +84,7 @@ export async function OpenSharedLink(Token: string) {
 }
 ```
 
-`ANY(${Files.AncestorIds})` compares two columns, so no JS array is interpolated; group ids go through `inArray`, which handles an empty list. The link's `TenantId` then scopes every later query on that subtree. Downloads call the signed-URL route with the resolved file id only.
+`ANY(${Files.AncestorIds})` compares two columns, so no JS array is interpolated; group ids go through `inArray` (recent Drizzle versions turn an empty list into `false`; check yours, or skip the group branch when `Ctx.GroupIds` is empty). The link's `TenantId` then scopes every later query on that subtree. Downloads call the signed-URL route with the resolved file id only.
 
 Other stacks: Google Drive-style ACL services or OpenFGA/SpiceDB replace the `exists` with a check call; keep the same "check, then sign" order.
 

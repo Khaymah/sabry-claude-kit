@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `CalendarSyncs(TenantId, BookingId, ConnectionId, ExternalEventId, DesiredVersion, SyncedVersion, LastError)` unique `(ConnectionId, BookingId)`; every booking change bumps `DesiredVersion` in its own transaction and enqueues a job; the job reads the current booking, upserts it and sets `SyncedVersion` with `WHERE "SyncedVersion" < $v`.
+- `CalendarSyncs(TenantId, BookingId, ConnectionId, ExternalEventId, DesiredVersion, SyncedVersion, LastError)` unique `(TenantId, ConnectionId, BookingId)`; every booking change bumps `DesiredVersion` in its own transaction and enqueues a job; the job reads the current booking, upserts it and sets `SyncedVersion` with `WHERE "SyncedVersion" < $v`.
 - Outlook create sends `transactionId` = booking id so a retried POST returns the same event; the returned id is stored before any further step.
 - Cancelled booking → `DELETE` the event; `404`/`410` from the provider counts as done.
 - Busy times: `freeBusy` (Google) or `getSchedule` (Graph) for the visible range, cached 5 minutes per connection, merged into `domains/booking/availability.md` as blocking intervals; the booking transaction still enforces `domains/booking/double-booking.md`.
@@ -62,6 +62,9 @@ export async function PushBookingToGoogle(Job: { TenantId: string; BookingId: st
   const Booking = await LoadBookingForSync(Job.TenantId, Job.BookingId)
   const Conn = await LoadConnection(Job.TenantId, Job.ConnectionId)
   if (!Booking || !Conn || Conn.Status !== "Active") return
+  const ThisSync = and(eq(CalendarSyncs.TenantId, Job.TenantId), eq(CalendarSyncs.ConnectionId, Conn.Id), eq(CalendarSyncs.BookingId, Booking.Id))
+  const [Sync] = await db.select({ SyncedVersion: CalendarSyncs.SyncedVersion }).from(CalendarSyncs).where(ThisSync)
+  if (!Sync || Sync.SyncedVersion >= Booking.Version) return
   const Token = await GetAccessToken(Conn)
   if (!Token) return MarkDisconnected(Job.TenantId, Conn.Id)
   const Base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(Conn.CalendarId)}/events`
@@ -80,9 +83,8 @@ export async function PushBookingToGoogle(Job: { TenantId: string; BookingId: st
     if (Res.status === 409) Res = await fetch(`${Base}/${EventId}`, { method: "PUT", headers: Headers, body: Body, signal: AbortSignal.timeout(10_000) })
     if (!Res.ok) throw new ProviderError(Res.status)
   }
-  await Db.update(CalendarSyncs).set({ SyncedVersion: Booking.Version, ExternalEventId: EventId, LastError: null })
-    .where(and(eq(CalendarSyncs.TenantId, Job.TenantId), eq(CalendarSyncs.ConnectionId, Conn.Id),
-      eq(CalendarSyncs.BookingId, Booking.Id), lt(CalendarSyncs.SyncedVersion, Booking.Version)))
+  await db.update(CalendarSyncs).set({ SyncedVersion: Booking.Version, ExternalEventId: EventId, LastError: null })
+    .where(and(ThisSync, lt(CalendarSyncs.SyncedVersion, Booking.Version)))
 }
 ```
 

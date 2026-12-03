@@ -29,7 +29,7 @@
 - `vm.overcommit_memory = 1` in `sysctl.d`, so background saves and AOF rewrites can fork.
 - `KEYS` never runs in code or by hand in production; use `SCAN` with `COUNT 1000`. Big deletes use `UNLINK`.
 - Alerts (`devops/monitoring-logs.md`): `used_memory` above 80% of `maxmemory` on the durable instance; `evicted_keys` rising on an instance that must not evict; `rejected_connections` above 0.
-- Rate limiters that use Redis fail open when it is down, logging it; Nginx `limit_req` stays the outer wall (`backend/reliability/rate-limit.md`). Login and OTP limits fall back to a Postgres counter instead of failing open.
+- Rate limiters that use Redis fail open when it is down, logging it; Nginx `limit_req` stays the outer wall (`backend/reliability/rate-limit.md`). Login and OTP limits fail closed onto the in-memory fallback limiter instead of failing open (`backend/reliability/rate-limit.md`).
 - Stampede on hot keys: TTL with ±10% jitter and a short `SET NX PX` rebuild lock, so one request rebuilds (`backend/reliability/caching.md`).
 - Valkey or Redis 7+ both fit; pick what the distribution ships and record it, so restore hosts install the same.
 
@@ -49,7 +49,7 @@
 | Cache key built from user input (`report:${Query}`) | Input is validated at the edge (length ≤ 200, allowed characters) and hashed into the key; a huge or crafted string cannot create unbounded keys |
 | 500 requests miss the same hot key at once | One wins `SET NX PX 5000` and rebuilds; the others wait up to 200 ms then read, or serve the stale copy |
 | Data at 100×: 1 million keys to invalidate for one tenant | Prefix per tenant plus a version number in the key (`v7`); bumping the version invalidates in O(1), old keys age out by TTL; no `SCAN` + delete on the request path |
-| Twice / parallel: two instances increment one rate counter | `INCR` then `EXPIRE … NX` in one pipeline (or a Lua script) per window; counts never lose updates |
+| Twice / parallel: two instances increment one rate counter | `INCR` then `EXPIRE … NX` (Redis 7+) in one pipeline per window; `INCR` is atomic so counts never lose updates, and a key left without TTL gets one on the next request (a Lua script needs `+@scripting` in the ACL above) |
 | A list grows to 2 GB because nothing trims it | `LTRIM` on every push or a capped stream (`XADD … MAXLEN ~ 10000`); `--bigkeys` finds it |
 | Session stored in the cache instance gets evicted | Users logged out at random: sessions belong in Postgres (`backend/auth/sessions.md`) or the durable instance |
 

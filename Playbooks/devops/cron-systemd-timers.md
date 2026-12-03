@@ -49,7 +49,7 @@
 | Someone disables the timer during an incident and forgets | The outside heartbeat alerts after one missed period plus grace |
 | Attacker with `app` access edits a script that root's timer runs | Not possible: root jobs run root-owned files in root-owned directories; `stat -c '%U %a'` is checked in Verify |
 | Cleanup variable empty (`rm -rf "$Dir/"*` with `Dir` unset) | `set -euo pipefail` aborts on the unset variable, and the prefix check refuses any path outside `/srv/app/` |
-| Data at 100×: 5 million temp files to prune | `find /srv/app/shared/tmp -xdev -type f -mmin +1440 -delete` under `ionice -c3`, no shell glob (argument list overflow), no `ls` loop |
+| Data at 100×: 5 million temp files to prune | A `systemd-tmpfiles` age rule (`d /srv/app/shared/tmp 0750 app app 1d`) or `find /srv/app/shared/tmp -xdev -type f -mmin +1440 -delete` run as `app` under `ionice -c3`; no shell glob (argument list overflow), no `ls` loop |
 | Twice / parallel: a manual run and the timer at the same time | `flock -n` lets one run; the other logs "already running" and exits 0, so no false alert |
 | A "cron" that curls `https://site/internal/run-reports` | Moved to the queue cron; an HTTP trigger is callable by anyone who finds it and runs again on every retry |
 | The same timer installed on staging and production | Each host pings its own heartbeat URL; staging never pushes to the production bucket (separate credentials) |
@@ -94,11 +94,10 @@ ls -1dt "$Root"/releases/* | tail -n +6 | while read -r Dir; do
   case "$Dir" in "$Root"/releases/*) ;; *) exit 1 ;; esac
   grep -qxF "$Dir" <<<"$Live" || rm -rf -- "$Dir"
 done
-find "$Root/shared/tmp" -xdev -type f -mmin +1440 -delete
 curl -fsS -m 10 --retry 3 "$(cat /etc/app/heartbeat-prune.url)" >/dev/null
 ```
 
-`/run/lock` must be writable by the job's user (it is on Ubuntu, mode `1777`). The prune skips whatever either slot points at, so it never deletes a live or rollback release. Enable with `systemctl enable --now app-prune.timer`.
+`/run/lock` must be writable by the job's user (it is on Ubuntu, mode `1777`). The prune skips whatever either slot points at, so it never deletes a live or rollback release. App temp files are owned by `app`, so `deploy` does not delete them: `/etc/tmpfiles.d/app.conf` with `d /srv/app/shared/tmp 0750 app app 1d` lets the built-in `systemd-tmpfiles-clean.timer` age them out. Enable with `systemctl enable --now app-prune.timer`.
 
 ## Verify
 

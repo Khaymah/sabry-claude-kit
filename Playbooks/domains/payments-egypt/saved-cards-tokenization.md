@@ -20,15 +20,15 @@
 - `SavedCards (TenantId, CustomerId, Provider, MerchantAccountId, TokenEncrypted, Brand, Last4, ExpMonth, ExpYear, Fingerprint, ConsentVersion, ConsentAt, Status)`, with partial unique `(TenantId, CustomerId, Provider, Fingerprint) WHERE "Status" = 'Active'`.
 - Tokens are encrypted at rest (`security/secrets.md`) and bound to the merchant account that created them; a token is never used for another tenant or merchant account.
 - A card is chosen by `SavedCardId` loaded with `TenantId` and `CustomerId` in the `WHERE`; someone else's card id is `404 CARD_NOT_FOUND`.
-- Charges run on the server with the amount from our row and an idempotency key per `(InvoiceId or InstallmentId, AttemptNumber)` passed to the provider (`backend/reliability/idempotency.md`). The browser never sends an amount for a saved-card charge.
-- The result is applied by the same verified transition as checkout (`gateway-checkout.md`); a timeout leaves the attempt `Submitted` and an inquiry decides, never a new charge.
+- Charges run on the server with the amount from our row and an idempotency key per `(InvoiceId or InstallmentId, AttemptNumber)`, unique `(TenantId, IdempotencyKey)` on `PaymentAttempts` and passed to the provider (`backend/reliability/idempotency.md`). The browser never sends an amount for a saved-card charge.
+- The result is applied by the same verified transition as checkout (`domains/payments-egypt/gateway-checkout.md`); a timeout leaves the attempt `Submitted` and an inquiry decides, never a new charge.
 - Consent records the wording version, time and agreement type (one-click only, fixed recurring, or unscheduled) shown when the card was saved; merchant-initiated charges are allowed only under a recurring consent.
 
 ### Standard — adds
 
 - Customer-present one-click may still need CVV or a 3-D Secure challenge as the bank decides; handle the challenge redirect like checkout.
 - Declines: soft (insufficient funds) follow dunning; hard (lost, stolen, closed, invalid token) set the card `Invalid` and stop charging it. A soft decline that asks for authentication sends the customer a pay link (`domains/payments-egypt/payment-links.md`), never a blind retry.
-- Expiry: a card is valid through the last day of `ExpMonth`. A monthly job (Cairo month) warns 14 days before and marks expired cards `Expired`; a renewal never tries an expired card.
+- Expiry: a card is valid through the last day of `ExpMonth`. A daily job (Cairo date) warns 14 days before the month ends and marks expired cards `Expired`; a renewal never tries an expired card.
 - One default card per customer: partial unique `(TenantId, CustomerId) WHERE "IsDefault" AND "Status" = 'Active'`.
 - Saving a card whose fingerprint is already active reuses the row and refreshes the token.
 - At most 5 active cards per customer (owner's value): the sixth is `409 CARD_LIMIT_REACHED`. "Add card" is rate-limited and passes the fraud rules (`domains/fintech/fraud-velocity-rules.md`), because it is a card-testing target.
@@ -53,7 +53,7 @@
 | Provider deleted the token on its side | Charge fails with invalid token: card `Invalid`, customer notified, no retries on it |
 | Legacy table with full card numbers | Purge them; ask customers to re-enter cards through hosted fields (or use the provider's import service) |
 | Data at 100×: 200k renewals on the 1st of the month | Due rows paged by index `(Status, NextBillingAt)`; charges spread over hours with concurrency at the provider's rate limit; no burst at 00:00 |
-| Twice / parallel: customer presses "save card" twice | Partial unique on the fingerprint: one active row |
+| Twice / parallel: customer presses "save card" twice | Partial unique on the fingerprint: one active row; a provider that returns no fingerprint gets the save request's idempotency key instead, so the retry returns the first row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -76,15 +76,17 @@ export async function ChargeSavedCard(TenantId: string, CustomerId: string, Save
     return Existing
   })
   if (Attempt.Status !== "Requested") return Attempt
-  await db.update(PaymentAttempts).set({ Status: "Submitted" })
+  const Submitted = await db.update(PaymentAttempts).set({ Status: "Submitted" })
     .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, TenantId), eq(PaymentAttempts.Status, "Requested")))
+    .returning({ Id: PaymentAttempts.Id })
+  if (!Submitted.length) return Attempt
   const Result = await CardAdapters[Attempt.Provider].ChargeToken({ AttemptId: Attempt.Id, IdempotencyKey: Attempt.IdempotencyKey, AmountMinor: Attempt.AmountMinor, Currency: Attempt.Currency, Initiator: "Merchant" })
   if (Result.Kind === "Unknown") return Attempt
   return ApplyPaymentResult(Result.Verified, new Date())
 }
 ```
 
-The provider call happens after commit and carries the same key on every retry; `Unknown` (timeout, `5xx`) leaves `Submitted` for the inquiry job. The adapter decrypts the token itself, so it never passes through route code.
+The provider call happens after commit and carries the same key on every retry; only the worker whose `Requested → Submitted` update returned a row calls the provider, so two parallel runs make one call; `Unknown` (timeout, `5xx`) leaves `Submitted` for the inquiry job. The adapter decrypts the token itself, so it never passes through route code.
 
 ## Verify
 

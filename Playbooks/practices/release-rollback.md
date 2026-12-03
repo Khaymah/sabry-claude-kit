@@ -17,14 +17,14 @@
 ### Minimum — always, never cut
 
 - Version apps by date: `vYYYY.MM.DD.N` (N counts releases that day); libraries and public APIs use semver (`backend/api/versioning.md`).
-- The tag is created on the commit CI built; production deploys that artifact, never a rebuild and never a branch head.
+- The tag is created on the commit CI built; production deploys that artifact, never a rebuild and never a branch head. On the server the release directory is named by the tagged commit's 40-character SHA, the only name `deploy-entry` accepts (`devops/ci-cd.md`); the tag maps to it with `git rev-list -n 1 <tag>`.
 - The previous release stays on the server, ready to start (`devops/deploy-zero-downtime.md`), and the rollback command is in the runbook.
 - Schema changes ship expand-first, so the previous release runs on the new schema; a release whose rollback would need a down-migration is not shipped as is.
 - After deploy, watch errors and the key business number (orders, sign-ins) for 15 minutes before calling it done.
 
 ### Standard — adds
 
-- Every release runs on staging first with the same artifact (`devops/staging-environment.md`); its checksum (`sha256sum release.tgz`) is recorded and verified on the server before unpacking.
+- Every release runs on staging first with the same artifact (`devops/staging-environment.md`); its checksum (`sha256sum release.tgz`) is recorded and verified by the production deploy job before unpacking.
 - Release checklist: migrations reviewed, flags set, changelog written, client told if behaviour changes, rollback target named.
 - Changelog for the client in the client's language, grouped by what they will notice (new, changed, fixed), no internal jargon; the git log is not a changelog.
 - No releases Thursday after 15:00 or on Friday and Saturday (Egypt's weekend), the day before public holidays, during the client's sale days (White Friday, Ramadan evenings for food and retail) or the last two days of the month for payroll and accounting, except hotfixes. Times are Africa/Cairo for that date.
@@ -66,18 +66,20 @@ sha256sum release.tgz | tee "release-$Tag.sha256"
 ```bash
 set -euo pipefail
 Tag="$1"
-cd /srv/app/incoming
+Host="$2"
+Sha=$(git rev-list -n 1 "$Tag")
 sha256sum -c "release-$Tag.sha256"
-mkdir -p "/srv/app/releases/$Tag"
-tar -xzf release.tgz -C "/srv/app/releases/$Tag"
-/usr/local/bin/deploy-entry "$Tag"
+mkdir -p stage
+tar -xzf release.tgz -C stage
+rsync -az --delete stage/ "deploy@$Host:$Sha/"
+ssh "deploy@$Host" "deploy $Sha"
 ```
 
-Rollback is `deploy-entry <previous tag>`, the same script with the previous release (`devops/deploy-zero-downtime.md`). The release job runs in CI with `contents: write` only for tagging. Other stacks: semver tags with `changesets` for libraries; mobile store releases follow the store's staged rollout percentages.
+The second script is the production deploy job: it downloads the artifact and checksum file staging used, refuses a mismatch, and goes through the `deploy-entry` forced command (`devops/ci-cd.md`). Rollback is `ssh deploy@$Host "deploy <previous release SHA>"`, the same switch back to the release kept on the server (`devops/deploy-zero-downtime.md`). The release job runs in CI with `contents: write` only for tagging. Other stacks: semver tags with `changesets` for libraries; mobile store releases follow the store's staged rollout percentages.
 
 ## Verify
 
-- [ ] `[M]` The production release directory name equals a git tag on `main`.
+- [ ] `[M]` The live release directory name equals `git rev-list -n 1` of a release tag on `main`.
 - [ ] `[M]` Rollback to the previous release on staging completes in under 5 minutes and the app works on the current schema.
 - [ ] `[S]` A tampered `release.tgz` fails `sha256sum -c` and is not unpacked.
 - [ ] `[S]` The last 5 releases each have a client-facing changelog entry.

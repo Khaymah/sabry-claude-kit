@@ -20,6 +20,7 @@
 - Presence of a user is returned only to users allowed to see them (same tenant and a shared conversation, team or booking); anyone else gets the user omitted, never `403` and never "offline" that differs from "unknown".
 - Typing events are relayed only to current members of that conversation (the same membership check as `domains/messaging/in-app-chat.md`); never persisted, never pushed as notifications.
 - Timestamps come from the server clock; a client-sent time is ignored.
+- Transport is the project's realtime channel (`backend/api/realtime-sse.md`): with SSE the client sends `POST /presence/heartbeat` every 25 s and `POST /conversations/:Id/typing`, and receives presence and typing hints on its stream; with WebSockets the same messages go over the socket with `Origin` checked and Zod validation. Presence and typing hints are never written to the `Events` table and never replayed on `Last-Event-ID`.
 
 ### Standard — adds
 
@@ -45,10 +46,10 @@
 | Server instance crashes with 20k sockets | Their scores stop refreshing; users go offline within 60 s unless they reconnect elsewhere; no stuck "online" rows exist anywhere |
 | `GET /presence?UserIds=` with an id from another tenant or a stranger | That id is absent from the response, the same as an unknown id; no `403`, no `LastSeenAt` |
 | 5,000 ids in one presence request, or a non-uuid id | `400 TOO_MANY_IDS` over 200, `400 INVALID_ID` for a bad id; nothing queried |
+| Attacker posts `typing` to a conversation id of another tenant or one they left | `404 CONVERSATION_NOT_FOUND`; nothing relayed |
 | Client sends 50 `typing` events per second | Server forwards at most one per 3 s per user and conversation; the rest are dropped silently |
 | Sender disconnects mid-typing | Server emits `typing.stop`; receivers also clear the indicator after 6 s with no refresh |
 | User enables "hide last seen" while a viewer has their profile open | The next response omits `LastSeenAt`; the open socket gets a presence update without it |
-| Client clock 2 hours wrong | Ignored; scores and `LastSeenAt` use server time |
 | Data at 100×: 100k concurrent connections, heartbeat every 25 s | ~4,000 Redis ops/s in pipelines, zero Postgres writes per heartbeat; `LastSeenAt` writes only on last disconnect |
 | Twice / parallel: phone and laptop connect in the same second | Two members in the user's set; one "online" announcement because only the 0 → 1 transition announces |
 

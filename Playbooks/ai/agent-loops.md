@@ -18,16 +18,17 @@
 
 - Hard caps per run: steps (default 10), tool calls per step (default 5), wall time (default 120 s). Hitting one ends the run with status `StepLimit`/`Timeout` and a message to the user, never a silent cut.
 - Tools are looked up in a server registry by name; an unknown name or one outside the feature's allowlist returns an `is_error` tool result, never an exception that kills the run.
-- The model never supplies `TenantId`, `UserId` or role. The registry passes them from the session; every query inside a tool carries the tenant filter, including UPDATE and DELETE (`backend/data/multi-tenancy.md`).
+- The model never supplies `TenantId`, `UserId` or role. The registry passes them from the session; every query inside a tool carries the tenant filter, including UPDATE and DELETE (`backend/data/multi-tenancy.md`), and each tool checks the session user's permission for its action, as the matching API route would (`backend/auth/rbac.md`).
 - Tool arguments are parsed with Zod (bounded strings, ids as uuid, counts ≤ 100); a failure is an `is_error` result the model can correct, at most twice per tool per run.
+- Every `tool_use` block in a turn gets exactly one `tool_result`, including calls over the per-step cap (an `is_error` result); a missing result makes the next request fail.
 - Tool results are bounded: list tools return at most 50 rows with a `Truncated` flag and a cursor, text results are capped (default 8,000 characters). A tool never dumps a table into the context.
 - A record from another tenant or another user is "not found" inside the tool, the same text as a missing id, so the model cannot probe ids (`backend/auth/rbac.md`).
 - Append the full assistant `content` (including thinking blocks) to the history every turn, and return all `tool_result` blocks of one turn in one user message; forced `tool_choice` is rejected by current models, use `auto`.
 
 ### Standard — adds
 
-- `AgentRuns(Id, TenantId, ConversationId, UserId, Status, Steps, InputTokens, OutputTokens, StartedAt, EndedAt)` and `AgentSteps(RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one `Running` run per conversation.
-- Write tools are idempotent: they insert `AgentSteps` with `UNIQUE ("RunId", "ToolUseId")` in the same transaction as the change; a replayed `ToolUseId` returns the stored result instead of acting twice. Calls to outside services use an idempotency key built from the same pair (`backend/reliability/idempotency.md`).
+- `AgentRuns(Id, TenantId, ConversationId, UserId, Status, Steps, InputTokens, OutputTokens, StartedAt, EndedAt)` and `AgentSteps(TenantId, RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one `Running` run per conversation.
+- Write tools are idempotent: they insert `AgentSteps` with `UNIQUE ("TenantId", "RunId", "ToolUseId")` in the same transaction as the change; a replayed `ToolUseId` returns the stored result instead of acting twice. Calls to outside services use an idempotency key built from the same pair (`backend/reliability/idempotency.md`).
 - Token budget per run, checked before each step against the tenant budget (`ai/cost-limits.md`); exhausted → the run ends with `BudgetExceeded`.
 - No database transaction is held open across a model call or a slow tool; each step commits on its own.
 - Cancel: the user's stop request sets `Status = 'Cancelling'`; the loop checks it between steps and aborts the in-flight model call with an `AbortSignal`.
@@ -54,7 +55,8 @@
 | Token budget runs out mid-run | Before the next step the budget check fails; run ends `BudgetExceeded`; finished steps stay |
 | User cancels while a write tool runs | The write finishes and commits (it is atomic); the loop stops before the next model call |
 | Data at 100×: 1,000 runs at once at month end | Runs are jobs with a per-tenant concurrency cap (default 3) and a global cap; extra runs wait `Queued`; DB connections are never held across model calls |
-| Model returns `stop_reason: "max_tokens"` with a half tool call | The partial `tool_use` is not executed; one retry with more room, then `Failed` |
+| Model returns `stop_reason: "max_tokens"` with a half tool call | The partial `tool_use` is not executed; the run ends `Failed` with the finished steps kept; raise the feature's `max_tokens` if it recurs |
+| Model asks for 8 tool calls in one step (cap 5) | Calls 1–5 run; calls 6–8 get an `is_error` result "too many tool calls in one step", so every `tool_use` id still gets a result and the next request is valid |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,8 +79,10 @@ export async function RunAgent(Ctx: { TenantId: string; UserId: string; Feature:
     Messages.push({ role: "assistant", content: Res.content })
     if (Res.stop_reason !== "tool_use") return EndRun(Ctx.TenantId, Run.Id, Res.stop_reason === "end_turn" ? "Done" : "Failed")
 
-    const Calls = Res.content.filter((B): B is Anthropic.ToolUseBlock => B.type === "tool_use").slice(0, 5)
-    const Results = await Promise.all(Calls.map((Call) => Tools.Execute({ ...Ctx, RunId: Run.Id }, Call)))
+    const Calls = Res.content.filter((B): B is Anthropic.ToolUseBlock => B.type === "tool_use")
+    const Results = await Promise.all(Calls.map((Call, I) => I < 5
+      ? Tools.Execute({ ...Ctx, RunId: Run.Id }, Call)
+      : Promise.resolve<Anthropic.ToolResultBlockParam>({ type: "tool_result", tool_use_id: Call.id, is_error: true, content: "too many tool calls in one step" })))
     Messages.push({ role: "user", content: Results })
   }
   return EndRun(Ctx.TenantId, Run.Id, "StepLimit")
@@ -89,7 +93,7 @@ export async function ExecuteWrite(Ctx: TToolCtx, Call: Anthropic.ToolUseBlock, 
   if (!Args.success) return { type: "tool_result", tool_use_id: Call.id, is_error: true, content: Args.error.message.slice(0, 500) }
   return db.transaction(async (Tx) => {
     const [Fresh] = await Tx.insert(AgentSteps).values({ TenantId: Ctx.TenantId, RunId: Ctx.RunId, ToolUseId: Call.id, Tool: Tool.Name, ArgsHash: HashArgs(Args.data), Status: "Done" })
-      .onConflictDoNothing({ target: [AgentSteps.RunId, AgentSteps.ToolUseId] }).returning({ Id: AgentSteps.Id })
+      .onConflictDoNothing({ target: [AgentSteps.TenantId, AgentSteps.RunId, AgentSteps.ToolUseId] }).returning({ Id: AgentSteps.Id })
     if (!Fresh) {
       const [Prior] = await Tx.select({ ResultSummary: AgentSteps.ResultSummary }).from(AgentSteps)
         .where(and(eq(AgentSteps.TenantId, Ctx.TenantId), eq(AgentSteps.RunId, Ctx.RunId), eq(AgentSteps.ToolUseId, Call.id)))
@@ -102,7 +106,7 @@ export async function ExecuteWrite(Ctx: TToolCtx, Call: Anthropic.ToolUseBlock, 
 }
 ```
 
-Migration: `CREATE UNIQUE INDEX "AgentRunsOneActive" ON "AgentRuns" ("TenantId", "ConversationId") WHERE "Status" = 'Running'` and `UNIQUE ("RunId", "ToolUseId")` on `AgentSteps`. `Tool.Run` does only database work inside `Tx`; a write tool that calls an outside API records the step first and calls out after commit with the idempotency key. `EndRun` settles the budget (`ai/cost-limits.md`).
+Migration: `CREATE UNIQUE INDEX "AgentRunsOneActive" ON "AgentRuns" ("TenantId", "ConversationId") WHERE "Status" = 'Running'` and `UNIQUE ("TenantId", "RunId", "ToolUseId")` on `AgentSteps`. `Tool.Run` does only database work inside `Tx`; a write tool that calls an outside API records the step first and calls out after commit with the idempotency key. `EndRun` settles the budget (`ai/cost-limits.md`).
 
 Other stacks: the SDK tool runners (`toolRunner`, `@beta_tool`) can drive the loop; keep the caps, the registry and the idempotent write wrapper in our code either way. Hosted agents (Claude Managed Agents) replace the loop, not the tenant checks inside our tools.
 

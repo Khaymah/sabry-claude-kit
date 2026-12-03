@@ -2,7 +2,7 @@
 
 - **Situation:** cost of goods sold, stock value, gross profit per order, "تكلفة البضاعة المباعة", "متوسط التكلفة", FIFO vs weighted average, landed costs, a supplier bill that differs from the PO price, "the stock value report doesn't match the books", the value left after the last unit is sold is not zero.
 - **Skip when:** stock is not valued in this system (the accountant values it outside), or the ERP owns costing and we only send quantities.
-- **Decision:** one costing method per tenant, chosen with the accountant and recorded (default: weighted moving average per `(Tenant, Branch, Variant)`; FIFO when required), never switched silently; cost is fixed on each movement when it happens: inbound movements add their total cost to a `ValueMinor` kept beside the quantity, and outbound movements take `ValueMinor × q ÷ Quantity` (the whole remaining value when they take the last units), both in the same transaction as the stock change, so value never drifts and COGS is read from movements, not recomputed.
+- **Decision:** one costing method per tenant, chosen with the accountant and recorded (default: weighted moving average per `(Tenant, Branch, Variant)`, so each branch or warehouse has its own average; per-company average across branches is the alternative the owner may choose, and then transfers move no value between averages; FIFO when the accountant requires it), never switched silently; cost is fixed on each movement when it happens: inbound movements add their total cost to a `ValueMinor` kept beside the quantity, and outbound movements take `ValueMinor × q ÷ Quantity` (the whole remaining value when they take the last units), both in the same transaction as the stock change, so value never drifts and COGS is read from movements, not recomputed. A costing method, rounding or scope the owner, the accountant or the project already uses wins over these defaults.
 
 ## Levels
 
@@ -28,7 +28,8 @@
 - Customer returns re-enter at the cost recorded on the original sale movement, not today's average (`domains/commerce/returns.md`).
 - Supplier returns leave at the cost of the receipt they return when FIFO; under average, at the current average, with the difference to the receipt cost posted as a price variance.
 - A supplier bill priced differently from the receipt: the difference times the units still on hand goes into `ValueMinor`; the part for units already sold goes to a COGS variance account; both by a `CostAdjustment` movement with zero quantity.
-- COGS and inventory journal entries are generated from movements, once per movement, by a unique source key (`domains/accounting/general-ledger.md`).
+- COGS and inventory journal entries are generated from movements, once per movement, by the ledger's unique `(TenantId, SourceType, SourceId, Purpose)` key with `Purpose = 'CostOfSales'` (`domains/accounting/general-ledger.md`), using the movement's `TotalCostMinor` as is, so COGS in the books equals the sum of issue costs.
+- A month-end check compares the inventory account balance in the ledger with `SUM("ValueMinor")` per branch and alerts on any difference; it never auto-posts a fix.
 - Back-dated documents are dated today when their date falls in a closed period (`domains/accounting/period-close.md`); valuation is never recomputed retroactively across a closed period.
 
 ### Advanced — adds
@@ -56,7 +57,7 @@
 
 ```ts
 export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: string; VariantId: string; Quantity: number; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0) throw new AppError("STOCK_INVALID_DELTA", 400)
+  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000) throw new AppError("STOCK_INVALID_DELTA", 400)
   const [Level] = await Tx.select({ Quantity: StockLevels.Quantity, Reserved: StockLevels.Reserved, ValueMinor: StockLevels.ValueMinor })
     .from(StockLevels)
     .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
@@ -65,31 +66,33 @@ export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: st
   const Qty = BigInt(Level.Quantity)
   const Q = BigInt(M.Quantity)
   const Cost = Q === Qty ? Level.ValueMinor : (Level.ValueMinor * Q + Qty / 2n) / Qty
+  const Inserted = await Tx.insert(StockMovements).values({
+    TenantId: M.TenantId, BranchId: M.BranchId, ProductId: M.VariantId, Delta: -M.Quantity, Reason: M.Reason,
+    ReferenceType: M.ReferenceType, ReferenceId: M.ReferenceId, TotalCostMinor: -Cost, CreatedBy: M.UserId,
+  }).onConflictDoNothing().returning({ Id: StockMovements.Id })
+  if (Inserted.length === 0) throw new AppError("MOVEMENT_CONFLICT", 409)
   await Tx.update(StockLevels)
     .set({ Quantity: sql`${StockLevels.Quantity} - ${M.Quantity}`, ValueMinor: sql`${StockLevels.ValueMinor} - ${Cost}` })
     .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
-  await Tx.insert(StockMovements).values({
-    TenantId: M.TenantId, BranchId: M.BranchId, ProductId: M.VariantId, Delta: -M.Quantity, Reason: M.Reason,
-    ReferenceType: M.ReferenceType, ReferenceId: M.ReferenceId, TotalCostMinor: -Cost, CreatedBy: M.UserId,
-  })
   return { TotalCostMinor: Cost }
 }
 
 export async function ReceiveAtCost(Tx: Tx, M: { TenantId: string; BranchId: string; VariantId: string; Quantity: number; TotalCostMinor: bigint; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.TotalCostMinor < 0n) throw new AppError("STOCK_INVALID_DELTA", 400)
+  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000 || M.TotalCostMinor < 0n) throw new AppError("STOCK_INVALID_DELTA", 400)
+  const Inserted = await Tx.insert(StockMovements).values({
+    TenantId: M.TenantId, BranchId: M.BranchId, ProductId: M.VariantId, Delta: M.Quantity, Reason: M.Reason,
+    ReferenceType: M.ReferenceType, ReferenceId: M.ReferenceId, TotalCostMinor: M.TotalCostMinor, CreatedBy: M.UserId,
+  }).onConflictDoNothing().returning({ Id: StockMovements.Id })
+  if (Inserted.length === 0) throw new AppError("MOVEMENT_CONFLICT", 409)
   await Tx.execute(sql`
     INSERT INTO "StockLevels" ("TenantId", "BranchId", "ProductId", "Quantity", "ValueMinor")
     VALUES (${M.TenantId}, ${M.BranchId}, ${M.VariantId}, ${M.Quantity}, ${M.TotalCostMinor})
     ON CONFLICT ("TenantId", "BranchId", "ProductId") DO UPDATE
       SET "Quantity" = "StockLevels"."Quantity" + EXCLUDED."Quantity", "ValueMinor" = "StockLevels"."ValueMinor" + EXCLUDED."ValueMinor"`)
-  await Tx.insert(StockMovements).values({
-    TenantId: M.TenantId, BranchId: M.BranchId, ProductId: M.VariantId, Delta: M.Quantity, Reason: M.Reason,
-    ReferenceType: M.ReferenceType, ReferenceId: M.ReferenceId, TotalCostMinor: M.TotalCostMinor, CreatedBy: M.UserId,
-  })
 }
 ```
 
-`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost, and the unique movement index from `stock-ledger.md` still absorbs retries (check it before changing levels, as `MoveStock` does).
+`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost. The movement is inserted before the level changes, so the unique movement index from `stock-ledger.md` stops a retried document from moving stock or value twice; the caller's idempotency layer turns that `409 MOVEMENT_CONFLICT` into the first result.
 
 Other stacks: the same two-column (quantity, value) approach works in any SQL database; avoid ERP-style stored unit cost with four decimals unless the accountant requires it.
 
@@ -99,6 +102,7 @@ Other stacks: the same two-column (quantity, value) approach works in any SQL da
 - [ ] `[M]` 20 parallel single-unit sales: sum of issue costs equals the starting value minus the ending value.
 - [ ] `[S]` A transfer moves value at cost; company-wide value is unchanged by it.
 - [ ] `[S]` A customer return re-enters at the original sale's cost.
+- [ ] `[S]` After a month of mixed movements, the ledger's inventory account equals `SUM("ValueMinor")` and COGS equals the sum of issue costs.
 - [ ] `[A]` FIFO: a sale spanning two layers takes the old layer's remainder plus part of the new one.
 
 ## Pitfalls

@@ -1,6 +1,6 @@
 # BNPL providers at checkout
 
-- **Situation:** offering a buy-now-pay-later provider as a payment method (valU-style: valU, Sympl, souhoola, Aman, Contact and similar), "قسطها مع valU", the customer's approval and OTP happen at the provider, down payment, returns on a BNPL order, merchant fee deducted at settlement.
+- **Situation:** offering a buy-now-pay-later provider as a payment method (valU, Sympl, Souhoola, Aman, Contact and similar), "قسطها مع valU", the customer's approval and OTP happen at the provider, down payment, returns on a BNPL order, merchant fee deducted at settlement.
 - **Skip when:** we are the lender and own the schedule (`domains/fintech/installments.md`, `domains/fintech/credit-limits.md`). When the BNPL method sits inside a card gateway's hosted page, `domains/payments-egypt/gateway-checkout.md` is the base and this file adds only the BNPL differences.
 - **Decision:** a BNPL payment is a payment attempt whose provider owns the customer's schedule: our order is paid only on the verified provider confirmation for exactly the amount we asked (the full total, or the total minus a down payment we collected as its own attempt), and returns go back through the provider, never as cash to the customer. Eligibility minimums and maximums, excluded categories, tenors, down-payment rules, merchant discount rates and settlement lag are per-provider configuration rows confirmed with the owner's contract and the provider's current docs; names, codes and the response shape the project uses win, while server-side amounts, signature checks and idempotency stay absolute.
 
@@ -18,11 +18,11 @@
 
 - The amount comes from our order (`backend/data/money.md`); the browser chooses the method, never the amount, tenor or provider merchant id.
 - Eligibility is checked server-side from `BnplProviderConfigs (TenantId, Provider, MinMinor, MaxMinor, ExcludedCategoryIds, EffectiveFrom)`; an ineligible cart hides the method, and a direct call is `409 BNPL_NOT_ELIGIBLE`.
-- One `PaymentAttempts` row per BNPL try with `Method = 'Bnpl'` and `Provider`; at most one open BNPL attempt per order: partial unique `(OrderId) WHERE "Method" = 'Bnpl' AND "Status" = 'Pending'`.
-- Paid only when the verified confirmation's amount and currency equal the attempt amount and the provider status is final approved; the transition reuses the checkout one (`gateway-checkout.md`).
+- One `PaymentAttempts` row per BNPL try with `Method = 'Bnpl'` and `Provider`; at most one open BNPL attempt per order: partial unique `(TenantId, OrderId) WHERE "Method" = 'Bnpl' AND "Status" = 'Pending'`.
+- Paid only when the verified confirmation's amount and currency equal the attempt amount and the provider status is final approved; the transition reuses the checkout one (`domains/payments-egypt/gateway-checkout.md`).
 - The merchant fee is never subtracted from the order total; it is its own expense entry when the settlement arrives (`domains/fintech/reconciliation.md`).
 - Customer phone and national ID sent to the provider are the minimum it needs, never logged; the customer's OTP is entered at the provider, never through us.
-- Refunds use the provider's refund or cancel call with our refund row's idempotency key (`gateway-refunds-voids.md`); a partial refund the provider does not support goes to `NeedsReview`.
+- Refunds use the provider's refund or cancel call with our refund row's idempotency key (`domains/payments-egypt/gateway-refunds-voids.md`); a partial refund the provider does not support goes to `NeedsReview`.
 
 ### Standard — adds
 

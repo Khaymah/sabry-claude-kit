@@ -2,7 +2,7 @@
 
 - **Situation:** one product in several sizes, colours or materials, "مقاس وألوان", each combination with its own SKU, price, barcode, stock and image; "the customer ordered Red / M and we shipped Blue", duplicate combinations, SKU codes reused, a product with hundreds of combinations.
 - **Skip when:** restaurant items with modifiers and combos (`domains/restaurants/menu-modifiers.md`); or every product is sold in exactly one form and the owner confirms it will stay so.
-- **Decision:** the sellable unit is the variant, never the product: every product has at least one `ProductVariants` row (a default one when it has no options), and price, stock, barcode, cart lines and order lines all reference `VariantId`; a variant's option combination is stored as a canonical `OptionKey` with a unique index per product, so the same combination cannot exist twice.
+- **Decision:** the sellable unit is the variant, never the product: every product has at least one `ProductVariants` row (a default one when it has no options), and price, stock, barcode, cart lines and order lines all reference `VariantId`; a variant's option combination is stored as a canonical `OptionKey` with a unique index per product, so the same combination cannot exist twice. Codes, table names and option storage the project already uses win over these defaults.
 
 ## Levels
 
@@ -77,7 +77,7 @@ const SkuPattern = /^[A-Z0-9._-]{1,64}$/
 export async function CreateVariant(TenantId: string, ProductId: string, Input: { Sku: string; ValueIds: string[]; PriceMinor: bigint }) {
   const Sku = Input.Sku.trim().toUpperCase()
   const ValueIds = [...new Set(Input.ValueIds)].sort()
-  if (!SkuPattern.test(Sku) || ValueIds.length > 5 || Input.PriceMinor < 0n) throw new AppError("VARIANT_INVALID", 400)
+  if (!SkuPattern.test(Sku) || ValueIds.length > 5 || !ValueIds.every(IsUuid) || Input.PriceMinor < 0n) throw new AppError("VARIANT_INVALID", 400)
   return db.transaction(async (Tx) => {
     const Found = ValueIds.length === 0 ? [] : await Tx.select({ Id: OptionValues.Id, OptionId: OptionValues.OptionId })
       .from(OptionValues)

@@ -16,12 +16,13 @@
 
 ### Minimum — always, never cut
 
-- Authenticate with the normal `Authorization` header via `fetch` streaming; never put a token in the URL so `EventSource` can work (URLs land in logs and history).
+- Authenticate with the normal session (cookie or `Authorization` header) on a `fetch` streaming `POST`; never put a token in the URL so `EventSource` can work (URLs land in logs and history).
 - The route checks the conversation through the tenant and user filter before calling the model; another tenant's conversation id → `404`.
+- The tenant budget is reserved before the model call and settled when the row is finished (`ai/cost-limits.md`); over budget → `429 AI_BUDGET_EXCEEDED` before any row is created.
 - Client disconnect aborts the upstream model call (`AbortSignal`); tokens already used are still metered (`ai/cost-limits.md`).
 - A stream that ends without `done` is never shown or stored as a complete answer: the row becomes `Interrupted` with the partial text, and the UI says so with a retry button.
 - Streamed text is rendered as text or through the safe markdown renderer of `ai/prompt-injection.md`; never `innerHTML` of raw deltas.
-- Send `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and in Nginx `proxy_buffering off` plus `proxy_read_timeout` ≥ 120 s for the stream location; send a comment heartbeat every 15 s.
+- Send `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and in Nginx `proxy_buffering off` plus `proxy_read_timeout` ≥ 120 s for the stream location; send a comment heartbeat every 15 s, and raise Bun's `idleTimeout` (default 10 s, max 255) above it, or Bun closes the stream while the model is still thinking (`backend/api/realtime-sse.md`).
 
 ### Standard — adds
 
@@ -49,7 +50,8 @@
 | Attacker requests the stream or `GET /messages/:id` with another tenant's id | Tenant and user filter in the query → `404`, same as a missing id |
 | Behind Nginx or a CDN the answer arrives all at once at the end | Fixed by `X-Accel-Buffering: no` and `proxy_buffering off`; checked by a test that times the first byte |
 | Corporate proxy drops idle connections after 30 s while the model thinks | Heartbeat comment every 15 s keeps it open |
-| Model stops with `refusal` or the provider errors mid-stream | `error` event with a code; row `Failed`; partial text not presented as an answer |
+| Model stops with `refusal` | `error` event `LLM_REFUSED`; row `Failed`; partial text not presented as an answer |
+| Provider errors or the connection drops mid-stream | `error` event `STREAM_INTERRUPTED`; row `Interrupted` with the partial text and a retry button |
 | Partial markdown `` ```ts `` without a closing fence | Rendered as plain text until the fence closes; no broken layout |
 | Data at 100×: 2,000 concurrent streams on one instance | Each stream holds only its buffer (no DB connection while streaming; one write at the end); per-user cap 2; beyond the instance cap new streams get `429 STREAM_LIMIT` |
 | Message text grows to 30,000 characters | Client appends to a text node per frame instead of re-parsing the whole markdown each delta; full parse at `done` |
@@ -69,9 +71,13 @@ App.post("/conversations/:Id/reply", RequireAuth, async (C) => {
     where: and(eq(Conversations.TenantId, TenantId), eq(Conversations.UserId, UserId), eq(Conversations.Id, ConversationId)),
   })
   if (!Convo) throw new AppError("NOT_FOUND", 404)
+  await ReserveBudget(TenantId, CurrentPeriod(), 4_000, await PlanLimit(TenantId))
   const [Msg] = await db.insert(Messages).values({ TenantId, ConversationId, Role: "assistant", Status: "Streaming", Text: "" })
     .onConflictDoNothing().returning({ Id: Messages.Id })
-  if (!Msg) throw new AppError("STREAM_ACTIVE", 409)
+  if (!Msg) {
+    await SettleBudget(TenantId, CurrentPeriod(), 4_000, 0)
+    throw new AppError("STREAM_ACTIVE", 409)
+  }
   const History = await LoadHistory(TenantId, ConversationId, Body.Text)
 
   C.header("X-Accel-Buffering", "no")
@@ -97,7 +103,7 @@ App.post("/conversations/:Id/reply", RequireAuth, async (C) => {
 })
 ```
 
-`FinishMessage` runs `UPDATE "Messages" SET … WHERE "TenantId" = $1 AND "Id" = $2 AND "Status" = 'Streaming'`, so a late writer cannot overwrite a finished row. Index: `CREATE UNIQUE INDEX "MessagesOneStreaming" ON "Messages" ("TenantId", "ConversationId") WHERE "Status" = 'Streaming'`. A sweeper job marks rows still `Streaming` after 10 minutes as `Interrupted` (server crash). Usage metering of an aborted stream uses the estimate rule of `ai/cost-limits.md`.
+`FinishMessage` runs `UPDATE "Messages" SET … WHERE "TenantId" = $1 AND "Id" = $2 AND "Status" = 'Streaming'`, so a late writer cannot overwrite a finished row, and settles the budget reservation with the actual usage. Index: `CREATE UNIQUE INDEX "MessagesOneStreaming" ON "Messages" ("TenantId", "ConversationId") WHERE "Status" = 'Streaming'`. A sweeper job marks rows still `Streaming` after 10 minutes as `Interrupted` (server crash). Usage metering of an aborted stream uses the estimate rule of `ai/cost-limits.md`.
 
 Other stacks: Next.js route handlers return a `ReadableStream` with the same events; Fastify uses `reply.raw` with the same headers. On the client, `fetch` + `response.body.getReader()` + an SSE line parser, never `EventSource` with a token in the query.
 

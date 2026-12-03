@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- At the edge, strip bidi control and invisible characters (`U+200B–U+200F`, `U+202A–U+202E`, `U+2066–U+2069`, `U+FEFF`, tatweel `ـ` only for matching) and reject input over the length cap in code points (default 4,000) with `413 INPUT_TOO_LONG`; never count bytes.
-- Keep the original text for storage, display and the prompt. Normalised text (`NormalizeArabic` from `domains/egypt/arabic-text-search.md`) is used for search, dedupe keys, cache keys and tool lookups only; never write the normalised form back over what the user typed.
+- At the edge, strip bidi control and invisible characters (`U+200B–U+200F`, `U+061C`, `U+202A–U+202E`, `U+2066–U+2069`, `U+FEFF`; tatweel is removed only in the matching key, not here) and reject input over the length cap in code points (default 4,000) with `413 INPUT_TOO_LONG`; never count bytes.
+- Keep the original text for storage, display and the prompt. Normalised text comes from the project's one normalisation function (the current `NameKeyV2` of `domains/egypt/arabic-text-search.md`, with its SQL twin) and is used for search, dedupe keys, cache keys and tool lookups only; no feature writes its own fold; never write the normalised form back over what the user typed.
 - Digits: Arabic-Indic (`٠-٩`) and Persian (`۰-۹`) digits are mapped to `0-9` before any id, phone, amount or order-number lookup; the answer shows digits in the tenant's display setting.
 - The reply language is decided in code before the call (`DetectScript`: share of Arabic letters vs Latin letters; Franco = Latin letters with Arabizi digits `2 3 5 7 8 9` inside words) and passed in the system prompt as one instruction; the model does not choose it.
 - Budgets and `max_tokens` use measured tokens: Arabic costs more tokens than the same English text (`ai/cost-limits.md`).
@@ -48,14 +48,14 @@
 | 4,001 code points of Arabic (≈ 8,000 bytes) | `413 INPUT_TOO_LONG`; the limit is in code points, so Arabic is not cut at half the English length |
 | Mixed line `السعر 150 EGP للقطعة` shown in the UI | Rendered with `dir="auto"`; number and currency stay in reading order |
 | Customer looks up an order number from another tenant | The lookup runs with the session tenant; "not found", same text as a missing number |
-| Data at 100×: 2M stored messages need a normalised key after a function change | Backfill in batches of 5,000 by primary key in a job, using the SQL twin of `NormalizeArabic`; no table rewrite in one transaction (`backend/data/migrations.md`) |
+| Data at 100×: 2M stored messages need a normalised key after a function change | Backfill in batches of 5,000 by primary key in a job, into a new plain `NameKeyV3` column using the SQL twin of the function; no generated column or table rewrite under lock (`domains/egypt/arabic-text-search.md`) |
 | Twice / parallel: the same message is detected twice (retry, two workers) | `DetectScript` is a pure function of the text, so both give the same language; no model call decides it |
 | Persian keyboard `ي`/`ك` variants (`ی`, `ک`) in a name lookup | Folded by the normalisation function for matching; original kept for display |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const ControlChars = /[​-‏‪-‮⁦-⁩﻿]/g
+const ControlChars = /[\u200B-\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]/g
 const ArabicLetter = /[ء-يٱ-ۓ]/g
 const LatinLetter = /[A-Za-z]/g
 const FrancoWord = /\b[a-z]*[2356789][a-z]+\b/i

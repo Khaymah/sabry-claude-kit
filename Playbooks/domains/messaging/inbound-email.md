@@ -16,11 +16,11 @@
 
 ### Minimum — always, never cut
 
-- The webhook checks the provider's signature or basic-auth secret on the raw bytes before anything else; failure → `401`, nothing stored.
+- The webhook checks the provider's signature or basic-auth secret on the raw bytes before anything else, with a constant-time compare and the provider's timestamp window (`security/incoming-webhook-verification.md`); failure → `401`, nothing stored.
 - `From` is a claim, not an identity: an email never performs a privileged action (close, refund, approve) unless the reply token matches and the sender is that thread's participant.
 - The tenant and thread come only from our `ReplyTokens` row (random 128-bit token, stored with `TenantId` and `ThreadId`) or our own `Message-ID` in `In-Reply-To`; a token that matches nothing creates a new thread only for the address it was sent to, never attaches elsewhere.
-- Size caps at the edge: request ≤ 30 MB → else `413`; at most 20 attachments, each through `backend/files/uploads.md` type checks; blocked types (`.exe`, `.js`, `.scr`) are dropped and noted on the message.
-- HTML bodies are sanitised with an allowlist before storage or display; remote images are not loaded by default.
+- Size caps at the edge: request ≤ 30 MB (Nginx `client_max_body_size` and Hono `bodyLimit`, checked before the body is read) → else `413`; at most 20 attachments of ≤ 10 MB each, each through `backend/files/uploads.md` byte-level type checks and malware scanning before an agent can download it; blocked types (`.exe`, `.js`, `.scr`, macro Office files) are dropped and noted on the message.
+- Content is untrusted: HTML bodies go through the one sanitiser of `security/xss-user-content.md` before storage or display; remote images are not loaded by default; the server never fetches, previews or follows a link from an email (no auto-confirm, no unfurl), and links render with `rel="noopener noreferrer nofollow"`.
 
 ### Standard — adds
 
@@ -46,7 +46,7 @@
 | Out-of-office reply to our notification | Stored with `IsAutoReply = true`; thread not reopened, no acknowledgement sent, no loop |
 | Our own notification bounces back into the inbound address | `X-Loop` or our `Message-ID` domain detected → dropped and logged once |
 | Webhook with a bad signature | `401`; no row, no storage write, nothing logged except the provider id and reason |
-| 32 MB message, or 45 attachments | `413` from the webhook; under the cap but over 20 attachments → first 20 kept, the rest listed as dropped |
+| 32 MB message, or 45 attachments, or one 15 MB attachment | `413 PAYLOAD_TOO_LARGE` from the webhook before the body is read; under the cap but over 20 attachments or over 10 MB each → those dropped and listed on the message |
 | Arabic subject `=?windows-1256?B?…?=` and body in `windows-1256` | Decoded to UTF-8; no mojibake; search finds the Arabic words (`domains/egypt/arabic-text-search.md`) |
 | HTML body with `<script>` and a 1×1 tracking pixel | Script removed by the sanitiser, pixel not fetched; display shows text and safe tags only |
 | Customer replies from a different address than the thread's | Attached to the thread by token but flagged "different sender"; no privileged action |
@@ -56,9 +56,10 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-App.post("/webhooks/inbound-email", async (C) => {
+const TooLarge = (C: Context) => C.json({ Code: "PAYLOAD_TOO_LARGE" }, 413)
+
+App.post("/webhooks/inbound-email", bodyLimit({ maxSize: 30 * 1024 * 1024, onError: TooLarge }), async (C) => {
   const Raw = new Uint8Array(await C.req.arrayBuffer())
-  if (Raw.byteLength > 30_000_000) return C.json({ Code: "PAYLOAD_TOO_LARGE" }, 413)
   if (!VerifyInboundSignature(Raw, C.req.header())) return C.json({ Code: "INVALID_SIGNATURE" }, 401)
   const Id = crypto.randomUUID()
   const StorageKey = `inbound/${new Date().toISOString().slice(0, 10)}/${Id}.eml`
@@ -81,12 +82,12 @@ export async function ParseInbound(InboundEmailId: string) {
     FromAddress: Mail.from?.address ?? "", Body: StripQuoted(Mail.text ?? HtmlToText(Mail.html ?? "")),
     Html: SanitizeHtml(Mail.html ?? ""), IsAutoReply: IsAutoReply(Mail.headers), Verified: Route.SenderIsParticipant,
   }).onConflictDoNothing({ target: [ThreadMessages.TenantId, ThreadMessages.MessageIdHeader] }).returning({ Id: ThreadMessages.Id })
-  if (Saved) await SaveAttachments(Route.TenantId, Saved.Id, Mail.attachments.slice(0, 20))
+  if (Saved) await SaveAttachments(Route.TenantId, Saved.Id, Mail.attachments.slice(0, 20).filter((A) => A.content.byteLength <= 10 * 1024 * 1024))
   await MarkInbound(InboundEmailId, "Processed", Route.TenantId)
 }
 ```
 
-`InboundEmails` is a platform intake table: the tenant is unknown until routing, so its `TenantId` is set by `MarkInbound` and every later row is tenant-scoped. `ResolveRoute` looks up `ReplyTokens` by token and recipient domain, then our `Message-ID`s, and creates a new thread when neither matches; it never reads the subject.
+`bodyLimit` comes from `hono/body-limit`. `SaveAttachments` sends each file through the upload pipeline (type by bytes, scan job, `Pending` until clean). `InboundEmails` is a platform intake table: the tenant is unknown until routing, so its `TenantId` is set by `MarkInbound` and every later row is tenant-scoped. `ResolveRoute` looks up `ReplyTokens` by token and recipient domain, then our `Message-ID`s, and creates a new thread when neither matches; it never reads the subject.
 
 Other stacks: `mailparser` (Node) or Python `email` parse the same MIME; SES writes raw mail to S3 and sends SNS, which maps to the same storage-then-job flow.
 

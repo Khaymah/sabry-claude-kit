@@ -26,7 +26,7 @@
 
 - `Boms(Id, TenantId, ProductVariantId, Version, Status)`; one `Active` version per product (partial unique index `WHERE "Status" = 'Active'`); editing creates a new version.
 - Production order: `Draft → Released → Completed` (plus `Cancelled`) by guarded updates; release copies the BOM lines into `ProductionOrderLines`, so later BOM edits never change an open order.
-- Completing `n` units: `Consumption` movements for each component (`QuantityPerUnit × n` plus planned scrap) and one `Production` movement of `n` for the output, all with `ReferenceType = 'ProductionOrder'`, in one transaction; any component short → `409 OUT_OF_STOCK`, whole completion rolled back.
+- Completing `n` units: `Consumption` movements for each component (`QuantityPerUnit × n` plus planned scrap) each with `ReferenceType = 'ProductionOrderLine'` (its own line id, so the unique movement key never collides), and one `Production` movement of `n` for the output with `ReferenceType = 'ProductionOrder'`, in one transaction; any component short → `409 OUT_OF_STOCK`, whole completion rolled back.
 - The output's unit cost = consumed components' cost (from valuation, `domains/inventory/inventory-valuation.md`) + configured labour/overhead per unit, divided by good units produced; stored on the production movement.
 - Actual output below planned (yield loss) is entered as a number; the variance is recorded, never hidden by inflating component consumption.
 
@@ -49,7 +49,7 @@
 | Planned 100, 97 good units produced | Output 97, components consumed for 100 plus planned scrap; yield variance 3 recorded; unit cost spread over 97 |
 | Production order id of another tenant, or component of another tenant in a BOM save | `404`; nothing saved |
 | `QuantityPerUnit` 0, negative, fractional, or a BOM of 5,000 lines | `400 BOM_INVALID` at the edge (default cap 500 lines) |
-| Data at 100× (catalog page of 500 bundles with 4 components each) | One grouped query: `MIN(("Quantity" - "Reserved") / "QuantityPerUnit")` per bundle, joined on `(TenantId, BomId)`, `inArray` over the page's bundle ids |
+| Data at 100× (catalog page of 500 bundles with 4 components each) | One grouped query: `MIN(GREATEST(COALESCE("Quantity" - "Reserved", 0), 0) / "QuantityPerUnit")` per bundle (integer division floors), `BomLines` `LEFT JOIN` `StockLevels` so a component with no stock row gives 0, indexed `(TenantId, BomId)`, `inArray` over the page's bundle ids (max 100 per page) |
 | Twice / parallel: two orders for bundles that share the last units of component A | Guarded decrements in id order: one bundle sale succeeds, the other `409 OUT_OF_STOCK`; no deadlock |
 | Twice / parallel: "Complete" pressed twice on one production order | Guarded `Released → Completed`: the second gets `409 ORDER_NOT_RELEASED`, no second consumption |
 
@@ -57,7 +57,7 @@
 
 ```ts
 export async function CompleteProduction(Ctx: { TenantId: string; UserId: string }, OrderId: string, GoodUnits: number) {
-  if (!Number.isSafeInteger(GoodUnits) || GoodUnits < 0) throw new AppError("PRODUCTION_INVALID", 400)
+  if (!Number.isSafeInteger(GoodUnits) || GoodUnits < 0 || GoodUnits > 10_000_000) throw new AppError("PRODUCTION_INVALID", 400)
   return db.transaction(async (Tx) => {
     const [Order] = await Tx.update(ProductionOrders).set({ Status: "Completed", GoodUnits })
       .where(and(eq(ProductionOrders.TenantId, Ctx.TenantId), eq(ProductionOrders.Id, OrderId), eq(ProductionOrders.Status, "Released")))
@@ -74,18 +74,18 @@ export async function CompleteProduction(Ctx: { TenantId: string; UserId: string
     let CostMinor = Order.OverheadPerUnitMinor * BigInt(Order.PlannedQuantity)
     for (const L of Lines) {
       const Qty = L.QuantityPerUnit * Order.PlannedQuantity + L.PlannedScrap
-      const Issued = await IssueAtCost(Tx, { TenantId: Ctx.TenantId, BranchId: Order.BranchId, ProductId: L.ComponentVariantId, Quantity: Qty, Reason: "Consumption", ReferenceType: "ProductionOrder", ReferenceId: `${OrderId}:${L.Id}`, UserId: Ctx.UserId })
+      const Issued = await IssueAtAverage(Tx, { TenantId: Ctx.TenantId, BranchId: Order.BranchId, VariantId: L.ComponentVariantId, Quantity: Qty, Reason: "Consumption", ReferenceType: "ProductionOrderLine", ReferenceId: L.Id, UserId: Ctx.UserId })
       CostMinor += Issued.TotalCostMinor
     }
     if (GoodUnits > 0) {
-      await ReceiveAtCost(Tx, { TenantId: Ctx.TenantId, BranchId: Order.BranchId, ProductId: Order.OutputVariantId, Quantity: GoodUnits, TotalCostMinor: CostMinor, Reason: "Production", ReferenceType: "ProductionOrder", ReferenceId: OrderId, UserId: Ctx.UserId })
+      await ReceiveAtCost(Tx, { TenantId: Ctx.TenantId, BranchId: Order.BranchId, VariantId: Order.OutputVariantId, Quantity: GoodUnits, TotalCostMinor: CostMinor, Reason: "Production", ReferenceType: "ProductionOrder", ReferenceId: OrderId, UserId: Ctx.UserId })
     }
     return { GoodUnits, CostMinor }
   })
 }
 ```
 
-`IssueAtCost` is the guarded stock decrement plus the valuation step (`IssueAtAverage` in `inventory-valuation.md`) and throws `409 OUT_OF_STOCK`, which rolls back the status change too. Zero good units writes off the whole consumption as a production loss (posting per the accountant).
+`IssueAtAverage` and `ReceiveAtCost` are the valuation functions of `inventory-valuation.md` (row lock, cost on the movement); a shortfall throws `409 OUT_OF_STOCK`, which rolls back the status change too. Lines are issued in component-id order, one locked row each; the 500-line BOM cap bounds the round trips. Zero good units writes off the whole consumption as a production loss (posting per the accountant).
 
 Other stacks: same transaction shape; an ERP's work-order API replaces this only if it also owns the stock.
 

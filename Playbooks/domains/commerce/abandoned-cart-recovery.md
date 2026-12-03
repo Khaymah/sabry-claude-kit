@@ -55,7 +55,7 @@
 
 ```ts
 export async function QueueDueReminders(TenantId: string, Step: number, Delay: number, Now: Date, After: { At: Date; Id: string } | null) {
-  if (!Number.isSafeInteger(Step) || Step < 1 || Step > 3) throw new AppError("REMINDER_STEP_INVALID", 400)
+  if (!Number.isSafeInteger(Step) || Step < 1 || Step > 3 || !Number.isSafeInteger(Delay) || Delay < 60_000) throw new AppError("REMINDER_STEP_INVALID", 400)
   const Cutoff = new Date(Now.getTime() - Delay)
   return db.transaction(async (Tx) => {
     const Due = await Tx.select({ Id: Carts.Id, ContactId: Carts.ContactId, LastActivityAt: Carts.LastActivityAt })
@@ -63,7 +63,8 @@ export async function QueueDueReminders(TenantId: string, Step: number, Delay: n
       .where(and(
         eq(Carts.TenantId, TenantId), eq(Carts.Status, "Open"), isNotNull(Carts.ContactId), lte(Carts.LastActivityAt, Cutoff),
         After ? or(gt(Carts.LastActivityAt, After.At), and(eq(Carts.LastActivityAt, After.At), gt(Carts.Id, After.Id))) : undefined,
-        Step > 1 ? sql`EXISTS (SELECT 1 FROM "CartReminders" R WHERE R."TenantId" = ${TenantId} AND R."CartId" = ${Carts.Id} AND R."Step" = ${Step - 1})` : undefined))
+        sql`EXISTS (SELECT 1 FROM "MarketingConsents" K WHERE K."TenantId" = ${TenantId} AND K."ContactId" = ${Carts.ContactId} AND K."Category" = 'CartReminder' AND K."Enabled")`,
+        Step > 1 ? sql`EXISTS (SELECT 1 FROM "CartReminders" R WHERE R."TenantId" = ${TenantId} AND R."CartId" = ${Carts.Id} AND R."Step" = ${Step - 1} AND R."Status" IN ('Sent', 'Skipped'))` : undefined))
       .orderBy(Carts.LastActivityAt, Carts.Id)
       .limit(500)
     if (Due.length === 0) return null
@@ -81,7 +82,7 @@ export async function QueueDueReminders(TenantId: string, Step: number, Delay: n
 }
 ```
 
-The sender loads the reminder, runs the pre-send checks (cart open with lines, no newer order for the contact, consent, quiet hours) in one query, then calls the channel and marks the row `Sent` or `Skipped`. The returned cursor feeds the next batch.
+Consent is filtered at selection and checked again at send time (`MarketingConsents` of `backend/workflows/notification-preferences.md`, any channel at selection, the exact channel at send). The sender loads the reminder, runs the pre-send checks (cart open with lines, no newer order for the contact, consent for that channel, quiet hours) in one query, then calls the channel and marks the row `Sent` or `Skipped`. The returned cursor feeds the next batch.
 
 Other stacks: with pg-boss, a `singletonKey` per cart dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive`; the unique `(TenantId, CartId, Step)` row is the real guard.
 

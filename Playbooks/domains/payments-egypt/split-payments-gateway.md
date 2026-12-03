@@ -19,7 +19,7 @@
 - `VendorProviderAccounts (TenantId, VendorId, Provider, SubMerchantId, Status)` unique `(TenantId, VendorId, Provider)`; only `Active` accounts (verified by the provider and approved in `domains/marketplace/vendor-onboarding.md`) receive splits.
 - A cart with a vendor that has no active sub-account fails before any provider call with `409 VENDOR_NOT_PAYABLE` (default code), unless the owner chose platform collection for such vendors.
 - Splits come from stored rows only: each vendor order's total minus its commission goes to the vendor; the platform gets the rest, including every rounding remainder. Integer minor units (`backend/data/money.md`).
-- `PaymentSplits (TenantId, PaymentAttemptId, VendorOrderId, Recipient, SubMerchantId, AmountMinor)`; the insert function asserts `SUM = attempt amount` and a test pins it.
+- `PaymentSplits (TenantId, PaymentAttemptId, VendorOrderId, Recipient, SubMerchantId, AmountMinor)` unique `(TenantId, PaymentAttemptId, VendorOrderId) NULLS NOT DISTINCT` (the platform row has no vendor order), so building twice for one attempt fails instead of doubling; the insert function asserts `SUM = attempt amount` and a test pins it.
 - Vendor ids, sub-merchant ids and amounts in the request body are ignored.
 - The callback is verified and applied like any checkout (`gateway-checkout.md`); then the provider's reported split is compared to ours. A difference does not unpay the order: it sets `SplitMismatch`, alerts finance, and the vendor ledger records the provider's figure.
 - Each vendor order stores `SettlementMode` (`ProviderSplit` or `Platform`); payout runs skip `ProviderSplit` money so a vendor is never paid twice.
@@ -63,6 +63,7 @@ export async function BuildSplits(Tx: TTx, TenantId: string, AttemptId: string, 
   if (!Attempt) throw new AppError("ATTEMPT_NOT_FOUND", 404)
   const Parts = await Tx.select({ VendorOrderId: VendorOrders.Id, VendorId: VendorOrders.VendorId, TotalMinor: VendorOrders.TotalMinor, CommissionMinor: VendorOrders.CommissionMinor })
     .from(VendorOrders).where(and(eq(VendorOrders.TenantId, TenantId), eq(VendorOrders.OrderId, Attempt.OrderId))).orderBy(VendorOrders.Id)
+  if (!Parts.length) throw new AppError("ORDER_EMPTY", 409)
   if (Parts.length + 1 > MaxSplits) throw new AppError("TOO_MANY_SPLITS", 409)
   const Accounts = await Tx.select().from(VendorProviderAccounts)
     .where(and(eq(VendorProviderAccounts.TenantId, TenantId), eq(VendorProviderAccounts.Provider, Provider), eq(VendorProviderAccounts.Status, "Active"), inArray(VendorProviderAccounts.VendorId, Parts.map((P) => P.VendorId))))
@@ -78,7 +79,7 @@ export async function BuildSplits(Tx: TTx, TenantId: string, AttemptId: string, 
 }
 ```
 
-`Parts.length` is 0 for an empty cart and `inArray` then matches nothing safely. The platform row takes the remainder, so the sum equals the attempt amount by construction; the provider intention is created after commit from these rows.
+The empty-order guard runs before `inArray`, so it never receives an empty list. The platform row takes the remainder, so the sum equals the attempt amount by construction; the provider intention is created after commit from these rows.
 
 ## Verify
 

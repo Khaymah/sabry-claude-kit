@@ -32,7 +32,7 @@
 - `OnFailure=notify-failure@%n.service` sends one message when the start limit is hit or a oneshot fails.
 - Sandboxing: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `ReadWritePaths=/srv/app/shared`, empty `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`.
 - `LimitNOFILE=65536`; the default soft limit of 1024 sockets is reached by a few hundred websockets plus the DB pool.
-- `deploy` gets passwordless sudo only for `systemctl restart|stop|start app@*` and `app-worker` in a `sudoers.d` file checked with `visudo -cf`.
+- `deploy` gets passwordless sudo only for `systemctl restart|stop|start` of the named units (`app@3000`, `app@3001`, `app-worker`) in a `sudoers.d` file checked with `visudo -cf`. Never `app@*`: a sudoers `*` also matches spaces, so `systemctl stop app@x ssh postgresql` would pass.
 - PM2 (existing servers only): an `ecosystem.config.cjs` in the repo, `pm2 startup systemd -u app --hp /srv/app`, `pm2 save` after every change, `max_memory_restart`, `kill_timeout` above the drain deadline, and `pm2-logrotate` installed, because PM2 writes its own unbounded log files under `~/.pm2/logs`.
 
 ### Advanced — adds
@@ -102,7 +102,7 @@ ExecStart=/usr/local/bin/notify "%H: %i failed, see journalctl -u %i -n 50"
 
 ```bash
 cat > /etc/sudoers.d/91-deploy-app <<'CONF'
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@*, /usr/bin/systemctl stop app@*, /usr/bin/systemctl start app@*, /usr/bin/systemctl restart app-worker
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@3000, /usr/bin/systemctl restart app@3001, /usr/bin/systemctl stop app@3000, /usr/bin/systemctl stop app@3001, /usr/bin/systemctl start app@3000, /usr/bin/systemctl start app@3001, /usr/bin/systemctl restart app-worker
 CONF
 visudo -cf /etc/sudoers.d/91-deploy-app && chmod 440 /etc/sudoers.d/91-deploy-app
 ```

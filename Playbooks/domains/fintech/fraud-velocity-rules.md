@@ -31,7 +31,7 @@
 - `Review` holds the money (wallet hold or authorisation, `domains/fintech/wallets.md`) with an expiry; a reviewer approves or declines; expiry declines and releases. Approving after expiry is `409 REVIEW_EXPIRED`.
 - Rules run in a fixed order, each a pure function of the attempt and the counter snapshot; the first `Block` stops evaluation.
 - A new rules version runs in shadow mode first: evaluated and recorded, not enforced.
-- Sliding windows are sums of hourly buckets (for example the last 24) so a burst split at midnight is still caught.
+- Sliding windows are sums of hourly buckets (for example the last 24) so a burst split at midnight is still caught: the closed past buckets are summed first, and only the current hour's row is bumped, with that sum inside its conditional `WHERE`.
 
 ### Advanced — adds
 
@@ -52,32 +52,37 @@
 | Reviewer approves a transfer whose hold expired | `409 REVIEW_EXPIRED`; the money was already released |
 | Risk staff of tenant B reads tenant A's block list or decision | `404`; every query carries `TenantId` |
 | Rules changed at noon | Decisions keep the version they ran with; earlier decisions are not re-evaluated |
-| Data at 100×: 2,000 attempts a second | One upsert per dimension on a unique key, all in the attempt's transaction; hot keys are per customer or card, not per table |
-| Twice / parallel: two transfers that are each under the daily limit but over it together | Both bump the counter with `Amount + $x <= Limit` in the upsert's `WHERE`; the second fails with `422 PAYMENT_DECLINED` |
+| Data at 100×: 2,000 attempts a second | Per dimension one read of at most 23 past hourly rows and one upsert, both on the unique `(TenantId, Dimension, KeyHash, WindowStart)` index, in the attempt's transaction; rows older than the longest window are deleted daily in batches of 10,000; hot keys are per customer or card, not per table |
+| Twice / parallel: two transfers that are each under the daily limit but over it together | Both bump the current hour's row with past buckets + row + amount `<= Limit` in the upsert's `WHERE`; the second waits on the row lock, fails the check and gets `422 PAYMENT_DECLINED` |
 | Existing customers when the rules go live | Counters start empty; nothing is backfilled; block lists start from the owner's list |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function BumpCounter(Tx: TTx, TenantId: string, Dimension: string, KeyHash: string, WindowStart: Date, Amount: bigint, MaxCount: number, MaxAmount: bigint) {
+export async function BumpCounter(Tx: TTx, TenantId: string, Dimension: string, KeyHash: string, Hour: Date, WindowHours: number, Amount: bigint, MaxCount: number, MaxAmount: bigint) {
+  const Key = and(eq(RiskCounters.TenantId, TenantId), eq(RiskCounters.Dimension, Dimension), eq(RiskCounters.KeyHash, KeyHash))
+  const [Prior] = await Tx.select({ Count: sql<number>`COALESCE(SUM(${RiskCounters.Count}), 0)::int`, Amount: sql<string>`COALESCE(SUM(${RiskCounters.AmountMinor}), 0)` })
+    .from(RiskCounters).where(and(Key, gte(RiskCounters.WindowStart, new Date(Hour.getTime() - (WindowHours - 1) * 3_600_000)), lt(RiskCounters.WindowStart, Hour)))
+  const PriorAmount = BigInt(Prior.Amount)
+  if (Prior.Count + 1 > MaxCount || PriorAmount + Amount > MaxAmount) return false
   const Rows = await Tx.insert(RiskCounters)
-    .values({ TenantId, Dimension, KeyHash, WindowStart, Count: 1, AmountMinor: Amount })
+    .values({ TenantId, Dimension, KeyHash, WindowStart: Hour, Count: 1, AmountMinor: Amount })
     .onConflictDoUpdate({
       target: [RiskCounters.TenantId, RiskCounters.Dimension, RiskCounters.KeyHash, RiskCounters.WindowStart],
       set: { Count: sql`${RiskCounters.Count} + 1`, AmountMinor: sql`${RiskCounters.AmountMinor} + ${Amount}` },
-      setWhere: sql`${RiskCounters.Count} + 1 <= ${MaxCount} AND ${RiskCounters.AmountMinor} + ${Amount} <= ${MaxAmount}`,
+      setWhere: sql`${RiskCounters.Count} + 1 + ${Prior.Count} <= ${MaxCount} AND ${RiskCounters.AmountMinor} + ${Amount} + ${PriorAmount} <= ${MaxAmount}`,
     })
     .returning({ Count: RiskCounters.Count })
-  return Rows.length > 0 && Amount <= MaxAmount
+  return Rows.length > 0
 }
 
 export async function EvaluateTransfer(Tx: TTx, Ctx: TRiskContext, Rules: TRuleSet): Promise<TRiskResult> {
   const Blocked = await Tx.select({ Id: BlockList.Id }).from(BlockList)
-    .where(and(eq(BlockList.TenantId, Ctx.TenantId), inArray(BlockList.KeyHash, Ctx.KeyHashes), gt(BlockList.ExpiresAt, Ctx.Now))).limit(1)
+    .where(and(eq(BlockList.TenantId, Ctx.TenantId), inArray(BlockList.KeyHash, Ctx.KeyHashes), or(isNull(BlockList.ExpiresAt), gt(BlockList.ExpiresAt, Ctx.Now)))).limit(1)
   if (Blocked.length) return { Decision: "Block", RuleIds: ["BlockList"], Version: Rules.Version }
   const Hour = new Date(Math.floor(Ctx.Now.getTime() / 3_600_000) * 3_600_000)
   for (const Rule of Rules.Velocity) {
-    const Ok = await BumpCounter(Tx, Ctx.TenantId, Rule.Dimension, Ctx.Keys[Rule.Dimension], Hour, Ctx.AmountMinor, Rule.MaxCount, Rule.MaxAmountMinor)
+    const Ok = await BumpCounter(Tx, Ctx.TenantId, Rule.Dimension, Ctx.Keys[Rule.Dimension], Hour, Rule.WindowHours, Ctx.AmountMinor, Rule.MaxCount, Rule.MaxAmountMinor)
     if (!Ok) return { Decision: Rule.OnExceed, RuleIds: [Rule.Id], Version: Rules.Version }
   }
   if (Ctx.BeneficiaryAgeMs < Rules.NewBeneficiaryMs && Ctx.AmountMinor > Rules.NewBeneficiaryMaxMinor) {

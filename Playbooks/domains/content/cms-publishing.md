@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Public queries select only rows with a `PublishedRevisionId` and `Status = 'Published'`; drafts are never reachable by a public URL or API.
-- Rich-text HTML is sanitised on save with an allowlist (no `script`, `iframe` except allowed embeds, `on*` attributes, `javascript:` URLs); render the sanitised copy.
+- Rich-text HTML is sanitised on save by the one sanitiser of `security/xss-user-content.md` (allowlist, no `script`, `on*` attributes or `javascript:` URLs; embeds only as a stored provider + video id rendered by our own template); render the sanitised copy.
 - Slugs: Unicode NFC, Arabic diacritics and tatweel removed, every run of non-letters/digits becomes `-`, trimmed, at most 80 characters; an empty result falls back to `post-<first 8 of Id>`.
 - Slug unique index `(TenantId, Language, Slug)`; a conflict appends `-2`, `-3` in a retry loop, never a check-then-insert.
 - Admin routes load posts through the tenant filter; another tenant's post id → `404`.
@@ -28,7 +28,7 @@
 - Publish: guarded transaction that inserts the revision, sets `PublishedRevisionId`, and sets `PublishedAt` only the first time (republishing keeps the original date unless the editor asks).
 - Scheduling: the editor's local time is converted in the tenant zone (`Africa/Cairo` default, DST-aware) to a UTC instant; the snapshot revision is what goes live, and later draft edits need a new schedule.
 - A minute job (`backend/workflows/scheduled-jobs.md`) publishes rows with `PublishAt <= now()` using `FOR UPDATE SKIP LOCKED`; overdue posts after downtime publish once on the next run with `PublishedAt = PublishAt`.
-- Changing a published slug writes the old slug to `SlugRedirects`; existing redirects to the old slug are repointed to the new one, so chains never exceed one hop; a new post taking an old slug deletes that redirect.
+- Changing a published slug writes the old slug to `SlugRedirects(TenantId, Language, OldSlug, PostId)`, unique on the first three; the redirect target is built from the post's current slug, never a stored URL, so it can never point off-site (`security/open-redirect.md`); existing redirects to the old slug are repointed to the new one, so chains never exceed one hop; a new post taking an old slug deletes that redirect.
 - Unpublish clears `PublishedRevisionId`; the public URL returns `404`, the sitemap and cache are refreshed (`frontend/seo-technical.md`).
 - Preview links carry a signed token (post id, revision, expiry 1 hour) and send `noindex`.
 
@@ -59,7 +59,7 @@
 ```ts
 export function Slugify(Title: string, Id: string) {
   const Slug = Title.normalize("NFC")
-    .replace(/[ً-ٰٟـ]/g, "")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "")

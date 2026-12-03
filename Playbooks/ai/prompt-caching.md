@@ -27,7 +27,7 @@
 - Breakpoint layout (max 4): after tools + system (shared by all tenants), after the per-tenant block (policies, catalogue extract), and on the last history message in a chat or agent loop, so each turn reads the previous turn's prefix.
 - Prompts live in versioned files; a prompt change is deployed knowing it cold-starts the cache once.
 - Changing model, effort level or thinking settings mid-conversation invalidates the cache (caches are per model); route by feature, not per turn, and use mid-conversation system messages instead of editing `system` for instructions that change during a chat.
-- Alert when a feature's hit rate (`cache_read / (cache_read + input)`) drops below its 7-day level by half (`quality/observability/alerting.md`).
+- Alert when a feature's hit rate (`cache_read / (cache_read + cache_creation + input)`) drops below its 7-day level by half (`quality/observability/alerting.md`).
 
 ### Advanced — adds
 
@@ -69,7 +69,7 @@ export function BuildRequest(Feature: TFeature, TenantBlock: string, History: An
     tools: Tools,
     system: [
       { type: "text", text: Feature.SystemPrompt, cache_control: { type: "ephemeral" } },
-      { type: "text", text: TenantBlock, cache_control: { type: "ephemeral" } },
+      ...(TenantBlock ? [{ type: "text" as const, text: TenantBlock, cache_control: { type: "ephemeral" as const } }] : []),
     ],
     messages: [...CachedHistory, { role: "user", content: `${UserText}\n\nToday (Africa/Cairo): ${CairoDate()}` }],
   }
@@ -85,7 +85,7 @@ export const UsageTokenFields = (Usage: Anthropic.Usage) => ({
 
 `UsageTokenFields` feeds the adapter's usage row of `ai/cost-limits.md`, which gains a `CacheWriteTokens integer NOT NULL DEFAULT 0` column next to `CachedTokens`.
 
-With tools, the tool breakpoint plus two system breakpoints plus the history one is the 4-breakpoint maximum; with no tools, the history breakpoint still fits. Store history content as block arrays so the last block can carry the marker. `CairoDate` formats with `Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" })`, never a fixed offset. `Feature.Model` comes from config (for example `claude-sonnet-5-5`).
+With tools, the tool breakpoint plus two system breakpoints plus the history one is the 4-breakpoint maximum; with no tools, the history breakpoint still fits. Store history content as block arrays so the last block can carry the marker (a text or tool block; a `thinking` block cannot carry one). An empty tenant block is left out, since an empty text block is rejected. `CairoDate` formats with `Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" })`, never a fixed offset. `Feature.Model` comes from config (for example `claude-sonnet-5-5`).
 
 Other stacks: the Python SDK takes the same `cache_control` blocks; for the simplest case a top-level `cache_control` caches the last cacheable block automatically.
 

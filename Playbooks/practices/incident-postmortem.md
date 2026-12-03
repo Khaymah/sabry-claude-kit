@@ -43,7 +43,7 @@
 |---|---|
 | Client says "I can see another company's invoices" | SEV1: roll back or disable the endpoint within minutes; preserve logs; query access logs for requests where the session tenant differs from the record's tenant; fix adds the tenant condition to the query and a test that tenant B gets `404`; notification per the lawyer's confirmed rules |
 | Ongoing intrusion (unknown process, new SSH key) | Snapshot the server for evidence, isolate it (firewall to your IP only), rotate every secret and key it held, rebuild from the repo and backups (`devops/disaster-recovery-drill.md`) rather than cleaning in place |
-| A payment job charged 300 customers twice overnight | Stop the queue for that job, list duplicates with one `GROUP BY "ProviderReference" HAVING count(*) > 1` limited to the night's window (index on `"CreatedAt"`, not a scan of 2 million payments), refund through the refund flow with an idempotency key per original charge, message the customers; the postmortem adds a unique key on the provider reference |
+| A payment job charged 300 customers twice overnight | Stop the queue for that job, list duplicates with one `GROUP BY "TenantId", "OrderId" HAVING count(*) > 1` over successful charges in the night's window (index on `"CreatedAt"`, not a scan of 2 million payments), refund the extra charges through the refund flow with an idempotency key per refunded charge, message the customers; the postmortem adds a unique key on `("TenantId", "IdempotencyKey")` so a retry cannot charge again |
 | Incident happens during a release | Release frozen; only the incident owner deploys, and only the fix or the rollback |
 | Two engineers each restart and change config at the same time | Not allowed: one owner applies changes; conflicting simultaneous changes are what turn a SEV2 into a SEV1 |
 | Data at 100×: outage hits 50,000 users | Communication through the status page or one in-app banner and one bulk message, never individual replies; support gets a prepared answer |
@@ -58,6 +58,7 @@
 set -euo pipefail
 Id="$1"
 Since="$2"
+[[ "$Id" =~ ^[A-Za-z0-9-]{1,40}$ ]] || { echo "bad incident id"; exit 1; }
 Dir="/root/incidents/$Id"
 install -d -m 700 "$Dir"
 journalctl --since "$Since" --utc -o short-iso > "$Dir/journal.log"

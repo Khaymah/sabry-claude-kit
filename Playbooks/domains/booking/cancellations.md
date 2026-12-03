@@ -28,7 +28,7 @@
 - Reschedule keeps the booking id and re-uses the double-booking write (one `UPDATE` of the range, see `domains/booking/double-booking.md`); it counts against `MaxReschedules` with a conditional increment.
 - No-show is set by staff or by a job after `EndsAt + grace` (default 15 min), only from `Confirmed`; it applies the no-show fee from the snapshot, never deletes the booking.
 - Notifications (customer, staff) are enqueued in the same transaction as the status change (outbox row), sent after commit; a failed SMS or WhatsApp never rolls back a cancellation.
-- Reminders are scheduled jobs keyed by `(BookingId, Kind)`; cancelling or rescheduling cancels or re-keys them.
+- Reminders follow `domains/booking/reminders-confirmations.md`: a periodic job claims `(BookingId, Kind, ForStartsAt)` and re-checks status and `StartsAt` at send time, so cancelling or rescheduling needs no reminder clean-up.
 - Write the change to the audit log with actor, old and new status (`backend/data/audit-log.md`).
 
 ### Advanced — adds

@@ -18,7 +18,7 @@
 
 - Serial normalised at the edge (trimmed, upper-case, spaces and dashes removed), 4–64 characters of `[A-Z0-9]`; IMEI fields must be 15 digits passing the Luhn check → else `400 SERIAL_INVALID`.
 - Unique `(TenantId, VariantId, NormalisedSerial)`; receiving an existing serial → `409 SERIAL_EXISTS`.
-- A line of quantity `n` for a serialised variant carries exactly `n` distinct serials → else `400 SERIAL_COUNT_MISMATCH`.
+- A line of quantity `n` for a serialised variant carries exactly `n` distinct serials (at most 1,000 per line) → else `400 SERIAL_COUNT_MISMATCH`.
 - Selling a serial is `UPDATE "SerialUnits" SET "Status" = 'Sold', "OrderLineId" = $l WHERE "TenantId" = $t AND "VariantId" = $v AND "NormalisedSerial" IN (…) AND "Status" = 'InStock' AND "BranchId" = $b RETURNING`; fewer rows than serials → `409 SERIAL_NOT_AVAILABLE` naming the missing ones, whole sale rolled back.
 - Serial lookups by staff are scoped by `TenantId`; a serial of another tenant is `404`, the same as an unknown one.
 
@@ -75,6 +75,7 @@ function LuhnOk(Digits: string) {
 }
 
 export async function SellSerials(Tx: Tx, Ctx: { TenantId: string; BranchId: string }, Line: { Id: string; VariantId: string; Quantity: number; IsImei: boolean }, RawSerials: string[]) {
+  if (RawSerials.length > 1_000) throw new AppError("SERIAL_COUNT_MISMATCH", 400)
   const Serials = [...new Set(RawSerials.map((R) => NormaliseSerial(R, Line.IsImei)))]
   if (Serials.length !== Line.Quantity || RawSerials.length !== Line.Quantity) throw new AppError("SERIAL_COUNT_MISMATCH", 400)
   const Sold = await Tx.update(SerialUnits)

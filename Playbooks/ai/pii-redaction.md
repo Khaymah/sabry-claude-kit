@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Placeholders carry a per-request random nonce and a counter (`⟦PH:k3f9:1⟧`); the map lives in memory for the request or job only, never in a cache or table.
+- Placeholders carry a per-request random nonce and a counter (`⟦PH:3fa91c:1⟧`); the map lives in memory for the request or job only, never in a cache or table.
 - Restore only placeholders with this request's nonce and only for a viewer whose permissions allow the original value; others see the masked form (`010****5678`).
 - The same value gets the same placeholder within one request, so the model can still tell "the same phone appears twice".
 - Per-tenant, per-feature opt-in (`TenantSettings.AiSendPersonalData`) for features that need raw values (writing a letter with the customer's name); default off.
@@ -43,7 +43,7 @@
 |---|---|
 | `رقمي ٠١٠ ١٢٣ ٤٥٦٧٨` (Arabic digits with spaces) | Digits normalised, matched as a mobile, replaced by a placeholder |
 | Customer writes the phone as words or splits it across lines | Not caught by patterns; the output scan and the opt-in rule are the backstop; listed as a known limit |
-| Attacker types `⟦PH:k3f9:1⟧` or a guessed placeholder hoping it is restored to someone else's phone | Restore accepts only this request's random nonce and keys created in this request; the text stays as typed |
+| Attacker types `⟦PH:3fa91c:1⟧` or a guessed placeholder hoping it is restored to someone else's phone | Restore accepts only this request's random nonce and keys created in this request; the text stays as typed |
 | Model invents a plausible phone number in a summary | Output scan finds a phone not from the map → removed, `PII_IN_OUTPUT` counted |
 | Viewer without `Customers.ViewContact` reads an AI summary | Placeholders render masked, not restored |
 | Ticket summary prompt for tenant A built with a cached example from tenant B | Not possible: examples are invented fixtures; a test asserts the prompt builder takes one tenant id |
@@ -59,12 +59,12 @@
 import { randomBytes } from "node:crypto"
 
 const Detectors: Array<{ Kind: string; Pattern: RegExp; Check?: (V: string) => boolean }> = [
+  { Kind: "Secret", Pattern: /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}\b|\bBearer\s+[A-Za-z0-9._~+\/-]{16,}=*/g },
   { Kind: "Email", Pattern: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g },
-  { Kind: "Phone", Pattern: /(?:\+20|0020|0)\s?1[0125](?:[\s-]?\d){8}/g },
-  { Kind: "NationalId", Pattern: /\b[23]\d{13}\b/g },
-  { Kind: "Card", Pattern: /\b(?:\d[ -]?){13,19}\b/g, Check: (V) => Luhn(V.replace(/\D/g, "")) },
   { Kind: "Iban", Pattern: /\bEG\d{27}\b/g },
-  { Kind: "Secret", Pattern: /\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}\b/g },
+  { Kind: "NationalId", Pattern: /(?<!\d)[23]\d{13}(?!\d)/g },
+  { Kind: "Card", Pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, Check: (V) => Luhn(V.replace(/\D/g, "")) },
+  { Kind: "Phone", Pattern: /(?<!\d)(?:\+20|0020|0)[\s-]?1[0125](?:[\s-]?\d){8}(?!\d)/g },
 ]
 
 export function Redact(Raw: string) {
@@ -93,7 +93,7 @@ export function Restore(Answer: string, R: ReturnType<typeof Redact>, CanSee: bo
 }
 ```
 
-`ScrubUnknown` re-runs the detectors on the restored answer and removes any match that is not a value from `R.Map`, incrementing `PII_IN_OUTPUT`; masked values no longer match a detector, so they pass. `Mask` keeps the first three and last four characters. The phone pattern accepts spaces and dashes between digits; tune the list with `domains/egypt/phone-numbers.md`.
+`ScrubUnknown` re-runs the detectors on the restored answer and removes any match that is not a value from `R.Map`, incrementing `PII_IN_OUTPUT`; masked values no longer match a detector, so they pass. `Mask` keeps the first three and last four characters. Detectors run longest and most specific first (secrets, emails, IBANs, national IDs, cards, then phones), with digit lookarounds so a phone pattern never eats part of a 14-digit ID. The phone pattern accepts spaces and dashes between digits; tune the list with `domains/egypt/phone-numbers.md`.
 
 Other stacks: Microsoft Presidio (Python) for detection with the same placeholder and restore rules; never a hosted "redaction API" that receives the raw text.
 

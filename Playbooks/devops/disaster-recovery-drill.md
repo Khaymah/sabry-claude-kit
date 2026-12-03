@@ -56,22 +56,22 @@
 ```bash
 set -euo pipefail
 Ip="$1"
-Release="$2"
+Sha="$2"
 TargetTime="$3"
 ResticRepo="$4"
-ssh "root@$Ip" 'bash -s' < ops/provision.sh
-rsync -a ops/ "deploy@$Ip:/tmp/ops/"
-ssh "deploy@$Ip" 'sudo /tmp/ops/install-configs.sh && sudo systemctl daemon-reload'
-ssh "deploy@$Ip" 'sudo systemctl stop postgresql'
-ssh "deploy@$Ip" "sudo -u postgres pgbackrest --stanza=app --delta --type=time --target='$TargetTime' --target-action=promote restore"
-ssh "deploy@$Ip" 'sudo systemctl start postgresql'
-ssh -t "deploy@$Ip" "read -rs -p 'restic password: ' RESTIC_PASSWORD && export RESTIC_PASSWORD && sudo --preserve-env=RESTIC_PASSWORD restic -r '$ResticRepo' restore latest --target / --include /srv/app/shared/uploads"
-rsync -a "dist/release-$Release.tgz" "deploy@$Ip:/srv/app/incoming/"
-ssh "deploy@$Ip" "/usr/local/bin/deploy-entry $Release"
+Snapshot="$5"
+[[ "$Sha" =~ ^[0-9a-f]{40}$ && "$Snapshot" =~ ^[0-9a-f]{8,64}$ ]] || { echo "bad release or snapshot id"; exit 1; }
+rsync -a --chown=root:root ops/ "root@$Ip:/opt/ops/"
+ssh "root@$Ip" '/opt/ops/provision.sh --keep-root-login && /opt/ops/install-configs.sh && systemctl daemon-reload && systemctl stop postgresql'
+ssh "root@$Ip" "sudo -u postgres pgbackrest --stanza=app --delta --type=time --target='$TargetTime' --target-action=promote restore && systemctl start postgresql"
+ssh -t "root@$Ip" "read -rs -p 'restic password: ' RESTIC_PASSWORD && export RESTIC_PASSWORD && restic -r '$ResticRepo' restore '$Snapshot' --target / --include /srv/app/shared/uploads"
+rsync -az --delete "stage/" "deploy@$Ip:$Sha/"
+ssh "deploy@$Ip" "deploy $Sha"
+ssh "root@$Ip" '/opt/ops/lock-root-login.sh'
 curl -fsS --resolve "example.com:443:$Ip" https://example.com/health
 ```
 
-`TargetTime` is a UTC timestamp (`2026-12-02 12:59:00+00`); convert the Cairo time with `date -u -d 'TZ="Africa/Cairo" 2026-12-02 14:59'`, which applies that date's offset. The restic and bucket credentials are typed from the password manager at drill time (the password is read on the server, never passed as an argument), not stored in the repo; `install-configs.sh` is the repo's copy step for Nginx and units. Record each step's duration in the drill notes. Other stacks: Docker clients rebuild with `docker compose up` from the repo's compose file; the data steps are the same.
+`TargetTime` is a UTC timestamp (`2026-12-02 12:59:00+00`); convert the Cairo time with `date -u -d 'TZ="Africa/Cairo" 2026-12-02 14:59'`, which applies that date's offset. `Snapshot` is the last restic snapshot taken at or before `TargetTime` (`restic snapshots --path /srv/app/shared/uploads`), so files and rows come from the same point; `latest` would give files newer than the database. Root SSH stays open only for the rebuild: `provision.sh --keep-root-login` is the repo's provisioning script with the final `PermitRootLogin no` step held back, and `lock-root-login.sh` applies it last. Configs are installed from root-owned `/opt/ops`, never run as root from a `/tmp` copy that `deploy` can write. The release goes through the same `deploy-entry` forced command as CI (`devops/ci-cd.md`): `stage/` is the unpacked `release.tgz` of that SHA. The restic and bucket credentials are typed from the password manager at drill time (the password is read on the server, never passed as an argument), not stored in the repo. Record each step's duration in the drill notes. Other stacks: Docker clients rebuild with `docker compose up` from the repo's compose file; the data steps are the same.
 
 ## Verify
 

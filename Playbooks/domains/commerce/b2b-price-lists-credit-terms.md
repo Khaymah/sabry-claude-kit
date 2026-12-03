@@ -1,7 +1,7 @@
 # B2B price lists and credit terms
 
 - **Situation:** wholesale or B2B ordering ("جملة", "اسعار التجار"): a company account with several buyers, its own price list or contract prices, quantity breaks ("50 كرتونة فاكثر بسعر"), minimum order or pack multiples, buying on credit ("اجل 30 يوم"), credit limit, "the trader ordered above his limit", buyer needs a manager's approval.
-- **Skip when:** retail only with public prices and promotions (`domains/commerce/promotions-pricing-rules.md`); quotes negotiated per deal by sales reps (`domains/crm/quotes-approvals.md`).
+- **Skip when:** retail only with public prices and promotions (`domains/commerce/promotions-pricing-rules.md`); quotes negotiated per deal by sales reps (`domains/crm/quotes-approvals.md`); a credit line we lend from, with drawdowns, holds and principal repayments (`domains/fintech/credit-limits.md`). This file covers trade credit on unpaid invoices only.
 - **Decision:** the price for a B2B buyer is resolved on the server from the company account taken from the session, in a fixed order (contract price for the variant > the account's single price list with the highest quantity break reached > base price), and snapshotted on the order line with the list id and version; ordering on terms is allowed only while open receivables plus open on-account orders plus this order stay within the credit limit, checked with the account row locked. Price order, terms and codes the owner or project already uses win over these defaults.
 
 ## Levels
@@ -26,8 +26,8 @@
 
 - `PriceListItems(TenantId, PriceListId, VariantId, MinQuantity, PriceMinor)` with `PRIMARY KEY (TenantId, PriceListId, VariantId, MinQuantity)`; a break applies from its `MinQuantity` inclusive; the line uses the row with the largest `MinQuantity <= Quantity`.
 - A price list edit creates a new `Version`; open carts reprice at checkout (`409 PRICE_CHANGED` when the total moves); placed orders never change.
-- Credit check in the order transaction: `SELECT … FROM "CompanyAccounts" WHERE "TenantId" = $t AND "Id" = $a FOR UPDATE`, then exposure = open receivables (`domains/accounting/accounts-receivable.md`) + placed-but-not-invoiced on-account orders + this order; above `CreditLimitMinor` → `409 CREDIT_LIMIT_EXCEEDED` with the available amount.
-- An account with an invoice overdue more than `HoldAfterDays` (default 30, Cairo dates) is on credit hold → on-account orders `409 CREDIT_HOLD`; prepaid orders still allowed.
+- Credit check in the order transaction (the same `409 CREDIT_LIMIT_EXCEEDED` code and lock-then-check rule as `domains/fintech/credit-limits.md`; a lowered limit never claws back, it only blocks new on-account orders): `SELECT … FROM "CompanyAccounts" WHERE "TenantId" = $t AND "Id" = $a FOR UPDATE`, then exposure = open receivables (`domains/accounting/accounts-receivable.md`) + placed-but-not-invoiced on-account orders + this order; above `CreditLimitMinor` → `409 CREDIT_LIMIT_EXCEEDED` with the available amount.
+- An account with an invoice overdue more than `HoldAfterDays` (default 30, Cairo dates) is on credit hold (`CreditHold` set by a daily job with the overdue condition in its `UPDATE`, cleared in the transaction of the payment that clears it) → on-account orders `409 CREDIT_HOLD`; prepaid orders still allowed.
 - Payment terms (`Net 30`) set the invoice `DueDate` from the invoice date in `Africa/Cairo`; terms are copied onto the order, so changing an account's terms affects only new orders.
 - Credit limit and terms changes need the `Accounts.ManageCredit` permission and are audit-logged (`backend/auth/rbac.md`, `backend/data/audit-log.md`).
 
@@ -45,7 +45,7 @@
 | Variant missing from the account's price list | Base price, `PriceSource = 'Base'`; never "not for sale" unless the list is marked exclusive |
 | Quantity 13 with pack size 12, or below the minimum of 24 | `400 QUANTITY_INVALID` with pack size and minimum |
 | Limit 100,000 EGP, open invoices 80,000, order of 25,000 on terms | `409 CREDIT_LIMIT_EXCEEDED`, available 20,000 |
-| Credit limit lowered below current exposure | Existing orders and invoices untouched; new on-account orders refused until exposure falls |
+| Credit limit lowered below current exposure | Existing orders and invoices untouched; available shown as 0, never negative; new on-account orders refused until exposure falls |
 | Buyer of company A requests company B's price list or order by id | `404`; the lookup is scoped by the session's account |
 | Price list expired at Cairo midnight while the cart was open | Checkout uses the new resolution; total moved → `409 PRICE_CHANGED` |
 | Data at 100× (2,000 accounts, 50,000 variants, 1M price-list rows) | Never materialise per account; resolve a 200-line cart in one query on `(TenantId, PriceListId, VariantId, MinQuantity)` with `inArray` over the variant ids; contract prices in a second indexed query |
@@ -54,8 +54,9 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ResolvePrices(Tx: Tx, TenantId: string, Account: { Id: string; PriceListId: string | null }, Lines: { VariantId: string; Quantity: number }[]) {
-  const Ids = [...new Set(Lines.map((L) => L.VariantId))]
+export async function ResolvePrices(Tx: Tx, TenantId: string, Account: { Id: string; PriceListId: string | null; PriceListVersion: number | null }, Lines: { VariantId: string; Quantity: number }[]) {
+  if (Lines.length > 200 || new Set(Lines.map((L) => L.VariantId)).size !== Lines.length) throw new AppError("QUANTITY_INVALID", 400)
+  const Ids = Lines.map((L) => L.VariantId)
   if (Ids.length === 0) return []
   const Base = await Tx.select({ VariantId: ProductVariants.Id, PriceMinor: ProductVariants.PriceMinor }).from(ProductVariants)
       .where(and(eq(ProductVariants.TenantId, TenantId), inArray(ProductVariants.Id, Ids), eq(ProductVariants.IsDeleted, false)))
@@ -71,7 +72,7 @@ export async function ResolvePrices(Tx: Tx, TenantId: string, Account: { Id: str
     const Contract = Contracts.find((C) => C.VariantId === L.VariantId)
     if (Contract) return { ...L, UnitPriceMinor: Contract.PriceMinor, PriceSource: "Contract" as const }
     const Break = Breaks.find((B) => B.VariantId === L.VariantId && B.MinQuantity <= L.Quantity)
-    if (Break) return { ...L, UnitPriceMinor: Break.PriceMinor, PriceSource: "PriceList" as const }
+    if (Break) return { ...L, UnitPriceMinor: Break.PriceMinor, PriceSource: "PriceList" as const, PriceListId: Account.PriceListId, PriceListVersion: Account.PriceListVersion }
     return { ...L, UnitPriceMinor: BaseRow.PriceMinor, PriceSource: "Base" as const }
   })
 }
@@ -82,11 +83,11 @@ export async function CheckCredit(Tx: Tx, TenantId: string, AccountId: string, O
   if (!Acc) throw new AppError("ACCOUNT_NOT_FOUND", 404)
   if (Acc.OnHold) throw new AppError("CREDIT_HOLD", 409)
   const Exposure = await OpenExposure(Tx, TenantId, AccountId)
-  if (Exposure + OrderTotalMinor > Acc.Limit) throw new AppError("CREDIT_LIMIT_EXCEEDED", 409, { AvailableMinor: (Acc.Limit - Exposure).toString() })
+  if (Exposure + OrderTotalMinor > Acc.Limit) throw new AppError("CREDIT_LIMIT_EXCEEDED", 409, { AvailableMinor: (Acc.Limit > Exposure ? Acc.Limit - Exposure : 0n).toString() })
 }
 ```
 
-`OpenExposure` sums open invoice amounts and uninvoiced on-account orders by indexed `(TenantId, CompanyAccountId, Status)` queries, after the lock, so it sees every committed order. For very large carts build maps instead of `find`.
+`OpenExposure` sums open invoice amounts and uninvoiced on-account orders by indexed `(TenantId, CompanyAccountId, Status)` queries, after the lock, so it sees every committed order. The cart merges lines per variant before pricing (a duplicate variant here is `400`), so a break is reached on the total quantity. For very large carts build maps instead of `find`. An account with hundreds of on-account orders a day keeps a cached `ExposureMinor` changed in the same transaction as each order, invoice and payment, as `domains/fintech/credit-limits.md` does with `UsedMinor`.
 
 Other stacks: same order of resolution; ERP-backed price lists are read through the same function so checkout has one source.
 
@@ -107,4 +108,4 @@ Other stacks: same order of resolution; ERP-backed price lists are read through 
 
 ## Related
 
-`domains/accounting/accounts-receivable.md` · `domains/commerce/cart-checkout.md` · `domains/commerce/product-variants-skus.md` · `backend/auth/rbac.md` · `backend/workflows/approvals.md` · `backend/data/money.md`
+`domains/accounting/accounts-receivable.md` · `domains/commerce/cart-checkout.md` · `domains/commerce/product-variants-skus.md` · `backend/auth/rbac.md` · `backend/workflows/approvals.md` · `backend/data/money.md` · `domains/fintech/credit-limits.md`

@@ -26,10 +26,10 @@
 
 - Freeing time (cancel, expiry, reschedule away, no-show release) writes a `SlotFreed` outbox row in the same transaction; a job claims each row once.
 - The matcher locks the earliest `Waiting` entry whose window and resource fit the freed interval with `FOR UPDATE SKIP LOCKED`, inserts a `Held` booking for that customer (the same insert as `domains/booking/double-booking.md`), and sets the entry `Offered` with `OfferBookingId` and `OfferExpiresAt`; the notification goes out after commit.
-- Fit means the service duration plus buffers fits the freed interval and the start is outside the minimum notice; a freed 60 minutes can serve a 30-minute entry.
+- Fit means the entry's service and resource match the freed booking (the hold reuses its range) and the start is outside the minimum notice; offering a longer freed gap to a shorter service is the owner's option, with the hold range computed from that service's duration and buffers.
 - Offer length shrinks near the start: `min(owner's TTL, half the time until start)`; inside the minimum notice nothing is offered.
 - Accept = confirm the hold (`ConfirmHold`, conditional on `Held` and not expired) and set the entry `Booked`, in one transaction. A late accept is `409 OFFER_EXPIRED`.
-- Expiry: the hold's expiry frees the slot again (a new `SlotFreed`), the entry becomes `Expired` (or returns to `Waiting` if the owner prefers), and the next entry is offered.
+- Expiry: the job that expires the hold writes a new `SlotFreed` in the same transaction, the entry becomes `Expired` (or returns to `Waiting` if the owner prefers), and the next entry is offered.
 - When the customer books something matching by themselves, their entry for that window is closed in the same transaction.
 - Paid services send the offer into the deposit flow (`domains/booking/cancellations.md`); the hold covers the payment time.
 - Staff may offer to a chosen entry out of order with `Booking.ManageWaitlist` and a reason, audited.
@@ -79,7 +79,7 @@ export async function OfferFreedSlot(Freed: TFreedSlot, Now: Date, OfferTtlMs: n
       })
       await Tx.update(WaitlistEntries).set({ Status: "Offered", OfferBookingId: Hold.Id, OfferExpiresAt: ExpiresAt })
         .where(and(eq(WaitlistEntries.Id, Entry.Id), eq(WaitlistEntries.TenantId, Freed.TenantId), eq(WaitlistEntries.Status, "Waiting")))
-      await Tx.insert(Outbox).values({ TenantId: Freed.TenantId, Kind: "WaitlistOffer", Payload: { EntryId: Entry.Id } })
+      await Tx.insert(Outbox).values({ TenantId: Freed.TenantId, Topic: "WaitlistOffer", Payload: { EntryId: Entry.Id } })
       return Hold
     } catch (Err) {
       if ((Err as { code?: string }).code === "23P01") return null

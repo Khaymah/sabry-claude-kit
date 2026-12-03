@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- The order is changed only by `UPDATE "Orders" … WHERE "TenantId" = $t AND "Id" = $id AND "Version" = $v AND "Status" IN (<editable>)` (Drizzle: `inArray`), with the editable list as a constant in code (default `Pending`, `Confirmed`); no row → re-read: wrong status → `409 ORDER_NOT_EDITABLE`, else `409 EDIT_CONFLICT` (`backend/data/concurrency.md`).
+- The order is changed only by `UPDATE "Orders" … WHERE "TenantId" = $t AND "Id" = $id AND "Version" = $v AND "Status" IN (<editable>)` (Drizzle: `inArray`), with the editable list as a constant in code (default `Pending`, `Paid`: before the warehouse moves it to `Processing`, statuses of `domains/commerce/order-state-machine.md`); no row → re-read: wrong status → `409 ORDER_NOT_EDITABLE`, else `409 EDIT_CONFLICT` (`backend/data/concurrency.md`).
 - Customers load their order with `CustomerId` from the session in the query; another customer's or tenant's order → `404`.
 - Edit input validated at the edge: line ids belong to this order, quantities integers 0–per-line cap, at most 100 changed lines, address fields bounded → else `400 EDIT_INVALID`.
 - Stock moves by the difference only, through the ledger, in the same transaction (`domains/inventory/stock-ledger.md`); an increase without stock → `409 OUT_OF_STOCK` and nothing changes.
@@ -27,8 +27,8 @@
 - `OrderEdits(Id, TenantId, OrderId, FromVersion, Changes jsonb, OldTotalMinor, NewTotalMinor, DeltaMinor, Status, CreatedBy)`; the previous lines are kept as a revision (`OrderLineRevisions`) so the history shows what changed.
 - Order-level offers and coupons are re-evaluated with the rule versions stored on the order, not today's rules (`domains/commerce/promotions-pricing-rules.md`); a coupon whose minimum is no longer met is removed and the response says so.
 - Shipping fee is recomputed only when the address governorate or the weight band changes (`domains/commerce/shipping.md`).
-- `DeltaMinor > 0` on a paid order → status `AwaitingPayment` for the difference, a new payment request keyed by the edit id, fulfilment held; the added stock is reserved with an expiry, and an unpaid difference reverts the edit by a compensating edit.
-- `DeltaMinor < 0` on a paid order → a refund row in the same transaction; the gateway call runs after commit with idempotency key `edit:<EditId>` (`domains/payments-egypt/gateway-refunds-voids.md`).
+- `DeltaMinor > 0` on a paid order → the status stays, `BalanceDueMinor` is set to the difference and fulfilment is held while it is above zero; a new payment request keyed by the edit id; the added stock is reserved with an expiry, and an unpaid difference reverts the edit by a compensating edit.
+- `DeltaMinor < 0` on a paid order → a refund row in the same transaction, capped at what is still refundable with the payment locked (`domains/billing/refunds.md`); the gateway call runs after commit with idempotency key `edit:<EditId>` (`domains/payments-egypt/gateway-refunds-voids.md`).
 - COD orders: the new COD amount is pushed to the courier after commit; if the label is already created and the courier cannot update it, the edit is refused with `409 ORDER_NOT_EDITABLE`.
 - Every edit is audit-logged with actor and reason (`backend/data/audit-log.md`).
 
@@ -41,9 +41,9 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Edit while the warehouse already moved the order to `Picking` | Guarded update finds no editable row → `409 ORDER_NOT_EDITABLE` |
+| Edit while the warehouse already moved the order to `Processing` | Guarded update finds no editable row → `409 ORDER_NOT_EDITABLE` |
 | Two support agents edit the same order with `Version` 4 | First commits and makes it 5; second → `409 EDIT_CONFLICT` with the current order |
-| Customer adds an item to an order paid by card | Order `AwaitingPayment` for the difference; payment link created after commit; unpaid after the hold expiry → compensating edit restores lines and stock |
+| Customer adds an item to an order paid by card | `BalanceDueMinor` = the difference, fulfilment held; payment link created after commit; unpaid after the hold expiry → compensating edit restores lines and stock |
 | Customer removes one of two items of a paid order | Refund of that line's paid share from stored allocations, keyed `edit:<EditId>`; stock returned |
 | Removing an item drops the order below the free-shipping threshold | Shipping fee added back by the stored rule; the refund is net of it, shown before confirmation |
 | Quantity `-1`, `1.5`, a line id of another order, 1,000 changed lines | `400 EDIT_INVALID`, nothing changed |
@@ -56,7 +56,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const EditableStatuses = ["Pending", "Confirmed"] as const
+const EditableStatuses = ["Pending", "Paid"] as const
 
 export async function ApplyEdit(Ctx: { TenantId: string; UserId: string; Now: Date }, OrderId: string, Version: number, Changes: TLineChange[]) {
   if (Changes.length === 0 || Changes.length > 100) throw new AppError("EDIT_INVALID", 400)
@@ -75,24 +75,24 @@ export async function ApplyEdit(Ctx: { TenantId: string; UserId: string; Now: Da
     await SnapshotLines(Tx, Ctx.TenantId, OrderId, Lines)
     await ApplyStockDeltas(Tx, Ctx.TenantId, Order.BranchId, Plan.StockDeltas, OrderId)
     await WriteLines(Tx, Ctx.TenantId, OrderId, Plan.Lines)
-    await Tx.update(Orders).set({ ...Plan.Totals, Status: Plan.DeltaMinor > 0n && Order.PaidMinor > 0n ? "AwaitingPayment" : Order.Status })
+    await Tx.update(Orders).set({ ...Plan.Totals, BalanceDueMinor: Plan.DeltaMinor > 0n && Order.PaidMinor > 0n ? Plan.DeltaMinor : 0n })
       .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.Id, OrderId)))
     const [Row] = await Tx.insert(OrderEdits).values({ TenantId: Ctx.TenantId, OrderId, FromVersion: Version, Changes, OldTotalMinor: Order.TotalMinor, NewTotalMinor: Plan.Totals.TotalMinor, DeltaMinor: Plan.DeltaMinor, CreatedBy: Ctx.UserId }).returning()
-    if (Plan.DeltaMinor < 0n && Order.PaidMinor > 0n) await CreateRefundRow(Tx, Ctx.TenantId, OrderId, -Plan.DeltaMinor, `edit:${Row.Id}`)
+    if (Plan.DeltaMinor < 0n && Order.PaidMinor > 0n) await CreateRefund(Tx, Ctx.TenantId, OrderId, -Plan.DeltaMinor, `edit:${Row.Id}`)
+    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "order-edit.settle", DedupeKey: `edit:${Row.Id}`, Payload: { EditId: Row.Id } })
     return Row
   })
-  await EnqueueSettlement(Edit)
   return Edit
 }
 ```
 
-`PlanEdit` is pure: it throws `400 EDIT_INVALID` for line ids not on the order and keeps stored prices for untouched lines. The gateway refund or payment link is created by the job behind `EnqueueSettlement`, outside the transaction.
+`PlanEdit` is pure: it throws `400 EDIT_INVALID` for line ids not on the order and keeps stored prices for untouched lines. `CreateRefund` is the one from `domains/billing/refunds.md` (payment locked, `409 REFUND_EXCEEDS_PAID` above what is left). The outbox row commits with the edit; its job creates the gateway refund or payment link after commit, so a crash cannot lose it. The route sits behind the idempotency middleware; a retry that bypasses it hits the `Version` guard and gets `409 EDIT_CONFLICT`, never a second edit. Customer routes add `CustomerId` from the session to both `WHERE` clauses.
 
 Other stacks: same shape; the essentials are the version-and-status guard in one `UPDATE` and the settlement after commit.
 
 ## Verify
 
-- [ ] `[M]` Editing an order in `Picking` returns 409 and changes no stock.
+- [ ] `[M]` Editing an order in `Processing` returns 409 and changes no stock.
 - [ ] `[M]` Untouched lines keep their placement price after a catalog price change.
 - [ ] `[S]` Two parallel edits with the same `Version`: one succeeds, one 409.
 - [ ] `[S]` Removing a paid line creates one refund keyed by the edit id, even when retried.

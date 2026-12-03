@@ -23,8 +23,8 @@
 
 ### Standard — adds
 
-- XP rows: `(TenantId, UserId, Amount, Reason, SourceType, SourceId)` with unique `(SourceType, SourceId, Reason)`; a reversed source (refund, cancelled lesson) writes a negative row.
-- Daily caps per reason (default 200 XP/day from one action type) are enforced in the insert's condition, so scripted actions earn nothing past the cap.
+- XP rows: `(TenantId, UserId, Amount, Reason, SourceType, SourceId)` with unique `(TenantId, SourceType, SourceId, Reason)`, the same shape as `PointsLedger` in `domains/commerce/loyalty-points.md`; a reversed source writes a negative row whose `SourceId` is the refund or cancellation id.
+- Daily caps per reason (default 200 XP/day from one action type) use a counter row `XpDaily(TenantId, UserId, Day, Reason, Earned)`, inserted with `onConflictDoNothing` and then claimed with `UPDATE … SET "Earned" = "Earned" + $n WHERE "Earned" + $n <= 200 RETURNING` before the XP insert; no row returned → no XP, so parallel scripted actions cannot pass the cap.
 - Streak day = the event's `OccurredAt` converted to the user's IANA zone (`backend/data/time-zones.md`); never a fixed `+02:00` (Cairo has DST again).
 - Streak update: `Current + 1` when `LastActiveDate` is the previous local day, `1` when older, no change when the same day or later (late events never repair a broken streak).
 - Leaderboard period key is computed in the tenant zone (`2026-W49`, week starting Saturday or the owner's choice); a new period is a new key, nothing is deleted at reset.
