@@ -20,8 +20,8 @@
 - Evaluation is pure: `Ok` + breach → `Pending` (since this point's time); `Pending` + breach held for `ForSeconds` → `Firing` (open); `Pending` + no breach → `Ok`; `Firing` → `Ok` only when the value crosses `Clear` (close). A value between `Clear` and `Trigger` keeps whatever state it is in.
 - Time is the device's sample time (`At`), not arrival time, so a backlog of buffered samples evaluates the durations correctly.
 - Only points newer than the series' latest before this batch are evaluated; late points are history (`domains/iot/telemetry-ingest.md` already rejects fault codes, so a sensor error never fires).
-- `AlertStates (TenantId, RuleId, SeriesId, State, Since, Version)` written only when something changed, with `WHERE "Version" = $read`; a lost race returns `Conflict` and the evaluator re-reads and re-evaluates. Nothing is written for the common case of a normal value.
-- `Alerts (TenantId, RuleId, SeriesId, OpenedAt, ClosedAt, OpenValue, AckedBy, AckedAt)` with a unique index on `(RuleId, SeriesId) WHERE "ClosedAt" IS NULL`.
+- `AlertStates (TenantId, RuleId, SeriesId, State, Since, Version)`, primary key `(TenantId, RuleId, SeriesId)`, written only when something changed, with `WHERE "Version" = $read`; a lost race returns `Conflict` and the evaluator re-reads and re-evaluates. Nothing is written for the common case of a normal value.
+- `Alerts (TenantId, RuleId, SeriesId, OpenedAt, ClosedAt, OpenValue, AckedBy, AckedAt)` with a unique index on `(TenantId, RuleId, SeriesId) WHERE "ClosedAt" IS NULL`.
 - Notifications are Outbox jobs with `DedupeKey = Alert<Open|Close>:<RuleId>:<SeriesId>:<At>` (`backend/reliability/background-jobs.md`), sent after commit; the text names the device, the value, the limit and the time in the tenant's zone.
 - Every rule, state and alert query filters `TenantId`; another tenant's alert id is `404 ALERT_NOT_FOUND`.
 
@@ -81,9 +81,9 @@ export async function ApplyPoints(Tx: TTx, TenantId: string, SeriesId: string, R
   if (Actions.length === 0 && S.State === Start.State && S.Since?.getTime() === Start.Since?.getTime()) return "Unchanged"
   const Saved = await Tx.insert(AlertStates).values({ TenantId, RuleId: R.Id, SeriesId, State: S.State, Since: S.Since, Version: 1 })
     .onConflictDoUpdate({
-      target: [AlertStates.RuleId, AlertStates.SeriesId],
+      target: [AlertStates.TenantId, AlertStates.RuleId, AlertStates.SeriesId],
       set: { State: S.State, Since: S.Since, Version: sql`${AlertStates.Version} + 1` },
-      setWhere: sql`${AlertStates.Version} = ${Start.Version} AND ${AlertStates.TenantId} = ${TenantId}`,
+      setWhere: sql`${AlertStates.Version} = ${Start.Version}`,
     }).returning({ Version: AlertStates.Version })
   if (Saved.length === 0) return "Conflict"
   for (const { Action, P } of Actions) {
@@ -96,7 +96,7 @@ export async function ApplyPoints(Tx: TTx, TenantId: string, SeriesId: string, R
 }
 ```
 
-Tested: alternating 7.9 / 8.1 never fires; a single 25 spike stays `Pending`; 8.2 held five minutes opens and 6.9 closes; against Postgres 16 a save with a stale `Version` returns `Conflict` and writes nothing. A missing state row is read as `{ State: "Ok", Since: null, Version: 0 }`; rows start at version 1, so a racing first insert also returns `Conflict`. `Points` are the batch's accepted points newer than the series' previous latest, sorted by `At`.
+Tested: alternating 7.9 / 8.1 never fires; a single 25 spike stays `Pending`; 8.2 held five minutes opens and 6.9 closes; against Postgres 16 three parallel evaluations of one series gave one `Saved`, two `Conflict`, one open alert and one Outbox job, and a save with a stale `Version` returns `Conflict` and writes nothing. A missing state row is read as `{ State: "Ok", Since: null, Version: 0 }`; rows start at version 1, so a racing first insert also returns `Conflict`. `Points` are the batch's accepted points newer than the series' previous latest, sorted by `At`.
 
 Other stacks: Grafana alerting has `for` and recovery thresholds for ops data, but tenant-owned rules, acknowledgements and per-tenant notification need this table design; Node-RED flows lack the one-open-alert guarantee.
 

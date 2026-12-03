@@ -92,12 +92,12 @@ Locator.get("/branches/near", zValidator("query", Near, ValidationHook), async (
   c.header("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
   return c.json({ Widened, Items: Hits.map((H) => {
     const B = Hours.get(H.Id)
-    return { ...H, OpenNow: B ? IsOpenAt(Now, Tenant.Zone, B.Weekly, B.Exceptions) : false }
+    return { ...H, OpenNow: B ? IsOpenAt(Now, B.Zone, B.Weekly, B.Exceptions) : false }
   }) })
 })
 ```
 
-`IsOpenAt` passed eleven cases: the after-midnight spill, Friday hours, a Ramadan exception and its spill, a closed holiday, and summer DST. `Near` rounds `Lat`/`Lng` to 3 decimals in the schema. `NearestBranches` is the query of `domains/maps/geocoding-distance.md` with a nullable radius; without a radius it is `ORDER BY "Location" <-> point LIMIT 3`, which on 100,000 branches used the `("TenantId", "Location")` GiST index for both filter and order (8 ms). `LoadHours` reads both tables with `inArray` on the hit ids.
+`IsOpenAt` passed eleven cases under Bun with `Africa/Cairo`: the after-midnight spill, Friday hours, a Ramadan exception and its spill, a closed holiday, and summer DST. `Near` rounds `Lat`/`Lng` to 3 decimals in the schema. `NearestBranches` is the query of `domains/maps/geocoding-distance.md` with a nullable radius; without a radius it is `ORDER BY "Location" <-> point LIMIT 3`, which on 100,000 branches used the `("TenantId", "Location")` GiST index for both filter and order (8 ms). `LoadHours` reads both tables with `inArray` on the hit ids and returns each branch's IANA `Zone` with its hours. `OpenNow` can be up to the cache age stale, which the 60 s `max-age` keeps small.
 
 Other stacks: the same open-now function in any language with an IANA zone library (`zoneinfo`, `NodaTime`, `java.time`); Google's Store Locator widgets still need our hours logic for "open now".
 

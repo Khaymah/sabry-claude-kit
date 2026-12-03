@@ -16,17 +16,17 @@
 
 ### Minimum — always, never cut
 
-- Fixes arrive through the telemetry path (`domains/iot/telemetry-ingest.md`): identity from the device credential, idempotent by `(DeviceId, RecordedAt)`, `Lat`/`Lng` range-checked, `(0, 0)` rejected; fixes with accuracy worse than 100 m (or HDOP above the model's limit) never change a geofence state.
+- Fixes arrive through the telemetry path (`domains/iot/telemetry-ingest.md`): identity from the device credential, idempotent by `(TenantId, DeviceId, RecordedAt)`, `Lat`/`Lng` range-checked, `(0, 0)` rejected; fixes with accuracy worse than 100 m (or HDOP above the model's limit) never change a geofence state.
 - `Geofences (TenantId, Name, Area, ExitBufferM, Schedule, IsDeleted)`; `ExitBufferM` between 0 and 500 (default 50); area rules, vertex caps and the country box from `backend/data/geo-postgis.md`; `ST_Covers` decides "inside", so the border counts as inside.
 - Hysteresis: `Enter` needs two consecutive fixes inside the area; `Exit` needs two consecutive fixes farther than `ExitBufferM` outside it; fixes in the band between reset the streak and change nothing. The event time is the first fix of the confirming streak.
 - State per `(TenantId, DeviceId, GeofenceId)`: `State`, `Streak`, `StreakAt`, `EnteredAt`, `DwellSent`, `LastAt`, `Version`; written only on change with a `Version` guard; a fix with `RecordedAt <= LastAt` is history and is skipped.
-- `GeofenceEvents (TenantId, DeviceId, GeofenceId, Kind, At)` unique `(DeviceId, GeofenceId, Kind, At)`; notifications are Outbox jobs with `DedupeKey` from the event.
+- `GeofenceEvents (TenantId, DeviceId, GeofenceId, Kind, At)` unique `(TenantId, DeviceId, GeofenceId, Kind, At)`; notifications are Outbox jobs with `DedupeKey` from the event.
 - Every geofence, state, event and history query filters `TenantId`; another tenant's geofence or device id is `404`.
 - Raw fixes are personal data when they follow a person or a person's car (`security/personal-data.md`): retention by dropping daily or monthly partitions (default 30 days; `backend/data/partitioning-time-series.md`), events and trip summaries kept per the owner's policy; Egypt's data protection law and employee monitoring rules are confirmed with the owner's lawyer (`security/privacy-law-egypt.md`).
 
 ### Standard — adds
 
-- Classification query per batch: the fixes as a `VALUES` list joined to `Geofences` by `"Area" && ST_Expand(point, 0.01)` (uses the GiST index on `("TenantId", "Area")`), then `ST_DWithin("Area"::geography, point::geography, "ExitBufferM")` for metres; a geofence not returned for a fix is "outside", and states currently `Inside` are evaluated for every fix.
+- Classification query per batch: the fixes as a `VALUES` list joined to `Geofences` by `"Area" && ST_Expand(point, 0.01)` (uses the GiST index on `("TenantId", "Area")`, which needs `CREATE EXTENSION btree_gist`), then `ST_DWithin("Area"::geography, point::geography, "ExitBufferM")` for metres; a geofence not returned for a fix is "outside", and states currently `Inside` are evaluated for every fix.
 - Dwell: one `Dwell` event per visit when inside for `DwellSeconds`; a new visit starts only after a confirmed exit.
 - Schedules: a fence rule can apply only in tenant-local hours (`backend/data/time-zones.md`), e.g. "moving out of the depot between 22:00 and 06:00" for theft alerts.
 - People: tracking of employees runs only during their shift (tracker or app in duty mode); off-duty fixes from personal trackers are dropped at ingest, not stored and filtered later.
@@ -89,7 +89,7 @@ export function Step(S: TFenceState, Fix: TFix, Hit: TZoneHit | undefined, Dwell
 }
 ```
 
-Run on Postgres 16 with PostGIS 3.4 against a 200 m depot circle and a 50 m band: a vehicle hovering between 180 and 230 m produced no event, the `Enter` came on the second fix inside, band fixes while inside changed nothing, `Dwell` fired after 10 minutes, `Exit` after two fixes beyond 250 m, and a 500 m-accuracy fix and a replayed older fix were ignored. `ST_Expand(…, 0.01)` is a degree box (about 1.1 km north–south, 0.96 km east–west in Cairo), wide enough for buffers up to 500 m. Fixes are sorted by `RecordedAt`, and `Step` runs per geofence over them; state saves use the `Version` guard of `domains/iot/threshold-alerts.md`.
+Run on Postgres 16 with PostGIS 3.4 against a 200 m depot circle and a 50 m band: a vehicle hovering between 180 and 230 m produced no event, the `Enter` came on the second fix inside, band fixes while inside changed nothing, `Dwell` fired after 10 minutes, `Exit` after two fixes beyond 250 m, a single 1 km jump into the fence gave no `Enter`, a 500 m-accuracy fix and a replayed older fix were ignored, and `EXPLAIN` showed an index scan on `("TenantId", "Area")`. `ST_Expand(…, 0.01)` is a degree box (about 1.1 km north–south, 0.96 km east–west in Cairo), wide enough for buffers up to 500 m. Fixes are sorted by `RecordedAt`, and `Step` runs per geofence over them; state saves use the `Version` guard of `domains/iot/threshold-alerts.md`.
 
 Other stacks: Traccar ships geofences with similar enter/exit events but no band; add the streak rule on its events or keep evaluation in our service.
 

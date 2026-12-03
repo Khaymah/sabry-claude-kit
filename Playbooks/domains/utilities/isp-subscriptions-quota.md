@@ -2,7 +2,7 @@
 
 - **Situation:** a local internet provider (WISP, FTTH or building network on MikroTik or another NAS with FreeRADIUS): speed plans with a monthly GB quota (باقة ١٤٠ جيجا), fair-usage throttle after the quota (السرعة تقل بعد الباقة), add-on GB packs, renewal by card or payment, usage shown in the customer portal, RADIUS accounting, "the usage counter jumped to 4 GB", "he finished his quota but still runs at full speed", one account shared on two routers.
 - **Skip when:** billing a SaaS by usage events (`domains/saas/usage-metering.md`); a telecom's own OCS/PCRF owns charging and we only display it; the plan has no quota and no speed control (plain `domains/billing/subscriptions.md`).
-- **Decision:** the subscription and its renewals follow `domains/billing/subscriptions.md`; each cycle is a `QuotaCycles` row (unique `(SubscriberId, CycleStart)`) holding `QuotaBytes`, `UsedBytes` and `State` (`Normal`, `Throttled`, `Blocked`); RADIUS accounting packets add only the forward delta of each session's cumulative counters (`Gigawords × 2^32 + Octets`) to the cycle open at the time the packet is received, and crossing the quota flips `State` with one guarded `UPDATE … WHERE "State" = 'Normal'` that enqueues one CoA to apply the throttled speed. Plan sizes, speeds, FUP behaviour and codes are defaults when the project has none; counters that never go backwards, one state change per cycle, the tenant filter and per-NAS secrets are absolute. Operating or reselling internet service in Egypt needs NTRA licensing: confirm with the owner's lawyer.
+- **Decision:** the subscription and its renewals follow `domains/billing/subscriptions.md`; each cycle is a `QuotaCycles` row (unique `(TenantId, SubscriberId, CycleStart)`) holding `QuotaBytes`, `UsedBytes` and `State` (`Normal`, `Throttled`, `Blocked`); RADIUS accounting packets add only the forward delta of each session's cumulative counters (`Gigawords × 2^32 + Octets`) to the cycle open at the time the packet is received, and crossing the quota flips `State` with one guarded `UPDATE … WHERE "State" = 'Normal'` that enqueues one CoA to apply the throttled speed. Plan sizes, speeds, FUP behaviour and codes are defaults when the project has none; counters that never go backwards, one state change per cycle, the tenant filter and per-NAS secrets are absolute. Operating or reselling internet service in Egypt needs NTRA licensing: confirm with the owner's lawyer.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Bytes are `bigint` everywhere; a marketed "GB" is 10^9 bytes unless the owner states GiB, and the portal shows the same unit the plan was sold in.
-- A session's usage is `(Acct-Input-Gigawords << 32) + Acct-Input-Octets` plus the same for output (RFC 2869); counters are cumulative since the session started, so usage is the delta from the last stored value, never the packet's value added again.
+- A session's usage is `(Acct-Input-Gigawords << 32) + Acct-Input-Octets` plus the same for output (RFC 2869; confirm your NAS model sends the Gigawords attributes); counters are cumulative since the session started, so usage is the delta from the last stored value, never the packet's value added again.
 - `RadiusSessions (TenantId, NasId, AcctSessionId, SubscriberId, StartedAt, LastBytes, LastUpdateAt, StoppedAt)` unique `(TenantId, NasId, AcctSessionId)`; the row is locked, the delta computed, `LastBytes` only moves forward. A retransmitted or reordered packet adds zero.
 - Each NAS is registered with its own RADIUS shared secret (`security/secrets.md`) and source IP; packets from an unknown NAS are dropped; the subscriber comes from the authenticated session, never from a packet field the user controls.
 - Access-Accept returns the speed for the cycle's current `State` (for MikroTik the `Mikrotik-Rate-Limit` attribute); a subscriber without an open cycle or with `Blocked` gets Access-Reject.
@@ -26,9 +26,9 @@
 ### Standard — adds
 
 - Cycle usage is `UPDATE "QuotaCycles" SET "UsedBytes" = "UsedBytes" + $delta WHERE … "CycleStart" <= $received AND "CycleEnd" > $received RETURNING`, in the same transaction as the session update; crossing `QuotaBytes` runs the guarded flip, which writes one Outbox job (`backend/reliability/background-jobs.md`) for the CoA.
-- CoA and Disconnect-Request (RFC 5176, UDP 3799) are sent by the job after commit, retried with backoff while the session lives; if the NAS never answers, the next re-authentication applies the new speed, and `Session-Timeout` (default 24 h) bounds the wait.
+- CoA and Disconnect-Request (RFC 5176, UDP 3799) are sent by the job after commit, retried with backoff while the session lives; confirm that your NAS model and version accept a rate change by CoA (some answer CoA-NAK), and on a NAK send Disconnect-Request so the next login gets the new speed; if the NAS never answers, the next re-authentication applies the new speed, and `Session-Timeout` (default 24 h) bounds the wait.
 - Warnings at 80% and 100% use `backend/reliability/quotas-soft-limits.md` (one notice per threshold per cycle).
-- Add-on packs are `QuotaAddOns (TenantId, CycleId, Bytes, PaymentId)` unique per payment; buying one adds bytes with a relative update and, if usage is now below quota, flips `Throttled → Normal` with a guarded update and one CoA.
+- Add-on packs are `QuotaAddOns (TenantId, CycleId, Bytes, PaymentId)` unique per payment; buying one adds its bytes to `QuotaBytes` with a relative update and, if usage is now below quota, flips `Throttled → Normal` with a guarded update and one CoA.
 - Renewal creates the next `QuotaCycles` row (never resets `UsedBytes` in place); session baselines are not reset, so only deltas received after `CycleStart` count in the new cycle. Prepaid renewal by card goes through `domains/utilities/prepaid-recharge-vouchers.md`; postpaid through `domains/utilities/postpaid-billing-cycles.md`.
 - `Acct-Interim-Interval` is set (default 600 s); a session with no update for 3 intervals is closed by a job (`StoppedAt` set), so a lost Stop never blocks a new login when `Simultaneous-Use` is 1.
 - One login per account (`Simultaneous-Use := 1` or the plan's number); a second router gets Access-Reject while the first session is live.
@@ -51,10 +51,10 @@
 | Twice / parallel: interims from two sessions cross the quota at the same moment | The cycle row serialises the increments; the guarded flip succeeds once: one `Throttled` state, one CoA job |
 | NAS unreachable for the CoA | Job retries; the subscriber keeps full speed until the next re-auth or `Session-Timeout`; never marked as applied without an ACK |
 | Customer buys a 20 GB add-on while throttled | Bytes added; state back to `Normal`; one CoA restores the speed |
-| Usage arrives with no open cycle (prepaid expired) | No cycle matches; delta logged as orphan usage; the job sends Disconnect-Request and the next login is rejected |
+| Usage arrives with no open cycle (prepaid expired) | No cycle matches: the session baseline moves, nothing is charged; the expiry job that closed the cycle already queued a Disconnect-Request, and the next login gets Access-Reject |
 | Accounting packet from an unregistered IP, or with a wrong shared secret | Dropped by FreeRADIUS before our API; counted in a security metric |
-| Data at 100×: 200,000 subscribers, interim every 10 min (≈330 packets/s) | Two short updates per packet on primary keys, HOT-friendly (no index on `LastBytes` or `UsedBytes`); portal reads the cycle row, never sums packets |
-| Renewal job runs twice for one subscriber | Unique `(SubscriberId, CycleStart)`: one new cycle |
+| Data at 100×: 200,000 subscribers, interim every 10 min (≈330 packets/s) | Per packet: one insert-or-nothing, one locked read and two updates, all on unique keys; HOT-friendly (no index on `LastBytes`, `LastUpdateAt` or `UsedBytes`); portal reads the cycle row, never sums packets |
+| Renewal job runs twice for one subscriber | Unique `(TenantId, SubscriberId, CycleStart)`: one new cycle |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

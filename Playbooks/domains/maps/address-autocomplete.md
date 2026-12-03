@@ -18,21 +18,21 @@
 
 - Provider keys with server rights stay on the server (`security/secrets.md`); the browser key, if any, is referrer-restricted and limited to map display (`frontend/maps-ui.md`).
 - `Input` is trimmed, 3 to 100 characters, control characters removed; `SessionToken` is a UUID; `Lang` is `ar` or `en` from the UI locale; anything else is `400 VALIDATION_FAILED`.
-- One session token per address entry: created when the form opens, sent with every autocomplete call and with the single details call, replaced after details or after 3 minutes idle. A token per keystroke turns one session into dozens of billed requests.
+- One session token per address entry: created when the form opens, sent with every autocomplete call and with the single details call, and replaced right after details (Google: a Place Details (New) call with the token ends the session; a token reused afterwards is billed as no token; an abandoned session bills each autocomplete request). A token per keystroke turns one session into dozens of billed requests.
 - The typed text is a home address: it is never logged, put in analytics or error reports; logs keep its length and the outcome (`security/log-scrubbing-pii.md`).
 - The proxy times out after 2 s (`backend/reliability/outbound-calls.md`) and answers `200 { Items: [], Degraded: true }` on timeout, provider error or empty budget; the form keeps manual fields and the map pin, so checkout never depends on the provider.
 - The stored address is the confirmed pin plus structured fields (`domains/egypt/addresses-governorates.md`); a suggestion only pre-fills them.
 
 ### Standard — adds
 
-- Budget: `ProviderDailyUsage (TenantId, Day, Kind, Used, Cap)` claimed with `UPDATE … SET "Used" = "Used" + 1 WHERE "Used" < "Cap" RETURNING` before each call (defaults 5,000 autocomplete and 1,000 details calls a day per tenant, tenant-local day); no row back → degraded answer, and an alert at 80% (`backend/reliability/quotas-soft-limits.md`).
+- Budget: `ProviderDailyUsage (TenantId, Day, Kind, Used, Cap)`, primary key `(TenantId, Day, Kind)`, claimed with one upsert before each call (`INSERT … Used = 1 ON CONFLICT DO UPDATE SET "Used" = "Used" + 1 WHERE "Used" < "Cap" RETURNING`, so the first call of a day creates the row) (defaults 5,000 autocomplete and 1,000 details calls a day per tenant, tenant-local day); no row back → degraded answer, and an alert at 80% (`backend/reliability/quotas-soft-limits.md`).
 - Per-user and per-IP rate limit on the proxy (default 60 requests a minute) (`backend/reliability/rate-limit.md`); the client debounces 300 ms (`frontend/search-as-you-type.md`).
 - Bias: `includedRegionCodes` set to the tenant's country (two-letter code, for example `eg`), location bias to the user's current pin or chosen city (20 km), never a hard restriction to a radius, so a customer ordering for his parents in another city still finds the street.
 - Details: `/places/details?PlaceId=…&SessionToken=…` requests only the fields needed (location, address components, formatted address) through a field mask; `PlaceId` is validated as a provider id string of at most 512 characters.
 - The details result moves the pin; precision from the provider's types (`Rooftop`, `Street`, `Area`, `City` as in `domains/maps/geocoding-distance.md`); `Area` or `City` asks the customer to drag the pin to the building.
 - Governorate and city come from a reviewed `ProviderAreaMap (Provider, ProviderAreaKey, GovernorateId, CityId)`; an unmapped area leaves the pickers empty for the customer, never a free-text guess.
 - Logged-in customers see their saved addresses as the first suggestions (our data, no provider call).
-- Provider content (names, formatted addresses, coordinates) is stored only as the provider's terms allow (for Google, place ids may be kept; other content only for a limited time, check the current terms); the confirmed pin and the customer's typed fields are our data.
+- Provider content is stored only as the provider's terms allow. Google's Places policies (read December 2026, check again): place ids may be stored indefinitely, latitude/longitude cached for at most 30 consecutive days, names and addresses not copied. The customer's typed fields and a pin he moved and confirmed are our data; if the business keeps Google's coordinates unchanged, confirm with the owner's lawyer.
 
 ### Advanced — adds
 
@@ -53,7 +53,7 @@
 | Customer abroad orders for a Cairo address | Region code limits suggestions to Egypt; bias falls back to the chosen city, not the device location |
 | Script calls the proxy 10,000 times a minute | Rate limit `429` per user and IP; the tenant budget caps any cost that slips through |
 | Error from the provider includes the key in a URL | The adapter logs status and duration only; the client sees the degraded answer |
-| Data at 100×: 50 tenants, 300 autocomplete requests/s at peak | One primary-key `UPDATE` per call for the budget, provider calls in parallel with timeouts; no database read of addresses on this path |
+| Data at 100×: 50 tenants with raised caps, 300 autocomplete requests/s at peak | One primary-key upsert per call for the budget (about 6 a second on each tenant's row, the row lock held for microseconds), provider calls in parallel with timeouts; no database read of addresses on this path |
 | Twice / parallel: two tabs share one session token | Both work; the provider may bill a second session; tokens are per form instance, never reused across forms |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -67,14 +67,14 @@ const AutocompleteQuery = z.object({
   Lng: z.coerce.number().finite().min(-180).max(180).optional(),
 })
 
-const ClaimCall = async (TenantId: string, Day: string, Kind: string) => (await db.update(ProviderDailyUsage)
-  .set({ Used: sql`${ProviderDailyUsage.Used} + 1` })
-  .where(and(eq(ProviderDailyUsage.TenantId, TenantId), eq(ProviderDailyUsage.Day, Day), eq(ProviderDailyUsage.Kind, Kind), lt(ProviderDailyUsage.Used, ProviderDailyUsage.Cap)))
+const ClaimCall = async (TenantId: string, Day: string, Kind: string, Cap: number) => (await db.insert(ProviderDailyUsage)
+  .values({ TenantId, Day, Kind, Used: 1, Cap })
+  .onConflictDoUpdate({ target: [ProviderDailyUsage.TenantId, ProviderDailyUsage.Day, ProviderDailyUsage.Kind], set: { Used: sql`${ProviderDailyUsage.Used} + 1` }, setWhere: sql`${ProviderDailyUsage.Used} < ${ProviderDailyUsage.Cap}` })
   .returning({ Used: ProviderDailyUsage.Used })).length > 0
 
 Places.get("/places/autocomplete", zValidator("query", AutocompleteQuery, ValidationHook), async (c) => {
   const { Input, SessionToken, Lang, Lat, Lng } = c.req.valid("query")
-  if (!(await ClaimCall(c.get("TenantId"), c.get("TenantDay"), "Autocomplete"))) return c.json({ Items: [], Degraded: true })
+  if (!(await ClaimCall(c.get("TenantId"), c.get("TenantDay"), "Autocomplete", c.get("PlacesCaps").Autocomplete))) return c.json({ Items: [], Degraded: true })
   const Body = {
     input: Input, sessionToken: SessionToken, languageCode: Lang, includedRegionCodes: [c.get("TenantCountry")],
     ...(Lat !== undefined && Lng !== undefined ? { locationBias: { circle: { center: { latitude: Lat, longitude: Lng }, radius: 20_000 } } } : {}),
@@ -99,7 +99,7 @@ Places.get("/places/autocomplete", zValidator("query", AutocompleteQuery, Valida
 })
 ```
 
-Tested with a mocked provider and Postgres 16: a normal call returns mapped suggestions, a 2-character input is rejected before any call, a provider that hangs degrades after 2 s, and the third call on a budget of 2 degrades without calling the provider. The route sits behind the session (or guest checkout) middleware that sets `TenantId`, the tenant-local `TenantDay` and `TenantCountry`, and the per-user rate limit. The request shape is Google Places API (New); the adapter keeps provider fields out of the rest of the code. The details route is the same pattern with `GET /v1/places/{PlaceId}`, the same `sessionToken` and an `X-Goog-FieldMask`.
+Tested with a mocked provider and Postgres 16: a normal call returns mapped suggestions, a 2-character input is rejected before any call, a provider that hangs degrades after 2 s, and 10 parallel claims on a fresh day with a cap of 4 let exactly 4 through. Request and response fields (`input`, `sessionToken`, `languageCode`, `includedRegionCodes` up to 15 two-letter ccTLD codes, `locationBias.circle` radius up to 50,000 m, `suggestions[].placePrediction.structuredFormat`) were checked against Google's Places API (New) docs in December 2026. The route sits behind the session (or guest checkout) middleware that sets `TenantId`, the tenant-local `TenantDay` and `TenantCountry`, the tenant's daily caps (`PlacesCaps`, from `SystemSettings`, at least 1) and the per-user rate limit. The request shape is Google Places API (New); the adapter keeps provider fields out of the rest of the code. The details route is the same pattern with `GET /v1/places/{PlaceId}`, the same `sessionToken` and an `X-Goog-FieldMask`.
 
 Other stacks: Mapbox Search Box API also uses session tokens; Photon or Nominatim self-hosted need no budget but the same validation, timeout and degraded mode (Nominatim's public server forbids autocomplete use).
 

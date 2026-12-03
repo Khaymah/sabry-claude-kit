@@ -20,7 +20,7 @@
 - Idempotency is the device's sample time: unique `(TenantId, SeriesId, At)` with `At` in milliseconds; firmware keeps sample timestamps strictly increasing, so a QoS 1 redelivery or a gateway replay inserts nothing twice.
 - `At` must be within `[now − 7 days, now + 5 min]` (the rollups lateness limit); samples outside are rejected and counted, never stored with the server's time, which would break the dedupe on the next replay.
 - Devices without a battery-backed clock buffer samples until NTP (or the broker's time) has synced; a device that keeps sending year-1970 or year-2000 timestamps raises a device alert.
-- Each metric is checked against `MetricDefinitions (Model, MetricKey, Unit, Scale, Min, Max, FaultValues)`: unknown keys, fault codes (DS18B20 sends 85.0 °C after a power-on reset and −127 when disconnected; many humidity sensors send NaN on a failed read) and values outside the physical range are rejected per value, never failing the rest of the batch.
+- Each metric is checked against `MetricDefinitions (Model, MetricKey, Unit, Scale, Min, Max, FaultValues)`: unknown keys, fault codes (DS18B20 sends 85.0 °C after a power-on reset and −127 when disconnected; many humidity sensors send NaN or null on a failed read) and values outside the physical range are rejected per value, never failing the rest of the batch.
 - Values are stored in one canonical unit per metric (°C, kWh, litres); devices send integers with a scale (`235` with scale 10 = 23.5 °C); conversion happens once, at ingest.
 - Payload cap: a message over 64 KB is dropped by the broker (`max_packet_size`) or refused with `413` over HTTPS; more than 100 samples is `400 VALIDATION_FAILED`.
 
@@ -48,7 +48,7 @@
 | Device without an RTC sends `At` = 1 January 2000 before NTP sync | Rejected and counted; no partition error; device alerted after repeated rejects |
 | Gateway offline for 3 days uploads its buffer | Accepted in batches of 100; lands in the right month's partition; rollups recompute the dirty hours; `SeriesLatest` not moved backwards |
 | Sample 10 days old | Rejected (`older than lateness limit`), counted per device |
-| Unknown metric key `bogus` or a key 200 characters long | That value rejected; other values in the sample stored; no new series |
+| Unknown metric key `bogus`, a key 200 characters long, or `"hum": null` | That value rejected (keys are looked up, never schema-limited, so one bad key never fails the batch); other values stored; no new series |
 | Payload says `"DeviceId": "<another device>"` | Ignored: the topic and client id are the identity; points go to the authenticated device |
 | Device publishes on `d/{OtherDeviceId}/up/telemetry` | Refused by the broker ACL; nothing ingested |
 | Two samples from one device with the same millisecond | Second dropped as a duplicate; firmware bug reported by the duplicate counter |
@@ -59,7 +59,7 @@
 
 ```ts
 const Message = z.object({
-  Samples: z.array(z.object({ At: z.number().int(), M: z.record(z.string().max(32), z.number().finite()) })).min(1).max(100),
+  Samples: z.array(z.object({ At: z.number().int(), M: z.record(z.string(), z.unknown()) })).min(1).max(100),
 })
 
 export async function IngestTelemetry(Device: TDevice, Raw: unknown, Now: number) {
@@ -71,13 +71,14 @@ export async function IngestTelemetry(Device: TDevice, Raw: unknown, Now: number
     if (S.At > Now + 5 * 60_000 || S.At < Now - 7 * 86_400_000) { Rejected += Object.keys(S.M).length; continue }
     for (const [Key, RawValue] of Object.entries(S.M)) {
       const Def = Device.Metrics.get(Key)
-      const Value = Def ? RawValue / Def.Scale : NaN
-      if (!Def || Def.Faults.includes(RawValue) || !(Value >= Def.Min && Value <= Def.Max)) { Rejected++; continue }
+      if (!Def || typeof RawValue !== "number" || Def.Faults.includes(RawValue)) { Rejected++; continue }
+      const Value = RawValue / Def.Scale
+      if (!(Value >= Def.Min && Value <= Def.Max)) { Rejected++; continue }
       Rows.push({ Key, At: new Date(S.At), Value })
     }
   }
   if (Rows.length === 0) return { Accepted: 0, Duplicates: 0, Rejected }
-  const Keys = [...new Set(Rows.map((R) => R.Key))]
+  const Keys = [...new Set(Rows.map((R) => R.Key))].sort()
   return db.transaction(async (Tx) => {
     await Tx.insert(Series).values(Keys.map((MetricKey) => ({ TenantId: Device.TenantId, DeviceId: Device.DeviceId, MetricKey }))).onConflictDoNothing()
     const Ids = new Map((await Tx.select({ Id: Series.Id, Key: Series.MetricKey }).from(Series)
@@ -86,7 +87,7 @@ export async function IngestTelemetry(Device: TDevice, Raw: unknown, Now: number
     const Inserted = await Tx.insert(Points).values(Values).onConflictDoNothing().returning({ SeriesId: Points.SeriesId })
     const Newest = new Map<string, (typeof Values)[number]>()
     for (const V of Values) if (!Newest.has(V.SeriesId) || Newest.get(V.SeriesId)!.At < V.At) Newest.set(V.SeriesId, V)
-    await Tx.insert(SeriesLatest).values([...Newest.values()]).onConflictDoUpdate({
+    await Tx.insert(SeriesLatest).values([...Newest.values()].sort((A, B) => (A.SeriesId < B.SeriesId ? -1 : 1))).onConflictDoUpdate({
       target: [SeriesLatest.TenantId, SeriesLatest.SeriesId],
       set: { At: sql`excluded."At"`, Value: sql`excluded."Value"` },
       setWhere: sql`${SeriesLatest.At} < excluded."At"`,
@@ -96,7 +97,7 @@ export async function IngestTelemetry(Device: TDevice, Raw: unknown, Now: number
 }
 ```
 
-Run against Postgres 16 with `Points` partitioned by month: a replayed message reports all duplicates, a raw 850 temperature and a year-2000 sample are rejected while the rest is stored, and a 3-day-old sample lands in last month's partition without moving `SeriesLatest` back. `Device` (tenant, device id and the model's metric definitions) is resolved by the bridge from the authenticated client id and cached. The `DirtyBuckets` insert of the rollups playbook goes in the same transaction. `Points` has primary key `("TenantId", "SeriesId", "At")`, which includes the partition column.
+Run against Postgres 16 with `Points` partitioned by month: a replayed message reports all duplicates, four parallel deliveries of overlapping batches stored each point once without deadlock (series and latest rows written in sorted order), a raw 850 temperature and a year-2000 sample are rejected while the rest is stored, and a 3-day-old sample lands in last month's partition without moving `SeriesLatest` back. `Device` (tenant, device id and the model's metric definitions) is resolved by the bridge from the authenticated client id and cached. The `DirtyBuckets` insert of the rollups playbook goes in the same transaction. `Points` has primary key `("TenantId", "SeriesId", "At")`, which includes the partition column.
 
 Other stacks: Node-RED or Telegraf can bridge MQTT, but the validation, dedupe key and tenant from identity must still hold; TimescaleDB hypertables replace manual partitions with the same unique key.
 

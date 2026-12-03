@@ -18,8 +18,8 @@
 
 - Money per `backend/data/money.md`; an amount from the handheld is an integer of piasters, 1 to 10^8, validated at the edge (`400 VALIDATION_FAILED`).
 - `Collections (TenantId, CollectorId, BookId, ReceiptNo, AccountId, AmountMinor, CollectedAt, SyncedAt, Status)`, unique `(TenantId, ReceiptNo)`; a resent collection with the same number, collector, account and amount returns the stored one; any other use of a number is `409 RECEIPT_NUMBER_USED`.
-- In the same transaction as the collection: the `Collected` cash entry (unique `(CollectionId, Kind)`), the relative update of `Collectors.CashInHandMinor`, the `Payments` row for the account (`domains/utilities/postpaid-billing-cycles.md`) and Outbox jobs for allocation and the customer SMS, each with a `DedupeKey`.
-- `Payments.ReceivedAt` is the server's sync time, so a statement already cut never misses it; the handheld's `CollectedAt` is kept for the receipt, late-fee fairness and fraud checks.
+- In the same transaction as the collection: the `Collected` cash entry (unique `(TenantId, CollectionId, Kind)`), the relative update of `Collectors.CashInHandMinor`, the `Payments` row for the account (`domains/utilities/postpaid-billing-cycles.md`) and Outbox jobs for allocation and the customer SMS, each with a `DedupeKey`.
+- `Payments.ReceivedAt` is the server's sync time, so a statement already cut never misses it; the handheld's `CollectedAt` is kept for the receipt, disputes and fraud checks.
 - A collection is never deleted or edited; a mistake is a void (reversing cash entry, reversing payment, reason, supervisor id) (`backend/data/audit-log.md`).
 - Every query filters `TenantId`; a collector sees only accounts on his assigned routes and his own ledger; an account outside the tenant is `404 ACCOUNT_NOT_FOUND`.
 
@@ -50,11 +50,11 @@
 | Receipt number 2000 from a range not issued to this collector and device | `409 RECEIPT_NOT_IN_BOOK` |
 | Twice / parallel: two syncs of the same receipt at the same moment | Unique `(TenantId, ReceiptNo)`: one insert, the other returns the stored collection; cash in hand rises once |
 | Customer paid 350.00 online on Monday, collector collected 350.00 on Tuesday from an old route list | Collection stands; allocation finds nothing open; 350.00 becomes customer credit, flagged for refund or next bill |
-| Cash collected on the due date, synced the next morning after the statement cut | `Payments.ReceivedAt` is the sync time, so it shows on the next statement; the late-fee check uses `CollectedAt`, so no late fee |
+| Cash collected on the due date, synced the next morning after the statement cut | `Payments.ReceivedAt` is the sync time, so it shows on the next statement; no late fee, because `GraceDays` is at least the 24 h sync deadline (`domains/utilities/postpaid-billing-cycles.md`) and the payment has posted before the fee is judged; `CollectedAt` stays on the receipt for disputes |
 | Handover expected 12,400.00, counted 12,350.00 | `HandedOver` and `Shortage` −5000 entries; open shortage on the collector awaiting a supervisor |
 | Collector closes a book with numbers 1450–1500 neither used nor voided | Close blocked until they are returned as unused or explained |
 | Collector syncs an account of another tenant, or off his routes | `404 ACCOUNT_NOT_FOUND`; nothing posted |
-| Data at 100×: 2,000 collectors, 300,000 collections on the first days of the month | One short transaction per collection on unique indexes; open-collection reads on partial index `(TenantId, CollectorId) WHERE "HandoverId" IS NULL`; daily reconciliation one `GROUP BY "CollectorId"` per tenant |
+| Data at 100×: 2,000 collectors, 300,000 collections on the first days of the month | One short transaction per collection on unique indexes; open-collection reads on the partial index `CollectorCashEntries (TenantId, CollectorId) WHERE "HandoverId" IS NULL`; daily reconciliation one `GROUP BY "CollectorId"` per tenant |
 | Daily check: sum of a collector's entries differs from `CashInHandMinor` by 1 piaster | Alert, never auto-fix; the day is not closed until explained |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -91,7 +91,7 @@ export async function SyncCollection(Tx: TTx, Ctx: TCtx, In: TIn) {
 }
 ```
 
-Run against Postgres 16: a replay returns the stored collection, a reused number with another amount is `409 RECEIPT_NUMBER_USED`, two parallel syncs of one receipt post once, another tenant's account is `404`, and an overlapping book range is refused by the exclusion constraint. `Ctx` comes from the collector's device session, never the body; the route check (account on the collector's routes) is one more `WHERE` on the account read when routes are assigned.
+Run against Postgres 16: a replay returns the stored collection, a reused number with another amount is `409 RECEIPT_NUMBER_USED`, two parallel syncs of one receipt post once, another tenant's account is `404`, and an overlapping book range is refused by the exclusion constraint. `Ctx` comes from the collector's device session, never the body; the route rejects a `CollectedAt` more than 5 minutes after the server's now before calling this; the route check (account on the collector's routes) is one more `WHERE` on the account read when routes are assigned.
 
 Other stacks: the same unique receipt number and one transaction per collection; Flutter or React Native handhelds keep the book range and an outbox locally (`mobile/offline-sync.md`).
 

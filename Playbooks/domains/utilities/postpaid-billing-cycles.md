@@ -28,7 +28,7 @@
 - `BillCycles (TenantId, Code, ReadFromDay, ReadToDay, BillDay, DueDays)`; cycles follow reading routes so readings, bills and collectors' visits move together. The run starts after the cycle's reading window closes; meters without a valid reading by then are billed on estimate (`domains/real-estate/utility-meter-billing.md`), never left out.
 - `CycleRuns (TenantId, CycleId, PeriodKey, CutAt, BillDate, DueDate, Status)` unique `(TenantId, CycleId, PeriodKey)`; the run lists account ids in batches and gives each account its own short transaction (`domains/billing/subscriptions.md` pattern), so one bad account never blocks the cycle.
 - Due date and late-fee day are tenant-local dates (`backend/data/time-zones.md`): a payment received before 00:00 Africa/Cairo after the due date is on time, whatever UTC says.
-- Late fee: one `LateFee` charge per statement after `DueDate + GraceDays` when the statement's unpaid part is above the minimum threshold, from dated `BillingRules` rows (amount or basis points, cap); never on a disputed amount, never compounding on earlier late fees unless the rule says so.
+- Late fee: one `LateFee` charge per statement after `DueDate + GraceDays` when the statement's unpaid part is above the minimum threshold, from dated `BillingRules` rows (amount or basis points, cap); never on a disputed amount, never compounding on earlier late fees unless the rule says so. `GraceDays` is at least the field collectors' sync deadline (`domains/utilities/field-collectors.md`), so cash taken at the door on the due date has posted before the fee is judged.
 - Disputes: a disputed charge is flagged; it is excluded from late fees and disconnection until resolved, and resolution is an `Adjustment` or the flag removed.
 - Disconnection: arrears above the threshold and older than N days → `DisconnectionNotices` row and a notice by SMS and on the statement; after the notice period the account enters the crew's list; the crew app re-reads the live balance before cutting and a payment since the notice cancels the visit. Protected accounts (medical equipment, rules from the regulator) and no-disconnection days are dated rows.
 - Reconnection: payment clearing the arrears (or an approved installment plan) creates a reconnection work order and a `Reconnection` charge in the same transaction; the target time comes from `SystemSettings`.
@@ -46,15 +46,15 @@
 |---|---|
 | Payment received exactly at the cut instant | Excluded from this statement (`< CutAt`), shown on the next one; the running balance in the app already reflects it |
 | Customer paid after the statement printed, before the due date | Due amount on the portal is the live open balance; no late fee; the payment shows on the next statement |
-| Payment at 23:40 Cairo on the due date (21:40 UTC in summer, DST) | On time: due date compared in `Africa/Cairo` |
+| Payment at 23:40 Cairo on the due date (20:40 UTC in summer under DST, 21:40 UTC in winter) | On time: due date compared in `Africa/Cairo` |
 | Cycle run restarted after a crash, or two workers on one cycle | Unique `(TenantId, AccountId, PeriodKey)`: the second insert fails, `409 STATEMENT_EXISTS` inside the job, transaction rolled back, number not consumed |
 | Ledger and statement totals differ (a charge back-dated by a bug) | Statement held, alert raised with the account id; no print, no SMS |
-| Late-fee job runs twice | Unique `(AccountId, 'LateFee', StatementId)`: one fee |
+| Late-fee job runs twice | Unique `(TenantId, AccountId, Kind, SourceId)` with `Kind = 'LateFee'`, `SourceId` = the statement: one fee |
 | Crew arrives to cut; customer paid at a Fawry outlet one hour ago | Live re-check finds arrears below the threshold; visit cancelled, nothing cut |
 | Disputed 900.00 consumption charge | Not counted for late fee or disconnection while flagged; the rest of the balance is |
 | Customer opens another account's statement by id | `404 STATEMENT_NOT_FOUND`; same for another tenant's id |
 | Old rows: accounts migrated with one opening balance and no charge history | Migration writes one `OpeningBalance` charge per account dated before the first cut, so the ledger check passes |
-| Data at 100×: 2M accounts in 20 cycles, 100,000 statements on one bill day | Batches of 500 ids; four sums per account on `(TenantId, AccountId, CreatedAt)` and `(TenantId, AccountId, ReceivedAt)`; run finishes in hours and is resumable; `NextNumber` is a short row lock per account |
+| Data at 100×: 2M accounts in 20 cycles, 100,000 statements on one bill day | Batches of 500 ids; four sums per account on `(TenantId, AccountId, CreatedAt)` and `(TenantId, AccountId, ReceivedAt)`; run finishes in hours and is resumable; `NextNumber` locks the tenant's one counter row only from the number to the commit of each account's short transaction |
 | Twice / parallel: payment posts while that account's statement is being generated | Statement includes it only if `ReceivedAt < CutAt`; otherwise next statement; the ledger check runs in the same transaction, so it stays consistent |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -444,3 +444,8 @@
 - (rv:proj-misc) OWNER: Default 2%/500 EGP match tolerance, 10% requisition-to-PO tolerance, 20,000/500,000 EGP quote and tender bands, 72h bank cooling, 30-day split window, 30-day visitor ID photo retention: confirm
 - (rv:proj-misc) OWNER: Lawyer: Law 182/2018 (public tenders), Law 15/2004 and ITIDA-licensed certified signatures, Law 151/2020 for visitor ID retention and consent wording; enforceability of auto-renewal and notice clauses; deducting lost custody items from pay
 - (rv:proj-misc) OWNER: Accountant: VAT base before or after retention on milestone invoices; retention target on contract value minus advance
+- (rv:util-iot) domains/real-estate/utility-meter-billing.md: add TariffClass to UtilityTariffs and ReaderId to MeterReadings (used by meter-readings-tariffs.md)
+- (rv:util-iot) domains/logistics/cod-settlement.md: field-collectors keeps CollectorCashEntries as a copy keyed by CollectorId; consistency pass may generalise the ledger (DriverCashEntries unique (DeliveryId, Kind) also lacks TenantId)
+- (rv:util-iot) domains/maps/geocoding-distance.md / store-locator: the (TenantId, Location) GiST index needs btree_gist; confirm it is stated in geocoding-distance.md
+- (rv:util-iot) OWNER: Regulator/accountant: tariff tiers, late fees, reconnection fees, notice periods, protected customers remain placeholders in dated rows
+- (rv:util-iot) OWNER: Lawyer: voucher expiry/refund rules; NTRA licensing for ISP resale; whether a Google-provided pin kept unchanged may be stored beyond 30 days

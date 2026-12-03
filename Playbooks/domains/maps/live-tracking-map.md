@@ -50,7 +50,7 @@
 | User of tenant B replays tenant A's driver id | `404 DRIVER_NOT_FOUND`; no audit row |
 | Manager replays a driver's route from 6 weeks ago (retention 30 days) | Empty with the retention note; trip summaries still shown |
 | Customer opens the tracking link after delivery | No position; status only |
-| Data at 100×: 5,000 drivers, 20 dispatchers, a fix every 30 s each | Each dispatcher refetch is one primary-key join over the tenant's `CurrentLocations` rows; hints at most one per tenant per instance every 3 s; replay of one driver's 24 h of 1 s fixes (86,400 rows) returns ≤ 2,000 points in about 60–100 ms from one partition's index |
+| Data at 100×: 5,000 drivers, 20 dispatchers, a fix every 30 s each | Each dispatcher refetch is one primary-key join over the tenant's `CurrentLocations` rows; hints at most one per tenant per instance every 3 s; replay of one driver's 24 h of 1 s fixes (86,400 rows) returns ≤ 2,000 points (1,964) in about 100 ms from one partition's index |
 | Twice / parallel: four API instances each publish a hint for the same tenant in one 3 s window | The client's refetch throttle turns them into one request; responses are keyed by box, so an older response never overwrites a newer one |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -99,7 +99,7 @@ export async function FlushPositionHints(Now: Date) {
 }
 ```
 
-Run on Postgres 16 with 5,000 drivers and `LocationPoints` partitioned by day: a box over all of them returned 500 rows with `Truncated: true`; a branch-scoped viewer got only his branch's drivers; a 30° box was rejected; 24 hours of one-second fixes came back as 1,965 points in 60–100 ms using one partition's `(TenantId, UserId, RecordedAt)` index; out-of-scope and other-tenant drivers got `404` with no audit row; a 25-hour range was rejected. `Bbox` and `Replay` are zod schemas with the limits above; `ScopeWhere` is the scoped-access filter on the drivers table; `FlushPositionHints` runs from `setInterval(…, 3_000)` per instance.
+Run on Postgres 16 with 5,000 drivers and `LocationPoints` partitioned by day: a box over all of them returned 500 rows with `Truncated: true`; a branch-scoped viewer got only his branch's drivers; a 30° box was rejected; 24 hours of one-second fixes came back as 1,964 points in about 100 ms using one partition's `(TenantId, UserId, RecordedAt)` index; out-of-scope and other-tenant drivers got `404` with no audit row; a 25-hour range was rejected. `Bbox` and `Replay` are zod schemas with the limits above; `ScopeWhere` is the scoped-access filter on the drivers table; `FlushPositionHints` runs from `setInterval(…, 3_000)` per instance.
 
 Other stacks: Traccar or a fleet SaaS already gives a live map and replay; keep tenant scope, audit and retention in our API if we proxy it. Firebase or Supabase realtime pushing every position to every dispatcher works for tens of vehicles, not thousands.
 

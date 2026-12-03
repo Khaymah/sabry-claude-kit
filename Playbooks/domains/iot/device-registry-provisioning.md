@@ -19,7 +19,7 @@
 - One credential per device: `DeviceCredentials (Id, DeviceId, SecretHash, NotAfter, RevokedAt)`, SHA-256 of a 256-bit random token (high entropy, so no slow hash and no pepper needed), shown once to the flashing tool and never stored or logged in plain text (`backend/auth/api-keys.md`).
 - A shared password, API key or signing key inside the firmware image is forbidden: one dumped image would open every device. A firmware image is public by assumption.
 - Serial number, MAC and IMEI identify a device; they never authenticate it.
-- The broker (EMQX, Mosquitto with an auth plugin, VerneMQ) asks our auth endpoint on connect; `ClientId` must equal the device id, the credential must be unrevoked, unexpired and belong to an `Active` device; anything malformed gets `deny`, not an error.
+- The broker (EMQX, Mosquitto with an auth plugin, VerneMQ) asks our auth endpoint on connect; `ClientId` must equal the device id, the credential must be unrevoked, unexpired and belong to an `Active` device; anything malformed or failing gets `200` with `deny`, never a `4xx`/`5xx` (EMQX treats those as `ignore` and moves on to the next authenticator).
 - Topic ACL by device id only: a device publishes to `d/{DeviceId}/up/#` and subscribes to `d/{DeviceId}/down/#`; the tenant and device of every message come from the authenticated client, never from the payload.
 - Every API query on devices filters `TenantId`; another tenant's device id is `404 DEVICE_NOT_FOUND` (`backend/data/multi-tenancy.md`).
 - TLS on every connection (MQTT on 8883, HTTPS); plain MQTT on 1883 is closed on public interfaces.
@@ -31,7 +31,7 @@
 - Claim codes: 10 characters from a 31-letter alphabet (about 50 bits), printed on the label and the box as a QR with the serial; stored as HMAC-SHA256 with a pepper (`security/secrets.md`); claim attempts are rate limited per user and IP (`backend/reliability/rate-limit.md`).
 - Claim: `UPDATE "Devices" SET "TenantId" = $t, "Status" = 'Active' … WHERE "Model" = $m AND "SerialNo" = $s AND "ClaimCodeHash" = $h AND "Status" = 'Unclaimed' RETURNING`; the same tenant claiming again gets the device back; another tenant gets `409 DEVICE_ALREADY_CLAIMED`; a wrong code `404 DEVICE_NOT_FOUND`.
 - After a claim, the credential is rotated through a command (`domains/iot/device-commands-ota.md`): the device receives a new token over its authenticated channel, both are valid until the device connects with the new one, then the old is revoked.
-- Revocation sets `RevokedAt`, then calls the broker's API to kick the live session; broker auth caches live at most 60 s.
+- Revocation sets `RevokedAt`, then calls the broker's management API to kick the live session (EMQX: disconnect client by id; check your version); any authorization cache the broker keeps is set to at most 60 s.
 - Release (owner removes the device) revokes credentials, wipes the tenant's config by command, and returns it to `Unclaimed`; data already received stays with the old tenant under its retention policy.
 - `LastSeenAt` is updated from broker connect and disconnect hooks in batches (once a minute), never on every message.
 
@@ -56,7 +56,7 @@
 | Factory station retries provisioning of serial SN-1 after a timeout | Same `(Model, SerialNo)`, never connected: a fresh token is issued and the earlier one revoked; a token is never shown twice |
 | Admin of tenant B opens tenant A's device by id | `404 DEVICE_NOT_FOUND` |
 | Data at 100×: power returns to a city and 200,000 devices reconnect within a minute | Jittered backoff spreads it over minutes; auth is one indexed lookup on unique `SecretHash` plus a 60 s cache; `LastSeenAt` written in batches |
-| Twice / parallel: revoke and rotate run together | Revoke sets `RevokedAt` on all credentials of the device with one `UPDATE`; a rotation inserting after it is refused because the device is `Suspended` |
+| Twice / parallel: revoke and rotate run together | Revoke first sets the device `Suspended` (row lock), then `RevokedAt` on all its credentials in the same transaction; rotation locks the device row `FOR UPDATE` and inserts only while `Active`, so it either finishes first (and its token is revoked too) or sees `Suspended` and stops |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,13 +84,13 @@ export async function ClaimDevice(TenantId: string, UserId: string, Model: strin
   if (D) return D
   const [Known] = await db.select({ Id: Devices.Id, TenantId: Devices.TenantId }).from(Devices)
     .where(and(eq(Devices.Model, Model), eq(Devices.SerialNo, SerialNo), eq(Devices.ClaimCodeHash, Hash)))
-  if (!Known) throw new AppError("DEVICE_NOT_FOUND", 404)
+  if (!Known?.TenantId) throw new AppError("DEVICE_NOT_FOUND", 404)
   if (Known.TenantId === TenantId) return { Id: Known.Id }
   throw new AppError("DEVICE_ALREADY_CLAIMED", 409)
 }
 ```
 
-Run against Postgres 16: an unclaimed device is denied, two parallel claims give one owner and one `409`, a wrong code is `404`, and after revocation the broker gets `deny`. The response shape is EMQX 5 HTTP authentication (`result`, `is_superuser`); the hook route itself is reachable only from the broker's private address with its own secret header. `BrokerHooks` is the `Hono` router for broker callbacks. ACLs use the broker's client-id placeholder (EMQX `${clientid}`, Mosquitto `pattern … %c`).
+Run against Postgres 16: an unclaimed device is denied, two parallel claims give one owner and one `409`, a wrong code is `404`, and after revocation the broker gets `deny`. A `Manufactured` device with a correct code is `404` too. The response shape is EMQX 5 HTTP authentication (status `200`, JSON `result` of `allow`/`deny`/`ignore`, optional `is_superuser`), with the request body template mapping `${clientid}`, `${username}` and `${password}` to our field names; the hook route itself is reachable only from the broker's private address with its own secret header. `BrokerHooks` is the `Hono` router for broker callbacks. ACLs use the broker's client-id placeholder (EMQX `${clientid}`, Mosquitto `pattern … %c`).
 
 Other stacks: Mosquitto `mosquitto-go-auth` with its HTTP backend calling the same endpoint; AWS IoT Core uses one certificate per thing with a policy using `${iot:Connection.Thing.ThingName}`.
 

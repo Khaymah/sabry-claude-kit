@@ -31,7 +31,7 @@
 - Settings that must converge (reporting interval, thresholds, schedules) are a desired-state document with a `Version` (`DeviceConfig.DesiredVersion` vs `ReportedVersion`); the device fetches the newest on connect and reports what it applied. Commands are for actions, not for settings.
 - When a device reconnects, the bridge republishes its unexpired `Queued`/`Sent` commands in creation order.
 - `FirmwareReleases (Model, BuildNumber, Version, Sha256, Signature, SizeBytes, MinFromBuild, Status)`; downloads through short-lived signed URLs with HTTP range support so a weak link resumes (`backend/files/signed-urls-storage.md`).
-- `OtaCampaigns (ReleaseId, Stage, StagePercent, FailureThresholdBps, Status)` with stages (default 1% → 10% → 50% → 100%); `OtaJobs (CampaignId, DeviceId, Status)` unique `(DeviceId, ReleaseId)`; a stage advances only after its devices report and its failure rate stays under the threshold (default 2%), otherwise the campaign pauses itself and alerts.
+- `OtaCampaigns (ReleaseId, Stage, StagePercent, FailureThresholdBps, Status)` with stages (default 1% → 10% → 50% → 100%); `OtaJobs (CampaignId, ReleaseId, DeviceId, TenantId, Status)` unique `(ReleaseId, DeviceId)` (a platform table: the vendor rolls out across tenants; `TenantId` is copied for tenant-scoped reads); a stage advances only after its devices report and its failure rate stays under the threshold (default 2%), otherwise the campaign pauses itself and alerts.
 - The device installs only on mains power or battery above the model's threshold and when idle (no open valve, no active session); it reports `Downloading`, `Verifying`, `Installing`, then the new version after reboot, which alone marks the job `Succeeded`.
 
 ### Advanced — adds
@@ -47,7 +47,7 @@
 | `Unlock` sent to a device that is offline for an hour | `Expired` after 60 s; when the device reconnects nothing is republished; the door stays locked |
 | Broker redelivers a command (QoS 1) | Device ignores the repeated `CommandId`; a second `Acked` reply matches no row |
 | Device replies `Succeeded` after the expiry job marked the command `Expired` | Status `Succeeded`, `LateResult = true`; physical kinds alert |
-| Two `SetSetpoint` commands 10 s apart (4 °C then 3 °C) | The first is `Canceled` in the second's transaction; the device ends at 3 °C; a reply to the canceled one is dropped |
+| Two `SetSetpoint` commands 10 s apart, or in the same second (4 °C then 3 °C) | The device row is locked `FOR UPDATE` first, so sends serialise; the earlier is `Canceled` in the later one's transaction, exactly one stays queued; the device ends at 3 °C; a reply to the canceled one is dropped |
 | Admin of tenant B sends a command to tenant A's device id | `404 DEVICE_NOT_FOUND`; no row, no publish |
 | Device publishes a reply for a command of another device | Scoped `WHERE "DeviceId" = $authenticated`: no row matches; dropped and counted |
 | `Unlock` with `TtlS = 600`, or a kind not in the list | `400 VALIDATION_FAILED` |
@@ -56,7 +56,7 @@
 | Stage of 1,000 devices has 31 failures (3.1%) with a 2% threshold | Campaign pauses itself; no further device is targeted; alert with the failure codes |
 | Someone pushes an older, vulnerable signed build to a device | Device refuses: build number lower than the running one |
 | Data at 100×: campaign to 500,000 devices | `OtaJobs` created per stage with `INSERT … SELECT … ON CONFLICT DO NOTHING` in 5,000-row chunks; downloads jittered over the stage window from the CDN; progress counted by status with an index `(CampaignId, Status)` |
-| Twice / parallel: the "Start campaign" button clicked twice, or two workers advance a stage | Unique `(DeviceId, ReleaseId)` on jobs; stage advance is a guarded `UPDATE … WHERE "Stage" = $current`: one advance |
+| Twice / parallel: the "Start campaign" button clicked twice, or two workers advance a stage | Unique `(ReleaseId, DeviceId)` on jobs; stage advance is a guarded `UPDATE … WHERE "Stage" = $current`: one advance |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -71,7 +71,7 @@ export async function SendCommand(TenantId: string, UserId: string, DeviceId: st
   const Rule = Kinds[Kind]
   if (!Rule || !Number.isInteger(TtlS) || TtlS < 5 || TtlS > Rule.MaxTtlS) throw new AppError("VALIDATION_FAILED", 400, [{ Field: Rule ? "TtlS" : "Kind", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
-    const [D] = await Tx.select({ Id: Devices.Id }).from(Devices).where(and(eq(Devices.TenantId, TenantId), eq(Devices.Id, DeviceId), eq(Devices.Status, "Active")))
+    const [D] = await Tx.select({ Id: Devices.Id }).from(Devices).where(and(eq(Devices.TenantId, TenantId), eq(Devices.Id, DeviceId), eq(Devices.Status, "Active"))).for("update")
     if (!D) throw new AppError("DEVICE_NOT_FOUND", 404)
     if (Rule.Supersedes) await Tx.update(DeviceCommands).set({ Status: "Canceled", UpdatedAt: sql`now()` })
       .where(and(eq(DeviceCommands.TenantId, TenantId), eq(DeviceCommands.DeviceId, DeviceId), eq(DeviceCommands.Kind, Kind), inArray(DeviceCommands.Status, ["Queued", "Sent"])))
@@ -100,7 +100,7 @@ export async function HandleReply(TenantId: string, DeviceId: string, CommandId:
 }
 ```
 
-Run against Postgres 16: an `Unlock` with a 600 s TTL is refused, a second setpoint cancels the first, a repeated ack and a reply from another device match nothing, and a success after expiry is stored with `LateResult = true` (the `SET` reads the old status). `TenantId` and `DeviceId` in `HandleReply` come from the authenticated MQTT client, never the reply body. The payload is validated against the kind's schema at the route before `SendCommand`.
+Run against Postgres 16: an `Unlock` with a 600 s TTL is refused, five parallel setpoints leave exactly one queued (without the device row lock all five stayed queued), a repeated ack and a reply from another device match nothing, and a success after expiry is stored with `LateResult = true` (the `SET` reads the old status). `TenantId` and `DeviceId` in `HandleReply` come from the authenticated MQTT client, never the reply body. The payload is validated against the kind's schema at the route before `SendCommand`.
 
 Other stacks: AWS IoT Jobs and Azure IoT Hub direct methods with device twins implement the same states; keep expiry and dedupe on the device either way. ESP-IDF `esp_https_ota` with secure boot and anti-rollback, or Mender/SWUpdate on Linux, cover the device side of OTA.
 

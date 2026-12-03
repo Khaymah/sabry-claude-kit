@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Readings use `MeterReadings` of `domains/real-estate/utility-meter-billing.md` (integer thousandths, unique `(MeterId, ReadDate)`, `Status` `Valid` / `Suspect` / `Rejected`); `ReadDate` is the tenant-local date of the visit (`backend/data/time-zones.md`).
-- Forward only: a value below the baseline is accepted only when the dial wrapped (`10^Digits × 1000 − Base + Value` within the ceiling) or a `MeterReplacements (TenantId, MeterId, ReplacedOn, OldMeterId, OldFinalMilli, NewInitialMilli, Reason, WorkOrderId)` row dated on or before it sets a new baseline; otherwise `409 READING_DECREASED` and nothing is stored.
+- Readings use `MeterReadings` of `domains/real-estate/utility-meter-billing.md` (integer thousandths, unique `(TenantId, MeterId, ReadDate)`, `Status` `Valid` / `Suspect` / `Rejected`; this file adds `ReaderId`); `ReadDate` is the tenant-local date of the visit (`backend/data/time-zones.md`).
+- Forward only: a value below the baseline is accepted only when the dial wrapped (`10^Digits × 1000 − Base + Value` within the ceiling) or a `MeterReplacements (TenantId, MeterId, ReplacedOn, OldMeterId, OldFinalMilli, NewInitialMilli, Reason, WorkOrderId)` row (`MeterId` is the new meter) dated on or before it sets a new baseline; otherwise `409 READING_DECREASED` and nothing is stored.
 - A replacement row is written by the field crew's work order with the old meter's final reading and the new meter's initial reading, both photographed; the bill sums both segments (old final minus old previous, plus new value minus new initial).
 - Tariffs: `UtilityTariffs` carries `TariffClass` (`Residential`, `Commercial`, `Industrial`, `Agricultural`, `Government`, the regulator's list) and stays non-overlapping per `(TenantId, Kind, TariffClass)` (`backend/data/effective-dating.md`); tier values are entered from the decree and confirmed with the regulator or the owner, never constants in code.
 - `AccountTariffClasses (TenantId, AccountId, TariffClass, ValidFrom, ValidTo)` is effective-dated too: a class change from a date splits consumption by days like a tariff change.
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `ReadingTasks (TenantId, MeterId, PeriodKey, ReaderId, Status, Digits, MaxDailyMilli)` unique `(MeterId, PeriodKey)`, created when the cycle's window opens; `MaxDailyMilli` is the owner's factor (default 3) × the meter's average daily consumption of the last three valid periods, with a floor for new meters.
+- `ReadingTasks (TenantId, MeterId, PeriodKey, ReaderId, Status, Digits, MaxDailyMilli)` unique `(TenantId, MeterId, PeriodKey)`, created when the cycle's window opens; `MaxDailyMilli` (dial thousandths, before the meter's multiplier) is the owner's factor (default 3) × the meter's average daily consumption of the last three valid periods, with a floor for new meters.
 - The handheld downloads the route (stops in walk order, at most 500 per download) without expected values or last readings; showing them invites readings copied from the screen ("قراية مكتبية").
 - Above the ceiling: `409 READING_NEEDS_CONFIRMATION` until the reader enters the same value again with a dial photo; then it is stored `Suspect` and the bill waits for review.
 - Skip codes instead of a reading: `NoAccess`, `Locked`, `MeterDamaged`, `Unsafe`, `MeterNotFound`, `Demolished`; the meter is estimated (`domains/real-estate/utility-meter-billing.md`) and `MeterDamaged` opens a replacement work order.
@@ -46,7 +46,7 @@
 | 5-digit dial: baseline 99,950, reading 30 | Roll-over: 80 units, within the ceiling, `Valid` |
 | Baseline 12,500, reading 12,300, no replacement row | `409 READING_DECREASED`; nothing stored; supervisor queue |
 | Meter swapped on 20 Nov (old final 120, new initial 0), reading 100 on 1 Dec | Baseline is the replacement row: 100 units on the new meter, plus the old segment on the bill |
-| Crew installed a new meter but its work order has not synced | Reading against the new serial finds no task or baseline: `409 METER_NOT_ACTIVE`; held until the replacement syncs |
+| Crew installed a new meter but its work order has not synced | No task for the new meter: `404 READING_TASK_NOT_FOUND`, the handheld keeps the reading queued; once the replacement syncs the supervisor opens a task; a task whose meter has no reading or replacement row yet is `409 METER_NOT_ACTIVE` |
 | Reading 4× the ceiling, typed once | `409 READING_NEEDS_CONFIRMATION`; after a matching second entry and a photo it is stored `Suspect` |
 | Same reading resent by the offline outbox | Task already done, identical row found: `200` with the stored reading; no duplicate |
 | Reader submits for a meter on another reader's route, or another tenant's meter id | `404 READING_TASK_NOT_FOUND`; nothing stored |
@@ -54,7 +54,7 @@
 | Account changes from Residential to Commercial on the 16th | Consumption split by days between the two classes' tariff rows |
 | Decree effective 1 July published on 20 July | New rows from 1 July; July bills issued before the 20th stay as issued; adjustment only by the owner's decision |
 | Data at 100×: 3M meters a month, 6,000 readers | Tasks created per cycle with `INSERT … SELECT … ON CONFLICT DO NOTHING`; baseline reads use `(MeterId, ReadDate DESC) WHERE "Status" = 'Valid'`; route downloads capped at 500 stops |
-| Twice / parallel: two readers submit the same meter (a re-read was assigned) | Task row locked `FOR UPDATE`; unique `(MeterId, ReadDate)`; the second gets the stored row if identical, else `409 READING_EXISTS` |
+| Twice / parallel: the handheld's outbox and a manual retry submit the same meter at once | Task row locked `FOR UPDATE`; unique `(TenantId, MeterId, ReadDate)`; the second sees the task `Done` and gets the stored row if identical, else `409 READING_EXISTS`; a re-read by another reader needs the task reassigned, else `404 READING_TASK_NOT_FOUND` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
