@@ -70,18 +70,18 @@ const AttributionKeys = ["utm_source", "utm_medium", "utm_campaign", "utm_conten
 const AttributionValue = z.string().regex(/^[\p{L}\p{N}_.\/-]{1,100}$/u).optional().catch(undefined)
 const AttributionSchema = z.object(Object.fromEntries(AttributionKeys.map((K) => [K, AttributionValue]))).catch({})
 
-export async function SubmitLead(Form: FormData): Promise<{ Ok: boolean; Code?: string; Fields?: string[] }> {
+export async function SubmitLead(Form: FormData): Promise<{ Ok: boolean; Code?: string; Details?: { Field: string; Code: string }[] }> {
   const Raw = Object.fromEntries(["Name", "Phone", "Message", "Website", "Stamp", "Captcha", "IdempotencyKey"].map((K) => [K, String(Form.get(K) ?? "")]))
   if (Raw.Website) return { Ok: true }
   const Parsed = LeadInput.safeParse(Raw)
-  if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED", Fields: Parsed.error.issues.map((I) => I.path.join(".")) }
+  if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED", Details: Parsed.error.issues.slice(0, 50).map((I) => ({ Field: I.path.join("."), Code: I.code })) }
   const RenderedAt = VerifyRenderStamp(Parsed.data.Stamp)
   if (RenderedAt === null || Date.now() - RenderedAt < 2_000) return { Ok: true }
   const Ip = (await headers()).get("x-real-ip") ?? "unknown"
   if (!(await TakeRateLimit(`lead:${Ip}`, 5))) return { Ok: false, Code: "RATE_LIMITED" }
   if (!(await VerifyTurnstile(Parsed.data.Captcha, Ip, "lead"))) return { Ok: false, Code: "CAPTCHA_FAILED" }
   const Phone = NormalizePhone(Parsed.data.Phone)
-  if (!Phone) return { Ok: false, Code: "VALIDATION_FAILED", Fields: ["Phone"] }
+  if (!Phone) return { Ok: false, Code: "VALIDATION_FAILED", Details: [{ Field: "Phone", Code: "PHONE_INVALID" }] }
   const Cookie = (await cookies()).get("Attribution")?.value ?? "{}"
   let Attribution: Record<string, string | undefined> = {}
   try { if (Cookie.length <= 1024) Attribution = AttributionSchema.parse(JSON.parse(decodeURIComponent(Cookie))) } catch {}

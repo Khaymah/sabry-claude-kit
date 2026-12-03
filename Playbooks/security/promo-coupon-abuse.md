@@ -88,11 +88,26 @@ export async function IsLinkedParty(TenantId: string, UserId: string, VendorId: 
     LIMIT 1`)
   return Rows.length > 0
 }
+
+export async function LinkedVendorIds(TenantId: string, VendorId: string) {
+  const Rows = await db.execute<{ VendorId: string }>(sql`
+    WITH "Mine" AS (
+      SELECT "Kind", "ValueHash" FROM "IdentitySignals"
+      WHERE "TenantId" = ${TenantId} AND (("PartyType" = 'Vendor' AND "PartyId" = ${VendorId})
+        OR ("PartyType" = 'User' AND "PartyId" IN (SELECT "UserId" FROM "VendorUsers" WHERE "TenantId" = ${TenantId} AND "VendorId" = ${VendorId}))))
+    SELECT DISTINCT COALESCE(VU."VendorId", B."PartyId") AS "VendorId"
+    FROM "Mine" M
+    JOIN "IdentitySignals" B ON B."TenantId" = ${TenantId} AND B."Kind" = M."Kind" AND B."ValueHash" = M."ValueHash"
+    LEFT JOIN "VendorUsers" VU ON B."PartyType" = 'User' AND VU."TenantId" = ${TenantId} AND VU."UserId" = B."PartyId"
+    WHERE (B."PartyType" = 'Vendor' OR VU."VendorId" IS NOT NULL) AND COALESCE(VU."VendorId", B."PartyId") <> ${VendorId}
+    LIMIT 100`)
+  return Rows.map((R) => R.VendorId)
+}
 ```
 
 `DiscountMinor` is computed by the pricing function from the final cart's eligible lines inside the same transaction. Throwing rolls back the whole order, including the counter increments. The unique index is partial: `UNIQUE ("TenantId", "CouponId", "IdentityKey") WHERE "PerIdentity" = true`, and the conflict target repeats that predicate so Postgres can use it as the arbiter; other coupons use the per-invoice unique from `domains/billing/coupons.md`. The alert job deduplicates per coupon. `Coupons` and `CouponRedemptions` are the tables of `domains/billing/coupons.md`; `Status`, `BudgetMinor`, `DiscountUsedMinor`, `PerIdentity`, `TenantId`, `OrderId` and `IdentityKey` are the columns this file adds. Both functions were run on PostgreSQL 16: 10 parallel orders with one identity → 1 redemption; 50 parallel orders of 150 EGP on a 1,000 EGP budget → 6 redemptions, 900 EGP used.
 
-`IdentitySignals (TenantId, PartyType, PartyId, Kind, ValueHash)` has its primary key in that order and an index `("TenantId", "Kind", "ValueHash")`; `ValueHash` is the keyed hash of `security/personal-data.md`, so no raw phone or card data sits there. A user who is one of the vendor's own `VendorUsers` counts as linked. The query is two index scans whatever the table size.
+`IdentitySignals (TenantId, PartyType, PartyId, Kind, ValueHash)` has its primary key in that order and an index `("TenantId", "Kind", "ValueHash")`; `ValueHash` is the keyed hash of `security/personal-data.md`, so no raw phone or card data sits there. A user who is one of the vendor's own `VendorUsers` counts as linked. The query is two index scans whatever the table size. `LinkedVendorIds` is the vendor-to-vendor form (RFQ bids, `domains/marketplace/rfq-b2b.md`): other vendors sharing a hash with the vendor or one of its users, at most 100, never across tenants. Ran on PostgreSQL 16: a shared tax hash and a shared user phone each link; a plain customer with the same phone and a vendor of another tenant do not.
 
 Other stacks: the same conditional update and unique insert in Prisma (`updateMany` + `count`, `createMany` with `skipDuplicates`) or Laravel query builder.
 

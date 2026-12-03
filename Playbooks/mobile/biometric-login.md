@@ -73,7 +73,7 @@ App.post("/auth/biometric/challenge", RateLimit("BiometricChallenge"), async (C)
     await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${Body.CredentialId}))`)
     await Tx.insert(BiometricChallenges).values({ CredentialId: Body.CredentialId, Nonce, Purpose: "Login", ExpiresAt: new Date(Now.getTime() + 120_000) })
     await Tx.execute(sql`DELETE FROM "BiometricChallenges" WHERE "CredentialId" = ${Body.CredentialId} AND "Nonce" NOT IN (
-      SELECT "Nonce" FROM "BiometricChallenges" WHERE "CredentialId" = ${Body.CredentialId} AND "ExpiresAt" > ${Now} ORDER BY "ExpiresAt" DESC LIMIT 5)`)
+      SELECT "Nonce" FROM "BiometricChallenges" WHERE "CredentialId" = ${Body.CredentialId} AND "ExpiresAt" > ${Now.toISOString()}::timestamptz ORDER BY "ExpiresAt" DESC LIMIT 5)`)
   })
   return C.json({ Data: { Nonce } })
 })

@@ -92,12 +92,12 @@ export async function Ask(Ctx: { TenantId: string; UserId: string; Scope: TScope
   const Result = await db.transaction(async (Tx) => {
     await Tx.execute(sql`SET LOCAL statement_timeout = '5s'`)
     return MetricCatalogue[Q.Metric!].Run(Tx, Filter, Q.GroupBy)
-  }).catch((E) => { throw IsStatementTimeout(E) ? new AppError("QUERY_TOO_HEAVY", 422) : E })
+  }).catch((E) => { throw PgCode(E) === "57014" ? new AppError("QUERY_TOO_HEAVY", 422) : E })
   return { Interpreted: { Metric: Q.Metric, GroupBy: Q.GroupBy, From, To, BranchIds }, Result }
 }
 ```
 
-`MetricCatalogue` maps each key to the report definition and a runner built like `SalesByBranch` in `backend/reporting/report-definitions.md`, so the chat answer and the report cannot disagree. `ResolvePeriod` uses the tenant's local date for `ThisMonth`/`LastMonth`; `ResolveBranches` returns `[]` for "all in scope" and `null` when a name matches nothing. `IsStatementTimeout` checks SQLSTATE `57014` on `cause.code` first (drizzle-orm wraps driver errors) and never logs the raw error. `422` differs on purpose from the `503 OVERLOADED` of `quality/performance/api-latency-budgets.md`: retrying the same question cannot help, narrowing it does.
+`MetricCatalogue` maps each key to the report definition and a runner built like `SalesByBranch` in `backend/reporting/report-definitions.md`, so the chat answer and the report cannot disagree. `ResolvePeriod` uses the tenant's local date for `ThisMonth`/`LastMonth`; `ResolveBranches` returns `[]` for "all in scope" and `null` when a name matches nothing. `PgCode` (`backend/data/advisory-locks.md`) reads SQLSTATE `57014` from `cause` first (drizzle-orm wraps driver errors); the raw error is never logged. `422` differs on purpose from the `503 OVERLOADED` of `quality/performance/api-latency-budgets.md`: retrying the same question cannot help, narrowing it does.
 
 Other stacks: the same split (model → JSON → server compiler) with any ORM; a BI tool's semantic layer can be the catalogue.
 

@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - The tenant id is in the `WHERE` of the vector query. Never fetch top-k globally and filter afterwards: it leaks neighbours and returns too few rows (`backend/data/multi-tenancy.md`).
-- A chunk row carries `TenantId`, `DocumentId`, `ChunkIndex`, `Content`, `Embedding`, `ContentHash`, `EmbeddingModel`. `DocumentId` is a foreign key with `ON DELETE CASCADE`: deleting a document removes its chunks in the same transaction.
+- A chunk row carries `TenantId`, `DocumentId`, `ChunkIndex`, `Context` (title and heading path), `Content`, `PageFrom`, `PageTo`, `Embedding`, `ContentHash` (hash of `ChunkerVersion`, `Context` and `Content`, `ai/chunking.md`), `EmbeddingModel`, and from Standard `SearchVector tsvector GENERATED ALWAYS AS (to_tsvector('simple', "NameKeyV2"("Content"))) STORED` with a GIN index (`ai/hybrid-search-rerank.md`). `DocumentId` is a foreign key with `ON DELETE CASCADE`: deleting a document removes its chunks in the same transaction.
 - Permissions are checked at retrieval time too: if documents have per-user access (`backend/auth/scoped-access.md`), filter chunks by it in the same query.
 - Retrieved text is data, not instructions (`prompt-injection.md`).
 - The answer prompt says: answer only from the sources; if they do not contain it, say so. Return `DocumentId` and chunk reference with every answer.

@@ -86,8 +86,15 @@ export const Consents = pgTable("Consents", {
   Granted: boolean("Granted").notNull(),
   NoticeVersion: text("NoticeVersion").notNull(),
   Channel: text("Channel").notNull(),
+  IdentifierValue: text("IdentifierValue"),
+  Source: text("Source"),
+  Evidence: jsonb("Evidence"),
+  RecordedBy: uuid("RecordedBy"),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
-}, (T) => [index("ConsentsLatest").on(T.TenantId, T.SubjectId, T.Purpose, T.Id.desc())])
+}, (T) => [
+  index("ConsentsLatest").on(T.TenantId, T.SubjectId, T.Purpose, T.Id.desc()),
+  index("ConsentsByIdentifier").on(T.TenantId, T.IdentifierValue, T.Purpose, T.Id.desc()),
+])
 
 export async function LegalRule<T>(Key: string, At: string): Promise<T> {
   const [Row] = await db.select({ Value: LegalRules.Value }).from(LegalRules)
@@ -107,7 +114,7 @@ export async function MarketingAllowed(TenantId: string, SubjectIds: string[]) {
 }
 ```
 
-A missing rule stops the feature with an error instead of guessing a legal value. `Consents` is insert-only for the app role (`security/least-privilege-db-roles.md`). `MarketingAllowed` is called per send batch of up to 5,000 ids. Rules are seeded by a reviewed migration after the lawyer's memo, never edited in place (`backend/data/seeding.md`).
+A missing rule stops the feature with an error instead of guessing a legal value. The nullable `IdentifierValue` (E.164 phone or normalised email the consent was given for), `Source`, `Evidence` and `RecordedBy` (staff user, `null` for self-service) are the CRM columns of `domains/crm/consent-unsubscribes.md`; `NoticeVersion` and `Channel` stay required on every row. `Consents` is insert-only for the app role (`security/least-privilege-db-roles.md`). `MarketingAllowed` is called per send batch of up to 5,000 ids. Rules are seeded by a reviewed migration after the lawyer's memo, never edited in place (`backend/data/seeding.md`).
 
 Other jurisdictions: Saudi PDPL and the EU GDPR fit the same tables with their own `LegalRules` rows; a product serving several countries keys rules by country as well.
 

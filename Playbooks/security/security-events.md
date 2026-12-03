@@ -16,15 +16,15 @@
 
 ### Minimum — always, never cut
 
-- Event names are a closed list in code: `Auth.SignInFailed`, `Auth.SignInSucceeded`, `Auth.Locked`, `Auth.MfaChanged`, `Auth.PasswordChanged`, `Auth.PasswordResetRequested`, `Access.Denied`, `Access.ReferenceNotFound`, `Role.Changed`, `ApiKey.Created`, `ApiKey.Revoked`, `Webhook.SignatureInvalid`, `Csrf.Rejected`, `RateLimit.Tripped`, `Impersonation.Started`, `Export.Downloaded`, `Data.DecryptFailed`, `Link.SignatureInvalid`.
-- Each record: `Event`, `At` (UTC), `ActorId` or `null`, `TenantId` or `null`, `Ip`, `UserAgent` (truncated to 256), `RequestId`, `Outcome`, and a small typed `Details` object.
+- Event names are a closed list in code: `Auth.SignInFailed`, `Auth.SignInSucceeded`, `Auth.Locked`, `Auth.MfaChanged`, `Auth.PasswordChanged`, `Auth.PasswordResetRequested`, `Access.Denied`, `Access.ReferenceNotFound`, `Role.Changed`, `ApiKey.Created`, `ApiKey.Revoked`, `Webhook.SignatureInvalid`, `Csrf.Rejected`, `RateLimit.Tripped`, `Impersonation.Started`, `Export.Downloaded`, `Data.DecryptFailed`, `Link.SignatureInvalid`, `Auth.ContactChanged`, `Account.TakeoverReported`, `Session.BindingMismatch`, `Fetch.TargetForbidden`, `Listing.PhoneRevealed`, `Payment.AmountMismatch`, `Payment.ModeMismatch`, `Xml.DtdRejected`, `File.Infected`. A file that needs a new name adds it here.
+- Each record: `Event`, `At` (UTC), `ActorId` or `null`, `SubjectUserId` (the account the event is about: the signed-in user, or the matched account on a failed sign-in; `null` when none), `TenantId` or `null`, `Ip`, `UserAgent` (truncated to 256), `RequestId`, `Outcome`, and a small typed `Details` object.
 - Never logged: passwords, tokens, cookies, API keys, OTP codes, full card or national id numbers, request bodies. An email typed at sign-in is stored as a keyed hash (`security/personal-data.md`), not in clear.
 - Values from the request (user agent, username attempted) are length-bounded and written through the structured logger, so newlines and JSON cannot forge log lines.
 - Logging never fails the request: a write error is counted and reported, the user's action proceeds.
 
 ### Standard — adds
 
-- `SecurityEvents` table, append-only for `app_rw` (`INSERT` only, no `UPDATE`/`DELETE` grant), partitioned by month, indexed `("TenantId", "At")`, `("ActorId", "At")` and `("Event", "At")`; retention from a dated setting recorded in the retention table (`backend/data/data-retention.md`), dropped by partition. 12 months is only a working default, not a legal figure: the owner confirms it (with their lawyer for regulated data).
+- `SecurityEvents` table, append-only for `app_rw` (`INSERT` only, no `UPDATE`/`DELETE` grant), partitioned by month, indexed `("TenantId", "At")`, `("ActorId", "At")`, `("SubjectUserId", "At" DESC, "Id" DESC)` (sign-in history, `backend/auth/login-history.md`) and `("Event", "At")`; retention from a dated setting recorded in the retention table (`backend/data/data-retention.md`), dropped by partition. 12 months is only a working default, not a legal figure: the owner confirms it (with their lawyer for regulated data).
 - Writes are batched: events go to an in-memory buffer (capped at 20,000; overflow is counted, the log line still written) flushed every second or at 500 events with one multi-row insert per 500; on shutdown the buffer is flushed (`quality/reliability/graceful-shutdown.md`).
 - Alert rules run every minute in a job on counters, not on full scans: failure ratio of sign-ins over 5 minutes, one IP trying many identifiers, many `Access.ReferenceNotFound` from one user (IDOR probing), any `Data.DecryptFailed`, any `Webhook.SignatureInvalid` burst, a new platform admin, MFA disabled for an admin.
 - Alerts deduplicate per rule and key for 15 minutes and carry the count, the top keys and a link to the query; they go to a named person or channel (`quality/observability/alerting.md`).
@@ -55,20 +55,28 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export type TSecurityEvent = "Auth.SignInFailed" | "Auth.SignInSucceeded" | "Auth.Locked" | "Access.ReferenceNotFound" | "Role.Changed" | "Webhook.SignatureInvalid" | "Data.DecryptFailed" | "Link.SignatureInvalid"
+export type TSecurityEvent = "Auth.SignInFailed" | "Auth.SignInSucceeded" | "Auth.Locked" | "Auth.ContactChanged" | "Access.ReferenceNotFound" | "Role.Changed"
+  | "Webhook.SignatureInvalid" | "Data.DecryptFailed" | "Link.SignatureInvalid" | "Fetch.TargetForbidden" | "File.Infected" | "Xml.DtdRejected"
+  | "Account.TakeoverReported" | "Session.BindingMismatch" | "Listing.PhoneRevealed" | "Payment.AmountMismatch" | "Payment.ModeMismatch"
+type TDetails = Record<string, string | number | boolean | null>
 
 const Pending: (typeof SecurityEvents.$inferInsert)[] = []
 let Dropped = 0
 const Forbidden = /password|token|secret|authorization|cookie|otp/i
 
-export function LogSecurityEvent(C: Context, Event: TSecurityEvent, Details: Record<string, string | number | boolean | null> = {}) {
+const Clean = (Details: TDetails) => Object.fromEntries(Object.entries(Details).filter(([K]) => !Forbidden.test(K)).slice(0, 8).map(([K, V]) => [K.slice(0, 64), typeof V === "string" ? V.slice(0, 256) : V]))
+
+export function LogSecurityEvent(C: Context, Event: TSecurityEvent, Details: TDetails = {}, SubjectUserId: string | null = C.get("User")?.Id ?? null) {
   const User = C.get("User")
-  const Clean = Object.fromEntries(Object.entries(Details).filter(([K]) => !Forbidden.test(K)).slice(0, 8).map(([K, V]) => [K.slice(0, 64), typeof V === "string" ? V.slice(0, 256) : V]))
-  const Row = {
-    Event, At: new Date(), ActorId: User?.Id ?? null, TenantId: User?.TenantId ?? null,
-    Ip: C.get("ClientIp"), UserAgent: (C.req.header("User-Agent") ?? "").slice(0, 256),
-    RequestId: C.get("RequestId"), Details: Clean,
-  }
+  Push({ Event, At: new Date(), ActorId: User?.Id ?? null, SubjectUserId, TenantId: User?.TenantId ?? null,
+    Ip: C.get("ClientIp"), UserAgent: (C.req.header("User-Agent") ?? "").slice(0, 256), RequestId: C.get("RequestId"), Details: Clean(Details) })
+}
+
+export function LogJobSecurityEvent(TenantId: string | null, Event: TSecurityEvent, Details: TDetails = {}, SubjectUserId: string | null = null) {
+  Push({ Event, At: new Date(), ActorId: null, SubjectUserId, TenantId, Ip: null, UserAgent: null, RequestId: null, Details: Clean(Details) })
+}
+
+function Push(Row: typeof SecurityEvents.$inferInsert) {
   Logger.warn({ SecurityEvent: Row })
   if (Pending.length >= 20_000) { Dropped++; return }
   Pending.push(Row)
@@ -78,7 +86,7 @@ export function LogSecurityEvent(C: Context, Event: TSecurityEvent, Details: Rec
 export async function Flush() {
   while (Pending.length > 0) {
     const Batch = Pending.splice(0, 500)
-    await db.insert(SecurityEvents).values(Batch).catch((E) => Logger.error({ Err: E, Lost: Batch.length }, "SecurityEvents flush failed"))
+    await db.insert(SecurityEvents).values(Batch).catch((E) => Logger.error({ Code: PgCode(E), Lost: Batch.length }, "SecurityEvents flush failed"))
   }
   if (Dropped > 0) { Logger.error({ Dropped }, "SecurityEvents buffer full"); Dropped = 0 }
 }
@@ -95,7 +103,7 @@ export async function CheckIdorProbing() {
 }
 ```
 
-`RaiseAlert` deduplicates by `Rule` and `Key` for 15 minutes. The probing query reads only the last 5 minutes through an index on `("Event", "At")` in the current partition. Jobs without a request context call a variant that takes the ids directly.
+`PgCode` is the helper of `backend/data/advisory-locks.md`; the raw error is never logged (it holds the SQL and the bound values). `RaiseAlert` deduplicates by `Rule` and `Key` for 15 minutes. The probing query reads only the last 5 minutes through an index on `("Event", "At")` in the current partition. Jobs and workers without a request context call `LogJobSecurityEvent(TenantId, Event, Details, SubjectUserId)`; `Ip`, `UserAgent` and `RequestId` are `null` there.
 
 Other stacks: Laravel listens to `Illuminate\Auth\Events\Failed` and friends and writes the same records; managed identity providers (Auth0, Clerk, Supabase) already emit sign-in logs: stream them into the same table rather than duplicating.
 

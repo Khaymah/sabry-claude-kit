@@ -89,17 +89,24 @@ export async function MeteredCall<T>(TenantId: string, Period: string, Estimate:
 export const AiUsage = pgTable("AiUsage", {
   Id: uuid("Id").primaryKey().defaultRandom(),
   TenantId: uuid("TenantId").notNull(),
-  UserId: uuid("UserId").notNull(),
+  UserId: uuid("UserId"),
   Feature: text("Feature").notNull(),
   Model: text("Model").notNull(),
   InputTokens: integer("InputTokens").notNull(),
   OutputTokens: integer("OutputTokens").notNull(),
   CachedTokens: integer("CachedTokens").notNull().default(0),
+  CacheWriteTokens: integer("CacheWriteTokens").notNull().default(0),
   LatencyMs: integer("LatencyMs").notNull(),
+  FirstTokenMs: integer("FirstTokenMs"),
   Status: text("Status").notNull(),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
 })
+
+export const RecordAiUsage = (TenantId: string, Feature: string, Model: string, Usage: Anthropic.Usage, LatencyMs = 0, FirstTokenMs?: number, UserId: string | null = null) =>
+  db.insert(AiUsage).values({ TenantId, UserId, Feature, Model, ...UsageTokenFields(Usage), LatencyMs, FirstTokenMs, Status: "Ok" })
 ```
+
+`RecordAiUsage` is the one usage writer every AI call uses (`UsageTokenFields` from `ai/prompt-caching.md`); it is named apart from the billing meter `RecordUsage` of `domains/saas/usage-metering.md`. `UserId` is `null` for jobs.
 
 Routing: `const Model = Confidence < 0.7 ? Env.LlmModelLarge : Env.LlmModelSmall`, ids from config (latest: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`). Add an index on `(TenantId, CreatedAt)`.
 

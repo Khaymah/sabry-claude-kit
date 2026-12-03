@@ -37,7 +37,7 @@
 
 ### Advanced — adds
 
-- "Select all" means all rows matching the filter: send the filter plus an exclusion list to a bulk endpoint (`backend/data/batch-edits.md`), never 50,000 ids.
+- "Select all" means all rows matching the filter: the server counts the filter and returns `{ Count, ConfirmToken }`, and the confirm call starts a job (`backend/workflows/bulk-operations.md`, UI in `frontend/bulk-selection-actions.md`); never 50,000 ids, and no exclusion list unless the API accepts one.
 - Saved views store the validated param object per user and scope.
 - Column visibility and widths persist per user; RTL reverses column order automatically (`rtl-i18n.md`); never hard-code left or right.
 

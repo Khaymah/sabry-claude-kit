@@ -44,7 +44,7 @@
 |---|---|
 | Name field with 2 characters, rule min 3 | "يجب ألا يقل عن ٣ أحرف" on the client; the server's `too_small` with `Min: 3` produces the same text |
 | Limit of 11, 2, 1 and 100 in the same template | "١١ حرفًا"، "حرفين"، "حرف واحد"، "١٠٠ حرف" from plural rules, never "١١ حرف" |
-| Server returns a code the client catalog does not know (newer API) | Shows the server's translated `Message` only if it is Arabic text (`error-format.md` falls back to English for untranslated codes), else "القيمة غير مقبولة"; reported once with the code, never the value |
+| Server returns a code the client catalog does not know (newer API) | Shows the server's translated `Message` only if it is Arabic text (`backend/api/error-format.md` falls back to English for untranslated codes), else "القيمة غير مقبولة"; reported once with the code, never the value |
 | Server `Message` contains HTML or a value the user typed | Never rendered as HTML; the client uses the code; the server playbook already forbids values in `Details` |
 | `Details` for a field the form does not render (`Lines.3.Quantity` on a collapsed row) | Form-level summary "الصنف رقم ٤ — الكمية: الحد الأقصى ٥٠" with a button that expands and focuses the row |
 | Data at 100×: invoice with 500 lines and 300 errors | Errors computed once per submit; the summary lists the first 20 with "و٢٨٠ خطأ آخر"; messages are looked up from a `Map`, not rebuilt per keystroke |

@@ -44,7 +44,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `sort=CreatedAt;DROP TABLE x` or `sort=Password` (a real column the user must not sort by) | Not in the allowlist: 400 with the allowed values; a valid-looking but forbidden column is rejected the same way |
+| `sort=CreatedAt;DROP TABLE x` or `sort=Password` (a real column the user must not sort by) | Not in the allowlist: `400 VALIDATION_FAILED` on `Sort`; a valid-looking but forbidden column is rejected the same way |
 | URL `http://evil.com@127.0.0.1/` or `http://2130706433/` or `http://0x7f.1/` | Parsed with the `URL` class, hostname resolved, the resulting IP checked; never string-matched on the hostname |
 | DNS rebinding: first lookup is public, the connection resolves to `127.0.0.1` | Connect to the validated IP itself (pin it, send the original `Host`/SNI); never resolve twice |
 | Public URL redirects to `http://169.254.169.254/` | Each redirect hop is re-resolved and re-validated; blocked at the hop |
@@ -66,16 +66,16 @@ const SortColumns = {
 } as const
 
 export function OrderBy(Sort: string, Dir: string) {
-  if (!Object.hasOwn(SortColumns, Sort)) throw new AppError("QUERY_SORT_INVALID", 400)
+  if (!Object.hasOwn(SortColumns, Sort)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Sort", Code: "invalid_value" }])
   const Column = SortColumns[Sort as keyof typeof SortColumns]
-  if (Dir !== "asc" && Dir !== "desc") throw new AppError("QUERY_SORT_INVALID", 400)
+  if (Dir !== "asc" && Dir !== "desc") throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Dir", Code: "invalid_value" }])
   return Dir === "asc" ? asc(Column) : desc(Column)
 }
 
 export const EscapeLike = (Value: string) => Value.replace(/[\\%_]/g, (C) => `\\${C}`)
 
 export function SearchOrders(TenantId: string, Term: string) {
-  if (Term.length < 2 || Term.length > 100) throw new AppError("QUERY_SEARCH_INVALID", 400)
+  if (Term.length < 2 || Term.length > 100) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Q", Code: Term.length < 2 ? "too_small" : "too_big" }])
   return Db.select({ Id: Orders.Id, Reference: Orders.Reference, Status: Orders.Status, CreatedAt: Orders.CreatedAt }).from(Orders)
     .where(and(eq(Orders.TenantId, TenantId), ilike(Orders.Reference, `%${EscapeLike(Term)}%`)))
     .orderBy(desc(Orders.CreatedAt)).limit(50)

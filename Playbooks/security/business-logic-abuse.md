@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Line quantity `-1`, `0`, `1.5`, `1e9` or `"3"` | `400 VALIDATION_FAILED` with `Details` on `Items.N.Quantity` |
-| `POST /orders/{id}/ship` while the order is `PendingPayment` | `409 INVALID_TRANSITION`; nothing shipped |
+| `POST /orders/{id}/ship` while the order is `Pending` (not paid) | `409 INVALID_TRANSITION`; nothing shipped |
 | Return of 3 units on a line bought with quantity 2 | `409 RETURN_QUANTITY_EXCEEDED` with `Details: { OrderLineId }`; nothing written |
 | Return request naming a line of another order by the same customer | The guarded update is scoped to `OrderId`, matches no row: `409 RETURN_QUANTITY_EXCEEDED`, nothing written (as `domains/commerce/returns.md`) |
 | Item paid half with points, half by card, then returned | Points share back to points, card share refunded to the card |

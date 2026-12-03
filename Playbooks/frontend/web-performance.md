@@ -62,9 +62,9 @@
 
 const VitalsSchema = { Allowed: new Set(["LCP", "INP", "CLS", "TTFB", "FCP"]) }
 
-export function WebVitals({ RoutePattern, Release }: { RoutePattern: string; Release: string }) {
+export function WebVitals({ RoutePattern, Release, InpWithAttribution }: { RoutePattern: string; Release: string; InpWithAttribution: boolean }) {
   useReportWebVitals((Metric) => {
-    if (!VitalsSchema.Allowed.has(Metric.name) || Math.random() > 0.1) return
+    if (!VitalsSchema.Allowed.has(Metric.name) || (InpWithAttribution && Metric.name === "INP") || Math.random() > 0.1) return
     const Body = JSON.stringify({ Name: Metric.name, Value: Math.round(Metric.value * 1000) / 1000, Rating: Metric.rating, Route: RoutePattern, Release })
     navigator.sendBeacon("/api/vitals", Body)
   })
@@ -106,7 +106,7 @@ export function ReloadOnChunkError() {
 }
 ```
 
-`RoutePattern` comes from the server layout (the segment pattern, not `usePathname()`), so ids never reach the beacon. `SearchText` is precomputed once per row on the server or when data arrives. The `ChunkReloaded` flag is cleared after a successful load of the new build. Other stacks: Vite apps use `web-vitals` directly and `React.lazy`; the budget and transition rules are the same.
+`InpWithAttribution` is true when `StartInpReporting` of `quality/performance/core-web-vitals-inp.md` runs, so INP is sent once, with its attribution. `RoutePattern` comes from the server layout (the segment pattern, not `usePathname()`), so ids never reach the beacon. `SearchText` is precomputed once per row on the server or when data arrives. The `ChunkReloaded` flag is cleared after a successful load of the new build. Other stacks: Vite apps use `web-vitals` directly and `React.lazy`; the budget and transition rules are the same.
 
 ## Verify
 

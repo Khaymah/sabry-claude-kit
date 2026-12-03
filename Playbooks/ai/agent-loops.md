@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Hard caps per run: steps (default 10), tool calls per step (default 5), wall time (default 120 s). Hitting one ends the run with status `StepLimit`/`Timeout` and a message to the user, never a silent cut.
+- Hard caps per run: steps (default 10), tool calls per step (default 5), wall time (default 120 s). Hitting one ends the run with status `StepLimit`/`TimedOut` and a message to the user, never a silent cut.
 - Tools are looked up in a server registry by name; an unknown name or one outside the feature's allowlist returns an `is_error` tool result, never an exception that kills the run.
 - The model never supplies `TenantId`, `UserId` or role. The registry passes them from the session; every query inside a tool carries the tenant filter, including UPDATE and DELETE (`backend/data/multi-tenancy.md`), and each tool checks the session user's permission for its action, as the matching API route would (`backend/auth/rbac.md`).
 - Tool arguments are parsed with Zod (bounded strings, ids as uuid, counts ≤ 100); a failure is an `is_error` result the model can correct, at most twice per tool per run.
@@ -27,7 +27,7 @@
 
 ### Standard — adds
 
-- `AgentRuns(Id, TenantId, ConversationId, UserId, Status, Steps, InputTokens, OutputTokens, StartedAt, EndedAt)` and `AgentSteps(TenantId, RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one active (`Running` or `Cancelling`) run per conversation.
+- `AgentRuns(Id, TenantId, ConversationId, UserId, ParentRunId, TaskKey, Feature, Status, Steps, InputTokens, OutputTokens, Result, StartedAt, EndedAt)` with `Status` one of `Queued`, `Running`, `Cancelling`, `Done`, `Failed`, `TimedOut`, `Cancelled`, `StepLimit`, `BudgetExceeded`, `Skipped` (`ParentRunId`, `TaskKey`, `Result` jsonb, `Queued` and `Skipped` serve child runs of `ai/multi-agent-orchestration.md`; a child has a NULL `ConversationId`) and `AgentSteps(TenantId, RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one active (`Running` or `Cancelling`) run per conversation.
 - Write tools are idempotent: they insert `AgentSteps` with `UNIQUE ("TenantId", "RunId", "ToolUseId")` in the same transaction as the change; a replayed `ToolUseId` returns the stored result instead of acting twice. Calls to outside services use an idempotency key built from the same pair (`backend/reliability/idempotency.md`).
 - Token budget per run, checked before each step against the tenant budget (`ai/cost-limits.md`); exhausted → the run ends with `BudgetExceeded`.
 - No database transaction is held open across a model call or a slow tool; each step commits on its own.
@@ -72,7 +72,7 @@ export async function RunAgent(Ctx: { TenantId: string; UserId: string; Feature:
   const Deadline = Date.now() + 120_000
   try {
     for (let Step = 0; Step < 10; Step++) {
-      if (Date.now() > Deadline) return EndRun(Ctx.TenantId, Run.Id, "Timeout")
+      if (Date.now() > Deadline) return EndRun(Ctx.TenantId, Run.Id, "TimedOut")
       if (await IsCancelling(Ctx.TenantId, Run.Id)) return EndRun(Ctx.TenantId, Run.Id, "Cancelled")
       await ReserveBudget(Ctx.TenantId, CurrentPeriod(), 4_000, await PlanLimit(Ctx.TenantId))
       const Res = await Sdk.messages.create({ model: Env.LlmModelAgent, max_tokens: 4_000, system: AgentSystemPrompt, tools: Tools.Definitions, messages: Messages },

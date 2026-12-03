@@ -89,7 +89,7 @@ export function UnknownNumbers(Answer: string, Sources: string[]) {
 }
 ```
 
-`UnknownNumbers` returning anything blocks the answer (Standard). The 60% threshold and the Franco regex are defaults to tune on the eval set; numbers shorter than three digits (quantities, "2 days") are not checked.
+`UnknownNumbers` returning anything blocks the answer (Standard). The 60% threshold and the Franco regex are defaults to tune on the eval set; numbers shorter than three digits (quantities, "2 days", and percentages such as 12 vs 11.6) are not checked, so an answer stating figures as facts (reports, prices, percentages) uses the every-number check of `ai/report-narratives.md` instead.
 
 Other stacks: the same pure functions; keep one shared test list of Arabic strings across the TS and SQL versions.
 

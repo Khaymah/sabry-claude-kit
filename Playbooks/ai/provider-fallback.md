@@ -99,7 +99,7 @@ export async function CompleteRoute(Req: TLlmRequest, Route: TRoute) {
 }
 ```
 
-`Llm.Complete` is the adapter of `ai/llm-calls.md`: it retries transient errors itself and must throw `LLM_UNAVAILABLE` only after they are exhausted. Its example also maps a non-retryable status (`400`, `401`, `404`) to `LLM_UNAVAILABLE`; split that into its own code (for example `LLM_REQUEST_REJECTED`, 500) before adding a fallback, so `400`s and refusals pass straight through without touching the breaker. `FallbackAllowed` reads the tenant's approved vendors and residency cell. The breaker here is per instance (Standard); Advanced moves `Breakers` into a shared row. The route handler turns the final `503` into the route's degraded mode and sets `Retry-After`.
+`Llm.Complete` is the adapter of `ai/llm-calls.md`: it retries transient errors itself and must throw `LLM_UNAVAILABLE` only after they are exhausted. A non-retryable status (`400`, `401`, `403`, `404`) throws `500 LLM_REQUEST_REJECTED` instead, so `400`s and refusals pass straight through without touching the breaker or the fallback. `FallbackAllowed` reads the tenant's approved vendors and residency cell. The breaker here is per instance (Standard); Advanced moves `Breakers` into a shared row. The route handler turns the final `503` into the route's degraded mode and sets `Retry-After`.
 
 Other stacks: resilience libraries (Polly, resilience4j, opossum) provide the breaker; keep the transient-only rule and the vendor check.
 

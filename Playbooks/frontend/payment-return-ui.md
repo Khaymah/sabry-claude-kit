@@ -29,7 +29,7 @@
 - Polling: every 2 s for the first 20 s, then every 5 s up to 2 minutes, then stop with "Still processing. We'll notify you; you can safely close this page" and a link to the order page. Use `refetchInterval` that returns `false` once the status is final.
 - 3-D Secure runs in the gateway's full-page redirect or its own iframe; never wrap the bank's OTP page in our own iframe (banks block framing).
 - The return page replaces history (`router.replace`) so Back does not go to the gateway or resubmit; Back from the gateway to our checkout shows the order's current status, not a fresh Pay form for an already paid order.
-- Wallet (Vodafone Cash, InstaPay) and Fawry reference flows show the reference or the wallet prompt, its expiry in `Africa/Cairo` local time with a countdown, and the same status polling; expiry offers "get a new code" (`domains/payments-egypt/fawry-reference-pay.md`, `wallets-instapay.md`).
+- Wallet (Vodafone Cash, InstaPay) and Fawry reference flows show the reference or the wallet prompt, its expiry in `Africa/Cairo` local time with a countdown, and the same status polling; expiry offers "get a new code" (`domains/payments-egypt/fawry-reference-pay.md`, `domains/payments-egypt/wallets-instapay.md`).
 - Failure messages come from our attempt's reason code mapped to plain words (declined, insufficient funds, 3-D Secure failed, expired) with "try again" or "another method"; never the gateway's raw message.
 - Amounts on the payment screens are formatted from the server's integer minor units (`frontend/rtl-i18n.md`).
 
@@ -102,7 +102,7 @@ export function PaymentReturn({ OrderId }: { OrderId: string }) {
 }
 ```
 
-The status endpoint maps internal attempt statuses to this public set: `Mismatch`, `PaidOnClosedOrder` and `Duplicate` (`gateway-checkout.md`) become `NeedsSupport`, never `Paid` or `Failed`. The 2-minute timer is component state, so the page switches to "still processing" even when the last poll changed nothing. The `replace` drops the gateway's query parameters from the address bar and history. The `/payments` route reads the total from the order under the tenant filter and reuses a live attempt (`gateway-checkout.md`). Other stacks: Stripe's `confirmPayment` with `return_url` follows the same return-page rule; React Native opens the gateway in an in-app browser and polls the same endpoint.
+The status endpoint maps internal attempt statuses to this public set: `Mismatch`, `PaidOnClosedOrder` and `Duplicate` (`domains/payments-egypt/gateway-checkout.md`) become `NeedsSupport`, never `Paid` or `Failed`. The 2-minute timer is component state, so the page switches to "still processing" even when the last poll changed nothing. The `replace` drops the gateway's query parameters from the address bar and history. The `/payments` route reads the total from the order under the tenant filter and reuses a live attempt (`domains/payments-egypt/gateway-checkout.md`). Other stacks: Stripe's `confirmPayment` with `return_url` follows the same return-page rule; React Native opens the gateway in an in-app browser and polls the same endpoint.
 
 ## Verify
 

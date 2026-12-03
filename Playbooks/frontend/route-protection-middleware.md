@@ -52,7 +52,7 @@
 | Token signed with `alg: none` or HS256 forged with a public key | `jwtVerify` with `algorithms: ["HS256"]` rejects it; treated as signed out |
 | Data at 100×: 2,000 requests/s including prefetches | Assets excluded by the matcher; one in-memory HMAC check per request (well under 1 ms), no I/O; p95 overhead stays under 5 ms |
 | Twice / parallel: 10 tabs reopen with an expired session | Each redirects once to `/login?Next=…`; `/login` is public, so no loop; after login each tab returns to its own `Next` |
-| Server action called directly by `curl` without a cookie | Middleware redirect does not matter to `curl`; the action's own check returns `{ Ok: false, Code: "UNAUTHENTICATED" }` and writes nothing |
+| Server action called directly by `curl` without a cookie | Middleware redirect does not matter to `curl`; the action's own check returns `{ Ok: false, Code: "AUTH_REQUIRED" }` and writes nothing |
 
 ## Example — Standard, Next.js middleware + jose
 

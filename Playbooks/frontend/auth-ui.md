@@ -27,7 +27,7 @@
 - `Next` redirect target accepts only same-origin relative paths starting with a single `/`; reject `//evil.com`, `https:`, `javascript:`, backslashes. Validate on read, not only on write.
 - Refresh: one in-flight refresh shared by all parallel requests (a single promise); the others wait and retry once. A refresh failure triggers one redirect to login, preserving `Next`, and clears the cache. Never loop retry on 401.
 - Refresh happens in the server layer or a route handler that sets the cookies; the browser never sees a refresh token.
-- Cross-tab logout and login: broadcast with `BroadcastChannel("auth")` (fallback `storage` event). On logout in one tab all tabs clear the cache and go to login; on company switch the other tabs reload (`data-fetching.md`).
+- Cross-tab logout and login: broadcast with `BroadcastChannel("auth")` (fallback `storage` event). On logout in one tab all tabs clear the cache and go to login; on company switch the other tabs reload, except a tab with unsaved work, which blocks Save and asks (`frontend/tenant-switcher.md`).
 - Role-based UI: gate with a `Can(Permission)` helper fed by the server's permission list for this session, to hide buttons and routes for convenience. The same permissions are enforced by the API (`backend/auth/rbac.md`). A hidden button is never the control.
 - Session expiry during a long form: the failed submit keeps the user's input, re-authenticates in a dialog or redirect with draft, then retries with the same idempotency key (`optimistic-ui.md`).
 - Login rate-limit and lockout messages come from the API as codes and are shown in plain words with the wait time. Disable the form while a request is pending.
@@ -58,6 +58,8 @@
 ## Example — Standard, Next.js
 
 ```ts
+const PublicPaths = ["/login", "/signup", "/forgot-password", "/api/auth"]
+
 export function middleware(Request: NextRequest) {
   const Session = Request.cookies.get("Session")?.value
   const Path = Request.nextUrl.pathname
@@ -92,7 +94,7 @@ export function Can({ Permission, Children }: { Permission: string; Children: Re
 }
 ```
 
-The `middleware.ts` file is `proxy.ts` (exported `proxy`) in Next 16: follow the project's Next version. `forbidden()` needs `experimental.authInterrupts: true` in `next.config` (Next 15.1+). Public paths match whole segments, so `/login` never makes `/login-admin` public. `SafeNext` rejects whitespace and control characters, because browsers strip tab and newline from `/\t/evil.test` and read it as `//evil.test`. `RequireUser` is called at the top of every protected page, route handler and server action. Other stacks: Auth.js, Clerk and Supabase provide the session helper; the double check and the cosmetic role rule do not change.
+The `middleware.ts` file is `proxy.ts` (exported `proxy`) in Next 16: follow the project's Next version. `forbidden()` needs `experimental.authInterrupts: true` in `next.config` (Next 15.1+). Public paths match whole segments, so `/login` never makes `/login-admin` public; `/api/auth` stays public so `RefreshOnce` reaches its handler after the session cookie expired (API answers for other paths: `frontend/route-protection-middleware.md`). `SafeNext` rejects whitespace and control characters, because browsers strip tab and newline from `/\t/evil.test` and read it as `//evil.test`. `RequireUser` is called at the top of every protected page, route handler and server action. Other stacks: Auth.js, Clerk and Supabase provide the session helper; the double check and the cosmetic role rule do not change.
 
 ## Verify
 

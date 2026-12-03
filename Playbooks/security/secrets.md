@@ -30,7 +30,7 @@
 - Every secret has an owner, a purpose and a rotation procedure written in the project's runbook.
 - Rotation is two-valid-keys: the verifier accepts `Current` and `Previous`, new signatures use `Current`, `Previous` is removed after the longest lifetime of anything signed with it.
 - Rotate immediately on: a leaving team member who had access, a suspected leak, a laptop theft. Otherwise on a schedule the owner picks (default: yearly for signing keys).
-- `SystemSettings (Key, Value, UpdatedBy, UpdatedAt)` for runtime config the owner edits from an admin screen; writes go to the audit log (`backend/data/audit-log.md`). A key whose name ends in `Secret`, `Key`, `Token` or `Password` is rejected by the setter unless the registry marks it `IsSecret` (then it is encrypted into `SecretValue`, never returned, never logged).
+- `SystemSettings` (`Stacks/Database.md` §1) for runtime config the owner edits from an admin screen; writes go to the audit log (`backend/data/audit-log.md`). A key whose name ends in `Secret`, `Key`, `Token` or `Password` is rejected by the setter unless the registry marks it `IsSecret` (then it is encrypted into `SecretValue`, never returned, never logged).
 - JWT verification pins the algorithm (`algorithms: ["HS256"]`, or the asymmetric one in use) and checks `iss` and `aud`; a token's own `alg` header never chooses the verifier.
 
 ### Advanced — adds
@@ -50,9 +50,9 @@
 | Webhook secret changed at the provider before we deploy | Verify against both; the provider's retry window covers the gap |
 | `.env` copied into a Docker image layer | Counts as leaked once the image is pushed; build with runtime env, `.dockerignore` lists `.env*` |
 | Value is 32 chars of the same letter or the example value | Boot validation rejects known placeholders and secrets below the minimum entropy length |
-| Attacker: forges a token with `alg: none` or signs with a public key as an HMAC secret | Rejected: the verifier accepts only the pinned algorithm → `401 AUTH_INVALID_TOKEN` |
+| Attacker: forges a token with `alg: none` or signs with a public key as an HMAC secret | Rejected: the verifier accepts only the pinned algorithm → `401 AUTH_INVALID` |
 | Data at 100×: logs grow 100× | Redaction is a fixed-cost path-based serializer, not regexes over every message; log volume is capped by level, not by trusting nobody logs secrets |
-| Twice / parallel: two admins edit the same `SystemSettings` row, or two deploys rotate at once | `Version` check on the setting (`backend/data/concurrency.md`); rotation steps are idempotent: re-running "add verifier" changes nothing |
+| Twice / parallel: two admins edit the same `SystemSettings` row, or two deploys rotate at once | the save is conditional on the `UpdatedAt` the admin loaded (`WHERE "Key" = $1 AND "UpdatedAt" = $2`; no row → `409`, `backend/data/concurrency.md`); rotation steps are idempotent: re-running "add verifier" changes nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -94,19 +94,11 @@ export async function VerifyJwt(Token: string) {
       return await jwtVerify(Token, new TextEncoder().encode(Key), { algorithms: ["HS256"], issuer: Config.JwtIssuer, audience: Config.JwtAudience })
     } catch {}
   }
-  throw new AppError("AUTH_INVALID_TOKEN", 401)
+  throw new AppError("AUTH_INVALID", 401)
 }
-
-export const SystemSettings = pgTable("SystemSettings", {
-  Key: text("Key").primaryKey(),
-  Value: jsonb("Value").notNull(),
-  Version: integer("Version").notNull().default(1),
-  UpdatedBy: uuid("UpdatedBy").notNull(),
-  UpdatedAt: timestamp("UpdatedAt", { withTimezone: true }).notNull().defaultNow(),
-})
 ```
 
-A pino `*` wildcard covers one level only, so the list spells out two levels; deeper or array-nested secrets need an explicit path (`Body.Items[*].token`) or a serializer that scrubs the object before logging. Other stacks: Next.js reads server env only in server code and Route Handlers; a variable is public only with the `NEXT_PUBLIC_` prefix. Fastify and Express use `pino` with the same `redact` option.
+`SystemSettings` is the table of `Stacks/Database.md` §1 (`Value`, encrypted `SecretValue`, `UpdatedBy`, `UpdatedAt`); it is not redefined here. A pino `*` wildcard covers one level only, so the list spells out two levels; deeper or array-nested secrets need an explicit path (`Body.Items[*].token`) or a serializer that scrubs the object before logging. Other stacks: Next.js reads server env only in server code and Route Handlers; a variable is public only with the `NEXT_PUBLIC_` prefix. Fastify and Express use `pino` with the same `redact` option.
 
 ## Verify
 

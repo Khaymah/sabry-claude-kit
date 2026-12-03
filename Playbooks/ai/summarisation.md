@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - Generated in a job (`backend/reliability/background-jobs.md`); stored in `Summaries` with unique `("TenantId", "SourceType", "SourceId", "SourceVersion", "Audience", "PromptVersion")`, so the same view twice never pays twice.
-- When the source changes, the current summary is marked `Stale` (shown with a "may be out of date" note); regeneration is debounced (default 60 s after the last change) through a job with a `DedupeKey`.
+- When the source changes, the current summary is marked `Stale` (shown with a "may be out of date" note); regeneration is debounced (default 60 s after the last change) through a job with `SingletonKey: "Summary:<EntityType>:<Id>"` and `StartAfterSeconds: 60` on a `stately` queue (`backend/reliability/background-jobs.md`), never a permanent Outbox `DedupeKey`, which would block every later regeneration.
 - Long inputs: split by structure (`ai/chunking.md`), summarise each section into the same schema in parallel jobs with a per-tenant cap, then one reduce call over the section summaries; the reduce step keeps `Entities` from every section.
 - Output language comes from the viewer or tenant setting, decided in code (`ai/arabic-text.md`); names, numbers and order ids are copied, never translated.
 - The input token count is measured before the call (`ai/context-window-management.md`); above the single-call budget the map-reduce path runs automatically.

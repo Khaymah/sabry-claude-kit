@@ -21,7 +21,7 @@
 - The tenant and user come from the session, never from an action argument or a hidden form field. Every query, UPDATE and DELETE inside the action carries the tenant filter (`backend/data/multi-tenancy.md`).
 - Data-access files start with `import "server-only"`, so a client import fails the build instead of shipping the query code or a secret.
 - Pass DTOs to client components: pick the rendered fields. Every prop crossing the server-to-client boundary is serialised into the page payload and readable in the browser.
-- Return `{ Ok: true, Data } | { Ok: false, Code, FieldErrors? }`. Never return raw errors, stack traces or SQL; never throw for an expected business error (production hides the message behind a digest anyway).
+- Return `{ Ok: true, Data } | { Ok: false, Code, Details? }`, with `Details` shaped as in `backend/api/error-format.md` (`[{ Field, Code }]` for `VALIDATION_FAILED`, `{ Current }` for an edit conflict). Never return raw errors, stack traces or SQL; never throw for an expected business error (production hides the message behind a digest anyway).
 - Secrets live in server-only env vars (no `NEXT_PUBLIC_` prefix). Grep for `NEXT_PUBLIC_.*(SECRET|KEY|TOKEN)` finds nothing.
 
 ### Standard — adds
@@ -71,15 +71,15 @@ const RefundInput = z.object({
 export function Action<S extends z.ZodTypeAny, R>(Schema: S, Permission: string, Handler: (Input: z.infer<S>, Session: Session) => Promise<R>) {
   return async (Raw: unknown): Promise<ActionResult<R>> => {
     const Session = await GetSession()
-    if (!Session) return { Ok: false, Code: "UNAUTHENTICATED" }
+    if (!Session) return { Ok: false, Code: "AUTH_REQUIRED" }
     if (!Session.Permissions.includes(Permission)) return { Ok: false, Code: "FORBIDDEN" }
     const Parsed = Schema.safeParse(Raw)
-    if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED", FieldErrors: Parsed.error.flatten().fieldErrors }
+    if (!Parsed.success) return { Ok: false, Code: "VALIDATION_FAILED", Details: Parsed.error.issues.slice(0, 50).map((I) => ({ Field: I.path.join("."), Code: I.code })) }
     try {
       return { Ok: true, Data: await Handler(Parsed.data, Session) }
     } catch (Err) {
-      if (Err instanceof AppError) return { Ok: false, Code: Err.Code }
-      Logger.error({ Permission, TenantId: Session.TenantId, Err }, "action failed")
+      if (Err instanceof AppError) return { Ok: false, Code: Err.Code, Details: Err.Details }
+      Logger.error({ Permission, TenantId: Session.TenantId, Name: Err instanceof Error ? Err.name : "Unknown", Code: PgCode(Err) }, "action failed")
       return { Ok: false, Code: "INTERNAL" }
     }
   }
@@ -96,11 +96,11 @@ export const RefundOrder = Action(RefundInput, "Orders.Refund", async (Input, Se
 })
 ```
 
-`CreateRefund` locks the order and checks the refundable amount inside one transaction and dedupes on `IdempotencyKey` (`backend/data/money.md`, `backend/data/concurrency.md`). A `"use server"` file may export only async functions, so `Action` lives in its own `server-only` module and only the actions are exported from the `"use server"` file; the example shows both together for brevity. Other stacks: Remix actions and SvelteKit form actions are the same public POST: same wrapper, same rules.
+`CreateRefund` locks the order and checks the refundable amount inside one transaction and dedupes on `IdempotencyKey` (`backend/data/money.md`, `backend/data/concurrency.md`). `PgCode` is the helper of `backend/data/advisory-locks.md`; the raw error is never logged (a `DrizzleQueryError` message holds the SQL and its values). A `"use server"` file may export only async functions, so `Action` lives in its own `server-only` module and only the actions are exported from the `"use server"` file; the example shows both together for brevity. Other stacks: Remix actions and SvelteKit form actions are the same public POST: same wrapper, same rules.
 
 ## Verify
 
-- [ ] `[M]` Call an action with `curl` and no cookie: `UNAUTHENTICATED`, nothing written.
+- [ ] `[M]` Call an action with `curl` and no cookie: `AUTH_REQUIRED`, nothing written.
 - [ ] `[M]` Search the HTML and RSC payload of a page for `PasswordHash`, `Email` of other users, or any secret: none.
 - [ ] `[S]` A test enumerates exported actions and fails on any not built by `Action(…)`.
 - [ ] `[S]` Tenant A's session with tenant B's id on every write action: the `*_NOT_FOUND` code of a missing id.

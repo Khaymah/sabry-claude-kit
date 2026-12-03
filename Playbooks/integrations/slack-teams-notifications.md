@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Webhook URLs (Slack incoming webhooks, Teams Workflows webhooks) are bearer secrets: stored in the connection's encrypted secrets, never logged, never shown back in full; a leaked one is rotated by creating a new webhook and deleting the old.
-- Send from a job after the business transaction commits (`architecture/events-side-effects.md`), with the delivery deduplicated per `(EventId, ConnectionId)` so a retried job never posts twice.
+- Send from a job after the business transaction commits (`architecture/events-side-effects.md`), with the delivery deduplicated per `(TenantId, EventId, ConnectionId)` so a retried job never posts twice.
 - Message text is built from our data with escaping for the platform's markup (Slack `mrkdwn` `&`, `<`, `>`; Teams Adaptive Card text): user-supplied names cannot inject links or mentions such as `<!channel>`.
 - Send only what the channel's audience may see: amounts and customer names follow the tenant's setting; personal data stays out by default (`security/personal-data.md`).
 - A `4xx` that means the destination is gone (`404`, Slack `channel_not_found`, `not_in_channel`, `invalid_auth`, `token_revoked`, `account_inactive`; `invalid_token` or `no_service` from an incoming webhook) sets the connection `NeedsAttention` and stops retries.
@@ -49,7 +49,7 @@
 | Same approval clicked twice by two managers | The approval's conditional update lets the first win; the second gets "already approved by …" |
 | Tenant A's event routed with tenant B's connection id in a misconfigured rule | Rules and connections both filter by the event's `TenantId`; the cross-tenant rule matches nothing |
 | Slack returns `200` with `ok: false, error: "channel_not_found"` | Connection `NeedsAttention`; no retry loop |
-| Data at 100×: 2,000 tenants, 50 notifications per second overall | One job per message, queue keyed by destination with concurrency 1 each and a global cap; dedupe index `(EventId, ConnectionId)` |
+| Data at 100×: 2,000 tenants, 50 notifications per second overall | One job per message, queue keyed by destination with concurrency 1 each and a global cap; dedupe index `(TenantId, EventId, ConnectionId)` |
 | Twice / parallel: the same event's job retried after a timeout on Slack's side | The delivery row is no longer `Queued`, so the conditional `Queued` → `Sending` update matches nothing and the retry posts nothing; a crash mid-post leaves `Sending`, which the sweeper marks `Ambiguous`, never reposted |
 
 ## Example — Standard, Bun + Drizzle
@@ -85,7 +85,7 @@ export async function PostToSlack(TenantId: string, DeliveryId: string) {
 }
 ```
 
-`ChatDeliveries` is unique on `(EventId, ConnectionId)` and written in the business transaction's outbox fan-out. `RetryAfterError` tells the job runner to re-run after that many seconds without counting it as a failure. A crash between the post and the `Sent` update leaves `Sending`; a sweeper marks those `Ambiguous` for review rather than posting again. Teams uses the same job with a Workflows webhook URL and an Adaptive Card body.
+`ChatDeliveries` is unique on `(TenantId, EventId, ConnectionId)` and written in the business transaction's outbox fan-out. `RetryAfterError` tells the job runner to re-run after that many seconds without counting it as a failure. A crash between the post and the `Sent` update leaves `Sending`; a sweeper marks those `Ambiguous` for review rather than posting again. Teams uses the same job with a Workflows webhook URL and an Adaptive Card body.
 
 ## Verify
 

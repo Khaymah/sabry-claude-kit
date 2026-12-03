@@ -59,6 +59,27 @@
 ## Example — Standard, Bun + Hono + Drizzle (timestamp + HMAC-SHA256 scheme)
 
 ```ts
+export const ProcessedWebhooks = pgTable("ProcessedWebhooks", {
+  Id: uuid("Id").primaryKey().defaultRandom(),
+  TenantId: uuid("TenantId").notNull(),
+  Provider: text("Provider").notNull(),
+  ConnectionId: uuid("ConnectionId").notNull(),
+  EventId: text("EventId").notNull(),
+  Type: text("Type"),
+  ObjectId: text("ObjectId"),
+  Status: text("Status").notNull(),
+  Payload: jsonb("Payload"),
+  Attempts: integer("Attempts").notNull().default(0),
+  LastError: text("LastError"),
+  Outcome: text("Outcome"),
+  CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
+  ProcessedAt: timestamp("ProcessedAt", { withTimezone: true }),
+}, (T) => [
+  uniqueIndex("ProcessedWebhooksEvent").on(T.TenantId, T.Provider, T.ConnectionId, T.EventId),
+  index("ProcessedWebhooksCreated").on(T.CreatedAt),
+  index("ProcessedWebhooksReceived").on(T.CreatedAt).where(sql`"Status" = 'Received'`),
+])
+
 const ToleranceSeconds = 300
 
 function SignatureMatches(Secret: string, Signed: Buffer, GivenHex: string) {
@@ -93,14 +114,14 @@ WebhookRoutes.post("/webhooks/:Provider/:ConnectionId", bodyLimit({ maxSize: 102
     return C.body(null, 200)
   }
   const [Inserted] = await db.insert(ProcessedWebhooks)
-    .values({ Provider, EventId: Event.data.Id, ConnectionId, TenantId: Connection.TenantId, Status: "Received" })
+    .values({ Provider, EventId: Event.data.Id, ConnectionId, TenantId: Connection.TenantId, Type: Event.data.Type, ObjectId: Event.data.ObjectId, Payload: Event.data, Status: "Received" })
     .onConflictDoNothing().returning({ Id: ProcessedWebhooks.Id })
   if (Inserted) await Boss.send("Webhooks.Process", { WebhookId: Inserted.Id })
   return C.body(null, 200)
 })
 ```
 
-If the process dies between the insert and `Boss.send`, a sweeper re-enqueues rows still `Received` after a minute (`backend/reliability/outbound-calls.md`). `Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255) and the fields the job needs; a parse failure after a valid signature goes to a dead-letter row (`RecordMalformedWebhook`, tenant and connection set) and is answered `200` so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
+`ProcessedWebhooks` is the one shared definition: the inbox consumers (`backend/reliability/inbox-exactly-once-consumers.md`), `integrations/stripe.md`, `integrations/shopify-sync.md` and the webhook-silence monitor (`CreatedAt` index) all use these columns; `Type` and `ObjectId` are the provider's event type and object id when the envelope has them. The unique key is `(Provider, ConnectionId, EventId)` with `TenantId` in front, as every tenant unique key. If the process dies between the insert and `Boss.send`, a sweeper re-enqueues rows still `Received` after a minute (`backend/reliability/outbound-calls.md`). `Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255), optional `Type` and `ObjectId` (max 255) and the fields the job needs, so `Payload` holds validated JSON (the 1 MB body limit bounds it); a parse failure after a valid signature goes to a dead-letter row (`RecordMalformedWebhook`, tenant and connection set) and is answered `200` so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
 
 Other stacks: Stripe's `stripe.webhooks.constructEvent(RawBody, Header, Secret)` does the same; Express needs `express.raw({ type: "application/json" })` on the webhook route only; Next.js route handlers read `await req.arrayBuffer()`.
 
@@ -122,4 +143,4 @@ Other stacks: Stripe's `stripe.webhooks.constructEvent(RawBody, Header, Secret)`
 
 ## Related
 
-`backend/reliability/idempotency.md` · `domains/payments-egypt/gateway-checkout.md` · `backend/auth/api-keys.md` · `security/timing-attacks-comparisons.md` · `security/secrets.md`
+`backend/reliability/idempotency.md` · `domains/payments-egypt/gateway-checkout.md` · `backend/auth/api-keys.md` · `security/timing-attacks-comparisons.md` · `security/secrets.md` · `integrations/per-tenant-connections-credentials.md` · `backend/reliability/inbox-exactly-once-consumers.md`

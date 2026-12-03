@@ -481,3 +481,24 @@
 - (cp:backend-api-auth:outside) domains/procurement/approval-limits.md note: ResolveApprover now checks ExcludedUserIds in approvals.md (consistent)
 - (cp:backend-api-auth:outside) domains/saas/enterprise-sso-scim.md: consistent with ApiKeys.PrincipalId, no change
 - (cp:backend-api-auth:outside) backend/data/audit-log.md: ActorType Service, OnBehalfOf column (rv:auth 75)
+
+## Consistency pass: sec-fe-mob-ai
+- (cp:sec-fe-mob-ai:left) security/INDEX.md formula-injection row: INDEX files are off-limits
+- (cp:sec-fe-mob-ai:left) mobile/in-app-purchases.md StorePurchases (Store, TransactionId) and StoreNotifications (Store, NotificationId) keep no TenantId on purpose (a store receipt must be granted once system-wide; adding TenantId would allow cross-tenant replay); reason stated in the file
+- (cp:sec-fe-mob-ai:left) ai/fine-tuning-when-not.md run registry (DatasetVersion, BaseModel) is platform data, not tenant data
+- (cp:sec-fe-mob-ai:left) PHONE_INVALID / PHONE_NOT_MOBILE remain as Details item codes (field-level message keys), not as top-level error codes
+- (cp:sec-fe-mob-ai:left) XML_INVALID, FETCH_URL_INVALID, LINK_TARGET_INVALID, LINK_SIGNATURE_INVALID, BARCODE_INVALID kept as specific codes (body/format/signature/policy errors, not field validation); registry owner to list them
+- (cp:sec-fe-mob-ai:left) incoming-webhook-verification.md prose keeps the cross-kit name '(Provider, ConnectionId, EventId)'; the definition puts TenantId first
+- (cp:sec-fe-mob-ai:left) Verify-only items (react-native-otp-verify New Architecture, gateway WebView links, MCP transport, batch limits, WhatsApp limit, TikTok/ZKTeco/talabat/noon/Jumia details): already hedged in files, not verifiable here
+- (cp:sec-fe-mob-ai:left) OWNER items in scope (egyptian-dialect defaults, Sec-GPC, e-signature law) not mine
+- (cp:sec-fe-mob-ai:outside) backend/auth/email-phone-change.md (named in my assignment as security/ but lives in backend/auth): E.code === '23505' must use PgCode; 24h vs 72h payout hold vs payouts.md
+- (cp:sec-fe-mob-ai:outside) backend/auth/passkeys-webauthn.md: LogSecurityEventSystem(...) -> LogJobSecurityEvent(TenantId, Event, Details, SubjectUserId) from security/security-events.md
+- (cp:sec-fe-mob-ai:outside) domains/messaging/otp-channel-fallback.md: remove local TakeDestinationCap; GuardSms now takes the same Dest:<TenantId>:<sha256> scope first (keeping both counts each send twice)
+- (cp:sec-fe-mob-ai:outside) domains/hospitality/guest-registration-id.md: EncryptField(D.Number, Context) -> EncryptField(TenantId, Field, RowId, Plain) of security/encryption-at-rest-key-rotation.md
+- (cp:sec-fe-mob-ai:outside) backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks receive time column is CreatedAt (it lists ReceivedAt); columns now defined in security/incoming-webhook-verification.md
+- (cp:sec-fe-mob-ai:outside) backend/api/error-format.md registry: LLM_REQUEST_REJECTED 500, LLM_UNAVAILABLE 503, AUTH_REQUIRED/AUTH_INVALID, XML_INVALID, FETCH_*, LINK_*, BARCODE_INVALID, WEBHOOK_SIGNATURE_INVALID, ENROLLMENT_INVALID, BIOMETRIC_INVALID
+- (cp:sec-fe-mob-ai:outside) domains/egypt/phone-numbers.md: NormalizePhone still throws 400 PHONE_INVALID; should be 400 VALIDATION_FAILED with Details code PHONE_INVALID (phone-input and sms-pumping now say so)
+- (cp:sec-fe-mob-ai:outside) quality/performance/mobile-app-performance.md: link mobile/list-performance.md and mobile/image-caching.md
+- (cp:sec-fe-mob-ai:outside) backend/money.md: MinorToDecimalString (now in integrations/meta-conversions-api.md) could move there
+- (cp:sec-fe-mob-ai:outside) domains/messaging/whatsapp.md: messaging limit per business portfolio
+- (cp:sec-fe-mob-ai:outside) quality/TRAPS.md: react-native-webview originWhitelist/Linking.openURL; next.config env inlined; TipTap 3 useEditor; libphonenumber-js/min old Egyptian mobiles

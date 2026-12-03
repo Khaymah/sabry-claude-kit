@@ -97,7 +97,7 @@ export async function DecryptField(TenantId: string, Field: string, RowId: strin
   try {
     return Open(await DataKey(TenantId, Stored.slice(0, Dot)), Stored.slice(Dot + 1), `${TenantId}|${Field}|${RowId}`).toString()
   } catch {
-    await LogSecurityEventSystem("Data.DecryptFailed", { TenantId, Field, RowId })
+    LogJobSecurityEvent(TenantId, "Data.DecryptFailed", { Field, RowId })
     throw new AppError("DATA_DECRYPT_FAILED", 500)
   }
 }

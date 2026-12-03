@@ -2,7 +2,7 @@
 
 - **Situation:** "the SMS bill jumped overnight", thousands of OTPs to numbers nobody verifies, codes sent to strange countries or to sequential numbers, toll fraud through the sign-up, invite, "send me the app link" or resend endpoints, the provider suspended our account for fraud.
 - **Skip when:** the app sends no SMS or voice codes. Code generation, hashing and attempts: `backend/auth/otp.md`; SMS transport, segments and sender ID: `domains/messaging/sms.md`; general scraping and bot budgets: `security/scraping-bot-abuse.md`; this file adds the fraud gate those link to.
-- **Decision:** every endpoint that makes us pay for a message goes through one `GuardSms` gate, inside the transaction that enqueues the send, which rejects non-mobile and non-allowlisted numbers, refuses blocked number ranges, and takes global, per-tenant and per-range counters with atomic capped increments, so a cap is a hard stop, not only an alert; a job blocks any range whose verify rate collapses. Caps, the range length and thresholds are defaults in `SystemSettings` when the project has none; the hard cap and the mobile-only rule stay absolute.
+- **Decision:** every endpoint that makes us pay for a message goes through one `GuardSms` gate, inside the transaction that enqueues the send, which rejects non-mobile and non-allowlisted numbers, refuses blocked number ranges, and takes per-destination, per-tenant, per-range and global counters with atomic capped increments, so a cap is a hard stop, not only an alert; a job blocks any range whose verify rate collapses. Caps, the range length and thresholds are defaults in `SystemSettings` when the project has none; the hard cap and the mobile-only rule stay absolute.
 
 ## Levels
 
@@ -27,6 +27,7 @@
 
 ### Standard — adds
 
+- Each number has an hourly cap per tenant (default 5, `backend/auth/otp.md`), taken first.
 - A range is the E.164 number cut to a fixed length (default 8 characters, `+2010012`). Each range has an hourly cap (default 20); sequential-number attacks hit it within minutes.
 - `OtpSends` gets one row per send (`Prefix`, `Country`, `CreatedAt`, `VerifiedAt`). A job every 5 minutes blocks for 24 h any range or country with at least 20 sends in the last hour and a verify rate under 20% (healthy OTP traffic verifies well above half), and alerts once per block.
 - Blocks live in `SmsBlockedPrefixes (Prefix, ExpiresAt, Reason, CreatedBy)`; an admin can lift one early, and that write is audited (`backend/data/audit-log.md`).
@@ -44,7 +45,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone` (`400 PHONE_INVALID` from `NormalizePhone` when the number is not valid at all); nothing counted, nothing sent |
+| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone` (code `PHONE_INVALID` when the number is not valid at all); nothing counted, nothing sent |
 | A mobile number in a country not on the allowlist | Same `400`; the country is added only by the owner in `SystemSettings` |
 | 300 requests in 10 minutes to `+201001200001…300` from rotating IPs | The range's hourly cap stops sends after 20 (`429 RATE_LIMITED`); the monitor blocks the range when its verify rate is near zero |
 | Global daily cap reached at 15:00 Cairo | Every further send gets `429 RATE_LIMITED` with `Retry-After` set to the seconds until Cairo midnight (a range cap: until the next hour; a blocked range: until its `ExpiresAt`); signed-in users see the other channels; one alert, not one per request |
@@ -53,12 +54,13 @@
 | Attacker puts another tenant's id in the request body or replays a resend for another tenant's OTP id | Ignored or `404`: the tenant comes from the session and the OTP row is loaded with the tenant filter |
 | Provider rejects a send after the counter was taken | The counter is not refunded; the cap counts attempts, which keeps it safe under retries |
 | Old users stored with landline or foreign numbers before this rule | Their next OTP is refused with a prompt to update the phone (verified by the new number); no bulk purge |
-| 100×: 200 send requests/s at a sign-up peak | Three single-row capped upserts per send on the `(Scope, Window)` primary key, the global one last so its row lock lasts only until the commit right after; the monitor scans only the last hour through the `CreatedAt` index; past a few hundred sends/s, counters move to Redis `INCR` with expiry and are reconciled daily |
+| 100×: 200 send requests/s at a sign-up peak | Four single-row capped upserts per send on the `(Scope, Window)` primary key, the global one last so its row lock lasts only until the commit right after; the monitor scans only the last hour through the `CreatedAt` index; past a few hundred sends/s, counters move to Redis `INCR` with expiry and are reconciled daily |
 | Twice / parallel: 50 requests race for the last unit of the daily cap | The capped upsert serialises on the counter row: exactly one gets a row back, 49 get `429` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+import { createHash } from "node:crypto"
 import { parsePhoneNumberFromString } from "libphonenumber-js/max"
 
 const MobileTypes = new Set(["MOBILE", "FIXED_LINE_OR_MOBILE"])
@@ -87,16 +89,18 @@ export async function GuardSms(Tx: TTx, TenantId: string, RawPhone: string, Now:
   const Prefix = Phone.slice(0, GetSetting("Sms.PrefixLength") as number)
   const [Blocked] = await Tx.select({ ExpiresAt: SmsBlockedPrefixes.ExpiresAt }).from(SmsBlockedPrefixes)
     .where(and(eq(SmsBlockedPrefixes.Prefix, Prefix), gt(SmsBlockedPrefixes.ExpiresAt, Now)))
-  if (Blocked) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: Math.ceil((Blocked.ExpiresAt.getTime() - Now.getTime()) / 1000) })
+  if (Blocked) throw new AppError("RATE_LIMITED", 429, { RetryAfter: Math.ceil((Blocked.ExpiresAt.getTime() - Now.getTime()) / 1000) })
   const W = CairoWindows(Now)
   const ToMidnight = SecondsToCairoMidnight(Now)
+  const ToNextHour = 3600 - (Math.floor(Now.getTime() / 1000) % 3600)
   const Caps: [string, string, number, number][] = [
+    [`Dest:${TenantId}:${createHash("sha256").update(Phone).digest("hex")}`, W.Hour, GetSetting("Sms.DestinationHourlyCap") as number, ToNextHour],
     [`Tenant:${TenantId}`, W.Day, await TenantSmsCap(Tx, TenantId), ToMidnight],
-    [`Prefix:${Prefix}`, W.Hour, GetSetting("Sms.PrefixHourlyCap") as number, 3600 - (Math.floor(Now.getTime() / 1000) % 3600)],
+    [`Prefix:${Prefix}`, W.Hour, GetSetting("Sms.PrefixHourlyCap") as number, ToNextHour],
     ["Global", W.Day, GetSetting("Sms.GlobalDailyCap") as number, ToMidnight],
   ]
-  for (const [Scope, Window, Cap, RetryAfterSeconds] of Caps)
-    if (!(await Take(Tx, Scope, Window, Cap))) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds })
+  for (const [Scope, Window, Cap, RetryAfter] of Caps)
+    if (!(await Take(Tx, Scope, Window, Cap))) throw new AppError("RATE_LIMITED", 429, { RetryAfter })
   return { Phone, Prefix, Country: Parsed.country }
 }
 
@@ -109,7 +113,7 @@ export const BlockLowConversionRanges = (Db: TDb) => Db.execute(sql`
   RETURNING "Prefix"`)
 ```
 
-`GuardSms` runs in the same transaction that upserts the OTP row, inserts `OtpSends` and calls `Enqueue`, with nothing slow after it; any refusal rolls back the counters it already took. The counters are always taken in the same order (tenant, range, global), so two sends cannot deadlock, and the global row, which every send locks until commit, is taken last. The error handler turns `RetryAfterSeconds` into the `Retry-After` header. `SmsCounters` has the primary key `(Scope, Window)`; a daily job deletes windows older than 7 days.
+`GuardSms` runs in the same transaction that upserts the OTP row, inserts `OtpSends` and calls `Enqueue`, with nothing slow after it; any refusal rolls back the counters it already took. The per-destination cap that `backend/auth/otp.md` requires (default 5 an hour per number and tenant, keyed by a hash so the full number is never stored) is the first counter; callers do not add their own. The counters are always taken in the same order (destination, tenant, range, global), so two sends cannot deadlock, and the global row, which every send locks until commit, is taken last. The error handler turns `RetryAfter` (seconds) into the `Retry-After` header. `SmsCounters` has the primary key `(Scope, Window)`; a daily job deletes windows older than 7 days.
 
 Other stacks: Twilio Verify and similar services offer geo permissions and fraud guards; keep our caps anyway, because the bill and the allowlist are ours to decide.
 

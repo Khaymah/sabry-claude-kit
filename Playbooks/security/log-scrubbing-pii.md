@@ -88,10 +88,13 @@ export function ScrubLine(Line: string) {
   return Out.replace(Card, (M) => (Luhn(M) ? "[pii]" : M))
 }
 
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export function SerializeError(E: any) {
-  const C = E?.cause?.code ? E.cause : E
-  const IsDb = typeof C?.code === "string" && /^[0-9A-Z]{5}$/.test(C.code)
-  return { type: E?.name, code: C?.code, constraint: C?.constraint_name ?? C?.constraint, table: C?.table_name ?? C?.table,
+  const C = E?.cause ?? E
+  const Code = PgCode(E)
+  const IsDb = E?.name === "DrizzleQueryError" || (typeof Code === "string" && /^[0-9A-Z]{5}$/.test(Code))
+  return { type: E?.name, code: Code, constraint: C?.constraint_name ?? C?.constraint, table: C?.table_name ?? C?.table,
     message: IsDb ? "database error" : E?.message, stack: E?.stack?.split("\n").filter((L: string) => L.trimStart().startsWith("at ")).join("\n") }
 }
 

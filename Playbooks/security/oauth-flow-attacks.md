@@ -48,7 +48,7 @@
 | Microsoft account whose `email` claim names a domain the user does not own (`xms_edov` missing) | Not linked by email; a new account is created only if no local account has that email, else `409 ACCOUNT_EXISTS_SIGN_IN_TO_LINK` |
 | Code from Provider A replayed at Provider B's callback, or state row created for Google used on the Apple path | State provider mismatch → `400 AUTH_OAUTH_STATE`; the code is never sent to another provider |
 | Same callback URL opened twice (refresh or a back button) | The state row is already used → `400 AUTH_OAUTH_STATE`; if the browser has a session it goes to the app instead |
-| Mobile app posts a Google access token, or an ID token issued to another app | Access tokens are not accepted (`400 VALIDATION_FAILED`); an ID token with a foreign `aud` → `401 AUTH_INVALID_TOKEN` |
+| Mobile app posts a Google access token, or an ID token issued to another app | Access tokens are not accepted (`400 VALIDATION_FAILED`); an ID token with a foreign `aud` → `401 AUTH_INVALID` |
 | Victim clicks a "Connect Google" link the attacker started | The victim's browser has no matching state cookie → `400 AUTH_OAUTH_STATE`; if a cookie does match but the row's `UserId` differs from the session user → `403 OAUTH_LINK_MISMATCH`; nothing linked either way |
 | Users are per tenant and an identity linked at tenant A signs in on tenant B's host | Lookup is `(TenantId, Provider, Subject)` with the tenant from the host; no match → normal new-account flow at B, never A's user |
 | Huge or malformed `state` or `code` query values (10 KB, non-base64url) | `400 AUTH_OAUTH_STATE` before any database or provider call; length capped at 512 |

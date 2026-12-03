@@ -55,7 +55,7 @@
 | Data at 100×: a sale with 200 checkouts/s | Quotes debounced and aborted, at most one in flight per page; `503 OVERLOADED` shows "الضغط عالي، جارٍ المحاولة" and retries once after `Retry-After` with the same key |
 | Changing governorate changes shipping from ٣٠ to ٦٠ | Summary shows the new shipping after the re-quote; the button total updates; place order is disabled until the quote returns |
 | Coupon expires while the user is on the page | The re-quote or place order returns the coupon as dropped with its reason; the user confirms the new total |
-| Online payment fails after the order was created | The order stays `PendingPayment`; the return page offers retry or another method (`frontend/payment-return-ui.md`); no second order |
+| Online payment fails after the order was created | The order stays `Pending` (`domains/commerce/order-state-machine.md`); the return page offers retry or another method (`frontend/payment-return-ui.md`); no second order |
 
 ## Example — Standard, Next.js + TanStack Query
 

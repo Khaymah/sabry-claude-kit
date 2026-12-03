@@ -20,14 +20,14 @@
 - Every queued mutation has a `MutationId` (UUID) generated once when queued and reused on every retry; the server claims it in `ProcessedMutations` unique on `(TenantId, MutationId)` and replays the stored result (`backend/reliability/idempotency.md`).
 - Mutations are sent in queue order; a permanent `4xx` marks that mutation and its dependents failed and visible to the user; network errors and `5xx` retry with backoff; the queue never drops silently.
 - Tenant, user and device come from the session, never from the payload; every handler runs the same validation and tenant filter as the online API.
-- Client timestamps are stored as `ClientCreatedAt` for display only; ordering, windows and business time use the server's `ReceivedAt`.
+- Client timestamps are stored as `ClientCreatedAt` for display only; ordering, windows and business time use the server's `ReceivedAt`. Each push also sends `ClientNow` (the device clock at sync); the server computes the device offset itself and corrects `ClientCreatedAt` with it (`backend/reliability/clock-skew.md`).
 - Stock, prices and totals are recomputed and checked by the server at sync; an offline sale can be rejected (`409 OUT_OF_STOCK`) and the app shows it as rejected.
 - The local database belongs to one user: on logout, unsent mutations are shown and must be synced or discarded explicitly; they are never sent under the next user's session.
 
 ### Standard — adds
 
-- Pull: `GET /sync?Cursor=` returns changes ordered by a server `ChangeSeq` (`bigint` from a sequence, set on every insert, update and soft delete), including tombstones; pages of 500; the cursor is opaque. Index `(TenantId, ChangeSeq)` on every synced table, and the pull filters by the caller's tenant and scope.
-- IMPORTANT: sequence values commit out of order, so a pull that reads `ChangeSeq > cursor` can skip a row whose transaction commits after a higher value was read. Each row also stores `TxId bigint`, set to `pg_current_xact_id()::text::bigint` by the same trigger that sets `ChangeSeq`, and the pull returns only rows with `TxId < pg_snapshot_xmin(pg_current_snapshot())::text::bigint` (all transactions that could still commit are excluded until they finish).
+- Pull: `GET /sync?Cursor=` is the change feed of `backend/api/delta-sync-endpoints.md`: changes ordered by `(TxId, ChangeSeq)` (writing transaction id and a server sequence, both set by one trigger on every insert, update and soft delete), including tombstones; pages of 500; the cursor is opaque. Index `(TenantId, TxId, ChangeSeq)` on every synced table, and the pull filters by the caller's tenant and scope.
+- IMPORTANT: sequence values commit out of order. The pull reads `(TxId, ChangeSeq) > cursor` and only rows with `TxId < pg_snapshot_xmin(pg_current_snapshot())::text::bigint`, so every transaction that could still commit is excluded until it finishes. A cursor on `ChangeSeq` alone, even with that filter, skips a row from an older transaction that took a lower `ChangeSeq` and committed late (reproduced on PostgreSQL 16).
 - Human-edited records carry `Version`; a push includes the base version; mismatch → `409 EDIT_CONFLICT` with the server copy, and the app shows the conflict (`backend/data/concurrency.md`). Last-write-wins only for fields declared so, ordered by server receive time.
 - Dependent mutations reference parents by client id; a rejected parent rejects its children with `DEPENDENCY_REJECTED`.
 - Push in batches (default up to 100 mutations), with a per-mutation result array; partial success is normal.
@@ -48,14 +48,14 @@
 | Request reached the server, response lost in a tunnel | Retry with the same `MutationId` returns the stored result; one order exists |
 | Two devices edit the same customer offline | First push applies; second gets `409 EDIT_CONFLICT` with the server copy |
 | Last unit sold offline on two devices | First sync wins; the second sale is rejected `OUT_OF_STOCK` (or backordered if the owner chose that) and shown to the seller |
-| Device clock set to 2030 | Ordering and windows unaffected; `ClientCreatedAt` stored and flagged as out of range |
+| Device clock set to 2030 | Ordering and windows unaffected; the offset from `ClientNow` corrects `ClientCreatedAt`, flagged only if the corrected time is far from `ReceivedAt` |
 | User logs out with 12 unsynced mutations | Warned; must sync or discard; nothing sent under the next user |
 | Record deleted on the server while edited offline | Push returns `404`; the app shows "deleted on the server" and keeps the local edit viewable until dismissed |
 | Device offline 45 days, retention 30 | Pull returns `410 RESYNC_REQUIRED`; queue pushed first, then full resync |
 | App updated with queued mutations in an old payload schema | Server accepts the old version inside the window, or the new build migrates the queue before sending |
 | Client UUID matches another tenant's row | `409`; nothing overwritten; the app regenerates the id for a create |
-| Old rows: server rows from before `ChangeSeq` existed | Backfilled from a sequence in id order; devices start with a full sync |
-| Data at 100×: 5,000 queued mutations on one device, 2,000 devices syncing at 8 a.m. | Batches of 100 in order, resumable after each batch, one short transaction per mutation; pull pages of 500 by `(TenantId, ChangeSeq)` index range, never `OFFSET` or a full table scan |
+| Old rows: server rows from before `ChangeSeq` existed | Backfilled in id order through the trigger (`TxId` of the backfill, `ChangeSeq` from the sequence); devices start with a full sync |
+| Data at 100×: 5,000 queued mutations on one device, 2,000 devices syncing at 8 a.m. | Batches of 100 in order, resumable after each batch, one short transaction per mutation; pull pages of 500 by `(TenantId, TxId, ChangeSeq)` index range, never `OFFSET` or a full table scan |
 | Attacker: replays another user's `MutationId` or sends a `DeviceId` that is not theirs | Device from the session; a claim owned by another user comes back as `Rejected` with `MUTATION_ID_CONFLICT`, never their stored result |
 | Twice / parallel: foreground and background sync flush the same queue | Device single-flight lock; server claim on `MutationId` makes the second a replay |
 
@@ -114,9 +114,9 @@ Other stacks: WatermelonDB or PowerSync on the device with the same push contrac
 - **New `MutationId` per HTTP attempt** → duplicates after timeouts → generate once at queue time.
 - **Server ids assigned on sync** → children can't reference parents created offline → device UUIDs.
 - **Pull by `UpdatedAt > lastSync` using the device clock** → missed changes → server `ChangeSeq` cursor.
-- **Pull cursor on a raw sequence without the snapshot filter** → rows committed late are skipped forever → `TxId < pg_snapshot_xmin(...)`.
+- **Pull cursor on a raw sequence, or on `ChangeSeq` alone** → rows committed late are skipped forever → `(TxId, ChangeSeq)` cursor plus `TxId < pg_snapshot_xmin(...)`.
 - **Trusting offline totals** → wrong prices and negative stock → server recomputes and may reject.
 
 ## Related
 
-`backend/reliability/idempotency.md` · `backend/data/concurrency.md` · `backend/data/soft-delete.md` · `frontend/optimistic-ui.md` · `mobile/force-update.md` · `backend/api/versioning.md`
+`backend/reliability/idempotency.md` · `backend/data/concurrency.md` · `backend/data/soft-delete.md` · `frontend/optimistic-ui.md` · `mobile/force-update.md` · `backend/api/versioning.md` · `backend/api/delta-sync-endpoints.md` · `backend/reliability/clock-skew.md`

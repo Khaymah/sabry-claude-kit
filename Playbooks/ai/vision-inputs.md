@@ -97,7 +97,7 @@ export async function ClassifyReturnPhotos(TenantId: string, Keys: string[]) {
   if (Res.stop_reason === "max_tokens") throw new AppError("LLM_TRUNCATED", 502)
   const Checked = DamageSchema.safeParse(Res.parsed_output)
   if (!Checked.success) throw new AppError("LLM_INVALID_OUTPUT", 502)
-  await RecordUsage(TenantId, "ReturnPhotos", Env.LlmModelVision, Res.usage)
+  await RecordAiUsage(TenantId, "ReturnPhotos", Env.LlmModelVision, Res.usage)
   return Checked.data
 }
 ```

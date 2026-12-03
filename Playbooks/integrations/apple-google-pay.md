@@ -52,7 +52,7 @@
 | Token logged by an error handler | Never: the route strips the token from error context; a log grep after tests finds none |
 | Cross-tenant: tenant A's checkout page posts a token to tenant B's attempt id | Attempt loaded with A's tenant → `404`; nothing sent to the gateway |
 | Data at 100×: 40% of 10k orders a day paid by wallet | Same path as cards: one attempt row, one gateway call, one callback each; no extra provider calls per wallet |
-| Twice / parallel: double tap on the wallet sheet's pay button | The attempt row is locked and reused (`gateway-checkout.md`); the second token post loses the conditional `Pending` → `Submitted` update → `409 PAYMENT_ATTEMPT_ALREADY_SUBMITTED`; one gateway call, one charge |
+| Twice / parallel: double tap on the wallet sheet's pay button | The attempt row is locked and reused (`domains/payments-egypt/gateway-checkout.md`); the second token post loses the conditional `Pending` → `Submitted` update → `409 PAYMENT_ATTEMPT_ALREADY_SUBMITTED`; one gateway call, one charge |
 
 ## Example — Standard, Bun + Hono
 

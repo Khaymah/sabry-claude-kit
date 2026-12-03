@@ -25,11 +25,12 @@
 ### Standard — adds
 
 - Shared token bucket per scope in Postgres: `ProviderBuckets (Scope, Tokens double precision, Capacity, RefillPerSecond, UpdatedAt, PausedUntil)`; one `UPDATE … RETURNING` refills by elapsed time and takes tokens only if enough remain, so 20 instances together never exceed the limit. Above a few hundred takes per second per scope, move the bucket to Redis or let each worker lease 10 tokens at a time.
-- Scope names: `<Provider>:App` for limits on our app or project (Meta app rate limits, a Google Cloud project quota), `<Provider>:Conn:<ConnectionId>` for per-account limits (a Shopify store, an Amazon seller, an SMS account), and an `:Op:<Name>` suffix where the provider limits per operation.
+- Split with messaging: `ProviderBuckets` meter API calls (sync, lookups, management endpoints); outgoing messages (SMS, WhatsApp, email) are paced only by the per-sender `SendBuckets` of `domains/messaging/broadcast-throttling.md`, so a send never takes from both.
+- Scope names: `<Provider>:App` for limits on our app or project (Meta app rate limits, a Google Cloud project quota), `<Provider>:Conn:<ConnectionId>` for per-account limits (a Shopify store, an Amazon seller), and an `:Op:<Name>` suffix where the provider limits per operation.
 - On `429`: set `PausedUntil` on the scope to the reset time from the response, so every worker stops at once instead of each discovering the limit; log the scope and reset, alert if a scope is paused more than a few times an hour.
 - Where the provider returns usage headers (remaining calls, a usage percentage, the current limit), the adapter records them and lowers the bucket's rate before hitting `429`.
 - Period quotas (daily, monthly, credits): `ProviderUsage (Scope, PeriodKey, Used, Limit)` with a conditional increment `WHERE "Used" + $n <= "Limit"`; `PeriodKey` uses the provider's reset zone (Google's daily quotas reset at midnight Pacific time, per Google's docs), not Cairo's midnight.
-- Priority: interactive work (OTP, payment, checkout lookups) has a reserved share (default 20% of each bucket and period); bulk jobs may not take the last 20%. Bulk queues run below the limit, not at it.
+- Priority: interactive work (payment, checkout lookups) has a reserved share (default 20% of each bucket and period); bulk jobs may not take the last 20%. Bulk queues run below the limit, not at it.
 - Fair sharing of app-wide scopes: each tenant takes from its own sub-bucket sized `Limit ÷ active tenants` (with a floor), refilled from the shared one, so one tenant's 200,000-row sync cannot use the whole app quota (`backend/reliability/tenant-fairness-noisy-neighbour.md`).
 - Alerts at 80% of any period quota, and when prepaid credit (SMS balance) falls below N days of average use.
 
@@ -45,10 +46,10 @@
 | `429` with `Retry-After: 30` during a sync | Scope paused 30 s; all jobs on that scope delayed; none counted as failed; sync resumes on its own |
 | `429` with no `Retry-After` | Pause with exponential backoff from 5 s, capped at 5 minutes, with jitter |
 | 20 instances each believing they may send 50/s | Shared bucket: the provider sees at most 50/s in total |
-| Tenant A starts a 150,000-message campaign while tenant B's customers need OTPs | Campaign takes only bulk tokens from A's share; OTPs use the reserved share and go out within seconds |
+| Tenant A starts a 150,000-message campaign while tenant B's customers need OTPs | Messages are paced by `SendBuckets`, one per sender and stream (`domains/messaging/broadcast-throttling.md`): the campaign stream cannot use the OTP stream's rate, so OTPs go out within seconds |
 | Daily quota exhausted at 15:00 Cairo | Bulk jobs wait until the provider's reset; interactive calls use the reserved part; alert sent at 80% earlier in the day |
 | Provider lowers our limit without notice | Usage headers lower the bucket rate; repeated `429`s alert so the limit row is updated |
-| Attacker triggers thousands of OTP sends to burn our SMS quota | Our per-user, per-IP and per-tenant limits refuse them before the provider bucket (`security/sms-pumping-otp-fraud.md`) |
+| Attacker triggers thousands of OTP sends to burn our SMS quota | Our per-user, per-IP and per-tenant limits refuse them before any send bucket (`security/sms-pumping-otp-fraud.md`) |
 | Cross-tenant: one tenant's own connection hits its per-account limit | Only that connection's scope pauses; other tenants' connections keep working |
 | Data at 100×: 2,000 connections each with its own bucket, 300 takes/s overall | One row per scope, each touched only by its own jobs; no single hot row; rows for inactive connections created lazily |
 | Twice / parallel: two workers take the last token at the same moment | The conditional `UPDATE` lets one through; the other gets no row and re-schedules |

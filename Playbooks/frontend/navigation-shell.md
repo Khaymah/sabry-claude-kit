@@ -27,7 +27,7 @@
 - Collapse state in a cookie (`Sidebar=collapsed`) read by the server layout; the client updates the cookie on toggle. Never read `localStorage` in an effect for it (first paint flashes).
 - Mobile (below `lg`): a drawer from the start side with the same items; it closes on navigation and focus moves to the new page's `<h1>` (`frontend/accessibility.md`).
 - Breadcrumbs are built by the page from data it already loaded (the order number), passed to the shell through a slot or a small client store; never a second query in the layout per route.
-- Company or branch switcher (full behaviour in `frontend/tenant-switcher.md`) lists only scopes in the session; switching calls the server to change the session scope, then does a full page load of the new scope's home so no cache, store or stream of the old one survives (`backend/auth/scoped-access.md`); other tabs are told and reload.
+- Company or branch switcher (full behaviour in `frontend/tenant-switcher.md`) lists only scopes in the session; switching calls the server to change the session scope, then does a full page load of the new scope's home so no cache, store or stream of the old one survives (`backend/auth/scoped-access.md`); other tabs are told and reload, or block Save and ask when they hold unsaved work (`frontend/tenant-switcher.md`).
 - Badge counts: one `GET /me/counts` returning every badge (`{ PendingApprovals, UnreadNotifications, … }`), tenant- and user-scoped, refreshed on SSE hints (`frontend/realtime-ui.md`) or every 60 s while the tab is visible; shown as `99+` above 99.
 - Long Arabic tenant or user names truncate with `truncate` and show the full name in the switcher list, never cut in JS.
 - The shell never refetches on every navigation: it lives in the layout, which persists across child routes.
@@ -45,7 +45,7 @@
 | View-source of a staff user's page | No admin routes or labels in the HTML or RSC payload; the filter ran on the server |
 | `/orders/123/edit` and `/orders-archive` | Orders highlighted on the first; Orders Archive (its own item) on the second; never both |
 | User collapsed the sidebar yesterday and reloads | Server renders it collapsed; no open-then-close flash, no layout shift |
-| Switch from company A to B while a list loads | Full page load of B's home after the server switch; in-flight A responses die with the old page; the other tab reloads; no A data visible under B's name |
+| Switch from company A to B while a list loads | Full page load of B's home after the server switch; in-flight A responses die with the old page; the other tab reloads (or blocks Save if it has unsaved input); no A data visible under B's name |
 | Attacker posts a company id they do not belong to the switcher endpoint | `404 TENANT_NOT_FOUND` (`backend/auth/multi-org-membership-switching.md`); the session scope stays unchanged |
 | Drawer open on a phone, user taps an item | Navigates, drawer closes, focus on the new `<h1>`, body scroll unlocked |
 | Data at 100×: 12 badges, 5,000 active users | One counts call per user per 60 s (about 83 requests/s), each one query with `count(*) FILTER (WHERE …)` on indexed `(TenantId, AssigneeId, Status)` columns or cached counters; never 12 calls per page view |

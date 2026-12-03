@@ -91,7 +91,7 @@ export async function UpsertEmbedding(TenantId: string, EntityId: string, Source
 }
 ```
 
-Migration: `CREATE INDEX CONCURRENTLY "EmbeddingsHnswV3" ON "Embeddings" USING hnsw ("Embedding" vector_cosine_ops) WITH (m = 16, ef_construction = 64) WHERE "Model" = 'voyage-3'` (the literal is the model id from config at migration time; the query's `sql.raw` literal must equal it, which the startup check guarantees). `Query` and `Limit` arrive already checked by the route's Zod schema. The final select keeps the RRF order in code. `CleanInput` is the shared helper of `ai/arabic-text.md`; `KeywordSearch` folds the query with the project's normalisation function.
+Index, in the post-migrate script (never a `drizzle-kit migrate` file, which runs in one transaction; then check `indisvalid`, `backend/data/migrations.md`): `CREATE INDEX CONCURRENTLY IF NOT EXISTS "EmbeddingsHnswV3" ON "Embeddings" USING hnsw ("Embedding" vector_cosine_ops) WITH (m = 16, ef_construction = 64) WHERE "Model" = 'voyage-3'` (the literal is the model id from config at migration time; the query's `sql.raw` literal must equal it, which the startup check guarantees). `Query` and `Limit` arrive already checked by the route's Zod schema. The final select keeps the RRF order in code. `CleanInput` is the shared helper of `ai/arabic-text.md`; `KeywordSearch` folds the query with the project's normalisation function.
 
 Other stacks: Prisma needs `$queryRaw` for `<=>`; a hosted vector database only when Postgres measurably cannot serve it, and then the tenant id is a mandatory filter there too.
 

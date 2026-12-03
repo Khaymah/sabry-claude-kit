@@ -82,7 +82,7 @@ WHERE C.relkind IN ('r', 'p') AND C.relnamespace = 'public'::regnamespace
 ```
 
 ```ts
-export function WithTenant<T>(TenantId: string, Fn: (Tx: TTx) => Promise<T>) {
+export function InTenant<T>(TenantId: string, Fn: (Tx: TTx) => Promise<T>) {
   const Id = z.uuid().parse(TenantId)
   return db.transaction(async (Tx) => {
     await Tx.execute(sql`select set_config('app.tenant_id', ${Id}, true)`)
@@ -91,7 +91,7 @@ export function WithTenant<T>(TenantId: string, Fn: (Tx: TTx) => Promise<T>) {
 }
 
 export const GetProject = (TenantId: string, ProjectId: string) =>
-  WithTenant(TenantId, async (Tx) => {
+  InTenant(TenantId, async (Tx) => {
     const [Row] = await Tx.select({ Id: Projects.Id, Name: Projects.Name }).from(Projects)
       .where(and(eq(Projects.TenantId, TenantId), eq(Projects.Id, ProjectId), eq(Projects.IsDeleted, false)))
     if (!Row) throw new AppError("NOT_FOUND", 404)
@@ -99,7 +99,7 @@ export const GetProject = (TenantId: string, ProjectId: string) =>
   })
 ```
 
-The second query runs in CI against the migrated database and must return no rows. Passwords for the roles are set outside migrations (`security/secrets.md`).
+`InTenant` is the helper of `backend/data/multi-tenancy.md` (it also sets the tenant context); the uuid check here is the addition. The second query runs in CI against the migrated database and must return no rows. Passwords for the roles are set outside migrations (`security/secrets.md`).
 
 Other stacks: Supabase uses the same policies with `(SELECT auth.uid())`; Prisma needs an extension or `$transaction` with `set_config` first, because its pooled queries otherwise run outside your transaction.
 

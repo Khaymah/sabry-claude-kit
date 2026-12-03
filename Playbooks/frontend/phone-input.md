@@ -18,7 +18,7 @@
 
 - `type="tel"`, `inputMode="tel"`, `autoComplete="tel"`, `dir="ltr"` with `text-start`; never `type="number"` (drops the leading `0` and `+`).
 - Accept what people type: `01012345678`, `+20 10 1234 5678`, `00201012345678`, `٠١٠١٢٣٤٥٦٧٨`, with spaces, dashes or parentheses. Do not block keys; normalise and validate.
-- The client check is feedback only; the server normalises with `NormalizePhone` and answers `400 PHONE_INVALID` or `400 PHONE_NOT_MOBILE` mapped onto the field (`frontend/forms.md`).
+- The client check is feedback only; the server normalises with `NormalizePhone` and answers `400 VALIDATION_FAILED` with `Details: [{ Field: "Phone", Code: "PHONE_INVALID" }]` (or `PHONE_NOT_MOBILE`, `PHONE_COUNTRY_NOT_ALLOWED`), mapped onto the field by the same keys the client uses (`frontend/forms.md`).
 - Client `maxLength` around 24 characters; the server refuses over 32 before parsing (`domains/egypt/phone-numbers.md`).
 - Never infer or show the operator from the prefix (numbers are portable).
 - Sign-up and "forgot password" by phone never say "this number is already registered"; the response is the same as for a new number.
@@ -44,9 +44,9 @@
 |---|---|
 | `٠١٠١٢٣٤٥٦٧٨`, `+20 10 1234 5678`, `0020 101 234 5678` pasted | Accepted; the server stores `+201012345678` for all three |
 | `+20 01012345678` (trunk `0` kept after the code) | Accepted; normalisation drops the `0`; stored `+201012345678` |
-| Old 10-digit mobile `0101234567` | The `/min` check lets it pass; the server's `/max` check answers `400 PHONE_INVALID`, shown as the 11-digit hint; never guessed into a new number |
-| Landline `0223456789` in an OTP or login field | Server `400 PHONE_NOT_MOBILE` shown under the field |
-| Saudi `+966…` in an Egypt-only field | No country picker shown; the country refine fails (`PHONE_COUNTRY_NOT_ALLOWED`, "Egyptian numbers only"); server also `400` |
+| Old 10-digit mobile `0101234567` | The `/min` check lets it pass; the server's `/max` check answers `400 VALIDATION_FAILED` with `Phone` / `PHONE_INVALID`, shown as the 11-digit hint; never guessed into a new number |
+| Landline `0223456789` in an OTP or login field | Server `400 VALIDATION_FAILED` with `Phone` / `PHONE_NOT_MOBILE`, shown under the field |
+| Saudi `+966…` in an Egypt-only field | No country picker shown; the country refine fails (`PHONE_COUNTRY_NOT_ALLOWED`, "Egyptian numbers only"); server also `400 VALIDATION_FAILED` on `Phone` |
 | Browser autofill inserts `+201012345678` | Accepted as is; no reformat while focused |
 | Attacker posts a 5,000-character phone or a script tag | Server `400` before parsing; the value is never echoed in the error |
 | Attacker probes sign-up to learn which numbers have accounts | Same response and timing for registered and new numbers; rate limits per number and IP (`security/enumeration-attacks.md`) |

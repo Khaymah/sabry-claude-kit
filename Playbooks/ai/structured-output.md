@@ -91,7 +91,7 @@ export async function ClassifyTicket(TenantId: string, TicketText: string) {
   if (Res.stop_reason === "refusal") throw new AppError("LLM_REFUSED", 422)
   const Checked = Schema.safeParse(Res.parsed_output)
   if (!Checked.success) throw new AppError("LLM_INVALID_OUTPUT", 502)
-  await RecordUsage(TenantId, "TicketClassify", Env.LlmModelExtract, Res.usage)
+  await RecordAiUsage(TenantId, "TicketClassify", Env.LlmModelExtract, Res.usage)
   return Checked.data
 }
 ```

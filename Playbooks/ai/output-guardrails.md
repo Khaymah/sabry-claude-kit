@@ -100,7 +100,7 @@ export async function* GuardStream(Deltas: AsyncIterable<string>, Ctx: TGuardCtx
 }
 ```
 
-`Policy.Commitments` holds phrases already folded with `NameKeyV2`; `ExtractContacts` returns normalised phones and lower-cased emails; `SentenceEnd` returns the index after the first sentence terminator, or after the last space within the first 300 characters when there is none, else 0; a 300-character run with no space is held until the end and checked whole. In a stream, `Regenerate` cannot run mid-answer, so it acts as `Block` there. `UnknownNumbers` is the shared fact check; `ai/hallucination-guards.md` holds its full rules.
+`UnknownNumbers` (`ai/arabic-text.md`) skips numbers under three digits, so small percentages and counts pass it; replies that state such figures as facts need the every-number check of `ai/report-narratives.md`. `Policy.Commitments` holds phrases already folded with `NameKeyV2`; `ExtractContacts` returns normalised phones and lower-cased emails; `SentenceEnd` returns the index after the first sentence terminator, or after the last space within the first 300 characters when there is none, else 0; a 300-character run with no space is held until the end and checked whole. In a stream, `Regenerate` cannot run mid-answer, so it acts as `Block` there. `UnknownNumbers` is the shared fact check; `ai/hallucination-guards.md` holds its full rules.
 
 Other stacks: the same ordered pipeline as plain functions; guardrail libraries may supply checks, but the action table and fail-closed rule stay in our code.
 

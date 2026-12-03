@@ -100,7 +100,7 @@ CREATE UNIQUE INDEX "AuditLogsTenantSeq" ON "AuditLogs" ("TenantId", "Seq") WHER
 CREATE INDEX "AuditLogsUnsealed" ON "AuditLogs" ("TenantId", "Id") WHERE "Hash" IS NULL;
 ```
 
-The verifier repeats the same `SELECT` for sealed rows in `Seq` order and recomputes each hash; it uses the stored `ContentHash` for redacted rows and recomputes it for the rest. The redaction job runs as a role granted `UPDATE ("Changes", "Ip", "RedactedAt")` and sets `app.audit_redaction` with `set_config(…, true)` inside its transaction. On a partitioned `AuditLogs`, the unique index includes the partition key. `sha256()` is built into Postgres 11+.
+The verifier repeats the same `SELECT` for sealed rows in `Seq` order and recomputes each hash; it uses the stored `ContentHash` for redacted rows and recomputes it for the rest. The redaction job runs as a role granted `UPDATE ("Changes", "Ip", "RedactedAt")` and sets `app.audit_redaction` with `set_config(…, true)` inside its transaction. On a partitioned `AuditLogs`, the unique index includes the partition key. On an existing, unpartitioned `AuditLogs` with rows, the two indexes go in the post-migrate script as `CREATE INDEX CONCURRENTLY IF NOT EXISTS` with the `indisvalid` check (`backend/data/migrations.md`), not in the migration file. `sha256()` is built into Postgres 11+.
 
 Other stacks: AWS QLDB was retired; ledger-style tables in Azure SQL or an external append-only log service give the same proof, and the anchoring rule still applies.
 

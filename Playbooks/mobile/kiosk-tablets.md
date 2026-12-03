@@ -84,6 +84,7 @@ export const KioskEnroll = new Hono().post(
 export const RequireDevice = (Kinds: string[]): MiddlewareHandler<TEnv> => async (c, next) => {
   const Header = c.req.header("Authorization") ?? ""
   const Token = Header.startsWith("Device ") ? Header.slice(7) : ""
+  if (!Token) return c.json(ErrorBody("AUTH_REQUIRED"), 401)
   if (Token.length < 20 || Token.length > 100) return c.json(ErrorBody("AUTH_INVALID"), 401)
   const [Device] = await db.select({ Id: Devices.Id, TenantId: Devices.TenantId, BranchId: Devices.BranchId, Kind: Devices.Kind, LastSeenAt: Devices.LastSeenAt })
     .from(Devices).where(and(eq(Devices.TokenHash, Sha256(Token)), isNull(Devices.RevokedAt))).limit(1)

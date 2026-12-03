@@ -110,7 +110,7 @@ export async function ApiFetch<T>(Path: string, Schema: z.ZodType<T>, Opts: TOpt
 
 const IsRetryable = (E: unknown) => !(E instanceof ApiError) || E.Status === 0 || E.Status >= 500
 const RetryDelayMs = (Attempt: number, E: unknown) => {
-  const Floor = E instanceof ApiError && E.RetryAfterSeconds ? E.RetryAfterSeconds * 1000 : 0
+  const Floor = E instanceof ApiError && E.RetryAfter ? E.RetryAfter * 1000 : 0
   return Floor + Math.random() * Math.min(30_000, 1000 * 2 ** Attempt)
 }
 
@@ -130,7 +130,7 @@ export const PlaceOrder = (Input: { CartId: string; AddressId: string; PaymentMe
   ApiFetch("/orders", OrderSchema, { Method: "POST", Body: Input, IdempotencyKey })
 ```
 
-The screen creates the key with `NewIdempotencyKey()` when the user taps "Place order", stores it with the pending action, and passes the same key to `useMutation`'s retries and to a manual "try again". `PlaceOrder` sends a cart id, address id and payment method only. `ApiError` carries `Status`, `Code`, `Details` and `RetryAfterSeconds`; `UpdateGate`, `CurrentLanguage` and `OrderSchema` are the app's own modules. `Signal` lets TanStack Query cancel a request whose query key changed (search typing). A thrown `fetch` (offline, timeout) stays a plain error, which `IsRetryable` treats as a network error. Typechecked with `tsc --strict` against `@tanstack/react-query` 5.108, `expo-crypto` and `expo-network` 58.0.
+The screen creates the key with `NewIdempotencyKey()` when the user taps "Place order", stores it with the pending action, and passes the same key to `useMutation`'s retries and to a manual "try again". `PlaceOrder` sends a cart id, address id and payment method only. `ApiError` carries `Status`, `Code`, `Details` and `RetryAfter` (seconds); `UpdateGate`, `CurrentLanguage` and `OrderSchema` are the app's own modules. `Signal` lets TanStack Query cancel a request whose query key changed (search typing). A thrown `fetch` (offline, timeout) stays a plain error, which `IsRetryable` treats as a network error. Typechecked with `tsc --strict` against `@tanstack/react-query` 5.108, `expo-crypto` and `expo-network` 58.0.
 
 Other stacks: Flutter `dio` with an interceptor for auth refresh and the same headers, `Idempotency-Key` and retry rules.
 

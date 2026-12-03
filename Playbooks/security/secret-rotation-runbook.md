@@ -69,9 +69,9 @@ export const SignAccess = (UserId: string) =>
 export async function VerifyAccess(Token: string) {
   const Kid = (() => { try { return decodeProtectedHeader(Token).kid } catch { return undefined } })()
   const Secret = Kid ? ByKid.get(Kid) : undefined
-  if (!Secret) throw new AppError("AUTH_INVALID_TOKEN", 401)
+  if (!Secret) throw new AppError("AUTH_INVALID", 401)
   return jwtVerify(Token, Secret, { algorithms: ["HS256"], issuer: Config.JwtIssuer, audience: Config.JwtAudience })
-    .catch(() => { throw new AppError("AUTH_INVALID_TOKEN", 401) })
+    .catch(() => { throw new AppError("AUTH_INVALID", 401) })
 }
 ```
 

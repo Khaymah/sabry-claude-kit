@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - Extraction runs in a job (`backend/reliability/background-jobs.md`) with a 60 s timeout and a memory cap; the request only accepts the upload.
-- Each accepted entry gets a row (`ArchiveEntries(FileId, EntryIndex, TenantId, Name, SizeBytes, StorageKey, Status)`) with `UNIQUE (FileId, EntryIndex)`.
+- Each accepted entry gets a row (`ArchiveEntries(FileId, EntryIndex, TenantId, Name, SizeBytes, StorageKey, Status)`) with `UNIQUE (TenantId, FileId, EntryIndex)`.
 - On rejection or crash the job deletes everything it wrote for that archive (prefix `<FileId>/`) and marks the archive `Rejected` or `Failed`; no half-extracted set is visible.
 - Each extracted file goes through the same type detection and processing as a direct upload.
 
@@ -49,7 +49,7 @@
 | XLSX with 1 GB of shared strings | The workbook reader's uncompressed-byte limit aborts → `422` before parsing |
 | Cross-tenant: job payload `FileId` of another tenant | The job loads the archive with the payload's `TenantId`; mismatch → not found, job fails without retry |
 | Data at 100×: a 2 GB archive with 1,000 photos | Streamed in chunks; each entry uploaded as it finishes and the reader waits once 4 uploads are pending, so memory stays under the chunk size plus 5 entry buffers (at most 250 MB at the 50 MB entry cap) |
-| Twice / parallel: the extraction job runs twice for the same archive | A conditional `Pending → Extracting` update that records the job id: a second job matches no row and exits, a retry of the same job id continues; `UNIQUE (FileId, EntryIndex)` with `ON CONFLICT DO NOTHING` backs it |
+| Twice / parallel: the extraction job runs twice for the same archive | A conditional `Pending → Extracting` update that records the job id: a second job matches no row and exits, a retry of the same job id continues; `UNIQUE (TenantId, FileId, EntryIndex)` with `ON CONFLICT DO NOTHING` backs it |
 | Job crashes after 300 of 1,000 entries | The retry deletes the `<FileId>/` prefix and its rows, then starts over; the archive shows `Failed` only after the last retry |
 | Old rows: archives extracted by an earlier version to `uploads/<OriginalName>/` | A one-time job moves them to generated keys and deletes the name-based folders |
 

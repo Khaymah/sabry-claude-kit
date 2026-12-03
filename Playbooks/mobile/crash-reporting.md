@@ -20,7 +20,7 @@
 - Do not set `release` or `dist` by hand: the SDK reads `bundleId@version+build` and the build number from the native app, and the uploaded symbols must match exactly. A hand-typed release is the usual cause of unreadable traces.
 - CI uploads symbols for every store build (Expo: the `@sentry/react-native/expo` config plugin plus `getSentryExpoConfig` in `metro.config.js`; bare: the Gradle plugin and the Xcode build phase). The upload token is a CI / EAS secret (`SENTRY_AUTH_TOKEN`), never in `app.json`, `.env` committed files or the bundle (`devops/ci-secrets.md`).
 - The DSN is public by design (it only allows sending events): it comes from build config (`EXPO_PUBLIC_SENTRY_DSN`), and the tracker project has rate limits and spike protection on.
-- `sendDefaultPii: false`; the user is `{ id }` only (never name, phone, email); screenshots, view hierarchy and session replay stay off on screens that show personal or financial data (default: off everywhere).
+- Personal-data collection off explicitly: `dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false }` on SDKs built on Sentry JS v11+ (the defaults collect all of it); an older SDK has a single PII flag instead, set off; check your version. The user is `{ id }` only (never name, phone, email); screenshots, view hierarchy and session replay stay off on screens that show personal or financial data (default: off everywhere).
 - `beforeSend` drops request headers, bodies, cookies and query strings; `beforeBreadcrumb` drops console breadcrumbs and strips query strings from HTTP breadcrumb URLs (reset tokens, OTPs and coupon codes live there).
 - Expected API errors (`4xx`, validation, declined payment) are not reported; only crashes, `5xx` surprises and unknown errors are.
 - Sign-out calls `Sentry.setUser(null)` and clears tenant tags, so the next user's crashes are not filed under the previous one.
@@ -73,7 +73,7 @@ Sentry.init({
   dsn: process.env.EXPO_PUBLIC_SENTRY_DSN,
   environment: process.env.EXPO_PUBLIC_APP_ENV,
   enabled: !__DEV__,
-  sendDefaultPii: false,
+  dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false },
   attachScreenshot: false,
   attachViewHierarchy: false,
   tracesSampleRate: 0.05,

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Retry only `429`, `529`, `500`-class and network errors; at most 3 attempts, exponential backoff with full jitter, honour `retry-after`. Never retry `400`/`401`/`403`/`404`.
+- Retry only `429`, `529`, `500`-class and network errors; at most 3 attempts, exponential backoff with full jitter, honour `retry-after`. Never retry `400`/`401`/`403`/`404`: they end as `500 LLM_REQUEST_REJECTED` (our request or config is wrong; no retry, no fallback, alert), while exhausted transient errors end as `503 LLM_UNAVAILABLE` (`ai/provider-fallback.md` falls back only on this one).
 - Streaming: server-sent events from the route; forward chunks as they arrive, send a final `done` event with usage, stop the upstream call when the client disconnects (`AbortSignal`).
 - Structured output: ask for JSON through the API's structured output (`output_config.format` via `client.messages.parse` with `zodOutputFormat`, `ai/structured-output.md`), never JSON in prose, and validate with Zod. On failure, one repair call that sends the validation error and the bad output; still failing → typed `LLM_INVALID_OUTPUT`, no third try.
 - Work that can exceed ~10 s (long documents, batches, reports) is enqueued (`backend/reliability/background-jobs.md`); the request returns a job id and the client polls or listens.
@@ -81,11 +81,12 @@ export class LlmClient {
         if (!(E instanceof Anthropic.APIError)) throw E
         const Status = E.status
         const Retryable = Status === undefined || Status === 429 || Status === 529 || Status >= 500
-        if (!Retryable || Attempt >= 2) throw new AppError("LLM_UNAVAILABLE", 503)
+        if (!Retryable) throw new AppError("LLM_REQUEST_REJECTED", 500, { Status })
+        if (Attempt >= 2) throw new AppError("LLM_UNAVAILABLE", 503)
         await Bun.sleep(Math.random() * 500 * 2 ** Attempt)
         continue
       }
-      await RecordUsage(Req.TenantId, Req.Feature, Model, Res.usage, Date.now() - Started)
+      await RecordAiUsage(Req.TenantId, Req.Feature, Model, Res.usage, Date.now() - Started)
       return Res
     }
   }

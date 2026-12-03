@@ -51,6 +51,7 @@
 | Cross-tenant: a vendor id that is mapped in tenant B's connection arrives at tenant A's endpoint | Vendor lookup is per connection → anomaly, `200` answered, no order in A or B |
 | Payload with a 5,000-line order or 10 MB of notes | Rejected by the schema bounds (lines ≤ 200, notes ≤ 500 characters) and recorded as malformed for review |
 | Data at 100×: Ramadan iftar, 400 aggregator orders in 15 minutes across 40 branches | Handler records and enqueues in milliseconds; order jobs run per branch with bounded concurrency; kitchen printing is per branch (`integrations/escpos-receipt-printers.md`) |
+| Cashier typed the order by hand before the notification arrived | Same `(TenantId, ConnectionId, AggregatorOrderId)` found on `Orders`: linked to that order, no second order or ticket |
 | Twice / parallel: staff press "accept" while auto-accept fires | Conditional update `WHERE "Status" = 'Pending'`: one accept call is enqueued; a repeated accept to the platform is harmless |
 
 ## Example — Standard, Bun + Drizzle
@@ -61,13 +62,16 @@ export async function CreateAggregatorOrder(TenantId: string, ConnectionId: stri
     const [Vendor] = await Tx.select({ BranchId: AggregatorVendors.BranchId }).from(AggregatorVendors)
       .where(and(eq(AggregatorVendors.TenantId, TenantId), eq(AggregatorVendors.ConnectionId, ConnectionId), eq(AggregatorVendors.ExternalVendorId, Incoming.VendorId)))
     if (!Vendor) throw new AppError("AGGREGATOR_VENDOR_UNKNOWN", 404)
-    const OrderId = uuidv7()
+    const [Typed] = await Tx.select({ Id: Orders.Id }).from(Orders)
+      .where(and(eq(Orders.TenantId, TenantId), eq(Orders.ConnectionId, ConnectionId), eq(Orders.AggregatorOrderId, Incoming.Id)))
+    const OrderId = Typed?.Id ?? uuidv7()
     const [Claimed] = await Tx.insert(AggregatorOrders).values({
       TenantId, ConnectionId, BranchId: Vendor.BranchId, AggregatorOrderId: Incoming.Id, OrderId, Status: "Pending", AcceptBy: Incoming.AcceptBy, Raw: Incoming.Raw,
     }).onConflictDoNothing().returning({ OrderId: AggregatorOrders.OrderId })
     if (!Claimed) return null
+    if (Typed) return OrderId
     const Mapped = await MapLines(Tx, TenantId, ConnectionId, Incoming.Lines)
-    await InsertPosOrder(Tx, { Id: OrderId, TenantId, BranchId: Vendor.BranchId, Channel: "Talabat", Lines: Mapped, Totals: Incoming.TotalsMinor, PaymentType: Incoming.PaymentType })
+    await InsertPosOrder(Tx, { Id: OrderId, TenantId, BranchId: Vendor.BranchId, Channel: "Talabat", ConnectionId, AggregatorOrderId: Incoming.Id, Lines: Mapped, Totals: Incoming.TotalsMinor, PaymentType: Incoming.PaymentType })
     await SendToKitchen(Tx, TenantId, OrderId)
     if (await AutoAcceptOn(Tx, TenantId, Vendor.BranchId, ConnectionId)) await Enqueue(Tx, TenantId, "Aggregator.Accept", { ConnectionId, OrderId }, `accept:${OrderId}`)
     return OrderId
@@ -75,7 +79,7 @@ export async function CreateAggregatorOrder(TenantId: string, ConnectionId: stri
 }
 ```
 
-`TAggregatorOrder` is produced by the adapter's Zod schema from the aggregator's payload (amounts already in minor units, bounded lines and notes). `MapLines` reads `AggregatorItems` for all incoming item ids with one `inArray` query and marks misses `Unmapped`. The job that calls this wraps the `404` into an anomaly row. `SendToKitchen` is the send of `domains/restaurants/kitchen-tickets.md`.
+An order the cashier already typed by hand (tablet down) carries the same `(TenantId, ConnectionId, AggregatorOrderId)` on `Orders` (`domains/restaurants/aggregator-orders.md`): the notification links to it and creates no second order or ticket. If the cashier saves it in the same second, `InsertPosOrder` hits that unique index, the transaction rolls back and the job's retry links. `TAggregatorOrder` is produced by the adapter's Zod schema from the aggregator's payload (amounts already in minor units, bounded lines and notes). `MapLines` reads `AggregatorItems` for all incoming item ids with one `inArray` query and marks misses `Unmapped`. The job that calls this wraps the `404` into an anomaly row. `SendToKitchen` is the send of `domains/restaurants/kitchen-tickets.md`.
 
 Other stacks: the same tables; Delivery Hero's POS docs describe the plugin model in their own terms, and hubs publish their own SDKs.
 

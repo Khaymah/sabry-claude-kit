@@ -54,7 +54,7 @@
 | Response callback says `success=true`, processed callback never arrives | Page polls our status; after 15 minutes the inquiry by `merchant_order_id` resolves the attempt |
 | Partial refund twice on one transaction | Two callbacks with different `refunded_amount_cents` → two event ids; the inquiry answer is applied; refund rows unchanged by the callback itself |
 | Callback for a test transaction reaching a live connection | `integration_id` not in the live set → anomaly, no change |
-| Customer pays an intention after our attempt expired | Paymob `expiration` refused it; if a success still arrives, attempt `PaidOnClosedOrder` and refund path (`gateway-checkout.md`) |
+| Customer pays an intention after our attempt expired | Paymob `expiration` refused it; if a success still arrives, attempt `PaidOnClosedOrder` and refund path (`domains/payments-egypt/gateway-checkout.md`) |
 | Data at 100×: 3,000 callbacks per minute after a Paymob incident | Handler: one HMAC, one insert, one enqueue; inquiries paced per connection by the job queue; auth token reused |
 | Twice / parallel: the same processed callback delivered twice at once | Same event id → one `ProcessedWebhooks` row, one job; both answered `200` |
 

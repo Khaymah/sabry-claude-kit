@@ -46,7 +46,7 @@
 | `dev.example.com` NS delegated to a zone that was deleted at the provider | The delegated servers answer `REFUSED`/`SERVFAIL` for the zone → `Dangling:EREFUSED` alert; the NS records are removed |
 | CNAME target answers with a 10 MB page or never finishes | Read stops at 64 KB and the request at 5 s; the record is reported `Unresolved`, the run continues |
 | Resolver outage: 60% of records time out in one run | The report opens with "check degraded, re-run before acting"; the timeouts are listed as `Unresolved`, nothing is deleted automatically |
-| Tenant A left; the client's CNAME still points at us; tenant B adds the same host | A's claims went `failed` at offboarding; B's claim stays `pending` until B publishes its own TXT token (`custom-domains-ssl.md`); nothing is served for the host meanwhile |
+| Tenant A left; the client's CNAME still points at us; tenant B adds the same host | A's claims went `failed` at offboarding; B's claim stays `pending` until B publishes its own TXT token (`domains/saas/custom-domains-ssl.md`); nothing is served for the host meanwhile |
 | Tenant B calls `DELETE /domains/<A's DomainId>` | The query carries B's `TenantId` and matches nothing → `404`; A's domain is untouched |
 | A new tenant signs up with the slug of a tenant that left 10 days ago | `409 SLUG_TAKEN` until the 90-day quarantine ends; an admin can release it early (audited) |
 | An existing wildcard `*.example.com` CNAME to a hosting platform found during the audit | Replaced by explicit records for the names in use before anything else ships |
@@ -125,7 +125,7 @@ Other stacks: tools such as `dnsReaper` or `subjack` carry larger fingerprint li
 
 - **Deleting the app first, "DNS later"** → a window where anyone can claim the host → record first, resource after.
 - **Checking only that a CNAME target resolves** → S3, GitHub Pages and many SaaS hosts still resolve after deletion → fingerprint the HTTP answer.
-- **Treating "the host resolves to us" as ownership** → any tenant can serve a victim's abandoned subdomain → per-claim TXT token (`custom-domains-ssl.md`).
+- **Treating "the host resolves to us" as ownership** → any tenant can serve a victim's abandoned subdomain → per-claim TXT token (`domains/saas/custom-domains-ssl.md`).
 - **`*.example.com` in the CORS or CSP allowlist** → one taken-over subdomain reads user data → exact hosts.
 
 ## Related
