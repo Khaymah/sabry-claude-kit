@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| A journey gets 30 requests per hour and 2 fail | The minimum-count guard (10 bad events in 1 h) stops the page; low-traffic journeys use the external probe as their SLI |
+| A journey gets 30 requests per hour and 3 fail (10%, above the 7.2% fast-burn line) | The minimum-count guard (10 bad events in 1 h) stops the page; low-traffic journeys use the external probe as their SLI |
 | Planned maintenance announced 48 h ahead per the contract | The deploy script pauses the probe and records the window; excluded from the SLA figure only as the contract allows; unannounced downtime always counts |
 | Rate limiter answers `429` to a scraper | `4xx` is outside valid requests, so the budget is untouched; `503 OVERLOADED` to ordinary users is bad and counts |
 | A broken mobile release sends thousands of `400`s | Not server budget; shown as a separate client-error ratio panel and handled as a release bug |

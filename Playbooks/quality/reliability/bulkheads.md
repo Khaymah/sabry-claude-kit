@@ -89,9 +89,11 @@ export class Bulkhead {
   }
 
   private Release() {
-    const Next = this.Waiting.shift()
-    if (Next) Next.Resolve()
-    else this.Active--
+    this.Active--
+    while (this.Waiting.length > 0 && this.Active < this.Limit()) {
+      this.Active++
+      this.Waiting.shift()?.Resolve()
+    }
   }
 
   private Rejected() {
@@ -106,7 +108,7 @@ export const CreatePaymobIntent = (Body: TPaymobIntent) =>
   PaymobBulkhead.Run(() => OutboundFetch(PaymobUrl("/v1/intention/"), { Provider: "Paymob", method: "POST", body: JSON.stringify(Body), headers: PaymobHeaders(), TimeoutMs: 5_000 }))
 ```
 
-A released permit passes straight to the next waiter, so `Active` stays at the limit while anyone waits. The error middleware adds `Retry-After` to every `503` (`backend/api/error-format.md`). `OutboundFetch` brings the timeout and retry policy (`quality/reliability/timeouts-retries.md`); retries of idempotent calls run inside the same permit, so a retry storm cannot widen the compartment. This create call is not marked idempotent, so it is never retried. `PaymobUrl` and `PaymobHeaders` stand for the adapter's own base URL and auth header from `SystemSettings` (`backend/reliability/outbound-calls.md`). A route-class cap is the same class used from a Hono middleware around `Next()`.
+A released permit passes straight to the next waiter, so `Active` stays at the limit while anyone waits; a limit lowered in `SystemSettings` takes effect as permits return, a raised one wakes waiters on the next release. The error middleware adds `Retry-After` to every `503` (`backend/api/error-format.md`). `OutboundFetch` brings the timeout and retry policy (`quality/reliability/timeouts-retries.md`); retries of idempotent calls run inside the same permit, so a retry storm cannot widen the compartment. This create call is not marked idempotent, so it is never retried. `PaymobUrl` and `PaymobHeaders` stand for the adapter's own base URL and auth header from `SystemSettings` (`backend/reliability/outbound-calls.md`). A route-class cap is the same class used from a Hono middleware around `Next()`.
 
 Other stacks: `p-limit` gives the permit part without the bounded wait; resilience4j `Bulkhead` (Java), Polly `BulkheadPolicy` / rate limiter (.NET); Nginx `limit_conn` per location gives a coarse route-class cap.
 

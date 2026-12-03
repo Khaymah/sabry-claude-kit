@@ -63,6 +63,7 @@ import { App } from "../Src/App"
 
 const Query = "count by (route, method) (increase(http_requests_total[400d]) > 0)"
 const Res = await fetch(`${process.env.PROMETHEUS_URL}/api/v1/query?query=${encodeURIComponent(Query)}`, { signal: AbortSignal.timeout(30_000) })
+if (!Res.ok) throw new Error(`prometheus query failed: ${Res.status}`)
 const Body = (await Res.json()) as { data: { result: { metric: { route: string; method: string } }[] } }
 const Seen = new Set(Body.data.result.map((S) => `${S.metric.method} ${S.metric.route}`))
 const Routes = new Set(App.routes.filter((R) => R.method !== "ALL").map((R) => `${R.method} ${R.path}`))

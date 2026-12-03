@@ -22,7 +22,7 @@
 
 ### Standard — adds
 
-- Each queue has an age target in code next to its definition: OTP and payment webhooks 60 s, transactional emails 5 min, exports 15 min, bulk campaigns 2 h. Alert when the oldest ready job is older than its target for 5 minutes.
+- Each queue has an age target in code next to its definition: OTP and payment webhooks 60 s, transactional emails 5 min, exports 15 min, bulk campaigns 2 h; a queue with no target of its own uses the 2-minute interactive default of `quality/performance/queue-throughput.md`. Alert when the oldest ready job is older than its target for 5 minutes.
 - Age is measured from when the job became due (`start_after`), so retries waiting their backoff and jobs scheduled for tomorrow are not "late".
 - Alert when a job has been active longer than twice its expected run time (a hung worker holds it until expiry).
 - Outbox: alert when the oldest `Pending` row with `AvailableAt <= now()` is older than 2 minutes, and on any `Status = 'Dead'` row (`architecture/events-side-effects.md`).
@@ -44,7 +44,7 @@
 | Nightly report scheduler stopped (cron removed in a deploy) | Queue empty, age 0, dashboards green; the missing heartbeat alerts after period + grace |
 | Retry job waiting its 8-minute backoff | Not counted as late: age starts at its `start_after` |
 | Worker hangs inside a provider call with no timeout | `queue_active_oldest_seconds` passes twice the expected run time and alerts; the fix is the timeout (`quality/reliability/timeouts-retries.md`) |
-| Outbox poller dead while pg-boss queues are empty | `outbox_oldest_age_seconds` grows and alerts after 2 minutes; queue alerts alone would never see it |
+| Outbox poller dead while pg-boss queues are empty | `outbox_oldest_age_seconds` passes its 2-minute target and alerts within 7 minutes (target plus the 5-minute `for`); queue alerts alone would never see it |
 | Tenant admin opens "my jobs" with another tenant's job id | Rows filtered by `TenantId` from the session; the foreign id → `404`; payloads show ids only, never another tenant's data |
 | Attacker triggers 10,000 exports to hide behind the queue | Per-user in-flight limit answers `429` first (`quality/reliability/backpressure.md`); the export queue's age alert shows the backlog, the per-tenant view shows who |
 | Data at 100×: 5M completed jobs kept, 200 queues | The query reads live states only through pg-boss's partial index on `(name, state, blocked, start_after)`, grouped once for all queues; cached 15 s, so a scrape costs one query |

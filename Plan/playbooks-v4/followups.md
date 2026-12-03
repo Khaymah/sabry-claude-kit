@@ -201,3 +201,10 @@
 - (rv:devops1) devops/postgres-ops.md: edge row 'SET TIME ZONE leaks through pgbouncer' is wrong (PgBouncer restores TimeZone per client); use statement_timeout or a custom GUC as the leaking example
 - (rv:devops1) devops/ci-cd.md: CI concurrency group ci-${{ github.ref }} with cancel only on PRs still cancels pending main runs when a third push queues; use PR number or github.sha as in github-actions-pipelines.md
 - (rv:devops1) backend/files/uploads.md: declare a unique index on Files.StorageKey (object-storage-s3.md's orphan sweep looks keys up by it)
+- (rv:obsrel) quality/observability/logging.md, quality/reliability/error-handling.md: log DB errors via code/constraint/table (DbErrorFields in maintainability/error-messages.md), never the DrizzleQueryError object; add a TRAPS.md row (followup line 37)
+- (rv:obsrel) domains/payments-egypt/gateway-checkout.md: add closed-set `Provider` column to PaymentAttempts (used by business-metrics-monitoring.md and dependency-outage.md)
+- (rv:obsrel) domains/saas/feature-flags.md: FeatureFlags lacks `UpdatedAt` (flag-cleanup.md report needs it); overrides only indexed (TenantId, Key)
+- (rv:obsrel) devops/monitoring-logs.md vs quality/observability/health-checks.md: /health with or without SELECT 1 still disagree (synthetic-uptime-checks.md follows health-checks.md: no DB)
+- (rv:obsrel) security/incoming-webhook-verification.md: ProcessedWebhooks schema never lists CreatedAt; business-metrics-monitoring.md relies on it with an index
+- (rv:obsrel) OWNER: slo-error-budgets.md: SLA wording (maintenance cap, credits) is marked for the owner's lawyer; confirm default SLO 99.5% / SLA 99% for single-VPS clients
+- (rv:obsrel) OWNER: log-retention-cost.md: retention periods vs any client contract or legal requirement (lawyer)

@@ -60,12 +60,12 @@ type TCheck = { Key: string; Severity: "Page" | "Ticket"; Sql: (Since: Date, Lim
 export const Checks: TCheck[] = [
   { Key: "Order.PaidWithoutPayment", Severity: "Page", Sql: (Since, Limit) => sql`
       SELECT O."TenantId", O."Id" AS "EntityId" FROM "Orders" O
-      WHERE O."Status" = 'Paid' AND O."PaymentMethod" <> 'CashOnDelivery' AND O."UpdatedAt" >= ${Since}
+      WHERE O."Status" = 'Paid' AND O."PaymentMethod" <> 'CashOnDelivery' AND O."UpdatedAt" >= ${Since.toISOString()}::timestamptz
         AND NOT EXISTS (SELECT 1 FROM "PaymentAttempts" P WHERE P."TenantId" = O."TenantId" AND P."OrderId" = O."Id" AND P."Status" = 'Paid')
       ORDER BY O."Id" LIMIT ${Limit}` },
   { Key: "Tenant.ChildParentMismatch", Severity: "Page", Sql: (Since, Limit) => sql`
       SELECT L."TenantId", L."Id" AS "EntityId" FROM "OrderLines" L JOIN "Orders" O ON O."Id" = L."OrderId"
-      WHERE L."TenantId" <> O."TenantId" AND L."CreatedAt" >= ${Since}
+      WHERE L."TenantId" <> O."TenantId" AND L."CreatedAt" >= ${Since.toISOString()}::timestamptz
       ORDER BY L."Id" LIMIT ${Limit}` },
 ]
 
@@ -73,6 +73,7 @@ export async function RunCheck(Check: TCheck, Since: Date, IsFullScan: boolean, 
   return db.transaction(async (Tx) => {
     const [Lock] = await Tx.execute<{ Got: boolean }>(sql`SELECT pg_try_advisory_xact_lock(hashtext(${Check.Key})) AS "Got"`)
     if (!Lock?.Got) return { Skipped: true }
+    await Tx.execute(sql`SET LOCAL statement_timeout = '60s'`)
     const StartedAt = new Date()
     const Rows = [...await Tx.execute<TViolation>(Check.Sql(Since, Limit))]
     if (Rows.length > 0) {
@@ -90,7 +91,7 @@ export async function RunCheck(Check: TCheck, Since: Date, IsFullScan: boolean, 
 }
 ```
 
-The transaction holds no network call; notifications go out after commit through the outbox (`architecture/events-side-effects.md`). Resolution here is for a full scan that ran in one call; the batched weekly walk records a run id per pass and resolves after the last batch. The second check is a safety net while composite foreign keys are being added; it relies on an index on `OrderLines("CreatedAt")`. `PaymentMethod` stands for however the project marks offline payments.
+`Since` goes in as an ISO string with `::timestamptz`, because the postgres driver rejects a JS `Date` inside a raw `sql` template. The transaction holds no network call; notifications go out after commit through the outbox (`architecture/events-side-effects.md`). Resolution here is for a full scan that ran in one call; the batched weekly walk records a run id per pass and resolves after the last batch. The second check is a safety net while composite foreign keys are being added; it relies on an index on `OrderLines("CreatedAt")`. `PaymentMethod` stands for however the project marks offline payments.
 
 Other stacks: the same registry pattern works with Laravel scheduled commands or a dbt test suite on a replica; Great Expectations or Soda for teams that already use them.
 

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- The message is a constant: `new Error("Invoice PDF render failed", { cause: Err })` plus `Logger.error({ err, InvoiceId }, "invoice pdf failed")`. No template literals with ids, names, amounts or input in `message`; ids go in fields, so the tracker groups one bug as one issue and logs stay searchable.
+- The message is a constant: `new Error("Invoice PDF render failed", { cause: Err })` plus `Logger.error({ err, InvoiceId }, "invoice pdf failed")` (a database error is logged through `DbErrorFields`, never as `err`). No template literals with ids, names, amounts or input in `message`; ids go in fields, so the tracker groups one bug as one issue and logs stay searchable.
 - Say what was attempted and what was expected: `"Expected one active price list for tenant, found several"` beats `"Invalid state"`.
 - Wrapping keeps the original: `{ cause: Err }` (ES2022), never `new Error(Err.message)`, which loses the stack and type.
 - Configuration errors at boot list each failing key with its issue code and the doc section (`"Invalid environment: DATABASE_URL (invalid_type). See README §Configuration"`), then the process exits non-zero; the value is never printed.

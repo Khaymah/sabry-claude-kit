@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| A migration takes `ACCESS EXCLUSIVE` on `Orders` and waits behind a long report | Blocked sessions climb within seconds; the alert names the blocking pid; `lock_timeout` should have failed the migration, so the runbook kills the migration, not the app |
+| A migration takes `ACCESS EXCLUSIVE` on `Orders` and waits behind a long report | Sessions waiting on the lock for over 2 minutes alert on the next run, naming the blocking pid; `lock_timeout` should have failed the migration, so the runbook kills the migration, not the app |
 | Developer left a `psql` session in `BEGIN` over lunch | Oldest-transaction warn at 5 minutes names the pid and `application_name = psql`; `idle_in_transaction_session_timeout` (`devops/postgres-ops.md`) ends it at 60 s if set |
 | The app exhausted every connection | On PG16+ the monitor uses a reserved slot and reports 100%; on older versions its failed login raises the page |
 | Replica decommissioned but its slot left behind | `active = false` and retained WAL growing: warns long before `pg_wal` fills the disk |
@@ -55,28 +55,35 @@
 ## Example — Standard, SQL + bash timer
 
 ```sql
+WITH Act AS (SELECT * FROM pg_stat_activity WHERE backend_type = 'client backend'),
+Oldest AS (SELECT pid, application_name, extract(epoch FROM now() - xact_start)::int AS s FROM Act WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 1),
+Blocked AS (SELECT pid, pg_blocking_pids(pid) AS by FROM Act WHERE wait_event_type = 'Lock' AND now() - query_start > interval '2 minutes')
 SELECT
-  (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend') AS "Connections",
+  (SELECT count(*) FROM Act) AS "Connections",
   current_setting('max_connections')::int AS "MaxConnections",
-  (SELECT coalesce(max(extract(epoch FROM now() - xact_start)), 0)::int FROM pg_stat_activity WHERE backend_type = 'client backend' AND xact_start IS NOT NULL) AS "OldestXactSeconds",
-  (SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0) AS "Blocked",
+  coalesce((SELECT s FROM Oldest), 0) AS "OldestXactSeconds",
+  (SELECT count(*) FROM Blocked WHERE cardinality(by) > 0) AS "Blocked",
   (SELECT max(age(datfrozenxid)) FROM pg_database) AS "XidAge",
-  (SELECT coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)), 0)::bigint FROM pg_replication_slots) AS "SlotRetainedBytes",
+  CASE WHEN pg_is_in_recovery() THEN 0 ELSE (SELECT coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)), 0)::bigint FROM pg_replication_slots) END AS "SlotRetainedBytes",
   (SELECT count(*) FROM pg_replication_slots WHERE NOT active) AS "InactiveSlots",
   (SELECT failed_count FROM pg_stat_archiver) AS "ArchiveFailures",
-  (SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()) AS "Deadlocks";
+  (SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()) AS "Deadlocks",
+  coalesce((SELECT pid || ' ' || coalesce(nullif(application_name, ''), '-') FROM Oldest), '-') AS "OldestXactWho",
+  coalesce((SELECT string_agg(DISTINCT b::text, ',') FROM Blocked, unnest(by) b), '-') AS "BlockingPids";
 ```
 
 ```bash
 set -euo pipefail
 source /opt/app/monitor/check.sh
 State=/var/lib/app-monitor
-IFS='|' read -r Conn Max Oldest Blocked XidAge SlotBytes Inactive ArchFail Deadlocks < <(psql -qXAt -F'|' -h 127.0.0.1 -U monitor -d app -v ON_ERROR_STOP=1 -f /opt/app/monitor/pg.sql)
+RepeatSeconds=14400
+IFS='|' read -r Conn Max Oldest Blocked XidAge SlotBytes Inactive ArchFail Deadlocks OldestWho Blockers < <(psql -qXAt -F'|' -h 127.0.0.1 -U monitor -d app -v ON_ERROR_STOP=1 -f /opt/app/monitor/pg.sql)
 PrevArch=$(cat "$State/pg_arch" 2>/dev/null || echo "$ArchFail"); echo "$ArchFail" > "$State/pg_arch"
 PrevDead=$(cat "$State/pg_dead" 2>/dev/null || echo "$Deadlocks"); echo "$Deadlocks" > "$State/pg_dead"
 Check pg_connections "$([ $((Conn * 100 / Max)) -ge 80 ] && echo 1 || echo 0)" "$(hostname): postgres connections $Conn/$Max"
-Check pg_long_xact "$([ "$Oldest" -ge 300 ] && echo 1 || echo 0)" "$(hostname): transaction open ${Oldest}s"
-Check pg_blocked "$([ "$Blocked" -gt 0 ] && echo 1 || echo 0)" "$(hostname): $Blocked sessions blocked by locks"
+Check pg_connections_page "$([ $((Conn * 100 / Max)) -ge 95 ] && echo 1 || echo 0)" "$(hostname): PAGE postgres connections $Conn/$Max"
+Check pg_long_xact "$([ "$Oldest" -ge 300 ] && echo 1 || echo 0)" "$(hostname): transaction open ${Oldest}s, pid and app $OldestWho"
+Check pg_blocked "$([ "$Blocked" -gt 0 ] && echo 1 || echo 0)" "$(hostname): $Blocked sessions blocked over 2 min by pids $Blockers"
 Check pg_xid "$([ "$XidAge" -ge 500000000 ] && echo 1 || echo 0)" "$(hostname): xid age $XidAge"
 Check pg_slots "$([ "$Inactive" -gt 0 ] || [ "$SlotBytes" -ge 10737418240 ] && echo 1 || echo 0)" "$(hostname): replication slot retaining $((SlotBytes / 1048576)) MB"
 Check pg_archive "$([ "$ArchFail" -gt "$PrevArch" ] && echo 1 || echo 0)" "$(hostname): WAL archiving failing"

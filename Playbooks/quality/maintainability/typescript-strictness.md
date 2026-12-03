@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `const [Order] = await db.select()…` finds no row and the code reads `Order.Total` | With `noUncheckedIndexedAccess` it does not compile until the missing case is handled with `404`; without it, production throws `TypeError` and answers `500` |
-| `const Body = await c.req.json()` assigned to a typed variable | Hono's `json()` defaults to `any`, so the assignment compiles; `no-unsafe-assignment` fails lint; the fix is `Schema.parse(await c.req.json())` |
+| `const Body: TOrderInput = await c.req.json()` | Hono's `json<T = any>()` infers `T` from the annotation, so this is an unchecked cast that passes `tsc` and even `no-unsafe-assignment` (checked on Hono 4.13, typescript-eslint 8.74); only the untyped `const Body = await c.req.json()` fails lint. The fix is `Schema.parse(await c.req.json())`, and review rejects any `c.req.json()` without it |
 | Attacker sends `{"Quantity": "5"}` or `{"Quantity": 1e309}` to a handler typed `Quantity: number` | The type is gone at runtime; the schema at the edge rejects it with `400 VALIDATION_FAILED`, never a cast |
 | Helper `GetOrder(UserId, TenantId)` called with the arguments swapped | Branded ids make it a compile error; without brands, the cross-tenant test (`404` for another tenant's id) is the safety net |
 | A new status `PartiallyRefunded` is added to the union | Every exhaustive `switch` fails to compile until it handles it; nothing falls into a silent `default` |

@@ -46,7 +46,7 @@
 | One tenant's broken integration fails all its own payments | Platform ratio dips but may stay above half; tenant-level alerts are the owner's (`backend/reporting/metric-anomaly-alerts.md`); staff drill down by tenant only in the admin console |
 | SMS provider says "sent" for every OTP; verifications drop to 5% | OTP verify ratio below half of its baseline alerts; the SMS kill switch and second provider follow the runbook (`backend/reliability/kill-switches.md`) |
 | Payment provider maintenance announced for Friday 02:00–04:00 Cairo | The alert is silenced for that provider in that window; the stuck-count check still runs after it ends |
-| Data at 100×: 50,000 payment attempts per hour | The minute job reads 30 minutes through an index on `("CreatedAt")`; the 7-day ratio comes from an hourly rollup, never a 7-day scan per minute |
+| Data at 100×: 50,000 payment attempts per hour | The minute job reads 30 minutes through an index on `("CreatedAt")` on both `PaymentAttempts` and `ProcessedWebhooks` (about 25,000 rows, one range scan each); the 7-day ratio comes from an hourly rollup, never a 7-day scan per minute |
 | Twice / parallel: the job runs on every app instance | It is a single-runner job (`backend/reliability/single-runner-leader.md`) or its gauges are read with `max`; values are idempotent snapshots, never counters added twice |
 | Signal query slow while the database is overloaded | `statement_timeout` (5 s) cancels it; the gauge is left stale with its timestamp and a "signal stale" warning, never zero |
 

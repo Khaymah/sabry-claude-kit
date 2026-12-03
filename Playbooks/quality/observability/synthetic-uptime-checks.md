@@ -22,7 +22,7 @@
 ### Standard — adds
 
 - A synthetic tenant (`Tenants."IsSynthetic" = true`) with a service account (`backend/auth/service-accounts.md`) holding a read-only role and an API key sent as `Authorization: Bearer`; it signs in the way integrations do, so 2FA and OTP are never weakened for it.
-- The journey reads what users read first: `/api/v1/me`, the first page of the main list, one detail record; each step has a budget (default 1.5 s for the API, 3 s for a page) and failure after 2 consecutive runs.
+- The journey reads what users read first: `/api/v1/me`, the first page of the main list, one detail record; each step has a budget (default 1.5 s for an API read, 2 s for a list, 3 s for a page) and alerts after 2 consecutive failed runs; the IDOR canary alerts on the first.
 - An IDOR canary: a second synthetic tenant owns one record; the probe asks for it with the first tenant's key and requires `404`. A `200` is a security page.
 - Locations: at least two, one close to the users (an Egyptian network for Egyptian users when the tool offers it), so a routing problem at a local ISP shows up; a run is "down" when both fail.
 - TLS certificate under 14 days and domain registration under 30 days alert (`devops/nginx-tls.md`).
@@ -63,7 +63,7 @@ const ForeignId = (await Bun.file("/etc/probe/foreign-order-id").text()).trim()
 const Steps: TStep[] = [
   { Name: "health", Path: "/health", Expect: 200, Marker: "\"Status\":\"ok\"", BudgetMs: 1_000, Auth: false },
   { Name: "me", Path: "/api/v1/me", Expect: 200, Marker: "\"TenantId\"", BudgetMs: 1_500, Auth: true },
-  { Name: "orders", Path: "/api/v1/orders?Limit=5", Expect: 200, Marker: "\"Items\"", BudgetMs: 2_000, Auth: true },
+  { Name: "orders", Path: "/api/v1/orders?Limit=5", Expect: 200, Marker: "\"Data\"", BudgetMs: 2_000, Auth: true },
   { Name: "idor-canary", Path: `/api/v1/orders/${encodeURIComponent(ForeignId)}`, Expect: 404, BudgetMs: 1_500, Auth: true },
 ]
 
@@ -83,10 +83,16 @@ async function RunStep(S: TStep) {
 const Lines: string[] = []
 for (const S of Steps) Lines.push(await RunStep(S))
 const Failed = Lines.some((L) => L.includes("FAIL"))
-await fetch(Failed ? `${Heartbeat}/fail` : Heartbeat, { method: "POST", body: Lines.join("\n"), signal: AbortSignal.timeout(10_000) })
+const CanaryFailed = Lines.some((L) => L.startsWith("idor-canary FAIL"))
+const StateFile = Bun.file("/var/lib/probe/consecutive-fails")
+const Previous = Number.parseInt((await StateFile.exists()) ? await StateFile.text() : "0", 10) || 0
+const Streak = Failed ? Previous + 1 : 0
+await Bun.write(StateFile, String(Streak))
+const Alert = CanaryFailed || Streak >= 2
+await fetch(Alert ? `${Heartbeat}/fail` : Heartbeat, { method: "POST", body: Lines.join("\n"), signal: AbortSignal.timeout(10_000) })
 ```
 
-The steps run in order on purpose: a journey, not a load test. The heartbeat (Healthchecks.io accepts `/fail` and a body as the run log) alerts on a failure and also when the probe itself stops running. The log carries step names, statuses and timings, never the key or a response body. A systemd timer on a VPS at another provider runs it every 5 minutes. In production the IDOR canary runs as its own script with its own heartbeat and zero grace, so a tenant-isolation failure pages at once and is never read as "slow".
+The steps run in order on purpose: a journey, not a load test. The streak file makes one bad run silent and the second one alert; the canary never waits. The heartbeat (Healthchecks.io accepts `/fail` and a body as the run log) alerts on `/fail` and also when the probe itself stops running. The log carries step names, statuses and timings, never the key or a response body. A systemd timer on a VPS at another provider runs it every 5 minutes, with `StateDirectory=probe` for the streak file. In production the IDOR canary runs as its own script with its own heartbeat and zero grace, so a tenant-isolation failure pages at once and is never read as "slow".
 
 Other stacks: Checkly or Better Stack multi-step API checks express the same steps with assertions; Uptime Kuma's keyword monitor covers Minimum.
 
