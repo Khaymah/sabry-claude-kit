@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Text from other rows (a ticket's comments, a product's tags) cannot be in a generated column: keep a plain `SearchVector` column rebuilt by a job enqueued with `Enqueue` (`backend/reliability/background-jobs.md`) in the same transaction as any change to the parent or a child, with `DedupeKey` `Reindex:<EntityId>` so a burst of 50 comments rebuilds once.
+- Text from other rows (a ticket's comments, a product's tags) cannot be in a generated column: keep a plain `SearchVector` column rebuilt by a job enqueued with `Enqueue` (`backend/reliability/background-jobs.md`) in the same transaction as any change to the parent or a child, with `SingletonKey` `Reindex:<EntityId>` on a queue created with `policy: "stately"` (one queued plus one running per key), so a burst of 50 comments rebuilds once or twice. Never an Outbox `DedupeKey` here: it is permanent, so only the first reindex would ever run.
 - Ranking: `ts_rank_cd("SearchVector", Q, 32)` (normalised to 0–1) inside a candidate subquery capped at 1,000 matches, ordered by rank then `Id`. For very common words the cap returns the first 1,000 index hits, not the best 1,000; state that, and offer a date filter.
 - Phrase search comes from quotes (`"عقد ايجار"` → `<->`) and exclusion from `-word`; both are what `websearch_to_tsquery` already parses.
 - Snippets for the returned page only (≤ 50 rows): split the raw text into words, fold each with `NameKeyV2`, mark words whose fold equals a query term, keep a window of about 60 words starting 20 words before the first hit. `ts_headline` matches unfolded text, so it misses `أحمد` for the query `احمد`; use it only for English-only content.
@@ -49,8 +49,8 @@
 | Document body contains `<script>` and matches the query | Snippet is escaped text with `<mark>` only around matched words |
 | Attacker: tenant B searches a phrase that exists only in tenant A's documents | `TenantId` in the SQL: empty result; a direct `GET` of A's document id returns `404` |
 | Agent without access to the Finance team's tickets searches "مرتب" | The scope filter is in the query: those tickets never appear, and page sizes stay correct |
-| Data at 100×: 3M tickets, 30 searches/s, common word matching 1M rows | GIN bitmap scan into the 1,000-row candidate cap, rank only those, `Limit 20`, select `Id`, `Title`, `UpdatedAt` only; p95 under 200 ms, else add a date filter or move to Advanced |
-| Twice / parallel: 50 comments on one ticket in a minute | `DedupeKey` keeps one pending reindex; the job reads the current state, so the last run includes every comment |
+| Data at 100×: 3M tickets, 30 searches/s, common word matching 1M rows | GIN bitmap scan into the 1,000-row candidate cap, rank only those, `Limit 20`, select `Id`, `Title` and the rank only; p95 under 200 ms, else add a date filter or move to Advanced |
+| Twice / parallel: 50 comments on one ticket in a minute | `SingletonKey` `Reindex:<TicketId>` on a `stately` queue keeps one queued job; a comment during a running rebuild queues exactly one more, and the job reads current state, so the last run includes every comment |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -79,18 +79,16 @@ export async function SearchArticles(TenantId: string, Input: z.infer<typeof Sea
 
 const EscapeHtml = (S: string) => S.replace(/[&<>"']/g, (Ch) => `&#${Ch.charCodeAt(0)};`)
 
-const WordKey = (W: string) => NameKeyV2(W.replace(/[^\p{L}\p{N}]/gu, ""))
-
 export function Snippet(Raw: string, Query: string) {
   const Terms = new Set(NameKeyV2(Query).split(/[\s"\-]+/).filter(Boolean))
-  const Words = Raw.slice(0, 100000).split(/(\s+)/)
-  const First = Words.findIndex((W) => Terms.has(WordKey(W)))
-  const Start = Math.max(0, First - 20)
-  return Words.slice(Start, Start + 60).map((W) => Terms.has(WordKey(W)) ? `<mark>${EscapeHtml(W)}</mark>` : EscapeHtml(W)).join("")
+  const Tokens = Raw.slice(0, 100000).split(/([^\p{L}\p{N}\p{M}]+)/u)
+  const IsHit = (T: string) => Terms.has(NameKeyV2(T))
+  const Start = Math.max(0, Tokens.findIndex(IsHit) - 40)
+  return Tokens.slice(Start, Start + 120).map((T) => IsHit(T) ? `<mark>${EscapeHtml(T)}</mark>` : EscapeHtml(T)).join("")
 }
 ```
 
-`NameKeyV2` (SQL and TS, with the shared fixture list) comes from `domains/egypt/arabic-text-search.md`; it is `IMMUTABLE`, so the generated column is allowed. Adding a stored generated column rewrites the table under an exclusive lock: on a large existing table add a plain `SearchVector` column, fill it in batches (`backend/data/data-backfills.md`) and keep it current from the write path. `Snippet` runs only on the page's rows, compares each word without its punctuation (`أحمد،` matches), and cuts by words, never through a tag or an entity; its output is the only HTML the client renders.
+`NameKeyV2` (SQL and TS, with the shared fixture list) comes from `domains/egypt/arabic-text-search.md`; it is `IMMUTABLE`, so the generated column is allowed. Adding a stored generated column rewrites the table under an exclusive lock: on a large existing table add a plain `SearchVector` column, fill it in batches (`backend/data/data-backfills.md`) and keep it current from the write path. `Snippet` runs only on the page's rows, splits on anything that is not a letter, digit or diacritic (so `أحمد،` and `<b>أحمد</b>` mark the word only; the tokens alternate word and separator, so 120 tokens is about 60 words), and cuts by tokens, never through a tag or an entity; its output is the only HTML the client renders.
 
 Other stacks: Prisma `$queryRaw` with the same SQL; Laravel `whereRaw('"SearchVector" @@ websearch_to_tsquery(?, ?)', ['simple', $q])`.
 

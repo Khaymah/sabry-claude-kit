@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Tags that trigger automations (segments, routing rules) emit an outbox event on add and remove (`architecture/events-side-effects.md`), deduped by `DedupeKey` `Tag:<TagId>:<EntityId>:<Op>:<LinkVersion>`.
+- Tags that trigger automations (segments, routing rules) emit an outbox event on add and remove (`architecture/events-side-effects.md`) only for the links the statement actually inserted or deleted (`RETURNING`), so a repeated add emits nothing; `DedupeKey` stays NULL (an add after a remove is a new fact).
 - Restricted tags (`IsSystem`, or a permission per tag) are checked in the add and remove service, not hidden in the UI only.
 
 ## Edge cases
@@ -52,7 +52,7 @@
 | Filter "has VIP and Wholesale and not Blocked" | One query: grouped `HAVING count(*) = 2` plus `NOT EXISTS`, paginated |
 | Data at 100×: 2M customers, 10M links, "has all of 3 tags" filter | Link primary key `(TagId, CustomerId)` reads only the three tags' links; group, join `Customers` by key, `LIMIT 50`; no per-customer query |
 | Twice / parallel: two agents add `VIP` to the same customer at once | Primary key conflict → `DO NOTHING`; one link, both get `200` |
-| Twice / parallel: tag deleted while another user adds it | The insert fails the composite foreign key (`23503`), which the service maps to `404 TAG_NOT_FOUND`; no orphan link |
+| Twice / parallel: tag deleted while another user adds it | The add reads its tags `FOR KEY SHARE`: a delete already committed → the tag is not found → `404 TAG_NOT_FOUND`; a delete in flight waits for the add, then its cascade removes the new link; never an orphan link |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,7 +84,7 @@ export async function AddCustomerTags(TenantId: string, CustomerId: string, TagI
       .where(and(eq(Customers.TenantId, TenantId), eq(Customers.Id, CustomerId), NotDeleted(Customers))).for("update")
     if (!Customer) throw new AppError("CUSTOMER_NOT_FOUND", 404)
     const Found = await Tx.select({ Id: Tags.Id }).from(Tags)
-      .where(and(eq(Tags.TenantId, TenantId), eq(Tags.Scope, "Customer"), inArray(Tags.Id, Ids)))
+      .where(and(eq(Tags.TenantId, TenantId), eq(Tags.Scope, "Customer"), inArray(Tags.Id, Ids))).for("key share")
     if (Found.length !== Ids.length) throw new AppError("TAG_NOT_FOUND", 404)
     await Tx.insert(CustomerTags).values(Ids.map((TagId) => ({ TenantId, TagId, CustomerId }))).onConflictDoNothing()
     const [{ Count }] = await Tx.select({ Count: count() }).from(CustomerTags)
@@ -101,7 +101,7 @@ export const CustomersWithAllTags = (TenantId: string, TagIds: string[], Limit: 
     .orderBy(CustomerTags.CustomerId).limit(Math.min(Limit, 100))
 ```
 
-`TagIds` arrive validated by the route (`z.array(z.string().uuid()).min(1).max(20)`, deduped before `CustomersWithAllTags`, so the `HAVING` count is right). Locking the customer row serialises adds on one customer, so the 50-tag cap cannot be passed by two parallel requests; the cap check after the insert rolls back the whole add. `BaseColumns` supplies `Id`; `Customers` needs the same `unique(TenantId, Id)`.
+`TagIds` arrive validated by the route (`z.array(z.string().uuid()).min(1).max(20)`, deduped before `CustomersWithAllTags`, so the `HAVING` count is right). Locking the customer row serialises adds on one customer and `FOR KEY SHARE` on the tags makes a parallel tag delete wait, so the 50-tag cap cannot be passed by two parallel requests; the cap check after the insert rolls back the whole add. `BaseColumns` supplies `Id`; `Customers` needs the same `unique(TenantId, Id)`.
 
 Other stacks: Prisma explicit many-to-many model with `@@id([TagId, CustomerId])` and `skipDuplicates`; Laravel `syncWithoutDetaching` on a pivot that carries `tenant_id`.
 

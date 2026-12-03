@@ -40,7 +40,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Insert with both `OrderId` and `TicketId` set, or neither | Rejected by the `CHECK`: the service never builds it; a direct insert fails |
-| `POST /comments` with `EntityType: "Users"` or `"Orders; DROP"` | `400 VALIDATION_FAILED`, `Details: [{ Field: "EntityType", Code: "invalid_enum_value" }]` |
+| `POST /comments` with `EntityType: "Users"` or `"Orders; DROP"` | `400 VALIDATION_FAILED`, `Details: [{ Field: "EntityType", Code: "invalid_value" }]` (Zod 4) |
 | Attacker: tenant B lists comments with tenant A's `OrderId` | Parent loader with `TenantId` finds nothing → `404 ORDER_NOT_FOUND`; no comment query runs |
 | Agent scoped to branch Giza opens comments on an Alexandria order | Scope filter in the parent loader → `404 ORDER_NOT_FOUND` |
 | Order hard-deleted (draft never confirmed) | Its comments go by `ON DELETE CASCADE`; attachments' files enqueued for purge with `Enqueue` in the same transaction |
@@ -81,10 +81,12 @@ export const CommentInput = z.object({
 
 export async function AddComment(Ctx: TCtx, Input: z.infer<typeof CommentInput>) {
   const Parent = ParentLoaders[Input.EntityType]
-  if (!(await Parent.Load(Ctx, Input.EntityId))) throw new AppError(`${Input.EntityType.toUpperCase()}_NOT_FOUND`, 404)
+  const NotFound = new AppError(`${Input.EntityType.toUpperCase()}_NOT_FOUND`, 404)
+  if (!(await Parent.Load(Ctx, Input.EntityId))) throw NotFound
   const [Row] = await db.insert(Comments)
     .values({ TenantId: Ctx.TenantId, AuthorId: Ctx.UserId, Body: Input.Body, [Parent.Column]: Input.EntityId })
     .returning({ Id: Comments.Id })
+    .catch((E) => { throw E?.cause?.code === "23503" ? NotFound : E })
   return Row
 }
 
@@ -99,7 +101,7 @@ export async function ParentTitles(Ctx: TCtx, Items: { OrderId: string | null; T
 }
 ```
 
-`LoadOrderForUser` and `LoadOrdersForUser` are the same tenant and scope filtered loaders the order screens use; a comment whose parent is missing from the map is dropped from the response. The foreign-key error `23503` from a parent deleted between the check and the insert is mapped to the same `404`.
+`LoadOrderForUser` and `LoadOrdersForUser` are the same tenant and scope filtered loaders the order screens use; a comment whose parent is missing from the map is dropped from the response. The foreign-key error `23503` from a parent deleted between the check and the insert is mapped to the same `404`; Drizzle 0.44+ wraps driver errors, so the code is on `E.cause.code`, and the raw error (its message holds the SQL and parameters) is never returned.
 
 Other stacks: Rails/Laravel "morph" relations are the generic pair; add the `CHECK` on the type column, the tenant column and the parent loader, or prefer explicit columns.
 

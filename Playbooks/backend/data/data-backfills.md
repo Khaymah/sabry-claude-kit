@@ -69,8 +69,10 @@ export async function BackfillPhoneE164(Args: { TenantId: string; Operator: stri
         .where(and(eq(Customers.TenantId, Args.TenantId), isNull(Customers.PhoneE164), isNotNull(Customers.Phone))).orderBy(Customers.Id).limit(20)
       return { Pending: N, Sample: Sample.map((S) => ({ Id: S.Id, Outcome: TryNormalizePhone(S.Phone!) ? "Normalised" : "Unparseable" })) }
     }
-    const [Run] = await db.insert(DataFixRuns).values({ Name: "BackfillPhoneE164", TenantId: Args.TenantId, Operator: Args.Operator, Status: "Running", Cursor: null, RowsChanged: 0 }).returning()
-    let Cursor = "00000000-0000-0000-0000-000000000000"
+    const [Open] = await db.select().from(DataFixRuns).where(and(eq(DataFixRuns.Name, "BackfillPhoneE164"),
+      eq(DataFixRuns.TenantId, Args.TenantId), eq(DataFixRuns.Status, "Running"))).orderBy(desc(DataFixRuns.StartedAt)).limit(1)
+    const Run = Open ?? (await db.insert(DataFixRuns).values({ Name: "BackfillPhoneE164", TenantId: Args.TenantId, Operator: Args.Operator, Status: "Running", Cursor: null, RowsChanged: 0 }).returning())[0]
+    let Cursor = Run.Cursor ?? "00000000-0000-0000-0000-000000000000"
     while (true) {
       const Done = await db.transaction(async (Tx) => {
         await Tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
@@ -104,7 +106,7 @@ export async function BackfillPhoneE164(Args: { TenantId: string; Operator: stri
 }
 ```
 
-`TryNormalizePhone` wraps `NormalizePhone` of `domains/egypt/phone-numbers.md` and returns `null` for numbers it cannot parse; those stay null and are what `Left` counts, so the run ends `NeedsReview` with a list for a human instead of looping. This fix only fills an empty column, so it needs no before-image; a fix that overwrites values adds the `DataFixBackups` insert inside the batch. One `UPDATE` per row is fine at 2,000 rows a batch; a pure SQL transform uses one `UPDATE … WHERE "Id" IN (subquery)` as in `backend/data/migrations.md`. A session advisory lock needs the same connection for lock and unlock: run the script with a single-connection pool (`max: 1`), or the unlock may go to another connection.
+`TryNormalizePhone` wraps `NormalizePhone` of `domains/egypt/phone-numbers.md` and returns `null` for numbers it cannot parse; those stay null and are what `Left` counts, so the run ends `NeedsReview` with a list for a human instead of looping. This fix only fills an empty column, so it needs no before-image; a fix that overwrites values adds the `DataFixBackups` insert inside the batch. One `UPDATE` per row is fine at 2,000 rows a batch; a pure SQL transform uses one `UPDATE … WHERE "Id" IN (subquery)` as in `backend/data/migrations.md`. A crashed run stays `Running`, so the next start resumes from its `Cursor` (the advisory lock guarantees it is not still alive); rows skipped as locked sit behind the cursor, so they show in `Left` and are picked up by the next fresh run. A session advisory lock needs the same connection for lock and unlock: run the script with a single-connection pool (`max: 1`), or the unlock may go to another connection.
 
 Other stacks: Laravel artisan command with `chunkById` and the same predicate; Rails `in_batches` inside a rake task.
 

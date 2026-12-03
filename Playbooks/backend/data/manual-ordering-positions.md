@@ -66,6 +66,8 @@ export async function MoveCard(TenantId: string, CardId: string, ToListId: strin
     const Locked = await Tx.select({ Id: Lists.Id }).from(Lists)
       .where(and(eq(Lists.TenantId, TenantId), inArray(Lists.Id, ListIds), NotDeleted(Lists))).orderBy(Lists.Id).for("update")
     if (Locked.length !== ListIds.length) throw new AppError("LIST_NOT_FOUND", 404)
+    const [Still] = await Tx.select({ ListId: Cards.ListId }).from(Cards).where(and(eq(Cards.TenantId, TenantId), eq(Cards.Id, CardId)))
+    if (!Still || !ListIds.includes(Still.ListId)) throw new AppError("EDIT_CONFLICT", 409)
     let Pos = await Neighbours(Tx, TenantId, ToListId, CardId, AfterId)
     if (Pos === null) {
       await Renumber(Tx, TenantId, ToListId)
@@ -100,7 +102,7 @@ const Renumber = (Tx: TTx, TenantId: string, ListId: string) => Tx.execute(sql`
   WHERE C."Id" = R."Id" AND C."TenantId" = ${TenantId}`)
 ```
 
-Neighbours exclude the moved card, so moving within the same list works. Ties in `SortOrder` (from a past bug or an import) are broken by `Id` and disappear at the next renumber. The 5,000-item cap times 1,024 keeps renumbered values far inside `integer`; repeated moves to the top or the end renumber once a value would pass ±2,000,000,000. Inserting a new card uses the same list lock and `coalesce(max("SortOrder"), 0) + 1024`.
+Neighbours exclude the moved card, so moving within the same list works. The card is re-read after the list locks because a parallel move may have taken it to a third list (`409 EDIT_CONFLICT`, the client re-fetches); locking the card row first instead would deadlock against a renumber of its list. Ties in `SortOrder` (from a past bug or an import) are broken by `Id` and disappear at the next renumber. The 5,000-item cap times 1,024 keeps renumbered values far inside `integer`; repeated moves to the top or the end renumber once a value would pass ±2,000,000,000. Inserting a new card uses the same list lock and `coalesce(max("SortOrder"), 0) + 1024`.
 
 Other stacks: the same SQL through Prisma `$transaction` with `SELECT … FOR UPDATE` via `$queryRaw`; Laravel `lockForUpdate()` on the list.
 

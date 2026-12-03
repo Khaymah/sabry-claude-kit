@@ -27,7 +27,7 @@
 
 - `Type` is fixed after creation; "change the type" means a new field plus an optional conversion job that reports values it could not convert, then archiving the old field.
 - A required field added after rows exist applies to creates and to edits of that record's custom fields; old rows are not invalid and are listed in a "missing value" filter. The owner may choose a default that a batched backfill writes (`backend/data/data-backfills.md`).
-- Removing a dropdown option archives it: hidden for new choices, still shown on records that hold it; deleting the option outright requires zero records using it (checked with `@>` in the same transaction).
+- Removing a dropdown option archives it: hidden for new choices, still shown on records that hold it (a multi-select save may keep archived ids the record already holds: the service adds them to the allowed list for that record); deleting the option outright requires zero records using it (checked with `@>` in the same transaction).
 - Archiving a field hides it from forms and lists; values stay in the JSON until a purge job removes the key in batches after the retention the owner sets; restoring within that window brings them back.
 - Definitions are cached per tenant with their max `Version`; any definition change bumps it and invalidates the cached schema.
 - Filters: select and checkbox use `"CustomValues" @> $1::jsonb` on the GIN index; text uses contains only together with another selective filter; filterable keys come from the tenant's definitions (`backend/api/filters-sorting.md`).
@@ -46,8 +46,8 @@
 | Admin wants a text field to become a number | `409 FIELD_TYPE_LOCKED`; the UI offers "new field + convert", with a report of values like `حوالي 20` that do not convert |
 | Option `جملة` archived while 3,000 customers hold it | They keep and show it; new edits cannot pick it; filtering by it still works |
 | Required field added to a tenant with 80,000 existing customers | Old rows stay valid; saving a customer's custom fields without it → `400` naming the field; a "missing value" filter lists them |
-| Body sets `CustomValues.cf_x8k2` that belongs to tenant A, from tenant B | Not in B's definitions → `400 VALIDATION_FAILED`, `Details: [{ Field: "CustomValues.cf_x8k2", Code: "unrecognized" }]` |
-| Number `"12345678901234567890"` or date `2026-02-30` | `400` with `Code: "too_big"` or `"invalid"` |
+| Attacker: tenant B sets `CustomValues.cf_x8k2`, a key of tenant A | Not in B's definitions → `400 VALIDATION_FAILED`, `Details: [{ Field: "CustomValues", Code: "unrecognized_keys" }]`; nothing written |
+| Number `"12345678901234567890"`, date `2026-02-30` or `2026-13-01` | `400`, `Details: [{ Field: "CustomValues.cf_…", Code: "invalid_format" }]`; never a `500` from an invalid `Date` |
 | Label `<script>…</script>` | Stored as typed, escaped in every screen, export and PDF |
 | Two admins edit the same field definition | `Version` check: the second gets `409 EDIT_CONFLICT` with the current definition |
 | Data at 100×: 5M tickets, filter `cf_branch = Giza AND cf_vip = true` | `@>` with GIN `jsonb_path_ops` plus `TenantId` index, `LIMIT 50`; range filters only through `CustomValueIndex` B-trees |
@@ -58,7 +58,7 @@
 ```ts
 type TDef = { Key: string; Type: "Text" | "LongText" | "Number" | "Date" | "Select" | "MultiSelect" | "Checkbox"; Options: { Id: string; IsArchived: boolean }[]; IsRequired: boolean }
 
-const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((S) => new Date(`${S}T00:00:00Z`).toISOString().startsWith(S))
+const IsoDate = z.iso.date()
 const Num = z.string().regex(/^-?\d{1,12}(\.\d{1,4})?$/)
 
 function ValueSchema(D: TDef) {
@@ -83,7 +83,9 @@ export async function CustomValuesSchema(TenantId: string, EntityType: string) {
 }
 
 export async function SetTicketCustomValues(TenantId: string, TicketId: string, Input: unknown) {
-  const Values = (await CustomValuesSchema(TenantId, "Ticket")).parse(Input)
+  const Parsed = (await CustomValuesSchema(TenantId, "Ticket")).safeParse(Input)
+  if (!Parsed.success) throw new AppError("VALIDATION_FAILED", 400, Parsed.error.issues.map((I) => ({ Field: ["CustomValues", ...I.path].join("."), Code: I.code })))
+  const Values = Parsed.data
   const Removed = Object.keys(Values).filter((K) => Values[K] === null)
   const Changes = Object.fromEntries(Object.entries(Values).filter(([, V]) => V !== null && V !== undefined))
   const RemovedArray = sql`ARRAY[${sql.join(Removed.map((K) => sql`${K}`), sql`, `)}]::text[]`
@@ -95,7 +97,7 @@ export async function SetTicketCustomValues(TenantId: string, TicketId: string, 
 }
 ```
 
-The schema is cached per tenant and definitions `Version` in practice; it is built uncached here for clarity. `.strict()` turns unknown keys into `400` (the error middleware maps `ZodError` to `VALIDATION_FAILED` with `Details`). A JS array placed directly inside Drizzle's `sql` expands to `($1, $2)`, not a Postgres array, so `RemovedArray` builds `ARRAY[$1, $2]::text[]` explicitly (`ARRAY[]::text[]` when nothing is removed); each key is still a bound parameter. A test removes two keys in one call. Required fields are checked by the create and edit services against the merged result.
+The schema is cached per tenant and definitions `Version` in practice; it is built uncached here for clarity. `.strict()` turns unknown keys into one `unrecognized_keys` issue; issue paths are prefixed with `CustomValues` so `Details` match the request body. `z.iso.date()` (Zod 4) rejects `2026-02-30`; a hand-rolled `new Date(S).toISOString()` throws on `2026-13-01`. A JS array placed directly inside Drizzle's `sql` expands to `($1, $2)`, not a Postgres array, so `RemovedArray` builds `ARRAY[$1, $2]::text[]` explicitly (`ARRAY[]::text[]` when nothing is removed); each key is still a bound parameter. A test removes two keys in one call. Required fields are checked by the create and edit services against the merged result.
 
 Other stacks: Prisma `$executeRaw` with the same `||` and `-` expression; Laravel `whereJsonContains` for filters and a raw update for the merge.
 

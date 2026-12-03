@@ -18,7 +18,7 @@
 
 - One SRID: 4326, enforced by the column type `geometry(MultiPolygon, 4326)`; input polygons are wrapped with `ST_Multi(ST_SetSRID(…, 4326))`.
 - Coordinates and GeoJSON reach SQL only as bound parameters (`ST_GeomFromGeoJSON($1)`), never concatenated WKT.
-- Validate an area at the edge before saving: GeoJSON body ≤ 1 MB, type `Polygon` or `MultiPolygon`, ≤ 5,000 vertices (`ST_NPoints`), `ST_IsValid` true, area between 1,000 m² and 50,000 km² (`ST_Area(Area::geography)`), and fully inside the tenant's country bounding box. Any failure → `400 VALIDATION_FAILED` with `Details` naming `Area` and the reason (`ST_IsValidReason`), never a silent `ST_MakeValid` that changes the shape.
+- Validate an area at the edge before saving: GeoJSON body ≤ 1 MB, type `Polygon` or `MultiPolygon`, every position exactly `[lng, lat]` and every ring closed with at least 4 positions (checked in Zod: PostGIS throws a `500`-grade error on an open ring), ≤ 5,000 vertices (`ST_NPoints`), `ST_IsValid` true, area between 1,000 m² and 50,000 km² (`ST_Area(Area::geography)`), and fully inside the tenant's country bounding box. Governorate-sized boundaries are Advanced: ≤ 5 MB, ≤ 100,000 vertices, area cap raised per tenant, stored with `AreaPieces`. Any failure → `400 VALIDATION_FAILED` with `Details` naming `Area` and the reason (`ST_IsValidReason`), never a silent `ST_MakeValid` that changes the shape.
 - Point-in-area uses `ST_Covers(Area, Point)` (border points are inside); `ST_Contains` rejects them.
 - Points stored as `geography` (`domains/maps/geocoding-distance.md`) are cast to `geometry` for area tests: `"Location"::geometry`.
 - Metres come only from `geography` (`ST_Distance`, `ST_DWithin`, `ST_Buffer` on geography); `ST_Distance` or `ST_Buffer` on 4326 `geometry` works in degrees.
@@ -44,8 +44,8 @@
 |---|---|
 | Customer pin exactly on the shared border of zones A and B | `ST_Covers` returns both; the higher `Priority` wins, ties by lowest `Id`; never "outside every zone" |
 | Uploaded polygon draws a figure eight (self-intersection) | `400 VALIDATION_FAILED`, `Details: [{ Field: "Area", Code: "invalid", Params: { Reason: "Self-intersection" } }]` |
-| GeoJSON with coordinates as `[lat, lng]` (Cairo drawn in the Indian Ocean or Saudi Arabia) | Outside the tenant's country box → `400`, never stored |
-| GeoJSON of 40 MB or 300,000 vertices | Body over the limit → `413`; under the body limit but over 5,000 vertices → `400` with `Code: "too_big"` |
+| GeoJSON with coordinates as `[lat, lng]` | Outside the tenant's country box → `400`. A swap that stays in the box (Cairo `[30.04, 31.24]` swapped lands near Alexandria) passes every geometry check, so the upload screen draws the shape on the map and the admin confirms before saving; the API never swaps axes by guessing |
+| GeoJSON of 40 MB or 300,000 vertices | Body over the limit → `413`; under the body limit but over the vertex cap (5,000, or 100,000 at Advanced) → `400` with `Code: "too_big"` |
 | Two admins save overlapping zones at the same moment (overlap not allowed) | The advisory lock serialises them; the second sees the first and gets `409 AREA_OVERLAP` |
 | Attacker: tenant B tests a point against tenant A's `ZoneId` | Zone loaded with `TenantId`: `404 ZONE_NOT_FOUND` |
 | Viewport `MinLng > MaxLng`, NaN, or the whole world at zoom 2 | Malformed → `400`; a valid but huge span returns clusters, never 200k pins |
@@ -95,7 +95,7 @@ export const ZoneForPoint = (TenantId: string, Lat: number, Lng: number) =>
     .orderBy(desc(Zones.Priority), asc(Zones.Id)).limit(1)
 ```
 
-`Lat`/`Lng` arrive validated by the route schema of `domains/maps/geocoding-distance.md`; `TCountryBox` is the tenant's country box from `SystemSettings` (Egypt roughly 24.7–36.9 E, 21.7–31.7 N). The route parses the body with a Zod schema first (`type`, nested arrays of finite numbers), so malformed GeoJSON is a `400` before PostGIS sees it. `hashtext` collisions only make two tenants wait for each other briefly.
+`Lat`/`Lng` arrive validated by the route schema of `domains/maps/geocoding-distance.md`; `TCountryBox` is the tenant's country box from `SystemSettings` (Egypt roughly 24.7–36.9 E, 21.7–31.7 N). The route parses the body with a Zod schema first (`type`, positions of exactly two finite numbers, closed rings of at least 4 positions), so malformed GeoJSON is a `400` before PostGIS sees it; an open ring that reached `ST_IsValid` would throw instead of returning `false`. `hashtext` collisions only make two tenants wait for each other briefly.
 
 Other stacks: the SQL is the same through Prisma `$queryRaw` or Laravel `DB::select` with bindings; Turf.js may pre-check shapes in the browser, the database check stays.
 

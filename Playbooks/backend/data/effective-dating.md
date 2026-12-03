@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Scheduling a change locks the key's parent row (`SELECT … FOR UPDATE` on the product), finds the row covering `NewFrom`, sets its `ValidTo = NewFrom`, and inserts the new row with `ValidTo` = the covering row's old `ValidTo`; inserting between two future rows therefore needs no special case.
-- A new row starting on the same date as an existing future row replaces that row's value (an edit of the schedule); one starting today or earlier is a retroactive change.
+- A new row starting on the same date as an existing future row replaces that row's value (an edit of the schedule); one starting before the tenant's local today is a retroactive change (today itself is not: orders already placed today stored their own price).
 - Retroactive changes (`NewFrom` before today) need a permission and a reason, are audited (`backend/data/audit-log.md`), and never touch documents already issued; affected open drafts are listed for the user.
 - Deleting a future row merges its period into the previous row (`previous.ValidTo = deleted.ValidTo`) in the same transaction; rows that have started are never deleted.
 - An exclusion violation (`23P01`) maps to `409 PERIOD_OVERLAP`.
@@ -48,7 +48,7 @@
 | Delete the scheduled March row | February's row extends to the March row's old end (open-ended); no gap |
 | Two admins schedule different prices for the same product at the same moment | The product row lock serialises them; the second sees the first's row; if both use the same date the second replaces the value it just saw and the audit shows both |
 | A bug inserts an overlapping row directly | The exclusion constraint rejects it: `409 PERIOD_OVERLAP`, no double price |
-| `ValidFrom: "2027-02-30"` or 2040-01-01 | `400 VALIDATION_FAILED` (`invalid`, `too_big`) |
+| `ValidFrom: "2027-02-30"` or 2040-01-01 | `400 VALIDATION_FAILED`, `Details` on `ValidFrom`; nothing written |
 | Attacker: tenant B schedules a price on tenant A's `ProductId` | Product lookup with `TenantId` fails → `404 PRODUCT_NOT_FOUND`; nothing inserted |
 | Data at 100×: 200k products × 30 periods, price list page of 50 products as of a date | One query: `DISTINCT ON ("ProductId")` over `inArray` ids with the range condition, served by `("TenantId", "ProductId", "ValidFrom" DESC)`; never one query per product |
 | Twice / parallel: the same schedule request retried | Same date and value: the covering row already starts on `NewFrom` with that value → no change, `200` |

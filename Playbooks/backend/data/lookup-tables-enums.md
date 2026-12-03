@@ -34,14 +34,14 @@
 
 ### Advanced — adds
 
-- Global plus tenant values in one table: `TenantId` nullable (null = global), unique `(TenantId, Code)` with `NULLS NOT DISTINCT` (PostgreSQL 15+) so two global rows with one code are impossible; a tenant hides a global value with an override row, never by editing it.
+- Global plus tenant values in one table: `TenantId` nullable (null = global), unique `(TenantId, Code)` with `NULLS NOT DISTINCT` (PostgreSQL 15+) so two global rows with one code are impossible; a tenant hides a global value with an override row, never by editing it. A composite `(TenantId, ReasonId)` key cannot point at a global row, so business rows use a plain `ReasonId` foreign key and the service loads the value with `("TenantId" = $1 OR "TenantId" IS NULL)`.
 - Clients that cannot be updated at once (mobile apps, integrators) must treat an unknown code as "Other" with the label sent alongside; new codes are announced in the API changelog (`backend/api/versioning.md`).
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| `Status: "Refunded"` sent before the value exists | `400 VALIDATION_FAILED`, `Details: [{ Field: "Status", Code: "invalid_enum_value" }]` |
+| `Status: "Refunded"` sent before the value exists | `400 VALIDATION_FAILED`, `Details: [{ Field: "Status", Code: "invalid_value" }]` (Zod 4 `z.enum`) |
 | `Status: "Paid"` in a generic order update body | Ignored by the update schema (not an editable field); status changes only through the transition endpoint |
 | Admin retires the reason `غالي` used by 4,000 cancellations | `IsActive = false`; it disappears from the picker; the 4,000 records still show `غالي` |
 | Admin tries to delete a used reason | `ON DELETE RESTRICT` → `409 LOOKUP_IN_USE` with the count; the UI offers deactivate |
@@ -93,7 +93,7 @@ test("Orders status CHECK matches OrderStatuses", async () => {
 })
 ```
 
-The `CHECK` lists the values literally because a DDL statement cannot take bind parameters; the test above keeps it and the array identical. `ON DELETE RESTRICT` raises `23503`, which the delete service maps to `409 LOOKUP_IN_USE`. The order's response carries `Status` and a `StatusLabel` from the translation files.
+The `CHECK` lists the values literally because a DDL statement cannot take bind parameters; the test above keeps it and the array identical. `ON DELETE RESTRICT` raises `23503`, which the delete service maps to `409 LOOKUP_IN_USE`, and the unique key's `23505` maps to `409 LOOKUP_CODE_TAKEN`; Drizzle 0.44+ wraps driver errors, so both codes are read from `err.cause.code`, and the raw error (its message holds the SQL and parameters) is never logged or returned. The order's response carries `Status` and a `StatusLabel` from the translation files.
 
 Other stacks: Prisma `enum` maps to a Postgres `ENUM`; prefer a `String` field with a `CHECK` in a SQL migration. Laravel: a backed PHP enum plus the same `CHECK`.
 

@@ -18,10 +18,10 @@
 
 - Eligibility is explicit per type and checked in SQL: final status (`Delivered`, `Cancelled`, `Closed`), age by the record's own closing date (default 24 months), and no open reference (open return, unpaid balance, open dispute, legal hold). A row that fails any check stays hot.
 - A move is atomic: in one transaction, `WITH Moved AS (DELETE FROM hot … RETURNING …) INSERT INTO archive.… SELECT … FROM Moved`, with explicit column lists on both sides.
-- Children move before parents in the same transaction (order lines, then orders), so foreign keys hold at every step; rows that reference a moved row from another table either move with it or block eligibility.
+- Children move before parents in the same transaction (order lines, then orders), so hot foreign keys hold at every step; foreign keys between archive tables are `DEFERRABLE INITIALLY DEFERRED` (a line lands in the archive before its order, and an immediate key rejects it). Rows that reference a moved row from another table either move with it or block eligibility.
 - Every move and archive read filters by `TenantId`; archived ids looked up by another tenant → `404`.
 - Archived rows are read-only: the app role has `SELECT` and `INSERT` on the archive tables (the move job's role also `DELETE` for restore), and no edit endpoint exists for them.
-- Archive tables get every migration the hot table gets, in the same migration file; a test compares their column lists.
+- Archive tables get every migration the hot table gets, in the same migration file; a test compares the hot table, the archive table and the move's column list, because a column missing from the move's list is silently dropped.
 
 ### Standard — adds
 
@@ -47,11 +47,11 @@
 | Archive job killed halfway through batch 37 | That batch's transaction rolls back: every row is either hot or archived, never both or neither; the next run continues |
 | User opens an archived order by its link | Hot lookup misses, archive lookup hits: shown read-only with `IsArchived: true` |
 | User tries to edit or refund an archived order | `409 RECORD_ARCHIVED`; a refund needs a restore first (audited) |
-| A migration added `Channel` to `Orders` but not to `archive.Orders` | The column-list test fails in CI; the explicit column lists would also make the move fail rather than drop data |
+| A migration added `Channel` to `Orders` but not to `archive.Orders` or the move | The column-list test (hot vs archive vs the move's lists) fails in CI; without it the move would copy every listed column and silently drop `Channel` |
 | "Include archived" search with no date range, or a 5-year range | `400 VALIDATION_FAILED` naming `From`/`To`; at most 366 days |
 | Attacker: tenant B fetches tenant A's archived order id | Both lookups carry `TenantId` → `404 ORDER_NOT_FOUND` |
 | Monthly sales report for 2023 | Reads the reporting copy or a `UNION ALL` of hot and archive for that range; the hot table alone would undercount, so reports never silently skip the archive |
-| Data at 100×: 80M orders, 60M eligible | Batches of 1,000 parents through an index on `("Status", "ClosedAt")`, ~60,000 batches spread over nights with a time budget; hot table queries never wait more than one batch's locks |
+| Data at 100×: 80M orders, 60M eligible | Batches of 1,000 parents through an index on `("TenantId", "Status", "ClosedAt")`, ~60,000 batches spread over nights with a time budget; hot table queries never wait more than one batch's locks |
 | Twice / parallel: two archive workers, or the job and a user's edit on the same order | `SKIP LOCKED` gives each worker different rows and skips the row the user holds; the 90-day rule keeps recently edited rows out anyway |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -63,7 +63,7 @@ export async function ArchiveOrdersBatch(TenantId: string, Before: Date) {
     const Ids = (await Tx.execute<{ Id: string }>(sql`
       SELECT O."Id" FROM "Orders" AS O
       WHERE O."TenantId" = ${TenantId} AND O."Status" IN ('Delivered', 'Cancelled')
-        AND O."ClosedAt" < ${Before} AND O."UpdatedAt" < now() - interval '90 days'
+        AND O."ClosedAt" < ${Before.toISOString()}::timestamptz AND O."UpdatedAt" < now() - interval '90 days'
         AND NOT EXISTS (SELECT 1 FROM "Returns" AS R WHERE R."TenantId" = O."TenantId" AND R."OrderId" = O."Id" AND R."Status" <> 'Closed')
         AND NOT EXISTS (SELECT 1 FROM "LegalHolds" AS H WHERE H."TenantId" = O."TenantId")
       ORDER BY O."Id" LIMIT 1000 FOR UPDATE SKIP LOCKED`)).map((R) => R.Id)
@@ -79,7 +79,7 @@ export async function ArchiveOrdersBatch(TenantId: string, Before: Date) {
         RETURNING "Id", "TenantId", "Number", "CustomerId", "Status", "TotalMinor", "Currency", "CreatedAt", "ClosedAt")
       INSERT INTO archive."Orders" ("Id", "TenantId", "Number", "CustomerId", "Status", "TotalMinor", "Currency", "CreatedAt", "ClosedAt")
       SELECT "Id", "TenantId", "Number", "CustomerId", "Status", "TotalMinor", "Currency", "CreatedAt", "ClosedAt" FROM Moved`)
-    await EnqueueMany(Tx, TenantId, Ids.map((Id) => ({ Name: "RemoveFromSearch", Data: { EntityType: "Order", EntityId: Id }, DedupeKey: `Archive:Order:${Id}` })))
+    await EnqueueMany(Tx, TenantId, Ids.map((Id) => ({ Name: "RemoveFromSearch", Data: { EntityType: "Order", EntityId: Id } })))
     return Ids.length
   })
 }

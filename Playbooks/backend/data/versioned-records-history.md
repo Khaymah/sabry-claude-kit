@@ -43,7 +43,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two editors save version 4 at the same moment | The conditional update matches for one; the other gets `409 EDIT_CONFLICT` with the current content; one version 5 exists |
+| Two editors save version 4 at the same moment | The conditional update matches for one; the other gets `409 EDIT_CONFLICT` with `CurrentVersion: 5`; one version 5 exists |
 | Save with no change (same content) | No new version; `200` with the current `VersionNo` |
 | Restore version 2 while the record is at version 7 | Version 8 is created with version 2's content; versions 3–7 stay |
 | Invoice issued under contract v3, contract later edited to v5 | The invoice shows v3's terms; deleting v3 is impossible (foreign key, append-only role) |
@@ -76,7 +76,7 @@ const Canonical = (V: unknown): string => Array.isArray(V) ? `[${V.map(Canonical
   : JSON.stringify(V)
 
 export async function SaveContract(TenantId: string, ActorId: string, Id: string, ExpectedVersion: number, Content: TContractContent, Note?: string) {
-  const Snapshot = { SchemaVersion: 2, ...Content }
+  const Snapshot = JSON.parse(JSON.stringify({ SchemaVersion: 2, ...Content }))
   const Hash = new Bun.CryptoHasher("sha256").update(Canonical(Snapshot)).digest("hex")
   return db.transaction(async (Tx) => {
     const [Latest] = await Tx.select({ VersionNo: ContractVersions.VersionNo, ContentHash: ContractVersions.ContentHash }).from(ContractVersions)
@@ -102,7 +102,7 @@ export async function SaveContract(TenantId: string, ActorId: string, Id: string
 REVOKE UPDATE, DELETE ON "ContractVersions" FROM app_user;
 ```
 
-The contract's creation writes version 1 the same way, so the latest version always equals the live `Version`. `TContractContent` (fields plus `Lines`) is validated by the route schema; amounts inside the snapshot are minor-unit strings (`backend/data/jsonb-columns.md`). `Canonical` sorts keys so the hash does not depend on property order. The retention purge runs as a separate role that may delete.
+The contract's creation writes version 1 the same way, so the latest version always equals the live `Version`. `TContractContent` (fields plus `Lines`) is validated by the route schema; amounts inside the snapshot are minor-unit strings (`backend/data/jsonb-columns.md`). `Canonical` sorts keys so the hash does not depend on property order; the `JSON.parse(JSON.stringify(…))` round trip first makes the snapshot exactly what `jsonb` stores (dates as ISO strings, `undefined` keys dropped), because `Canonical` alone would hash a `Date` as `{}` and treat a date-only edit as "no change". The retention purge runs as a separate role that may delete.
 
 Other stacks: a Prisma `$transaction` with `updateMany` on `version` and a `create` on the versions model; Laravel inside `DB::transaction` with the same conditional update.
 

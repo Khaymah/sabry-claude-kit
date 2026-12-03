@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Converting a live table: create the new partitioned parent, add `CHECK` constraints matching each month to the old table `NOT VALID`, `VALIDATE`, attach the old table as one historical partition (the valid check skips the scan), rename in one short transaction, and let new months start in new partitions.
+- Converting a live table: create the new partitioned parent, add one `CHECK` matching the old table's whole time range (the bounds it will be attached with) `NOT VALID`, `VALIDATE` it, attach the old table as one historical partition (the valid check skips the scan), rename in one short transaction, and let new months start in new partitions.
 - BRIN on the time column inside very large partitions; old partitions moved to a cheaper tablespace or exported and dropped.
 
 ## Edge cases
@@ -51,6 +51,7 @@
 | Unique `EventKey` per tenant must hold across months | Enforced by `ProcessedKeys ("TenantId", "EventKey")` written in the same transaction; the partitioned table's unique index only covers one month |
 | Adding an index to a 400 GB partitioned table | `ON ONLY` parent, `CONCURRENTLY` per partition, attach each; writes never blocked |
 | Data at 100×: 5B rows, 3,000 inserts/s | Monthly partitions of ~150M rows; inserts touch only the current partition's indexes; a 7-day tenant query prunes to one or two partitions and uses `(TenantId, OccurredAt)` |
+| Drop job killed during `DETACH … CONCURRENTLY`, or started twice | The partition is left "detach pending"; the next run (one at a time, as a singleton scheduled job) sees `inhdetachpending`, runs `DETACH … FINALIZE`, then `DROP`; never a daily failure loop |
 | Twice / parallel: two app servers run the partition job at the same minute | `pg_try_advisory_xact_lock` lets one run; `CREATE TABLE IF NOT EXISTS … PARTITION OF` makes a repeat a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -91,19 +92,21 @@ export async function DropExpiredEventPartitions(KeepMonths: number) {
   if (!Number.isInteger(KeepMonths) || KeepMonths < 1 || KeepMonths > 120) throw new Error("bad retention")
   const Now = new Date()
   const Cutoff = MonthKey(new Date(Date.UTC(Now.getUTCFullYear(), Now.getUTCMonth() - KeepMonths, 1)))
-  const Parts = await db.execute<{ Name: string }>(sql`
-    SELECT C.relname AS "Name" FROM pg_inherits I
-    JOIN pg_class C ON C.oid = I.inhrelid JOIN pg_class P ON P.oid = I.inhparent
-    WHERE P.relname = 'Events' AND C.relname ~ '^Events_\\d{4}_\\d{2}$' ORDER BY C.relname`)
-  for (const { Name } of Parts) {
-    if (Name.slice(7) >= Cutoff) break
-    await db.execute(sql`ALTER TABLE "Events" DETACH PARTITION ${sql.identifier(Name)} CONCURRENTLY`)
+  const Parts = await db.execute<{ Name: string; Attached: boolean; Pending: boolean | null }>(sql`
+    SELECT C.relname AS "Name", I.inhrelid IS NOT NULL AS "Attached", I.inhdetachpending AS "Pending"
+    FROM pg_class C LEFT JOIN pg_inherits I ON I.inhrelid = C.oid AND I.inhparent = '"Events"'::regclass
+    WHERE C.relkind = 'r' AND C.relnamespace = 'public'::regnamespace AND C.relname ~ '^Events_\\d{4}_\\d{2}$'
+    ORDER BY I.inhdetachpending IS TRUE DESC, C.relname`)
+  for (const { Name, Attached, Pending } of Parts) {
+    if (!Pending && Name.slice(7) >= Cutoff) continue
+    if (Pending) await db.execute(sql`ALTER TABLE "Events" DETACH PARTITION ${sql.identifier(Name)} FINALIZE`)
+    else if (Attached) await db.execute(sql`ALTER TABLE "Events" DETACH PARTITION ${sql.identifier(Name)} CONCURRENTLY`)
     await db.execute(sql`DROP TABLE ${sql.identifier(Name)}`)
   }
 }
 ```
 
-The bounds are ISO strings the job builds from `Date.UTC`, never input, which is why `sql.raw` is safe there. `DETACH … CONCURRENTLY` cannot run inside a transaction block, so the drop job runs its statements one by one; if it dies between detach and drop, the next run finds the table no longer attached and a stale-table check in the job's alert lists it. Archive before the drop when the policy requires it.
+The bounds are ISO strings the job builds from `Date.UTC`, never input, which is why `sql.raw` is safe there. `DETACH … CONCURRENTLY` cannot run inside a transaction block, so the drop job runs its statements one by one. It lists month tables from `pg_class`, not only attached ones, so a run that died mid-way is finished next time: a detach left pending (`inhdetachpending`) is completed first with `FINALIZE` (while one is pending, every other `DETACH … CONCURRENTLY` on the parent fails), a detached but not dropped table is dropped. Archive before the drop when the policy requires it.
 
 Other stacks: `pg_partman` does the same create/drop loop as an extension when the host allows it; the rules above still apply.
 
