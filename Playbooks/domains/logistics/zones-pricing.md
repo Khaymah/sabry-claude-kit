@@ -24,12 +24,12 @@
 ### Standard — adds
 
 - Rate tables are versioned: `RateVersions(Id, EffectiveFrom, Status)`; editing rates creates a new version with a future `EffectiveFrom`, never updates rows in a published one.
-- Distance tiers are half-open ranges in meters `[FromM, ToM)` with a `CHECK (FromM < ToM)` and a no-overlap exclusion constraint per version; per-km charges round the distance up to the tier's unit once, stated in code (`Ceil(Meters / 1000)`).
+- Distance tiers are half-open ranges in meters `[FromM, ToM)` with a `CHECK (FromM < ToM)` and a no-overlap exclusion constraint per version (`EXCLUDE USING gist ("RateVersionId" WITH =, int4range("FromM", "ToM") WITH &&)`, needs `btree_gist`); per-km charges round the distance up to the tier's unit once, stated in code (`Ceil(Meters / 1000)`).
 - Distance is the routing distance from a maps provider when available, cached per (origin cell, destination cell); if the provider fails, fall back to straight-line × a stored factor (default 1.3) and mark the quote `Estimated`.
 - Chargeable weight = max(actual grams, volumetric grams from stored dimensions ÷ divisor), computed on the server.
 - Surcharges are rows with a type (`Express`, `Night`, `Friday`, `Remote`, `Cod`, `Fragile`), an amount or basis points, and conditions; time-based ones are evaluated in `Africa/Cairo` at the pickup time, not the request time.
 - `Quotes(Id, Lines, TotalMinor, ExpiresAt, InputHash)`: booking with a quote id re-checks the input hash and expiry; expired or changed input → `409 QUOTE_EXPIRED` with a fresh quote.
-- VAT (14% where it applies) is a separate line computed once on the taxable total (`domains/billing/vat-egypt.md`).
+- VAT is its own line, computed per price line and rounded once per line, then summed, with the rate and rounding rule of `domains/billing/vat-egypt.md` (its dated rate table; confirm with the owner's accountant).
 
 ### Advanced — adds
 
@@ -71,7 +71,7 @@ export function PriceDelivery(R: TRateVersion, Input: { Meters: number; Grams: n
   for (const S of R.Surcharges) if (S.Kind === "Night" && (CairoHour >= S.FromHour || CairoHour < S.ToHour)) Lines.push({ Kind: "Night", AmountMinor: S.AmountMinor })
   if (Input.IsCod) Lines.push({ Kind: "Cod", AmountMinor: (Input.CodMinor * R.CodFeeBps + 5_000n) / 10_000n })
   const Subtotal = Lines.reduce((Sum, L) => Sum + L.AmountMinor, 0n)
-  const Vat = (Subtotal * R.VatBps + 5_000n) / 10_000n
+  const Vat = Lines.reduce((Sum, L) => Sum + (L.AmountMinor * R.VatBps + 5_000n) / 10_000n, 0n)
   return { Lines: [...Lines, { Kind: "Vat", AmountMinor: Vat }], TotalMinor: Subtotal + Vat, RateVersionId: R.Id }
 }
 ```

@@ -2,7 +2,7 @@
 
 - **Situation:** categories and sub-categories, an org chart (manager → employees), departments, chart of accounts, locations (governorate → city → area), folders; "move this category under another", "show everything under X", "it went into an infinite loop", "count products in a category including its children".
 - **Skip when:** the hierarchy is fixed at two levels with no moves (a `CategoryId` and a `SubCategoryId` column are simpler), or access by branch only (`backend/auth/scoped-access.md` uses the same path idea for scopes).
-- **Decision:** every node stores `ParentId` and a materialised `Path` of ancestor ids (`/12/57/301/`) maintained by the server in the same transaction; subtree reads are one indexed prefix match, cycles are refused by checking the new parent's path, depth is capped, and moves rewrite the subtree's paths in one statement while the tree is locked per tenant. Limits and codes are defaults when the project has none; the tenant filter, the cycle check and the lock are absolute.
+- **Decision:** every node stores `ParentId` and a materialised `Path` of ancestor ids (`/12/57/301/`) maintained by the server in the same transaction; subtree reads are one indexed prefix match, cycles are refused by checking the new parent's path, depth is capped, and moves rewrite the subtree's paths in one statement while the tree is locked per tenant. Limits and codes are defaults when the project has none, and the owner's or project's existing ones win; the tenant filter, the cycle check and the lock are absolute.
 
 ## Levels
 
@@ -44,7 +44,7 @@
 | Move category 5 under its own grandchild 31 | `409 TREE_CYCLE`; nothing changes |
 | `ParentId` = the node's own id | `409 TREE_CYCLE` |
 | User A moves X under Y while user B moves Y under X | The tenant tree lock serialises them; the second sees the first's new path and gets `409 TREE_CYCLE` |
-| Move a subtree of depth 3 under a node at depth 4 with a cap of 6 | `400 TREE_TOO_DEEP { Max: 6, Resulting: 8 }` |
+| Move a node whose deepest descendant is 3 levels below it under a node at depth 4 (root = 0), cap 6 | `400 TREE_TOO_DEEP { Max: 6, Resulting: 8 }` |
 | Parent id of another tenant in the body | `404 PARENT_NOT_FOUND`, same as a missing id |
 | Delete a category that has children | `409 HAS_CHILDREN { Count }`, unless the owner's rule moves the children up |
 | Old rows with a cycle or a missing parent (imported data) | A check query finds them (recursive with depth cap, or path inconsistent with `ParentId`); fixed by a reviewed migration before the path column becomes `NOT NULL` |

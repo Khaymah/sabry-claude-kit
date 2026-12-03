@@ -2,7 +2,7 @@
 
 - **Situation:** product, category, service or page names and descriptions in Arabic and English, "show English if there is no Arabic", "the English app shows empty names", searching Arabic names from the English UI, sorting Arabic names, adding English to a table that only had `Name`.
 - **Skip when:** only the UI chrome is translated and the data is in one language (`frontend/rtl-i18n.md` covers message catalogs, `dir` and formatting), or the content is user-written text that is never translated (comments, notes).
-- **Decision:** content that exists in Arabic and English is stored as paired columns (`NameAr`, `NameEn`, `DescriptionAr`, `DescriptionEn`), with the tenant's primary language required and the other optional; reads resolve one value by the request locale with a fixed fallback (requested → tenant primary → the other) and say which locale was used; search uses one normalised column built from both languages. A translations table replaces paired columns only when a third language is planned. Column names and the fallback order are defaults when the project has none; validation at the edge and the tenant filter are absolute.
+- **Decision:** content that exists in Arabic and English is stored as paired columns (`NameAr`, `NameEn`, `DescriptionAr`, `DescriptionEn`), with the tenant's primary language required and the other optional; reads resolve one value by the request locale with a fixed fallback (requested → tenant primary → the other) and say which locale was used; search uses one normalised column built from both languages. A translations table replaces paired columns only when a third language is planned. Column names and the fallback order are defaults when the project has none, and the owner's or project's existing ones win; validation at the edge and the tenant filter are absolute.
 
 ## Levels
 
@@ -27,7 +27,7 @@
 
 - One `SearchText` column built from both languages with the shared Arabic normaliser (`backend/data/search.md`), maintained by the same write path; a search matches either language whatever the UI locale, and ranks a match in the request locale first.
 - Sorting by name uses the locale's ICU collation: `ORDER BY "NameAr" COLLATE "ar-x-icu"` or `"NameEn" COLLATE "en-x-icu"`, with the fallback expression when the column can be null, and `Id` as the tiebreak.
-- Uniqueness per language on the normalised value: `UNIQUE ("TenantId", NormaliseAr("NameAr"))`, the same for English, so `شاى` and `شاي` cannot both exist.
+- Uniqueness per language on the normalised value: `UNIQUE ("TenantId", NormaliseAr("NameAr"))`, the same for English, so `شاى` and `شاي` cannot both exist. An expression index needs `NormaliseAr` declared `IMMUTABLE` in SQL; otherwise store the normalised value in its own column (written by the same path) and index that.
 - Slugs from the English name, or transliterated from Arabic when English is missing; unique per tenant; an old slug redirects after a rename.
 - Length limits per field are the same in both languages and validated at the edge; Arabic is counted in characters, not bytes.
 - Cached responses include the locale in the cache key (`backend/reliability/caching.md`).

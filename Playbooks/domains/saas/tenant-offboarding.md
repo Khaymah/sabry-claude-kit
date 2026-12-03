@@ -19,14 +19,14 @@
 - Cancellation never deletes data at once; it sets `Status` and dates (`CanceledAt`, `AccessEndsAt`, `DeleteAfter`) on the tenant.
 - Access is decided by the tenant status in middleware: `canceled` → read and export only; `suspended` (non-payment, `domains/billing/dunning.md`) → read-only or login page per the owner; `pending_deletion` and `deleted` → no access.
 - Only the tenant owner (or staff through the admin console with a reason, `domains/saas/admin-console.md`) can cancel or request deletion; both are audited.
-- Invoices, payments and tax records are kept for the legally required period (Egypt: confirm with the owner's accountant; commonly 5+ years) with the tenant's identity reduced to what the law needs (`backend/data/data-retention.md`).
+- Invoices, payments and tax records are kept for the legally required period (Egypt: the period comes from the owner's accountant or lawyer and is stored as a setting with its effective date, never assumed) with the tenant's identity reduced to what the law needs (`backend/data/data-retention.md`).
 
 ### Standard — adds
 
 - Default timeline: subscription cancel at period end (`domains/billing/subscriptions.md`) → `canceled` at `CurrentPeriodEnd` → read-only grace of 30 days → `pending_deletion` → purge within 7 days. Durations from `SystemSettings`, per-tenant overrides by contract.
 - The owner is notified at cancel, 7 days and 1 day before deletion, each with an export link (`domains/saas/tenant-data-export.md`); notices are idempotent jobs.
 - Reactivation in `canceled`: pay (or resubscribe) → `active`, nothing restored because nothing was deleted. In `pending_deletion` before the purge starts: staff only. After purge starts: `409 TENANT_DELETING`.
-- Purge job: one per tenant (`singletonKey`), iterates the tenant table registry in dependency order (children first), deletes in batches by `TenantId` (default 5,000 rows per statement, short transactions), deletes the storage prefix, removes search index entries, cache keys and queued jobs for the tenant, then marks `deleted`. Resumable: rerunning continues where it stopped.
+- Purge job: starts with a guarded update that sets `PurgeStartedAt` (which also ends reactivation) and takes `pg_try_advisory_lock` on the tenant id so two runs never overlap, iterates the tenant table registry in dependency order (children first), deletes in batches by `TenantId` (default 5,000 rows per statement, short transactions), deletes the storage prefix, removes search index entries, cache keys and queued jobs for the tenant, then marks `deleted`. Resumable: rerunning continues where it stopped.
 - Kept records (invoices, tax documents) are moved or kept with `TenantId` and a `RetainUntil`; a later retention job deletes them when the period ends.
 - Memberships: users who belong only to this tenant are deactivated and their personal data deleted per retention; users in other tenants keep their accounts.
 - External resources are cleaned: custom domains released (`domains/saas/white-label.md`), API keys revoked, webhooks disabled, provider customer records closed.
@@ -53,16 +53,17 @@
 | Suspended for non-payment, never cancels | Moves through the same grace and deletion timeline per policy, with notices; never deleted without notice |
 | Old cancelled tenants from before this policy existed | Migration assigns `DeleteAfter` from today plus notice period, never retroactively deleting at once |
 | Data at 100×: tenant with 30M rows and 500 GB files | Batched deletes with short transactions and pauses, off-peak in Cairo time; storage deletion by prefix in pages; no `DELETE` of 30M rows in one statement |
-| Twice / parallel: owner clicks "Cancel" twice, or the purge is scheduled twice | Status transition `active → canceled` succeeds once (`WHERE "Status" = 'active'`); purge has one job per tenant by `singletonKey` |
+| Twice / parallel: owner clicks "Cancel" twice, or the purge is scheduled twice | Status transition `active → canceled` succeeds once (`WHERE "Status" = 'active'`); the purge's guarded claim and its batched deletes are idempotent, so a second run deletes nothing new |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function PurgeTenant(Job: { data: { TenantId: string } }) {
   const { TenantId } = Job.data
-  const [Tenant] = await db.select().from(Tenants).where(eq(Tenants.Id, TenantId))
-  if (!Tenant || Tenant.Status !== "pending_deletion" || Tenant.DeleteAfter > new Date()) return
-  if (Tenant.LegalHold) return
+  const [Tenant] = await db.update(Tenants).set({ PurgeStartedAt: sql`COALESCE(${Tenants.PurgeStartedAt}, now())` })
+    .where(and(eq(Tenants.Id, TenantId), eq(Tenants.Status, "pending_deletion"), lte(Tenants.DeleteAfter, new Date()), eq(Tenants.LegalHold, false)))
+    .returning()
+  if (!Tenant) return
   const Counts: Record<string, number> = {}
   for (const Table of TENANT_TABLES_CHILDREN_FIRST) {
     if (Table.Retain) continue
@@ -82,7 +83,7 @@ export async function PurgeTenant(Job: { data: { TenantId: string } }) {
 }
 ```
 
-Table names come from the code registry only; the job is scheduled with `singletonKey = Purge:<TenantId>`.
+Table names come from the code registry only. Reactivation is a guarded update `WHERE "Status" IN ('canceled', 'pending_deletion') AND "PurgeStartedAt" IS NULL`; no row back → `409 TENANT_DELETING`.
 
 ## Verify
 

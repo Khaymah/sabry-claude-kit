@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `Segments(TenantId, Name, Rule jsonb, RuleVersion, Status, LastCalculatedAt, MemberCount)`; `SegmentMembers(TenantId, SegmentId, ContactId, AddedAt)` with primary key `(SegmentId, ContactId)`.
-- Recalculation is a job (`backend/reliability/background-jobs.md`), one per segment at a time (`singletonKey = Segment:<Id>`): build the new set into a temp table, then `INSERT` the new members and `DELETE` the ones that left, in one transaction, and update `MemberCount` from the result.
+- Recalculation is a job (`backend/reliability/background-jobs.md`), one per segment at a time (`pg_try_advisory_xact_lock` on the segment id; a run that cannot take it exits): build the new set into a temp table, then `INSERT` the new members and `DELETE` the ones that left, in one transaction, and update `MemberCount` from the result.
 - Recalculate on a schedule (default nightly, in the tenant's night) and when the rule changes; editing a rule bumps `RuleVersion`, and a job that finishes with an older version discards its result.
 - Aggregates used by rules (total spend, last order date, order count) come from a maintained `CustomerStats` table updated by order events, not computed per segment from raw orders.
 - Rule complexity limits: max depth (default 3), max conditions (default 20), max `IN` list size (default 1,000); above them → `422`.
@@ -50,13 +50,13 @@
 | Contact merged into another during recalculation | The survivor is evaluated on its own data; the loser leaves |
 | Segment rule references a custom field that was deleted | Segment marked `invalid`, recalculation stops, owner notified; members stay as last calculated and are not used for sends |
 | Data at 100×: 2M contacts, segment matches 800k | Recalculation diffs with set SQL in batches; the API pages members with keyset; the count is the stored `MemberCount` |
-| Twice / parallel: two "recalculate now" clicks, or the schedule fires during a manual run | `singletonKey` keeps one job; the second request returns the running job's status |
+| Twice / parallel: two "recalculate now" clicks, or the schedule fires during a manual run | The second run fails to take the segment's advisory lock and exits; the second request returns the running job's status |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 const SEGMENT_FIELDS = {
-  TotalSpentMinor: { Sql: sql`S."TotalSpentMinor"`, Type: "money", Ops: ["gt", "gte", "lt", "lte"] },
+  TotalSpentMinor: { Sql: sql`COALESCE(S."TotalSpentMinor", 0)`, Type: "money", Ops: ["gt", "gte", "lt", "lte"] },
   LastOrderAt: { Sql: sql`S."LastOrderAt"`, Type: "relativeDays", Ops: ["withinDays", "olderThanDays"] },
   Governorate: { Sql: sql`C."Governorate"`, Type: "enum", Ops: ["eq", "in"] },
 } as const

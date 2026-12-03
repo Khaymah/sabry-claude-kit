@@ -2,7 +2,7 @@
 
 - **Situation:** "send the daily report at 8 am", nightly close of the day, monthly invoices on the 1st, expire reservations every minute, reminders before due dates, "the job ran twice", "yesterday's report is missing because the server was down", a job still running when the next one starts.
 - **Skip when:** nothing runs on a clock; work happens only in response to events (`backend/reliability/background-jobs.md` covers queues, retries and the scheduler itself).
-- **Decision:** every schedule is a queue cron with an explicit zone (`Africa/Cairo` or the tenant's), and each run works on a named period (`PeriodKey` = the local day, hour or month it is for), recorded with a unique key so a period is done exactly once; a run catches up every missed period since the last completed one, and runs of one schedule never overlap. Names and limits are defaults when the project has none; idempotency per period and the tenant filter are absolute.
+- **Decision:** every schedule is a queue cron with an explicit zone (`Africa/Cairo` or the tenant's), and each run works on a named period (`PeriodKey` = the local day, hour or month it is for), recorded with a unique key so a period is done exactly once; a run catches up every missed period since the last completed one, and runs of one schedule never overlap. Names and limits are defaults when the project has none, and the owner's or project's existing ones win; idempotency per period and the tenant filter are absolute.
 
 ## Levels
 
@@ -19,14 +19,14 @@
 - Schedules live in the queue (`Boss.schedule(Name, Cron, Data, { tz: "Africa/Cairo" })`), stored once in the database; never `node-cron` or `setInterval` in every app instance, never system cron calling an HTTP endpoint.
 - The run computes its window from its `PeriodKey` and the zone (`backend/data/time-zones.md`), never from "now minus 24 hours".
 - `JobRuns(Name, TenantId, PeriodKey, Status, StartedAt, FinishedAt)` with a unique `(Name, TenantId, PeriodKey)`; the run claims its period with `INSERT … ON CONFLICT DO NOTHING RETURNING`, so a second run for the same period does nothing.
-- One run per schedule at a time: the queue's singleton policy or `pg_try_advisory_xact_lock(hashtext(Name))`; a run that cannot take the lock exits and logs.
+- One run per schedule at a time: the queue created with `policy: "singleton"` (one active job) or `pg_try_advisory_xact_lock(hashtext(Name))`; a run that cannot take the lock exits and logs.
 - Business days and holidays come from a table (Egypt: Friday–Saturday weekend, official holidays and Ramadan hours vary by year), never from a hardcoded list.
 
 ### Standard — adds
 
 - Catch-up: each run lists the periods from the last `Done` period up to the latest due one (capped, default 7 days) and processes the missing ones in order; a start after downtime fills the gap.
-- Per-tenant work is fanned out: the dispatcher enqueues one job per tenant with `singletonKey = Name:TenantId:PeriodKey`, in chunks of 1,000, spread with `startAfter` jitter over a window instead of all at 03:00.
-- Avoid local times between 23:00 and 01:00 for daily schedules: Egypt switches clocks at midnight (spring: 00:00 → 01:00 on the last Friday of April; autumn: 24:00 → 23:00 on the last Thursday of October), so those times are skipped or repeated. Prefer 02:00–05:00 Cairo for nightly work.
+- Per-tenant work is fanned out: the dispatcher enqueues one job per tenant with `singletonKey = Name:TenantId:PeriodKey` on a queue created with `policy: "exclusive"` (in pg-boss 10+ a `singletonKey` deduplicates only on `short`, `singleton`, `stately` or `exclusive` queues, never on the default `standard`), in chunks of 1,000, spread with `startAfter` jitter over a window instead of all at 03:00.
+- Avoid local times between 23:00 and 01:00 for daily schedules: Egypt switches clocks at midnight (spring: 00:00 → 01:00 on the last Friday of April; autumn: 24:00 → 23:00 on the last Thursday of October), so those times are skipped or repeated. These dates are the 2023+ rule as of tzdata 2026; Egypt sets them by decree, so take them from the runtime's up-to-date tzdata, never from code. Prefer 02:00–05:00 Cairo for nightly work.
 - Monthly work runs on the 1st for the previous month, not on "the last day"; the period key is the month (`2026-11`).
 - A "run now" admin action uses the same job and period claim, so it cannot double a scheduled run.
 - Each run has an expected completion time; not `Done` by then → alert (`quality/observability/alerting.md`).
@@ -58,7 +58,7 @@
 ```ts
 export async function StartSchedules() {
   await Boss.createQueue("DailyReport.Dispatch", { policy: "singleton" })
-  await Boss.createQueue("DailyReport.Tenant", { retryLimit: 5, retryBackoff: true })
+  await Boss.createQueue("DailyReport.Tenant", { policy: "exclusive", retryLimit: 5, retryBackoff: true })
   await Boss.schedule("DailyReport.Dispatch", "30 3 * * *", {}, { tz: "Africa/Cairo" })
   await Boss.work("DailyReport.Dispatch", async () => DispatchDailyReport(SystemClock.Now()))
   await Boss.work("DailyReport.Tenant", async ([Job]) => RunDailyReport(Job.data.TenantId, Job.data.PeriodKey))
@@ -87,7 +87,7 @@ export async function RunDailyReport(TenantId: string, PeriodKey: string) {
 }
 ```
 
-`MissingDays` returns the local dates (`YYYY-MM-DD` in the tenant zone) from the last `Done` period up to yesterday, at most 7. A run that crashes leaves `Running`; a sweeper resets `Running` rows older than the run's timeout so the next dispatch retries them, and the report step itself is idempotent per period. Check the `pg-boss` major version for `schedule` options and queue `policy`.
+`MissingDays` returns the local dates (`YYYY-MM-DD` in the tenant zone) from the last `Done` period up to yesterday, at most 7. A run that crashes leaves `Running`; a sweeper resets `Running` rows older than the run's timeout so the next dispatch retries them, and the report step itself is idempotent per period. Written for pg-boss 12 (`import { PgBoss } from "pg-boss"`); `tz` on `schedule`, `policy` and `deadLetter` on `createQueue` exist since 10. On an older major, check the option names.
 
 Other stacks: `graphile-worker` crontab with `?fill=` for catch-up; Laravel scheduler with `->timezone('Africa/Cairo')->withoutOverlapping()->onOneServer()`.
 

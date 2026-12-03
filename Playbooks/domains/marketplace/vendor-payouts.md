@@ -16,14 +16,14 @@
 
 ### Minimum — always, never cut
 
-- Money and ledger rules from `backend/data/money.md` (Advanced) and `domains/fintech/wallets.md`: signed append-only `VendorLedgerEntries`, `bigint` minor units, cached balances changed in the same transaction.
-- Earnings are recorded per vendor order line at delivery: `Sale` (+ net line amount) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once.
+- Money and ledger rules from `backend/data/money.md` (Advanced) and `domains/fintech/wallets.md`: signed append-only `VendorLedgerEntries`, `bigint` minor units, cached balances changed in the same transaction. One deliberate difference: `AvailableMinor` has no `>= 0` `CHECK`, because a refund after payout may push it negative (Standard); a payout itself still never takes more than the positive payable amount (`domains/fintech/payouts.md`).
+- Earnings are recorded per vendor order line at delivery: `Sale` (+ the line's `CommissionBaseMinor`: price after vendor-funded discounts only, excluding VAT) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once.
 - Nothing is payable before the customer could no longer cancel: entries become available only after the vendor order is `Delivered` (not `Paid`).
 - The payout itself, its states, bank details and failures follow `domains/fintech/payouts.md`.
 
 ### Standard — adds
 
-- Each entry has `ReleaseOn date` = Cairo date of `DeliveredAt` + `HoldingDays` (config per tenant or vendor, default 14 = the return window, `domains/commerce/returns.md`); a daily job moves due entries' amounts from `PendingBalance` to `AvailableBalance`, each move guarded by `WHERE "ReleasedAt" IS NULL`.
+- Each entry has `ReleaseOn date` = Cairo date of `DeliveredAt` + `HoldingDays` (for vendors this replaces the `CreatedAt`-based holding sum of `domains/fintech/payouts.md`) (config per tenant or vendor, default 14 = the return window, `domains/commerce/returns.md`); a daily job moves due entries' amounts from `PendingBalance` to `AvailableBalance`, each move guarded by `WHERE "ReleasedAt" IS NULL`.
 - Refunds and chargebacks write negative entries for the vendor's share (sale amount minus reversed commission) at once, against `AvailableBalance` if the sale was released, otherwise against `PendingBalance`.
 - Negative available balance is allowed (a `Debt` state), shown on the vendor's statement, recovered by netting future releases first; a vendor whose debt passes a threshold or ages beyond N days goes to a collection flow (invoice, manual), never an automatic bank debit.
 - Payout run amount = `AvailableBalance` at the run's cutoff minus active holds; nothing is paid when that is below the minimum or ≤ 0.

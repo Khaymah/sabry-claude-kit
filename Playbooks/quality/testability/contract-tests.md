@@ -40,8 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Response field renamed `Phone` → `PhoneNumber` | `oasdiff` reports a breaking change; CI fails unless both are returned or a new version ships |
-| Optional request field made required | Breaking; CI fails |
+| Response field renamed `Phone` → `PhoneNumber`, or an optional request field made required | `oasdiff` reports a breaking change; CI fails unless both fields are returned (or the field stays optional) or a new version ships |
 | New value added to a response enum | Flagged by the diff; allowed only because the documented consumer rule requires a fallback, and old app builds are checked |
 | `TotalMinor` changed from `"15050"` to `15050` | Type change fails the diff and the strict response test |
 | Validation error shape changed | Error responses are in the contract; their tests fail |

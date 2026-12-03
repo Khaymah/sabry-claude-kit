@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - Each metric has a one-line human definition shown as a tooltip and in exports ("Net sales = paid orders minus refunds, dated by payment, excluding VAT").
-- Refunds and returns count on their own date, as negatives in that period; a closed past period is not rewritten (the owner's rule wins).
+- Refunds and returns count on their own date, as negatives in that period: this is the `NetSales` metric; a closed past period is not rewritten (the owner's rule wins). Cohort and customer-value reports use a different named metric, `CohortNetRevenue`, which attributes the refund to the original order (`backend/reporting/cohorts-metrics.md`); never mix the two in one table.
 - Ratios are computed from summed numerator and denominator (`sum(Profit) / sum(Revenue)`), never as the average of row percentages; a zero denominator returns `null`, shown as "—".
 - Distinct counts never add up: the total of "unique customers" is its own `count(DISTINCT …)`, not the sum of per-branch counts.
 - Different currencies are never summed; the report groups by `Currency` and shows one total per currency.

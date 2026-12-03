@@ -84,14 +84,14 @@ export async function SalesTile(F: TReportFilter, Today: string, Zone: string) {
 }
 ```
 
-The status list mirrors `PaidSales` from the metric module; keep one source for it. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
+The status list mirrors `PaidSales` from the metric module; keep one source for it. `RefundsMinor` (default `0`) is filled by the same job from the `Refunds` rows dated that day (`NetSales` counts refunds on the refund date, `backend/reporting/report-definitions.md`), so a refund marks its own day dirty, not the order's. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
 
 Other stacks: the same summary table works with Prisma `$executeRaw`; Laravel jobs with `DB::transaction` and `pg_advisory_xact_lock`.
 
 ## Verify
 
 - [ ] `[M]` Each tile returns `AsOf`; the dashboard and report agree for the same range.
-- [ ] `[M]` A branch-scoped user's tiles change when another branch sells nothing of theirs, never otherwise.
+- [ ] `[M]` A sale in a branch outside a branch-scoped user's scope leaves that user's tiles unchanged.
 - [ ] `[S]` Editing an old order updates that day's summary within the freshness target.
 - [ ] `[S]` Running the recompute twice in parallel leaves the same rows.
 - [ ] `[S]` A year-range tile's query plan reads the summary table, not `Orders`.

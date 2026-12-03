@@ -2,7 +2,7 @@
 
 - **Situation:** comments on tasks, tickets, orders or documents; "@Ahmed check this"; notify mentioned people and followers; edit or delete a comment; the mentioned user left the company or was renamed.
 - **Skip when:** a single free-text notes field with no authors, threads or notifications.
-- **Decision:** comment bodies store mentions as stable tokens (`<@UserId>`) that the server parses itself, keeps only for users who can read the parent record, saves in `CommentMentions`, and resolves to display names at read time; notifications go through the outbox with a dedupe key per comment and user, so edits notify only newly added mentions. Names, limits and codes are defaults when the project has none; tenant filter, parent-access checks and validation at the edge are absolute.
+- **Decision:** comment bodies store mentions as stable tokens (`<@UserId>`) that the server parses itself, keeps only for users who can read the parent record, saves in `CommentMentions`, and resolves to display names at read time; notifications go through the outbox with a dedupe key per comment and user, so edits notify only newly added mentions. Names, limits and codes are defaults when the project has none, and the owner's or project's existing ones win; tenant filter, parent-access checks and validation at the edge are absolute.
 
 ## Levels
 

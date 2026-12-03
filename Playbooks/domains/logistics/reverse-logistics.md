@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Nothing returns to sellable stock before a person inspects it at the hub; restock on `Received`/`Inspected`, never on pickup or approval.
+- Nothing returns to sellable stock before a person inspects it at the hub; restock only at inspection, never on pickup or approval. When `domains/commerce/returns.md` restocks on its `Received` step, inspection at the hub *is* that step: one guarded update records the condition and the grade and writes one stock movement; never restock in both places.
 - Disposition is one of a fixed list: `Restock`, `Refurbish`, `ReturnToVendor`, `WriteOff`; each writes its stock movement with that reason in the same transaction (`domains/inventory/stock-ledger.md`).
 - Setting the disposition is a guarded update `WHERE "Status" = 'AtHub'`, so a replay or two inspectors cannot restock the same unit twice.
 - The refund decision follows `domains/commerce/returns.md`; inspection only records the condition and evidence the refund rule reads.
@@ -50,7 +50,7 @@
 | Pickup attempt fails twice (customer absent) | Return request stays `Approved`; after the max attempts it is cancelled per the returns policy and the customer notified |
 | Return arrives at a different hub than expected | Accepted at any hub; stock goes to the receiving hub's location; the expected hub's pending record closes |
 | Data at 100×: 50k returning units per day | Units indexed by `(HubId, Status)`; inspection touches one unit and one stock level; the aging report is paginated |
-| Twice / parallel: the inspection "Restock" request is sent twice | Second finds status `Inspected`; returns the same result; stock raised once |
+| Twice / parallel: the inspection "Restock" request is sent twice | The second fails the `AtHub` guard and gets `409 ALREADY_INSPECTED` with the recorded disposition; stock raised once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - Limits are enforced on the server at write time; the UI hiding a button is a convenience, never the guard.
-- `PlanLimits(PlanId, Key, Value)` with `Value` as an integer and `NULL` meaning unlimited; keys are a closed list in code (`MaxUsers`, `MaxBranches`, `MaxProducts`, `MaxStorageMb`).
+- `PlanLimits(PlanId, Key, Value)` with `Value` as an integer and `NULL` meaning unlimited; keys are a closed list in code (`MaxBranches`, `MaxProducts`, `MaxStorageMb`, `MaxInvoicesPerMonth`). Users are seats: how they are counted and the `409 NO_SEATS` code belong to `domains/saas/seats-licensing.md`.
 - The check and the create are atomic: a conditional increment `UPDATE "TenantUsage" SET "Used" = "Used" + 1 WHERE "TenantId" = $1 AND "Key" = $2 AND ("Limit" IS NULL OR "Used" < "Limit") RETURNING`, or `SELECT … FOR UPDATE` on the tenant's usage row before counting (`backend/data/concurrency.md`). Never `COUNT(*)` then `INSERT` without a lock.
-- Over the limit → `402 PLAN_LIMIT_REACHED` (or the project's status for a business rule; `403` and `409` are also common) with `{ Key, Limit, Used }` so the UI can offer an upgrade.
+- Over the limit → `402 PLAN_LIMIT_REACHED` with `{ Key, Limit, Used }` so the UI can offer an upgrade; the project's existing status for a business-rule refusal wins. `backend/reliability/quotas-soft-limits.md` uses the same code and status.
 - Deleting a resource gives the unit back in the same transaction; a soft delete counts as freed only if the owner says deleted rows do not count.
 
 ### Standard — adds
@@ -28,23 +28,23 @@
 - Feature gates (`Feature.Reports`, `Feature.Api`) are boolean entitlements checked by middleware on the route; see `domains/saas/feature-flags.md` for rollout flags, which are a separate concern.
 - `TenantUsage(TenantId, Key, Used)` is the counter; a nightly job recounts from source tables and alerts on drift, correcting it only through the same locked path.
 - Downgrade is allowed with usage above the new limits: the tenant becomes `OverLimit` for those keys, creates for those keys are blocked, reads, edits and deletes keep working, and the UI lists what to remove. Nothing is deleted or disabled automatically unless the owner chose that.
-- What "over limit" blocks for users: existing members keep access; new invites are blocked (`backend/auth/invitations.md`, `domains/saas/seats-licensing.md`).
+- Warnings at 80%/100%, burst above a monthly limit and storage reserved at upload start sit on top of this counter and are owned by `backend/reliability/quotas-soft-limits.md`; this file does not repeat them.
 - Upgrade takes effect immediately after payment confirmation (`domains/billing/proration.md`); the counter's limit is refreshed in the same transaction as the plan change.
 - Bulk operations (imports, duplicate, API batch) check the whole batch against remaining quota before writing: 50 rows with 30 left → reject the batch with the numbers, or apply the first 30 only if the owner prefers partial.
 - Usage is visible to tenant admins ("7 of 10 users"), read from the counter.
 
 ### Advanced — adds
 
-- Periodic limits (`MaxInvoicesPerMonth`) use a counter per `(TenantId, Key, PeriodStart)` with the period in the tenant zone.
-- Soft limits: allowed over by N% with overage billed via metering, hard stop above that.
+- Periodic limits (`MaxInvoicesPerMonth`) use the same counter with a `PeriodKey` column (`2026-11`, the month in the tenant zone; `all` for stock limits), unique on `(TenantId, Key, PeriodKey)`.
+- Going over a limit by a margin, and billing the overage, follows `backend/reliability/quotas-soft-limits.md` and `domains/saas/usage-metering.md`.
 - Plan definitions versioned; tenants grandfathered on an old version keep its limits.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| Limit 10 users, 9 used, two admins add a user at the same second | Conditional increment lets one through; the other gets `402 PLAN_LIMIT_REACHED` with `Used: 10` |
-| Downgrade from 10 to 3 users with 8 active | Downgrade succeeds; tenant `OverLimit` on `MaxUsers`; all 8 keep access; new invites blocked until 3 or fewer |
+| Limit 10 branches, 9 used, two admins add a branch at the same second | Conditional increment lets one through; the other gets `402 PLAN_LIMIT_REACHED` with `Used: 10` |
+| Downgrade from 10 to 3 branches with 8 in use | Downgrade succeeds; tenant `OverLimit` on `MaxBranches`; all 8 stay readable and editable; new branches blocked until 3 or fewer |
 | Import of 500 products with 200 left | Whole import refused before writing, with remaining count, or 200 applied if the owner chose partial |
 | Override for one tenant set to unlimited (`NULL`) | Check passes regardless of plan; usage still counted |
 | Limit lowered on the plan for everyone | Existing tenants above it become `OverLimit`; nothing deleted; announced before |

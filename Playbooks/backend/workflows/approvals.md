@@ -2,7 +2,7 @@
 
 - **Situation:** purchase requests, expense claims, refunds or discounts above a limit, leave requests, payouts that need a manager, "محتاج موافقة المدير", two or three approval levels, an approver on leave who delegates.
 - **Skip when:** one fixed approver, no amount thresholds and no history needed: a status field with a guarded transition is enough (`backend/workflows/state-machines.md`).
-- **Decision:** at submit, the policy in force is turned into `ApprovalSteps` rows for that request; each decision is a guarded update of the current pending step by an eligible approver who is not the requester and who saw the current `SubjectVersion`; a material edit after submit voids every decision and starts a new round. Codes, statuses and table names below are defaults when the project has none; tenant filter, row locks and validation at the edge are absolute.
+- **Decision:** at submit, the policy in force is turned into `ApprovalSteps` rows for that request; each decision is a guarded update of the current pending step by an eligible approver who is not the requester and who saw the current `SubjectVersion`; a material edit after submit voids every decision and starts a new round. Codes, statuses and table names below are defaults when the project has none, and the owner's or project's existing ones win; tenant filter, row locks and validation at the edge are absolute.
 
 ## Levels
 
@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Policy rows per tenant: `ApprovalPolicies(TenantId, Type, MinAmountMinor, Level, ApproverRole)`; the levels for an amount are every row with `MinAmountMinor <= Amount`, ordered by `Level`.
-- Material fields per type (default: amount, currency, lines, payee) are hashed into `SubjectVersion`; editing a material field after submit sets `Round = Round + 1`, rebuilds the steps for the new amount and notifies approvers. Notes and attachments do not reset.
+- Material fields per type (default: amount, currency, lines, payee) are listed in code; editing one after submit increments the integer `SubjectVersion` and sets `Round = Round + 1`, rebuilds the steps for the new amount and notifies approvers. Notes and attachments do not reset.
 - Reject is terminal for the round and needs a reason (validated at the edge); the requester may edit and resubmit, which opens a new round with the old rounds kept.
 - Delegation: `ApprovalDelegations(TenantId, FromUserId, ToUserId, Type, StartsAt, EndsAt)`, resolved at decision time, one hop only (a delegate cannot re-delegate); the step stores `DecidedBy` and `OnBehalfOf`. A delegate who is the requester still cannot approve.
 - Every decision writes an audit entry (`backend/data/audit-log.md`) and an outbox row that notifies the next step's approvers (`domains/messaging/notifications.md`).

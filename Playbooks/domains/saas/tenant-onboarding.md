@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- One transaction: `Users` (or find the existing verified user), `Tenants`, `Memberships(Role = owner)`, and required defaults (roles and permissions, `TenantSettings` with zone `Africa/Cairo`, currency `EGP`, VAT 14% if applicable, numbering sequences). Any failure rolls back all of it.
+- One transaction: `Users` (or find the existing verified user), `Tenants`, `Memberships(Role = owner)`, and required defaults (roles and permissions, `TenantSettings` with zone `Africa/Cairo`, currency `EGP`, the VAT rate from the tax-rate table if the tenant is registered (`domains/billing/vat-egypt.md`), never a literal, numbering sequences). Any failure rolls back all of it.
 - Required defaults are seeded by versioned, idempotent functions keyed by tenant (`backend/data/seeding.md`), the same functions a repair job can re-run.
 - The new tenant's id comes from the server; no client-supplied `TenantId` anywhere in signup.
 - Input validated at the edge: company name length, slug format, email normalised, phone E.164; duplicate email for an existing user → sign in or join flow, not a second user.
@@ -29,7 +29,7 @@
 - Optional sample data is inserted with `IsSample = true` so "remove sample data" deletes exactly those rows and nothing the user created.
 - Email verification required before inviting others or taking payments, not before exploring.
 - External provisioning (subdomain DNS, storage prefix, payment sub-account) runs as jobs after commit, each idempotent and retried; the tenant shows "setting up" for those parts until done (`backend/reliability/background-jobs.md`).
-- Abandoned setup: reminders at 1 and 3 days (jobs with `singletonKey`), stopped when the step completes; unverified tenants with no activity are purged after N days (default 30) by a retention job (`backend/data/data-retention.md`).
+- Abandoned setup: reminders at 1 and 3 days, each a delayed job whose handler re-reads `OnboardingSteps` and exits if the step is complete; unverified tenants with no activity are purged after N days (default 30) by a retention job (`backend/data/data-retention.md`).
 - Signup is rate-limited per IP and per email (`backend/reliability/rate-limit.md`); disposable domains are blocked if the owner wants.
 - A trial starts per `domains/saas/trials.md` in the same transaction if the plan has one.
 

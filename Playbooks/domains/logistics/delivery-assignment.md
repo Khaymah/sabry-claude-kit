@@ -26,7 +26,7 @@
 - `DeliveryAssignments(Id, DeliveryId, DriverId, Status, OfferedAt, AcceptedAt, EndedAt, EndReason)` with a partial unique index on `(DeliveryId) WHERE "EndedAt" IS NULL`: two active assignments for one delivery cannot exist.
 - Reassign in one transaction: end the current assignment with a guarded `UPDATE … WHERE "EndedAt" IS NULL AND "DriverId" = $old`, insert the new one. If the old driver already moved it to `PickedUp`, reassign is `409 DELIVERY_IN_PROGRESS` unless a supervisor forces a handover, which records both drivers.
 - The dispatcher board sends the `Version` it saw; a stale version is `409 EDIT_CONFLICT` with the current state (`backend/data/concurrency.md`).
-- Driver capacity (max open deliveries, max weight or COD cash in hand) is checked with a conditional increment on `Drivers.OpenCount`, never by counting in JS.
+- Driver capacity (max open deliveries, max weight) is checked with a conditional increment on `Drivers.OpenCount`, never by counting in JS; the COD cash limit is checked the same way against expected cash and answers `409 DRIVER_CASH_LIMIT` (`domains/logistics/cod-settlement.md`).
 - Rejecting a job ends the assignment with `EndReason = 'Rejected'` and returns the delivery to `Unassigned` in the same transaction; the same driver is not re-offered it automatically.
 - Notify the driver after commit through the outbox (`domains/messaging/push.md`); a lost push never undoes the assignment.
 
@@ -49,7 +49,7 @@
 | Assignment at 23:55 Cairo on the last day of a shift schedule | Shift validity checked on `timestamptz` against the shift's Cairo window, not the server's UTC date |
 | Data at 100×: 50k open deliveries, 2k drivers | Board reads by index `(TenantId, Status, ZoneId)` with pagination; assignment touches two rows; no full-table scan per assign |
 | Twice / parallel: the driver app retries "accept" after a timeout | The second accept finds the assignment already `Accepted` by this driver and returns 200 with the same state |
-| Capacity 5, two assignments race for the fifth slot | Conditional increment `WHERE "OpenCount" < "MaxOpen"` lets one through; the other gets `409 DRIVER_AT_CAPACITY` |
+| Capacity 5, two assignments race for the fifth slot | Conditional increment `WHERE "OpenCount" < "MaxOpen"` lets one through; the other gets `409 DRIVER_NOT_AVAILABLE` (default code; keep the project's) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -58,7 +58,8 @@ export async function AssignDelivery(TenantId: string, DeliveryId: string, Drive
   return db.transaction(async (Tx) => {
     const [Driver] = await Tx.update(Drivers)
       .set({ OpenCount: sql`${Drivers.OpenCount} + 1` })
-      .where(and(eq(Drivers.Id, DriverId), eq(Drivers.TenantId, TenantId), eq(Drivers.Status, "Active"), lt(Drivers.OpenCount, Drivers.MaxOpen)))
+      .where(and(eq(Drivers.Id, DriverId), eq(Drivers.TenantId, TenantId), eq(Drivers.Status, "Active"), lt(Drivers.OpenCount, Drivers.MaxOpen),
+        sql`EXISTS (SELECT 1 FROM "Shifts" S WHERE S."DriverId" = ${Drivers.Id} AND S."Status" = 'Open')`))
       .returning({ Id: Drivers.Id })
     if (!Driver) throw new AppError("DRIVER_NOT_AVAILABLE", 409)
     const [Delivery] = await Tx.update(Deliveries)
@@ -73,7 +74,7 @@ export async function AssignDelivery(TenantId: string, DeliveryId: string, Drive
 }
 ```
 
-A failed delivery update throws, which rolls back the capacity increment. The partial unique index on active assignments is the second wall if a code path forgets the status guard.
+A failed delivery update throws, which rolls back the capacity increment. `Status = 'Active'` covers documents because the daily job of `domains/logistics/fleet-drivers.md` suspends drivers with expired ones; the open-shift `EXISTS` sits in the same guarded statement. The partial unique index on active assignments is the second wall if a code path forgets the status guard.
 
 Other stacks: the same two conditional updates in one transaction; Prisma `updateMany` and check `count`.
 

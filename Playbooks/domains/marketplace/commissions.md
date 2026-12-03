@@ -18,19 +18,19 @@
 
 - Rates are basis points (`1250` = 12.5%) and fixed fees are minor units (`backend/data/money.md`); no floats.
 - Each order line stores `CommissionBps`, `CommissionFixedMinor`, `CommissionBaseMinor`, `CommissionMinor` and `CommissionRuleId` at checkout; changing a rule never changes an existing line.
-- The commission base is the line's price after its allocated discount share, excluding VAT, unless the owner states another base (`domains/marketplace/multi-vendor-orders.md` allocation); never the list price. Standard refines which discounts count.
+- The commission base is the line's price after its vendor-funded discount share, excluding VAT, unless the owner states another base (`domains/marketplace/multi-vendor-orders.md` allocation); never the list price. A platform coupon with no `FundedBy` flag is platform-funded and does not lower the base (default when the owner has no rule).
 - One rounding rule, in one function: half-up on each line, then sum (`backend/data/money.md`).
 - Commission never exceeds the line's base: `CommissionMinor <= CommissionBaseMinor`, a `CHECK`.
 
 ### Standard — adds
 
-- `CommissionRules(Id, VendorId?, CategoryId?, Bps, FixedMinor, ValidFrom, ValidTo)`; resolution order: vendor + category, vendor, category (nearest ancestor), platform default; overlapping validity for the same key is rejected by an exclusion constraint.
+- `CommissionRules(Id, VendorId?, CategoryId?, Bps, FixedMinor, ValidFrom, ValidTo)`; resolution order: vendor + category, vendor, category (nearest ancestor), platform default; overlapping validity for the same key is rejected by `EXCLUDE USING gist (COALESCE("VendorId", '00000000-0000-0000-0000-000000000000') WITH =, COALESCE("CategoryId", '00000000-0000-0000-0000-000000000000') WITH =, tstzrange("ValidFrom", "ValidTo") WITH &&)` (needs `btree_gist`); on the bare nullable columns two default rules could overlap, because `NULL = NULL` is not true.
 - Rule dates are compared at the order's placement time in `Africa/Cairo`; a promotional rate that ends "on the 31st" ends at the end of that Cairo day.
 - Shipping: no commission on shipping fees unless the owner says so; stored as a separate decision on the rule (`AppliesToShipping`).
-- Discounts: platform-funded discounts do not lower the vendor's commission base (the platform pays them); vendor-funded ones do. The base rule reads `FundedBy` from the allocation.
+- Discounts: platform-funded discounts do not lower the vendor's commission base (the platform pays them); vendor-funded ones do. The base rule reads `FundedBy` from the allocation, treating a missing flag as platform-funded.
 - Refund or cancellation of part of a line: reverse commission = line commission × refunded units ÷ units, by cumulative shares so full refunds reverse exactly the stored commission (same rounding as `domains/commerce/returns.md`).
 - Commission and its reversals are vendor ledger entries (`Kind = 'Commission'`, negative for the vendor) referencing the line (`domains/marketplace/vendor-payouts.md`).
-- VAT on commission (14% where the platform is registered) is its own line on the vendor's monthly commission invoice, not mixed into the commission amount (`domains/billing/vat-egypt.md`).
+- VAT on commission (when the platform is VAT-registered; rate from the dated table in `domains/billing/vat-egypt.md`, confirmed with the owner's accountant) is its own line on the vendor's monthly commission invoice, not mixed into the commission amount.
 - Rule changes are audited with before and after (`backend/data/audit-log.md`); only finance roles edit rules.
 
 ### Advanced — adds
@@ -46,7 +46,7 @@
 | Rate changed from 10% to 12% today; order placed yesterday refunded today | Reversal uses the stored 10% line commission, not 12% |
 | Line 3 units, base 100.00, 12.5% → commission 12.50; refund 1 unit | Reverse 4.16 (cumulative share floor), then 4.17, then 4.17 on the last; total reversed 12.50 exactly |
 | 100% platform coupon on a line | Base stays the pre-discount paid price for platform-funded coupons; vendor still earns; platform bears the cost |
-| Vendor-funded 100% discount | Base zero → commission zero, fixed fee capped at zero by the `CHECK` |
+| Vendor-funded 100% discount | Base zero → commission zero; `LineCommission` caps the fixed fee at the base, and the `CHECK` rejects any path that doesn't |
 | Product moved to another category after the sale | Stored rule on the line unchanged; only new orders use the new category's rate |
 | Two rules overlapping for the same vendor and category | Second insert rejected by the exclusion constraint: `409 RULE_OVERLAP` (default code; keep the project's) |
 | Promotional rate valid until 2026-12-31, order at 23:30 Cairo on the 31st | Promotional rate applies; at 00:00 on 2027-01-01 Cairo the next rule applies |

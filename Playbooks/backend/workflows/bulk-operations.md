@@ -2,7 +2,7 @@
 
 - **Situation:** "select all and archive", bulk delete, bulk assign to a user, bulk status change, apply a price change to the selected products, "select all 12,000 matching the filter", "some of them failed and we don't know which".
 - **Skip when:** all lines must succeed or none (lines of one order, a stocktake): `backend/data/batch-edits.md`. The input is a file: `backend/files/import-export.md`.
-- **Decision:** a bulk action takes explicit ids (up to 1,000, synchronous) or a filter (always a job); every item passes the same authorization and business rule as the single-item endpoint, items succeed or fail independently, and the result lists each failure as `{ Id, Code }`. Limits, codes and response shape are defaults when the project has none; the tenant filter, per-item rules and validation at the edge are absolute.
+- **Decision:** a bulk action takes explicit ids (up to 1,000, synchronous) or a filter (always a job); every item passes the same authorization and business rule as the single-item endpoint, items succeed or fail independently, and the result is `200` with each failure listed as `{ Id, Code }` (never `207`). Limits, codes and response shape are defaults when the project has none, and the owner's or project's existing ones win; the tenant filter, per-item rules and validation at the edge are absolute.
 
 ## Levels
 
@@ -19,7 +19,7 @@
 - Validate at the edge: ids are an array of 1–1,000 valid ids of the project's id type, deduplicated; more → `400 TOO_MANY_ITEMS { Max: 1000 }`; empty → `400`.
 - Every item goes through the same rule as the single endpoint: a set-based guarded statement that repeats its conditions (`WHERE "Id" IN (…) AND "TenantId" = $t AND "Status" IN (…)`), or the single-item function per item. A raw `UPDATE … WHERE "Id" IN (…)` that skips the rule is the bug.
 - Ids of another tenant are reported exactly like missing ids (`NOT_FOUND`); the response never reveals they exist.
-- Response `200 { Succeeded: string[], Failed: [{ Id, Code }] }` even when some or all items fail; `4xx` only when the request itself is invalid.
+- Response `200 { Succeeded: string[], Failed: [{ Id, Code }] }` even when some or all items fail, not `207` (a WebDAV status many clients and proxies do not handle); `4xx` only when the request itself is invalid. A project that already answers bulk calls another way keeps its shape.
 - Bulk delete uses the project's soft delete (`backend/data/soft-delete.md`); an item still referenced fails with `IN_USE`, never a foreign-key `500` for the whole batch.
 
 ### Standard — adds
@@ -27,7 +27,7 @@
 - "Select all by filter": the server counts the filter and returns `{ Count, ConfirmToken }`; the confirm call starts a job. The token binds the filter hash and an upper bound (`MaxId` or `CreatedAt <= StartedAt`) so rows created later are not touched.
 - Jobs: `BulkOperations(Id, TenantId, ActorId, Type, Filter, Status, Total, SucceededCount, FailedCount, LastId, ReportFileId)`; the POST returns `202 { OperationId }`; the client polls progress.
 - Chunks of 500 by keyset on `Id`; each chunk is one transaction that applies the guarded statement, records failures and moves `LastId` and the counters, so a retried chunk resumes after `LastId` and never counts twice.
-- One running operation per tenant and type (`singletonKey`); a second → `409 BULK_IN_PROGRESS { OperationId }`.
+- One running operation per tenant and type: partial unique index `BulkOperations(TenantId, Type) WHERE "Status" IN ('Queued', 'Running', 'Cancelling')`; the insert that hits it → `409 BULK_IN_PROGRESS { OperationId }` of the running one.
 - The actor's permission is re-checked per chunk; revoked → remaining items fail `PERMISSION_REVOKED` and the operation ends `Failed`.
 - Cancel sets `Cancelling`, checked between chunks; completed chunks stay applied and are listed in the report.
 - Rows changed by a bulk delete or archive carry `BulkOperationId`, so one "undo" restores exactly them.

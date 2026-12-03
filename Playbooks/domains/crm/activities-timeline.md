@@ -37,7 +37,7 @@
 ### Advanced — adds
 
 - Many-to-many links (`ActivityLinks(ActivityId, EntityType, EntityId)`) when one meeting covers several deals.
-- Call recordings and attachments as private files with signed URLs (`backend/files/uploads.md`); retention per type (`backend/data/data-retention.md`).
+- Call recordings and attachments as private files with signed URLs (`backend/files/uploads.md`, `backend/files/signed-urls-storage.md`); retention per type (`backend/data/data-retention.md`).
 - Partition or archive activities older than N years when the table passes tens of millions of rows.
 
 ## Edge cases

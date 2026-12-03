@@ -18,7 +18,7 @@
 
 - Every query filters by `TenantId`, set from the export request row, never from a parameter in the download URL (`backend/data/multi-tenancy.md`).
 - Only the tenant owner (or a role with `Tenant.Export`) can request it; staff exports go through the admin console with a reason (`domains/saas/admin-console.md`).
-- The archive is stored privately and delivered by a signed, expiring link (default 7 days) to the requester; the link works only for an authenticated member of that tenant with the permission (`backend/files/uploads.md`).
+- The archive is stored privately; the requester gets an app link (`GET /exports/:Id/download`, valid 7 days by default) that re-checks the signed-in member, tenant and permission, then redirects to a presigned URL that lives minutes (`backend/files/signed-urls-storage.md`).
 - Secrets never leave: password hashes, API key hashes, OAuth tokens, payment tokens, encryption keys and other tenants' data are excluded by an explicit deny list per column.
 - Request, completion and each download are audit rows (`backend/data/audit-log.md`).
 
@@ -30,7 +30,7 @@
 - Files (uploads) are copied by listing the tenant's storage prefix, streamed into the archive or exported as a second archive with a manifest of paths and hashes.
 - `manifest.json`: schema version, export time, tenant id, per table row count and SHA-256 of each file. CSV cells are protected against formula injection and written UTF-8 with BOM if CSV is chosen.
 - Personal data of the tenant's own customers is included (it is the tenant's data) but encrypted columns are decrypted only if the owner allows; otherwise exported masked and documented in the manifest.
-- One export per tenant at a time (`singletonKey = TenantExport:<TenantId>`); a second request returns the running one's status (`backend/reliability/background-jobs.md`).
+- One export per tenant at a time: partial unique index `TenantExports(TenantId) WHERE "Status" IN ('Queued', 'Running')`; a second request returns the running one's id and status (`backend/reliability/background-jobs.md`).
 - Requests are rate-limited (default 3 per day per tenant); archives are deleted after the link expiry by a retention job.
 - Progress (`tables done / total`) stored on the request row; the owner is notified by email when ready (`domains/messaging/notifications.md`).
 
@@ -53,7 +53,7 @@
 | Tenant cancelled and in grace period | Export allowed for owners during grace (`domains/saas/tenant-offboarding.md`) |
 | Old rows with `TenantId` null from before multi-tenancy | Not exported; a data-quality check flags them for fixing |
 | Data at 100×: tenant with 40M rows and 200 GB files | Keyset paging per table, streaming, parts of 2 GB, runs on a worker with its own pool; the request returns `202` immediately |
-| Twice / parallel: the owner clicks "Export" three times | One job (`singletonKey`); the other requests return its status and id |
+| Twice / parallel: the owner clicks "Export" three times | The partial unique index lets one request row in; the other two return its id and status; one job runs |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -102,4 +102,4 @@ export async function ExportTenant(Job: { data: { ExportId: string; TenantId: st
 
 ## Related
 
-`security/personal-data.md` · `backend/files/import-export.md` · `backend/data/multi-tenancy.md` · `domains/saas/tenant-offboarding.md` · `backend/reliability/background-jobs.md`
+`security/personal-data.md` · `backend/files/import-export.md` · `backend/files/signed-urls-storage.md` · `backend/data/multi-tenancy.md` · `domains/saas/tenant-offboarding.md` · `backend/reliability/background-jobs.md`

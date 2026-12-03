@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Reminder jobs are sent with `startAfter = DueAt - Lead` (default 15 minutes) and `singletonKey = Reminder:<TaskId>:<DueAt ISO>` (`backend/reliability/background-jobs.md`). The handler reloads the task and sends only if it is still open and its `DueAt` equals the key's; otherwise it exits.
+- Reminder jobs are sent with `startAfter = DueAt - Lead` (default 15 minutes) and `singletonKey = Reminder:<TaskId>:<DueAt ISO>` on a queue created with `policy: "short"` (pg-boss deduplicates by key only on non-`standard` policies; `backend/reliability/background-jobs.md`). The handler reloads the task and sends only if it is still open and its `DueAt` equals the key's; otherwise it exits.
 - Reschedule and snooze update `DueAt` and enqueue a new job; the old job finds a different `DueAt` and does nothing, so no cancel race matters.
 - Delivery goes through the notification fan-out (`domains/messaging/notifications.md`) with dedupe key `Reminder:<TaskId>:<DueAt>`.
 - Daily agenda: a per-zone schedule sends each rep their list at a local hour (default 08:30), computed per zone, not one UTC cron for everyone.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Rep in Cairo sets "Sunday 11:00"; manager in Dubai views it | Stored as 09:00Z; Cairo sees 11:00, Dubai sees 12:00 |
+| Rep in Cairo sets "Sunday 11:00"; manager in Dubai views it | Stored as 09:00Z (Cairo is UTC+2 in winter); Cairo sees 11:00, Dubai (UTC+4) sees 13:00 |
 | All-day task due "today", it is 23:50 Cairo | Not overdue; at 00:00 Cairo it is overdue, regardless of UTC date |
 | Task rescheduled from 11:00 to 15:00 after the 11:00 job was queued | 10:45 job sees `DueAt` changed and exits; only the 14:45 reminder is sent |
 | Task completed before its reminder | Job sees `CompletedAt` and sends nothing |

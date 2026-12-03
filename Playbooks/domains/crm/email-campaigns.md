@@ -31,7 +31,7 @@
 - Rate per tenant and per provider account (default from `SystemSettings`), so one big campaign does not starve transactional email; transactional uses its own queue.
 - Retries: transient provider errors (`429`, `5xx`, timeout) retry with backoff per batch; permanent rejects (invalid address, suppressed at provider) mark the row `failed` with the reason and are not retried.
 - Bounce and complaint webhooks update the recipient row and the suppression list; a complaint rate above a threshold (default 0.3%) pauses the campaign and alerts.
-- Scheduled sends store `ScheduledAt timestamptz` from a local time and zone (`backend/data/time-zones.md`); a scheduled job starts it once (`singletonKey = Campaign:<Id>`).
+- Scheduled sends store `ScheduledAt timestamptz` from a local time and zone (`backend/data/time-zones.md`); a scheduled job starts it through the guarded `scheduled → sending` transition, so a second start finds no row and does nothing.
 - Template variables are escaped HTML; missing variables use a fallback set in the campaign, never raw `{{FirstName}}`. Arabic templates render RTL (`domains/messaging/email.md`).
 - Stats (sent, delivered, opened, clicked, bounced, unsubscribed) are counts over recipient rows or event tables, not counters incremented from app code.
 
@@ -50,7 +50,7 @@
 | Worker crashes after the provider accepted a batch but before rows were marked | Retry sends with the same idempotency key per row; providers without keys: rows are marked `sending` with the claim time, and stale `sending` rows are reconciled against the provider log before resending |
 | Provider returns `429` on batch 37 of 200 | Batch retried with backoff; earlier batches untouched; campaign stays `sending` |
 | Owner pauses mid-send | Status `paused`; workers check status before each batch and stop; resume continues from pending rows |
-| Campaign scheduled for 10:00 Cairo, server in UTC | Starts at 08:00Z; DST handled by the zone, not a fixed offset |
+| Campaign scheduled for 10:00 Cairo, server in UTC | Starts at 08:00Z in winter and 07:00Z in summer (Egypt has DST again since 2023); the zone decides, never a fixed offset |
 | Contact deleted or anonymised after the snapshot | Re-check per batch skips them; no email to an erased person |
 | Old contacts with no consent recorded | Treated as not consented for marketing until the owner imports consent with a source; they are excluded and counted |
 | Data at 100×: 1M recipients | Snapshot is one `INSERT … SELECT` in batches; sending is many parallel claim-and-send jobs; stats come from indexed recipient statuses `(CampaignId, Status)` |

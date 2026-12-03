@@ -28,11 +28,11 @@
 - `OccurredAt` comes from the device but is clamped: more than 5 minutes in the future → set to `ReceivedAt`; older than the delivery's creation → rejected as `400`. Both times are stored.
 - History and the tracking page sort by `OccurredAt`, then `ReceivedAt`; the UI shows Cairo local time (`backend/data/time-zones.md`).
 - The customer tracking link uses an unguessable token per delivery, expires N days after a final state, and never shows the driver's phone or exact location after delivery.
-- Side effects of a status (notify customer, settle COD, release stock) go through an outbox row written in the same transaction, keyed by `(DeliveryId, Status)` so a replay never notifies twice.
+- Side effects of a status (notify customer, settle COD, release stock) go through an outbox row written in the same transaction, keyed by the event that changed the status (`DeliveryId:Status:EventId`), so a replay never notifies twice and a legitimate second attempt (`Failed → OutForDelivery`) still notifies.
 
 ### Advanced — adds
 
-- Location pings go to a separate `DriverLocations` table (time-partitioned, kept 30 days), never into `DeliveryEvents`.
+- Location pings go to the `LocationPoints` table of `mobile/background-location.md` (time-partitioned, kept 30 days), never into `DeliveryEvents`.
 - `Arrived` can be set by a geofence (within 150 m of the drop point); the driver still confirms `Delivered` with proof (`domains/logistics/proof-of-delivery.md`).
 - SLA: a job flags deliveries whose `PromisedBy` passed without a final state; flags are rows, cleared by the final event.
 
@@ -45,7 +45,7 @@
 | `Failed` then a second attempt the next day | `Failed → OutForDelivery` is allowed by the table; the attempt counter increases; status rank resets only through this explicit transition |
 | Event for a delivery already `Cancelled` | `409 DELIVERY_FINAL` (default code; keep the project's) with the final state; nothing is written and the driver app drops the job |
 | Device clock 2 hours ahead | `OccurredAt` clamped to `ReceivedAt`; both kept; reports use the clamped value |
-| Driver posts an event for a delivery reassigned to someone else | `403`; event not applied |
+| Driver posts an event for a delivery reassigned to someone else | `404` (the delivery is not theirs, `backend/auth/rbac.md`); event not applied |
 | Admin corrects a wrongly `Delivered` delivery | Explicit `CorrectStatus` with a reason and role check; new event row, old one kept |
 | Delivered at 00:10 Cairo time, reported in "yesterday's" deliveries | Day bucket by `OccurredAt` in `Africa/Cairo`; it belongs to the new day |
 | Data at 100×: 20M events | Index `(DeliveryId, OccurredAt)`; partition by month; the current status is a column, never recomputed from history on read |

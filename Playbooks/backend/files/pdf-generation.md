@@ -2,7 +2,7 @@
 
 - **Situation:** invoices, receipts, quotations, certificates, reports and statements as PDF; "Arabic letters come out disconnected or reversed", numbers and English codes jumping around inside Arabic text, PDFs that take long and block the server, "the old invoice changed after we edited the template".
 - **Skip when:** the provider already renders the document (the ETA e-invoice portal's own PDF, a payment receipt from the gateway), or users only need the browser's print of a page.
-- **Decision:** render HTML templates with headless Chromium (Playwright) in a background job, with fonts embedded from local files, JavaScript off and all network blocked; the PDF is stored in private storage under a key derived from the template version and the data hash, and an issued document (invoice, receipt) is generated once and never re-rendered with a newer template. Library, fonts and limits are defaults when the project has none; escaping, network blocking and the tenant filter are absolute.
+- **Decision:** render HTML templates with headless Chromium (Playwright) in a background job, with fonts embedded from local files, JavaScript off and all network blocked; the PDF is stored in private storage under a key derived from the template version and the data hash, and an issued document (invoice, receipt) is generated once and never re-rendered with a newer template. Library, fonts and limits are defaults when the project has none, and the owner's or project's existing ones win; escaping, network blocking and the tenant filter are absolute.
 
 ## Levels
 
@@ -53,7 +53,7 @@
 | Amount `1234567` piasters on an `ar-EG` invoice | Formatted from the integer as 12,345.67 EGP in Arabic-Indic digits with Arabic separators (or Latin digits if the owner chose them); never a float conversion |
 | Another tenant's `DocumentId` | `404` |
 | Data at 100×: 10k invoices at month-end close | Jobs queued with bounded concurrency per worker, one browser per worker, stored by hash; the web process is never involved |
-| Twice / parallel: two requests for the same invoice PDF at once | `singletonKey` on `(Kind, EntityId, TemplateVersion, DataHash)` and the unique row: one render, both get the same file |
+| Twice / parallel: two requests for the same invoice PDF at once | The unique `Documents` row lets one insert win; the other reads the existing row; the render job is keyed by `DocumentId` and exits when `Status` is already `Ready`: one render, both get the same file |
 
 ## Example — Standard, Bun + Playwright
 

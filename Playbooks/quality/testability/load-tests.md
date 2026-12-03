@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Database almost empty | The pre-run row-count check fails the test; results from an empty database are never reported |
-| All virtual users log in as one account | Rejected by review; per-VU accounts from a pool |
+| All virtual users log in as one account, or send only short Latin test strings | Rejected by review; per-VU accounts from a pool, and the request pool includes Arabic text and maximum-length fields |
 | p95 within budget, p99 at 10 s on checkout | Fails: checkout has a p99 budget |
 | Our own rate limiter returns `429` | Counted separately and fixed in configuration, not reported as capacity |
 | Provider stub answers in 1 ms | Invalid: stubs carry latency and timeouts, so connection pools and timeouts are exercised |
@@ -53,7 +53,6 @@
 | Soak: memory grows 50 MB an hour | Fails as a leak (`quality/performance/memory.md`) |
 | DB pool wait time above zero at peak | Investigate queries and pool size before adding instances (`quality/performance/query-performance.md`) |
 | Cold cache right after a deploy | A separate first-minute scenario with empty caches |
-| Arabic text and maximum-length fields | Part of the request pool, since validation and indexes behave differently |
 | Old rows: years of history in large tenants | Seeded, so list and report endpoints are measured with real index depth |
 | Data at 100×: future growth run | Seeded to 100× today's volume; query plans compared with the 1× run; any seq scan on a hot path fails review |
 | Twice / parallel: the script retries a timed-out order with the same idempotency key | One order per key after the run; duplicates fail the test |

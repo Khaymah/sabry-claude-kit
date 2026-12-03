@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Eligibility on the server: the order line belongs to the caller, in this tenant, and its vendor order is `Delivered` (not just paid); otherwise `403 REVIEW_NOT_ALLOWED` (default code; keep the project's).
+- Eligibility on the server: an order line that is not the caller's in this tenant is `404` (`backend/auth/rbac.md`); the caller's own line whose vendor order is not `Delivered` (only paid or shipped) is `403 REVIEW_NOT_ALLOWED` (default code; keep the project's).
 - Unique `(OrderLineId)` on reviews: one review per purchased line; buying the same product twice allows two reviews, each tied to its line.
 - `Rating` is an integer 1–5 with a `CHECK`; text length limits validated at the edge; rendered as text, never HTML.
 - `Products.RatingSum` and `RatingCount` change only by relative updates in the review's transaction: insert `+r, +1`; edit `+(new−old), 0`; hide or delete `−r, −1`. Never recompute and overwrite from the app.
@@ -59,10 +59,11 @@
 export async function CreateReview(TenantId: string, UserId: string, OrderLineId: string, Rating: number, Text: string) {
   if (!Number.isInteger(Rating) || Rating < 1 || Rating > 5) throw new AppError("INVALID_RATING", 400)
   return db.transaction(async (Tx) => {
-    const [Line] = await Tx.select({ ProductId: OrderLines.ProductId, DeliveredAt: VendorOrders.DeliveredAt })
+    const [Line] = await Tx.select({ ProductId: OrderLines.ProductId, Status: VendorOrders.Status })
       .from(OrderLines).innerJoin(VendorOrders, eq(VendorOrders.Id, OrderLines.VendorOrderId)).innerJoin(Orders, eq(Orders.Id, VendorOrders.OrderId))
-      .where(and(eq(OrderLines.Id, OrderLineId), eq(Orders.TenantId, TenantId), eq(Orders.UserId, UserId), eq(VendorOrders.Status, "Delivered")))
-    if (!Line) throw new AppError("REVIEW_NOT_ALLOWED", 403)
+      .where(and(eq(OrderLines.Id, OrderLineId), eq(Orders.TenantId, TenantId), eq(Orders.UserId, UserId)))
+    if (!Line) throw new AppError("ORDER_LINE_NOT_FOUND", 404)
+    if (Line.Status !== "Delivered") throw new AppError("REVIEW_NOT_ALLOWED", 403)
     const Status = NeedsModeration(Text) ? "Pending" : "Published"
     const [Review] = await Tx.insert(Reviews).values({ TenantId, UserId, OrderLineId, ProductId: Line.ProductId, Rating, Text, Status })
       .onConflictDoNothing({ target: Reviews.OrderLineId }).returning()
@@ -85,7 +86,7 @@ Other stacks: the same relative counter updates; Laravel `increment` in the same
 
 ## Verify
 
-- [ ] `[M]` A customer cannot review a product they did not receive (403), nor review one order line twice (409).
+- [ ] `[M]` A customer cannot review someone else's order line (404), a line not yet delivered (403), nor one order line twice (409).
 - [ ] `[M]` After 100 parallel reviews and 20 hides, `RatingSum` and `RatingCount` equal the sums over published rows.
 - [ ] `[S]` Editing 5 → 2 changes the sum by −3 and leaves the count.
 - [ ] `[S]` A review held for moderation does not change the average until approved.

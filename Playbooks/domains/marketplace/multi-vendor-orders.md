@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Platform coupon on the cart: allocated to vendor orders proportionally to their subtotals with the remainder on the last (`Allocate` in `backend/data/money.md`), then to lines inside each vendor order. Stored, never recomputed.
+- Platform coupon on the cart: allocated to vendor orders proportionally to their subtotals with the remainder on the last (`Allocate` in `backend/data/money.md`), then to lines inside each vendor order. Stored, never recomputed. It lowers what the customer pays, not the vendor's earnings or commission base: platform-funded unless flagged otherwise (`domains/marketplace/commissions.md`).
 - Shipping is per vendor order (each ships separately), priced at checkout (`domains/commerce/shipping.md` or `domains/logistics/zones-pricing.md`); free-shipping thresholds apply per vendor unless the owner says per cart.
 - Partial cancellation (a line or a whole vendor order) is a guarded update on that vendor order's status; the refund is that part's stored paid amount (`domains/commerce/returns.md` share rules) against the one payment, capped by what is still refundable.
 - A vendor cancelling an accepted order is recorded with a reason and counts toward the vendor's cancellation rate.

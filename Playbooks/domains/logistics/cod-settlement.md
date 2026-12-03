@@ -20,7 +20,7 @@
 - The amount to collect is `Deliveries.CodAmountMinor` set by the server at booking; the driver app confirms the collected amount, it never sets what was due.
 - Collection inserts `DriverCashEntries(DriverId, Kind = 'Collected', AmountMinor, DeliveryId)` in the same transaction as `Delivered`, with unique `(DeliveryId, Kind)` so a retried delivery call never counts the cash twice.
 - The driver's cash in hand is the cached `Drivers.CashInHandMinor`, changed only by relative updates in the same transaction as its entry (`backend/data/money.md` Advanced).
-- Entries are never updated or deleted; a mistake is a reversing entry with a reason and the actor (`backend/data/audit-log.md`).
+- Entries are never deleted and their amount, kind and driver never change; a mistake is a reversing entry with a reason and the actor (`backend/data/audit-log.md`). The only update allowed is stamping `HandoverId` once on a `Collected` entry, guarded by `WHERE "HandoverId" IS NULL`.
 
 ### Standard — adds
 
@@ -85,7 +85,7 @@ Other stacks: any ledger works; keep the unique `(DeliveryId, Kind)` and the gua
 ## Verify
 
 - [ ] `[M]` Replaying the `Delivered` call three times leaves one `Collected` entry.
-- [ ] `[M]` No code path updates or deletes a `DriverCashEntries` row.
+- [ ] `[M]` No code path deletes a `DriverCashEntries` row or updates anything but a null `HandoverId`.
 - [ ] `[S]` Counted 50.00 short gives one `Shortage` entry of −5000 and an open receivable.
 - [ ] `[S]` Two parallel confirms of one handover create one set of entries.
 - [ ] `[A]` The nightly check finds zero drivers whose entry sum differs from cash in hand.

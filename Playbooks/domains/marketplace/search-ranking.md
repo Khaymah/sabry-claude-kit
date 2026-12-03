@@ -26,7 +26,7 @@
 - Score = `Relevance × (1 + Σ bounded boosts)`, each boost capped (e.g. rating ≤ +0.3, sales velocity ≤ +0.3, vendor quality ≤ +0.2, fresh listing ≤ +0.1); weights stored in a `RankingVersions` row, never scattered in code.
 - Rating boost uses the Bayesian score from `domains/marketplace/reviews-ratings.md`, so few reviews don't dominate; sales velocity uses the last 30 days, log-scaled, so one viral product doesn't bury a category.
 - Vendor quality boost (low cancellation and dispute rates, on-time shipping) and penalty for vendors with high dispute rates (`domains/marketplace/disputes.md`).
-- Arabic synonyms and Egyptian variants are a stored table applied to the query (`موبايل`↔`جوال`↔`تليفون`, `لاب`↔`لابتوب`), and Franco/English transliteration pairs (`ايفون`↔`iphone`, `سامسونج`↔`samsung`); maintained by staff, versioned, tested.
+- Arabic synonyms and Egyptian variants are a stored table applied to the query (`موبايل`↔`جوال`↔`تليفون`, `لاب`↔`لابتوب`), plus brand transliteration pairs (`ايفون`↔`iphone`, `سامسونج`↔`samsung`) and Franco-Arabic spellings (Arabic in Latin letters and digits: `sama3a`↔`سماعة`, `shanta`↔`شنطة`); maintained by staff, versioned, tested.
 - Sponsored: a separate query of eligible campaigns that match the query, at most K results (default 2 per page) in fixed positions (1 and 5), each labelled `Sponsored` in the response; a listing that appears sponsored is not repeated in the organic list on the same page.
 - Sponsored clicks charge the campaign budget idempotently per `(ImpressionId)`; budgets are decremented by a guarded update `WHERE "RemainingMinor" >= $cost`; an exhausted campaign stops showing on the next query.
 - Ranking changes ship as a new version with a test set of real queries and expected top results (Arabic, English, Franco, misspellings); a version that drops a must-have result fails the test.
@@ -68,13 +68,13 @@ export async function SearchListings(TenantId: string, Query: string, Cursor: TC
     FROM "Listings" L JOIN "RankSignals" S ON S."ListingId" = L."Id" JOIN "Vendors" Vd ON Vd."Id" = L."VendorId"
     WHERE L."TenantId" = ${TenantId} AND L."Status" = 'Live' AND Vd."Status" = 'Approved'
       AND L."SearchText" % ${Terms}
-      AND (${Cursor === null} OR (L."InStock"::int, ${Score}, L."Id") < (${Cursor?.InStock ?? 0}, ${Cursor?.Score ?? 0}, ${Cursor?.Id ?? ""}::uuid))
+      ${Cursor ? sql`AND (L."InStock"::int, ${Score}, L."Id") < (${Cursor.InStock}, ${Cursor.Score}::float8, ${Cursor.Id}::uuid)` : sql``}
     ORDER BY "InStock" DESC, "Score" DESC, L."Id" DESC
     LIMIT 20`)
 }
 ```
 
-Weights and caps come from the active `RankingVersions` row, so a ranking change is data plus a test run, not a deploy. Sponsored results come from a separate query and are merged into fixed slots by the handler.
+The cursor condition is added only when a cursor exists (an empty id cast to `uuid` would fail), and the cursor carries the score exactly as the database returned it. Weights and caps come from the active `RankingVersions` row, so a ranking change is data plus a test run, not a deploy. Sponsored results come from a separate query and are merged into fixed slots by the handler.
 
 Other stacks: on Meilisearch or Typesense, eligibility is a filter, boosts are stored numeric fields in custom ranking rules, and sponsored stays a separate query.
 

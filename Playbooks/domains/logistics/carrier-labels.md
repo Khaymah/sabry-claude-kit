@@ -18,7 +18,7 @@
 
 - Commit `Shipments(Id, OrderId, Carrier, Status = 'Requested')` before the outbound call; never call the carrier inside the database transaction (`backend/reliability/outbound-calls.md`).
 - One active shipment per order package: partial unique index `(PackageId) WHERE "Status" NOT IN ('Cancelled', 'Failed')`.
-- Send our `Shipments.Id` as the carrier's reference or idempotency field; store the carrier's tracking number in a unique `(Carrier, TrackingNumber)` column.
+- Send our `Shipments.Id` as the carrier's reference or idempotency field (an order with several packages has several shipments, so it replaces the `OrderId` reference of `domains/commerce/shipping.md`; a project that already sends `OrderId` with one shipment per order keeps it); store the carrier's tracking number in a unique `(Carrier, TrackingNumber)` column.
 - Label files are fetched once and stored in private storage (`backend/files/uploads.md`); reprints serve the stored file, they never create a new label.
 - Carrier API keys live in secrets per tenant (`security/secrets.md`), never in the shipment row or logs.
 
@@ -52,7 +52,7 @@
 | Webhook arrives before our job stored the tracking number | Event stored as orphan by tracking number; matched when the job writes it (`domains/commerce/shipping.md`) |
 | Carrier down for an hour during a sale | Jobs back off; with Advanced failover, unpicked shipments switch carrier only if no label exists at the first |
 | Data at 100×: 50k labels in a morning run | Jobs with concurrency below the carrier's rate limit; run progress from counts, never one request creating all labels |
-| Twice / parallel: two workers pick up the same create job after a crash | `singletonKey` plus a guarded `UPDATE … WHERE "Status" = 'Requested'` to `Creating`; the second worker exits |
+| Twice / parallel: the create job runs again after a worker crash, or is enqueued twice | `singletonKey = ShipmentId` keeps one job active; the rerun finds `Creating`, looks the reference up at the carrier first, and adopts the label if it exists |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

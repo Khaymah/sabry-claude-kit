@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Categories are a catalog in code: `{ Key, Mandatory, Urgent, Marketing, Defaults: { InApp, Push, Email, Sms } }`. A preference for an unknown category or channel → `400`.
+- Categories are a catalog in code: `{ Key, Mandatory, Required: TChannel[], Urgent, Marketing, Defaults: { InApp, Push, Email, Sms } }`. A preference for an unknown category or channel → `400`.
 - Mandatory categories (security alerts, password and OTP, legal and billing notices: the owner confirms the list) ignore user settings for the channels the catalog marks required; the API rejects turning them off with `400 PREFERENCE_LOCKED`, and the screen shows them disabled.
 - Only overrides are stored; a missing row means the default. A new category added later therefore gets its default for every user with no migration.
 - The `UserId` comes from the session; a settings call never takes a user id from the body (admins use a separate audited endpoint).

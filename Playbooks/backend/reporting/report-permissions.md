@@ -26,8 +26,9 @@
 
 ### Standard — adds
 
-- People-level aggregates (salary, commission, absence, performance score): groups below k people (default k = 5 when the owner has none) show "<5" and no value; if exactly one cell in a breakdown is suppressed, the next smallest is suppressed too, so the total can't reveal it.
+- People-level aggregates (salary, commission, absence, performance score): groups below k people (default k = 5 when the owner or the client's HR policy has none) show `<k` ("<5") and no value; if exactly one cell in a breakdown is suppressed, the next smallest is suppressed too, so the total can't reveal it.
 - The k rule applies to the filtered result, so narrowing filters (branch + role + month) can't isolate one person.
+- People-level reports offer fixed dimensions only (department, branch, role, month); no employee-id filter or "exclude person" option, because two results that each pass k can still be subtracted to reveal one person.
 - A benchmark next to a scoped figure ("company average") is a separate precomputed aggregate behind its own permission (`Reports.Benchmark.View`), with no breakdown by other branches.
 - Rankings across the company show only the caller's position ("3rd of 12 branches") unless the caller may see all branches.
 - "Others" in a pie or top-N chart is computed inside the caller's scope.
@@ -54,7 +55,7 @@
 | User's scope changed while a long report is running | That run uses the scope at its start; the next request uses the new scope (scope version bump) |
 | Old rows: reports cached before column permissions existed | Cache key version bumped on deploy so old entries are never served |
 | Data at 100×: user with 300 of 500 branches | Scope applied by a join on `UserScopes`, not a 300-item `IN` list; suppression runs on the grouped result, not per row |
-| Twice / parallel: two requests differing only by one excluded person (differencing) | Both pass the k rule on their own result or are suppressed; neither returns a value for a group under k |
+| Twice / parallel: two requests whose groups differ by one person (differencing) | Not possible through the API: people reports have no person-level filter; each fixed group is checked against k on its own |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -91,7 +92,7 @@ app.get("/reports/products", Require("Reports.Products.View"), async (c) => {
 })
 ```
 
-The response shaper for suppressed groups returns only the group key and `"<5"`, never the value. Other stacks: a Laravel API Resource with `$this->when($user->can('Reports.ViewCost'), …)`; a BI tool's row-level security plus column-level permissions.
+The response shaper for suppressed groups returns only the group key and `"<k"` (`"<5"` by default), never the value. Other stacks: a Laravel API Resource with `$this->when($user->can('Reports.ViewCost'), …)`; a BI tool's row-level security plus column-level permissions.
 
 ## Verify
 

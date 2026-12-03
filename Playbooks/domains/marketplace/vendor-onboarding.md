@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `VendorDocuments(VendorId, Type, FileId, Number, ExpiresOn, Version, Status, ReviewedBy, Reason)`; re-upload creates a new version; the vendor can be approved only when every required type has an `Approved` version that is unexpired.
-- Required documents depend on vendor type (individual, sole proprietorship, company) and are configuration; Egypt defaults: national ID, commercial register (سجل تجاري), tax card (بطاقة ضريبية), and VAT registration when applicable.
+- Required documents depend on vendor type (individual, sole proprietorship, company) and are configuration rows with an effective date, never code. Usual Egypt starting list, to confirm with the owner's lawyer or accountant before go-live: national ID, commercial register (سجل تجاري), tax card (بطاقة ضريبية), and VAT registration when applicable.
 - Reviewers cannot review a vendor they created or are linked to; approval of high-risk categories needs a second reviewer (`backend/auth/rbac.md`).
 - `ChangesRequested` lists the exact documents or fields to fix; re-submission returns the vendor to `Submitted` and only the changed items need review again.
 - After approval, edits to legal name, tax number, or bank details create a pending change that needs review; the approved values stay in force until then. Bank details follow the cooling period of `domains/fintech/payouts.md`.

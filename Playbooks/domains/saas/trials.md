@@ -27,9 +27,9 @@
 - End-of-trial job runs often (default every 15 minutes), selects `trialing` rows past `TrialEndsAt` with `FOR UPDATE SKIP LOCKED`, and converts or expires each in its own transaction.
 - With a card on file: conversion charges the first period through the billing run, idempotent per `(SubscriptionId, PeriodStart)` (`domains/billing/subscriptions.md`); a failed charge moves to `past_due` and dunning (`domains/billing/dunning.md`), not to `expired`.
 - Without a card: `expired`, read-only, upgrade prompt. "Pay now" during the trial ends the trial immediately and starts the paid period from now unless the owner chose "keep the free days".
-- Reminders at fixed offsets (default 7, 3 and 1 day before, plus at expiry) as jobs with `singletonKey = TrialReminder:<SubId>:<Offset>`; the handler re-reads `TrialEndsAt` and skips if it changed or the tenant converted.
+- Reminders at fixed offsets (default 7, 3 and 1 day before, plus at expiry) as delayed jobs carrying the `TrialEndsAt` they were made for, deduplicated by `singletonKey = TrialReminder:<SubId>:<Offset>:<TrialEndsAt ISO>` on a queue created with `policy: "short"` (pg-boss ignores the key on `standard` queues); the handler re-reads `TrialEndsAt` and skips if it changed or the tenant converted.
 - Extension: staff with `Trials.Extend` set a new `TrialEndsAt` later than the current one, with a reason; capped (default total 60 days); audited (`backend/data/audit-log.md`). Extending an `expired` trial reactivates it to `trialing`.
-- Abuse: one trial per verified email domain for business plans only if the owner wants it; at least one trial per normalised email (Gmail dots and `+tags` removed) and per verified phone (`TrialClaims` with unique keys). Disposable-email domains blocked from trials.
+- Abuse: one trial per verified email domain for business plans only if the owner wants it; at most one trial per normalised email (Gmail dots and `+tags` removed) and per verified phone (`TrialClaims` with unique keys). Disposable-email domains blocked from trials.
 - Plan change during trial changes the plan, not the trial end.
 
 ### Advanced — adds

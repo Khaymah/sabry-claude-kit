@@ -17,18 +17,20 @@
 ### Minimum — always, never cut
 
 - Never grant from the client's "purchase succeeded" callback; grant only after server verification.
-- `StorePurchases` unique on `(Store, TransactionId)` (Apple `transactionId`, Google `orderId` or the purchase token); a second report of the same purchase is a no-op that returns the current entitlements.
+- `StorePurchases` unique on `(Store, TransactionId)`: Apple `transactionId` (each renewal has its own; `originalTransactionId` links them); Google `orderId` (renewals get `..0`, `..1` suffixes), or the `purchaseToken` when there is no `orderId` (promo codes). A second report of the same purchase is a no-op that returns the current entitlements.
 - Purchases are bound to our user: Apple `appAccountToken` and Google `obfuscatedExternalAccountId` set to the user's UUID at purchase; a verified purchase whose token names another user is not granted (`409`) and is logged.
-- Product ids map to entitlements in a server-side allow-list; unknown products are rejected (`422`); the price paid is read from the store data, never from the client.
+- Product ids map to entitlements in a server-side allow-list; unknown products are rejected (`422`); the price recorded comes from store data (Apple's signed transaction `price` in milli-units plus `currency`; Google from the Play order or the product's configured price), never from the client.
+- Verification uses the current APIs: Apple App Store Server API with the StoreKit 2 signed transaction (the legacy `verifyReceipt` endpoint is deprecated); Google Play Developer API `purchases.products` for one-time products and `purchases.subscriptionsv2` for subscriptions.
 - Google purchases are acknowledged by the server after granting (unacknowledged purchases are refunded after 3 days); Apple transactions are finished by the app only after the server answers.
-- Store notifications are verified (Apple JWS certificate chain; Google Pub/Sub push with its OIDC token) and deduplicated by notification id (`backend/reliability/idempotency.md`), then processed in a job.
-- Amounts are stored in minor units with the currency (`backend/data/money.md`); Google micros convert with the currency exponent (EGP: `priceAmountMicros / 10_000`).
+- Store notifications are verified (Apple App Store Server Notifications V2: the `signedPayload` JWS and its certificate chain; Google RTDN: a Pub/Sub push subscription with its OIDC token checked) and deduplicated (`notificationUUID` for Apple, the Pub/Sub `messageId` for Google; `backend/reliability/idempotency.md`), then processed in a job.
+- A Google RTDN carries only the purchase token and a notification type: the job always fetches the current state from the Play Developer API before changing an entitlement. Apple V2 payloads carry signed transaction and renewal info, verified like any signed transaction.
+- Amounts are stored in minor units with the currency (`backend/data/money.md`), converted with the currency exponent: Google micros for EGP `priceAmountMicros / 10_000n`, Apple milli-units for EGP `price / 10n`.
 
 ### Standard — adds
 
 - `Entitlements (TenantId, UserId, Key, Source, SourcePurchaseId, ExpiresAt, Status)` derived from purchases; the app reads `GET /me/entitlements` and never decides access from local receipts alone.
 - Subscriptions follow notifications (renewed, grace period, billing retry, expired, revoked) plus a daily job that re-checks subscriptions expiring within 48 hours, because notifications can be lost.
-- Refunds and revocations remove the entitlement; refunded consumables already spent become a negative adjustment on the user's credit ledger and flag the account (default when the owner has no rule).
+- Refunds and revocations (Apple `REFUND` / `REVOKE` notifications; Google `voidedPurchaseNotification` or the Voided Purchases API) remove the entitlement; refunded consumables already spent become a negative adjustment on the user's credit ledger and flag the account (default when the owner has no rule).
 - Consumables credit a ledger entry with the purchase id as a unique reference, so a replay never credits twice.
 - Restore purchases re-verifies current transactions; an entitlement stays with the account in `appAccountToken`, and restoring on another account shows "purchased by another account" unless the owner allows transfer.
 - Environment comes from the signed payload: sandbox purchases (App Review uses sandbox against production servers) are granted only to the tester's account and excluded from revenue reports.
@@ -52,7 +54,7 @@
 | Renewal notification lost | Daily re-check finds the new expiry; access never lapses for a paying user |
 | App Review buys in sandbox on the production server | Verified against the sandbox environment, granted to the review account, excluded from revenue |
 | Forged receipt from a modified app | Store verification fails; `422`, nothing granted |
-| Upgrade from monthly to yearly mid-period | Store handles proration; our entitlement updates from the notification |
+| Upgrade from monthly to yearly mid-period | Store handles proration; our entitlement updates from the notification; on Google the new purchase token carries `linkedPurchaseToken`, and the entitlement of the old token is ended, not doubled |
 | Old rows: purchases verified with the legacy `verifyReceipt` API | Kept as is; new verifications use the App Store Server API; `originalTransactionId` links them |
 | Data at 100×: renewal day with 100k notifications | Queued as jobs, deduplicated by notification id, processed within provider retry windows |
 | Twice / parallel: user taps "restore" twice | Both verify the same transactions; unique keys keep one row each; same entitlements returned |
@@ -78,14 +80,14 @@ App.post("/iap/verify", RequireAuth, async (C) => {
     if (Row) await GrantEntitlement(Tx, User, Product, Row.Id)
     return Row
   })
-  if (Granted && Purchase.Store === "Google" && !Purchase.Acknowledged) {
-    await Boss.send("AcknowledgeGooglePurchase", { StorePurchaseId: Granted.Id }, { retryLimit: 10, retryBackoff: true })
+  if (Purchase.Store === "Google" && !Purchase.Acknowledged) {
+    await Boss.send("AcknowledgeGooglePurchase", { TransactionId: Purchase.TransactionId }, { singletonKey: `Ack:${Purchase.TransactionId}`, retryLimit: 10, retryBackoff: true })
   }
   return C.json({ Data: await GetEntitlements(User.TenantId, User.Id) })
 })
 ```
 
-`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted.
+`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted. The acknowledge job is enqueued even on a replay (`Granted` empty), so a crash between the grant and the enqueue is repaired by the app's next report.
 
 Other stacks: RevenueCat or Adapty can own verification and notifications; then our server consumes their signed webhooks with the same unique keys and entitlement table.
 

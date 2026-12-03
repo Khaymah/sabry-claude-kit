@@ -2,7 +2,7 @@
 
 - **Situation:** "notify our customer's system when an order is paid", tenants register a webhook URL, integrations with a client's ERP, Zapier-style triggers, "the client says they never got the webhook", a customer's endpoint down for days.
 - **Skip when:** we only receive webhooks from providers (`backend/reliability/outbound-calls.md`, `backend/reliability/idempotency.md`), or a single internal consumer that can read our database or queue.
-- **Decision:** each event is written to an outbox in the business transaction and fanned out to one `WebhookDeliveries` row per subscribed endpoint; a job POSTs it signed with HMAC-SHA256 over `id.timestamp.body` (Standard Webhooks headers), retries with exponential backoff for about three days, and disables an endpoint that keeps failing, with the tenant told. Header names, schedule and limits are defaults when the project has none; tenant isolation, SSRF checks and per-endpoint secrets are absolute.
+- **Decision:** each event is written to an outbox in the business transaction and fanned out to one `WebhookDeliveries` row per subscribed endpoint; a job POSTs it signed with HMAC-SHA256 over `id.timestamp.body` (Standard Webhooks headers), retries with exponential backoff for about three days, and disables an endpoint that keeps failing, with the tenant told. Header names, schedule and limits are defaults when the project has none, and the owner's or project's existing ones win; tenant isolation, SSRF checks and per-endpoint secrets are absolute.
 
 ## Levels
 
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Retry schedule with jitter: 30 s, 2 min, 10 min, 1 h, 6 h, 24 h, 24 h (about three days); `Retry-After` from `429`/`503` is honoured within the schedule; `410 Gone` disables the endpoint at once.
+- Retry schedule with jitter: 30 s, 2 min, 10 min, 1 h, 6 h, 24 h, 24 h, 24 h (about three days); `Retry-After` from `429`/`503` is honoured within the schedule; `410 Gone` disables the endpoint at once.
 - `WebhookDeliveries(Id, EndpointId, EventId, Attempt, Status, ResponseCode, ResponseBodySnippet, DurationMs, NextAttemptAt)`, unique `(EndpointId, EventId)`; the tenant sees the last 30 days and can resend one delivery.
 - An endpoint failing every delivery for 5 days (or 100 consecutive failures) becomes `Disabled` and the tenant admin is emailed; re-enabling offers to resend the failed events of the last 3 days.
 - Secret rotation: a new secret is added, both are used to sign (two `v1,` values in the header) for 24 hours, then the old one is dropped.

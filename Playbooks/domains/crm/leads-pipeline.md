@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Every stage or owner change inserts `LeadStageHistory(LeadId, FromStageId, ToStageId, FromOwnerId, ToOwnerId, ChangedBy, ChangedAt)` in the same transaction. Time-in-stage is computed from consecutive history rows, never from `UpdatedAt`.
-- Round-robin: `AssignmentCursors(TenantId, TeamId, LastAssignedAt per member)`; pick the eligible member with the oldest `LastAssignedAt` and update it in one statement with `FOR UPDATE SKIP LOCKED` on the member row, so two leads arriving together go to two reps.
+- Round-robin: lock the team row (`SELECT … FROM "Teams" … FOR UPDATE`), then pick the eligible member with the oldest `TeamMembers.LastAssignedAt` and set it to `clock_timestamp()` in one statement, so assignments for one team are serialised and two leads arriving together go to two reps. `SKIP LOCKED` on member rows is wrong here: with every member locked by parallel assignments it returns no rep and the lead falls to the unassigned queue.
 - Eligible = active, in the team, not on leave (`Availability` row for today in the tenant zone, `backend/data/time-zones.md`), under the open-lead cap if one is set.
 - No eligible rep → the lead stays unassigned in a visible queue and a manager is notified; never assigned to a random or disabled user.
 - Reassigning a rep's leads in bulk (rep left, rep on leave) is a background job in batches (`backend/data/batch-edits.md`), each lead with its own history row; open tasks and follow-ups move with the lead.
@@ -52,7 +52,7 @@
 | Lead skips stages (new → won directly) | Allowed unless the tenant requires sequence; history records one row with the real from and to |
 | Old leads imported with no history rows | Time-in-stage reports treat `CreatedAt` as entry into the current stage and mark them "imported", never crash or show negative durations |
 | Data at 100×: 2,000 leads per minute from an ad campaign | Assignment is one indexed statement per lead; board counts use `(TenantId, PipelineId, StageId)` indexes; history table indexed by `(LeadId, ChangedAt)` |
-| Twice / parallel: two leads arrive in the same millisecond for one team | `SKIP LOCKED` on the member row gives them to two different reps; the same lead posted twice by the ad webhook is deduped by `(TenantId, Source, ExternalId)` unique |
+| Twice / parallel: two leads arrive in the same millisecond for one team | The team row lock serialises them, so they go to two different reps; the same lead posted twice by the ad webhook is deduped by `(TenantId, Source, ExternalId)` unique |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,13 +77,14 @@ export async function MoveLead(Tx: TTx, LeadId: string, ToStageId: string, Expec
 }
 
 export async function NextRep(Tx: TTx, TenantId: string, TeamId: string): Promise<string | null> {
+  await Tx.execute(sql`SELECT 1 FROM "Teams" WHERE "Id" = ${TeamId} AND "TenantId" = ${TenantId} FOR UPDATE`)
   const Rows = await Tx.execute<{ UserId: string }>(sql`
-    UPDATE "TeamMembers" SET "LastAssignedAt" = now()
+    UPDATE "TeamMembers" SET "LastAssignedAt" = clock_timestamp()
     WHERE "Id" = (
       SELECT "Id" FROM "TeamMembers"
       WHERE "TenantId" = ${TenantId} AND "TeamId" = ${TeamId} AND "IsActive" AND NOT "OnLeaveToday"
       ORDER BY "LastAssignedAt" NULLS FIRST, "Id"
-      LIMIT 1 FOR UPDATE SKIP LOCKED)
+      LIMIT 1)
     RETURNING "UserId"`)
   return Rows[0]?.UserId ?? null
 }
@@ -101,7 +102,7 @@ export async function NextRep(Tx: TTx, TenantId: string, TeamId: string): Promis
 
 ## Pitfalls
 
-- **Round-robin index in memory or in a settings row read then written** → two servers give the same rep every lead → atomic update with `SKIP LOCKED`.
+- **Round-robin index in memory or in a settings row read then written** → two servers give the same rep every lead → team row lock plus one update.
 - **Time-in-stage from `UpdatedAt`** → any edit resets the clock → history rows.
 - **Stages as a Postgres enum** → every tenant's rename is a migration → stage rows.
 

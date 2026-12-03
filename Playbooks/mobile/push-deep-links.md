@@ -17,6 +17,7 @@
 ### Minimum — always, never cut
 
 - The app parses links with a route allow-list (path pattern plus id format); anything else opens home with a message. Never open an arbitrary URL from a payload in a webview or the browser.
+- A push's `data.Link` carries the path only (`/t/<tenant>/orders/<id>`, as `domains/messaging/push.md` sends it); the app resolves it against its own host and runs the same allow-list as for a full HTTPS link.
 - Links carry ids only: no tokens, personal data or amounts. Links end up in notification history, SMS logs and screenshots. Password-reset and magic links follow `backend/auth/password-reset.md`.
 - On open, the target is fetched from the API with the current session; `404` and `403` show the same "no longer available" screen with a way back.
 - Signed out: store the pending link (memory or secure storage, expires after 10 minutes), go to login, then open the link; discard it if a different account signs in and the API says `404`.
@@ -46,8 +47,7 @@
 | Same link, user is not a member of B | "Not available" screen, identical to a deleted item |
 | Signed out when tapping | Login, then the order opens; pending link expired after 10 minutes → home |
 | Shared phone: a push for user A shown after user B signed in | Tap runs under B's session → "not available"; A's data never shown |
-| Malformed id `/orders/abc'%20OR%201=1` | Route parse fails; home with a message; no API call |
-| `https://app.example.com/go?to=https://evil.example` | No such route; never redirects outside our hosts |
+| Malformed id `/orders/abc'%20OR%201=1`, or `https://app.example.com/go?to=https://evil.example` | Route parse fails; home with a message; no API call and never a redirect outside our hosts |
 | App not installed | The HTTPS link opens the web fallback page with a store link |
 | Cold start from a push with app lock enabled | Unlock, then navigate |
 | Push arrives while the user is filling a checkout form | Banner only; navigation on tap after confirming leave if the form is dirty |
@@ -75,7 +75,7 @@ const ROUTES = [
 
 export function ParseLink(Url: string) {
   let Parsed: URL
-  try { Parsed = new URL(Url) } catch { return null }
+  try { Parsed = new URL(Url, `https://${Config.AppHosts[0]}`) } catch { return null }
   if (Parsed.protocol !== "https:" || !Config.AppHosts.includes(Parsed.host)) return null
   for (const R of ROUTES) {
     const M = R.Pattern.exec(Parsed.pathname)
@@ -93,7 +93,7 @@ export async function OpenLink(Url: string) {
 }
 ```
 
-The detail screen loads its data through the API; a `404` or `403` renders `NotAvailable`. `NavigateUnique` skips the push when the same screen and id are already on top.
+The detail screen loads its data through the API; a `404` or `403` renders `NotAvailable`. The base URL in `ParseLink` lets a path-only push link (`/t/acme/orders/<id>`) go through the same host and route checks; a full URL to another host still fails. `NavigateUnique` skips the push when the same screen and id are already on top.
 
 Other stacks: Expo Router and React Navigation `linking` config with the same allow-list; Flutter `go_router` with `redirect` for auth.
 

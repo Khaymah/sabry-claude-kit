@@ -26,8 +26,8 @@
 
 - Meters are a closed list with unit and aggregation (`sum`, `max`, `unique count`); an unknown meter → `422`.
 - A period is a calendar month in the tenant zone (`backend/data/time-zones.md`) or the subscription period (`domains/billing/subscriptions.md`); an event belongs to the period of `OccurredAt`.
-- Aggregation job keeps `UsageTotals(TenantId, Meter, PeriodStart, Quantity)` up to date by summing events by `RecordedAt` watermark (`> LastAggregatedRecordedAt`), so late events with an old `OccurredAt` are still picked up.
-- Close: an invoice for a period is issued after a grace window (default 48 h after period end); at close the period's total is frozen in `UsagePeriods.Status = closed`.
+- Each event gets a `BilledPeriodStart`, `NULL` on insert; the aggregation job sets it for unassigned events (the period of `OccurredAt` if still open, else the current open period) and recomputes `UsageTotals(TenantId, Meter, PeriodStart, Quantity)` as a sum by `BilledPeriodStart`, so late events are never lost and never land in a closed total.
+- Close: an invoice for a period is issued after a grace window (default 48 h after period end); close runs under the same advisory lock as aggregation, assigns and sums one last time, then sets `UsagePeriods.Status = closed`.
 - Late events: `OccurredAt` in a closed period → counted in the current open period with `LateFromPeriod` set, and visible as such on the next invoice. The owner may choose "drop late events older than N days" instead.
 - Events with `OccurredAt` in the future beyond a small skew (default 5 min) or older than the retention window → rejected with `422`, logged.
 - Usage shown to tenants reads `UsageTotals`, labelled "updated N minutes ago", never sums raw events per page view.
@@ -49,11 +49,11 @@
 | Same event arrives Dec 5, November already invoiced | Counted in December with `LateFromPeriod = November` |
 | Event from a tenant that was deleted | Rejected and logged; never attached to another tenant |
 | Quantity `0`, negative from a client, or `1e21` | `0` ignored; negative only from internal correction paths; out-of-range → `422`; `bigint` end to end |
-| Aggregation job crashes mid-run | Watermark not advanced; the next run recomputes from the old watermark; totals are recomputed sums, not increments, for the affected keys |
+| Aggregation job crashes mid-run | The transaction rolls back; events still have `BilledPeriodStart IS NULL` and the next run picks them up; totals are recomputed sums, not increments |
 | Meter price changes mid-month | Invoice uses the price version effective per the owner's rule (default: price at period start), recorded on the line |
 | Old usage counted in a counter column with no events | Migration creates one opening event per tenant and meter with key `opening:<Period>`; history before it is not reconstructed |
-| Data at 100×: 50M events a month | Partitioned by month, index `(TenantId, Meter, OccurredAt)`; aggregation by `RecordedAt` ranges in batches; dashboards read totals only |
-| Twice / parallel: two aggregation jobs run at once | `singletonKey` per meter or an advisory lock; totals are written with `INSERT … ON CONFLICT … DO UPDATE SET "Quantity" = EXCLUDED."Quantity"` from a full recompute of the touched keys, so double runs cannot double-add |
+| Data at 100×: 50M events a month | Partitioned by month, index `(TenantId, Meter, OccurredAt)`; aggregation picks unassigned events through a partial index `WHERE "BilledPeriodStart" IS NULL`, in batches; dashboards read totals only |
+| Twice / parallel: two aggregation jobs run at once | `pg_try_advisory_xact_lock` on the job name: the second run gets no lock and exits; totals are written with `INSERT … ON CONFLICT … DO UPDATE SET "Quantity" = EXCLUDED."Quantity"` from a full recompute of the touched keys, so double runs cannot double-add |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -66,26 +66,27 @@ export const UsageEvents = pgTable("UsageEvents", {
   OccurredAt: timestamp("OccurredAt", { withTimezone: true }).notNull(),
   RecordedAt: timestamp("RecordedAt", { withTimezone: true }).notNull().defaultNow(),
   EventKey: text("EventKey").notNull(),
+  BilledPeriodStart: timestamp("BilledPeriodStart", { withTimezone: true }),
 }, (T) => [
   uniqueIndex("UsageEventsKey").on(T.TenantId, T.Meter, T.EventKey),
-  index("UsageEventsRecorded").on(T.RecordedAt),
+  index("UsageEventsUnassigned").on(T.RecordedAt).where(sql`"BilledPeriodStart" IS NULL`),
 ])
 
 export const RecordUsage = (Tx: TTx, TenantId: string, Meter: TMeter, Quantity: bigint, OccurredAt: Date, EventKey: string) =>
   Tx.insert(UsageEvents).values({ TenantId, Meter, Quantity, OccurredAt, EventKey }).onConflictDoNothing()
 
-export async function RecomputeTotals(Tx: TTx, Keys: { TenantId: string; Meter: string; PeriodStart: Date; PeriodEnd: Date }[]) {
+export async function RecomputeTotals(Tx: TTx, Keys: { TenantId: string; Meter: string; PeriodStart: Date }[]) {
   for (const K of Keys) {
     await Tx.execute(sql`
       INSERT INTO "UsageTotals" ("TenantId", "Meter", "PeriodStart", "Quantity")
       SELECT ${K.TenantId}, ${K.Meter}, ${K.PeriodStart}, COALESCE(SUM("Quantity"), 0) FROM "UsageEvents"
-      WHERE "TenantId" = ${K.TenantId} AND "Meter" = ${K.Meter} AND "OccurredAt" >= ${K.PeriodStart} AND "OccurredAt" < ${K.PeriodEnd}
+      WHERE "TenantId" = ${K.TenantId} AND "Meter" = ${K.Meter} AND "BilledPeriodStart" = ${K.PeriodStart}
       ON CONFLICT ("TenantId", "Meter", "PeriodStart") DO UPDATE SET "Quantity" = EXCLUDED."Quantity"`)
   }
 }
 ```
 
-The job finds touched keys from events with `RecordedAt` after the watermark, maps each to its open period (late ones to the current period), and recomputes only those.
+Under `pg_try_advisory_xact_lock`, the job sets `BilledPeriodStart` on a batch of unassigned events (late ones to the current open period, with `LateFromPeriod`), then recomputes only the keys it touched.
 
 ## Verify
 
@@ -97,7 +98,7 @@ The job finds touched keys from events with `RecordedAt` after the watermark, ma
 ## Pitfalls
 
 - **`UPDATE … SET "Count" = "Count" + 1` as the only record** → retries double-count, nothing to audit or recompute → events with keys.
-- **Aggregating by `OccurredAt > last run`** → late events never counted → watermark on `RecordedAt`.
+- **Aggregating by `OccurredAt > last run`** → late events never counted → assign a billed period to every unassigned event.
 - **Editing issued invoices for late usage** → disputes and tax problems → next period.
 
 ## Related

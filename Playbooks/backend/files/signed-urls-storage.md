@@ -2,7 +2,7 @@
 
 - **Situation:** showing or downloading private files (invoices, ID scans, contracts, medical reports), links in emails, images in a list of 50 rows, "the download link works for anyone who has it", "the link expired", files of one tenant reachable by another.
 - **Skip when:** the upload flow itself (presigned `PUT`, type checks, `Files` row): `backend/files/uploads.md`. Public assets (product images on a CDN) need no signing.
-- **Decision:** every object lives in a private bucket under `tenants/<TenantId>/<Purpose>/<FileId>`; the app checks permission on the `Files` row, then returns a presigned `GET` that lives minutes and fixes `Content-Disposition` and `Content-Type`; signed URLs are never stored, cached past their life, or put in emails, which link to an app route that re-checks and redirects. Lifetimes and paths are defaults when the project has none; the permission check before signing and the tenant prefix are absolute.
+- **Decision:** every object lives in a private bucket under `tenants/<TenantId>/<Purpose>/<FileId>`; the app checks permission on the `Files` row, then returns a presigned `GET` that lives minutes and fixes `Content-Disposition` and `Content-Type`; signed URLs are never stored, cached past their life, or put in emails, which link to an app route that re-checks and redirects. Lifetimes and paths are defaults when the project has none, and the owner's or project's existing ones win; the permission check before signing and the tenant prefix are absolute.
 
 ## Levels
 

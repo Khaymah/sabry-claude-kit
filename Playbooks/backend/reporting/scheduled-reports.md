@@ -30,7 +30,7 @@
 - Generation and delivery retry separately (5 attempts, exponential backoff); retries exhausted → visible on an admin page and alerted.
 - A period with no activity still sends ("no sales yesterday"), unless the schedule says skip: silence looks like a broken report.
 - Catch-up after downtime: missed periods are generated oldest first, up to 7 per schedule (default); older ones only by an admin backfill.
-- Week start comes from the tenant setting (default Saturday for Egypt when the project has none); months are calendar months in the tenant's zone.
+- Week start comes from the tenant setting. With none, default to Saturday (the first day of the week for Egypt in CLDR locale data) and confirm it with the owner, since many Egyptian businesses count the work week from Sunday; months are calendar months in the tenant's zone.
 - A sweeper re-enqueues runs stuck in `Pending` or `Generating` for over 15 minutes.
 - The generated file is kept with the run (re-download, audit); regenerating creates a new version, never overwrites silently.
 - Files above 5 MB are links only.
@@ -73,8 +73,10 @@ export async function DispatchDueReports(Now: Date) {
   const Due = await db.select().from(ReportSchedules)
     .where(and(eq(ReportSchedules.IsActive, true), lte(ReportSchedules.NextRunAt, Now)))
   for (const S of Due) {
+    const Label = YesterdayLabel(Now, S.TimeZone)
+    const { Start, End } = DayBounds(Label, S.TimeZone)
     const [Run] = await db.insert(ReportRuns)
-      .values({ TenantId: S.TenantId, ScheduleId: S.Id, PeriodLabel: YesterdayLabel(Now, S.TimeZone), Status: "Pending" })
+      .values({ TenantId: S.TenantId, ScheduleId: S.Id, PeriodLabel: Label, PeriodStart: Start, PeriodEnd: End, Status: "Pending" })
       .onConflictDoNothing()
       .returning({ Id: ReportRuns.Id })
     if (Run) await Boss.send("GenerateReport", { RunId: Run.Id }, { singletonKey: `Report:${Run.Id}`, retryLimit: 5, retryBackoff: true })
@@ -85,7 +87,7 @@ export async function DispatchDueReports(Now: Date) {
 await Boss.schedule("DispatchReports", "*/5 * * * *")
 ```
 
-`GenerateReport` loads the run, reads `PeriodLabel`, builds the bounds with `DayBounds(PeriodLabel, Zone)` and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
+`GenerateReport` loads the run and reads `PeriodStart` and `PeriodEnd` from it (never from the clock or the current zone) and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
 
 Other stacks: BullMQ repeatable jobs with `tz`; Laravel scheduler `->timezone('Africa/Cairo')` plus the same unique run table.
 

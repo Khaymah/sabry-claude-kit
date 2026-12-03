@@ -2,7 +2,7 @@
 
 - **Situation:** jobs or outbox events that keep failing, "the job failed 5 times and then what?", a message that crashes the worker every time, an admin screen to retry failed jobs, replaying after a bug fix, "we fixed the bug, now resend the 3,000 failed ones".
 - **Skip when:** there is no queue or outbox yet: start with `backend/reliability/background-jobs.md` (retry policy, `singletonKey`) and `architecture/events-side-effects.md` (outbox, `Dead` status). This file covers what happens after retries run out.
-- **Decision:** every failure is classified as transient (retry with backoff and jitter inside a retry budget of attempts and total age), permanent (no retry) or poison (crashes or times out the worker); permanent and exhausted ones land in one `DeadLetters` table with the payload, error and a fingerprint, are grouped by fingerprint for operators, and are replayed only by an explicit, audited, rate-limited action into the same idempotent handler. Names and numbers are defaults when the project has none; idempotent handlers and the tenant filter in the admin screen are absolute.
+- **Decision:** every failure is classified as transient (retry with backoff and jitter inside a retry budget of attempts and total age), permanent (no retry) or poison (crashes or times out the worker); permanent and exhausted ones land in one `DeadLetters` table with the payload, error and a fingerprint, are grouped by fingerprint for operators, and are replayed only by an explicit, audited, rate-limited action into the same idempotent handler. Names and numbers are defaults when the project has none, and the owner's or project's existing ones win; idempotent handlers and the tenant filter in the admin screen are absolute.
 
 ## Levels
 
@@ -48,7 +48,7 @@
 | Job times out at 5 min on each attempt | Treated as transient until the budget ends, then dead letter with `TIMEOUT`; the handler was idempotent, so partial work is safe to redo |
 | 3,000 failures from one deploy bug | One fingerprint group; after the fix, "replay group" re-enqueues at 50/s; each handler skips work already done |
 | Replay of a message whose record was deleted since | Handler finds nothing, completes as `Skipped` with a log line |
-| Operator replays the same group twice by accident | Replay job keyed by `(Fingerprint, RequestedAt minute)` with `singletonKey`; even if both run, handlers are idempotent: one effect |
+| Operator replays the same group twice by accident | Replay job sent with `singletonKey = Replay:<Fingerprint>` on a queue created with `policy: "exclusive"`, so a second request while one is queued or running is refused; even if both run, handlers are idempotent: one effect |
 | Payment capture job dead-lettered | Immediate alert; replay only after checking the provider (`domains/fintech/reconciliation.md`), never blind |
 | Tenant admin opens the failure screen | Sees only their tenant's dead letters; another tenant's id → `404` |
 | Data at 100×: 1M dead letters after an outage | Index `(Queue, Fingerprint, CreatedAt)`; the screen shows grouped counts, keyset paging; replay streams by keyset, never loads all ids |
@@ -66,7 +66,7 @@ export function Classify(Err: unknown): "Transient" | "Permanent" {
 }
 
 export function Handle<T>(Queue: string, Fn: (Data: T, JobId: string) => Promise<void>) {
-  return async ([Job]: PgBoss.Job<T>[]) => {
+  return async ([Job]: Job<T>[]) => {
     try {
       await Fn(Job.data, Job.id)
     } catch (Err) {
@@ -76,7 +76,7 @@ export function Handle<T>(Queue: string, Fn: (Data: T, JobId: string) => Promise
   }
 }
 
-export async function RecordDeadLetter(Queue: string, Job: PgBoss.Job<unknown>, Err: unknown, Kind: string) {
+export async function RecordDeadLetter(Queue: string, Job: Job<unknown>, Err: unknown, Kind: string) {
   const E = Err instanceof Error ? Err : new Error(String(Err))
   await Db.insert(DeadLetters).values({
     MessageId: Job.id, Queue, Kind, Payload: Job.data, TenantId: (Job.data as { TenantId?: string }).TenantId ?? null,
@@ -87,10 +87,13 @@ export async function RecordDeadLetter(Queue: string, Job: PgBoss.Job<unknown>, 
 
 await Boss.createQueue("Sms.Send", { retryLimit: 8, retryBackoff: true, retryDelay: 30, retryDelayMax: 3600, expireInSeconds: 300, deadLetter: "Sms.Send.Dead" })
 await Boss.work("Sms.Send", Handle("Sms.Send", SendSms))
-await Boss.work("Sms.Send.Dead", async ([Job]) => RecordDeadLetter("Sms.Send", Job, Job.output ?? "RETRIES_EXHAUSTED", "Exhausted"))
+await Boss.work("Sms.Send.Dead", { includeMetadata: true }, async ([Dead]) => {
+  const Failed = Dead.sourceId ? await Boss.getJobById("Sms.Send", Dead.sourceId) : null
+  await RecordDeadLetter("Sms.Send", { ...Dead, id: Dead.sourceId ?? Dead.id }, Failed?.output ?? "RETRIES_EXHAUSTED", "Exhausted")
+})
 ```
 
-The dead-letter queue receives exhausted and expired jobs; its worker moves them into `DeadLetters`, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Check option names against the installed `pg-boss` major version.
+The dead-letter queue receives a copy of the payload of every job that exhausted its retries (expiry counts as a failed attempt); the original error stays on the source job, read through `sourceId`. Its worker moves them into `DeadLetters` under the original job id, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Written for pg-boss 12 (`import { PgBoss, type Job } from "pg-boss"`); on an older major, check the option names.
 
 Other stacks: BullMQ `failed` event plus a DLQ table; SQS and RabbitMQ have native DLQs, but keep the fingerprint grouping and audited replay.
 

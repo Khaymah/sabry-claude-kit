@@ -2,7 +2,7 @@
 
 - **Situation:** statuses on tickets, tasks, leave requests, contracts, applications, listings; "the status jumped from Draft to Closed", "who closed this", "expire it automatically after 7 days", adding a new status to a live table.
 - **Skip when:** the entity is an order: `domains/commerce/order-state-machine.md` is the worked case with payments, stock and webhooks. Two states with no side effects: a boolean.
-- **Decision:** each entity has one transition map in code (`From → [{ To, Roles }]`) and one `Transition()` that does a tenant-scoped guarded `UPDATE … WHERE "Status" IN (<allowed from>)` and writes the history row in the same statement; an illegal or lost-race transition is `409 INVALID_TRANSITION` with the current status; status never changes through a generic edit. Codes and table names are defaults when the project has none; the guard, the tenant filter and validation at the edge are absolute.
+- **Decision:** each entity has one transition map in code (`From → [{ To, Roles }]`) and one `Transition()` that does a tenant-scoped guarded `UPDATE … WHERE "Status" IN (<allowed from>)` and writes the history row in the same statement; an illegal or lost-race transition is `409 INVALID_TRANSITION` with the current status; status never changes through a generic edit. Codes and table names are defaults when the project has none, and the owner's or project's existing ones win; the guard, the tenant filter and validation at the edge are absolute.
 
 ## Levels
 

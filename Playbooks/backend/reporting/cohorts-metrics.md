@@ -27,9 +27,9 @@
 
 - `CohortActivity (TenantId, CohortMonth, PeriodIndex, ActiveCount, RevenueMinor, ComputedAt)` primary key `(TenantId, CohortMonth, PeriodIndex)`.
 - A paid, refunded, cancelled or back-dated order writes `DirtyCohorts (TenantId, CohortMonth)` in the same transaction; a job recomputes those cohorts; a nightly job recomputes the last 3 cohorts as a safety net.
-- Cohort revenue is net of refunds attributed to the original order's month (customer value), unlike the sales report (refund date); both are named metrics, so the difference is explained, not a bug.
+- Two named metrics, never one: `CohortNetRevenue` subtracts a refund in the original order's month (customer value), while `NetSales` in `backend/reporting/report-definitions.md` subtracts it on the refund date. Each screen labels which one it shows, so a difference between them is explained, not a bug.
 - The current period is flagged `Partial` and never compared with complete periods in the same chart.
-- Cohorts smaller than a threshold (default 20 customers) show counts but hide percentages, as they are noise.
+- Cohorts smaller than a noise threshold (default 20 customers) show counts but hide percentages. This is a statistical rule, separate from the privacy suppression of people-level aggregates (`backend/reporting/report-permissions.md`, k = 5), which still applies when a cohort report shows people data such as staff.
 - Customer identity for guests is the normalised phone (E.164) or email; merging two customers keeps the earliest `FirstPaidAt` and marks both cohorts dirty.
 - Churn is evaluated at a stated date with a stated window ("no order in 90 days as of 2026-12-01"), never an implicit "now" inside the query.
 
@@ -49,7 +49,7 @@
 | Order back-dated by an admin from March to January | January and March cohorts' periods marked dirty and recomputed |
 | Customer erased on request | Anonymised row kept, so cohort sizes don't change; no personal data remains (`backend/data/data-retention.md`) |
 | Current month in the table | Marked `Partial`; percentages shown with the marker |
-| Cohort of 4 customers | Counts shown, percentages hidden |
+| Cohort of 4 customers | Counts shown, percentages hidden (noise threshold 20 by default) |
 | Tenant changes time zone | Cohorts are not silently shifted; a full recompute runs only when an admin requests it |
 | Old rows: customers created before `FirstPaidAt` existed | Backfilled from `min(PaidAt)` in chunks by a migration job, then all cohorts recomputed |
 | Data at 100×: 1M customers × 36 months | Only dirty cohorts recomputed; queries use `(TenantId, CustomerId, PaidAt)`; the screen reads `CohortActivity` |
@@ -84,7 +84,7 @@ export async function RecomputeCohort(TenantId: string, CohortMonth: string, Zon
 }
 ```
 
-`MarkFirstPaid` runs in the transaction that marks the order paid; both `SET` expressions read the old row, so they agree. Cohort size comes from `count(*)` on `Customers` grouped by `CohortMonth`. `RefundedMinor` is the order's refunded total kept by the refunds flow (`domains/billing/refunds.md`).
+`MarkFirstPaid` runs in the transaction that marks the order paid; both `SET` expressions read the old row, so they agree. `RevenueMinor` here is `CohortNetRevenue`: refunds are subtracted from the order they belong to, whatever month they happened in. Cohort size comes from `count(*)` on `Customers` grouped by `CohortMonth`. `RefundedMinor` is the order's refunded total kept by the refunds flow (`domains/billing/refunds.md`).
 
 Other stacks: dbt models in a warehouse with the same definitions; pandas only for one-off analysis, never as the source of a published number.
 

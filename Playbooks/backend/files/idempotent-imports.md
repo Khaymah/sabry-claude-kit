@@ -24,12 +24,12 @@
 
 ### Standard — adds
 
-- `Imports(Id, TenantId, Type, FileHash, Policy, Status, Total, Created, Updated, Unchanged, Failed, LastRow, ErrorReportFileId)`, unique `(TenantId, Type, FileHash)` where `Status <> 'Reverted'`.
+- `Imports(Id, TenantId, Type, FileHash, Policy, Status, Total, Created, Updated, Unchanged, Failed, LastRow, ErrorReportFileId)`, unique `(TenantId, Type, FileHash)` where `Status NOT IN ('Reverted', 'Superseded')`.
 - Apply runs in chunks of 1,000 rows; each chunk is one transaction that upserts the rows, writes `ImportChanges` and sets `LastRow` and the counters. A retried job resumes from `LastRow + 1`.
 - `AllOrNothing` above what one transaction can hold (default 50k rows) stages rows into `ImportRows` first and applies with one set-based statement inside one transaction, with a statement timeout; otherwise the type must use `ValidRowsOnly`.
 - `ImportChanges(ImportId, EntityId, Action, Before jsonb)` lets a revert restore updated rows and delete created ones; revert is refused for rows changed after the import (`409 CHANGED_SINCE_IMPORT` per row in the report).
 - The file is re-validated against current data at apply time, not only at preview (a product deleted between preview and confirm becomes a row error).
-- One running import per tenant and type (`singletonKey`), as in `import-export.md`.
+- One applying import per tenant and type: partial unique index `Imports(TenantId, Type) WHERE "Status" = 'Applying'`, so a second confirm while another import of that type applies gets `409 IMPORT_IN_PROGRESS`. A pg-boss `singletonKey` alone does not enforce this: it deduplicates only on queues created with a `short`, `singleton`, `stately` or `exclusive` policy, and dropping the second job would leave its import stuck.
 
 ### Advanced — adds
 
@@ -44,7 +44,7 @@
 | Same rows, file re-saved in Excel (different bytes) | New hash → new import; every row upserts as `Unchanged`; counts show 0 created, 0 updated |
 | `AllOrNothing`, 3 bad rows out of 10,000 | Nothing applied; preview lists the 3 with sheet row numbers; status `NeedsFix` |
 | `ValidRowsOnly`, 3 bad rows out of 10,000 | 9,997 applied; error report has 3 rows that can be fixed and uploaded alone |
-| Worker killed during chunk 6 of 10 | Chunk 6 rolled back; the retried job resumes at row 5,001; final counts equal a clean run |
+| Worker killed during chunk 6 of 10 | Chunk 6 rolled back; the retried job resumes after `LastRow` of chunk 5; final counts equal a clean run |
 | Product deleted between preview and confirm | That row fails at apply with `NOT_FOUND`; policy decides whether the rest goes in |
 | `Mirror` file with 200 rows where the last import had 10,000 | Refused `409 SYNC_SANITY_CHECK`; nothing archived; the admin confirms or uploads the full file |
 | Revert after someone edited 2 imported products | Those 2 listed as `CHANGED_SINCE_IMPORT` and left as they are; the rest reverted |
@@ -62,7 +62,7 @@ export async function StartImport(Ctx: TCtx, Type: TImportType, FileId: string) 
     .onConflictDoNothing()
     .returning()
   if (!Created) return GetImportByHash(Ctx.TenantId, Type, Hash)
-  await Boss.send("Imports.Validate", { ImportId: Created.Id }, { singletonKey: `import:${Ctx.TenantId}:${Type}` })
+  await Boss.send("Imports.Validate", { ImportId: Created.Id })
   return Created
 }
 
@@ -82,7 +82,7 @@ export async function ApplyChunk(ImportId: string, Rows: TStagedRow[]) {
 }
 ```
 
-`UpsertProducts` does one `INSERT … ON CONFLICT ("TenantId", "Sku") DO UPDATE … WHERE (columns) IS DISTINCT FROM (excluded columns)` and writes `ImportChanges` from the old values it captured with `FOR UPDATE`. `LastRow` starts at 1 (the header). The unique index on `FileHash` is partial (`WHERE "Status" <> 'Reverted'`); "import again" marks the old one `Superseded` first.
+`UpsertProducts` does one `INSERT … ON CONFLICT ("TenantId", "Sku") DO UPDATE … WHERE (columns) IS DISTINCT FROM (excluded columns)` and writes `ImportChanges` from the old values it captured with `FOR UPDATE`. `LastRow` starts at 1 (the header). The unique index on `FileHash` is partial (`WHERE "Status" NOT IN ('Reverted', 'Superseded')`); "import again" marks the old one `Superseded` first, in the same transaction as the new insert.
 
 ## Verify
 

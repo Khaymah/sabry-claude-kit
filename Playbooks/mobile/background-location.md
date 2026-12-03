@@ -16,7 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Ask "while using" first; ask for "always" only for the tracking feature, after an in-app explanation; meet the store requirements (Android background-location declaration in Play, iOS purpose strings) and local data-protection law (Egypt Law 151 of 2020 where it applies).
+- Start tracking from a visible user action (start shift) so "while using" permission is enough: Android runs a foreground service of type `location` (Android 14+: `FOREGROUND_SERVICE_LOCATION` declared); iOS uses the `location` background mode with `allowsBackgroundLocationUpdates`, showing the blue indicator.
+- Ask for background ("Allow all the time" / "Always") only if tracking must start or resume while the app is not visible (geofences, relaunch after the app is killed), after an in-app explanation: Android 11+ sends the user to Settings for it and Google Play requires the background-location declaration; iOS needs `NSLocationAlwaysAndWhenInUseUsageDescription` as well as `NSLocationWhenInUseUsageDescription`. Data protection follows `security/personal-data.md` (Egypt's personal data protection law where it applies; confirm with the owner's lawyer).
 - Tracking runs only while a shift or delivery is active, with the OS indicator visible (Android foreground service notification, iOS location indicator); it stops on shift end, logout, or when the server answers `409 SHIFT_ENDED`.
 - Points are buffered locally and uploaded in batches (default every 30 s or 50 points); each point has `DeviceSeq`, and the server's unique `(DeviceId, DeviceSeq)` makes a resent batch a no-op.
 - `TenantId`, `UserId` and `DeviceId` come from the session, never the body.
@@ -27,10 +28,10 @@
 ### Standard — adds
 
 - Battery: distance filter 25–50 m, balanced accuracy while driving, high accuracy only near pickup and drop-off, updates paused when the activity is "still"; no wake locks, no `setInterval` polling GPS.
-- `LocationPoints` partitioned by day on `RecordedAt`, index `(TenantId, UserId, RecordedAt)`; old partitions dropped for retention.
+- `LocationPoints` partitioned by day on `RecordedAt`, index `(TenantId, UserId, RecordedAt)`; old partitions dropped for retention. A unique constraint on a partitioned table must include the partition key, so the dedupe key is `(DeviceId, DeviceSeq, RecordedAt)`; a resent point carries the same `RecordedAt`, so it still dedupes.
 - `CurrentLocations (TenantId, UserId)` upserted once per batch with `WHERE excluded."RecordedAt" > "CurrentLocations"."RecordedAt"`, so a late batch never moves the marker backwards.
 - Dispatcher maps poll latest positions every 10–15 s (or SSE); positions are never pushed per point.
-- Arrival is decided on the server: two consecutive accurate points inside the radius (hysteresis), then an idempotent status transition (`domains/commerce/order-state-machine.md`).
+- Arrival is decided on the server: two consecutive accurate points inside the radius (hysteresis), then the idempotent `Arrived` event of `domains/logistics/tracking-status.md` (or `domains/commerce/order-state-machine.md` without our own drivers). This table is the only store of location pings; delivery events never hold them.
 - Gaps (no point for 5 minutes on an active shift) are recorded and shown; on Android brands with aggressive battery savers (Xiaomi, Oppo, Huawei, common in Egypt) the app guides the driver to exempt it.
 - Mock locations (Android `isMock`) and impossible speeds (over 200 km/h between points) are flagged and excluded from arrival and mileage.
 
@@ -50,8 +51,7 @@
 | Device clock 2 hours ahead | Points over 5 min in the future rejected; the app is told to resync time |
 | Shift ended by the dispatcher while the app still tracks | Upload returns `409 SHIFT_ENDED`; the app stops tracking and discards later points |
 | Driver downgrades permission to "while using" | The app detects it, shows a banner, and the server records a gap |
-| Customer asks for the driver's position after delivery | `404` |
-| Dispatcher of another tenant or branch | `404` |
+| Customer asks for the driver's position after delivery, or a dispatcher of another tenant or branch asks at any time | `404` |
 | Point at `(0, 0)` or with impossible speed | Rejected or flagged; never used for arrival |
 | Old rows: points stored before retention existed | Deleted by the retention job in batches, partition by partition |
 | Data at 100×: 5,000 drivers × a point every 30 s (≈14M rows a day) | Multi-row inserts per batch, daily partitions, one `CurrentLocations` upsert per batch |
@@ -113,4 +113,4 @@ Other stacks: `react-native-background-geolocation` or `expo-location` with `sta
 
 ## Related
 
-`backend/auth/scoped-access.md` · `backend/data/data-retention.md` · `security/personal-data.md` · `domains/commerce/shipping.md` · `domains/commerce/order-state-machine.md` · `quality/performance/round-trips.md`
+`backend/auth/scoped-access.md` · `backend/data/data-retention.md` · `security/personal-data.md` · `domains/logistics/tracking-status.md` · `domains/commerce/order-state-machine.md` · `quality/performance/round-trips.md`

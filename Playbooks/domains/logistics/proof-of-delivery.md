@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Delivery OTP: 4–6 digits from a CSPRNG, stored hashed, sent to the customer when the delivery goes `OutForDelivery`, valid until a final state; max 5 wrong tries, then locked and the supervisor can unlock (rules from `backend/auth/otp.md`, minus the short expiry).
+- Delivery OTP: 6 digits from a CSPRNG as in `backend/auth/otp.md`, stored hashed, sent to the customer when the delivery goes `OutForDelivery`, valid until a final state; max 5 wrong tries, then locked and the supervisor can unlock (rules from `backend/auth/otp.md`, minus the short expiry).
 - The OTP is verified server-side together with the status change in one transaction; the driver app never receives the code or its hash.
 - Resend OTP is rate limited (3 per delivery) and goes to the phone on the order, never to a number typed by the driver.
 - Attempts are rows `DeliveryAttempts(DeliveryId, AttemptNo, Outcome, Reason, OccurredAt)` with unique `(DeliveryId, AttemptNo)`; after `MaxAttempts` (default 3, config per tenant) the delivery moves to `ReturnedToHub` instead of another attempt.
@@ -68,6 +68,7 @@ export async function ConfirmDelivered(TenantId: string, DriverId: string, Input
       if (!(await VerifyHash(Input.Otp ?? "", D.OtpHash))) return { WrongOtp: D.Id }
     }
     await AssertUploadsOwned(Tx, TenantId, DriverId, D.Id, Input.Proofs)
+    if (D.CodAmountMinor > 0n) await RecordCodCollection(Tx, TenantId, DriverId, D, Input.CollectedMinor)
     await Tx.insert(DeliveryProofs).values(Input.Proofs.map((P) => ({ TenantId, DeliveryId: D.Id, Kind: P.Kind, FileId: P.FileId, CapturedAt: P.CapturedAt, OtpVerifiedAt: P.Kind === "Otp" ? Now : null })))
     const [Done] = await Tx.update(Deliveries).set({ Status: "Delivered", StatusRank: 7, DeliveredAt: Now })
       .where(and(eq(Deliveries.Id, D.Id), eq(Deliveries.Status, D.Status))).returning()
@@ -82,7 +83,7 @@ export async function ConfirmDelivered(TenantId: string, DriverId: string, Input
 }
 ```
 
-A wrong OTP returns from the transaction instead of throwing, and the counter is incremented after the row lock is released: written inside a throwing transaction it would roll back (unlimited guesses), and written on another connection while the lock is held it would wait on itself.
+`RecordCodCollection` writes the `Collected` cash entry of `domains/logistics/cod-settlement.md` (unique per delivery) in this transaction. A wrong OTP returns from the transaction instead of throwing, and the counter is incremented after the row lock is released: written inside a throwing transaction it would roll back (unlimited guesses), and written on another connection while the lock is held it would wait on itself.
 
 Other stacks: same order of checks; the failed-try counter must survive the rejection.
 

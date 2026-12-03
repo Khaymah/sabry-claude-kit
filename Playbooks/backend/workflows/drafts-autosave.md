@@ -2,7 +2,7 @@
 
 - **Situation:** multi-step forms and wizards (onboarding, loan or job application, product listing, contract), "save as draft", autosave, "continue where I left off" on another device, the same draft open in two tabs.
 - **Skip when:** a single-screen form submitted at once, or a draft kept only in the browser (`frontend/forms.md` covers the client side: debounce, steps, conflict dialog).
-- **Decision:** a draft is a server row in `Drafts` (owner, kind, `Data jsonb`, `Version`, `CurrentStep`) saved with loose validation (types and sizes only) and an optimistic `Version` check, so a stale tab gets `409 DRAFT_CONFLICT` instead of overwriting; the full API schema runs only at submit, which creates the real records and marks the draft `Submitted` in one guarded transaction. Names, limits and codes are defaults when the project has none; the owner check, tenant filter and validation at the edge are absolute.
+- **Decision:** a draft is a server row in `Drafts` (owner, kind, `Data jsonb`, `Version`, `CurrentStep`) saved with loose validation (types and sizes only) and an optimistic `Version` check, so a stale tab gets `409 DRAFT_CONFLICT` instead of overwriting; the full API schema runs only at submit, which creates the real records and marks the draft `Submitted` in one guarded transaction. Names, limits and codes are defaults when the project has none, and the owner's or project's existing ones win; the owner check, tenant filter and validation at the edge are absolute.
 
 ## Levels
 

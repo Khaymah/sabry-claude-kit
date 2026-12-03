@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Amounts follow `backend/data/money.md`: `bigint` minor units with currency, lines store unit price and quantity, header stores `SubtotalMinor`, `DiscountMinor`, `TaxMinor` (14% VAT per `domains/billing/vat-egypt.md`), `TotalMinor`, with a `CHECK` that they add up.
+- Amounts follow `backend/data/money.md`: `bigint` minor units with currency, lines store unit price and quantity, header stores `SubtotalMinor`, `DiscountMinor`, `TaxMinor` (rate and rounding from the tax table per `domains/billing/vat-egypt.md`, never a literal), `TotalMinor`, with a `CHECK` that they add up.
 - Totals are computed on the server from the lines; a client-sent total is ignored or must match (`422 TOTAL_MISMATCH`).
 - Quote number is per tenant and sequential (`QuoteNumber` unique per `(TenantId, QuoteNumber)`), allocated by an atomic counter, never `MAX()+1`.
 - Every read and write filters by tenant; a quote for another tenant's contact → `404`.
@@ -26,7 +26,7 @@
 - `Quotes` (the thread: `ContactId`, `DealId`, `Number`, `CurrentVersion`, `Status`) and `QuoteVersions` (`Version`, lines, totals, `ValidUntil`, `Status`). A version is editable only in `draft`; once `sent`, `PATCH` → `409 QUOTE_LOCKED` and the user creates version N+1 from it.
 - Version statuses: `draft → pending_approval → approved → sent → accepted | rejected | expired`, plus `superseded` when a newer version is sent. Transitions through one function with `UPDATE … WHERE "Status" = $from RETURNING`.
 - Approval threshold: the discount in basis points of the subtotal (per line and overall, the larger counts) is compared to the sender's role limit from `TenantSettings` (default: rep 1000 = 10%, manager 2500, above that the owner). Over the limit → `pending_approval`, approvers notified.
-- Approval is bound to the exact version: any change after approval creates a new draft version that needs approval again. An approver cannot approve their own version (`403`).
+- Approval is bound to the exact version: any change after approval creates a new draft version that needs approval again. Who may approve, self-approval (`403 SELF_APPROVAL_FORBIDDEN`), the version check, delegation and parallel decisions follow `backend/workflows/approvals.md`; this file only decides when a version needs approval.
 - Approval stores `ApprovedBy`, `ApprovedAt`, the threshold that applied and a reason when rejected; audit row per decision (`backend/data/audit-log.md`).
 - `ValidUntil` is a `date` in the tenant zone (`backend/data/time-zones.md`), end of that day in `Africa/Cairo`; a job marks versions `expired` after it; accepting an expired version → `409 QUOTE_EXPIRED`.
 - Sending version N marks every earlier `sent` version `superseded`; accepting a superseded version → `409 QUOTE_SUPERSEDED`.
@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Multi-level approval chains by amount and discount; each step a row, all required before `approved`.
+- Multi-level approval chains by amount and discount, as materialised steps per `backend/workflows/approvals.md`; all required before `approved`.
 - Customer acceptance through a signed, expiring public link (token hashed, as in `backend/auth/password-reset.md`), recording IP and time.
 - Price books per customer or tier with `EffectiveFrom`; the version records which price book it used.
 
