@@ -1,0 +1,276 @@
+{
+ "files": [
+  {
+   "path": "backend/workflows/reminders-escalations.md",
+   "lines": 112,
+   "keywords": [
+    "reminder before due date",
+    "escalate to manager",
+    "escalation ladder",
+    "overdue escalation",
+    "nobody responded",
+    "reminder after task closed",
+    "duplicate reminders",
+    "escalation policy",
+    "فكرني قبل الميعاد",
+    "صعد للمدير",
+    "الطلب متاخر ومحدش رد",
+    "تصعيد"
+   ],
+   "situation": "Remind the assignee before the due date and escalate to the lead or manager when nobody acts; reminders after closing or in bursts"
+  },
+  {
+   "path": "backend/workflows/sla-timers.md",
+   "lines": 139,
+   "keywords": [
+    "sla timer",
+    "business hours sla",
+    "first response time",
+    "resolution time",
+    "pause sla",
+    "sla breach",
+    "working hours holidays",
+    "priority change sla",
+    "وقت الاستجابه",
+    "ساعات العمل",
+    "الوقت بيتحسب في الاجازه",
+    "تجاوز ال sla"
+   ],
+   "situation": "SLA due times in working hours: Friday and holidays skipped, pause while waiting on the customer, priority changes, breach marking"
+  },
+  {
+   "path": "backend/workflows/trash-undo-restore.md",
+   "lines": 118,
+   "keywords": [
+    "trash",
+    "recycle bin",
+    "undo delete",
+    "restore deleted",
+    "empty trash",
+    "restore with children",
+    "purge after 30 days",
+    "سله المحذوفات",
+    "تراجع عن الحذف",
+    "استرجاع المحذوف",
+    "رجع اللي اتمسح"
+   ],
+   "situation": "Undo after delete, a Trash screen, restoring a record with exactly the children deleted with it, purge after N days"
+  },
+  {
+   "path": "backend/workflows/activity-feed.md",
+   "lines": 106,
+   "keywords": [
+    "activity feed",
+    "recent activity",
+    "project activity",
+    "what happened since",
+    "unread activity",
+    "activity stream",
+    "ahmed changed status",
+    "سجل النشاط",
+    "اخر التحديثات",
+    "مين عمل ايه في المشروع"
+   ],
+   "situation": "A project or record activity feed (\"Ahmed moved X to Done\"), unread since last visit, hiding activity after access is removed"
+  },
+  {
+   "path": "backend/workflows/document-templates-merge.md",
+   "lines": 120,
+   "keywords": [
+    "document template",
+    "merge fields",
+    "mail merge",
+    "contract template",
+    "template placeholders",
+    "offer letter template",
+    "amount in words",
+    "mustache template",
+    "قالب عقد",
+    "تفقيط",
+    "حقول الدمج",
+    "قوالب المستندات"
+   ],
+   "situation": "Tenant-edited contract, letter or certificate templates with merge fields; old documents must not change; amounts in words"
+  },
+  {
+   "path": "backend/workflows/checklists-tasks.md",
+   "lines": 121,
+   "keywords": [
+    "checklist",
+    "task checklist",
+    "subtasks",
+    "checklist template",
+    "required checklist items",
+    "task progress",
+    "tick item",
+    "reorder checklist",
+    "قائمه مهام",
+    "تشيك ليست",
+    "مهام فرعيه",
+    "نسبه الانجاز"
+   ],
+   "situation": "Tasks with checklist items or subtasks, progress like 3/7, required items blocking completion, checklist templates"
+  },
+  {
+   "path": "backend/workflows/recurring-tasks.md",
+   "lines": 119,
+   "keywords": [
+    "recurring task",
+    "repeat every month",
+    "monthly task",
+    "repeat after completion",
+    "preventive maintenance schedule",
+    "task series",
+    "31st of the month",
+    "مهمه متكرره",
+    "تتكرر كل شهر",
+    "كل اسبوع",
+    "صيانه دوريه"
+   ],
+   "situation": "Tasks that repeat on a schedule or N days after the last completion, month-end dates, no duplicates after downtime"
+  },
+  {
+   "path": "backend/workflows/out-of-office-delegation.md",
+   "lines": 109,
+   "keywords": [
+    "out of office",
+    "delegate approvals",
+    "acting on behalf",
+    "vacation delegate",
+    "away delegate",
+    "delegation period",
+    "route work while away",
+    "انا في اجازه",
+    "مين يوافق مكاني",
+    "تفويض",
+    "ينوب عني"
+   ],
+   "situation": "A user on leave hands approvals, tickets or tasks to a delegate for a period; routing new work while away; ending on time"
+  },
+  {
+   "path": "backend/workflows/multi-step-submissions-review.md",
+   "lines": 113,
+   "keywords": [
+    "submission review",
+    "request changes",
+    "resubmit application",
+    "application review",
+    "reviewer comments per field",
+    "kyc review",
+    "vendor application review",
+    "revision history",
+    "ارجعله الطلب للتعديل",
+    "مراجعه الطلب",
+    "اعاده تقديم",
+    "ملاحظات المراجع"
+   ],
+   "situation": "An applicant submits a long application, a reviewer comments on fields and returns it for changes, resubmission and approval of the right revision"
+  },
+  {
+   "path": "backend/workflows/tagging-assignment-rules.md",
+   "lines": 121,
+   "keywords": [
+    "tags",
+    "labels",
+    "auto assign rules",
+    "assignment rules",
+    "routing rules",
+    "tag filter",
+    "duplicate tags",
+    "auto tag",
+    "تاجات",
+    "وزع التذاكر تلقائي",
+    "قواعد التوزيع",
+    "تصنيف تلقائي"
+   ],
+   "situation": "Tags on tickets or leads without duplicates, filtering by tags, admin-defined rules that tag and assign automatically"
+  },
+  {
+   "path": "backend/workflows/saved-filters-views.md",
+   "lines": 104,
+   "keywords": [
+    "saved filters",
+    "saved views",
+    "shared views",
+    "default view",
+    "save this filter",
+    "view tabs counts",
+    "last 7 days filter",
+    "فلتر محفوظ",
+    "احفظ الفلتر",
+    "عرض مشترك",
+    "الفلاتر المحفوظه"
+   ],
+   "situation": "Save a list filter as a view, share it with the team, a default view, relative dates, counts on tabs, permission-safe sharing"
+  },
+  {
+   "path": "backend/workflows/record-locking-checkout.md",
+   "lines": 114,
+   "keywords": [
+    "record locking",
+    "edit lock",
+    "check out check in",
+    "someone is editing",
+    "lock expired",
+    "force unlock",
+    "pessimistic lock",
+    "document checkout",
+    "حد بيعدل",
+    "قفل السجل",
+    "مقفول للتعديل",
+    "فك القفل"
+   ],
+   "situation": "Show who is editing and stop others from editing a record for a while; locks left by closed tabs; admin unlock; file check-out"
+  },
+  {
+   "path": "backend/workflows/announcements-broadcasts.md",
+   "lines": 105,
+   "keywords": [
+    "announcement banner",
+    "in-app announcement",
+    "broadcast to all users",
+    "maintenance banner",
+    "must acknowledge",
+    "company announcement",
+    "dismiss banner",
+    "اعلان للمستخدمين",
+    "بانر صيانه",
+    "تعميم",
+    "رساله لكل الموظفين"
+   ],
+   "situation": "Show an announcement or maintenance banner to all users, a tenant, a role or branch, with a time window, dismiss or must-acknowledge"
+  },
+  {
+   "path": "backend/workflows/user-preferences-settings.md",
+   "lines": 116,
+   "keywords": [
+    "user preferences",
+    "user settings",
+    "language preference",
+    "user timezone",
+    "theme setting",
+    "default branch",
+    "my settings",
+    "tenant default settings",
+    "اعدادات المستخدم",
+    "تغيير اللغه",
+    "الثيم",
+    "الفرع الافتراضي"
+   ],
+   "situation": "The user's settings screen: language, time zone, theme, default branch, tenant defaults, settings synced across devices"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "form-builder-dynamic-forms",
+   "why": "Covered by domains/content/surveys-forms.md (admin-built forms, versions, stable question ids, conditional logic evaluated on server and client, response limits) and backend/data/jsonb-columns.md (tenant-defined custom fields/attributes); a new file would duplicate both."
+  }
+ ],
+ "unsure": [
+  "sla-timers stores due times with PausedBusinessMinutes; it matches maintenance-requests' 'shift by paused business minutes' rule but adds an SlaClocks table, so the two playbooks describe slightly different column layouts for the same rule.",
+  "document-templates-merge relies on mustache.js token shapes (triple braces parsed as '&', section children at index 4); verify against the installed mustache version.",
+  "announcements-broadcasts and activity-feed use project helpers (Cache.GetOrLoad, ProjectMembers) named only for the example.",
+  "Another writer created backend/data/tags-labels.md in parallel; tagging-assignment-rules.md now defers the tag model to it (Tags unique on (TenantId, Scope, NameKey), per-entity link tables like TicketTags) and covers only the rules. Re-check the column names if tags-labels.md changes before merge.",
+  "Other parallel files may overlap at the edges and are not linked from mine: backend/data/manual-ordering-positions.md (checklist Position gaps in checklists-tasks.md), backend/files/document-versions.md (file check-out in record-locking-checkout.md), backend/data/system-settings-table.md. Check the orderings agree when indexing."
+ ]
+}
