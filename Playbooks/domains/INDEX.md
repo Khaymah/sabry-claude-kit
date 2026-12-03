@@ -127,6 +127,23 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | Bank chargeback on a card payment, evidence deadline, won or lost, refund blocked while open | `fintech/chargebacks.md` |
 | Card testing, daily transfer limits, new-beneficiary rules, block list, manual review of risky payments | `fintech/fraud-velocity-rules.md` |
 | Wallet totals don't match the bank, platform float, fee revenue, unknown transfers, safeguarding (double entry) | `fintech/wallet-double-entry.md` |
+| Retail agents depositing and withdrawing cash for wallet customers: agent float, cash-out codes, commissions, wrong number, agent fraud | `fintech/agent-cash-in-out.md` |
+| Screening customers and beneficiaries against sanctions and PEP lists, Arabic and Latin spellings, list updates, false positives, true match | `fintech/aml-sanctions-screening.md` |
+| Paying utility bills and mobile recharges from the wallet through an aggregator, timeouts with unknown status, tokens, duplicates, settlement | `fintech/bill-payments.md` |
+| Real-money cashback into the wallet: campaigns, caps and budget, pending until no refund, clawback after refund, people farming it | `fintech/cashback-rewards.md` |
+| Borrowers late on installments: DPD buckets, collector queues, promises to pay, reminders within allowed hours, waivers, write-off and recoveries | `fintech/collections-delinquency.md` |
+| Crowdfunding campaigns: pledges into escrow, goal and deadline, hard cap, investor limits, cooling-off, refunds on failure, platform fee | `fintech/crowdfunding.md` |
+| Daily close of a wallet or lending platform: business date, cutoff, nightly accrual and ageing steps, EOD failed halfway, events after the close | `fintech/end-of-day-cutoffs.md` |
+| Fees on transfers, cash-out or bill payment: fixed plus %, min/max, tiers, free first transfers, VAT on the fee, price list changes | `fintech/fee-pricing-engine.md` |
+| Repayment table for a loan: flat vs declining interest, monthly or weekly installments, effective rate to disclose, early settlement, a piaster off | `fintech/interest-schedules.md` |
+| Customers apply for a loan or limit: scoring, bureau pull, auto approve or refer, affordability, offer and acceptance, one person with several accounts | `fintech/loan-origination-scoring.md` |
+| Settling to merchants we accept payments for: MDR and VAT on fees, T+1 batches, refunds and chargebacks deducted, rolling reserve, negative days | `fintech/merchant-settlement.md` |
+| Microfinance lending: individual or group loans, disbursement with fees and insurance, loan officers collecting cash, next cycle | `fintech/microfinance-loans.md` |
+| Wallet-to-wallet transfer limits per day and month for sender and receiver by KYC level, one person with several accounts, remaining limit | `fintech/p2p-transfer-limits.md` |
+| Issuing prepaid or virtual cards on the wallet: real-time authorisations, holds, clearing with a different amount, reversals, freeze, foreign spend | `fintech/prepaid-cards.md` |
+| Money sent from abroad paid in EGP to wallets: exchange-rate quotes, spread and fee, partner prefunding, screening, returns | `fintech/remittances-fx.md` |
+| Digital gameya: members pay monthly, one takes the pot by position, fees and bonuses, a member who stops paying after taking the pot | `fintech/savings-groups-gameya.md` |
+| After-the-fact AML monitoring: structuring, mules, fan-in, dormant accounts, alerts and cases, suspicious transaction reports | `fintech/transaction-monitoring.md` |
 
 ## Messaging
 
