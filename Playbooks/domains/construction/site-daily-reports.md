@@ -48,7 +48,7 @@
 | Two engineers create the report for the same site and day offline | The second sync gets `409 DAILY_REPORT_EXISTS` with the existing id; the app offers to add its lines to that draft |
 | Project manager edits a headcount on an approved report | `409 REPORT_LOCKED`; an amendment row with a reason is the path |
 | Report created 6 days late without permission | `409 REPORT_TOO_OLD` |
-| Headcount 40 with 30,000 minutes, or headcount 50,000 | `400 VALIDATION_FAILED` (40 workers × 24 h = 57,600 minutes is the ceiling; 50,000 is above 5,000) |
+| Headcount 40 with 60,000 minutes, or headcount 50,000 | `400 VALIDATION_FAILED` (40 workers × 24 h = 57,600 minutes is the ceiling; 50,000 is above 5,000) |
 | Friday is a rest day for this site and no report exists | No missing-report alert; a site that works Fridays has an extra-working-day calendar |
 | Foreman of site A posts to site B's report id | `404 REPORT_NOT_FOUND` through the site scope |
 | Data at 100×: 200 sites × 3 years = 220,000 reports, 6 million child rows | Index `(TenantId, SiteId, ReportDate DESC)`; monthly manpower chart is one grouped query on `(ReportId)` joined by date range; lists page by date |
@@ -65,7 +65,7 @@ export async function UpsertDraftReport(TenantId: string, UserId: string, Input:
       .returning()
     if (Created) return Created
     const [Same] = await Tx.select().from(SiteDailyReports)
-      .where(and(eq(SiteDailyReports.TenantId, TenantId), eq(SiteDailyReports.Id, Input.Id)))
+      .where(and(eq(SiteDailyReports.TenantId, TenantId), eq(SiteDailyReports.Id, Input.Id), eq(SiteDailyReports.SiteId, Input.SiteId)))
     if (Same) return Same
     const [Other] = await Tx.select({ Id: SiteDailyReports.Id }).from(SiteDailyReports)
       .where(and(eq(SiteDailyReports.TenantId, TenantId), eq(SiteDailyReports.SiteId, Input.SiteId), eq(SiteDailyReports.ReportDate, Input.ReportDate)))
@@ -84,7 +84,7 @@ export async function ApproveReport(TenantId: string, ReportId: string, ManagerI
 }
 ```
 
-The route checks the user's access to `Input.SiteId` and that `ReportDate` is not after today in Cairo before calling. `onConflictDoNothing` covers both the client id and the site-date key; the reads after it tell a retry (same id, `200`) from a second engineer's report (`409`). An id that exists in another tenant also hits the primary key and ends as `404`, never revealing the row.
+The route checks the user's access to `Input.SiteId` and that `ReportDate` is not after today in Cairo before calling. `onConflictDoNothing` covers both the client id and the site-date key; the reads after it tell a retry (same id, `200`) from a second engineer's report (`409`). An id that exists in another tenant or on another site also hits the primary key and ends as `404` (or `409` for this site's own report of that day), never revealing the row.
 
 ## Verify
 

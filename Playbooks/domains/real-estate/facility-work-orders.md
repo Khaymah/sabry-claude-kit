@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- `PmPlans (TenantId, AssetId, ChecklistTemplateId, Trigger, IntervalDays, IntervalMeterTenths, Anchor, StartDate, NextDueDate, NextDueMeterTenths, LeadDays, IsStatutory, IsActive)`; `Trigger` `Calendar` or `Meter`; `Anchor` `Fixed` or `FromCompletion`. Statutory plans are always `Fixed`.
+- `PmPlans (TenantId, AssetId, ChecklistTemplateId, Trigger, IntervalMonths, IntervalDays, IntervalMeterTenths, Anchor, StartDate, NextDueDate, NextDueMeterTenths, LeadDays, IsStatutory, IsActive)`; `Trigger` `Calendar` or `Meter`; a calendar plan sets exactly one of `IntervalMonths` (monthly, quarterly, yearly) or `IntervalDays`; `Anchor` `Fixed` or `FromCompletion`. Statutory plans are always `Fixed`.
 - A daily job (Cairo day) generates work orders for plans due within `LeadDays` with unique `(PlanId, DueDate)` and a partial unique index on `PlanId WHERE "Status" NOT IN ('Closed','Cancelled','Skipped')`, so one plan never has two open work orders; one `INSERT … SELECT … ON CONFLICT DO NOTHING` per page of plans.
 - `Fixed` next due = `StartDate` + N × interval (month ends clamped, never chained from a clamped date); `FromCompletion` next due = completion date + interval, set in the completion transaction.
 - An occurrence that comes due while the previous work order is still open is recorded as `Skipped` with the reason "previous open", so compliance reports show the gap instead of hiding it.
@@ -50,39 +50,46 @@
 | 3 filters issued, 1 returned | Work order cost includes 2 at their issue cost |
 | Fifth call-out on a contract with 4 included visits | Chargeable at the contract's call-out rate |
 | Technician of vendor A opens vendor B's work order | `404 WORK_ORDER_NOT_FOUND` |
-| Interval of 0, 10,000 days, or a reading below the last one | `400 VALIDATION_FAILED`; a lower reading needs a meter-replacement record |
+| Interval of 0, over 3,660 days or 120 months, or a reading below the last one | `400 VALIDATION_FAILED`; a lower reading needs a meter-replacement record |
 | Data at 100×: 20,000 assets, 150,000 work orders a year | Generation pages plans by id; open-work-order dashboard on partial index `("TenantId", "DueDate") WHERE "Status" NOT IN ('Closed','Cancelled','Skipped')` |
 | Twice / parallel: two technicians press "start" on the same work order | Guarded `UPDATE … WHERE "Status" = 'Assigned'`: one starts, the other gets `409 WORK_ORDER_STATE_CONFLICT` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function GeneratePreventive(Tx: TTx, TenantId: string, Today: string, AfterPlanId: string) {
-  return Tx.execute(sql`
-    INSERT INTO "WorkOrders" ("TenantId", "AssetId", "Kind", "PlanId", "DueDate", "Status", "Version")
-    SELECT P."TenantId", P."AssetId", CASE WHEN P."IsStatutory" THEN 'Statutory' ELSE 'Preventive' END, P."Id", P."NextDueDate", 'Planned', 1
-    FROM "PmPlans" P
-    WHERE P."TenantId" = ${TenantId} AND P."IsActive" AND P."Trigger" = 'Calendar' AND P."Id" > ${AfterPlanId}
-      AND P."NextDueDate" <= ${Today}::date + P."LeadDays"
-    ORDER BY P."Id" LIMIT 1000
-    ON CONFLICT DO NOTHING
-    RETURNING "Id", "PlanId"`)
+export async function GeneratePreventive(Tx: TTx, TenantId: string, Today: string, AfterPlanId: string | null) {
+  const R = await Tx.execute<{ LastPlanId: string | null; Created: string }>(sql`
+    WITH "Page" AS (
+      SELECT P."Id", P."TenantId", P."AssetId", P."IsStatutory", P."NextDueDate", P."LeadDays" FROM "PmPlans" P
+      WHERE P."TenantId" = ${TenantId} AND P."IsActive" AND P."Trigger" = 'Calendar' AND (${AfterPlanId}::uuid IS NULL OR P."Id" > ${AfterPlanId}::uuid)
+      ORDER BY P."Id" LIMIT 1000
+    ), "Ins" AS (
+      INSERT INTO "WorkOrders" ("TenantId", "AssetId", "Kind", "PlanId", "DueDate", "Status", "Version")
+      SELECT "TenantId", "AssetId", CASE WHEN "IsStatutory" THEN 'Statutory' ELSE 'Preventive' END, "Id", "NextDueDate", 'Planned', 1
+      FROM "Page" WHERE "NextDueDate" <= ${Today}::date + "LeadDays"
+      ON CONFLICT DO NOTHING
+      RETURNING "Id"
+    )
+    SELECT (SELECT "Id" FROM "Page" ORDER BY "Id" DESC LIMIT 1) AS "LastPlanId", (SELECT count(*) FROM "Ins") AS "Created"`)
+  return R.rows[0]
 }
 
 export async function CompleteWorkOrder(Tx: TTx, TenantId: string, WorkOrderId: string, CompletedOn: string) {
-  const [Missing] = await Tx.execute<{ Count: string }>(sql`
-    SELECT count(*) AS "Count" FROM "WorkOrderChecklistItems"
-    WHERE "TenantId" = ${TenantId} AND "WorkOrderId" = ${WorkOrderId} AND "IsMandatory" AND "Answer" IS NULL`).then((R) => R.rows)
-  if (Number(Missing?.Count ?? 0) > 0) throw new AppError("CHECKLIST_INCOMPLETE", 409)
-  const [Done] = await Tx.update(WorkOrders).set({ Status: "Completed", CompletedOn, Version: sql`${WorkOrders.Version} + 1` })
-    .where(and(eq(WorkOrders.TenantId, TenantId), eq(WorkOrders.Id, WorkOrderId), eq(WorkOrders.Status, "InProgress")))
-    .returning({ PlanId: WorkOrders.PlanId })
-  if (!Done) throw new AppError("WORK_ORDER_STATE_CONFLICT", 409)
-  if (Done.PlanId) await AdvancePlan(Tx, TenantId, Done.PlanId, CompletedOn)
+  const [Wo] = await Tx.select({ Status: WorkOrders.Status, PlanId: WorkOrders.PlanId }).from(WorkOrders)
+    .where(and(eq(WorkOrders.TenantId, TenantId), eq(WorkOrders.Id, WorkOrderId))).for("update")
+  if (!Wo) throw new AppError("WORK_ORDER_NOT_FOUND", 404)
+  if (Wo.Status !== "InProgress") throw new AppError("WORK_ORDER_STATE_CONFLICT", 409)
+  const Missing = await Tx.execute(sql`
+    SELECT 1 FROM "WorkOrderChecklistItems"
+    WHERE "TenantId" = ${TenantId} AND "WorkOrderId" = ${WorkOrderId} AND "IsMandatory" AND "Answer" IS NULL LIMIT 1`)
+  if (Missing.rows.length > 0) throw new AppError("CHECKLIST_INCOMPLETE", 409)
+  await Tx.update(WorkOrders).set({ Status: "Completed", CompletedOn, Version: sql`${WorkOrders.Version} + 1` })
+    .where(and(eq(WorkOrders.TenantId, TenantId), eq(WorkOrders.Id, WorkOrderId)))
+  if (Wo.PlanId) await AdvancePlan(Tx, TenantId, Wo.PlanId, CompletedOn)
 }
 ```
 
-`ON CONFLICT DO NOTHING` without a target covers both the `(PlanId, DueDate)` key and the one-open-per-plan partial index. The job that marks `Skipped` occurrences and advances `Fixed` plans runs in the same transaction, page by page. Checklist answers are saved only while the work order is `InProgress` (a guarded update on the work order's `Version`), so the count cannot change between the check and the completion. `AdvancePlan` computes the next due date from the anchor rule.
+`ON CONFLICT DO NOTHING` without a target covers both the `(PlanId, DueDate)` key and the one-open-per-plan partial index. The caller pages with `LastPlanId` (the last plan scanned, not the last inserted, so a page of conflicts still advances) until it is null. The job that marks `Skipped` occurrences and advances `Fixed` plans runs in the same transaction, page by page. Checklist answers are saved only while the work order is `InProgress`, under the same row lock on the work order, so no answer can be cleared between the check and the completion. `AdvancePlan` computes the next due date from the anchor rule.
 
 ## Verify
 

@@ -76,7 +76,7 @@ export async function ReceiveForLine(Tx: TTx, TenantId: string, LineId: string, 
 }
 ```
 
-The route passes `OverBudgetReason` only when the user holds the over-budget permission (checked on the server); a missing usage row matches nothing and is reported as over budget, because a material with no budget needs that approval anyway. Both run inside the approval or receipt transaction, beside the stock movement.
+The route passes `OverBudgetReason` only when the user holds the over-budget permission (checked on the server). A material with no usage row matches nothing and is refused for everyone until a budget revision adds its row (budget 0 is allowed), so every approval, even over budget, leaves a usage trace. `ApproveRequestLine` runs after the request's guarded `Submitted → Approved` update in the same transaction, so no line is approved, and counted against the budget, twice; both functions run beside the stock movement in that transaction.
 
 ## Verify
 

@@ -16,12 +16,12 @@
 
 ### Minimum — always, never cut
 
-- `ProgressClaims (TenantId, WorkContractId, Number, PeriodEnd date, Status, BoqVersionId, GrossCumMinor, DeductionsCumMinor, NetCumMinor, NetThisMinor, Version)`, unique `(WorkContractId, Number)`; `WorkContracts.Direction = 'Payable'` (`domains/construction/projects-boq.md`).
+- `ProgressClaims (TenantId, WorkContractId, Number, PeriodEnd date, Status, BoqVersionId, GrossCumMinor, DeductionsCumMinor, NetCumMinor, NetThisMinor, Version)`, unique `(TenantId, WorkContractId, Number)`; `WorkContracts.Direction = 'Payable'` (`domains/construction/projects-boq.md`).
 - `ClaimLines (TenantId, ClaimId, ItemKey, CumQtyMilli, RateMinor, CumAmountMinor, PrevCumAmountMinor)`, unique `(ClaimId, ItemKey)`; `CumAmountMinor = (CumQtyMilli × RateMinor + 500) ÷ 1000` from the cumulative quantity, never a sum of rounded period amounts.
 - Status: `Draft → Submitted → Approved → Posted`, plus `Returned` (back to `Draft` with the reviewer's note). Each move is a guarded `UPDATE … WHERE "Status" = <expected>`; an edit of an `Approved` or `Posted` certificate is `409 CLAIM_LOCKED`.
 - One open certificate per subcontract: partial unique index on `WorkContractId WHERE "Status" IN ('Draft','Submitted','Returned')`; a second → `409 CLAIM_OPEN_EXISTS`. Certificate N is created only after N−1 is `Approved` or `Posted`, and its previous cumulative values are copied from N−1 in the creating transaction.
 - Cumulative quantity per item is checked against the current BOQ version and the overrun tolerance: beyond it → `409 BOQ_QTY_EXCEEDED` (`domains/construction/projects-boq.md`).
-- Amounts are `bigint` piasters, quantities milli-units, rates basis points (`backend/data/money.md`); every read and write filters `TenantId`, and a subcontractor portal user reads only certificates of his own subcontracts.
+- Amounts are `bigint` piasters, quantities milli-units, item rates piasters per unit, percentages (retention, recovery, statutory) basis points (`backend/data/money.md`); every read and write filters `TenantId`, and a subcontractor portal user reads only certificates of his own subcontracts.
 
 ### Standard — adds
 
@@ -31,7 +31,7 @@
 - Back-charges (materials issued to the subcontractor, site services, damage) reference their source row; unique `(TenantId, SourceType, SourceId)` on deductions, so one material issue is charged once (`domains/construction/site-material-requests.md`).
 - Statutory deductions (contracting social-insurance share, stamp tax where it applies) are computed on this period's gross from dated `StatutoryRates (Kind, ValidFrom, ValidTo, RateBps)` rows in force on `PeriodEnd`; the row id is stored. Rates and whether each applies are confirmed with the owner's accountant, never defaults in code. Withholding tax is taken at payment (`domains/accounting/withholding-tax-egypt.md`).
 - Posting the approved certificate is one entry through `PostDocument` keyed `('ProgressClaim', ClaimId, 'Certify')`: debit project cost (this period's gross, by cost code), credit Payables (net), `RetentionPayable`, `SupplierAdvances`, and the back-charge accounts (`domains/accounting/general-ledger.md`). The payable is released for payment only when the subcontractor's tax invoice for this certificate is recorded, if the accountant requires it.
-- Approval follows `backend/workflows/approvals.md`: site engineer confirms quantities, QS prices and deducts, project manager approves; the submitter never approves. Measurement sheets and photos attach to the certificate (`backend/data/attachments-model.md`).
+- Approval follows `backend/workflows/approvals.md`: site engineer confirms quantities, QS prices and deducts, project manager approves; the submitter never approves (`403 SELF_APPROVAL_FORBIDDEN`). Measurement sheets and photos attach to the certificate (`backend/data/attachments-model.md`).
 
 ### Advanced — adds
 
@@ -44,7 +44,7 @@
 |---|---|
 | Item at 850.00/م3, previous cumulative 400 م3, now 640 م3 | Cumulative 544,000.00, previous 340,000.00, this period 204,000.00 |
 | Item 0.333 م3 at 10.00 for three periods | Cumulative amounts 3.33, 6.66, 9.99 from cumulative quantities; periods sum exactly to the final |
-| Gross cumulative 3,000,000.00, retention 5% capped at 500,000.00, advance 1,000,000.00 recovered at 10% | Retention cumulative 150,000.00, recovery cumulative 300,000.00; each period deducts only the increase |
+| Gross cumulative 3,000,000.00, retention 5% capped at 500,000.00, advance 1,000,000.00 recovered at 10% from the first pound (`AdvanceRecoveryStartMinor` 0) | Retention cumulative 150,000.00, recovery cumulative 300,000.00; each period deducts only the increase |
 | Gross passes the contract value on a remeasured job | Retention stops at the cap; recovery stops at the advance paid |
 | QS lowers an item that was over-measured last period | Line this period is negative with a required reason; a negative net certificate posts as a debit note against the subcontractor, never a negative payment |
 | Certificate 4 created while 3 is `Submitted` | `409 CLAIM_OPEN_EXISTS` |
@@ -81,8 +81,9 @@ export async function ApproveClaim(TenantId: string, ClaimId: string, ApproverId
       .where(and(eq(ProgressClaims.TenantId, TenantId), eq(ProgressClaims.Id, ClaimId), eq(ProgressClaims.Status, "Submitted"), ne(ProgressClaims.SubmittedBy, ApproverId)))
       .returning()
     if (!Claim) {
-      const [Exists] = await Tx.select({ Id: ProgressClaims.Id }).from(ProgressClaims).where(and(eq(ProgressClaims.TenantId, TenantId), eq(ProgressClaims.Id, ClaimId)))
-      throw Exists ? new AppError("CLAIM_LOCKED", 409) : new AppError("CLAIM_NOT_FOUND", 404)
+      const [Found] = await Tx.select({ Status: ProgressClaims.Status, SubmittedBy: ProgressClaims.SubmittedBy }).from(ProgressClaims).where(and(eq(ProgressClaims.TenantId, TenantId), eq(ProgressClaims.Id, ClaimId)))
+      if (!Found) throw new AppError("CLAIM_NOT_FOUND", 404)
+      throw Found.Status === "Submitted" && Found.SubmittedBy === ApproverId ? new AppError("SELF_APPROVAL_FORBIDDEN", 403) : new AppError("CLAIM_LOCKED", 409)
     }
     await Enqueue(Tx, TenantId, "PostProgressClaim", { ClaimId })
     return Claim

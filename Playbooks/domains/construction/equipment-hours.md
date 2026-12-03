@@ -17,11 +17,11 @@
 ### Minimum — always, never cut
 
 - `Equipment (TenantId, Code, Kind, Ownership, SupplierId, HasHourMeter, Version)`, unique `(TenantId, Code)`; `Ownership` in `Owned`, `Hired`.
-- `EquipmentDailyLogs (Id, TenantId, EquipmentId, WorkDate date, SiteId, ProjectId, CostCode, OperatorId, MeterStartTenths, MeterEndTenths, WorkingMinutes, IdleMinutes, BreakdownMinutes, BreakdownCause, Status, Version)`, unique `(TenantId, EquipmentId, WorkDate, SiteId)`; client-generated `Id` for offline entry.
+- `EquipmentDailyLogs (Id, TenantId, EquipmentId, WorkDate date, SiteId, ProjectId, CostCode, OperatorId, MeterStartTenths, MeterEndTenths, WorkingMinutes, IdleMinutes, BreakdownMinutes, BreakdownCause, Status, Version)`, unique `(TenantId, EquipmentId, WorkDate, SiteId) WHERE "Status" <> 'Reversed'`; client-generated `Id` for offline entry.
 - Minutes are integers 0–1,440 each; per machine and `WorkDate`, the sum of working + idle + breakdown over all sites ≤ 1,440, checked with the `Equipment` row locked; above it → `409 EQUIPMENT_DAY_EXCEEDED`.
 - Meter readings are integer tenths of an hour; `MeterEndTenths ≥ MeterStartTenths`, and `MeterStartTenths` ≥ the previous log's end for that machine unless a `MeterResets` row (meter replaced) sits between them; otherwise `409 METER_DECREASED`.
 - `WorkDate` is the local date in `Africa/Cairo`; a night shift crossing midnight is two logs (`domains/hr/attendance-shifts.md` for the operator's hours).
-- Logs are `Draft → Approved`; approved logs are immutable (`409 LOG_LOCKED`), corrected by a reversing log and a new one. Every read and write filters `TenantId` and the user's sites.
+- Logs are `Draft → Approved → Reversed`; approved logs are immutable (`409 LOG_LOCKED`): a correction moves the log `Approved → Reversed` with a reason (guarded update) and enters a new log for the same day, which the partial unique key allows; reversed logs count nowhere. Every read and write filters `TenantId` and the user's sites.
 
 ### Standard — adds
 

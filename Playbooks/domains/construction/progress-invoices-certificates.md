@@ -27,7 +27,7 @@
 - Under-certification `= ClaimedCumMinor − GrossCumMinor` is shown per certificate and per item; it is not revenue, not a receivable, and not written off: the next claim starts from our measured cumulative again.
 - Client deductions are `ClaimDeductions` rows with the amount the certificate states: `Retention` (asset `RetentionReceivable`, `domains/construction/retention-bonds.md`), `AdvanceRecovery` (reduces the `ClientAdvances` liability), `Penalty` (delay penalty, a cost or a disputed item), `Statutory` (withholding, stamp tax, social-insurance holdback). Each is compared with the contract's expected value; a difference above one pound is flagged for follow-up, never auto-corrected.
 - Withholding the client takes is a tax credit (`WhtReceivable`) cleared only by the client's withholding certificate; social-insurance holdbacks stay receivable until the clearance certificate (براءة ذمة) is presented. The kinds and rates are dated rows confirmed with the owner's accountant (`domains/accounting/withholding-tax-egypt.md`).
-- The tax invoice is issued from the certified gross this period with the VAT rate row in force on the certification date; the rate for contracting works is a dated row the accountant confirms (it is not assumed to be the general 14%). Number from `NextNumber`, e-invoice submission through the outbox (`domains/accounting/e-invoice-egypt.md`).
+- The tax invoice is issued from the certified gross this period with the VAT rate row in force on the certification date; the rate for contracting works is a dated row the accountant confirms (never assumed to equal the general VAT rate). Number from `NextNumber`, e-invoice submission through the outbox (`domains/accounting/e-invoice-egypt.md`).
 - Posting: debit Receivables (net), `RetentionReceivable`, `ClientAdvances`, `WhtReceivable` and penalty accounts; credit contract revenue or billings (gross) and VAT payable. Whether billings are revenue now or adjusted by percentage of completion is the accountant's policy (`domains/construction/project-costing-budget-actual.md`).
 - The certificate's due date = `CertifiedAt` + the contract's payment days; aging and partial payments follow `domains/accounting/accounts-receivable.md`.
 
@@ -41,9 +41,9 @@
 | Case | Expected behaviour |
 |---|---|
 | We claim 640 م3 cumulative, engineer certifies 600 at 850.00 | Gross cumulative 510,000.00; under-certification 34,000.00 shown; invoice only on the certified increase |
-| Next month we claim 700 and the engineer certifies 690 | This period 90 م3 = 76,500.00 certified; the earlier 40 م3 gap is no longer open |
+| Next month we claim 700 and the engineer certifies 690 | This period 90 م3 = 76,500.00 certified; the open gap is now 10 م3 (8,500.00), not the earlier 40 |
 | Engineer re-measures an item below last month's certified cumulative | This period's gross is negative: a credit note against the earlier invoice (`domains/accounting/credit-notes.md`), never a negative invoice |
-| Client's certificate deducts 1.5% withholding where the dated row says 1% | Recorded as the client states; the 0.5% difference is flagged; the WHT credit waits for the client's form |
+| Client's certificate deducts 1.5% withholding where our dated row (illustrative, confirmed by the accountant) says 1% | Recorded as the client states; the 0.5% difference is flagged; the WHT credit waits for the client's form |
 | Client pays 1,200,000.00 of a 1,350,000.00 net certificate | Partial allocation; 150,000.00 stays open and ages from the certificate due date |
 | "Issue invoice" clicked twice or the job retried | Unique `(TenantId, ClaimId)`: the existing invoice is returned; one e-invoice submission |
 | E-invoice rejected by the tax authority | The certificate stays `Invoiced`; the document is corrected and resubmitted per the e-invoice flow; quantities are not reopened |
@@ -78,7 +78,7 @@ export async function RecordCertification(TenantId: string, ClaimId: string, Inp
 }
 ```
 
-`Input.Lines` is validated at the edge (1 to 10,000 lines, unique `ItemKey`, quantities 0 to 10^12). `RecomputeCumulativeTotals` sums the lines and rebuilds cumulative deductions from the client's figures in one statement each; the invoice job checks the unique link first, so a retry issues nothing new. On a `postgres-js` driver `Tx.execute` returns the rows array directly instead of `.rows`.
+`Input.Lines` is validated at the edge (1 to 10,000 lines, unique `ItemKey`, quantities 0 to 10^12). `AssertWithinBoq` also refuses with `400 VALIDATION_FAILED` any line of the claim left without a certified quantity. `RecomputeCumulativeTotals` sums the lines and rebuilds cumulative deductions from the client's figures in one statement each; the invoice job checks the unique link first, so a retry issues nothing new. On a `postgres-js` driver `Tx.execute` returns the rows array directly instead of `.rows`.
 
 ## Verify
 

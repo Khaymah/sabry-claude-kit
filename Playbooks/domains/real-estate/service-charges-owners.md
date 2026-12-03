@@ -18,7 +18,7 @@
 
 - `ServiceChargeBudgets (TenantId, CompoundId, FiscalYear, Version, Status, TotalMinor)`, `Draft → Approved → Superseded`; an approved version is immutable (`409 BUDGET_LOCKED`); lines per category (security, cleaning, landscaping, common utilities, management fee, reserve contribution).
 - `ServiceChargeShares (TenantId, BudgetId, UnitId, AreaM2x100, AnnualMinor)`, unique `(BudgetId, UnitId)`, computed in the approval transaction by the largest-remainder rule; `SUM(AnnualMinor) = TotalMinor` checked before commit.
-- `ServiceCharges (TenantId, UnitId, PayerPartyId, PeriodStart date, PeriodEnd date, Kind, AmountMinor, PaidMinor, Status)`, unique `(UnitId, PeriodStart, Kind)`; `Kind` in `Regular`, `TrueUp`, `LateFee`. Charges are rows, never recomputed on read.
+- `ServiceCharges (TenantId, UnitId, PayerPartyId, PeriodStart date, PeriodEnd date, Kind, AmountMinor, PaidMinor, Status)`, unique `(TenantId, UnitId, PeriodStart, Kind)`; `Kind` in `Regular`, `TrueUp`, `LateFee`. Charges are rows, never recomputed on read.
 - The payer is the owner of record on each day; before the unit's handover sign-off date (`domains/real-estate/handover-snagging.md`), and for unsold units, the payer is the developer's own party.
 - Payments allocate oldest open charge first with the unit's charges locked in due-date order (`domains/real-estate/rent-collection.md`); amounts `bigint` piasters; every query filters `TenantId`, and an owner reads only his own units.
 
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Budget 1,000,000.00 over three units of 100 م2 each | Shares 333,333.34, 333,333.33, 333,333.33 (largest remainder, ties by unit id); sum exact |
+| Budget 1,000,000.00 over three units of 100 م2 each | Each base 333,333.33 with 0.01 left; it goes to the lowest unit id (largest remainder, ties by id): 333,333.34 + 333,333.33 + 333,333.33, sum exact |
 | Annual share 2,400,000.00; unit handed over Feb 10, Q1 = Jan 1–Mar 31 (90 days) | Feb 10–Mar 31 is 50 days: Q1 charge 333,333.33; Jan 1–Feb 9 billed to the developer |
 | Unsold unit | Billed to the developer's party every period; never skipped |
 | Owner transfers on May 16 in a quarter Apr 1–Jun 30 | Old owner Apr 1–May 15 (45 of 91 days), new owner May 16–Jun 30 (46 days); amounts sum to the quarter |
@@ -49,9 +49,9 @@
 | Budget raised in July, Q3 already billed | New shares from Q4 only; Q3 unchanged |
 | True-up deficit of 600,000.00 | `TrueUp` charges by the same shares, summing to 600,000.00 exactly |
 | Owner asks to settle arrears from his maintenance deposit | Not done by the billing job; needs an approved fund entry under the owner's policy |
-| Billing job runs twice in one day | Unique `(UnitId, PeriodStart, Kind)`: no duplicate charge |
+| Billing job runs twice in one day | Unique `(TenantId, UnitId, PeriodStart, Kind)` with `ON CONFLICT DO NOTHING`: no duplicate charge |
 | Owner opens a charge of another owner's unit | `404 CHARGE_NOT_FOUND` |
-| Data at 100×: 40,000 units in one compound group | Shares computed in one statement per budget; billing pages 1,000 units per insert; open charges on partial index `("TenantId", "UnitId", "PeriodStart") WHERE "PaidMinor" < "AmountMinor"` |
+| Data at 100×: 40,000 units in one compound group | Shares computed in memory (40,000 bigint rows) and inserted 1,000 rows per statement (under PostgreSQL's 65,535 bind parameters) inside the approval transaction; billing pages 1,000 units per insert; open charges on partial index `("TenantId", "UnitId", "PeriodStart") WHERE "PaidMinor" < "AmountMinor"` |
 | Twice / parallel: two cashiers record payments for one unit | Both lock the unit's charges in due-date order; neither pushes `PaidMinor` above `AmountMinor`; the rest becomes credit |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -72,7 +72,7 @@ export const ProrateByDays = (PeriodMinor: bigint, Days: number, PeriodDays: num
   (PeriodMinor * BigInt(Days) * 2n + BigInt(PeriodDays)) / (BigInt(PeriodDays) * 2n)
 ```
 
-`ApportionByArea` runs in the budget-approval transaction and its rows are inserted in one statement; the leftover piasters (fewer than the number of units) go to the largest remainders, ties by unit id, so a re-run gives the same shares. The billing job uses `ProrateByDays` for partial periods; a split period computes the first part and gives the second part the rest, so the two always sum to the period amount.
+`ApportionByArea` runs in the budget-approval transaction and its rows are inserted in chunks of 1,000 (one multi-row insert has at most 65,535 parameters); the leftover piasters (fewer than the number of units) go to the largest remainders, ties by unit id, so a re-run gives the same shares. The billing job uses `ProrateByDays` for partial periods; a split period computes the first part and gives the second part the rest, so the two always sum to the period amount.
 
 ## Verify
 

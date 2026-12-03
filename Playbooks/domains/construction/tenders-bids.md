@@ -19,8 +19,8 @@
 - `Tenders (TenantId, Number, ClientName, Title, ClosesAt timestamptz, Status, BidBondGuaranteeId, SubmittedVersionId, Version)`; `Status` `Identified → Pricing → Submitted → Won | Lost | Withdrawn | Cancelled`. `ClosesAt` is entered as Cairo local time and stored as an instant (`backend/data/time-zones.md`).
 - Pricing versions `TenderVersions (TenderId, VersionNo, BoqVersionId, Status, DocumentHash)`; marking one `Submitted` freezes it and its BOQ (`domains/construction/projects-boq.md`); a second submitted version on the same tender replaces the pointer and keeps the history.
 - Winning creates the work contract and copies the **submitted** version's items into its `Contract` BOQ version in one transaction; later pricing drafts never reach the contract.
-- `BidPackages (TenantId, ProjectId, Title, ClosesAt, Status, OpenedAt, OpenedBy)`, `Status` `Draft → Open → Closed → Opened → Awarded | Cancelled`; `Bids (TenantId, PackageId, BidderId, VersionNo, TotalMinor, SubmittedAt)` with lines per `ItemKey`, unique `(PackageId, BidderId, VersionNo)`.
-- A bid insert carries the deadline in SQL: `INSERT … SELECT … WHERE "Status" = 'Open' AND now() < "ClosesAt"`; nothing inserted → `409 BID_CLOSED`. The app server's clock is never the judge (`backend/reliability/clock-skew.md`).
+- `BidPackages (TenantId, ProjectId, Title, ClosesAt, Status, OpenedAt, OpenedBy)`, `Status` `Draft → Open → Closed → Opened → Awarded | Cancelled`; `Bids (TenantId, PackageId, BidderId, VersionNo, TotalMinor, SubmittedAt)` with lines per `ItemKey`, unique `(TenantId, PackageId, BidderId, VersionNo)`.
+- A bid insert carries the deadline in SQL: `INSERT … SELECT … WHERE "Status" = 'Open' AND clock_timestamp() < "ClosesAt"` (`now()` is the transaction's start time, so a transaction opened at 11:59:59 would still pass at 12:00:05); nothing inserted → `409 BID_CLOSED`. The app server's clock is never the judge (`backend/reliability/clock-skew.md`).
 - Until `Status = 'Opened'`, every query that lists or reads bids returns bidder names, submission times and version counts only; amounts and line prices are not selected at all, for every role.
 - A bidder reads and writes only his own bids, through his invitation; another bidder's bid or an uninvited package is `404`. Every query filters `TenantId`.
 
@@ -54,8 +54,8 @@
 | Bidder requests another bidder's bid id or an uninvited package | `404 BID_NOT_FOUND` / `404 PACKAGE_NOT_FOUND` |
 | Bid total `"-1"`, 25 digits, or 20,000 lines on a 5,000-item package | `400 VALIDATION_FAILED` (lines limited to the package's items) |
 | Data at 100×: 200 bidders × 5,000 items | Comparison is one grouped query by `ItemKey` on index `(PackageId, ItemKey)`; the screen pages by section |
-| Twice / parallel: the close job and a last-second submission race | The submission's own `now() < "ClosesAt"` decides; no bid enters after closing whatever the job's timing |
-| Twice / parallel: two users press "open" | Guarded `UPDATE … WHERE "Status" = 'Closed' AND now() >= "ClosesAt"`: one opens, the other gets `409 PACKAGE_NOT_CLOSED` |
+| Twice / parallel: the close job and a last-second submission race | The submission's own `clock_timestamp() < "ClosesAt"` decides; no bid enters after closing whatever the job's timing |
+| Twice / parallel: two users press "open" | Guarded `UPDATE … WHERE "Status" = 'Closed' AND clock_timestamp() >= "ClosesAt"`: one opens, the other gets `409 PACKAGE_NOT_CLOSED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -65,10 +65,10 @@ export async function SubmitBid(Tx: TTx, TenantId: string, BidderId: string, Pac
     INSERT INTO "Bids" ("TenantId", "PackageId", "BidderId", "VersionNo", "TotalMinor", "SubmittedAt")
     SELECT P."TenantId", P."Id", ${BidderId},
       coalesce((SELECT max("VersionNo") FROM "Bids" WHERE "TenantId" = ${TenantId} AND "PackageId" = P."Id" AND "BidderId" = ${BidderId}), 0) + 1,
-      ${TotalMinor}, now()
+      ${TotalMinor}, clock_timestamp()
     FROM "BidPackages" P
     JOIN "BidInvitations" I ON I."TenantId" = P."TenantId" AND I."PackageId" = P."Id" AND I."BidderId" = ${BidderId}
-    WHERE P."TenantId" = ${TenantId} AND P."Id" = ${PackageId} AND P."Status" = 'Open' AND now() < P."ClosesAt"
+    WHERE P."TenantId" = ${TenantId} AND P."Id" = ${PackageId} AND P."Status" = 'Open' AND clock_timestamp() < P."ClosesAt"
     RETURNING "Id", "VersionNo"`)
   if (Inserted.rows.length === 0) throw await BidRejection(Tx, TenantId, BidderId, PackageId)
   return Inserted.rows[0]
@@ -86,7 +86,7 @@ export async function ListBids(TenantId: string, PackageId: string) {
 }
 ```
 
-`BidRejection` returns `404 PACKAGE_NOT_FOUND` when the bidder is not invited, else `409 BID_CLOSED`. The unique `(PackageId, BidderId, VersionNo)` turns two simultaneous revisions from one bidder into one success and one retryable conflict. Bid lines are inserted in the same transaction after the header; `ListBids` is for staff, while a bidder reads his own bid through a separate scoped query.
+`BidRejection` returns `404 PACKAGE_NOT_FOUND` when the bidder is not invited, else `409 BID_CLOSED`. The unique `(TenantId, PackageId, BidderId, VersionNo)` turns two simultaneous revisions from one bidder into one success and one retryable conflict (`23505`, read from `err.cause.code` first). Bid lines are inserted in the same transaction after the header; `ListBids` is for staff, while a bidder reads his own bid through a separate scoped query.
 
 ## Verify
 
@@ -98,7 +98,7 @@ export async function ListBids(TenantId: string, PackageId: string) {
 
 ## Pitfalls
 
-- **Deadline checked in the browser or app server** → late bids accepted near closing → `now()` in the insert.
+- **Deadline checked in the browser or app server** → late bids accepted near closing → `clock_timestamp()` in the insert.
 - **Hiding amounts only in the UI** → anyone with the API sees prices before opening → do not select them.
 - **Contract BOQ linked to the tender's live pricing** → later edits change a signed contract → copy the submitted version.
 

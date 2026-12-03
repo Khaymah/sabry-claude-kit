@@ -17,10 +17,10 @@
 ### Minimum — always, never cut
 
 - `Meters (TenantId, UnitId, Kind, SerialNo, Digits, Multiplier, InstalledAt, RemovedAt, Status)`, unique `(TenantId, Kind, SerialNo)`; one active meter per unit and kind (partial unique index).
-- `MeterReadings (TenantId, MeterId, ReadDate date, ValueMilli bigint, Source, Status, PhotoId)`, unique `(MeterId, ReadDate)`; `Source` in `Manual`, `Import`, `Feed`, `Estimated`; `Status` in `Valid`, `Suspect`, `Rejected`. A second reading for the same meter and day is `409 READING_EXISTS`.
+- `MeterReadings (TenantId, MeterId, ReadDate date, ValueMilli bigint, Source, Status, PhotoId)`, unique `(TenantId, MeterId, ReadDate)`; `Source` in `Manual`, `Import`, `Feed`, `Estimated`; `Status` in `Valid`, `Suspect`, `Rejected`. A second reading for the same meter and day is `409 READING_EXISTS`.
 - Consumption = `(Current − Previous) × Multiplier` in thousandths. When `Current < Previous`, it is a roll-over only if `10^Digits × 1000 − Previous + Current` is plausible (below 2× the meter's largest past consumption); otherwise `409 READING_DECREASED` and nothing is billed.
 - `UtilityTariffs (TenantId, Kind, ValidFrom, ValidTo, TierMode, FixedChargeMinor)` with `TariffTiers (TariffId, UpToUnits, RateMinorPerUnit)`, non-overlapping by date (`backend/data/effective-dating.md`); values are entered from the official decree or the owner's contract and confirmed with the owner's accountant, never constants in code. Whether reselling a utility is allowed and at what price is confirmed with the owner's lawyer.
-- Bills `UtilityBills (TenantId, MeterId, PayerPartyId, PeriodStart, PeriodEnd, FromReadingId, ToReadingId, ConsumptionMilli, AmountMinor, IsEstimated, Status)`, unique `(MeterId, PeriodStart)`; amounts integer piasters, rounded once per bill.
+- Bills `UtilityBills (TenantId, MeterId, PayerPartyId, PeriodStart, PeriodEnd, FromReadingId, ToReadingId, ConsumptionMilli, AmountMinor, IsEstimated, Status)`, unique `(TenantId, MeterId, PeriodStart)`; amounts integer piasters, rounded once per bill.
 - Every read and write filters `TenantId`; occupants see only their own units' meters and bills.
 
 ### Standard — adds
@@ -55,7 +55,7 @@
 | Reading 4× the average | `Suspect`; bill waits for review |
 | Occupant opens another unit's bill | `404 BILL_NOT_FOUND` |
 | Data at 100×: 60,000 meters read monthly | Readings imported in batches of 5,000 rows per statement; bills generated page by page with `INSERT … SELECT … ON CONFLICT DO NOTHING`; last valid reading per meter on index `(MeterId, ReadDate DESC) WHERE "Status" = 'Valid'` |
-| Twice / parallel: the same reading file imported twice, or the bill job run twice | Unique `(MeterId, ReadDate)` and `(MeterId, PeriodStart)`: no duplicate reading or bill |
+| Twice / parallel: the same reading file imported twice, or the bill job run twice | Unique `(TenantId, MeterId, ReadDate)` and `(TenantId, MeterId, PeriodStart)` with `ON CONFLICT DO NOTHING`: no duplicate reading or bill |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

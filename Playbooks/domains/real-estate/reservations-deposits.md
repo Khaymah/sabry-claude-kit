@@ -26,14 +26,14 @@
 ### Standard — adds
 
 - `ContractDueAt` is stored at activation as the end of the Cairo day N days later (default 14; `backend/data/time-zones.md`); an extension adds days, needs the sales-manager permission, and is capped (default 2) → `409 RESERVATION_EXTENSION_LIMIT`.
-- A job expires reservations with `UPDATE … SET "Status" = 'Expired' WHERE "Status" = 'Active' AND "ContractDueAt" < now() RETURNING`, releases each unit `Reserved → Available` in the same transaction, and enqueues the settlement (`backend/reliability/background-jobs.md`).
+- A job expires reservations in batches of 500: `UPDATE … SET "Status" = 'Expired' WHERE "Id" IN (SELECT "Id" … WHERE "Status" = 'Active' AND "ContractDueAt" < now() ORDER BY "ContractDueAt" LIMIT 500 FOR UPDATE SKIP LOCKED) AND "Status" = 'Active' RETURNING`, releases each unit `Reserved → Available` (guarded on `Status = 'Reserved'`, with a release `UnitClaims` row) in the same transaction, and enqueues the settlement (`backend/reliability/background-jobs.md`).
 - Contract signing requires `Status = 'Active'` (guarded update to `Converted`); after expiry it is `409 RESERVATION_EXPIRED`. At signing the deposit is applied to the down-payment installment by an allocation keyed `reservation:<Id>` (`domains/real-estate/payment-plans.md`), and the liability is cleared.
 - Cancellation and expiry produce one `ReservationSettlements (ReservationId, RefundMinor, ForfeitMinor, Reason, ApprovedBy)` from the snapshotted policy (e.g. full refund within the cooling-off days, a stated forfeiture after); forfeiture moves the amount from the liability to other income only by this approved row. Refunds go through the refund flow with an idempotency key (`domains/billing/refunds.md`). Consumer-protection limits on forfeiture are confirmed with the owner's lawyer.
 - Overpayment or a second payment for the same reservation stays as customer credit, applied at signing or refunded; it never raises the deposit silently.
 
 ### Advanced — adds
 
-- EOIs: `Eois (TenantId, LaunchId, PartyId, Number, QueueNo, AmountMinor, Preferences, Status)`; `QueueNo` comes from `NextNumber` with kind `EOI:<LaunchId>` in the transaction that records the cleared payment, so the queue is the clearing order (`backend/data/ids-and-numbers.md`). Allocation on launch day follows `domains/real-estate/units-inventory.md`; an allocated EOI becomes a reservation with its amount as the first deposit; unallocated EOIs are refunded in a batch.
+- EOIs: `Eois (TenantId, LaunchId, PartyId, Number, QueueNo, AmountMinor, Preferences, Status)`; `QueueNo` comes from `NextNumber(Tx, TenantId, "EOI:<LaunchId>", Year)` in the transaction that records the cleared payment, so the queue is the clearing order (`backend/data/ids-and-numbers.md`). Allocation on launch day follows `domains/real-estate/units-inventory.md`; an allocated EOI becomes a reservation with its amount as the first deposit; unallocated EOIs are refunded in a batch.
 - Transfer to another person (spouse, relative) is a new reservation version with the new party, approval and a fee row; the deposit moves by a transfer entry.
 
 ## Edge cases
@@ -78,7 +78,7 @@ export async function ApplyClearedDeposit(Tx: TTx, TenantId: string, Reservation
 }
 ```
 
-It runs inside the transaction that records the cleared payment, after the provider event was deduplicated. `Credit` and `HoldLost` leave the money in `CustomerDeposits` as the party's credit and enqueue a refund. The deadline is computed in Postgres as midnight after day N in Cairo, then stored as an instant, so DST is handled by the zone database.
+It runs inside the transaction that records the cleared payment, after the provider event was deduplicated. The same transaction closes the hold claim and writes the reservation's `UnitClaims` row (`domains/real-estate/units-inventory.md`); `DueDays` is an integer 1–90 checked before the call. `Credit` and `HoldLost` leave the money in `CustomerDeposits` as the party's credit and enqueue a refund. The deadline is computed in Postgres as midnight after day N in Cairo, then stored as an instant, so DST is handled by the zone database.
 
 ## Verify
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `RenewalOffers (TenantId, LeaseId, OfferedRentMinor, NewEndDate, TermsSnapshot, ValidUntil, Status, Version)`, `Draft → Sent → Accepted | Declined | Expired | Withdrawn`; one open offer per lease (partial unique on `LeaseId WHERE "Status" IN ('Draft','Sent')`) → `409 OFFER_EXISTS`.
+- `RenewalOffers (TenantId, LeaseId, RenterId, OfferedRentMinor, NewEndDate, TermsSnapshot, ValidUntil, Status, Version)`, `Draft → Sent → Accepted | Declined | Expired | Withdrawn`; one open offer per lease (partial unique on `LeaseId WHERE "Status" IN ('Draft','Sent')`) → `409 OFFER_EXISTS`.
 - Sending is allowed until `EndDate − NoticeDays` (from the lease); later needs a manager's override with a reason, else `409 NOTICE_PERIOD_PASSED`. Reminders fire at the owner's offsets before that date.
 - Accepting is a guarded `UPDATE … WHERE "Status" = 'Sent' AND "ValidUntil" >= <today in Cairo>`; after expiry → `409 OFFER_EXPIRED`. In the same transaction: the new lease starts exactly at the old `EndDate` with `PreviousLeaseId`, its own escalation clause and steps, and the deposit carried over plus a top-up charge when the lease fixes the deposit as N months of rent.
 - A daily job expires offers past `ValidUntil` and flags leases ending within 60 days with no open offer.
@@ -33,7 +33,7 @@
 
 ### Advanced — adds
 
-- Index-linked: `IndexValues (IndexName, Period, ValueMilli, PublishedOn)` entered from the official publication; when the reference value arrives, the step is `Rent × clamp(New ÷ Old − 1, Floor, Cap)`, and a catch-up charge covers periods billed at the old rent since the step's `FromDate`.
+- Index-linked: `IndexValues (IndexName, Period, ValueMilli, PublishedOn)` entered from the official publication; when the reference value arrives, the new step is `Rent + Rent × clamp(New ÷ Old − 1, Floor, Cap)`, computed in basis points with integers and rounded once, and a catch-up charge covers periods billed at the old rent since the step's `FromDate`.
 - Auto-renewal clauses: at `EndDate − NoticeDays`, if no non-renewal notice row exists, the job creates the next lease with the escalated rent, idempotent per lease.
 
 ## Edge cases
@@ -51,15 +51,14 @@
 | Escalation on an old-rent lease | `409 ESCALATION_NOT_ALLOWED` |
 | Renter opens another renter's offer id | `404 OFFER_NOT_FOUND` |
 | Data at 100×: 50,000 leases, daily renewal scan | Partial index `("TenantId", "EndDate") WHERE "Status" = 'Active'`; the job pages by id and enqueues reminders in batches |
-| Twice / parallel: renter accepts while the manager withdraws | Both guarded on `Status = 'Sent'`: one wins; the other gets `409 OFFER_NOT_OPEN`; at most one new lease (exclusion constraint on the unit's lease ranges) |
+| Twice / parallel: renter accepts while the manager withdraws | Both guarded on `Status = 'Sent'`: one wins; the other gets `409 OFFER_NOT_OPEN`; at most one new lease (the `btree_gist` exclusion constraint on the unit's `[Start, End)` lease ranges of `domains/real-estate/rent-collection.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export function EscalationSteps(Base: bigint, Bps: bigint, Years: number, Compounding: boolean, RoundTo: bigint) {
   if (!Number.isInteger(Years) || Years < 1 || Years > 30 || Bps < 0n || Bps > 10_000n || RoundTo < 1n) throw new AppError("VALIDATION_FAILED", 400)
-  const Half = (Num: bigint, Den: bigint) => (Num * 2n + Den) / (Den * 2n)
-  const Round = (Num: bigint, Den: bigint) => Half(Half(Num, Den), RoundTo) * RoundTo
+  const Round = (Num: bigint, Den: bigint) => ((Num * 2n + Den * RoundTo) / (Den * RoundTo * 2n)) * RoundTo
   const Steps = [Base]
   for (let Y = 1; Y < Years; Y++) {
     const Prev = Steps[Y - 1]
@@ -79,7 +78,7 @@ export async function AcceptOffer(TenantId: string, OfferId: string, RenterId: s
 }
 ```
 
-`Round` first rounds half-up to the piaster, then to `RoundTo` half-up, so whole-pound leases round 10,481.25 to 10,481.00. `OfferRejection` returns `404 OFFER_NOT_FOUND` for another renter's or tenant's id, `409 OFFER_EXPIRED` past `ValidUntil`, else `409 OFFER_NOT_OPEN`. `CreateRenewalLease` inserts the lease (the unit's exclusion constraint rejects an overlap), its steps and the deposit top-up.
+`Round` rounds half-up once, straight to `RoundTo` (never piaster first, then pound: 10,480.495 would become 10,481 instead of 10,480), so whole-pound leases round 10,481.25 to 10,481.00. `OfferRejection` returns `404 OFFER_NOT_FOUND` for another renter's or tenant's id, `409 OFFER_EXPIRED` past `ValidUntil`, else `409 OFFER_NOT_OPEN`. `CreateRenewalLease` inserts the lease (the unit's exclusion constraint rejects an overlap), its steps and the deposit top-up.
 
 ## Verify
 

@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Journal lines on project-related accounts carry `ProjectId` and `CostCode` dimensions; each account's policy says `Required`, `Optional` or `None`, enforced in the posting function: missing on `Required` → `422 COST_CODE_REQUIRED` (`domains/accounting/cost-centres.md`).
-- `ProjectCostBalances (TenantId, ProjectId, CostCode, CostType, PeriodId, ActualMinor)` is updated in the posting transaction with `ActualMinor = "ActualMinor" + $1` (a reversal adds a negative amount); reports read it, never documents.
+- `ProjectCostBalances (TenantId, ProjectId, CostCode, CostType, PeriodId, ActualMinor)` unique `(TenantId, ProjectId, CostCode, CostType, PeriodId)`, is upserted in the posting transaction with `INSERT … ON CONFLICT (…) DO UPDATE SET "ActualMinor" = "ProjectCostBalances"."ActualMinor" + EXCLUDED."ActualMinor"` (a reversal adds a negative amount; never read-then-write); reports read it, never documents.
 - `ProjectCostBudgets (TenantId, ProjectId, VersionNo, Status, SourceVariationId, Reason)` and `ProjectCostBudgetLines (BudgetId, CostCode, CostType, MaterialId, QtyBase, AmountMinor)`; `Status` `Draft → Approved → Superseded`; an approved version is immutable (`409 BUDGET_LOCKED`), a revision supersedes it in one transaction.
 - Cost codes follow the BOQ's `CostCode` mapping so budget, actual and certified revenue meet on one key (`domains/construction/projects-boq.md`).
 - Every query filters `TenantId`, and project managers see only their projects (`backend/auth/scoped-access.md`).

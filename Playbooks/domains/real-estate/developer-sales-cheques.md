@@ -27,7 +27,7 @@
 
 - Drawer: the buyer or a co-buyer by default; a third-party drawer (company, relative) needs an approval recorded on the cheque, else `409 CHEQUE_DRAWER_NOT_APPROVED`.
 - Custody moves (`Vault`, `Branch`, `Courier`, `Bank`, `Legal`, `ReturnedToBuyer`) are rows with the user who took the cheque; the buyer receives a signed receipt listing every cheque number and amount (`backend/files/pdf-generation.md`).
-- Deposit batches `ChequeDepositBatches (TenantId, BankAccountId, Number, DepositDate, Status)`, `Draft → Sent → Closed`: the proposal lists `Received` cheques whose `DueDate` falls within the bank's lead working days (`backend/data/working-days-holidays-calendar.md`); a cheque joins with `SET "DepositBatchId" = $1 WHERE "Status" = 'Received' AND "DepositBatchId" IS NULL`; sending the batch moves all its cheques `Received → Deposited` in one statement and checks the count.
+- Deposit batches `ChequeDepositBatches (TenantId, BankAccountId, Number, DepositDate, Status)`, `Draft → Sent → Closed`: the proposal lists `Received` cheques whose `DueDate` falls within the bank's lead working days (`backend/data/working-days-holidays-calendar.md`); a cheque joins with `SET "DepositBatchId" = $1 WHERE "Status" = 'Received' AND "DepositBatchId" IS NULL`; sending the batch moves all its cheques `Received → Deposited` in one statement and checks the count. Depositing before the cheque date is allowed only into a bank account flagged `CollectsOnMaturity` (the bank holds it and presents it on its date); for any other account `DepositDate ≥ DueDate`, and an earlier deposit is the `409 CHEQUE_NOT_MATURE` rule of `domains/accounting/cheques-post-dated.md`.
 - Before sending, a batch drops any cheque whose installment is already paid, rescheduled or cancelled; after sending, such a case waits for the bank: a cleared cheque on a paid installment becomes customer credit for refund.
 - Bounce: recorded from the bank's return memo (reason, date, memo attached); the installment re-opens, penalties run from the installment's due date, the buyer is notified (`domains/messaging/notifications.md`). A bounced original stays in custody `Legal` or `Vault` until replaced or settled; it is returned to the buyer only against payment of its amount.
 - Reschedule or cancellation: cheques of closed installments are `Replaced` or `Returned` and handed back against a signed receipt, and only after the new cheques are received when the owner requires it; a cheque already `Deposited` blocks it with `409 CHEQUE_IN_CLEARING` (`domains/real-estate/contracts.md`).
@@ -48,7 +48,7 @@
 | Cheque drawn by the buyer's company without approval | `409 CHEQUE_DRAWER_NOT_APPROVED` |
 | Buyer pays installment 7 in cash while its cheque sits in a `Draft` batch | The cheque is removed from the batch and set `Returned`; it is never deposited |
 | Same case but the batch was already `Sent` | The cash stays as customer credit; if the cheque clears it is refunded, if it bounces the cash pays the installment |
-| Cheques due Sunday, bank lead time 2 working days, Friday and Saturday off | Proposed in Thursday's batch |
+| Cheque due Sunday, account `CollectsOnMaturity`, lead 1 working day (proposal on day D takes cheques due up to the first working day after D), Friday and Saturday off | First proposed in Thursday's batch; Wednesday's proposal leaves it out |
 | Reschedule requested while installment 9's cheque is `Deposited` | `409 CHEQUE_IN_CLEARING` |
 | Bounced cheque, buyer asks for it back | Returned only after its amount is paid by another cleared means |
 | Buyer portal requests another buyer's cheque id | `404 CHEQUE_NOT_FOUND` |
@@ -70,7 +70,7 @@ export function CheckSchedule(Installments: { Id: string; AmountMinor: bigint; D
     else if (I.DueDate !== C.DueDate) Errors.push({ Field: `Cheques.${C.Ref}.DueDate`, Code: "date_mismatch" })
   }
   for (const I of Installments) if ((Sum.get(I.Id) ?? 0n) !== I.AmountMinor) Errors.push({ Field: `Installments.${I.Id}`, Code: "sum_mismatch" })
-  if (Errors.length) throw new AppError("VALIDATION_FAILED", 400, Errors)
+  if (Errors.length) throw new AppError("VALIDATION_FAILED", 400, Errors.slice(0, 50))
 }
 
 export async function SendBatch(TenantId: string, BatchId: string) {
@@ -88,7 +88,7 @@ export async function SendBatch(TenantId: string, BatchId: string) {
 }
 ```
 
-`ChequeCount` is kept by the add and remove calls with relative updates, so a cheque pulled or returned between proposal and sending fails the count and rolls the send back for review. `CheckSchedule` receives every installment the owner collects by cheque, so an installment with no cheque fails too; a delivery installment due "at handover" (`DueDate` null) is left out until its date is set.
+When books are kept with the accounting playbook's `OnReceipt` policy, the same transaction posts each cheque's `Deposit:<Attempt>` entry through `PostDocument`. `ChequeCount` is kept by the add and remove calls with relative updates, so a cheque pulled or returned between proposal and sending fails the count and rolls the send back for review. `CheckSchedule` receives every installment the owner collects by cheque, so an installment with no cheque fails too; a delivery installment due "at handover" (`DueDate` null) is left out until its date is set.
 
 ## Verify
 

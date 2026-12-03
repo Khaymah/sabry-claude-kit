@@ -1,0 +1,106 @@
+{
+ "changed": [
+  "domains/real-estate/lead-unit-matching.md",
+  "domains/real-estate/reservations-deposits.md",
+  "domains/real-estate/developer-sales-cheques.md",
+  "domains/real-estate/service-charges-owners.md",
+  "domains/real-estate/facility-work-orders.md",
+  "domains/real-estate/utility-meter-billing.md",
+  "domains/real-estate/lease-renewals-escalations.md",
+  "domains/real-estate/coworking-spaces.md",
+  "domains/construction/projects-boq.md",
+  "domains/construction/subcontractor-progress-claims.md",
+  "domains/construction/progress-invoices-certificates.md",
+  "domains/construction/retention-bonds.md",
+  "domains/construction/site-daily-reports.md",
+  "domains/construction/site-material-requests.md",
+  "domains/construction/equipment-hours.md",
+  "domains/construction/project-costing-budget-actual.md",
+  "domains/construction/tenders-bids.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/construction/tenders-bids.md",
+   "was": "bid deadline checked with now() (transaction start time): a transaction opened before ClosesAt still inserts after it",
+   "now": "clock_timestamp() < ClosesAt in the insert, open guard and SubmittedAt; tested on PG16 (bid 0.5 s after close refused)"
+  },
+  {
+   "file": "domains/real-estate/lead-unit-matching.md",
+   "was": "SQL filtered PlanTemplates on a non-existent IsActive column, ignored template versions, floored the monthly installment",
+   "now": "current version per template (EffectiveFrom, no newer version of same Name, shape of payment-plans.md), monthly equivalent rounded up; unset criteria bounds stored wide, never NULL; SQL run on PG16 against the 6,000,000.00 edge row"
+  },
+  {
+   "file": "domains/real-estate/facility-work-orders.md",
+   "was": "generation paged by RETURNING of inserted rows (a page of conflicts stopped the job); completion counted checklist then updated without a lock; monthly plans had only IntervalDays",
+   "now": "CTE returns LastPlanId of the scanned page (run on PG16); work order locked FOR UPDATE before the checklist EXISTS check; IntervalMonths added"
+  },
+  {
+   "file": "domains/real-estate/lease-renewals-escalations.md",
+   "was": "Round() rounded to the piaster then to RoundTo (double rounding, contradicting 'rounded once'); index step formula gave the increment as the rent; offer query used RenterId missing from the table",
+   "now": "single half-up rounding to RoundTo (bun-checked against both edge rows); new rent = Rent + Rent x clamp(...); RenterId on RenewalOffers"
+  },
+  {
+   "file": "domains/real-estate/coworking-spaces.md",
+   "was": "room id never checked against tenant/kind; exclusion constraints without TenantId (another tenant's booking could block or reveal a room); hot-desk counter incremented before the per-member unique check",
+   "now": "Spaces lookup with tenant filter -> 404 SPACE_NOT_FOUND (new attacker row); TenantId in both exclusion constraints (tested); check-in row inserted first, counter only on insert"
+  },
+  {
+   "file": "domains/real-estate/developer-sales-cheques.md",
+   "was": "batches deposited cheques before their date, contradicting accounting's 409 CHEQUE_NOT_MATURE; ambiguous Sunday/lead-days row; no ledger posting on deposit",
+   "now": "early deposit only into CollectsOnMaturity accounts, else the accounting rule; precise lead-day row; OnReceipt deposit posting via PostDocument; Details capped at 50"
+  },
+  {
+   "file": "domains/real-estate/reservations-deposits.md",
+   "was": "expiry job UPDATE without LIMIT despite '500 per transaction'; no UnitClaims rows; NextNumber called without Year",
+   "now": "batched UPDATE ... IN (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED), release UnitClaims row, NextNumber(Tx, TenantId, 'EOI:<LaunchId>', Year); Cairo deadline SQL run across DST"
+  },
+  {
+   "file": "domains/construction/site-daily-reports.md",
+   "was": "edge row said 40 workers with 30,000 minutes is invalid (ceiling 57,600); retry branch returned a report of another site by id",
+   "now": "row uses 60,000 minutes; retry lookup also filters SiteId"
+  },
+  {
+   "file": "domains/construction/subcontractor-progress-claims.md",
+   "was": "submitter approving got 409 CLAIM_LOCKED; 'rates basis points' mixed item rates with percentages",
+   "now": "403 SELF_APPROVAL_FORBIDDEN as in approvals.md; item rates piasters, percentages bps; recovery start stated in the edge row"
+  },
+  {
+   "file": "domains/construction/equipment-hours.md",
+   "was": "reversing log plus new log for the same day violated the unique (EquipmentId, WorkDate, SiteId)",
+   "now": "Approved -> Reversed state and partial unique WHERE Status <> 'Reversed'"
+  },
+  {
+   "file": "domains/real-estate/service-charges-owners.md",
+   "was": "40,000 share rows 'inserted in one statement' (over the 65,535 bind-parameter limit)",
+   "now": "inserted 1,000 rows per statement; uniques include TenantId; apportionment bun-checked"
+  },
+  {
+   "file": "domains/construction/project-costing-budget-actual.md",
+   "was": "ProjectCostBalances updated with + $1 but first posting has no row",
+   "now": "unique key and INSERT ... ON CONFLICT DO UPDATE upsert"
+  },
+  {
+   "file": "domains/construction/progress-invoices-certificates.md",
+   "was": "VAT 'general 14%' stated as fact; wrong open-gap text; claim lines left uncertified not refused",
+   "now": "rate never assumed; gap 10 m3 (8,500.00); uncertified lines -> 400; UPDATE FROM VALUES run on PG16"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private cluster (port 55437, rv4-realest-constr/pgdata): lead-unit matching query with template versions; Cairo ContractDueAt across DST; work-order generation CTE twice (idempotent paging); coworking TenantId exclusion constraint with [) ranges; BOQ amount CHECK; certification UPDATE FROM VALUES; bid insert with clock_timestamp after close",
+  "bun: developer-sales-cheques CheckSchedule (3 edge rows), service-charges ApportionByArea + ProrateByDays, utility Consumption + TieredAmount (all edge numbers), lease EscalationSteps (both rows), subcontractor CumulativeDeductions and cumulative line amounts",
+  "Recomputed every money figure in edge rows of all 18 files by hand or in the runs above",
+  "Not run: Drizzle query-builder examples end to end (no project schema), variation-orders IncorporateVariation, retention RequestRetentionRelease, material ApproveRequestLine, equipment SaveEquipmentLog (logic reviewed only)",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 tests OK"
+ ],
+ "outside": [
+  "domains/real-estate/units-inventory.md: Units has no ProjectId/Bedrooms columns although lead-unit-matching (and its 100x index) relies on them; partial unique on UnitClaims.UnitId and lease exclusion in rent-collection.md lack TenantId",
+  "domains/real-estate/payment-plans.md: PlanTemplates has Version+EffectiveFrom but no stated way to retire a template; lead-unit-matching assumes 'current = highest effective Version per Name'",
+  "domains/accounting/cheques-post-dated.md: allowed moves lack Received(InHand) -> Replaced that payment-plans.md has; otherwise names already reconciled (it maps Received=InHand, Number=ChequeNo, DueDate=MaturityDate)",
+  "domains/accounting/cost-centres.md vs construction: COST_CODE_REQUIRED (422) mirrors COST_CENTRE_REQUIRED; consider registering in error-format.md"
+ ],
+ "owner": [
+  "Accountant/lawyer (dated rows, no defaults in code): VAT rate for contracting works, contracting social-insurance holdback, stamp tax on certificates, WHT rates, public-procurement bond percentages and variation limits, cheque presentation and bounced-cheque legal time limits, forfeiture limits on reservation deposits, old-rent law schedule, legality of reselling utilities, owners' association deposit transfer, VAT on service charges and coworking",
+  "Owner: whether early cheque deposit (CollectsOnMaturity) is used with their banks; meter-mismatch tolerance should compare working or working+idle minutes"
+ ],
+ "routes": []
+}

@@ -44,7 +44,7 @@
 |---|---|
 | Held 500,000.00; provisional release of 250,000.00 approved; a new request for 300,000.00 | `409 RETENTION_EXCEEDS_HELD` with 250,000.00 available |
 | Two draft releases of 200,000.00 each against 300,000.00 held | The second counts the first draft: `409 RETENTION_EXCEEDS_HELD`; available 100,000.00 |
-| We repaired the subcontractor's defects for 40,000.00 before final release | `Forfeited` row with approver and reason; final release 210,000.00 |
+| Held 250,000.00 after the provisional release; we repaired the subcontractor's defects for 40,000.00 | `Forfeited` row of 40,000.00 with approver and reason; the final release is at most 210,000.00 |
 | Guarantee expires Saturday 2026-08-15, the Thursday before is a holiday | `ActByDate` is Wednesday 2026-08-12; reminders count back from it |
 | Advance guarantee 1,000,000.00, 600,000.00 recovered; reduction to 300,000.00 asked | `409 GUARANTEE_REDUCTION_EXCEEDS`; 400,000.00 is the minimum |
 | Call recorded the day after expiry | `409 GUARANTEE_EXPIRED` |
