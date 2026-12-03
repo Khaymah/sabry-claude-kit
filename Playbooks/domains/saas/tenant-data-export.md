@@ -26,7 +26,7 @@
 
 - Tables to export come from a registry of tenant-owned tables (`TenantTables`), checked by a test against the schema: every table with a `TenantId` column is either exported or explicitly excluded with a reason.
 - The job runs in one `REPEATABLE READ` read-only transaction (or from a snapshot id shared by parallel workers via `pg_export_snapshot`), so the files are consistent with each other.
-- Each table is read by keyset on `Id` in pages (default 5,000) and streamed to the file; memory stays flat (`quality/performance/memory.md`). Never `SELECT *` into an array.
+- Each table is read by keyset on `Id` in pages (default 5,000) through an index leading with `("TenantId", "Id")`, selecting the registry's allowed columns only (so denied columns are never even read), and streamed to the file; memory stays flat (`quality/performance/memory.md`). Never `SELECT *` into an array.
 - Files (uploads) are copied by listing the tenant's storage prefix, streamed into the archive or exported as a second archive with a manifest of paths and hashes.
 - `manifest.json`: schema version, export time, tenant id, per table row count and SHA-256 of each file. CSV cells are protected against formula injection and written UTF-8 with BOM if CSV is chosen.
 - Personal data of the tenant's own customers is included (it is the tenant's data) but encrypted columns are decrypted only if the owner allows; otherwise exported masked and documented in the manifest.
@@ -52,7 +52,8 @@
 | Worker killed half-way | Job retries from the start (or from the last completed table with the same snapshot if supported); partial archives are deleted |
 | Tenant cancelled and in grace period | Export allowed for owners during grace (`domains/saas/tenant-offboarding.md`) |
 | Old rows with `TenantId` null from before multi-tenancy | Not exported; a data-quality check flags them for fixing |
-| Data at 100×: tenant with 40M rows and 200 GB files | Keyset paging per table, streaming, parts of 2 GB, runs on a worker with its own pool; the request returns `202` immediately |
+| Data at 100×: tenant with 40M rows and 200 GB files | Keyset paging per table on `("TenantId", "Id")`, streaming, parts of 2 GB, runs on a worker with its own pool against a read replica, so the hours-long snapshot does not hold back vacuum on the primary; the request returns `202` immediately |
+| Member of tenant B opens tenant A's export id | Lookup filters by the member's tenant: `404`, never a redirect to the archive |
 | Twice / parallel: the owner clicks "Export" three times | The partial unique index lets one request row in; the other two return its id and status; one job runs |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -69,10 +70,10 @@ export async function ExportTenant(Job: { data: { ExportId: string; TenantId: st
       let Count = 0
       for (;;) {
         const Rows = await Tx.execute<Record<string, unknown> & { Id: string }>(sql`
-          SELECT * FROM ${sql.identifier(Table.Name)}
+          SELECT ${sql.join(Table.Columns.map((C) => sql.identifier(C)), sql`, `)} FROM ${sql.identifier(Table.Name)}
           WHERE "TenantId" = ${TenantId} AND "Id" > ${After} ORDER BY "Id" LIMIT 5000`)
         if (!Rows.length) break
-        for (const R of Rows) await Out.Write(JSON.stringify(OmitColumns(R, Table.Excluded)) + "\n")
+        for (const R of Rows) await Out.Write(JSON.stringify(R) + "\n")
         After = Rows[Rows.length - 1].Id
         Count += Rows.length
       }
@@ -84,12 +85,12 @@ export async function ExportTenant(Job: { data: { ExportId: string; TenantId: st
 }
 ```
 
-`TENANT_TABLES` is the registry; `Table.Name` is from code, never from input, which is what makes `sql.identifier` safe here.
+`TENANT_TABLES` is the registry; `Table.Name` and `Table.Columns` (all columns minus the deny list, `Id` included) are from code, never from input, which is what makes `sql.identifier` safe here.
 
 ## Verify
 
 - [ ] `[M]` An export never contains another tenant's id or any hash or token column.
-- [ ] `[M]` The download link refuses a user from another tenant and expires.
+- [ ] `[M]` The download link returns `404` to a user from another tenant and `410` after expiry.
 - [ ] `[S]` Schema test: every table with `TenantId` is exported or excluded with a reason.
 - [ ] `[S]` Manifest counts equal `COUNT(*)` per table at the snapshot.
 - [ ] `[A]` A 40M-row tenant exports with flat worker memory.

@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `TenantDomains(Host, TenantId, Kind = subdomain|custom, Status = pending|verified|active|failed, VerificationToken)` with unique `Host`; hosts are lower-cased, punycode-normalised, without port or trailing dot.
-- Tenant resolution per request: exact `Host` lookup among `active` rows (cached with short TTL and invalidated on change, `backend/reliability/caching.md`); unknown host → `404` page with no tenant data, never a default tenant.
+- Tenant resolution per request: exact `Host` lookup among `active` rows (cached with short TTL and invalidated on change, `backend/reliability/caching.md`); unknown hosts are cached negatively too, so random `Host` headers cannot turn every request into a database read; unknown host → `404` page with no tenant data, never a default tenant.
 - Custom domain flow: tenant adds host → we show a CNAME target and a TXT token → a job verifies DNS (retries for up to 72 h) → certificate issued on demand (Caddy on-demand TLS with an `ask` endpoint that only approves `verified` hosts, or the edge provider's API) → `active`.
 - Cookies are host-only (no `Domain=` attribute shared across tenant subdomains), so a session on one tenant's host is not sent to another's (`backend/auth/sessions.md`, `security/headers-cors-csrf.md`). CORS and OAuth redirect URIs are checked against the tenant's active hosts.
 - Reserved subdomains (`www`, `api`, `admin`, `app`, `mail`, `status`) and look-alikes of our brand are refused.
@@ -57,7 +57,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export const NormaliseHost = (Raw: string) => domainToASCII(Raw.split(":")[0].replace(/\.$/, "").toLowerCase())
+export const NormaliseHost = (Raw: string) => (Raw.length > 260 ? "" : domainToASCII(Raw.split(":")[0].replace(/\.$/, "").toLowerCase()))
 
 export const ResolveTenant = createMiddleware(async (C, Next) => {
   const Host = NormaliseHost(C.req.header("host") ?? "")

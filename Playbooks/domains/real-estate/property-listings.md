@@ -20,12 +20,13 @@
 - Status: `Draft → PendingReview → Published → Expired | Archived`, plus `Rejected` with a reason code; guarded transitions, illegal → `409`.
 - Only `Published` listings are public; every public query filters `Status = 'Published' AND "ExpiresAt" > now()` and the owner's account is active.
 - An agent edits only his own listings (or his agency's, by role) (`backend/auth/rbac.md`).
-- Description and title are stored as plain text and escaped on render; phone numbers and links in the description are detected and flagged (contact bypass).
+- Public search takes filters and sort keys from an allow-list, bounds every range (price ≤ `Number.MAX_SAFE_INTEGER` piasters as `bigint`, area 1–100,000 m²), caps the page at 50 and pages by keyset on `(SortKey, "Id")`, never `OFFSET`.
+- Title ≤ 120 and description ≤ 5,000 chars, stored as plain text and escaped on render; phone numbers and links in the description are detected and flagged (contact bypass).
 
 ### Standard — adds
 
 - `ListingRevisions (ListingId, RevisionNo, Fields jsonb, Photos, Status)`, unique `(ListingId, RevisionNo)`. Non-material edits (description typo) may apply directly if the owner allows; material ones create a pending revision.
-- Moderation: a moderator claims a revision (`UPDATE … SET "ClaimedBy" = $m WHERE "ClaimedBy" IS NULL OR "ClaimedAt" < now() - interval '15 minutes'`); approve/reject sends the `RevisionNo` it reviewed; if a newer pending revision exists → `409 REVISION_CHANGED`.
+- Moderation needs the moderator role. A moderator claims a revision (`UPDATE … SET "ClaimedBy" = $m, "ClaimedAt" = now() WHERE "Id" = $r AND "TenantId" = $t AND ("ClaimedBy" IS NULL OR "ClaimedAt" < now() - interval '15 minutes') RETURNING`; the parentheses matter, without them the claim matches every stale row); approve/reject sends the `RevisionNo` it reviewed; if a newer pending revision exists → `409 REVISION_CHANGED`.
 - Approving sets `PublishedRevisionId` and, if the price changed, inserts `ListingPriceChanges (ListingId, OldMinor, NewMinor, ChangedAt)` in the same transaction. "Price dropped" badges and charts read only this table.
 - Fingerprint at submit: normalised governorate + area/compound + building/street + `AreaM2` bucket + rooms + floor + purpose, hashed; same fingerprint from a different account → flagged `PossibleDuplicate` with links; same account → `409 DUPLICATE_LISTING` unless the earlier one is archived.
 - Expiry after N days (default 30); renewal extends `ExpiresAt` and is rate-limited; a price edit never counts as a renewal or bump.
@@ -48,7 +49,8 @@
 | Address `"التجمع الخامس"` vs `"New Cairo - 5th Settlement"` | Mapped to the same area id from a picker; free text never drives the fingerprint |
 | Listing expires while a revision is pending | Status `Expired`; the pending revision stays and is published on renewal and approval |
 | Old listings imported without price history | First history row written at import with `OldMinor = NULL`; no "dropped" badge |
-| Data at 100×: 1,000,000 listings, public search by area and price | Partial index on published rows `(AreaId, Purpose, PriceMinor)`; expiry job pages by id; counts are estimates |
+| Data at 100×: 1,000,000 listings, 500 searches/s by area and price | Partial index `("AreaId", "Purpose", "PriceMinor", "Id") WHERE "Status" = 'Published'`, keyset pages of 50; expiry job pages by id; counts are estimates |
+| Agent of agency A submits an edit for agency B's listing id | Ownership filter finds nothing: `404 LISTING_NOT_FOUND` |
 | Twice / parallel: agent double-submits a new listing | Idempotency key on create; second returns the first listing (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -58,8 +60,9 @@ export async function ApproveRevision(TenantId: string, ListingId: string, Revis
   return db.transaction(async (Tx) => {
     const [L] = await Tx.select().from(Listings).where(and(eq(Listings.TenantId, TenantId), eq(Listings.Id, ListingId))).for("update")
     if (!L) throw new AppError("LISTING_NOT_FOUND", 404)
+    if (!L.PendingRevisionId) throw new AppError("REVISION_CHANGED", 409)
     const [Rev] = await Tx.select().from(ListingRevisions)
-      .where(and(eq(ListingRevisions.ListingId, ListingId), eq(ListingRevisions.Id, L.PendingRevisionId!), eq(ListingRevisions.RevisionNo, RevisionNo)))
+      .where(and(eq(ListingRevisions.ListingId, ListingId), eq(ListingRevisions.Id, L.PendingRevisionId), eq(ListingRevisions.RevisionNo, RevisionNo), eq(ListingRevisions.ClaimedBy, ModeratorId)))
     if (!Rev) throw new AppError("REVISION_CHANGED", 409)
     const Old = L.PublishedRevisionId ? await GetRevision(Tx, L.PublishedRevisionId) : null
     await Tx.update(ListingRevisions).set({ Status: "Approved", ReviewedBy: ModeratorId }).where(and(eq(ListingRevisions.ListingId, ListingId), eq(ListingRevisions.Id, Rev.Id)))

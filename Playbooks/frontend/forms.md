@@ -27,7 +27,7 @@
 - Map the API's field errors with `setError(Field, { type: "server", message })`. An error with no matching field goes to a form-level alert at the top (`role="alert"`) and focus moves to it. Map by the API's field path, including arrays (`Lines.2.Quantity`).
 - Normalise before validating, in the schema (`z.preprocess`): Arabic-Indic digits `٠-٩` and `۰-۹` to ASCII, Arabic decimal `٫` to `.`, thousands `٬` removed and `,` removed only as grouping (`1,250`, never `12,50`, which fails validation instead of becoming `1250`), spaces trimmed. Show the user what you understood, not an error.
 - Phone: keep `type="tel"`, `inputMode="tel"`, `dir="ltr"`, normalise to E.164 (`+201012345678`) on submit; accept `010…`, `+20 10…`, `0020…`.
-- Money: `inputMode="decimal"`, `dir="ltr"`, text not `type="number"` (it drops Arabic digits and scrolls on wheel). Convert once to integer minor units at submit; the API gets integers (`backend/data/money.md`).
+- Money: `inputMode="decimal"`, `dir="ltr"`, text not `type="number"` (it drops Arabic digits and scrolls on wheel). Convert once to integer minor units at submit by splitting the string on `.` (at most 2 decimals), never `parseFloat(x) * 100` (`19.99 * 100` is `1998.9999…`); a value past `Number.MAX_SAFE_INTEGER` minor units is a field error, or travels as a string when the API takes `bigint`. The API gets integers (`backend/data/money.md`).
 - Never `type="number"` for phone, national id, card, postal code or anything with leading zeros.
 - Unsaved-changes guard when `formState.isDirty`: `beforeunload` for tab close, and a confirm dialog for in-app navigation. Remove the guard before the post-save redirect.
 - Map `409 EDIT_CONFLICT` to a dialog with the other person's values; never overwrite silently.

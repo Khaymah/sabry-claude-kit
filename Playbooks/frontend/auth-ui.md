@@ -60,7 +60,8 @@
 ```ts
 export function middleware(Request: NextRequest) {
   const Session = Request.cookies.get("Session")?.value
-  if (!Session && !PublicPaths.some((P) => Request.nextUrl.pathname.startsWith(P))) {
+  const Path = Request.nextUrl.pathname
+  if (!Session && !PublicPaths.some((P) => Path === P || Path.startsWith(P + "/"))) {
     const Url = new URL("/login", Request.url)
     Url.searchParams.set("Next", Request.nextUrl.pathname + Request.nextUrl.search)
     return NextResponse.redirect(Url)
@@ -91,7 +92,7 @@ export function Can({ Permission, Children }: { Permission: string; Children: Re
 }
 ```
 
-The `middleware.ts` file is `proxy.ts` (exported `proxy`) in Next 16: follow the project's Next version. `forbidden()` needs `experimental.authInterrupts: true` in `next.config` (Next 15.1+). `SafeNext` rejects whitespace and control characters, because browsers strip tab and newline from `/\t/evil.test` and read it as `//evil.test`. `RequireUser` is called at the top of every protected page, route handler and server action. Other stacks: Auth.js, Clerk and Supabase provide the session helper; the double check and the cosmetic role rule do not change.
+The `middleware.ts` file is `proxy.ts` (exported `proxy`) in Next 16: follow the project's Next version. `forbidden()` needs `experimental.authInterrupts: true` in `next.config` (Next 15.1+). Public paths match whole segments, so `/login` never makes `/login-admin` public. `SafeNext` rejects whitespace and control characters, because browsers strip tab and newline from `/\t/evil.test` and read it as `//evil.test`. `RequireUser` is called at the top of every protected page, route handler and server action. Other stacks: Auth.js, Clerk and Supabase provide the session helper; the double check and the cosmetic role rule do not change.
 
 ## Verify
 

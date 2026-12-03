@@ -53,15 +53,21 @@
 | Existing user (member of tenant A) signs up a new company | New tenant created with them as owner; no second user row; session switches to the new tenant explicitly |
 | Old tenants created before a new default (a new role) was added | The versioned seed runs for them by a migration job; idempotent, no duplicates |
 | Data at 100×: 2,000 signups an hour from a campaign | Transaction stays small (defaults only, sample data and provisioning in jobs); slug index lookups; rate limits per IP |
+| Anonymous signup with the email of an existing user | No tenant is linked to that user; same "check your email" response; the real owner is emailed a sign-in link |
 | Twice / parallel: the signup form is submitted twice | Unique normalised owner email for unverified pending signups (or an idempotency key from the form) returns the first tenant; never two tenants |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function SignUp(Input: TSignUpInput) {
+export async function SignUp(Input: TSignUpInput, SessionUserId: string | null) {
   const Slug = ValidateSlug(Input.Slug)
+  const Email = NormaliseEmail(Input.Email)
   return db.transaction(async (Tx) => {
-    const User = await FindOrCreateUser(Tx, NormaliseEmail(Input.Email), Input.Name)
+    const User = SessionUserId ? await LoadUser(Tx, SessionUserId) : await CreateUserIfNew(Tx, Email, Input.Name)
+    if (!User) {
+      await Tx.insert(Outbox).values({ Type: "AccountExistsEmail", Payload: { Email } })
+      return { Status: "CheckEmail" as const }
+    }
     const [Tenant] = await Tx.insert(Tenants).values({
       Name: Input.CompanyName, Slug, OnboardingStatus: "created", TimeZone: "Africa/Cairo", Currency: "EGP",
     }).onConflictDoNothing({ target: Tenants.Slug }).returning()
@@ -69,17 +75,18 @@ export async function SignUp(Input: TSignUpInput) {
     await Tx.insert(Memberships).values({ TenantId: Tenant.Id, UserId: User.Id, Role: "owner", Status: "active" })
     await SeedTenantDefaults(Tx, Tenant.Id)
     await Tx.insert(Outbox).values({ TenantId: Tenant.Id, Type: "TenantCreated", Payload: { TenantId: Tenant.Id } })
-    return { TenantId: Tenant.Id, UserId: User.Id }
+    return { Status: "Created" as const, TenantId: Tenant.Id, UserId: User.Id }
   })
 }
 
-export async function CompleteStep(Tx: TTx, Step: TOnboardingStep, Data: unknown) {
+export async function CompleteStep(Tx: TTx, Step: TOnboardingStep, Raw: unknown) {
+  const Data = StepSchemas[Step].parse(Raw)
   await Tx.insert(OnboardingSteps).values({ TenantId: CurrentTenantId(), Step, Data, CompletedAt: new Date() })
     .onConflictDoUpdate({ target: [OnboardingSteps.TenantId, OnboardingSteps.Step], set: { Data, CompletedAt: new Date() } })
 }
 ```
 
-The `TenantCreated` outbox row starts sample data, provisioning and the welcome email after commit.
+The `TenantCreated` outbox row starts sample data, provisioning and the welcome email after commit. An email that already has an account is never attached to a new tenant by an anonymous request: the response is the same "check your email" as a new signup, and the real owner gets a sign-in link, so signup neither hijacks nor reveals accounts. Each step's `Data` is parsed by that step's Zod schema (bounded strings and arrays, body ≤ 64 KB).
 
 ## Verify
 

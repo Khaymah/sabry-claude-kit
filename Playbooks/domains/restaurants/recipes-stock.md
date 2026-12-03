@@ -18,7 +18,7 @@
 
 - Ingredient quantities are integers in a base unit (`g`, `ml`, `pc`); a purchase unit (`Box 12 kg`) is a conversion row `(IngredientId, Unit, FactorToBase)` with an integer factor. Never floats.
 - Stock changes are movements in `StockMovements` with a reason and reference, applied by relative updates in the same transaction (`domains/inventory/stock-ledger.md`). This file adds the reasons `Consumption`, `Reversal`, `Waste` and `Production` to the ledger's `Reason` enum; the ledger's uniqueness, idempotency and lock-order rules apply unchanged.
-- Every stock query filters `TenantId` and `BranchId`.
+- Every stock query, update and movement filters `TenantId` and `BranchId`; the branch comes from the user's or device's scope, never from the body. A manual waste or adjustment quantity is a positive integer of base units under a per-ingredient ceiling.
 - Consumption is idempotent through the ledger's unique `(ReferenceType, ReferenceId, ProductId, BranchId, Reason)` with the order line as reference: re-sending or re-syncing a line never consumes twice. Re-fire and waste movements reference the re-fire ticket or waste entry, so two re-fires of one line are two movements.
 
 ### Standard — adds
@@ -50,6 +50,7 @@
 | Same plate re-fired twice | Two `Waste` movements, each referencing its own re-fire ticket |
 | Received 2 boxes of 12 kg cheese | `+24,000 g` via the conversion factor; average cost updated |
 | Data at 100×: 300 lines/hour × 8 ingredients × 50 branches | Movements inserted in one statement per send; `StockLevels` updated with one `UPDATE … FROM (VALUES …)`; movements partitioned by month |
+| Branch A manager posts waste against branch B's ingredient row | Branch scope finds no row: `404`, no movement |
 | Twice / parallel: two terminals send lines using the same ingredient at once | `StockLevels` rows locked with `SELECT … ORDER BY "ProductId" FOR UPDATE` before the relative update; both consumptions apply, totals exact, no deadlock |
 
 ## Example — Standard, Bun + Hono + Drizzle

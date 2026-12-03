@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `UsageEvents(TenantId, Meter, Quantity bigint, OccurredAt timestamptz, RecordedAt, EventKey)` with unique `(TenantId, Meter, EventKey)`; insert with `ON CONFLICT DO NOTHING`, so a retried producer counts once (`backend/reliability/idempotency.md`).
-- `EventKey` is derived from the business fact (`sms:<MessageId>`, `api:<RequestId>`), never generated fresh on each attempt.
+- `EventKey` is derived from the business fact (`sms:<MessageId>`, `api:<RequestId>`), never generated fresh on each attempt; at most 200 chars.
 - Quantities are integers in the meter's smallest unit (messages, requests, bytes, seconds); never floats. Prices per unit follow `backend/data/money.md`.
 - The event is written in the same transaction as the business action when both are in our database, or after the provider confirms (SMS accepted) when the action is external.
 - `TenantId` comes from the server context, never from the event body of a client.
@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- `UsageEvents` partitioned by month; old partitions archived after the retention period (`backend/data/data-retention.md`).
+- `UsageEvents` partitioned by month; the unique key must then include the partition column (`(TenantId, Meter, EventKey, OccurredAt)`), so producers send the fact's own time, identical on every retry; old partitions archived after the retention period (`backend/data/data-retention.md`).
 - Events from other services through an outbox or a queue with at-least-once delivery; the unique key makes it effectively once.
 - Tiered and volume pricing computed at invoice time from the frozen total, recorded per tier on the invoice lines.
 
@@ -70,23 +70,26 @@ export const UsageEvents = pgTable("UsageEvents", {
 }, (T) => [
   uniqueIndex("UsageEventsKey").on(T.TenantId, T.Meter, T.EventKey),
   index("UsageEventsUnassigned").on(T.RecordedAt).where(sql`"BilledPeriodStart" IS NULL`),
+  index("UsageEventsPeriod").on(T.TenantId, T.Meter, T.BilledPeriodStart),
 ])
 
 export const RecordUsage = (Tx: TTx, TenantId: string, Meter: TMeter, Quantity: bigint, OccurredAt: Date, EventKey: string) =>
   Tx.insert(UsageEvents).values({ TenantId, Meter, Quantity, OccurredAt, EventKey }).onConflictDoNothing()
 
 export async function RecomputeTotals(Tx: TTx, Keys: { TenantId: string; Meter: string; PeriodStart: Date }[]) {
-  for (const K of Keys) {
-    await Tx.execute(sql`
-      INSERT INTO "UsageTotals" ("TenantId", "Meter", "PeriodStart", "Quantity")
-      SELECT ${K.TenantId}, ${K.Meter}, ${K.PeriodStart}, COALESCE(SUM("Quantity"), 0) FROM "UsageEvents"
-      WHERE "TenantId" = ${K.TenantId} AND "Meter" = ${K.Meter} AND "BilledPeriodStart" = ${K.PeriodStart}
-      ON CONFLICT ("TenantId", "Meter", "PeriodStart") DO UPDATE SET "Quantity" = EXCLUDED."Quantity"`)
-  }
+  if (Keys.length === 0) return
+  const Values = sql.join(Keys.map((K) => sql`(${K.TenantId}::uuid, ${K.Meter}::text, ${K.PeriodStart}::timestamptz)`), sql`, `)
+  await Tx.execute(sql`
+    INSERT INTO "UsageTotals" ("TenantId", "Meter", "PeriodStart", "Quantity")
+    SELECT K."TenantId", K."Meter", K."PeriodStart", COALESCE(SUM(E."Quantity"), 0)
+    FROM (VALUES ${Values}) AS K("TenantId", "Meter", "PeriodStart")
+    LEFT JOIN "UsageEvents" E ON E."TenantId" = K."TenantId" AND E."Meter" = K."Meter" AND E."BilledPeriodStart" = K."PeriodStart"
+    GROUP BY K."TenantId", K."Meter", K."PeriodStart"
+    ON CONFLICT ("TenantId", "Meter", "PeriodStart") DO UPDATE SET "Quantity" = EXCLUDED."Quantity"`)
 }
 ```
 
-Under `pg_try_advisory_xact_lock`, the job sets `BilledPeriodStart` on a batch of unassigned events (late ones to the current open period, with `LateFromPeriod`), then recomputes only the keys it touched.
+Under `pg_try_advisory_xact_lock`, the job sets `BilledPeriodStart` on a batch of unassigned events (late ones to the current open period, with `LateFromPeriod`), then recomputes only the keys it touched in one set-based statement over index `UsageEventsPeriod`, never one query per key.
 
 ## Verify
 

@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Staff roles: `support` (read, unlock, resend emails, impersonate read-only), `billing` (plans, credits, refunds), `engineering` (job retries, flags), `admin` (staff management). Least privilege by default.
-- Search across tenants returns limited fields (name, slug, plan, status, owner email masked) and is paginated; full detail opens one tenant at a time and is audited.
+- Search across tenants takes a query of 2–100 chars, returns limited fields (name, slug, plan, status, owner email masked) and is keyset-paginated, 50 per page; full detail opens one tenant at a time and is audited.
 - Risky actions (refund above a threshold, delete tenant, change owner, export a tenant's data, disable MFA for a user) need a second staff approval: the request is stored, another staff member with the role approves, then it runs once.
 - Money actions go through the same services as the product (`domains/billing/refunds.md`, `domains/billing/coupons.md`), with idempotency keys; the console never writes balances or invoice rows directly.
 - Impersonation per `backend/auth/impersonation.md`: read-only by default, time-boxed, bannered, visible to the tenant.
@@ -62,7 +62,7 @@ export function AdminAction<S extends z.ZodTypeAny>(Name: string, Permission: TS
   Run: (Tx: TTx, Input: z.infer<S>, Staff: TStaff) => Promise<{ Before: unknown; After: unknown }>) {
   return async (C: Context) => {
     const Staff = RequireStaff(C, Permission)
-    const Body = Schema.and(z.object({ TenantId: z.string().uuid(), Reason: z.string().trim().min(10) })).parse(await C.req.json())
+    const Body = Schema.and(z.object({ TenantId: z.string().uuid(), Reason: z.string().trim().min(10).max(2000) })).parse(await C.req.json())
     const Result = await InTenant(Body.TenantId, async (Tx) => {
       const Change = await Run(Tx, Body, Staff)
       await Tx.insert(AuditLogs).values({
@@ -76,10 +76,11 @@ export function AdminAction<S extends z.ZodTypeAny>(Name: string, Permission: TS
 }
 
 AdminRoutes.post("/tenants/extend-trial", AdminAction("trial.extend", "Trials.Extend",
-  z.object({ NewEndsAt: z.coerce.date() }), (Tx, Input) => ExtendTrial(Tx, Input.TenantId, Input.NewEndsAt)))
+  z.object({ NewEndsAt: z.string().datetime({ offset: true }).transform((V) => new Date(V)) }),
+  (Tx, Input) => ExtendTrial(Tx, Input.TenantId, Input.NewEndsAt)))
 ```
 
-A Zod failure maps to `400 VALIDATION_FAILED` (or the project's validation status) through the error handler (`backend/api/error-format.md`), with a missing or short `Reason` reported as `REASON_REQUIRED`; `RequireStaff` rejects customer sessions and checks MFA.
+`NewEndsAt` is a strict ISO string, never `z.coerce.date()` (it turns `null` into 1970); `ExtendTrial` refuses a date in the past or more than 90 days ahead with `400`. A Zod failure maps to `400 VALIDATION_FAILED` (or the project's validation status) through the error handler (`backend/api/error-format.md`), with a missing or short `Reason` reported as `REASON_REQUIRED`; `RequireStaff` rejects customer sessions and checks MFA.
 
 ## Verify
 

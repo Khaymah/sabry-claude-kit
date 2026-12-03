@@ -19,6 +19,7 @@
 - Send is one transaction: select lines `WHERE "SentAt" IS NULL AND "Status" = 'Active'` of the locked order, insert tickets, set `SentAt`; no unsent lines → `200` with nothing created.
 - After `SentAt`, quantity, modifiers and item are immutable; the API returns `409 LINE_ALREADY_SENT` on edit (`domains/restaurants/pos-orders.md`).
 - Tickets print from stored ticket rows (with snapshots of names, modifiers, notes, table, waiter), never from the live order.
+- KDS screens and printer agents authenticate with a device credential scoped to one branch (and station); they read and update only that branch's tickets, any other id is `404`.
 - A print job carries the ticket id; the printer agent prints a ticket id once and acknowledges; a reprint is an explicit action stamped "REPRINT".
 
 ### Standard — adds
@@ -48,7 +49,8 @@
 | Plate dropped, re-fire | Refire ticket, no change to the bill, waste recorded with reason `Dropped` |
 | Grill printer out of paper | Job retried; POS alert after 30 s; ticket visible on the grill KDS if present; never a second ticket row |
 | Station mapping changed while tickets are open | Existing tickets keep their station; new sends use the new mapping |
-| Data at 100×: 300 tickets an hour per branch on 6 KDS screens | KDS subscribes per station to new ticket events; queries use `(StationId, Status, SentAt)`; finished tickets archived from the live view |
+| KDS of branch A marks a ticket id of branch B `Ready` | Device credential is branch-scoped: `404`, no change |
+| Data at 100×: 300 tickets an hour per branch on 6 KDS screens, 300 branches | KDS subscribes per station to new ticket events; queries use index `("TenantId", "StationId", "Status", "SentAt")`; finished tickets archived from the live view |
 | Twice / parallel: two terminals send the same table at the same time | Order row locked; the first stamps `SentAt`; the second finds nothing unsent; the partial unique index on `OrderLineId` for `Kind = 'New'` is the backstop |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,7 +62,7 @@ export async function SendToKitchen(TenantId: string, OrderId: string) {
       .where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId), eq(Orders.Status, "Open"))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_OPEN", 409)
     const Lines = await Tx.update(OrderLines).set({ SentAt: sql`now()`, KitchenStatus: "Sent" })
-      .where(and(eq(OrderLines.OrderId, OrderId), isNull(OrderLines.SentAt), eq(OrderLines.Status, "Active"), eq(OrderLines.CourseFired, true)))
+      .where(and(eq(OrderLines.TenantId, TenantId), eq(OrderLines.OrderId, OrderId), isNull(OrderLines.SentAt), eq(OrderLines.Status, "Active"), eq(OrderLines.CourseFired, true)))
       .returning()
     if (!Lines.length) return []
     const Routes = await ResolveStations(Tx, Order.BranchId, Lines.map((L) => L.ItemId))

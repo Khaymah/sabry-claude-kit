@@ -18,14 +18,15 @@
 
 - Create the reference server-side with `Order.TotalMinor`, currency and `MerchantRefNum` (ours, unique per attempt). Store the provider's reference number and `ExpiresAt` in `PaymentReferences`.
 - Notification endpoint verifies the provider's signature (concatenated documented fields hashed with the shared secret) with a constant-time compare, before any state change.
-- Mark paid only when the notification is a paid status and its amount and currency equal our stored reference amount, and its reference belongs to our row.
+- Mark paid only when the notification is a paid status and its amount and currency equal our stored reference amount, and its reference belongs to our row. The provider's decimal amount (`"150.50"`) becomes minor units by string/integer math, never `parseFloat(x) * 100`.
+- `MerchantRefNum` has a unique index; every UPDATE on `PaymentReferences` also carries `TenantId` from the loaded row.
 - The paid transition is one conditional update on `Status = 'Pending'`; a repeated notification changes nothing. The order moves through `ChangeStatus` (`domains/commerce/order-state-machine.md`) and its result is checked: an order that cannot move to `Paid` makes the reference `PaidLate` and raises an alert, never a silent skip.
 - Amount outcomes: lower than stored → reference stays `Pending` with `PartialPaid` and `ReceivedMinor`; higher → status `Overpaid`, order not paid, excess refunded or credited by staff; both alert staff.
 
 ### Standard — adds
 
 - Expiry is ours as well as the provider's: `ExpiresAt` is stored; the UI shows it in Africa/Cairo (`backend/data/time-zones.md`). Set our expiry shorter than or equal to the provider's, never longer.
-- A job moves expired `Pending` references to `Expired` and releases held stock (`domains/inventory/reservations.md`); it first asks the provider for status so a payment in flight is not lost.
+- A job moves expired `Pending` references to `Expired` and releases held stock (`domains/inventory/reservations.md`); it first asks the provider for status so a payment in flight is not lost. The inquiry runs outside any transaction; the expiry is then one `UPDATE … WHERE "Status" = 'Pending' RETURNING`, so a notification that landed meanwhile wins.
 - Payment after expiry or after the order was cancelled: store it as `PaidLate`, keep the money visible, alert staff. Staff either reopen the order (if stock allows) or refund (`gateway-refunds-voids.md`). Never auto-ship, never discard.
 - Status inquiry by `MerchantRefNum` as fallback: pending references older than 30 minutes are polled with backoff (every 15 min for 2 h, then hourly until expiry), through the shared adapter (`backend/reliability/outbound-calls.md`).
 - Record every notification in `ProcessedWebhooks` before processing (`backend/reliability/idempotency.md`); answer `200` fast, process in a job.
@@ -50,7 +51,8 @@
 | Notification for an unknown reference | Stored in `UnmatchedPayments`, alerted, never dropped |
 | Provider inquiry says paid, notification never came | Same transition code as the notification, source `Inquiry` |
 | Signature valid but status is a new value | Mapped to `Unknown`, stored, alerted; never treated as paid |
-| 100×: Thousands of pending references | Poll only references in the next window by index `(Status, NextCheckAt)`; batch of 200 per run |
+| 100×: 200k pending references, 50 notifications/s | Poll only due rows through partial index `("NextCheckAt") WHERE "Status" = 'Pending'`; batch of 200 per run with bounded concurrency; notifications hit the unique `MerchantRefNum` index |
+| Forged notification with a valid-looking reference but no or wrong signature | Rejected before any lookup; nothing changes, only the provider reference is logged |
 | Twice / parallel: Customer requests a new code while the old one is being paid | Both stay valid until their own expiry; the first paid wins, the second becomes `Duplicate` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -70,7 +72,7 @@ export async function ApplyReferenceNotification(Note: VerifiedReferenceNote, No
       const Under = Note.Currency === Ref.Currency && Note.AmountMinor < Ref.AmountMinor
       await Tx.update(PaymentReferences)
         .set({ Status: Under ? Ref.Status : "Overpaid", PartialPaid: Under, ReceivedMinor: Note.AmountMinor })
-        .where(eq(PaymentReferences.Id, Ref.Id))
+        .where(and(eq(PaymentReferences.Id, Ref.Id), eq(PaymentReferences.TenantId, Ref.TenantId)))
       return Under ? "PartialPaid" : "Overpaid"
     }
     const Late = Ref.Status === "Expired" || Ref.Status === "Cancelled"
@@ -85,7 +87,7 @@ export async function ApplyReferenceNotification(Note: VerifiedReferenceNote, No
     }
     await Tx.update(PaymentReferences)
       .set({ Status: Closed ? "PaidLate" : "Paid", PaidAt: Now })
-      .where(eq(PaymentReferences.Id, Ref.Id))
+      .where(and(eq(PaymentReferences.Id, Ref.Id), eq(PaymentReferences.TenantId, Ref.TenantId)))
     if (Closed) await Alerts.Raise("PaidLate", { ReferenceId: Ref.Id })
     return Closed ? "PaidLate" : "Paid"
   })

@@ -31,7 +31,8 @@
 - Refund = cleared payments toward the price − penalty from the snapshotted policy (bps of price or of paid, the policy says which) − non-refundable fees; floored at zero. The maintenance deposit follows its own rule. Uncleared cheques are returned, not refunded.
 - The refund is a set of `Refunds` rows on a schedule the policy states (lump sum or installments) with idempotent payouts (`backend/data/money.md`, `backend/reliability/idempotency.md`).
 - Cancellation completes in one transaction: contract `Cancelled`, unit back to `Available` with a `Resale` flag (`domains/real-estate/units-inventory.md`), open installments `Cancelled`, a `ContractCancelled` outbox row for commission clawback (`domains/real-estate/broker-commissions.md`).
-- Every state change and every viewed or downloaded signed document is audited (`backend/data/audit-log.md`).
+- Every state change and every viewed or downloaded signed document is audited (`backend/data/audit-log.md`). Confirming a cancellation needs the `contracts.cancel` permission, checked on the server; the requester cannot confirm his own request.
+- Signed documents are served by a short-lived signed URL issued only after the tenant check and, for buyers, a party check; never a public or guessable path.
 
 ### Advanced — adds
 
@@ -51,6 +52,7 @@
 | Cancellation after handover | `409` by default; only the owner's stated rule enables it |
 | Signed callback arrives twice from the e-sign provider | Second is a no-op on the unique envelope id; `200` |
 | Data at 100×: 50,000 contracts with 4 versions each | Versions read by `(ContractId, VersionNo)`; lists show the header only; documents fetched on demand |
+| Staff of tenant B sends tenant A's contract id | The tenant-filtered update matches nothing and the existence check finds nothing: `404 CONTRACT_NOT_FOUND` |
 | Twice / parallel: two staff press "confirm cancellation" | Guarded `UPDATE … WHERE "Status" IN ('Signed', 'Amended')`: one cancels, the other gets 409; one refund, one unit release |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -68,14 +70,19 @@ export async function ConfirmCancellation(TenantId: string, ContractId: string, 
     const [Contract] = await Tx.update(Contracts).set({ Status: "Cancelled", CancelledAt: sql`now()` })
       .where(and(eq(Contracts.TenantId, TenantId), eq(Contracts.Id, ContractId), inArray(Contracts.Status, ["Signed", "Amended"])))
       .returning()
-    if (!Contract) throw new AppError("CONTRACT_NOT_CANCELLABLE", 409)
-    const Version = await GetVersion(Tx, Contract.CurrentVersionId)
-    const Paid = await SumClearedPriceAllocations(Tx, ContractId)
-    const Result = ComputeRefund(Version.CancellationPolicy, Version.PriceMinor, Paid, await SumNonRefundable(Tx, ContractId))
+    if (!Contract) {
+      const Exists = await ContractExists(Tx, TenantId, ContractId)
+      throw Exists ? new AppError("CONTRACT_NOT_CANCELLABLE", 409) : new AppError("CONTRACT_NOT_FOUND", 404)
+    }
+    const Version = await GetVersion(Tx, TenantId, Contract.CurrentVersionId)
+    const Paid = await SumClearedPriceAllocations(Tx, TenantId, ContractId)
+    const Result = ComputeRefund(Version.CancellationPolicy, Version.PriceMinor, Paid, await SumNonRefundable(Tx, TenantId, ContractId))
     await Tx.insert(CancellationSettlements).values({ TenantId, ContractId, PenaltyMinor: Result.Penalty, RefundMinor: Result.Refund, CreatedBy: ActorId })
     if (Result.Refund > 0n) await Tx.insert(Refunds).values({ TenantId, ContractId, AmountMinor: Result.Refund, CreatedBy: ActorId })
     await Tx.update(Units).set({ Status: "Available", IsResale: true })
       .where(and(eq(Units.TenantId, TenantId), eq(Units.Id, Contract.UnitId), eq(Units.Status, "Contracted")))
+    await Tx.update(Installments).set({ Status: "Cancelled" })
+      .where(and(eq(Installments.TenantId, TenantId), eq(Installments.ContractId, ContractId), inArray(Installments.Status, ["Scheduled", "Due", "Overdue"])))
     await Tx.insert(Outbox).values({ TenantId, Type: "ContractCancelled", Payload: { ContractId } })
     return Result
   })

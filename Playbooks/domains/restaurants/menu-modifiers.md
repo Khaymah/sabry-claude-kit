@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Items`, `ModifierGroups (MinSelect, MaxSelect)`, `Modifiers (GroupId, PriceDeltaMinor)`, `ItemModifierGroups (ItemId, GroupId, SortOrder)`; prices `bigint` piasters.
-- The client sends `ItemId`, `Quantity`, and `[{ ModifierId, Quantity }]`. The server rejects (400) any modifier not in a group linked to the item, a group below `MinSelect` or above `MaxSelect` (counting modifier quantities), and any modifier unavailable in the branch.
+- The client sends `ItemId`, `Quantity` (integer 1–99), and `[{ ModifierId, Quantity }]` (at most 30 entries, each quantity 1–10). The server rejects (400) any modifier not in a group linked to the item, a group below `MinSelect` or above `MaxSelect` (counting modifier quantities), and any modifier unavailable in the branch.
 - The line stores `NameSnapshot`, `UnitPriceMinor` (item + modifiers) and `OrderLineModifiers (LineId, ModifierId, NameSnapshot, PriceDeltaMinor, Quantity)`. Reports and receipts read the snapshot, never the live menu.
 - A negative delta ("no cheese −5.00") is allowed; the line's unit price is floored at 0.
 
@@ -41,7 +41,8 @@
 |---|---|
 | Group "Sauce" min 1 max 2, none selected | `400 MODIFIER_REQUIRED` with the group id |
 | Extra cheese chosen with quantity 3 in a group max 2 | `400 MODIFIER_MAX_EXCEEDED`; quantities count toward max |
-| Modifier id from another item's group (tampered request) | `400 MODIFIER_NOT_ALLOWED` |
+| Modifier id from another item's group, or another tenant's modifier (tampered request) | `400 MODIFIER_NOT_ALLOWED`; groups are loaded through the tenant filter, so a foreign id is simply absent |
+| 10,000 modifier entries or quantity 1e9 in one request | `400 MODIFIER_TOO_MANY` / `MODIFIER_QUANTITY_INVALID` before any lookup |
 | Item price changed while a table's order is open | Existing lines keep the old snapshot; new lines get the new price |
 | Happy hour 17:00–19:00 Cairo, line added 18:59:59, sent to kitchen 19:02 | Happy-hour price, decided at add time |
 | Branch has no override for an item | Base price, `PriceSource = 'Base'` |
@@ -57,8 +58,9 @@
 export function ValidateSelections(Groups: TGroupWithModifiers[], Picked: { ModifierId: string; Quantity: number }[]) {
   const ById = new Map(Groups.flatMap((G) => G.Modifiers.map((M) => [M.Id, { G, M }] as const)))
   const PerGroup = new Map<string, number>()
+  if (Picked.length > 30) throw new AppError("MODIFIER_TOO_MANY", 400)
   for (const P of Picked) {
-    if (!Number.isInteger(P.Quantity) || P.Quantity < 1) throw new AppError("MODIFIER_QUANTITY_INVALID", 400, { ModifierId: P.ModifierId })
+    if (!Number.isInteger(P.Quantity) || P.Quantity < 1 || P.Quantity > 10) throw new AppError("MODIFIER_QUANTITY_INVALID", 400, { ModifierId: P.ModifierId })
     const Hit = ById.get(P.ModifierId)
     if (!Hit || !Hit.M.Available) throw new AppError("MODIFIER_NOT_ALLOWED", 400, { ModifierId: P.ModifierId })
     PerGroup.set(Hit.G.Id, (PerGroup.get(Hit.G.Id) ?? 0) + P.Quantity)

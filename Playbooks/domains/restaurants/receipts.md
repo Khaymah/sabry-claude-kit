@@ -34,6 +34,7 @@
 
 - Offline numbering: each device reserves a block (`ReceiptBlocks (DeviceId, From, To)`) while online; offline closes take the next number from the block; unused numbers are reported as `Unused` when the block is returned, so gaps are explained (`domains/restaurants/offline-pos.md`).
 - Egyptian e-receipt (ETA B2C): whether the business must submit, from which date, and the exact fields, signing, POS registration and QR content come from the current ETA e-receipt documentation and the owner's accountant, never from this file. The engineering shape that holds whatever the spec: the document is built from the stored snapshot, submitted by an idempotent background job keyed by the receipt's own id, the authority's response is stored raw with its status, and a rejected receipt is fixed and resubmitted, never dropped.
+- A receipt link sent by SMS or WhatsApp carries a random 128-bit token stored hashed, never the order id or receipt number, expires (default 30 days) and shows no customer phone or card data.
 - Keep e-receipt rules in a dated settings row (`FiscalRules (EffectiveFrom, Mode, Notes)`) so a rule change applies to receipts closed after its date only.
 
 ## Edge cases
@@ -49,6 +50,7 @@
 | Order closed at 00:20 on Jan 1 with the shift opened Dec 31 | Period from the business date: number in the old year's series |
 | 58 mm printer and a 40-character Arabic name | Wrapped to two lines within 384 px; price column unaffected |
 | E-receipt submission rejected by the authority | Receipt stays printed; submission marked `Rejected` with the raw response; staff fix and resubmit with the same receipt id |
+| Cashier asks to reprint an order of another branch, or a guessed receipt link | Branch-scoped lookup returns `404`; receipt links are random tokens, so a sequential receipt number opens nothing |
 | Data at 100×: 300 branches × 2,000 receipts a day | One counter row per branch per period, so no cross-branch contention; rendering happens in the print agent, not the API |
 | Twice / parallel: close retried after a timeout | The order already has a number; the retry returns it and does not increment the counter |
 

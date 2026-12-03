@@ -49,18 +49,20 @@
 | Hold "until end of day" | End of the day in `Africa/Cairo`, stored as a UTC instant (`backend/data/time-zones.md`) |
 | Old units imported with status `Sold` and no claim row | Migrated with a synthetic `Contracted` claim marked `Imported`; new rules apply only to new transitions |
 | Data at 100×: 50,000 units, grid per building, counts per status | Index `(TenantId, BuildingId, Status)`; status counts via one `GROUP BY`; grid pages by building, never the whole project |
+| Broker holds a unit id not released to his brokerage | The scoped `WHERE` matches nothing: `409 UNIT_NOT_AVAILABLE`, same as a taken unit, nothing about the unit is returned |
 | Twice / parallel: two agents press "hold" on the same unit in the same second | One conditional `UPDATE` matches; the other gets `409 UNIT_NOT_AVAILABLE` with the current status |
 | Same agent double-taps "hold" | Second call finds the unit `Held` by the same agent and returns the existing claim (`200`), no second row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function HoldUnit(TenantId: string, UnitId: string, AgentId: string, PartyId: string) {
+export async function HoldUnit(TenantId: string, UnitId: string, Agent: TAgent, PartyId: string) {
+  const AgentId = Agent.Id
   return db.transaction(async (Tx) => {
     const [Unit] = await Tx.update(Units)
       .set({ Status: "Held", HeldBy: AgentId, HoldExpiresAt: sql`now() + interval '48 hours'` })
       .where(and(
-        eq(Units.TenantId, TenantId), eq(Units.Id, UnitId),
+        eq(Units.TenantId, TenantId), eq(Units.Id, UnitId), VisibleToAgent(Units, Agent),
         or(eq(Units.Status, "Available"), and(eq(Units.Status, "Held"), lt(Units.HoldExpiresAt, sql`now()`))),
       ))
       .returning()
@@ -81,7 +83,7 @@ export async function HoldUnit(TenantId: string, UnitId: string, AgentId: string
 }
 ```
 
-Other stacks: the same conditional update and partial unique index; Prisma `updateMany` with the status condition and a `count` check.
+`VisibleToAgent` adds the brokerage release filter for brokers (`backend/auth/scoped-access.md`), so a unit not released to him matches nothing and answers like a taken unit. Other stacks: the same conditional update and partial unique index; Prisma `updateMany` with the status condition and a `count` check.
 
 ## Verify
 

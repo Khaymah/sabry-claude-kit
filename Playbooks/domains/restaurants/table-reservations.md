@@ -17,10 +17,11 @@
 ### Minimum — always, never cut
 
 - `Tables (BranchId, Code, MinCovers, MaxCovers, Combinable)` and `Reservations (TenantId, BranchId, BusinessDate, PartySize, StartsAt, EndsAt, Status, CustomerPhoneE164, Version)`.
-- `ReservationTables (ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Held','Booked','Seated'))` (`domains/booking/double-booking.md`); `Held` (deposit pending, Advanced) occupies the table like a booking.
+- `ReservationTables (TenantId, ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Held','Booked','Seated'))` (`domains/booking/double-booking.md`); `Held` (deposit pending, Advanced) occupies the table like a booking.
 - A table or combination fits only if `MinCovers <= PartySize <= MaxCovers`; checked on the server at assignment.
 - Times are stored as `timestamptz`; slots are defined in `Africa/Cairo` local time (`backend/data/time-zones.md`).
-- Every query filters `TenantId` and `BranchId`; a host sees only his branch.
+- Every query and update filters `TenantId` and `BranchId`; a host sees only his branch. Input bounds at the edge: `PartySize` 1–50, `TableIds` 1–6 distinct ids, phone normalised to E.164.
+- Public online booking is rate limited per phone and per IP and needs a verified phone (OTP) or a deposit, so a script cannot fill the evening's covers with fake bookings.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | Customer arrives 20 minutes late, grace 15 | If the no-show job already ran, the booking is `NoShow` and its table freed: the host seats them as a walk-in if a table is free; if not yet, the guarded `Booked → Seated` succeeds and the job later skips it |
 | No-show job runs twice | Guarded `WHERE "Status" = 'Booked'`: second run changes nothing; covers decremented once |
 | Same phone books 19:00 and 19:30 online | Second is `409 DUPLICATE_BOOKING` by the partial unique index |
-| Data at 100×: 200 branches, 50,000 bookings on a Ramadan evening | Gist index per table range; slot counters per branch; availability reads covers counters, not bookings |
+| Data at 100×: 200 branches, 50,000 bookings on a Ramadan evening, 300 availability reads/s | Gist index per table range; host lists use index `("TenantId", "BranchId", "BusinessDate", "StartsAt")`; availability reads `SlotCapacity` rows, not bookings |
+| Bot submits 500 online bookings with random phones | Phone OTP and per-IP limit stop it before any covers are consumed |
 | Twice / parallel: two hosts assign table 12 to different parties for 20:00 | Exclusion constraint: one insert succeeds; the other gets `23P01` → `409 TABLE_TAKEN` (this file's name for the booking playbook's `SLOT_TAKEN`; use the project's code) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -65,8 +67,8 @@ export async function AssignTables(TenantId: string, ReservationId: string, Tabl
       const Fit = await FindFit(Tx, R.BranchId, TableIds, R.PartySize)
       if (!Fit) throw new AppError("NO_TABLE_FITS", 409)
       await Tx.update(ReservationTables).set({ Status: "Released" })
-        .where(and(eq(ReservationTables.ReservationId, ReservationId), eq(ReservationTables.Status, "Booked")))
-      await Tx.insert(ReservationTables).values(TableIds.map((TableId) => ({ ReservationId, TableId, StartsAt: R.StartsAt, EndsAt: R.EndsAt, Status: "Booked" })))
+        .where(and(eq(ReservationTables.TenantId, TenantId), eq(ReservationTables.ReservationId, ReservationId), eq(ReservationTables.Status, "Booked")))
+      await Tx.insert(ReservationTables).values(TableIds.map((TableId) => ({ TenantId, ReservationId, TableId, StartsAt: R.StartsAt, EndsAt: R.EndsAt, Status: "Booked" })))
       return R
     })
   } catch (Err) {

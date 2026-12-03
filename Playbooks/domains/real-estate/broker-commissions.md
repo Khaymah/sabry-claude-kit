@@ -23,8 +23,8 @@
 
 ### Standard — adds
 
-- `CommissionShares (CommissionId, PartyId, ShareBps, AmountMinor)`: `SUM(ShareBps) = 10000` checked at the edge (400) and by the writing transaction; the rounding remainder goes to the party the agreement names, else the lead broker, so shares sum exactly to `TotalMinor`.
-- Tranches: `CommissionTranches (TenantId, ContractId, ShareId, PartyId, TrancheNo, MilestoneBps, AmountMinor, Status, PayableAt)`, e.g. 50% when the down payment clears, 50% when 20% of the price is collected. A job (or the payment-cleared event) moves a tranche `Pending → Payable` when cleared collections reach its milestone; unique `(ShareId, TrancheNo)`.
+- `CommissionShares (CommissionId, PartyId, ShareBps, AmountMinor)`: each share an integer 1–10,000 bps, at most 10 distinct parties (`400 SHARES_INVALID`), `SUM(ShareBps) = 10000` checked at the edge (400) and by the writing transaction; the rounding remainder goes to the party the agreement names, else the lead broker, so shares sum exactly to `TotalMinor`.
+- Tranches: `CommissionTranches (TenantId, ContractId, ShareId, PartyId, TrancheNo, MilestoneBps, AmountMinor, Status, PayableAt)`, e.g. 50% when the down payment clears, 50% when 20% of the price is collected. A job (or the payment-cleared event) moves a tranche `Pending → Payable` when cleared collections reach its milestone, by a guarded `UPDATE … WHERE "Status" = 'Pending' RETURNING`; the `+` entry is written only for returned rows, so two events never pay a tranche twice; unique `(ShareId, TrancheNo)`.
 - Payable tranches write a `+` entry to the party's `CommissionEntries`; payouts consume the balance (`domains/fintech/payouts.md`).
 - Clawback on cancellation (from the `ContractCancelled` event, `domains/real-estate/contracts.md`): `Pending` tranches become `Void`; already paid amounts within the clawback window become a `−` entry with `ReferenceType = 'Clawback'`, unique per `(ShareId, ContractId)`. The balance may go negative and is netted from the next payout; it is never deducted from another broker.
 - A price amendment writes an `Adjustment` entry for the difference per share; the original entries stay.
@@ -48,13 +48,17 @@
 | Two brokers register the same client phone for the same project | First insert wins on the partial unique index; second gets `409 LEAD_ALREADY_REGISTERED` with the expiry date |
 | Phone typed as `01012345678` and `+201012345678` | Normalised to E.164 before the uniqueness check |
 | Broker leaves the company | Earned tranches stay payable to him; his `PartyId` is deactivated for new deals only |
-| Data at 100×: 5,000 deals a month, 4 shares each, milestone checks | Milestones evaluated on the payment-cleared event per contract, not by scanning all deals |
+| Data at 100×: 5,000 deals a month, 4 shares each, milestone checks | Milestones evaluated on the payment-cleared event per contract through index `("TenantId", "ContractId", "Status")`, not by scanning all deals; broker balance is `SUM` over index `("TenantId", "PartyId")` or a cached balance row |
+| Broker requests another broker's share or entry id | Query filters by tenant and his `PartyId`: `404`, never the other broker's amounts |
+| Shares sent as `[15000, -5000]` | Sum is 10,000 but a share is out of range: `400 SHARES_INVALID` |
 | Twice / parallel: the cancellation event delivered twice | Unique `(ShareId, ContractId)` on clawback entries: one negative entry per share |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export function SplitCommission(Total: bigint, Shares: { PartyId: string; ShareBps: number; TakesRemainder: boolean }[]) {
+  const ValidShare = (X: { ShareBps: number }) => Number.isInteger(X.ShareBps) && X.ShareBps >= 1 && X.ShareBps <= 10_000
+  if (Shares.length === 0 || Shares.length > 10 || !Shares.every(ValidShare) || new Set(Shares.map((X) => X.PartyId)).size !== Shares.length) throw new AppError("SHARES_INVALID", 400)
   if (Shares.reduce((S, X) => S + X.ShareBps, 0) !== 10_000) throw new AppError("SHARES_MUST_SUM_100", 400)
   const Rows = Shares.map((S) => ({ PartyId: S.PartyId, ShareBps: S.ShareBps, AmountMinor: (Total * BigInt(S.ShareBps)) / 10_000n }))
   const Left = Total - Rows.reduce((S, R) => S + R.AmountMinor, 0n)

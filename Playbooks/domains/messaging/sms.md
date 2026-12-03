@@ -21,7 +21,8 @@
 - Send from a job (`backend/reliability/background-jobs.md`) with a dedupe key; never inside the request. The key includes a per-send reference (order id, or the OTP id for every OTP) so two different OTPs to one number never collapse into one.
 - Per-number limit (for example 5 per hour) and per-IP limit (for example 20 per hour) before the job is enqueued (`backend/reliability/rate-limit.md`). The response is identical for allowed and limited numbers where it would reveal account existence.
 - Daily and monthly spend caps in `SystemSettings`; at 80% alert, at 100% stop non-critical sends.
-- Provider key from config; never log the message body for OTP.
+- Provider key from config; never log the message body for OTP. The OTP row's `Text` is set to `NULL` in the same update that marks it `Sent`; the code never sits in the table, a log or an export.
+- Template variables are bounded (each ≤ 100 chars) and the rendered text is capped at 3 segments; a longer text is `422 SMS_TOO_LONG`, so user-supplied names cannot inflate the bill.
 
 ### Standard — adds
 
@@ -53,6 +54,7 @@
 | Number recycled to a new owner | Treat a phone as unverified again after a long inactivity or after a hard failure report |
 | Provider timeout (unknown outcome) | Retry only with the provider's idempotency key; otherwise wait for the report before resending |
 | Data at 100×: 10M SMS rows | Partition by month, index `(ProviderMessageId)` and `(To, CreatedAt)`; store the text by template id plus variables |
+| Attacker puts a 2,000-char name into a template variable | 400 at the edge (variable ≤ 100 chars); a text over 3 segments is `422 SMS_TOO_LONG`, nothing is queued |
 | Twice / parallel: the user taps "resend" twice | The 60 s cooldown makes the second a no-op; a replayed job for the same OTP id hits the dedupe key |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -80,19 +82,21 @@ export function CountSegments(Text: string): { Encoding: "GSM7" | "UCS2"; Segmen
   return { Encoding: IsGsm ? "GSM7" : "UCS2", Segments: Length <= Single ? 1 : Math.ceil(Length / Multi) }
 }
 
-export async function QueueSms(To: string, Template: string, Variables: Record<string, string>, Reference: string, Ip: string) {
+export async function QueueSms(TenantId: string, To: string, Template: string, Variables: Record<string, string>, Reference: string, Ip: string) {
   const Number = NormalizeEgyptPhone(To)
   await EnforceLimits({ Number, Ip })
-  await EnforceBudget()
+  await EnforceBudget(TenantId)
   const Text = RenderSmsTemplate(Template, Variables)
   const Cost = CountSegments(Text)
+  if (Cost.Segments > 3) throw new AppError("SMS_TOO_LONG", 422)
   const DedupeKey = `${Template}:${Number}:${Reference}`
-  const [Row] = await Db.insert(SmsSends).values({ To: Number, Text, Segments: Cost.Segments, DedupeKey }).onConflictDoNothing().returning()
-  if (Row) await Boss.send("SendSms", { SendId: Row.Id }, { singletonKey: Row.Id })
+  const [Row] = await Db.insert(SmsSends).values({ TenantId, To: Number, Text, Segments: Cost.Segments, DedupeKey })
+    .onConflictDoNothing({ target: [SmsSends.TenantId, SmsSends.DedupeKey] }).returning({ Id: SmsSends.Id })
+  if (Row) await Boss.send("SendSms", { TenantId, SendId: Row.Id })
 }
 ```
 
-`String.length` counts UTF-16 units, which matches how UCS-2 segments are billed. `Reference` is the OTP id for OTP sends.
+`String.length` counts UTF-16 units, which matches how UCS-2 segments are billed. `Reference` is the OTP id for OTP sends. The unique index `("TenantId", "DedupeKey")` is the dedupe; `EnforceLimits` must be an atomic counter increment (`backend/reliability/rate-limit.md`), not a count-then-insert.
 
 ## Verify
 

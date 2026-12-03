@@ -20,6 +20,7 @@
 - Taking a seat: `UPDATE "Tenants" SET "SeatsUsed" = "SeatsUsed" + 1 WHERE "Id" = $1 AND "SeatsUsed" < "SeatLimit" RETURNING` in the same transaction as the membership insert or reactivation; no row → `409 NO_SEATS` (`backend/auth/invitations.md`, `backend/data/concurrency.md`).
 - Removing, deactivating or changing a member to a free role decrements in the same transaction; changing from free to billable takes a seat by the same rule.
 - The last owner cannot be removed or deactivated (`409 LAST_OWNER`).
+- Role changes need `Members.Manage`; nobody grants a role above his own or changes his own role (`403`). `NewRole` is validated against the closed role list.
 - Every query is scoped by tenant; a membership id from another tenant → `404`.
 
 ### Standard — adds
@@ -50,6 +51,7 @@
 | Seat purchase payment fails | `SeatLimit` unchanged; the pending invite is not created |
 | Reduce from 10 to 5 seats with 8 users | Takes effect next period as `PendingSeatLimit`; at renewal the tenant becomes over limit with 8 users, all keep access |
 | Removing the only owner | `409 LAST_OWNER` |
+| Admin of tenant B sends a membership id of tenant A, or an editor makes himself owner | `ForTenant` finds nothing: `404`; raising one's own role: `403` |
 | Old tenants with memberships but no `SeatsUsed` value | Migration counts them by the rule; tenants already over become over limit, nobody locked out |
 | Data at 100×: tenant with 20k members, SCIM sync adds 500 | One conditional increment of 500 (`"SeatsUsed" + 500 <= "SeatLimit"`) in the same transaction as the inserts; not enough seats → nothing added, response says how many would fit; partial adds only if the owner chose them |
 | Twice / parallel: admin clicks "remove user" twice | `UPDATE … WHERE "Status" = 'active' RETURNING`; the second matches no row and does not decrement again |
@@ -70,7 +72,7 @@ export async function SetMemberRole(Tx: TTx, MemberId: string, NewRole: TRole) {
     if (!Taken.length) throw new AppError("NO_SEATS", 409)
   }
   if (WasBillable && !WillBillable) {
-    await Tx.execute(sql`UPDATE "Tenants" SET "SeatsUsed" = "SeatsUsed" - 1 WHERE "Id" = ${Member.TenantId}`)
+    await Tx.execute(sql`UPDATE "Tenants" SET "SeatsUsed" = "SeatsUsed" - 1 WHERE "Id" = ${Member.TenantId} AND "SeatsUsed" > 0`)
   }
   await Tx.update(Memberships).set({ Role: NewRole }).where(and(eq(Memberships.Id, MemberId), ForTenant(Memberships)))
 }

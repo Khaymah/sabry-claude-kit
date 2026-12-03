@@ -52,12 +52,14 @@
 | Counter drifted (crash between create and increment in old code) | Nightly recount fixes it under the lock; drift is logged |
 | Old tenants created before limits existed | Migration computes `TenantUsage` from source tables; tenants already over limit become `OverLimit`, not blocked from reading |
 | Data at 100×: 50k tenants, limit check on every product create | One indexed row update per create on `(TenantId, Key)`; no `COUNT(*)` on a growing table |
+| A bulk import sends a batch count of `-100` or `0` to free quota | `400 COUNT_INVALID`; `TakeUnit` accepts only integers 1–10,000, so the counter never moves backwards from client input |
 | Twice / parallel: a client retries a create that timed out | The create's idempotency (natural key or `Idempotency-Key`) returns the first result; the counter is incremented once because it is in the same transaction |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function TakeUnit(Tx: TTx, TenantId: string, Key: TLimitKey, Count = 1) {
+  if (!Number.isInteger(Count) || Count < 1 || Count > 10_000) throw new AppError("COUNT_INVALID", 400)
   const Rows = await Tx.execute<{ Used: number; Limit: number | null }>(sql`
     UPDATE "TenantUsage" SET "Used" = "Used" + ${Count}
     WHERE "TenantId" = ${TenantId} AND "Key" = ${Key}

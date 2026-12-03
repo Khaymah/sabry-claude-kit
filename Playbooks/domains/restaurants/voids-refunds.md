@@ -19,7 +19,7 @@
 - A void is a status change on the line (`Active → Voided`) plus a `Voids (LineId, Reason, Quantity, ActorId, ApprovedBy, CreatedAt)` row; the line is never deleted and its amount leaves the totals by recomputation (`domains/restaurants/pos-orders.md`).
 - A closed check is never edited or re-opened by default. Money back is a `Refunds (OrderId, Lines, AmountMinor, Tender, Reason, ActorId, ApprovedBy, ShiftId, BusinessDate)` row.
 - Refundable amount per check = paid − earlier refunds, checked in the same transaction with the order row locked (`backend/data/money.md`); above it → `409 REFUND_EXCEEDS_PAID`.
-- Approval is verified on the server: the approver's credential (PIN, card, password) is checked in the same request, the approver must hold the permission (`backend/auth/rbac.md`) and must not be the requester. A client flag `approved: true` is ignored.
+- Approval is verified on the server: the approver's credential (PIN, card, password) is checked in the same request, the approver must hold the permission (`backend/auth/rbac.md`) and must not be the requester. A client flag `approved: true` is ignored. PINs are stored with a slow salted hash (argon2id or bcrypt), compared by the library, and 5 wrong PINs lock that approver for 15 minutes across all terminals.
 - Every void and refund is audited with before/after amounts (`backend/data/audit-log.md`).
 
 ### Standard — adds
@@ -44,7 +44,8 @@
 |---|---|
 | Waiter removes an unsent item | Line voided with reason, no approval; totals recomputed |
 | Cashier voids a sent item with his own PIN as approver | `403 SELF_APPROVAL_NOT_ALLOWED` |
-| Manager PIN wrong three times | `401`; rate-limited per terminal (`backend/reliability/rate-limit.md`) |
+| Manager PIN wrong three times | `401`; rate-limited per terminal (`backend/reliability/rate-limit.md`); the fifth wrong PIN locks that approver everywhere for 15 minutes |
+| Cashier sends an order id of another tenant or branch | Scoped lookup finds nothing: `404 ORDER_NOT_FOUND` |
 | Refund of yesterday's check, yesterday's shift closed | Refund posts to today's open shift and business date; yesterday's Z report unchanged |
 | Partial refund of one burger from a check with 10% discount and 12% service | Refund = burger's net share after discount + its service + its VAT, from stored allocations |
 | Two refunds of 300.00 on a 500.00 paid check at once | Order row locked: first succeeds, second gets `409 REFUND_EXCEEDS_PAID` with 200.00 refundable |
@@ -62,8 +63,9 @@ export async function RefundCheck(Ctx: TCtx, OrderId: string, AmountMinor: bigin
   if (Approver.Id === Ctx.UserId) throw new AppError("SELF_APPROVAL_NOT_ALLOWED", 403)
   return db.transaction(async (Tx) => {
     const [O] = await Tx.select().from(Orders)
-      .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.Id, OrderId), eq(Orders.Status, "Closed"))).for("update")
-    if (!O) throw new AppError("ORDER_NOT_REFUNDABLE", 409)
+      .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.BranchId, Ctx.BranchId), eq(Orders.Id, OrderId))).for("update")
+    if (!O) throw new AppError("ORDER_NOT_FOUND", 404)
+    if (O.Status !== "Closed") throw new AppError("ORDER_NOT_REFUNDABLE", 409)
     const [Prev] = await Tx.select().from(Refunds).where(and(eq(Refunds.TenantId, Ctx.TenantId), eq(Refunds.IdempotencyKey, Ctx.RequestKey)))
     if (Prev) return Prev
     const [Done] = await Tx.select({ Sum: sql<bigint>`COALESCE(SUM(${Refunds.AmountMinor}), 0)`.mapWith(BigInt) })
@@ -79,7 +81,7 @@ export async function RefundCheck(Ctx: TCtx, OrderId: string, AmountMinor: bigin
 }
 ```
 
-`O.PaidMinor` is what the check actually collected, net of cash change (set at close by `domains/restaurants/pos-orders.md`), so change handed back is never refundable. Shown for a cash refund; a card refund calls the terminal or gateway through the outbox with the same key.
+`O.PaidMinor` is what the check actually collected, net of cash change (set at close by `domains/restaurants/pos-orders.md`), so change handed back is never refundable. The branch filter is dropped only where the owner enabled cross-branch refunds. Shown for a cash refund; a card refund calls the terminal or gateway through the outbox with the same key.
 
 ## Verify
 

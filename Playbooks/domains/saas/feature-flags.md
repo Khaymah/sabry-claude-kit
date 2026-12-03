@@ -52,6 +52,7 @@
 | Tenant downgrades from a plan that includes the feature | Off on next evaluation; data kept; re-upgrade shows it again |
 | Old flags at 100% for months with both code paths | Listed in the cleanup report; the old branch is deleted, then the row |
 | Data at 100×: 50k tenants, 200 flags, checked on every request | One cached lookup per tenant per TTL; overrides indexed by `(TenantId, Key)`; no per-request query per flag |
+| Client sends `X-Tenant-Id` of a beta tenant to reach a feature it does not have | Ignored: evaluation uses the session's tenant; the route returns `404` |
 | Twice / parallel: two staff change the same flag at once | `Version` on the flag row; the second save gets `409 EDIT_CONFLICT`; both attempts audited |
 
 ## Example — Standard, Bun + Hono + Drizzle

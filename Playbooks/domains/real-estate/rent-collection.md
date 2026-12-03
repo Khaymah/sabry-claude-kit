@@ -19,7 +19,7 @@
 - `Leases (TenantId, UnitId, RenterId, StartDate date, EndDate date, RentMinor, Frequency, DueDay, DepositMinor, Status)`; dates are `date`, the range is end-exclusive `[Start, End)`.
 - No two active leases on one unit overlap (`btree_gist` enabled, hand-written migration): `EXCLUDE USING gist ("UnitId" WITH =, daterange("StartDate", "EndDate", '[)') WITH &&) WHERE ("Status" IN ('Active','Upcoming'))`.
 - Rent is `bigint` piasters; a lease's rent never changes in place: an increase is a `RentSteps (LeaseId, FromDate, RentMinor)` row agreed in the lease or a new lease.
-- Every query filters `TenantId`; a renter sees only his own leases and charges.
+- Every query, update and delete filters `TenantId`; a renter sees only his own leases and charges. A recorded payment is a positive integer amount; recording one needs the collector or manager role.
 
 ### Standard — adds
 
@@ -49,19 +49,23 @@
 | Charge job runs twice the same day | Unique `(LeaseId, PeriodStart)`: no duplicate charge |
 | Old leases imported with rent but no charges | A backfill job generates past charges marked `Imported`; no late fees on them |
 | Deposit 20,000.00, damages 25,000.00 | Deposit fully applied; 5,000.00 invoiced separately, never a negative deposit |
-| Data at 100×: 50,000 leases on the 1st of the month | Job pages leases by id with `INSERT … ON CONFLICT DO NOTHING` in batches; open-charge scans use a partial index |
+| Data at 100×: 50,000 leases on the 1st of the month | Job pages 1,000 leases by id per `INSERT … ON CONFLICT DO NOTHING`; open-charge scans use partial index `("TenantId", "LeaseId", "DueDate") WHERE "PaidMinor" < "AmountMinor"` |
+| Renter opens another renter's lease or charge id | Query filters by tenant and his `RenterId`: `404` |
 | Twice / parallel: a cash payment and an online payment for the same charge at once | Both lock the lease's charges in the same order; the second allocates to the next charge or to credit, never above `AmountMinor` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function GenerateCharges(Tx: TTx, TenantId: string, Today: string) {
+export async function GenerateCharges(Tx: TTx, TenantId: string, Today: string, AfterLeaseId: string) {
   await Tx.execute(sql`
     INSERT INTO "RentCharges" ("TenantId", "LeaseId", "PeriodStart", "PeriodEnd", "DueDate", "AmountMinor", "PaidMinor")
     SELECT L."TenantId", L."Id", P."PeriodStart", P."PeriodEnd", P."DueDate", P."AmountMinor", 0
-    FROM "Leases" L
+    FROM (
+      SELECT "Id", "TenantId" FROM "Leases"
+      WHERE "TenantId" = ${TenantId} AND "Status" IN ('Active', 'Upcoming') AND "Id" > ${AfterLeaseId}
+      ORDER BY "Id" LIMIT 1000
+    ) L
     CROSS JOIN LATERAL "NextRentPeriods"(L."Id", ${Today}::date, 7) P
-    WHERE L."TenantId" = ${TenantId} AND L."Status" IN ('Active', 'Upcoming')
     ON CONFLICT ("LeaseId", "PeriodStart") DO NOTHING`)
 }
 
@@ -70,7 +74,7 @@ export function Prorate(MonthlyRent: bigint, DaysUsed: number, DaysInMonth: numb
 }
 ```
 
-`NextRentPeriods` is a SQL function that applies `RentSteps` and the due-day clamp; keeping it in one place keeps the job and the preview identical. Credit is applied by the allocation function right after insertion, in the same transaction.
+The job calls it page by page, passing the last lease id of the previous page, so no transaction holds 50,000 leases. `NextRentPeriods` is a SQL function that applies `RentSteps` and the due-day clamp; keeping it in one place keeps the job and the preview identical. Credit is applied by the allocation function right after insertion, in the same transaction.
 
 ## Verify
 

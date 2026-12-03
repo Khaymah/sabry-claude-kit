@@ -20,6 +20,7 @@
 - Sign-off checks, in its transaction: contract `Signed` or `Amended`, all installments due on or before handover cleared (including the maintenance deposit) (`domains/real-estate/payment-plans.md`), no open snag with a blocking severity. Failing any → `409` with the list of reasons.
 - After `Signed`, the handover, its checklist answers and the signed snag list are read-only; corrections are new rows with a reason.
 - Every action is attributed and audited (`backend/data/audit-log.md`).
+- The signer is checked on the server against the parties of the contract's current version; a user who is not a party gets `404`. `Snags` carries `TenantId` and every snag query and update filters by it.
 
 ### Standard — adds
 
@@ -27,7 +28,7 @@
 - A `Fail` result requires at least one photo and a severity (`Blocking`, `Major`, `Minor`) and creates a `Snags (HandoverId, ItemKey, Area, Severity, Trade, ContractorId, Status, Version)` row.
 - Snag transitions: contractor `Open → Fixed` with an after-photo; inspector `Fixed → Verified` or `Fixed → Open` (rejected) with a note. Inspector and contractor cannot be the same user.
 - The buyer may sign with open `Minor`/`Major` snags if the owner allows; the open list is attached to the signed record and the snags continue to `Verified` after handover.
-- Meter readings (electricity, water, gas) and key counts are required fields at sign-off; readings are integers in the meter's unit.
+- Meter readings (electricity, water, gas) and key counts are required fields at sign-off; readings are integers in the meter's unit, `0`–`999,999,999`; key counts `0`–`50`.
 - `SignedAt` (Cairo date) is the warranty start and the delivery-installment due date if it was pending (`domains/real-estate/payment-plans.md`).
 - A refused handover is `Refused` with the buyer's reasons; a new appointment is a new attempt row, the history stays.
 
@@ -48,6 +49,7 @@
 | Buyer signs with 3 minor snags | Allowed by owner rule; the 3 snags are listed on the signed record and stay trackable |
 | Defect found the day after sign-off | Not a snag: a warranty maintenance ticket, payer Developer |
 | Data at 100×: 3,000 units in a phase, 120 items each, 8 photos per failed item | Items paged per handover; photos uploaded directly to storage with signed URLs; dashboard counts from indexed `(HandoverId, Status)` |
+| A buyer of another unit posts sign-off for this handover id | Not a party of the contract: `404 HANDOVER_NOT_FOUND`, nothing signed |
 | Twice / parallel: two inspectors update the same snag | `Version` guard: the second save gets `409 EDIT_CONFLICT` with the current state |
 | Twice / parallel: sign-off submitted twice (double tap) | Guarded `UPDATE … WHERE "Status" = 'ReadyToSign'`: one signed record; second returns it |
 
@@ -61,9 +63,10 @@ export async function SignHandover(TenantId: string, HandoverId: string, BuyerId
     if (!H) throw new AppError("HANDOVER_NOT_FOUND", 404)
     if (H.Status === "Signed") return H
     const Reasons: string[] = []
-    if (await CountUnclearedDue(Tx, H.ContractId, sql`CURRENT_DATE`) > 0) Reasons.push("DuesNotCleared")
+    if (!(await IsContractParty(Tx, TenantId, H.ContractId, BuyerId))) throw new AppError("HANDOVER_NOT_FOUND", 404)
+    if (await CountUnclearedDue(Tx, TenantId, H.ContractId, sql`CURRENT_DATE`) > 0) Reasons.push("DuesNotCleared")
     const [Blocking] = await Tx.select({ N: count() }).from(Snags)
-      .where(and(eq(Snags.HandoverId, HandoverId), eq(Snags.Severity, "Blocking"), ne(Snags.Status, "Verified")))
+      .where(and(eq(Snags.TenantId, TenantId), eq(Snags.HandoverId, HandoverId), eq(Snags.Severity, "Blocking"), ne(Snags.Status, "Verified")))
     if (Blocking.N > 0) Reasons.push("BlockingSnagsOpen")
     if (Reasons.length) throw new AppError("HANDOVER_BLOCKED", 409, { Reasons })
     const [Signed] = await Tx.update(Handovers)

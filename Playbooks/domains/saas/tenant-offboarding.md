@@ -18,7 +18,7 @@
 
 - Cancellation never deletes data at once; it sets `Status` and dates (`CanceledAt`, `AccessEndsAt`, `DeleteAfter`) on the tenant.
 - Access is decided by the tenant status in middleware: `canceled` → read and export only; `suspended` (non-payment, `domains/billing/dunning.md`) → read-only or login page per the owner; `pending_deletion` and `deleted` → no access.
-- Only the tenant owner (or staff through the admin console with a reason, `domains/saas/admin-console.md`) can cancel or request deletion; both are audited.
+- Only the tenant owner (or staff through the admin console with a reason, `domains/saas/admin-console.md`) can cancel or request deletion, re-authenticated in the same request; both are audited. Any other member, or another tenant's id, gets `404`.
 - Invoices, payments and tax records are kept for the legally required period (Egypt: the period comes from the owner's accountant or lawyer and is stored as a setting with its effective date, never assumed) with the tenant's identity reduced to what the law needs (`backend/data/data-retention.md`).
 
 ### Standard — adds
@@ -52,7 +52,7 @@
 | Invoices needed for tax after deletion | Kept with minimal identity until `RetainUntil`; not visible in any product view |
 | Suspended for non-payment, never cancels | Moves through the same grace and deletion timeline per policy, with notices; never deleted without notice |
 | Old cancelled tenants from before this policy existed | Migration assigns `DeleteAfter` from today plus notice period, never retroactively deleting at once |
-| Data at 100×: tenant with 30M rows and 500 GB files | Batched deletes with short transactions and pauses, off-peak in Cairo time; storage deletion by prefix in pages; no `DELETE` of 30M rows in one statement |
+| Data at 100×: tenant with 30M rows and 500 GB files | Batched deletes of 5,000 with short transactions and pauses, off-peak in Cairo time; every registry table has an index leading with `"TenantId"` (schema test) so each batch is an index scan, not a sequential scan of the whole table; storage deletion by prefix in pages; no `DELETE` of 30M rows in one statement |
 | Twice / parallel: owner clicks "Cancel" twice, or the purge is scheduled twice | Status transition `active → canceled` succeeds once (`WHERE "Status" = 'active'`); the purge's guarded claim and its batched deletes are idempotent, so a second run deletes nothing new |
 
 ## Example — Standard, Bun + Hono + Drizzle

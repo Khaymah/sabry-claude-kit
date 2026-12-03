@@ -50,7 +50,7 @@
 | User turns a channel off after the event but before the send | Preferences are read at send time; the row is marked `Skipped` |
 | Mark as read from two devices | Idempotent `UPDATE … WHERE "ReadAt" IS NULL`; the unread count never goes negative |
 | Tenant admin sends to "all users" | Fan-out job enqueues chunks of 1,000 ids; each chunk is idempotent |
-| Data at 100×: 50M notification rows | Unread count uses the partial index; the list is keyset-paged on `(CreatedAt, Id)`; old read rows archived after 90 days |
+| Data at 100×: 50M notification rows, 2k list requests/s | Unread count is an index-only count on the partial index; the list is keyset-paged with index `("TenantId", "UserId", "CreatedAt" DESC, "Id" DESC)`, page size capped at 50; old read rows archived after 90 days |
 | Twice / parallel: the same event delivered by two workers | Unique index lets one insert win; the other gets zero rows and stops |
 | Old rows with no `DedupeKey` (before this rule) | Backfill with the row id; new code never treats NULL as "unique" |
 
@@ -70,6 +70,7 @@ export const Notifications = pgTable("Notifications", {
 }, (T) => [
   uniqueIndex("NotificationsDedupe").on(T.UserId, T.DedupeKey, T.Channel),
   index("NotificationsUnread").on(T.TenantId, T.UserId).where(sql`${T.ReadAt} IS NULL`),
+  index("NotificationsList").on(T.TenantId, T.UserId, T.CreatedAt.desc(), T.Id.desc()),
 ])
 
 export async function Notify(Tx: Transaction, Event: DomainEvent, Users: string[]): Promise<string[]> {
@@ -86,30 +87,33 @@ export async function Notify(Tx: Transaction, Event: DomainEvent, Users: string[
   return Inserted.map((R) => R.Id)
 }
 
-export async function EnqueueDeliveries(Ids: string[]) {
-  for (const Id of Ids) await Boss.send("DeliverNotification", { NotificationId: Id }, { singletonKey: Id })
+export async function EnqueueDeliveries(TenantId: string, Ids: string[]) {
+  if (Ids.length > 0) await Boss.insert("DeliverNotification", Ids.map((Id) => ({ data: { TenantId, NotificationId: Id } })))
 }
 
-export async function DeliverNotification(Job: { data: { NotificationId: string } }) {
-  const Row = await LoadNotification(Job.data.NotificationId)
+export async function DeliverNotification(Job: { data: { TenantId: string; NotificationId: string } }) {
+  const Row = await LoadNotification(Job.data.TenantId, Job.data.NotificationId)
   if (!Row || Row.Status !== "Pending") return
   const Pref = await LoadPreference(Row.UserId, Row.Category, Row.Channel)
   if (Pref && !Pref.Enabled) return MarkStatus(Row.Id, "Skipped")
   const Resume = NextAllowedTime(Row, Pref)
   if (Resume) return Boss.send("DeliverNotification", Job.data, { startAfter: Resume })
-  const [Claimed] = await Db.update(Notifications).set({ Status: "Sending" }).where(and(eq(Notifications.Id, Row.Id), eq(Notifications.Status, "Pending"))).returning()
+  const [Claimed] = await Db.update(Notifications).set({ Status: "Sending" })
+    .where(and(eq(Notifications.TenantId, Row.TenantId), eq(Notifications.Id, Row.Id), eq(Notifications.Status, "Pending"))).returning({ Id: Notifications.Id })
   if (!Claimed) return
   try {
     await Adapters[Row.Channel].Send(Row)
   } catch (Error) {
-    await MarkStatus(Row.Id, "Failed")
-    throw Error
+    const Permanent = IsPermanentFailure(Error)
+    await MarkStatus(Row.TenantId, Row.Id, Permanent ? "Failed" : "Pending")
+    if (!Permanent) throw Error
+    return
   }
-  await MarkStatus(Row.Id, "Sent")
+  await MarkStatus(Row.TenantId, Row.Id, "Sent")
 }
 ```
 
-Call order: `const Ids = await Db.transaction((Tx) => Notify(Tx, Event, Users))`, then `EnqueueDeliveries(Ids)` after it returns.
+Call order: `const Ids = await Db.transaction((Tx) => Notify(Tx, Event, Users))`, then `EnqueueDeliveries(Event.TenantId, Ids)` after it returns: one batched `Boss.insert`, not one `send` per id. The unique index and the `Pending` claim are the dedupe; pg-boss `singletonKey` does nothing on a default `standard` queue. A transient failure goes back to `Pending` so the retry can send; only a permanent one is `Failed`.
 
 Other stacks: Laravel notifications with `ShouldQueue` and a unique key, Django with Celery plus a unique constraint; the same dedupe index applies.
 
@@ -130,6 +134,7 @@ Other stacks: Laravel notifications with `ShouldQueue` and a unique key, Django 
 - **Counting unread with `COUNT(*)` on the full table** → slow at scale → partial index or cached counter.
 - **Quiet hours with a fixed UTC+2** → wrong after DST → use the IANA zone.
 - **One job per user for a broadcast** → queue floods → chunked fan-out.
+- **Marking `Failed` then rethrowing** → the retry sees `Failed`, skips, and the message is lost → transient errors go back to `Pending`.
 
 ## Related
 

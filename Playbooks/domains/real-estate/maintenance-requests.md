@@ -20,15 +20,16 @@
 - A resident sees and opens tickets only for units he is linked to; the unit id from the request is checked against his memberships (`backend/auth/scoped-access.md`).
 - Status: `Open → Assigned → InProgress → (WaitingOnResident) → Resolved → Closed`, plus `Cancelled`; changes are guarded `UPDATE … WHERE "Status" = <expected>`; illegal → `409`.
 - Every status change, reassignment and cost line writes a history row (`backend/data/audit-log.md`).
-- Photos go through `backend/files/uploads.md`; private, served by signed URL.
+- Photos go through `backend/files/uploads.md`; private, served by signed URL; at most 10 per ticket, 10 MB each.
+- Only users with the technician role accept or work a ticket, and a technician accepts for himself (id from the session, never the body); assigning someone else needs the manager role.
 
 ### Standard — adds
 
 - `SlaPolicies (Category, Priority, ResponseMinutes, ResolveMinutes, BusinessHoursOnly)`; at creation, `ResponseDueAt` and `ResolveDueAt` are computed with the tenant's calendar (working days, Friday off, official holidays) and stored.
 - Pause: entering `WaitingOnResident` records `PausedAt`; leaving it adds the paused business minutes to both due times. No other status pauses the clock.
-- Breach is computed by a job every few minutes (`ResolveDueAt < now() AND Status NOT IN (...)`), set once as `BreachedAt`, and notifies the escalation chain once (`domains/messaging/notifications.md`).
+- Breach is computed by a job every few minutes as one set-based `UPDATE … SET "BreachedAt" = now() WHERE "ResolveDueAt" < now() AND "BreachedAt" IS NULL AND "Status" NOT IN (...) RETURNING "Id"`, in batches of 1,000, and notifies the escalation chain once (`domains/messaging/notifications.md`).
 - Reopen within N days (default 7) of `Resolved` returns the same ticket to `InProgress` with a `ReopenCount`; after that, a new ticket linked to the old one.
-- Cost lines `TicketCosts (TicketId, Kind, AmountMinor, Payer, Reason, ApprovedBy)`; `Payer` in `Renter`, `Owner`, `Developer`, `BuildingFund`. Warranty: if `UnitHandoverDate + WarrantyMonths >= ReportedDate` (Cairo dates) and the category is covered, default payer is `Developer`.
+- Cost lines `TicketCosts (TenantId, TicketId, Kind, AmountMinor, Payer, Reason, ApprovedBy)`, `AmountMinor` a positive integer under the tenant's per-line ceiling; `Payer` in `Renter`, `Owner`, `Developer`, `BuildingFund`. Warranty: if `UnitHandoverDate + WarrantyMonths >= ReportedDate` (Cairo dates) and the category is covered, default payer is `Developer`.
 - A charge to a renter or owner above the threshold stays `PendingApproval` until the payer or manager approves; approved charges become invoice lines or rent fees (`domains/real-estate/rent-collection.md`).
 - Possible duplicates (same unit, same category, open, last 48 h) are shown to staff as a suggestion; merging is a manual action that links, never deletes.
 

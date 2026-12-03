@@ -50,7 +50,7 @@
 | Same person signs up with `ali.m+2@gmail.com` after `alim@gmail.com` | Normalised to the same claim key; `409 TRIAL_ALREADY_USED`, offered the paid plan |
 | Tenant from before trials existed, no `TrialStartedAt` | Treated as never trialled only if the owner agrees; default: marked used by migration |
 | Expired tenant tries to create a record | `402` or the project's code with an upgrade prompt; reads still work |
-| Data at 100×: 20k trials ending on the same day | Job batches with `SKIP LOCKED` on `(Status, TrialEndsAt)`; each conversion in its own transaction; charges queued, not inline |
+| Data at 100×: 20k trials ending on the same day | Job loops batches of 200 until none are due, reading partial index `("TrialEndsAt") WHERE "Status" = 'trialing'`, with `SKIP LOCKED`; each conversion in its own transaction; charges queued, not inline |
 | Twice / parallel: two job workers process the same expiring trial | `FOR UPDATE SKIP LOCKED` plus the `WHERE "Status" = 'trialing'` transition: one converts, the other sees no row |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -67,21 +67,27 @@ export async function StartTrial(Tx: TTx, TenantId: string, PlanId: string, Emai
 }
 
 export async function EndTrials(Now: Date) {
-  const Due = await db.select({ Id: Subscriptions.Id }).from(Subscriptions)
-    .where(and(eq(Subscriptions.Status, "trialing"), lte(Subscriptions.TrialEndsAt, Now))).limit(200)
-  for (const { Id } of Due) {
-    await db.transaction(async (Tx) => {
-      const [Sub] = await Tx.select().from(Subscriptions)
-        .where(and(eq(Subscriptions.Id, Id), eq(Subscriptions.Status, "trialing"))).for("update", { skipLocked: true })
-      if (!Sub) return
-      if (await HasPaymentMethod(Tx, Sub.TenantId)) return SetStatus(Tx, Sub.Id, "trialing", "active")
-      return SetStatus(Tx, Sub.Id, "trialing", "expired")
-    })
+  let After = new Date(0)
+  for (;;) {
+    const Due = await db.select({ Id: Subscriptions.Id, EndsAt: Subscriptions.TrialEndsAt }).from(Subscriptions)
+      .where(and(eq(Subscriptions.Status, "trialing"), gt(Subscriptions.TrialEndsAt, After), lte(Subscriptions.TrialEndsAt, Now)))
+      .orderBy(Subscriptions.TrialEndsAt).limit(200)
+    if (Due.length === 0) return
+    for (const { Id } of Due) {
+      await db.transaction(async (Tx) => {
+        const [Sub] = await Tx.select().from(Subscriptions)
+          .where(and(eq(Subscriptions.Id, Id), eq(Subscriptions.Status, "trialing"))).for("update", { skipLocked: true })
+        if (!Sub) return
+        if (await HasPaymentMethod(Tx, Sub.TenantId)) return SetStatus(Tx, Sub.Id, "trialing", "active")
+        return SetStatus(Tx, Sub.Id, "trialing", "expired")
+      })
+    }
+    After = Due[Due.length - 1].EndsAt
   }
 }
 ```
 
-Moving to `active` makes the subscription due; the billing run charges the first period idempotently.
+The cursor on `TrialEndsAt` moves forward each batch, so a row skipped because another worker holds it never makes the loop spin. Moving to `active` makes the subscription due; the billing run charges the first period idempotently.
 
 ## Verify
 

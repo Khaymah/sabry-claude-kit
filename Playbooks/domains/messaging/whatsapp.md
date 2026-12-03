@@ -24,10 +24,11 @@
 
 ### Standard — adds
 
-- Webhook `GET` answers the verify challenge only when the verify token matches; `POST` verifies `X-Hub-Signature-256` (HMAC-SHA256 with the app secret) on the raw body before parsing, compared in constant time after a byte-length check (compare buffers, not string lengths).
+- Webhook `GET` answers the verify challenge only when the verify token matches (constant-time compare); `POST` verifies `X-Hub-Signature-256` (HMAC-SHA256 with the app secret) on the raw body before parsing, compared in constant time after a byte-length check (compare buffers, not string lengths).
+- The webhook route has a body limit (for example 1 MB) before hashing. `ExtractInbound` resolves the tenant from `metadata.phone_number_id` through our own table; an unknown number id is dropped, never guessed from the payload.
 - Return 200 fast and process in a job; Meta retries on non-200 and sends the same event more than once. Dedupe inbound by message `id` with a unique index; status events (`sent`, `delivered`, `read`, `failed`) only move forward.
 - 24-hour window: store `LastInboundAt` per contact. Inside it, free-form replies are allowed; outside it, only templates. Check at send time, not at enqueue time, because a queued message can cross the boundary.
-- Media: the webhook gives a media id, not a file. Download within minutes (the URL needs the bearer token and expires; media is kept by Meta about 30 days), copy to your own storage (`backend/files/uploads.md`), and store your own key. Validate type and size before keeping it.
+- Media: the webhook gives a media id, not a file. Download within minutes, only from the URL the Graph API returns for that media id and never from a URL in the payload (the URL needs the bearer token and expires; media is kept by Meta about 30 days), copy to your own storage (`backend/files/uploads.md`), and store your own key. Validate type and size before keeping it.
 - Template changes go through a table `WhatsAppTemplates(Name, Language, Status, Category)` synced from the status webhook; `ar` and `en` are separate language versions, each approved on its own.
 - Pricing is per conversation or per message category; keep a daily spend cap like SMS.
 
@@ -48,6 +49,7 @@
 | Same inbound message delivered 3 times | Unique `id` index; one stored row, one reply job |
 | Status `delivered` arrives before `sent` | Status ranks `sent` < `delivered` < `read`; an older rank never overwrites |
 | Inbound image, then the user deletes it | Our stored copy follows our retention rule; Meta's link is dead after expiry |
+| Send requested with another tenant's contact id | `LoadContact` filters by tenant; 404 `NOT_FOUND`, nothing sent |
 | Webhook signature computed on parsed JSON | Fails on any whitespace difference; compute on the raw bytes |
 | Data at 100×: 20M messages | Partition `WhatsAppMessages` by month, index `(Wamid)` and `(ContactId, CreatedAt)`; media in object storage, not the table |
 | Twice / parallel: user taps "send again" | Dedupe key per `(Phone, Template, Reference)`; the second returns the first row |
@@ -56,7 +58,7 @@
 
 ```ts
 App.get("/webhooks/whatsapp", (C) => {
-  const Ok = C.req.query("hub.mode") === "subscribe" && C.req.query("hub.verify_token") === Env.WHATSAPP_VERIFY_TOKEN
+  const Ok = C.req.query("hub.mode") === "subscribe" && SafeEqual(C.req.query("hub.verify_token") ?? "", Env.WHATSAPP_VERIFY_TOKEN)
   return Ok ? C.text(C.req.query("hub.challenge") ?? "") : C.text("Forbidden", 403)
 })
 
@@ -66,15 +68,16 @@ App.post("/webhooks/whatsapp", async (C) => {
   const Given = Buffer.from(C.req.header("x-hub-signature-256") ?? "")
   const Wanted = Buffer.from(Expected)
   if (Given.byteLength !== Wanted.byteLength || !timingSafeEqual(Given, Wanted)) return C.text("Invalid", 401)
-  for (const M of ExtractInbound(JSON.parse(Raw))) {
-    const [Row] = await Db.insert(WhatsAppMessages).values(M).onConflictDoNothing().returning({ Id: WhatsAppMessages.Id })
-    if (Row) await Boss.send("ProcessInbound", { MessageId: Row.Id })
-  }
+  const Messages = await ExtractInbound(JSON.parse(Raw))
+  if (Messages.length === 0) return C.text("Ok")
+  const Rows = await Db.insert(WhatsAppMessages).values(Messages).onConflictDoNothing({ target: WhatsAppMessages.Wamid }).returning({ Id: WhatsAppMessages.Id, TenantId: WhatsAppMessages.TenantId })
+  if (Rows.length > 0) await Boss.insert("ProcessInbound", Rows.map((R) => ({ data: { TenantId: R.TenantId, MessageId: R.Id } })))
   return C.text("Ok")
 })
 
-export async function SendWhatsApp(ContactId: string, Body: SendBody, Now: Date) {
-  const Contact = await LoadContact(ContactId)
+export async function SendWhatsApp(TenantId: string, ContactId: string, Body: SendBody, Now: Date) {
+  const Contact = await LoadContact(TenantId, ContactId)
+  if (!Contact) throw new AppError("NOT_FOUND", 404)
   if (!Contact.OptedIn) throw new AppError("WHATSAPP_NO_OPT_IN", 409)
   const InWindow = Contact.LastInboundAt && Now.getTime() - Contact.LastInboundAt.getTime() < 24 * 3_600_000
   if (Body.Kind === "Text" && !InWindow) throw new AppError("WHATSAPP_WINDOW_CLOSED", 409)

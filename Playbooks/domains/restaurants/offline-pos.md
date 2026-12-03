@@ -20,6 +20,7 @@
 - Each operation (`CreateOrder`, `AddLine`, `VoidLine`, `AddPayment`, `CloseOrder`) carries `OpId`, `DeviceId`, `DeviceSeq`, `DeviceTime`, and its payload. The server stores `SyncedOps (OpId PK, DeviceId, DeviceSeq, PayloadHash, Result)`.
 - Applying an op: insert into `SyncedOps` first; on conflict with the same hash return the stored result; with a different hash → `409 OP_CONFLICT` (a client bug, logged) (`backend/reliability/idempotency.md`).
 - Devices are registered per branch with a revocable token; ops from a revoked or other-branch device → `403`; every op is checked against the device's `TenantId` and `BranchId`, never the payload's.
+- A push carries at most 200 ops and each op payload at most 16 KB, validated by the op's schema before it is applied; larger pushes are `413`.
 - Money is never created offline from nothing: offline payments are recorded as tenders taken (cash in the drawer, card slip from a standalone terminal), not as online charges.
 
 ### Standard — adds
@@ -48,6 +49,7 @@
 | Two offline terminals both open table 5 | Two orders; on sync the second is flagged `TableConflict`; staff merge |
 | Item voided on terminal A while terminal B added a modifier to the same line | Void wins; B's change is recorded as rejected with `LINE_VOIDED` |
 | Sale priced at last week's menu version during a 3-hour outage | Accepted with the device price, flagged `StalePrice` for review |
+| Device token of branch A pushes an op whose payload names branch B or another tenant's order id | Applied with the device's own `TenantId` and `BranchId`; the foreign order id is not found there: op stored as rejected `NOT_FOUND`, nothing leaks |
 | Device stolen and revoked while holding unsynced sales | Its later sync is rejected (403); the owner's process decides recovery from the device export |
 | Data at 100×: 40 terminals reconnect at once with 2,000 ops each | Per-device sequential processing in a queue; batches of 200 ops; `SyncedOps` partitioned by month |
 | Twice / parallel: the same device syncs from two tabs or a retry overlaps the first push | Per-device advisory lock (`pg_advisory_xact_lock` on `DeviceId`) per op: the second push waits, then finds each op already in `SyncedOps` and returns the stored results |
@@ -56,6 +58,7 @@
 
 ```ts
 export async function ApplyOps(Device: TDevice, Ops: TOp[]) {
+  if (Ops.length > 200) throw new AppError("SYNC_BATCH_TOO_LARGE", 413)
   let AppliedUpTo = 0
   for (const Op of Ops.sort((A, B) => A.DeviceSeq - B.DeviceSeq)) {
     const Hash = Sha256(JSON.stringify(Op.Payload))

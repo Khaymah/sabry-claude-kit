@@ -20,8 +20,9 @@ A project taking real card payments uses Standard.
 
 - Total comes from our `Orders` row, loaded through the tenant filter. A request body with an amount is ignored; the gateway order is created with `Order.TotalMinor` and `Order.Currency` (`backend/data/money.md`).
 - Gateway call shape: create an intention/order with amount, currency, our `MerchantOrderId`, items and billing data; receive a client secret or payment key; send only that to the browser. The secret key and HMAC secret never leave the server.
+- Insert the `PaymentAttempts` row and commit, then call the gateway; never hold an order row lock or an open transaction across the network call.
 - The redirect back to our site is a hint, never proof. The success page shows "processing" and reads our order status.
-- Callback endpoint: verify the HMAC over the documented fields (order of fields matters for Paymob; Stripe signs the raw body) with a constant-time compare, before any state change. Mismatch: `401`, log only the provider transaction id.
+- Callback endpoint: verify the HMAC over the documented fields (order of fields matters for Paymob; Stripe signs the raw body) with a constant-time compare, before any state change. Where the provider signs a timestamp (Stripe), reject one older than 5 minutes. Mismatch: `401`, log only the provider transaction id.
 - Mark paid only when `success` is true, not pending, not voided, not refunded, and provider amount, currency and our order id equal our row. Anything else is stored and flagged, never silently accepted.
 - The paid transition is one conditional update (`WHERE Status IN ('PendingPayment') RETURNING`), so a duplicate callback changes nothing (`backend/data/concurrency.md`).
 
@@ -57,7 +58,8 @@ A project taking real card payments uses Standard.
 | 3-D Secure abandoned | Attempt stays `Pending` until it expires (30 min), then `Expired`; the order can start a new attempt |
 | Callback signed with a field the provider added later | Verifier follows the documented list; unknown fields do not break it; contract test with a documented sample |
 | Test mode callback reaches the live endpoint | Mode flag in payload checked against `SystemSettings`; mismatch rejected |
-| 100×: callback bursts after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `EventId` keep it cheap |
+| 100×: 5k callbacks/min after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `(Provider, EventId)` keep it cheap; reconciliation reads a partial index `("CreatedAt") WHERE "Status" = 'Pending'` |
+| Replayed Stripe event with a valid signature from last week | Timestamp outside 5 minutes: `401`; inside it, `ProcessedWebhooks` makes it a no-op |
 | Twice / parallel: same callback twice at once | `ProcessedWebhooks` unique plus the conditional update: one transition, both get `200` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -77,14 +79,15 @@ export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Dat
     if (!Result.Success || !Matches) {
       await Tx.update(PaymentAttempts)
         .set({ Status: Result.Success ? "Mismatch" : "Failed", ProviderTransactionId: Result.TransactionId })
-        .where(and(eq(PaymentAttempts.Id, Attempt.Id), ne(PaymentAttempts.Status, "Paid")))
+        .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId), ne(PaymentAttempts.Status, "Paid")))
       return Result.Success ? "Mismatch" : "Failed"
     }
+    const ThisAttempt = and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId))
     if (Order.Status !== "PendingPayment") {
-      await Tx.update(PaymentAttempts).set({ Status: "PaidOnClosedOrder", ProviderTransactionId: Result.TransactionId }).where(eq(PaymentAttempts.Id, Attempt.Id))
+      await Tx.update(PaymentAttempts).set({ Status: "PaidOnClosedOrder", ProviderTransactionId: Result.TransactionId }).where(ThisAttempt)
       return "ClosedOrder"
     }
-    await Tx.update(PaymentAttempts).set({ Status: "Paid", ProviderTransactionId: Result.TransactionId, PaidAt: Now }).where(eq(PaymentAttempts.Id, Attempt.Id))
+    await Tx.update(PaymentAttempts).set({ Status: "Paid", ProviderTransactionId: Result.TransactionId, PaidAt: Now }).where(ThisAttempt)
     await ChangeStatus(Tx, Attempt.TenantId, Order.Id, "Paid", "system:gateway", Now)
     return "Paid"
   })

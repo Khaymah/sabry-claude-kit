@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Orders (TenantId, BranchId, ShiftId, BusinessDate, TableId, Type, Status, ServiceBps, VatBps, SubtotalMinor, ServiceMinor, TaxMinor, TotalMinor, PaidMinor, Version)` and `OrderLines (OrderId, ItemId, NameSnapshot, UnitPriceMinor, Quantity, Status, SentAt)`; amounts `bigint` piasters (`backend/data/money.md`).
-- The client sends item ids, modifiers and quantities only; the server sets prices from the menu at add time (`domains/restaurants/menu-modifiers.md`). A price in the request body is ignored or rejected.
+- The client sends item ids, modifiers and quantities (integer 1–99) only; the server sets prices from the menu at add time (`domains/restaurants/menu-modifiers.md`). A price in the request body is ignored or rejected.
 - Totals are recomputed from non-voided lines in the same transaction as any line change; never `Total = Total + X` from the client.
 - Every query filters `TenantId` and the user's allowed `BranchId` (`backend/auth/scoped-access.md`).
 - `BusinessDate` comes from the open shift, not the calendar: an order at 01:30 belongs to the previous business day if the shift is still open.
@@ -51,6 +51,7 @@
 | Order opened at 23:50, closed at 00:40, shift still open | `BusinessDate` is the shift's date, not the calendar date of close |
 | Menu price raised while the order is open | Existing lines keep their price; new lines use the new one |
 | Branch service rate changed from 12% to 10% while table 3 is open | Table 3 keeps the rates snapshotted at open; orders opened after the change use 10% |
+| Waiter of branch A opens or moves an order id of branch B | Branch scope in the `WHERE` finds nothing: `404`, nothing about the order returned |
 | Data at 100×: 400 orders per hour per branch, daily reports | Index `(BranchId, BusinessDate, Status)`; reports read closed orders by business date, not by scanning lines |
 | Twice / parallel: "close" pressed on two terminals | Guarded `UPDATE … WHERE "Status" = 'Open'`: one closes and gets the receipt number; the other gets 409 and the closed order |
 
@@ -70,6 +71,7 @@ export async function RecalculateOrder(Tx: TTx, Order: { Id: string; TenantId: s
 }
 
 export async function MoveLines(TenantId: string, FromId: string, ToId: string, LineIds: string[]) {
+  if (LineIds.length === 0 || LineIds.length > 200) throw new AppError("LINES_INVALID", 400)
   return db.transaction(async (Tx) => {
     const Locked = await Tx.select().from(Orders)
       .where(and(eq(Orders.TenantId, TenantId), inArray(Orders.Id, [FromId, ToId]), eq(Orders.Status, "Open")))

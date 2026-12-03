@@ -20,17 +20,19 @@
 - A token belongs to one user at a time: registering a token already held by another user moves it (shared phone, logout then login) in one statement.
 - On logout the app calls `DELETE /devices/{id}`; the server also deletes when a send returns `UNREGISTERED` (or `INVALID_ARGUMENT` that names the token field). `INVALID_ARGUMENT` for a bad payload never deletes tokens. Never keep retrying a dead token.
 - Send from a job (`backend/reliability/background-jobs.md`) with ids only; load tokens fresh at send time, every query tenant-scoped (`backend/data/multi-tenancy.md`).
-- Service-account credentials come from secrets config; never ship them in the app.
+- Service-account credentials come from secrets config; never ship them in the app. Never log a full device token.
+- Validate the body at the edge: `Token` a string of 1–4096 chars, `Platform` one of `android` / `ios`. Keep at most 20 tokens per user (drop the least recently seen) so one account cannot inflate every fan-out.
+- `DELETE /devices/{id}` deletes `WHERE "Id" = $1 AND "TenantId" = $2 AND "UserId" = $3`; zero rows is 404.
 
 ### Standard — adds
 
 - Payload ≤ 4 KB (FCM limit; keep data under ~3 KB). Put an id and a type in `data`, not the full record; the app fetches details when opened (stale or sensitive data should not sit on a lock screen).
 - Visible push: `notification` (title, body) plus `data`; text in the user's locale (`ar` default for Egypt). Silent push: `data` only with `content-available: 1` on iOS and priority normal; it is best-effort, throttled by the OS and never a delivery guarantee or a way to run business logic.
 - Deep link: `data.Link` holds a tenant-scoped route path (`/t/<tenant>/orders/<id>`, `mobile/push-deep-links.md`), validated by the app against its own router; never an arbitrary URL opened without a host allow-list. Cold start, background and foreground taps all handled.
-- Per-device dedupe: `(DeviceId, DedupeKey)` unique on `PushSends` with `Status` `Sending` → `Sent` (or `Failed`); a job retry skips only `Sent` rows and resends the rest; `collapse_key` (Android) and `apns-collapse-id` (iOS) replace an earlier unseen notification of the same kind.
+- Per-device dedupe: `(DeviceId, DedupeKey)` unique on `PushSends` with `Status` `Pending` → `Sending` → `Sent` (or `Failed`); the claim takes only `Pending` or `Failed` rows in one `UPDATE … RETURNING`, so two workers never both send; a sweeper returns `Sending` rows older than 5 minutes to `Pending`; `collapse_key` (Android) and `apns-collapse-id` (iOS) replace an earlier unseen notification of the same kind.
 - Respect preferences and quiet hours (`domains/messaging/notifications.md`); use TTL (for example 4 hours for "driver arriving") so a stale push is dropped, not delivered tomorrow.
 - Android 13+ and iOS need a runtime permission; the server stores `PushEnabled` from the app so it skips devices that declined.
-- Send in batches of up to 500 per call, within the provider rate limit; handle per-token results independently.
+- Send in batches of up to 500 per call, within the provider rate limit; handle per-token results independently. Database writes are set-based (`inArray`), never one round-trip per device.
 
 ### Advanced — adds
 
@@ -75,17 +77,23 @@ App.post("/devices", RequireAuth, async (C) => {
   return C.json({ Ok: true })
 })
 
-export async function SendPush(UserId: string, TenantId: string, Message: PushMessage) {
-  const Devices = await Db.select().from(DeviceTokens).where(and(eq(DeviceTokens.TenantId, TenantId), eq(DeviceTokens.UserId, UserId), eq(DeviceTokens.PushEnabled, true)))
-  for (const Device of Devices) {
-    await Db.insert(PushSends).values({ DeviceId: Device.Id, DedupeKey: Message.DedupeKey, Status: "Sending" }).onConflictDoNothing()
-    const [Row] = await Db.update(PushSends).set({ Status: "Sending" })
-      .where(and(eq(PushSends.DeviceId, Device.Id), eq(PushSends.DedupeKey, Message.DedupeKey), ne(PushSends.Status, "Sent"))).returning()
-    if (!Row) continue
-    const Result = await Fcm.Send(Device.Token, Message)
-    await Db.update(PushSends).set({ Status: Result.Ok ? "Sent" : "Failed" }).where(eq(PushSends.Id, Row.Id))
-    if (Result.Code === "UNREGISTERED") await Db.delete(DeviceTokens).where(eq(DeviceTokens.Id, Device.Id))
-  }
+export async function SendPush(TenantId: string, UserId: string, Message: PushMessage) {
+  const Devices = await Db.select({ Id: DeviceTokens.Id, Token: DeviceTokens.Token }).from(DeviceTokens)
+    .where(and(eq(DeviceTokens.TenantId, TenantId), eq(DeviceTokens.UserId, UserId), eq(DeviceTokens.PushEnabled, true))).limit(MaxDevicesPerUser)
+  if (Devices.length === 0) return
+  await Db.insert(PushSends).values(Devices.map((D) => ({ TenantId, DeviceId: D.Id, DedupeKey: Message.DedupeKey, Status: "Pending" }))).onConflictDoNothing()
+  const Claimed = await Db.update(PushSends).set({ Status: "Sending", ClaimedAt: new Date() })
+    .where(and(eq(PushSends.TenantId, TenantId), eq(PushSends.DedupeKey, Message.DedupeKey), inArray(PushSends.DeviceId, Devices.map((D) => D.Id)), inArray(PushSends.Status, ["Pending", "Failed"])))
+    .returning({ Id: PushSends.Id, DeviceId: PushSends.DeviceId })
+  if (Claimed.length === 0) return
+  const TokenOf = new Map(Devices.map((D) => [D.Id, D.Token]))
+  const Results = await Fcm.SendEach(Claimed.map((R) => ({ Token: TokenOf.get(R.DeviceId)!, Message })))
+  const Pick = (Test: (I: number) => boolean) => Claimed.filter((_, I) => Test(I))
+  const InTenant = eq(PushSends.TenantId, TenantId)
+  await Db.update(PushSends).set({ Status: "Sent" }).where(and(InTenant, inArray(PushSends.Id, Pick((I) => Results[I].Ok).map((R) => R.Id))))
+  await Db.update(PushSends).set({ Status: "Failed" }).where(and(InTenant, inArray(PushSends.Id, Pick((I) => !Results[I].Ok).map((R) => R.Id))))
+  const Dead = Pick((I) => Results[I].Code === "UNREGISTERED").map((R) => R.DeviceId)
+  await Db.delete(DeviceTokens).where(and(eq(DeviceTokens.TenantId, TenantId), inArray(DeviceTokens.Id, Dead)))
 }
 ```
 

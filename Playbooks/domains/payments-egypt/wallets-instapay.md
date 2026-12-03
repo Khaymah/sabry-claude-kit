@@ -19,7 +19,8 @@
 - A customer upload creates `PaymentClaims(Status = 'Submitted')` only. It never changes the order status, never releases goods.
 - Confirmation is a staff action behind a permission (`backend/auth/rbac.md`), ideally not the person who handles fulfilment of the same order. It stores `ConfirmedBy`, `ConfirmedAt`, `ConfirmedAmountMinor`, `BankReference` (the statement's transaction reference).
 - Confirmation is one conditional update from `Submitted`; two staff pressing confirm cannot both succeed.
-- Receipt files: validate type and size at the edge (JPEG, PNG, PDF; 5 MB), store outside the web root with a random name, serve through a signed URL, never trust the filename or content type sent.
+- Receipt files: validate type and size at the edge (JPEG, PNG, PDF; 5 MB, magic bytes), store outside the web root with a random name, serve through a short-lived (5 min) signed URL issued only after the tenant and owner check, never trust the filename or content type sent. At most 5 open claims per order.
+- Staff input is bounded: `AmountMinor` a positive integer, `BankReference` 1–64 chars of `[A-Za-z0-9-]`.
 - Confirmed amount and currency must equal the order total; any difference sends the claim to `NeedsReview`, not to paid.
 
 ### Standard — adds
@@ -51,13 +52,14 @@
 | Receipt in a 12 MB photo or a disguised file | Rejected at the edge by size and magic bytes, not by extension |
 | Customer in another tenant guesses a claim id | Tenant filter returns 404 (`backend/data/multi-tenancy.md`) |
 | Wallet prompt expired on the customer's phone | Gateway sends a failed callback; attempt `Failed`; the customer can try again; no order change |
-| 100×: Thousands of claims | Review queue paged by `(Status, CreatedAt)`; file hash lookup is indexed |
+| 100×: 500k claims, 20 reviewers | Review queue keyset-paged on index `("TenantId", "Status", "CreatedAt", "Id")`, 50 per page; hash lookup on `("TenantId", "FileSha256")` |
 | Twice / parallel: Customer uploads the same receipt twice | Same hash on the same order: the second is rejected as duplicate, not stacked |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function ConfirmClaim(ClaimId: string, Staff: AuthUser, Input: ConfirmInput, Now: Date) {
+  if (!Staff.Permissions.includes("payments.confirm")) throw new AppError("FORBIDDEN", 403)
   return db.transaction(async (Tx) => {
     const [Claim] = await Tx.select().from(PaymentClaims)
       .where(and(eq(PaymentClaims.Id, ClaimId), eq(PaymentClaims.TenantId, Staff.TenantId)))
@@ -70,12 +72,13 @@ export async function ConfirmClaim(ClaimId: string, Staff: AuthUser, Input: Conf
       .where(and(eq(Orders.Id, Claim.OrderId), eq(Orders.TenantId, Staff.TenantId)))
       .for("update")
     if (Input.AmountMinor !== Order.TotalMinor || Input.Currency !== Order.Currency) {
-      await Tx.update(PaymentClaims).set({ Status: "NeedsReview", ConfirmedAmountMinor: Input.AmountMinor }).where(eq(PaymentClaims.Id, Claim.Id))
+      await Tx.update(PaymentClaims).set({ Status: "NeedsReview", ConfirmedAmountMinor: Input.AmountMinor })
+        .where(and(eq(PaymentClaims.Id, Claim.Id), eq(PaymentClaims.TenantId, Staff.TenantId)))
       return "NeedsReview"
     }
     await Tx.update(PaymentClaims)
       .set({ Status: "Confirmed", ConfirmedBy: Staff.Id, ConfirmedAt: Now, ConfirmedAmountMinor: Input.AmountMinor, BankReference: Input.BankReference })
-      .where(eq(PaymentClaims.Id, Claim.Id))
+      .where(and(eq(PaymentClaims.Id, Claim.Id), eq(PaymentClaims.TenantId, Staff.TenantId)))
     await ChangeStatus(Tx, Staff.TenantId, Order.Id, "Paid", Staff.Id, Now)
     await Tx.insert(AuditLog).values({ TenantId: Staff.TenantId, ActorId: Staff.Id, Action: "PaymentClaimConfirmed", EntityId: Claim.Id })
     return "Confirmed"
@@ -83,7 +86,7 @@ export async function ConfirmClaim(ClaimId: string, Staff: AuthUser, Input: Conf
 }
 ```
 
-`ChangeStatus` throws `INVALID_TRANSITION` when the order is no longer `PendingPayment` (for example cancelled); the transaction rolls back, the claim stays `NeedsReview` for staff to refund, and money on a closed order is never confirmed silently. A duplicate `BankReference` raises the unique violation inside the transaction; map it to `409 DUPLICATE_BANK_REFERENCE`.
+`ChangeStatus` throws `INVALID_TRANSITION` when the order is no longer `PendingPayment` (for example cancelled); the transaction rolls back, the claim keeps its previous status for staff to move to refund, and money on a closed order is never confirmed silently. A duplicate `BankReference` raises the unique violation inside the transaction; map it to `409 DUPLICATE_BANK_REFERENCE`.
 
 ## Verify
 

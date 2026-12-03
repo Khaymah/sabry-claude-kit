@@ -21,13 +21,14 @@
 - `SUM(AmountMinor)` of non-maintenance rows equals the contracted price exactly; the rounding remainder goes on the row the owner named, else the last regular installment (`backend/data/money.md`).
 - The maintenance deposit is its own installment and its own ledger account: it is never counted toward the unit price, commissions or refunds of the price.
 - Quarterly dates are anchored to the contract date (`Start + 3 × N` months, clamped to the month's last day), never chained from the previous due date (`domains/fintech/installments.md`).
-- All amounts `bigint` piasters; plan math in basis points with integers only.
+- All amounts `bigint` piasters; plan math in basis points with integers only. A template is validated on save: `Years` 1–30, each bps 0–10,000, `DownPaymentBps + DeliveryBps < 10000`; anything else is `400 PLAN_TEMPLATE_INVALID`.
+- `Installments` and `Cheques` carry `TenantId`; every read and update filters by it, and a buyer reads only plans of contracts he is a party to.
 
 ### Standard — adds
 
 - Cheques are rows `Cheques (TenantId, PlanId, InstallmentId, Number, Bank, DueDate, AmountMinor, Status)` with `Received → Deposited → Cleared | Bounced | Returned`, `Received → Replaced`, and `Cleared → Bounced` for a late bounce. Only `Cleared` creates a `Payment` and its allocation; `Received` changes nothing on the installment.
 - A bounced cheque after it cleared is reversed by a reversing payment row (`Kind = 'Bounce'`, its own id, negative allocation rows against the same installments) in one transaction, so the unique `(PaymentId, InstallmentId)` of `domains/fintech/installments.md` still holds; re-opens the installment and records a bounce fee row; the cheque row is never deleted.
-- Late penalty: a daily job (Africa/Cairo day) writes `PenaltyAccruals (InstallmentId, ForDate, AmountMinor)` with unique `(InstallmentId, ForDate)`; rate in bps per day or month on the unpaid part after the grace days, capped by the contract's limit. This daily accrual replaces the one-off late fee of `domains/fintech/installments.md` for these contracts; the rate, base and cap are contract terms to confirm with the owner's lawyer, never a default in code. Waivers are rows with an approver, never a deleted accrual.
+- Late penalty: a daily job (Africa/Cairo day) writes `PenaltyAccruals (InstallmentId, ForDate, AmountMinor)` with unique `(InstallmentId, ForDate)`, as one `INSERT … SELECT … ON CONFLICT DO NOTHING` per batch of open overdue rows, never a query per installment; rate in bps per day or month on the unpaid part after the grace days, capped by the contract's limit. This daily accrual replaces the one-off late fee of `domains/fintech/installments.md` for these contracts; the rate, base and cap are contract terms to confirm with the owner's lawyer, never a default in code. Waivers are rows with an approver, never a deleted accrual.
 - Reschedule: requires an approval, locks the plan, closes every unpaid and not-in-clearing installment as `Rescheduled`, writes the new rows with `RescheduleId`, and keeps paid rows and their allocations untouched; new rows sum to the old unpaid total plus any fee the approval states.
 - A delivery installment can be due "at handover" with `DueDate` null until the handover date is set; it is excluded from overdue scans while null.
 - Statements and the customer portal read the schedule and allocations; nothing recomputes past amounts.
@@ -50,13 +51,15 @@
 | Penalty job runs twice for the same day | Unique `(InstallmentId, ForDate)`: one accrual |
 | Payment on the due date at 23:30 Cairo time | On time: compared by Cairo date, not UTC |
 | Old plans created before penalties existed | Penalty rule has an `EffectiveFrom`; no retroactive accruals |
-| Data at 100×: 20,000 contracts × 40 installments | Overdue scan uses a partial index on open rows `(DueDate) WHERE "PaidMinor" < "AmountMinor"`; job pages by id |
+| Data at 100×: 20,000 contracts × 40 installments (800k rows) | Overdue scan uses partial index `("TenantId", "DueDate") WHERE "Status" NOT IN ('Paid', 'Rescheduled', 'Cancelled')`, so closed and rescheduled rows never accrue penalties; job pages by id |
+| Buyer opens another buyer's plan id in the portal | Tenant and party filter find nothing: `404` |
 | Twice / parallel: two managers approve the same reschedule | Plan `Version` guard: the first wins, the second gets `409 EDIT_CONFLICT`; one set of new rows |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export function BuildRealEstateSchedule(Price: bigint, T: TPlanSnapshot, Signed: { Y: number; M: number; D: number }) {
+  if (!Number.isInteger(T.Years) || T.Years < 1 || T.Years > 30 || T.DownPaymentBps + T.DeliveryBps >= 10_000) throw new AppError("PLAN_TEMPLATE_INVALID", 400)
   const Down = (Price * BigInt(T.DownPaymentBps)) / 10_000n
   const Delivery = (Price * BigInt(T.DeliveryBps)) / 10_000n
   const Count = T.Years * (T.Frequency === "Quarterly" ? 4 : 12)
