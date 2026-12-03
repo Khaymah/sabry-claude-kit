@@ -1,0 +1,351 @@
+{
+ "files": [
+  {
+   "path": "domains/messaging/templates-localisation.md",
+   "lines": 123,
+   "keywords": [
+    "message templates",
+    "template versions",
+    "arabic plurals",
+    "egp formatting",
+    "template variables",
+    "whatsapp template params",
+    "email subject translation",
+    "قوالب الرسايل",
+    "ترجمه الرسايل",
+    "الجمع في العربي",
+    "متغيرات القالب"
+   ],
+   "situation": "Message templates in Arabic and English with variables, plurals, EGP amounts and versioned edits for email, SMS and WhatsApp"
+  },
+  {
+   "path": "domains/messaging/digests-batching.md",
+   "lines": 140,
+   "keywords": [
+    "daily digest",
+    "weekly summary",
+    "batch notifications",
+    "notification bundling",
+    "digest window",
+    "dst digest time",
+    "ملخص يومي",
+    "تجميع الاشعارات",
+    "رساله واحده بدل عشره",
+    "ملخص الاسبوع"
+   ],
+   "situation": "Grouping many notifications into one daily or weekly digest sent at a local time instead of dozens of messages"
+  },
+  {
+   "path": "domains/messaging/delivery-status.md",
+   "lines": 124,
+   "keywords": [
+    "delivery status",
+    "delivery receipts",
+    "provider webhooks",
+    "out of order webhook",
+    "message delivered read",
+    "bounced email",
+    "sms dlr",
+    "حاله الرساله",
+    "وصلت ولا لا",
+    "اتقرت",
+    "الرساله موصلتش"
+   ],
+   "situation": "Tracking whether each SMS, WhatsApp or email was sent, delivered, read or bounced from late or out-of-order provider webhooks"
+  },
+  {
+   "path": "domains/messaging/consent-quiet-hours.md",
+   "lines": 127,
+   "keywords": [
+    "marketing consent",
+    "quiet hours",
+    "opt out",
+    "stop keyword",
+    "send window",
+    "africa/cairo",
+    "unsubscribe",
+    "موافقه التسويق",
+    "مواعيد الارسال",
+    "الغاء الاشتراك",
+    "متبعتش بالليل"
+   ],
+   "situation": "Recording marketing consent per channel, handling STOP and unsubscribe, and never sending promotions at night in the recipient's zone"
+  },
+  {
+   "path": "domains/messaging/transactional-vs-marketing.md",
+   "lines": 122,
+   "keywords": [
+    "transactional email",
+    "marketing email",
+    "sender reputation",
+    "separate subdomain",
+    "otp in spam",
+    "promo stream",
+    "feedback-id",
+    "الرسايل التسويقيه",
+    "رسايل العمليات",
+    "الكود راح سبام",
+    "سمعه المرسل"
+   ],
+   "situation": "Keeping OTPs, receipts and alerts on a separate sender from promotions so a campaign never pushes codes into spam"
+  },
+  {
+   "path": "domains/messaging/otp-channel-fallback.md",
+   "lines": 131,
+   "keywords": [
+    "otp fallback",
+    "verification code",
+    "resend code",
+    "sms not received",
+    "whatsapp otp",
+    "voice otp",
+    "otp cooldown",
+    "الكود موصلش",
+    "ابعت الكود تاني",
+    "كود التفعيل",
+    "كود على الواتساب"
+   ],
+   "situation": "Sending verification codes by SMS, WhatsApp or voice with a fallback when the code does not arrive, without double sends or cost blowups"
+  },
+  {
+   "path": "domains/messaging/voice-ivr.md",
+   "lines": 121,
+   "keywords": [
+    "voice call",
+    "ivr",
+    "automated call",
+    "press 1 to confirm",
+    "gather webhook",
+    "call confirmation",
+    "text to speech arabic",
+    "مكالمه اليه",
+    "اضغط واحد",
+    "تاكيد بالتليفون",
+    "مكالمه تاكيد الحجز"
+   ],
+   "situation": "Automated phone calls that read an Arabic message and take a key press to confirm or cancel an order or appointment"
+  },
+  {
+   "path": "domains/messaging/broadcast-throttling.md",
+   "lines": 118,
+   "keywords": [
+    "broadcast",
+    "bulk send",
+    "rate limit provider",
+    "token bucket",
+    "mass sms",
+    "campaign throttling",
+    "send to all customers",
+    "ابعت لكل العملا",
+    "رساله جماعيه",
+    "البرودكاست",
+    "الحد بتاع المزود"
+   ],
+   "situation": "Sending one message to tens of thousands of recipients within provider rate limits, with approval, pause and no duplicates"
+  },
+  {
+   "path": "domains/messaging/whatsapp-templates-flows.md",
+   "lines": 120,
+   "keywords": [
+    "whatsapp template",
+    "template approval",
+    "24 hour window",
+    "whatsapp flows",
+    "template rejected",
+    "meta business",
+    "flow endpoint encryption",
+    "قالب واتساب",
+    "الواتساب رفض القالب",
+    "فلو واتساب",
+    "شباك ال 24 ساعه"
+   ],
+   "situation": "Getting WhatsApp templates approved, sending outside the 24-hour window, and building WhatsApp Flows forms with the encrypted endpoint"
+  },
+  {
+   "path": "domains/messaging/email-threading.md",
+   "lines": 114,
+   "keywords": [
+    "email threading",
+    "message-id",
+    "in-reply-to",
+    "references header",
+    "gmail conversation",
+    "reply to ticket email",
+    "thread headers",
+    "الايميلات مش متجمعه",
+    "سلسله الايميل",
+    "الرد يروح للتذكره"
+   ],
+   "situation": "Making order and ticket emails stay in one conversation in Gmail and Outlook with Message-ID, In-Reply-To and References"
+  },
+  {
+   "path": "domains/growth/activation-checklists.md",
+   "lines": 116,
+   "keywords": [
+    "activation",
+    "onboarding checklist",
+    "setup progress",
+    "aha moment",
+    "activation rate",
+    "milestones",
+    "time to value",
+    "تفعيل العميل",
+    "خطوات الاعداد",
+    "العميل سجل ومكملش",
+    "نسبه التفعيل"
+   ],
+   "situation": "Defining activation, showing a setup checklist from real milestones and measuring activation rate by signup cohort"
+  },
+  {
+   "path": "domains/growth/experiments-ab-tests.md",
+   "lines": 120,
+   "keywords": [
+    "a/b test",
+    "experiment",
+    "feature flag variant",
+    "sample ratio mismatch",
+    "peeking",
+    "sample size",
+    "exposure logging",
+    "تجربه a/b",
+    "نسختين من الصفحه",
+    "مين كسب",
+    "النتيجه بتتغير كل يوم"
+   ],
+   "situation": "Running A/B tests with stable assignment, one exposure per subject, the right sample size and checks for SRM and peeking"
+  },
+  {
+   "path": "domains/growth/utm-attribution.md",
+   "lines": 132,
+   "keywords": [
+    "utm",
+    "attribution",
+    "first touch",
+    "last touch",
+    "campaign source",
+    "gclid",
+    "fbclid",
+    "signup source",
+    "العميل جه منين",
+    "الحمله جابت كام",
+    "مصدر التسجيل"
+   ],
+   "situation": "Recording which campaign, ad or link brought each signup and keeping it through OAuth redirects without trusting client values"
+  },
+  {
+   "path": "domains/growth/waitlist-early-access.md",
+   "lines": 128,
+   "keywords": [
+    "waitlist",
+    "early access",
+    "invite code",
+    "beta invite",
+    "queue position",
+    "move up the list",
+    "pre-launch signup",
+    "قايمه الانتظار",
+    "دعوه بيتا",
+    "كود دعوه",
+    "ترتيبي في القايمه"
+   ],
+   "situation": "A pre-launch waitlist with confirmed emails, positions, referral bumps and single-use invite codes for early access"
+  },
+  {
+   "path": "domains/growth/lifecycle-messaging.md",
+   "lines": 120,
+   "keywords": [
+    "lifecycle emails",
+    "welcome series",
+    "drip campaign",
+    "onboarding emails",
+    "journey",
+    "frequency cap",
+    "trial ending reminder",
+    "رسايل الترحيب",
+    "سلسله ايميلات",
+    "رسايل اوتوماتيك",
+    "كمل الاعداد"
+   ],
+   "situation": "Automated welcome and onboarding journeys that stop when the user converts, respect caps and local send times, and survive edits"
+  },
+  {
+   "path": "domains/growth/pricing-page-experiments.md",
+   "lines": 109,
+   "keywords": [
+    "pricing experiment",
+    "price test",
+    "pricing page a/b",
+    "annual vs monthly default",
+    "price book",
+    "plan price variant",
+    "اختبار السعر",
+    "صفحه الاسعار",
+    "سعرين مختلفين",
+    "الباقه الاكثر طلبا"
+   ],
+   "situation": "Testing prices or plan presentation on the pricing page while charging exactly what each visitor was shown"
+  },
+  {
+   "path": "domains/growth/social-proof-reviews.md",
+   "lines": 115,
+   "keywords": [
+    "social proof",
+    "review request",
+    "rate your order",
+    "bought this week",
+    "only few left",
+    "testimonials",
+    "aggregaterating",
+    "قيم طلبك",
+    "اتباع كام مره",
+    "التقييمات",
+    "اراء العملا"
+   ],
+   "situation": "Asking every eligible customer for a review and showing only real, computed purchase counts, ratings and testimonials with consent"
+  },
+  {
+   "path": "domains/growth/programmatic-seo-pages.md",
+   "lines": 118,
+   "keywords": [
+    "programmatic seo",
+    "city pages",
+    "service in area pages",
+    "soft 404",
+    "thin content",
+    "noindex",
+    "generated landing pages",
+    "صفحات المدن",
+    "سباك في مدينه نصر",
+    "صفحات سيو كتير",
+    "جوجل مش بيفهرس"
+   ],
+   "situation": "Generating thousands of service-by-city or category pages that get indexed, with a quality gate, redirects and no empty pages"
+  },
+  {
+   "path": "domains/growth/win-back.md",
+   "lines": 111,
+   "keywords": [
+    "win-back",
+    "lapsed customers",
+    "reactivation",
+    "churned customers",
+    "comeback coupon",
+    "holdout group",
+    "sunset policy",
+    "وحشتنا",
+    "عملا بطلوا يشتروا",
+    "رجع العميل",
+    "كوبون رجوع"
+   ],
+   "situation": "Bringing back customers who stopped ordering with personal lapse windows, a bound coupon, a holdout to measure lift and a sunset policy"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "WhatsApp messaging tiers, template edit limits and pacing: confirm against Meta's current rules before relying on numbers",
+  "Egyptian promotional SMS sending hours and sender-name registration: confirm with the provider and a lawyer",
+  "Whether review requests count as marketing under Egyptian rules (social-proof-reviews treats them as marketing unless the lawyer says otherwise)",
+  "SES rewriting Message-ID and Gmail's handling of X-Entity-Ref-ID (email-threading): verify on a live account",
+  "Exact WhatsApp Flows endpoint signature header name (whatsapp-templates-flows): confirm in Meta docs"
+ ]
+}
