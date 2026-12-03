@@ -78,6 +78,8 @@ AR_SUFFIX = "(?:ه|ها|هم|ات|ين|ون|ي|ك|كم|نا)?"
 
 
 def hits(text, keyword):
+    if keyword not in text:
+        return 0
     if ARABIC.search(keyword):
         pattern = f"(?<![{AR}]){AR_PREFIX}{re.escape(keyword)}{AR_SUFFIX}(?![{AR}])"
     else:

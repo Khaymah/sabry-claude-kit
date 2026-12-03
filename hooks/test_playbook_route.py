@@ -149,6 +149,30 @@ class RouteTest(unittest.TestCase):
             if not rel.startswith("_"):
                 self.assertTrue(os.path.isfile(os.path.join(KIT, "Playbooks", rel)), rel)
 
+    def test_routing_stays_fast_with_every_route(self):
+        import time
+        started = time.monotonic()
+        self.prompt("add pagination to the products list with a date filter and a loyalty points balance")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_substring_shortcut_keeps_the_same_matches(self):
+        import importlib.util
+        import re
+        spec = importlib.util.spec_from_file_location("playbook_route", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def slow(text, keyword):
+            if mod.ARABIC.search(keyword):
+                pattern = f"(?<![{mod.AR}]){mod.AR_PREFIX}{re.escape(keyword)}{mod.AR_SUFFIX}(?![{mod.AR}])"
+            else:
+                pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?:s|es)?(?![a-z0-9])"
+            return len(re.findall(pattern, text))
+
+        text = mod.normalise("عايز فاتورة ضريبية والفواتير بالتقسيط، add pagination, refunds and two invoices for orders")
+        for keyword in ("فاتوره", "تقسيط", "pagination", "refund", "invoice", "order", "voice", "طلب", "cart"):
+            self.assertEqual(mod.hits(text, keyword), slow(text, keyword), keyword)
+
     def test_switch_off_and_bad_input(self):
         self.assertEqual(self.prompt("المخزون بيتباع أكتر", SABRY_KIT_PLAYBOOKS="0"), "")
         p = subprocess.run([sys.executable, SCRIPT], input="not json", capture_output=True, text=True, timeout=30)
