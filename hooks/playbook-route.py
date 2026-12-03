@@ -21,10 +21,9 @@ and Standard rules and Pitfalls while room is left), all files together at most 
 characters, with the path for the rest. A playbook already given in
 this session is named, not repeated. No match, no output.
 
-Strong models (Opus, Fable; read from the payload, `ANTHROPIC_MODEL`, the transcript, the
-`--model` flag of the parent process on Linux, or `model` in settings.json) get a lean excerpt: the
-Decision and the edge-case rows only, since they already follow the rules and a long rule list
-pushed them to override the project's own conventions. `SABRY_KIT_PLAYBOOKS_LEAN=0|1` forces it.
+The excerpt is lean by default: the Decision and the edge-case rows only. Measured on Sonnet and
+Opus, it scored higher than the full rule list, which pushed models to override the project's own
+conventions. `SABRY_KIT_PLAYBOOKS_LEAN=0` brings back the full excerpt.
 
 Switch: `playbooks` (on by default). Any failure exits 0 with no output.
 """
@@ -56,7 +55,6 @@ CODE_EXT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py",
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit")
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_EDGE_ROWS = 6
-STRONG_MODEL = re.compile(r"opus|fable", re.I)
 REQUIRED_ROW = re.compile(r"100\s*[×x]|twice|parallel|same action", re.I)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|\.(test|spec)\.[a-z]+$|_test\.[a-z]+$|(^|/)test_[^/]+$", re.I)
 
@@ -251,54 +249,8 @@ def stop_check(payload, session):
     return "\n\n".join(lines) if len(lines) > 2 else ""
 
 
-def model_of(payload, session):
-    model = payload.get("model")
-    if isinstance(model, dict):
-        model = model.get("id") or model.get("display_name")
-    if not model:
-        for entry in reversed(tail_entries(payload.get("transcript_path") or "")):
-            if entry.get("type") == "assistant" and not entry.get("isSidechain"):
-                model = (entry.get("message") or {}).get("model")
-                if model:
-                    break
-    model = model or os.environ.get("ANTHROPIC_MODEL") or cli_model() or settings_model()
-    saved = state_path(session, "model")
-    if model:
-        write_state(saved, [str(model)])
-        return str(model)
-    known = read_state(saved)
-    return str(known[-1]) if known else ""
-
-
-def cli_model():
-    pid = os.getppid()
-    for _ in range(4):
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as fh:
-                argv = fh.read().split(b"\0")
-            if b"--model" in argv:
-                return argv[argv.index(b"--model") + 1].decode("utf-8", "replace")
-            with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
-                pid = int(fh.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            return ""
-    return ""
-
-
-def settings_model():
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    try:
-        with open(os.path.join(base, "settings.json"), encoding="utf-8") as fh:
-            return str(json.load(fh).get("model") or "")
-    except Exception:
-        return ""
-
-
-def lean_for(payload, session):
-    forced = os.environ.get("SABRY_KIT_PLAYBOOKS_LEAN")
-    if forced in ("0", "1"):
-        return forced == "1"
-    return bool(STRONG_MODEL.search(model_of(payload, session)))
+def lean_for():
+    return os.environ.get("SABRY_KIT_PLAYBOOKS_LEAN") != "0"
 
 
 def render(files, seen, header, lean=False):
@@ -359,7 +311,7 @@ def main():
                 print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
             return 0
         if "--compact" in args:
-            lean = lean_for(payload, session)
+            lean = lean_for()
             if payload.get("source") != "compact":
                 return 0
             files = read_state(given)[-MAX_FILES:]
@@ -379,7 +331,7 @@ def main():
         files = match(payload.get("prompt"), routes)
         earlier = read_state(given)
         text = render(files, set(earlier), "[playbooks] This request matches the kit's playbooks. Apply them, and "
-                                           "say which ones you used in the report:", lean_for(payload, session))
+                                           "say which ones you used in the report:", lean_for())
         write_state(given, [f for f in earlier if f not in files] + files)
         write_state(state_path(session, "turn"), files)
         emit("UserPromptSubmit", text)
