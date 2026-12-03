@@ -1,0 +1,110 @@
+# Blog and CMS publishing
+
+- **Situation:** articles, blog posts, news, help-center pages written in an admin panel: drafts, preview, publish now or at a date, unpublish, slugs in Arabic and English, "I edited the live article and half-written text went public", "the scheduled post didn't go out", "the old link is 404".
+- **Skip when:** a headless CMS (Strapi, Sanity, Contentful) owns content and we only render it; product names and catalog translations (`backend/data/i18n-content.md`).
+- **Decision:** each post has one editable draft and immutable published revisions: publishing copies the draft into `PostRevisions` and points `PublishedRevisionId` to it, the public site reads only that revision, scheduling stores a `PublishAt` instant plus the revision id approved at scheduling time and a minute job publishes it with a guarded update, and slugs are unique per `(TenantId, Language)` with every old slug kept in `SlugRedirects` for a single-hop `301`. Names, limits and codes are defaults when the project has none; the owner's rules and existing code win. Tenant filter, HTML sanitising, draft invisibility and validation at the edge stay absolute.
+
+## Levels
+
+| Level | Pick when |
+|---|---|
+| Minimum | One language, publish now, a handful of editors |
+| Standard | Drafts and revisions, scheduled publishing, Arabic and English slugs, preview links, redirects |
+| Advanced | Editorial workflow with review, many tenants or sites, CDN purge, 100k+ posts |
+
+## Rules
+
+### Minimum — always, never cut
+
+- Public queries select only rows with a `PublishedRevisionId` and `Status = 'Published'`; drafts are never reachable by a public URL or API.
+- Rich-text HTML is sanitised on save with an allowlist (no `script`, `iframe` except allowed embeds, `on*` attributes, `javascript:` URLs); render the sanitised copy.
+- Slugs: Unicode NFC, Arabic diacritics and tatweel removed, every run of non-letters/digits becomes `-`, trimmed, at most 80 characters; an empty result falls back to `post-<first 8 of Id>`.
+- Slug unique index `(TenantId, Language, Slug)`; a conflict appends `-2`, `-3` in a retry loop, never a check-then-insert.
+- Admin routes load posts through the tenant filter; another tenant's post id → `404`.
+
+### Standard — adds
+
+- Draft saves carry `Version` (`backend/data/concurrency.md`); a stale tab gets `409 EDIT_CONFLICT` with the current draft.
+- Publish: guarded transaction that inserts the revision, sets `PublishedRevisionId`, and sets `PublishedAt` only the first time (republishing keeps the original date unless the editor asks).
+- Scheduling: the editor's local time is converted in the tenant zone (`Africa/Cairo` default, DST-aware) to a UTC instant; the snapshot revision is what goes live, and later draft edits need a new schedule.
+- A minute job (`backend/workflows/scheduled-jobs.md`) publishes rows with `PublishAt <= now()` using `FOR UPDATE SKIP LOCKED`; overdue posts after downtime publish once on the next run with `PublishedAt = PublishAt`.
+- Changing a published slug writes the old slug to `SlugRedirects`; existing redirects to the old slug are repointed to the new one, so chains never exceed one hop; a new post taking an old slug deletes that redirect.
+- Unpublish clears `PublishedRevisionId`; the public URL returns `404`, the sitemap and cache are refreshed (`frontend/seo-technical.md`).
+- Preview links carry a signed token (post id, revision, expiry 1 hour) and send `noindex`.
+
+### Advanced — adds
+
+- Review workflow `Draft → InReview → Approved → Scheduled/Published` via `backend/workflows/state-machines.md`; only `Approved` can be scheduled.
+- CDN purge by surrogate key per post after publish and unpublish, from the outbox.
+
+## Edge cases
+
+| Case | Expected behaviour |
+|---|---|
+| Arabic title "كيف تختار لابتوبك؟ دليل ٢٠٢٦" | Slug `كيف-تختار-لابتوبك-دليل-٢٠٢٦`; URL percent-encoded on the wire, matched after decoding to NFC |
+| Title with diacritics "مُراجَعة" and one without | Both slug to `مراجعة`; the second gets `مراجعة-2` |
+| Title made only of emoji | Slug `post-1a2b3c4d`; never an empty slug |
+| Editor fixes a typo in a live post and saves the draft | The public page is unchanged until Publish; no half-written text goes live |
+| Post scheduled for 2026-12-05 09:00 Cairo, then edited on 12-04 | The scheduled snapshot goes live at 09:00; the editor sees "draft differs from scheduled version" |
+| Job server down from 08:55 to 09:20 | At 09:20 the job publishes it once; `PublishedAt` shows 09:00 |
+| Slug changed A → B, later B → C | `/A` and `/B` both `301` straight to `/C`; no chain |
+| Preview token reused after 1 hour, or for another post id | `404`; the token's post id and revision are checked, not just its signature |
+| Body with `<img src=x onerror=alert(1)>` | `onerror` stripped on save; the image tag kept |
+| Admin opens `/admin/posts/<other tenant's id>` | `404`; nothing about the post leaks |
+| Data at 100×: 100k posts, category page sorted by date | Index `(TenantId, Language, Status, PublishedAt DESC, Id)`; keyset paging; lists select title, slug, excerpt only, never the body |
+| Twice / parallel: editor clicks Publish while the scheduler publishes the same post | Both lock the post row; the second sees it already points to that revision and does nothing |
+
+## Example — Standard, Bun + Hono + Drizzle
+
+```ts
+export function Slugify(Title: string, Id: string) {
+  const Slug = Title.normalize("NFC")
+    .replace(/[ً-ٰٟـ]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/, "")
+  return Slug || `post-${Id.slice(0, 8)}`
+}
+
+export async function PublishDueScheduled() {
+  await Db.transaction(async (Tx) => {
+    const Due = await Tx.select({ Id: Posts.Id, TenantId: Posts.TenantId, RevisionId: Posts.ScheduledRevisionId }).from(Posts)
+      .where(and(eq(Posts.Status, "Scheduled"), lte(Posts.PublishAt, sql`now()`)))
+      .orderBy(Posts.PublishAt).limit(200).for("update", { skipLocked: true })
+    for (const P of Due) {
+      await Tx.execute(sql`
+        UPDATE "Posts" SET "Status" = 'Published',
+          "PublishedRevisionId" = "ScheduledRevisionId",
+          "PublishedAt" = COALESCE("PublishedAt", "PublishAt"),
+          "ScheduledRevisionId" = NULL
+        WHERE "Id" = ${P.Id} AND "TenantId" = ${P.TenantId} AND "Status" = 'Scheduled'`)
+      await Tx.insert(Outbox).values({ TenantId: P.TenantId, Topic: "post.published", Key: `PostPublished:${P.Id}:${P.RevisionId}`, Payload: { PostId: P.Id } })
+    }
+  })
+}
+```
+
+The scheduler is a system job over all tenants: it picks due rows by a partial index `(PublishAt) WHERE "Status" = 'Scheduled'` and every update still names the row's own `TenantId`. 200 posts per run keeps the transaction short; the next minute takes the rest. The outbox handler purges caches and rebuilds the sitemap.
+
+Other stacks: Next.js ISR revalidation by tag after the outbox event; WordPress-style `post_status = 'future'` follows the same guard.
+
+## Verify
+
+- [ ] `[M]` Fetching a draft-only post by slug on the public API returns `404`.
+- [ ] `[M]` `Slugify("مُراجَعة لابتوب؟")` equals `مراجعة-لابتوب`.
+- [ ] `[S]` Stopping the job across a scheduled time, then starting it, publishes the post once.
+- [ ] `[S]` Changing a slug twice leaves both old URLs as one-hop `301`s.
+- [ ] `[A]` A post in `InReview` cannot be scheduled (`409 INVALID_TRANSITION`).
+
+## Pitfalls
+
+- **Editing the live row directly** → unfinished text goes public on every autosave → draft plus published revision.
+- **`setTimeout` until `PublishAt`** → lost on restart → stored instant plus minute job.
+- **Slug uniqueness checked with a `SELECT` first** → duplicates under parallel saves → unique index and retry.
+- **Stripping all non-ASCII from slugs** → Arabic titles become `-` or empty → Unicode letters allowed.
+
+## Related
+
+`frontend/seo-technical.md` · `backend/data/i18n-content.md` · `backend/workflows/scheduled-jobs.md` · `backend/workflows/drafts-autosave.md` · `backend/data/time-zones.md` · `security/injection.md`
