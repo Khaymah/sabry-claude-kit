@@ -61,7 +61,7 @@
 export async function DraftReply(Agent: { TenantId: string; Id: string; Scope: TScope }, TicketId: string) {
   const Ticket = await LoadTicketInScope(Agent, TicketId)
   if (!Ticket) throw new AppError("NOT_FOUND", 404)
-  const Public = await db.select({ Id: TicketMessages.Id, Body: TicketMessages.Body, Author: TicketMessages.AuthorType })
+  const Public = await db.select({ Id: TicketMessages.Id, Body: TicketMessages.Body, Author: TicketMessages.AuthorKind })
     .from(TicketMessages)
     .where(and(eq(TicketMessages.TenantId, Agent.TenantId), eq(TicketMessages.TicketId, TicketId), CustomerVisible(TicketMessages)))
     .orderBy(desc(TicketMessages.CreatedAt)).limit(10)

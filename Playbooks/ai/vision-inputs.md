@@ -29,7 +29,7 @@
 ### Standard — adds
 
 - The upload returns `202` with a job id; the vision call runs in a job (`backend/reliability/background-jobs.md`) after the budget reservation of `ai/cost-limits.md`.
-- Cache results in `VisionResults` unique on `(TenantId, Feature, ImageSha256, PromptVersion)` (hash of the original upload): the same photo is paid for once.
+- Cache results in `VisionResults` unique on `(TenantId, Feature, ImageSha256, PromptVersion)` (hash of the original upload), claimed with `Status = 'Running'` before the call: the same photo is paid for once; a sweeper frees `Running` rows older than 5 minutes.
 - Check `stop_reason`: `refusal` → `LLM_REFUSED` (422), `max_tokens` → `LLM_TRUNCATED` (502); neither stores a partial result.
 - The suggestion is shown to the person who decides (agent, seller, staff), with the photo beside it; a status change is their click, recorded per `ai/audit-logging.md`.
 
@@ -52,7 +52,7 @@
 | Dark, blurred or cropped photo | `Quality: "Unusable"` → user asked for a new photo; no damage category stored |
 | 12 photos attached to one return | `400 VALIDATION_FAILED` (`too_big`, `Max: 5`) before any call |
 | Data at 100×: 50,000 product photos tagged overnight | Batch API in chunks, images resized once and cached by hash, per-tenant concurrency cap; index `(TenantId, Feature, ImageSha256, PromptVersion)` |
-| Twice / parallel: the same photo uploaded twice at once | `INSERT … ON CONFLICT DO NOTHING RETURNING` on the cache key; the loser reads the winner's row; one model call |
+| Twice / parallel: the same photo uploaded twice at once | `INSERT … ON CONFLICT DO NOTHING RETURNING` claims the cache key with `Status = 'Running'` before the call; the loser gets no row, does not call, and reads the winner's result when it is `Done`; one model call |
 | Model refuses (`stop_reason` = `refusal`) | `LLM_REFUSED` 422, logged with the category, not the image; the item goes to manual handling |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -81,7 +81,7 @@ const DamageSchema = z.object({
 }).strict()
 
 export async function ClassifyReturnPhotos(TenantId: string, Keys: string[]) {
-  if (Keys.length < 1 || Keys.length > 5) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "UploadIds", Code: "too_big", Params: { Max: 5 } }])
+  if (Keys.length < 1 || Keys.length > 5) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "UploadIds", Code: Keys.length ? "too_big" : "too_small", Params: { Min: 1, Max: 5 } }])
   const Images = await Promise.all(Keys.map((K) => Storage.Get(K)))
   const Res = await Sdk.messages.parse({
     model: Env.LlmModelVision,

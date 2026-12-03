@@ -20,7 +20,7 @@
 - Batch a burst: each inbound message schedules `ReplyIfQuiet` for the conversation after 4 seconds (default); the job answers all `Received` messages of that conversation in order of their WhatsApp timestamp, as one turn.
 - One reply run per conversation at a time: the job claims the pending messages with a conditional update; a second job finding nothing to claim exits.
 - Send-time window check (`SendWhatsApp` throws `409 WHATSAPP_WINDOW_CLOSED`): an answer finished after the window closed is not sent as free text; it becomes an approved template ("we have an update, reply to continue") if one exists, else an agent task.
-- Replies are plain text with WhatsApp's own light formatting only; no markdown links or images; at most 1,000 characters by default (the platform's own text limit is higher; check the current Cloud API docs) and split at a sentence boundary into at most 2 messages.
+- Replies are plain text with WhatsApp's own light formatting only; no markdown links or images; at most 1,000 characters by default (the Cloud API's text limit is 4,096 characters per message, per Meta's docs in December 2026) and split at a sentence boundary into at most 2 messages.
 - Grounding, scope, refusal and handoff follow `ai/chatbots.md`; "موظف", "عايز اكلم حد", "agent" hand off at once and the bot stays silent in that conversation until released.
 - Opt-out words (`STOP`, `الغاء`, `وقف`) are handled by the opt-out rule before any model call.
 - The model's tools: read the contact's own orders, search the tenant's knowledge, create a ticket draft. No payment, refund, address or account change through chat (`ai/prompt-injection.md`).

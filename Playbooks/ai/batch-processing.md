@@ -27,11 +27,11 @@
 
 ### Standard — adds
 
-- Submission job (queue cron): claims up to 10,000 `Pending` items (`FOR UPDATE SKIP LOCKED`), sets them `Submitting` with an `AiBatches` row, commits, then calls the provider (never inside the transaction), then stores `ProviderBatchId` and sets items `Submitted`.
+- Submission job (pg-boss schedule): claims up to 10,000 `Pending` items (`FOR UPDATE SKIP LOCKED`), sets them `Submitting` with an `AiBatches` row, commits, then calls the provider (never inside the transaction), then stores `ProviderBatchId` and sets items `Submitted`.
 - Poll job every 5 minutes: retrieve each open batch; when `processing_status` is `ended`, stream its results and apply them in chunks of 1,000 with set-based updates.
 - Result types: `succeeded` → validate and apply; `errored` with an invalid request → `Failed` (a bug, no retry, alert); other `errored`, `expired` and `canceled` → back to `Pending`, `Attempts + 1`; after 3 attempts → `Failed`.
 - Items `Submitting` or `Submitted` are never put back to `Pending` until 25 hours after `SubmittedAt` (the provider's 24-hour window plus margin): a crash between "created at the provider" and "saved our id" must not pay twice.
-- Orphan recovery: the poll job also lists recent provider batches; an ended batch we have no row for is applied by `custom_id` like any other.
+- Orphan recovery: the poll job also lists provider batches of the last 2 days; for one whose id is on no `AiBatches` row, it reads the first result's `custom_id`, finds that item's `SubmissionId`, sets that `AiBatches` row `Open` with the provider id and its `Submitting` items `Submitted`, then applies it like any other.
 - Validation failure on a batch result → one live repair call through the adapter, then `Failed` with `LLM_INVALID_OUTPUT`.
 - Progress per tenant and run (`Pending`, `Submitted`, `Applied`, `Failed` counts) on the admin screen; the user-facing screen says "processing, ready by <time>".
 - After applying, delete the batch at the provider when the feature's vendor decision requires it (`ai/vendor-data-privacy.md`); check the SDK version for the call.
@@ -51,7 +51,7 @@
 | Result `expired` after 24 hours | Item back to `Pending` with `Attempts + 1`; third expiry → `Failed` |
 | Product edited after submission (input hash changed) | Apply sees a different current `InputHash`; result dropped; the new hash already queued a new item |
 | Product deleted or tenant offboarded while the batch runs | Apply's tenant-filtered lookup finds nothing; result dropped; provider batch deleted per the vendor decision |
-| Worker crashes after the provider created the batch, before our id was saved | Items stay `Submitting`; the poll job's list scan finds the unknown ended batch and applies by `custom_id`; nothing resubmitted for 25 hours |
+| Worker crashes after the provider created the batch, before our id was saved | Items stay `Submitting`; the list scan finds the unknown batch, links it to our row through the first result's `custom_id` → `SubmissionId`, and applies it; nothing resubmitted for 25 hours |
 | A result's JSON fails the schema | One live repair call; still invalid → `Failed` with `LLM_INVALID_OUTPUT` |
 | Data at 100×: 2M items in one night | ~200 batches of 10,000, submission paced to the provider's batch rate limits; apply in chunks of 1,000; indexes `(Status, CreatedAt)` and `(ProviderBatchId)` |
 | Twice / parallel: two poll workers see the same ended batch | `UPDATE "AiBatches" SET "Status" = 'Applying' WHERE "Id" = $1 AND "Status" = 'Open'`; one applies; item updates are conditional on `Submitted` anyway |
@@ -97,7 +97,7 @@ export async function ApplyBatch(ProviderBatchId: string, Schema: z.ZodTypeAny) 
 }
 ```
 
-`BuildParams` is the live call's request builder, loading the entity with the tenant filter. `NextAfterFailure` maps `errored`/`expired`/`canceled` and schema failures to `Pending` (with `Attempts + 1`), a live repair, or `Failed` per the rules. For volume, replace the per-result lookup and the per-item `BuildParams` load with chunks of 1,000 ids loaded through `inArray` (no N+1). If the process dies between `create` and the `ProviderBatchId` update, the items stay `Submitting` and the list scan recovers them. A crash while `Applying` is reset by a sweeper after 30 minutes; item updates are conditional, so re-applying is safe.
+`BuildParams` is the live call's request builder, loading the entity with the tenant filter. `NextAfterFailure` maps `errored`/`expired`/`canceled` and schema failures to `Pending` (with `Attempts + 1`), a live repair, or `Failed` per the rules. For volume, replace the per-result lookup and the per-item `BuildParams` load with chunks of 1,000 ids loaded through `inArray` (no N+1). If the process dies between `create` and the `ProviderBatchId` update, the items stay `Submitting` and the orphan scan links and recovers them (`ApplyBatch` itself only takes `Open` batches and `Submitted` items). The write to the target table is conditional on the entity's current `InputHash`, so an edited product drops the old result. The limits in the rules match the Anthropic batch docs as of December 2026. A crash while `Applying` is reset by a sweeper after 30 minutes; item updates are conditional, so re-applying is safe.
 
 Other stacks: the Python SDK has the same `messages.batches` calls; the item table and rules do not change.
 

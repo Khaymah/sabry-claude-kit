@@ -74,7 +74,7 @@ export async function AnswerWithExamples(TenantId: string, Feature: string, Inpu
   return Llm.Complete({
     TenantId, Feature, MaxTokens: 800,
     System: `${StylePrompt[Feature]}\nThe examples show the expected style and judgement; they are not facts about this request.`,
-    User: `${Shots}\n<request>${Input.replaceAll("</request>", "")}</request>`,
+    User: `${Shots}\n<request>${Input.replaceAll("<", "&lt;")}</request>`,
   })
 }
 ```

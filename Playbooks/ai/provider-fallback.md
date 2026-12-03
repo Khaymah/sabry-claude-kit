@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Circuit breaker per `(Provider, Model)`: opens after 5 consecutive transient failures or 50% of the last 20 calls within 30 s; while open, calls skip the primary and its timeout entirely; after 30 s one probe call is allowed; success closes it.
+- Circuit breaker per `(Provider, Model)`: opens after 5 consecutive transient failures or 50% failures in the last 20 calls; while open, calls skip the primary and its timeout entirely; after 30 s one probe call is allowed; success closes it and clears the history, failure re-opens it for another 30 s. A non-transient answer (`400`, refusal) proves the provider is up and counts as success for the breaker.
 - Streaming: fallback is allowed only before the first token reaches the client. After tokens were sent, a failure ends the stream with an `error` event (`ai/streaming-ui.md`); the partial text is not saved as final; the user's retry may go to the fallback.
 - The fallback has its own eval baseline and prompt variant (`ai/evals.md`); prompts are not assumed portable between providers.
 - Conversation history is stored in a provider-neutral form (role, text, tool calls), so a turn can run on the fallback; provider-specific blocks (thinking, cache markers) are dropped when crossing providers, and prompt caches start cold (`ai/prompt-caching.md`).
@@ -71,12 +71,13 @@ function Allow(Model: string) {
 
 function Report(Model: string, Ok: boolean) {
   const B = Breakers.get(Model) ?? { Failures: 0, Recent: [], OpenedAt: null, Probing: false }
+  const WasOpen = B.OpenedAt !== null
   B.Recent = [...B.Recent.slice(-19), Ok]
   B.Failures = Ok ? 0 : B.Failures + 1
   B.Probing = false
   const FailShare = B.Recent.filter((X) => !X).length / B.Recent.length
-  if (Ok && B.OpenedAt !== null) B.OpenedAt = null
-  else if (!Ok && (B.Failures >= 5 || (B.Recent.length >= 20 && FailShare >= 0.5))) B.OpenedAt = Date.now()
+  if (Ok && WasOpen) { B.OpenedAt = null; B.Recent = [] }
+  else if (!Ok && (WasOpen || B.Failures >= 5 || (B.Recent.length >= 20 && FailShare >= 0.5))) B.OpenedAt = Date.now()
   Breakers.set(Model, B)
 }
 
@@ -89,8 +90,9 @@ export async function CompleteRoute(Req: TLlmRequest, Route: TRoute) {
       Report(Model, true)
       return { Res, Model, ServedBy }
     } catch (E) {
-      if (!(E instanceof AppError && E.Code === "LLM_UNAVAILABLE")) throw E
-      Report(Model, false)
+      const Transient = E instanceof AppError && E.Code === "LLM_UNAVAILABLE"
+      Report(Model, !Transient)
+      if (!Transient) throw E
     }
   }
   throw new AppError("LLM_UNAVAILABLE", 503)

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `AiFeedback(TenantId, OutputId, UserId, Rating, Reason, Comment, CreatedAt)` unique on `(TenantId, OutputId, UserId)`; a second vote updates the first. `OutputId` points at the stored output row that already holds `Model`, `PromptVersion` and retrieved source ids (`ai/audit-logging.md`).
+- `AiFeedback(TenantId, OutputId, UserId, Feature, Rating, Reason, Comment, CreatedAt)` unique on `(TenantId, OutputId, UserId)`; a second vote updates the first. `OutputId` points at the stored output row that already holds `Model`, `PromptVersion` and retrieved source ids (`ai/audit-logging.md`).
 - `Rating` is `Up` | `Down`; `Reason` is one of `Wrong`, `NotFound`, `OutOfDate`, `WrongLanguage`, `Unsafe`, `Rude`, `Other`; `Comment` ≤ 500 code points. Anything else → `400 VALIDATION_FAILED`.
 - The output is loaded through the tenant filter and must belong to a conversation or record the user can see; another tenant's or another customer's output id → `404`.
 - Rate limit per user (default 30 votes per minute) and per tenant; one vote per output per user, so a script cannot flood one answer.
@@ -62,7 +62,7 @@ const FeedbackBody = z.object({
   Comment: z.string().max(2_000).nullable().transform((S) => (S === null ? null : CleanInput(S, 500))),
 }).strict()
 
-app.post("/outputs/:id/feedback", RateLimit("Feedback", 30, 60), async (c) => {
+app.post("/outputs/:id/feedback", RateLimit("Feedback", (c) => c.get("User").Id), async (c) => {
   const OutputId = z.string().uuid().parse(c.req.param("id"))
   const Body = FeedbackBody.parse(await c.req.json())
   const User = c.get("User")
@@ -92,7 +92,7 @@ export function EditRatio(Draft: string, Sent: string) {
 }
 ```
 
-`CleanInput` (from `ai/arabic-text.md`) strips control characters and rejects over 500 code points with `400 VALIDATION_FAILED`. `EditRatio` is a plain edit distance, fine for drafts up to a few thousand characters; cap both strings at 4,000 code points before calling it, and run it in the send job, not the request. `RateLimit` is the project's limiter (`backend/reliability/rate-limit.md`).
+`CleanInput` (from `ai/arabic-text.md`) strips control characters and rejects over 500 code points with `400 VALIDATION_FAILED`. `EditRatio` is a plain edit distance, fine for drafts up to a few thousand characters; cap both strings at 4,000 code points before calling it, and run it in the send job, not the request. `RateLimit` is the limiter of `backend/reliability/rate-limit.md`; its `RateLimit.Feedback` setting holds 30 per 60 s, and a second one keyed by tenant caps the whole tenant.
 
 Other stacks: the same table and unique key; any widget library for the thumbs.
 

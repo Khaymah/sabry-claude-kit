@@ -50,7 +50,7 @@
 | Tenant B's staff opens tenant A's golden case by id | Tenant filter on `GoldenCases` → `404` |
 | 95% of production samples are easy greetings | Stratified quotas per tag; easy cases capped; the hard segments reach their minimum |
 | Data at 100×: 50,000 cases | Stored as JSONL shards or table rows; a stratified 200-case smoke subset on every push, the full set nightly with a cost budget |
-| Twice / parallel: two PRs add the same new case | `Id` is the hash of the normalised input; the CI uniqueness check fails the second; one case kept |
+| Twice / parallel: two PRs add the same new case | `Id` is the hash of the normalised input; CI also runs on the merge result, so the second PR fails the uniqueness check once the first is merged; one case kept |
 | A data-subject request names a person who appeared in source logs | Cases hold no link back to the source conversation after de-identification; nothing to find; the source log follows its own retention |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -60,7 +60,7 @@
 ```ts
 export async function StreamWithinBudget(c: Context, Req: TLlmRequest, Route: { Model: string; MaxTokens: number }, OnText: (T: string) => void) {
   const Budget = Remaining(c, 20_000)
-  if (Budget < 1_000) throw new AppError("OVERLOADED", 503)
+  if (Budget < 1_000) throw new AppError("OVERLOADED", 503, { RetryAfter: 5 })
   const FirstTokenTimer = new AbortController()
   const Timer = setTimeout(() => FirstTokenTimer.abort(), Math.min(8_000, Budget))
   const Started = performance.now()
@@ -79,7 +79,7 @@ export async function StreamWithinBudget(c: Context, Req: TLlmRequest, Route: { 
     await RecordUsage(Req.TenantId, Req.Feature, Route.Model, Final.usage, Math.round(performance.now() - Started), FirstTokenMs)
     return Final
   } catch (E) {
-    if (FirstTokenTimer.signal.aborted && FirstTokenMs === null) throw new AppError("LLM_SLOW_START", 503)
+    if (FirstTokenTimer.signal.aborted && FirstTokenMs === null) throw new AppError("LLM_SLOW_START", 503, { RetryAfter: 5 })
     throw E
   } finally {
     clearTimeout(Timer)
@@ -87,7 +87,7 @@ export async function StreamWithinBudget(c: Context, Req: TLlmRequest, Route: { 
 }
 ```
 
-`Remaining` is the deadline helper of `quality/performance/api-latency-budgets.md`; the route sets `Retry-After` on `503`. Abort through `signal` covers both the client leaving and the first-token timer; `maxRetries: 0` keeps the adapter's single retry layer. `RecordUsage` stores `FirstTokenMs` next to total latency so p95 per class comes from one table.
+`Remaining` is the deadline helper of `quality/performance/api-latency-budgets.md`; the error middleware turns `Details.RetryAfter` into the `Retry-After` header, as there. Abort through `signal` covers both the client leaving and the first-token timer; `maxRetries: 0` keeps the adapter's single retry layer. `RecordUsage` stores `FirstTokenMs` next to total latency so p95 per class comes from one table.
 
 Other stacks: the Python SDK takes per-request `timeout` through `with_options`; the deadline logic is the same.
 

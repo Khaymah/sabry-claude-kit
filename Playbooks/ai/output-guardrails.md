@@ -29,7 +29,7 @@
 
 - Commitments: a per-tenant list of phrases the bot may not say on its own (refund, compensation, discount, guaranteed delivery date, legal or medical advice), in Arabic, Egyptian dialect, Franco and English, matched after `NameKeyV2` folding; a hit replaces the sentence with the handoff text and opens a review item (`ai/human-review-queue.md`).
 - Tenant phrase lists are plain phrases, never tenant-supplied regular expressions (`security/regex-dos.md`); compiled once per config version.
-- Streaming: the server buffers to the end of each sentence (`.`, `؟`, `?`, `!`, newline, or 300 characters), runs the deterministic checks on it, then forwards it; a failing sentence ends the stream with the fallback sentence and an `error`-free `done` flagged `Guarded` (`ai/streaming-ui.md`).
+- Streaming: the server buffers to the end of each sentence (`.` followed by a space, so `11.6` and `1,200.00` stay whole; `؟`, `?`, `!`, newline, or the last space before 300 characters, so a phone or key is never split across two checks), runs the deterministic checks on it, then forwards it; a failing sentence ends the stream with the fallback sentence and an `error`-free `done` flagged `Guarded` (`ai/streaming-ui.md`).
 - Features with `Block` on facts (quotes, order confirmations) are not streamed: the whole answer is checked first.
 - Block and regenerate rates per feature and check are metrics; a rise after a prompt or model change fails the rollout gate (`ai/ai-rollout-flags.md`).
 
@@ -100,7 +100,7 @@ export async function* GuardStream(Deltas: AsyncIterable<string>, Ctx: TGuardCtx
 }
 ```
 
-`Policy.Commitments` holds phrases already folded with `NameKeyV2`; `ExtractContacts` returns normalised phones and lower-cased emails; `SentenceEnd` returns the index after the first sentence terminator or 300 characters, else 0. In a stream, `Regenerate` cannot run mid-answer, so it acts as `Block` there. `UnknownNumbers` is the shared fact check; `ai/hallucination-guards.md` holds its full rules.
+`Policy.Commitments` holds phrases already folded with `NameKeyV2`; `ExtractContacts` returns normalised phones and lower-cased emails; `SentenceEnd` returns the index after the first sentence terminator, or after the last space within the first 300 characters when there is none, else 0; a 300-character run with no space is held until the end and checked whole. In a stream, `Regenerate` cannot run mid-answer, so it acts as `Block` there. `UnknownNumbers` is the shared fact check; `ai/hallucination-guards.md` holds its full rules.
 
 Other stacks: the same ordered pipeline as plain functions; guardrail libraries may supply checks, but the action table and fail-closed rule stay in our code.
 

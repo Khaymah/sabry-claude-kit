@@ -53,7 +53,7 @@
 | 1,000 calls of 0.3 credits each | Each stored as 300 millicredits; the period sums to 300 credits; no per-call rounding to whole credits |
 | `GET /tenants/:id/ai-usage` with another tenant's id | Session tenant only → `404` |
 | Data at 100×: 50M AI events a month | `UsageEvents` partitioned by month; a daily rollup per `(TenantId, Feature, Day)` feeds the usage page and the invoice; no page scans raw events |
-| Twice / parallel: the overage invoice job runs twice | Period close and invoice unique per `(TenantId, PeriodStart)` (`domains/billing/subscriptions.md`); one invoice |
+| Twice / parallel: the overage invoice job runs twice | Period close plus the unique index `Invoices (SubscriptionId, PeriodStart)` of `domains/billing/subscriptions.md`; one invoice |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -83,7 +83,7 @@ export async function BillAiCall(Tx: TTx, Call: { Id: string; TenantId: string; 
 }
 ```
 
-Rate columns are `bigint` millicredits per million tokens, so a rate like 0.4 credits per million tokens is `400n`. `BillAiCall` runs in the same transaction as the cost-table row for the call (`ai/cost-limits.md`) and the settlement of the budget reservation, so the bill, the budget and our cost cannot drift. `Feature` and `RateId` are extra columns on `UsageEvents` for explanation. A missing rate row is an alert, never a free call or a guessed price.
+Rate columns are `bigint` millicredits per million tokens, so a rate like 0.4 credits per million tokens is `400n`. `BillAiCall` runs in the same transaction as the cost-table row for the call (`ai/cost-limits.md`) and the settlement of the budget reservation, so the bill, the budget and our cost cannot drift. `Feature` and `RateId` are extra columns on `UsageEvents` for explanation, so the insert is written out instead of `RecordUsage` of `domains/saas/usage-metering.md`; `onConflictDoNothing()` relies on that file's unique key (which includes `OccurredAt` once the table is partitioned). A missing rate row is an alert, never a free call or a guessed price.
 
 Other stacks: a metering service (Stripe Meters, Orb, Lago) can receive the same event with the same key; keep the conversion and the rate table on our side.
 

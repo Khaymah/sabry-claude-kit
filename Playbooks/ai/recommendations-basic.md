@@ -31,7 +31,7 @@
 - "For you": union the pairs of the customer's last 5 distinct purchased products, weighted by recency, minus what they already bought (except consumables the owner marks repeatable). Anonymous visitors get best sellers.
 - Log impressions and clicks as events with `RecSource` (`CoPurchase`, `Similar`, `Fallback`) and position (`backend/reporting/event-tracking.md`); judge the feature by add-to-cart rate from recommendations, not by clicks alone.
 - Cache the read result per `(TenantId, ProductId, Channel)` for 5 minutes (`backend/reliability/caching.md`); stock is re-checked at add-to-cart anyway.
-- The rebuild job is a queue cron with one runner per tenant (`backend/reliability/single-runner-leader.md`).
+- The rebuild job is a pg-boss schedule with one runner per tenant (`backend/reliability/single-runner-leader.md`).
 
 ### Advanced — adds
 
@@ -84,20 +84,20 @@ export async function RebuildPairs(TenantId: string) {
   })
 }
 
-export async function Related(TenantId: string, ProductId: string, Limit: number, Channel: string) {
+export async function Related(TenantId: string, ProductId: string, Limit: number, Channel: string, InCart: string[]) {
   const Rows = await db.select({ Id: Products.Id, Name: Products.Name, PriceMinor: Products.PriceMinor })
     .from(ProductPairs)
     .innerJoin(Products, and(eq(Products.TenantId, ProductPairs.TenantId), eq(Products.Id, ProductPairs.RelatedId)))
     .where(and(eq(ProductPairs.TenantId, TenantId), eq(ProductPairs.ProductId, ProductId),
-      eq(Products.IsActive, true), gt(Products.StockQty, 0), arrayContains(Products.Channels, [Channel])))
+      eq(Products.IsActive, true), gt(Products.StockQty, 0), arrayContains(Products.Channels, [Channel]), notInArray(Products.Id, InCart)))
     .orderBy(desc(ProductPairs.Score)).limit(Limit)
   if (Rows.length >= Math.min(4, Limit)) return { Source: "CoPurchase", Items: Rows }
-  const Fill = await CategoryBestSellers(TenantId, ProductId, Limit - Rows.length, [ProductId, ...Rows.map((R) => R.Id)])
+  const Fill = await CategoryBestSellers(TenantId, ProductId, Limit - Rows.length, [ProductId, ...InCart, ...Rows.map((R) => R.Id)])
   return { Source: Rows.length ? "Mixed" : "Fallback", Items: [...Rows, ...Fill] }
 }
 ```
 
-The pairs here are customer-level within the window ("bought both, in any orders"), which is steadier than same-basket pairs for small stores; switch `Lines` to `(OrderId, ProductId)` for strict "bought together". The route loads the product with the tenant filter and validates `Limit` before calling `Related`. Index `OrderLines (TenantId, OrderId)` and `Orders (TenantId, Status, PlacedAt)` for the job.
+The pairs here are customer-level within the window ("bought both, in any orders"), which is steadier than same-basket pairs for small stores; switch `Lines` to `(OrderId, ProductId)` for strict "bought together". The route loads the product with the tenant filter and validates `Limit` and the cart ids (≤ 100 uuids, from the session's cart, not the query string) before calling `Related`; `notInArray` with an empty list matches every row. Index `OrderLines (TenantId, OrderId)` and `Orders (TenantId, Status, PlacedAt)` for the job.
 
 Other stacks: the same SQL; a warehouse can run the job when the operational database is small.
 

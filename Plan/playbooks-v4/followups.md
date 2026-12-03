@@ -192,3 +192,8 @@
 - (rv:ai1) ai/rag.md: DocumentChunks needs SearchVector (generated from NameKeyV2(Content)), Context, PageFrom/PageTo, ChunkerVersion-in-hash columns used by hybrid-search-rerank.md and chunking.md
 - (rv:ai1) Any playbook using Message Batches custom_id should respect ^[a-zA-Z0-9_-]{1,64}$ (checked only my files)
 - (rv:ai1) OWNER: Default retention for voice audio (30 days) and whether voice notes need explicit consent text: confirm with the owner's lawyer (Law 151/2020)
+- (rv:ai2) ai/llm-calls.md: adapter maps non-retryable 400/401/404 to LLM_UNAVAILABLE 503; split a never-retried code (e.g. LLM_REQUEST_REJECTED) so provider-fallback breaker/fallback logic is correct
+- (rv:ai2) backend/api/error-format.md: register QUERY_TOO_HEAVY (422), LLM_SLOW_START (503), AI_VENDOR_NOT_APPROVED, AI_DATA_CLASS_NOT_APPROVED, AI_DISABLED_FOR_TENANT, DRAFT_STALE, WHATSAPP_WINDOW_CLOSED, FEATURE_PAUSED
+- (rv:ai2) ai/cost-limits.md vs domains/saas/usage-metering.md: both define a function named RecordUsage with different signatures
+- (rv:ai2) ai/arabic-text.md UnknownNumbers skips numbers under 3 digits (percentages like 12 vs 11.6 pass); report-narratives now uses a stricter local check, consider documenting the limit where UnknownNumbers is used for facts (output-guardrails, hallucination-guards)
+- (rv:ai2) OWNER: egyptian-dialect.md defaults: 00:00-04:00 'بكرة' ambiguity window, day-part slot hours (09-12, 12-15, 15-18, 18-20, 20-23), explicit-yes word list (does a bare 'اه' count as yes?)

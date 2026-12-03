@@ -79,7 +79,7 @@ export async function Ask(Ctx: { TenantId: string; UserId: string; Scope: TScope
   const Allowed = Object.keys(MetricCatalogue).filter((K) => CanSeeMetric(Ctx.Roles, K))
   if (!Allowed.length) throw new AppError("NOT_FOUND", 404)
   const Schema = AskSchema(Allowed as [string, ...string[]])
-  const Q = await Llm.CompleteJson({ TenantId: Ctx.TenantId, Feature: "AskData", System: AskPrompt(Allowed), User: `<question>${Text.replaceAll("</question>", "")}</question>`, MaxTokens: 500 }, Schema)
+  const Q = await Llm.CompleteJson({ TenantId: Ctx.TenantId, Feature: "AskData", System: AskPrompt(Allowed), User: `<question>${Text.replaceAll("<", "&lt;")}</question>`, MaxTokens: 500 }, Schema)
   if (Q.Kind === "NeedsClarification" || !Q.Metric) return { Clarify: Q.Question }
 
   const [From, To] = ResolvePeriod(Q.Period, Q.From, Q.To, Ctx.Zone)
@@ -97,7 +97,7 @@ export async function Ask(Ctx: { TenantId: string; UserId: string; Scope: TScope
 }
 ```
 
-`MetricCatalogue` maps each key to the report definition and a runner built like `SalesByBranch` in `backend/reporting/report-definitions.md`, so the chat answer and the report cannot disagree. `ResolvePeriod` uses the tenant's local date for `ThisMonth`/`LastMonth`; `ResolveBranches` returns `[]` for "all in scope" and `null` when a name matches nothing. `IsStatementTimeout` checks SQLSTATE `57014`.
+`MetricCatalogue` maps each key to the report definition and a runner built like `SalesByBranch` in `backend/reporting/report-definitions.md`, so the chat answer and the report cannot disagree. `ResolvePeriod` uses the tenant's local date for `ThisMonth`/`LastMonth`; `ResolveBranches` returns `[]` for "all in scope" and `null` when a name matches nothing. `IsStatementTimeout` checks SQLSTATE `57014` on `cause.code` first (drizzle-orm wraps driver errors) and never logs the raw error. `422` differs on purpose from the `503 OVERLOADED` of `quality/performance/api-latency-budgets.md`: retrying the same question cannot help, narrowing it does.
 
 Other stacks: the same split (model → JSON → server compiler) with any ORM; a BI tool's semantic layer can be the catalogue.
 

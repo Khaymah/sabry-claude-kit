@@ -58,7 +58,7 @@
 
 ```ts
 const DayOffsets: Record<string, number> = { [NameKeyV2("النهارده")]: 0, [NameKeyV2("بكرة")]: 1, [NameKeyV2("بعد بكرة")]: 2 }
-const Weekdays = ["الحد", "الاتنين", "التلات", "الاربع", "الخميس", "الجمعة", "السبت"].map(NameKeyV2)
+const Weekdays = [["الحد", "الأحد"], ["الاتنين", "الإثنين"], ["التلات", "الثلاثاء"], ["الاربع", "الأربعاء"], ["الخميس"], ["الجمعة"], ["السبت"]].map((V) => V.map(NameKeyV2))
 const ExplicitYes = new Set(["ايوه", "اه", "اكد", "تمام اكد", "موافق", "yes", "ok confirm"].map(NameKeyV2))
 
 function LocalParts(Now: Date, Zone: string) {
@@ -76,7 +76,7 @@ export function ResolveDay(Phrase: string, Now: Date, Zone: string): { Date: str
     const Offset = DayOffsets[Key]
     return { Date: AddDays(Local.Date, Offset), Confirm: Offset === 1 && Local.Hour < 4 }
   }
-  const Target = Weekdays.indexOf(Key)
+  const Target = Weekdays.findIndex((V) => V.includes(Key))
   if (Target < 0) return null
   const Ahead = (Target - Local.Weekday + 7) % 7 || 7
   return { Date: AddDays(Local.Date, Ahead), Confirm: Ahead <= 1 || Ahead === 7 }
@@ -85,7 +85,7 @@ export function ResolveDay(Phrase: string, Now: Date, Zone: string): { Date: str
 export const IsExplicitYes = (Reply: string) => ExplicitYes.has(NameKeyV2(Reply).replace(/[.!؟?]+$/u, "").trim())
 ```
 
-`NameKeyV2` (`domains/egypt/arabic-text-search.md`) folds the Egyptian spellings (`ة`/`ه`, alef forms, `ى`/`ي`), so `بكره` and `بكرة` match. `ResolveDay` returns `null` for anything it does not know and the bot asks for a date. `AddDays` works on calendar dates only; times are combined with the slot and converted to UTC through the zone when the booking is saved. Confirmation buttons carry the single-use token; typed text only helps when it is on the explicit list.
+`NameKeyV2` (`domains/egypt/arabic-text-search.md`) folds the Egyptian spellings (`ة`/`ه`, alef forms, `ى`/`ي`), so `بكره` and `بكرة` match; each weekday lists its Egyptian and MSA spellings (`الحد`, `الأحد`). The functions were run with Africa/Cairo dates in winter and summer time. `ResolveDay` returns `null` for anything it does not know and the bot asks for a date. `AddDays` works on calendar dates only; times are combined with the slot and converted to UTC through the zone when the booking is saved. Confirmation buttons carry the single-use token; typed text only helps when it is on the explicit list.
 
 Other stacks: the same pure functions; keep one shared list of test phrases for the TS and any SQL version.
 

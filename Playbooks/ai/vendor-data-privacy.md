@@ -20,7 +20,7 @@
 - Provider terms (retention days, training use, zero-retention availability, regions) are recorded as confirmed from the current contract and docs on a date, never as facts in code; legal readings of a transfer are the lawyer's, as dated `LegalRules` rows (`security/privacy-law-egypt.md`).
 - The adapter refuses a call with `AI_VENDOR_NOT_APPROVED` (500, alert) when the feature has no active row for its route; CI enumerates features and fails when one lacks a row.
 - Data classes per request (`Public`, `Business`, `Contact`, `IdDocument`, `Health`, `Financial`, `Children`) are declared by the feature; a class not in the row → `Contact` is redacted (`ai/pii-redaction.md`), anything heavier is refused (`AI_DATA_CLASS_NOT_APPROVED`).
-- Tenant settings: `AiEnabled` and `AiSendPersonalData` per feature (default off for personal data); a tenant with AI off gets the feature's non-AI path, and the adapter refuses any call carrying that tenant.
+- Tenant settings: `AiEnabled` and `AiSendPersonalData` per feature (default off for personal data); a tenant with AI off gets the feature's non-AI path, and the adapter refuses any call carrying that tenant; with personal data off, `Contact` is redacted and `IdDocument`, `Health` and `Children` are refused even where the decision row allows them.
 - Provider accounts: one per environment; production keys only in the secret store (`security/secrets.md`); console and workspace access limited to named staff and reviewed quarterly; a provider spend cap set (`ai/cost-limits.md`).
 - Non-production environments never send production tenant data to any provider; tests use synthetic or de-identified data (`backend/data/data-masking-nonprod.md`).
 - Our own logs hold no prompts or answers (`ai/llm-calls.md`), so the vendor decision is not undone by our logging.
@@ -60,6 +60,7 @@
 
 ```ts
 export type TDataClass = "Public" | "Business" | "Contact" | "IdDocument" | "Health" | "Financial" | "Children"
+const HeavyPersonal: TDataClass[] = ["IdDocument", "Health", "Children"]
 
 export function AssertVendorAllowed(Snap: TVendorSnapshot, Req: { TenantId: string; Feature: string; Provider: string; Endpoint: string; DataClasses: TDataClass[] }) {
   const Tenant = Snap.Tenants.get(Req.TenantId)
@@ -70,7 +71,7 @@ export function AssertVendorAllowed(Snap: TVendorSnapshot, Req: { TenantId: stri
   const Missing = Req.DataClasses.filter((C) => !Row.DataClasses.includes(C))
   const PersonalAllowed = Tenant.AiSendPersonalData.has(Req.Feature)
   const Redact = Missing.includes("Contact") || (Req.DataClasses.includes("Contact") && !PersonalAllowed)
-  const Blocked = Missing.filter((C) => C !== "Contact")
+  const Blocked = Req.DataClasses.filter((C) => (C !== "Contact" && Missing.includes(C)) || (!PersonalAllowed && HeavyPersonal.includes(C)))
   if (Blocked.length) throw new AppError("AI_DATA_CLASS_NOT_APPROVED", 500, [{ Field: "DataClasses", Code: "not_approved", Params: { Classes: Blocked } }])
   return { Redact, Region: Tenant.CellRegion }
 }
