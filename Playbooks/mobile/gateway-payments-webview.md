@@ -19,7 +19,7 @@
 - The app sends the order id and chosen method only; the server computes the amount, creates the attempt and returns `RedirectUrl` (`security/payment-tampering.md`).
 - The Pay button holds one idempotency key per order and method until the server answers, so a double tap reuses the same attempt (`mobile/api-client-mobile.md`).
 - The WebView loads only the server-returned URL; no `injectedJavaScript`, no `onMessage`, no reading of page content: card data stays between the user and the gateway.
-- `originWhitelist={["*"]}` so every navigation reaches our `onShouldStartLoadWithRequest`, which allows `https` only and blocks `http:`, `file:`, `data:`, `javascript:` and unknown schemes. With a narrower whitelist, `react-native-webview` hands non-matching URLs straight to `Linking.openURL` without asking the handler.
+- `originWhitelist={["*"]}` so every navigation reaches our `onShouldStartLoadWithRequest`, which allows `https` (plus `about:blank` / `about:srcdoc`, which 3-D Secure pages use for frames) and blocks `http:`, `file:`, `data:`, `javascript:` and unknown schemes. With a narrower whitelist, `react-native-webview` hands non-matching URLs straight to `Linking.openURL` without asking the handler.
 - The return URL is matched by parsing it and comparing origin and path exactly with our configured return URL (`https://app.example.com/pay/return`), never with `startsWith` or `includes`; on a match the load is cancelled and the WebView closes.
 - After the WebView closes for any reason, the status screen polls `GET /orders/:Id/payment-status`; only `Paid` from the server shows success; `success=true`, `txn_response_code` or any gateway parameter are ignored.
 - Digital goods consumed in the app do not use this flow (store rules); physical goods and real-world services do.
@@ -30,7 +30,7 @@
 - `setSupportMultipleWindows={false}`, so a 3-D Secure page that opens a new window stays inside this WebView.
 - A thin header shows the current page host (gateway or bank) and a Close button; Close and Android back ask "cancel payment?", then go to the status screen (the customer may already have paid).
 - Wallet methods that hand off to another app (a wallet app link the gateway documents) open through `Linking.openURL` only for an allow-listed scheme or host per gateway; on return to the app, the status screen polls.
-- Polling: every 2 s for 10 s, then 5 s, up to 2 minutes; then "still processing, we'll notify you", and the push or SSE update finishes the story (`backend/api/realtime-sse.md`).
+- Polling (same as `frontend/payment-return-ui.md`): every 2 s for the first 20 s, then 5 s, up to 2 minutes; then "still processing, we'll notify you", and the push or SSE update finishes the story (`backend/api/realtime-sse.md`).
 - On launch and on opening an order with an open attempt, the app shows the server status; it never restarts a payment on its own.
 - Load failures show retry with the same attempt; `webviewDebuggingEnabled` only in development builds.
 
@@ -52,7 +52,7 @@
 | App killed by the OS during 3-D Secure | On next launch the order screen shows the server status; a pending attempt is reused on "Pay again" |
 | No network when the gateway page loads | Error view with retry using the same attempt URL; no new attempt per retry |
 | Old rows: older app builds that showed success from the return parameters | Server status is unchanged by them; `MinBuild` raised once the fixed build is live (`mobile/force-update.md`) |
-| Data at 100×: flash sale with 2,000 checkouts a minute, each status screen polling | Polling backs off to 5 s and stops at 2 minutes; the status endpoint is one indexed read by `(TenantId, Id)` and can be served from a short cache; about a few hundred requests/s at peak |
+| Data at 100×: flash sale with 2,000 checkouts a minute, each status screen polling | Polling backs off to 5 s after 20 s and stops at 2 minutes or at a final status; the status endpoint is one indexed read by `(TenantId, Id)` with a 1 s cache; most screens stop within 20 s at `Paid`, so the peak stays in the low hundreds of requests/s (at most 1,000/s even if all were in their first 20 s) |
 | Twice / parallel: callback and the customer's "check again" tap at the same moment | The server's single conditional update marks the attempt `Paid` once; both reads then see `Paid` |
 
 ## Example — Standard, Expo + `react-native-webview` 14
@@ -90,7 +90,7 @@ export function PaymentWebView({ OrderId, RedirectUrl, Gateway }: { OrderId: str
 
   const OnRequest = (Req: { url: string }) => {
     if (IsReturnUrl(Req.url)) { Finish(); return false }
-    if (Req.url.startsWith("https://")) return true
+    if (Req.url.startsWith("https://") || Req.url === "about:blank" || Req.url === "about:srcdoc") return true
     if (IsAllowedWalletLink(Gateway, Req.url)) { void Linking.openURL(Req.url); return false }
     return false
   }

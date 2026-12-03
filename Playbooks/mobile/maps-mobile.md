@@ -2,7 +2,7 @@
 
 - **Situation:** a map in a React Native / Expo app: "pick your location" for a delivery address, branches or stores near me, orders or drivers on a map for a dispatcher, "navigate to the customer" in Google Maps or Waze, "the map is blank in the Play Store build", the Google Maps bill, the pin lands in the wrong place, the map freezes with many markers.
 - **Skip when:** web maps (`frontend/maps-ui.md`); geocoding, distance and service areas on the server (`domains/maps/geocoding-distance.md`, `domains/logistics/zones-pricing.md`); tracking a driver in the background (`mobile/background-location.md`).
-- **Decision:** `react-native-maps` with the platform default provider (Apple Maps on iOS, needs no key; Google on Android with a key restricted to the package name and the SHA-1 of every signing certificate) unless the owner requires Google on both; the app asks the server for what lies inside the visible region after the user stops moving (debounced `onRegionChangeComplete`), and the server returns at most 500 pins or clusters; an address is the map pin the user confirms (fixed centre pin, the map moves under it), stored as latitude and longitude and checked by the server against the service area; navigation hands coordinates to the user's maps app. Location permission is "while using", asked only when the user taps "my location". Provider, caps and codes are defaults when the project has none; key restriction and server-side checks are absolute.
+- **Decision:** `react-native-maps` with the platform default provider (Apple Maps on iOS, needs no key; Google on Android with a key restricted to the package name and the SHA-1 of every signing certificate) unless the owner requires Google on both; the app asks the server for what lies inside the visible region after the user stops moving (debounced `onRegionChangeComplete`), and the server returns at most 500 pins, or at most 400 clusters when zoomed out (`backend/data/geo-postgis.md`); an address is the map pin the user confirms (fixed centre pin, the map moves under it), stored as latitude and longitude and checked by the server against the service area; navigation hands coordinates to the user's maps app. Location permission is "while using", asked only when the user taps "my location". Provider, caps and codes are defaults when the project has none; key restriction and server-side checks are absolute.
 
 ## Levels
 
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Region queries: `onRegionChangeComplete` debounced 400 ms; the request carries the bounding box and zoom; the previous request is cancelled; the server clamps the box and returns at most 500 points, switching to clusters above that (`backend/data/geo-postgis.md`).
+- Region queries: `onRegionChangeComplete` debounced 400 ms; the request carries the bounding box and zoom; the previous request is cancelled; the box is rounded to 4 decimals in the query key; the server validates the box (span ≤ 2° by default) and returns at most 500 points, or at most 400 grid clusters above that (`backend/data/geo-postgis.md`).
 - Custom marker views set `tracksViewChanges={false}` after their image has loaded; otherwise every marker re-renders on every frame.
 - Reduced-accuracy location (iOS "Precise: off", Android coarse) is shown as a circle, and the pin picker asks the user to place the pin by hand; an approximate fix is never saved as the address.
 - "Navigate" opens `https://www.google.com/maps/dir/?api=1&destination=<lat>,<lng>` (or Waze's `https://waze.com/ul?ll=<lat>,<lng>&navigate=yes` when chosen), with coordinates, not address text.
@@ -46,10 +46,10 @@
 | iOS user with "Precise Location" off | Blue circle of a few km; the picker asks for a manual pin; nothing auto-saved |
 | Pin confirmed in the Nile or outside the delivery area | Server `409 OUT_OF_SERVICE_AREA` with the nearest served area; the app shows it and keeps the pin for adjustment |
 | User pans quickly across Cairo | One request after each pause; earlier ones cancelled; results for an old region never replace the current ones |
-| Attacker sends a bounding box covering the world with `Limit=100000`, or another tenant's branch ids | Server clamps the box and the count (500), returns clusters, and filters by the caller's tenant; foreign ids `404` |
-| Maps key extracted from the APK and used on a website | Rejected by Google: the key only works for our package and certificates |
+| Attacker sends a bounding box covering the world with `Limit=100000`, or another tenant's branch ids | Server rejects a box wider than its span cap (`400 VALIDATION_FAILED`) or returns at most 400 clusters, ignores the client's limit beyond 500, and filters by the caller's tenant; foreign ids `404` |
+| Maps key extracted from the APK and used on a website | Rejected for web use; Android app restrictions rely on headers a determined attacker can spoof, so the API restriction (Maps SDK for Android only), daily quotas and budget alerts cap the cost |
 | Old rows: addresses saved as text before pins existed | Geocoded in a background job as a hint with its precision; the user confirms the pin at the next checkout |
-| Data at 100×: 20,000 branches or 5,000 open orders on the dispatcher map | Server clusters per zoom level and returns ≤ 500 items per request by a GiST index on the tenant and point; markers have `tracksViewChanges={false}`; frame rate stays smooth |
+| Data at 100×: 20,000 branches or 5,000 open orders on the dispatcher map | Server clusters per zoom level and returns ≤ 500 pins or ≤ 400 clusters per request using the GiST index on `Location` (with `TenantId` through `btree_gist` when tenants share the table); markers have `tracksViewChanges={false}`; frame rate stays smooth |
 | Twice / parallel: user taps "Save address" twice | One request with one idempotency key (`mobile/api-client-mobile.md`); one address row |
 
 ## Example — Standard, Expo + `react-native-maps` 1.29
@@ -60,12 +60,14 @@ import { useMemo, useRef, useState } from "react"
 import { Linking, View } from "react-native"
 import MapView, { Marker, type Region } from "react-native-maps"
 
+const R4 = (N: number) => Math.round(N * 10_000) / 10_000
+
 export function ToBox(R: Region) {
   return {
-    MinLat: Math.max(-90, R.latitude - R.latitudeDelta / 2),
-    MaxLat: Math.min(90, R.latitude + R.latitudeDelta / 2),
-    MinLng: Math.max(-180, R.longitude - R.longitudeDelta / 2),
-    MaxLng: Math.min(180, R.longitude + R.longitudeDelta / 2),
+    MinLat: R4(Math.max(-90, R.latitude - R.latitudeDelta / 2)),
+    MaxLat: R4(Math.min(90, R.latitude + R.latitudeDelta / 2)),
+    MinLng: R4(Math.max(-180, R.longitude - R.longitudeDelta / 2)),
+    MaxLng: R4(Math.min(180, R.longitude + R.longitudeDelta / 2)),
   }
 }
 

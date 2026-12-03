@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `FlashList` (v2 needs the New Architecture, the default since Expo SDK 52) or `FlatList`; never `ScrollView` + `map` over API data.
+- `FlashList` (v2 needs the New Architecture, the default in current Expo SDKs) or `FlatList`; never `ScrollView` + `map` over API data.
 - `keyExtractor` returns the server id (or a stable composite like `day:2026-12-03`); never the index.
 - Rows are `memo` components; `renderItem` and handlers are stable (`useCallback`); rows receive the row object and primitives, not new inline objects each render.
 - Pages come from the server with a cursor (`backend/api/pagination.md`): the app asks `Limit=50`, the server caps at 100 and filters by the caller's tenant.
@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- Chat and timelines: `maintainVisibleContentPosition` with `startRenderingFromBottom`, older messages via `onStartReached`; `inverted` only on FlashList v1 or FlatList.
+- Chat and timelines: `maintainVisibleContentPosition` with `startRenderingFromBottom`, older messages via `onStartReached`; prefer this over `inverted` on FlashList v2 (check your version's docs).
 - More than ~5,000 local rows: SQLite queries per page with indexes (`quality/performance/mobile-app-performance.md` Advanced); the list reads pages, never the whole table into memory.
 - A scroll benchmark (Flashlight or FlashList's `useBenchmark`) on the team's low-end Android per release; a 20% drop blocks it.
 

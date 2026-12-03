@@ -50,7 +50,7 @@
 | Password changed or account disabled on the web | Every refresh row revoked; the next refresh gets `401` → full sign-out cleanup |
 | Attacker copies the refresh token from a rooted phone and uses it elsewhere | First use rotates it; when the real app refreshes, reuse is detected, the chain is revoked and both are signed out; event logged for the user's device list |
 | Background task needs a token before the phone was unlocked after a reboot | Secure store read fails; the task skips quietly and runs next time |
-| Shared phone: user A signs out, user B signs in | A's token, caches and local database are gone before B's first request; B never sees A's data |
+| Shared phone: user A signs out (even while a refresh is in flight), user B signs in | Sign-out waits for the refresh, then A's token, caches and local database are gone before B's first request; B never sees A's data |
 | Old rows: app versions that kept the token in AsyncStorage | On first launch of the new build: move it to the secure store, delete the AsyncStorage key, then refresh (which rotates it) |
 | Data at 100×: 1M active devices, access token 15 min | About 1,100 refreshes/s at peak; each is one lookup on the unique `TokenHash` index, one insert and one conditional update; the app never refreshes while idle in the background |
 | Twice / parallel: a background task and the foreground app refresh at the same moment | Single-flight inside one JS runtime; across runtimes the server's grace window returns the same pair, so neither is signed out |
@@ -73,8 +73,7 @@ let Refreshing: Promise<string | null> | null = null
 export async function WipeIfFreshInstall() {
   const Marker = new File(Paths.document, "install-marker")
   if (Marker.exists) return
-  await SecureStore.deleteItemAsync(REFRESH_KEY, OPTS)
-  await SecureStore.deleteItemAsync(PENDING_REVOKE_KEY, OPTS)
+  await Promise.all([REFRESH_KEY, PENDING_REVOKE_KEY].map((K) => SecureStore.deleteItemAsync(K, OPTS)))
   Marker.create()
 }
 
@@ -109,6 +108,7 @@ async function DoRefresh(): Promise<string | null> {
 }
 
 export async function SignOut() {
+  await Refreshing?.catch(() => null)
   const Stored = await SecureStore.getItemAsync(REFRESH_KEY, OPTS)
   await ClearLocalSession()
   if (!Stored) return
@@ -135,7 +135,7 @@ function TimeoutSignal(Ms: number) {
 }
 ```
 
-A network failure in `DoRefresh` rejects (fetch throws) and the session survives; only `401` calls `ClearLocalSession`. `WipeUserData` clears the query cache, its persister and the user's local database. `SessionEvents` flips the navigation guard (`mobile/navigation.md`). The pending revoke is sent and deleted on the next launch with network. Typechecked with `tsc --strict` against `expo-secure-store` 58.0 (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) and the `expo-file-system` 58 `File`/`Paths` API; `Config`, `GetDeviceId`, `ApiError`, `WipeUserData` and `SessionEvents` are the app's own modules.
+A network failure in `DoRefresh` rejects (fetch throws) and the session survives; only `401` calls `ClearLocalSession`. `SignOut` waits for an in-flight refresh first, so a rotation finishing late cannot write a new token after the wipe. `WipeUserData` clears the query cache, its persister and the user's local database. `SessionEvents` flips the navigation guard (`mobile/navigation.md`). The pending revoke is sent and deleted on the next launch with network. Typechecked with `tsc --strict` against `expo-secure-store` 58.0 (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) and the `expo-file-system` 58 `File`/`Paths` API; `Config`, `GetDeviceId`, `ApiError`, `WipeUserData` and `SessionEvents` are the app's own modules.
 
 Other stacks: Flutter `flutter_secure_storage` with `KeychainAccessibility.first_unlock_this_device` and Android encrypted storage; bare React Native `react-native-keychain`.
 

@@ -21,7 +21,7 @@
 - Arabic-Indic (`٠-٩`) and Persian (`۰-۹`) digits are converted to ASCII as the user types or in the schema, before validation; phones then go through the server's `NormalizePhone` (`domains/egypt/phone-numbers.md`).
 - Phones, emails, codes and amounts render left-to-right inside Arabic screens (`writingDirection: "ltr"`), aligned to the start side.
 - The submit button is disabled while submitting; a create sends an `Idempotency-Key` that is kept for network retries and replaced after any server answer (`mobile/api-client-mobile.md`).
-- `400 VALIDATION_FAILED` `Details` are written to the matching fields with `setError`; unknown fields go to a form-level message. Client checks never replace server checks (`backend/api/request-validation.md`).
+- `400 VALIDATION_FAILED` `Details` (`{ Field, Code, Params }`) are written to the matching fields with `setError`, the text translated from `Code` (`frontend/validation-messages-arabic.md`); unknown fields go to a form-level message. Client checks never replace server checks (`backend/api/request-validation.md`).
 - Passwords: `secureTextEntry`, paste allowed, never logged or saved in drafts.
 
 ### Standard — adds
@@ -43,11 +43,11 @@
 
 | Case | Expected behaviour |
 |---|---|
-| User types `٠١٠٢٣٤٥٦٧٨٩` in the phone field | Stored in the form as `01023456789`; valid; the server normalises to `+201023456789` |
-| Amount `١٥٠٫٥٠` or `150,5` | Converted to `150.50`, then to `15050` minor units at submit; `10.999` EGP is a field error, never rounded |
+| User types `٠١٠٢٣٤٥٦٧٨٩`, or iOS contact autofill inserts `+20 10 2345 6789` | Digits mapped to ASCII as typed; both pass the loose client check (up to 32 characters, no 11-character cap that would cut the autofill); the server's `NormalizePhone` stores `+201023456789` or answers `400 VALIDATION_FAILED` on the field |
+| Amount `١٥٠٫٥٠` or `1,500.50` | Parsed once by `ToMinor` from `backend/data/money.md` (`٫` is the decimal point, `,` and `٬` are thousands separators): `15050` and `150050` minor units; `10.999` EGP is a field error, never rounded |
 | Keyboard opens over the last field on a small Android with system font at 130% | The scroll view moves the field and the sticky Save bar above the keyboard |
 | User taps Save twice quickly | One request: the button is disabled on the first tap and both taps share one key |
-| Server answers `400 VALIDATION_FAILED` with `Details: [{ Field: "Phone", Code: "PHONE_TAKEN" }]` | The phone field shows the message; focus moves to it; the next submit uses a new idempotency key |
+| Server answers `400 VALIDATION_FAILED` with `Details: [{ Field: "Phone", Code: "PHONE_TAKEN" }]` | The phone field shows the app's Arabic text for `PHONE_TAKEN` (`Details` items carry `Field`, `Code`, `Params`, no message: `backend/api/error-format.md`); focus moves to it; the next submit uses a new idempotency key |
 | Request timed out after the server saved | Retry with the same key returns the saved record; no duplicate address |
 | App sent to the background mid-form, killed by the OS, reopened | Draft restored with a "restored draft" note; password fields empty |
 | Attacker edits the app to skip client validation and posts a 1 MB `Notes` or another user's `CustomerId` | Server `400 VALIDATION_FAILED` for the length (`413` only past the raw body limit); another tenant's id → `404` |
@@ -68,7 +68,7 @@ import { z } from "zod"
 
 const AddressInput = z.object({
   Name: z.string().trim().min(2).max(100),
-  Phone: z.string().regex(/^01[0125]\d{8}$/),
+  Phone: z.string().trim().min(10).max(32).regex(/^\+?[\d\s\-()]+$/),
   Notes: z.string().trim().max(500),
 })
 type TAddressInput = z.infer<typeof AddressInput>
@@ -77,9 +77,9 @@ export const NormalizeDigits = (S: string) =>
   S.replace(/[٠-٩۰-۹]/g, (D) => String(D.charCodeAt(0) - (D.charCodeAt(0) >= 0x06f0 ? 0x06f0 : 0x0660)))
 
 function ApplyServerErrors(SetError: UseFormSetError<TAddressInput>, Details: unknown) {
-  const Items = z.array(z.object({ Field: z.enum(["Name", "Phone", "Notes"]), Message: z.string() })).safeParse(Details)
+  const Items = z.array(z.object({ Field: z.enum(["Name", "Phone", "Notes"]), Code: z.string().max(100), Params: z.record(z.string(), z.unknown()).optional() })).safeParse(Details)
   if (!Items.success) return false
-  Items.data.forEach((I, Index) => SetError(I.Field, { message: I.Message }, { shouldFocus: Index === 0 }))
+  Items.data.forEach((I, Index) => SetError(I.Field, { message: T(`Validation.${I.Code}`, I.Params) }, { shouldFocus: Index === 0 }))
   return true
 }
 
@@ -115,7 +115,7 @@ export function AddressForm({ OnSaved }: { OnSaved: (Id: string) => void }) {
         <Controller control={Form.control} name="Phone" render={({ field, fieldState }) => (
           <TextField ref={PhoneRef} Label={T("Address.Phone")} Error={fieldState.error?.message} value={field.value} onBlur={field.onBlur}
             onChangeText={(S) => field.onChange(NormalizeDigits(S))} keyboardType="phone-pad" autoComplete="tel"
-            textContentType="telephoneNumber" maxLength={11} style={{ writingDirection: "ltr", textAlign: "auto" }}
+            textContentType="telephoneNumber" maxLength={32} style={{ writingDirection: "ltr", textAlign: "auto" }}
             returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => NotesRef.current?.focus()} />
         )} />
         <Controller control={Form.control} name="Notes" render={({ field, fieldState }) => (

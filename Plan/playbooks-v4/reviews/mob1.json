@@ -1,0 +1,108 @@
+{
+ "changed": [
+  "mobile/expo-project-structure.md",
+  "mobile/navigation.md",
+  "mobile/token-storage-auth.md",
+  "mobile/api-client-mobile.md",
+  "mobile/forms-keyboard.md",
+  "mobile/list-performance.md",
+  "mobile/image-caching.md",
+  "mobile/camera-barcode-scan.md",
+  "mobile/file-upload-mobile.md",
+  "mobile/maps-mobile.md",
+  "mobile/gateway-payments-webview.md",
+  "mobile/otp-autofill.md",
+  "mobile/ota-updates.md"
+ ],
+ "fixes": [
+  {
+   "file": "mobile/forms-keyboard.md",
+   "was": "ApplyServerErrors required Details[].Message, which error-format.md never sends, so every server field error fell through to a generic toast",
+   "now": "Details parsed as { Field, Code, Params } and translated from Code (validation-messages-arabic.md)"
+  },
+  {
+   "file": "mobile/forms-keyboard.md",
+   "was": "phone regex ^01[0125]\\d{8}$ with maxLength 11 rejected/truncated +20 contact autofill; amount row said '150,5' -> 150.50, contradicting money.md ToMinor (comma = thousands)",
+   "now": "loose client check (<=32 chars, digits/+/spaces), server NormalizePhone decides; amount row uses ToMinor: '1,500.50' -> 150050"
+  },
+  {
+   "file": "mobile/otp-autofill.md",
+   "was": "maxLength={6} truncates a pasted SMS before onChangeText, so the 'paste whole SMS' row could never work; Retriever listener started once (times out after 5 min, dead after resend); listener ignored Arabic-Indic digits",
+   "now": "maxLength 200 + cut to 6 in code; listener restarts on SentAt (each send/resend) and normalises digits; New Architecture note: legacy bridge module via interop layer, confirm in dev build"
+  },
+  {
+   "file": "mobile/camera-barcode-scan.md",
+   "was": "2 s cooldown counted from first sight, so a server answer slower than 2 s let the same code in view count twice",
+   "now": "cooldown restarts when the server answers (finally); note that iOS reports UPC-A as 13-digit EAN, server pads GTINs to 14"
+  },
+  {
+   "file": "mobile/token-storage-auth.md",
+   "was": "SignOut during an in-flight refresh: the late rotation saved a new refresh token after the wipe (shared-phone leak)",
+   "now": "SignOut awaits the in-flight refresh first; shared-phone row says so"
+  },
+  {
+   "file": "mobile/api-client-mobile.md",
+   "was": "rule 'a second 401 signs out' contradicted token-storage-auth (only refresh 401 ends session); retry delay max(RetryAfter, jitter) had no jitter above Retry-After; pre-aborted signal ignored; money row formatted BigInt via Intl directly; Details row had no Code",
+   "now": "second 401 thrown as ApiError; delay = RetryAfter + jitter; aborted signal honoured; FormatMoney from frontend/rtl-i18n.md with a Hermes check; Details row has Code"
+  },
+  {
+   "file": "mobile/gateway-payments-webview.md",
+   "was": "handler blocked about:blank/about:srcdoc frames that 3-D Secure pages use; polling 2 s for 10 s disagreed with frontend/payment-return-ui.md (20 s)",
+   "now": "about:blank/srcdoc allowed; polling and 100x numbers aligned with payment-return-ui.md"
+  },
+  {
+   "file": "mobile/maps-mobile.md",
+   "was": "'500 pins or clusters', query key with raw floats, 'key works only for our package' (Android restriction headers are spoofable), 'GiST index on the tenant and point'",
+   "now": "500 pins / 400 clusters and 2 degree span cap per geo-postgis.md, box rounded to 4 decimals, key row relies on API restriction + quotas + budget alerts, GiST on Location with btree_gist for TenantId"
+  },
+  {
+   "file": "mobile/ota-updates.md",
+   "was": "rollback of an in-progress rollout via republish only; restart banner shown only if safe at fetch time and reloaded without re-checking",
+   "now": "eas update:revert-update-rollout for a live rollout (confirmed in EAS CLI 27.11 --help); reload re-checks IsSafePoint on tap"
+  },
+  {
+   "file": "mobile/file-upload-mobile.md",
+   "was": "Promise.all prepared up to 5 full-size photos in parallel (OOM risk on low-end Android)",
+   "now": "prepared one at a time"
+  },
+  {
+   "file": "mobile/expo-project-structure.md",
+   "was": "100x row implied importing heavy modules only in feature screens shrinks the bundle; appVersionSource location vague",
+   "now": "lazy imports on first use (check your Babel/Metro config); cli.appVersionSource in eas.json"
+  },
+  {
+   "file": "mobile/list-performance.md",
+   "was": "'New Architecture default since SDK 52'; 'inverted only on FlashList v1' (v2 2.3 still has inverted)",
+   "now": "softened to current SDKs / prefer maintainVisibleContentPosition"
+  },
+  {
+   "file": "mobile/navigation.md",
+   "was": "NavigateUnique named without its source",
+   "now": "points to mobile/push-deep-links.md"
+  },
+  {
+   "file": "mobile/image-caching.md",
+   "was": "'one download shared by both'",
+   "now": "one cache entry; second view is a cache hit"
+  }
+ ],
+ "ran": [
+  "tsc --strict (TS 5.9) on all 15 TS/TSX blocks of the 14 files with code, against Expo SDK 58.1, RN 0.88.1, expo-router 58.0.34, flash-list 2.3.3, react-native-webview 14.0.1, react-native-maps 1.29.11, keyboard-controller 1.22.7, TanStack Query 5.108.4, zod 4.6.7, react-native-otp-verify 1.2.0; negative test confirmed tsc catches bad props",
+  "bun test: IsValidGtin (EAN-13/UPC-A/EAN-8 valid+corrupt), ExtractCode (Arabic-Indic, Persian, full SMS with hash line, 7 digits), new phone schema, IsReturnUrl (look-alike host, path traversal, case/port)",
+  "@expo/eas-json 27.11 EasJsonUtils on store-release eas.json (build, submit, cli profiles)",
+  "eas-cli 27.11 --help for env:set, update (--environment required SDK 55+, --rollout-percentage, --force-end-active-rollout), update:edit, update:republish, update:roll-back-to-embedded, update:revert-update-rollout",
+  "source reads: react-native-webview WebViewShared originWhitelist->Linking.openURL (confirmed), expo-camera barcode type strings on iOS/Android, expo-secure-store plugin configureAndroidBackup default true, plugin option names of expo-camera/location/image-picker/localization/react-native-maps, react-native-otp-verify native module type",
+  "python3 -m unittest hooks/test_playbook_route.py (OK)",
+  "Not run: any device/native build (Android/iOS), Flutter one-liners"
+ ],
+ "outside": [
+  "quality/TRAPS.md: react-native-webview hands URLs outside originWhitelist to Linking.openURL without calling onShouldStartLoadWithRequest (confirmed in 14.0.1 source)",
+  "quality/performance/mobile-app-performance.md: link mobile/list-performance.md and mobile/image-caching.md (followup, not my file)",
+  "frontend/forms.md reads ApiError.Fields; error-format.md Details items have no Message (same trap I fixed in forms-keyboard.md)"
+ ],
+ "owner": [
+  "Per gateway (Paymob, Kashier, Geidea, Fawry): is the hosted page allowed inside a WebView, and which wallet hand-off schemes/hosts go in IsAllowedWalletLink",
+  "Store policy wording on what an OTA update may change and yearly target-SDK deadlines: confirm in Play Console / App Store Connect before each release"
+ ],
+ "routes": []
+}

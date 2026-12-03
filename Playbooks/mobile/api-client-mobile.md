@@ -19,7 +19,7 @@
 - One module (`src/lib/Api.ts`) owns `fetch`; screens and hooks call typed functions built on it.
 - Base URL from validated config, `https://` only; no per-screen URLs.
 - Every request has a timeout (default 15 s for JSON) through an `AbortController`; a timeout is a network error, not a logout.
-- `401` → one single-flight refresh (`mobile/token-storage-auth.md`) → the request is retried once; a second `401` signs out.
+- `401` → one single-flight refresh (`mobile/token-storage-auth.md`) → the request is retried once; a second `401` is thrown as an `ApiError`. Only a `401` from the refresh call itself ends the session.
 - Every create, payment, order, transfer or redeem gets `Idempotency-Key: <UUID>` generated when the user acts (tap), kept with the pending action, and reused on every retry of it (`backend/reliability/idempotency.md`). After the server gives a final answer (`2xx` or `4xx`, which it stores and replays), an edited resubmission gets a new key; reusing it with a changed body gets `422`.
 - Errors are parsed from the project's error shape (`backend/api/error-format.md`: `{ Success: false, Error: { Code, Message, Details } }` by default); screens switch on `Code`, show `Message`, and map `Details` to fields; a body that is not JSON (captive portal HTML) is a network error.
 - Requests carry only ids and choices; the server computes prices and totals and decides access (`security/payment-tampering.md`). Another tenant's id gets `404` from the server.
@@ -48,9 +48,9 @@
 | Hotel or café Wi-Fi returns a `200` HTML login page | JSON parse fails → network error with "check your connection"; the session is untouched |
 | Any request answers `426 APP_UPGRADE_REQUIRED` | Update screen; pending drafts and queue kept for after the update |
 | `503 OVERLOADED` with `Retry-After: 30` | Next attempt after at least 30 s plus jitter; at most 2 retries; the screen shows "busy, retrying" |
-| `400 VALIDATION_FAILED` with `Details: [{ Field: "Phone" }]` | The phone field shows the server's message; no generic toast |
+| `400 VALIDATION_FAILED` with `Details: [{ Field: "Phone", Code: "PHONE_TAKEN" }]` | The phone field shows the app's text for that `Code`; no generic toast |
 | Attacker edits the app to send `UnitPriceMinor: 1` or another tenant's `CustomerId` | Server ignores client prices and recomputes; another tenant's id → `404`; nothing in the client is trusted |
-| Order total `"1500050"` minor units (15,000.50 EGP) | Kept as string, formatted with `BigInt` and `Intl.NumberFormat("ar-EG", { style: "currency", currency: "EGP" })`; never `Number()` |
+| Order total `"1500050"` minor units (15,000.50 EGP) | Kept as string, turned into `BigInt` and shown with `FormatMoney` (`frontend/rtl-i18n.md`, exact decimal string, no float); never `Number()`; check on a release build that Hermes `Intl` formats it |
 | Server adds a new status `OnHold` that this build does not know | Rendered as a neutral "updated" badge; the app does not crash |
 | Old rows: builds that never sent `X-App-Build` | Server falls back to the version check (`backend/api/versioning.md`); new builds always send both |
 | Data at 100×: 50,000 users open the app at 9 a.m. | One bootstrap call plus cached lists; `staleTime` prevents refetch on every focus; lists request `Limit=50` and the server caps at 100 |
@@ -74,7 +74,8 @@ export async function ApiFetch<T>(Path: string, Schema: z.ZodType<T>, Opts: TOpt
   const Send = (Token: string | null) => {
     const Controller = new AbortController()
     const Timer = setTimeout(() => Controller.abort(), Opts.TimeoutMs ?? 15_000)
-    Opts.Signal?.addEventListener("abort", () => Controller.abort(), { once: true })
+    if (Opts.Signal?.aborted) Controller.abort()
+    else Opts.Signal?.addEventListener("abort", () => Controller.abort(), { once: true })
     return fetch(`${Config.ApiUrl}${Path}`, {
       method: Opts.Method ?? "GET",
       headers: {
@@ -110,7 +111,7 @@ export async function ApiFetch<T>(Path: string, Schema: z.ZodType<T>, Opts: TOpt
 const IsRetryable = (E: unknown) => !(E instanceof ApiError) || E.Status === 0 || E.Status >= 500
 const RetryDelayMs = (Attempt: number, E: unknown) => {
   const Floor = E instanceof ApiError && E.RetryAfterSeconds ? E.RetryAfterSeconds * 1000 : 0
-  return Math.max(Floor, Math.random() * Math.min(30_000, 1000 * 2 ** Attempt))
+  return Floor + Math.random() * Math.min(30_000, 1000 * 2 ** Attempt)
 }
 
 export const QueryClientInstance = new QueryClient({

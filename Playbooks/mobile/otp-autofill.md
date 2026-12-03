@@ -2,7 +2,7 @@
 
 - **Situation:** the screen where the user types the code sent by SMS or WhatsApp: "make the code fill itself", iOS "From Messages" suggestion, Android SMS Retriever and the app hash, six separate boxes, pasting the whole SMS, Arabic-Indic digits, "resend code" timer, "the code works on Android in debug but not from the Play Store".
 - **Skip when:** generating, hashing, rate-limiting and verifying codes (`backend/auth/otp.md`), SMS cost fraud (`security/sms-pumping-otp-fraud.md`), authenticator-app TOTP (no SMS to read). This file is the app side and the message template that autofill needs.
-- **Decision:** one real `TextInput` (six boxes, if wanted, are drawn over it) with `textContentType="oneTimeCode"` and `autoComplete="one-time-code"` on iOS and `autoComplete="sms-otp"` on Android, `number-pad`, max 6, digits normalised; when six digits are present the app submits once; Android zero-tap reading uses the SMS Retriever API with the app hash of the Play App Signing key appended to the SMS, never the `READ_SMS` permission; the server sends a per-platform template and stays the only judge of the code. Template wording, lengths and timers are defaults when the project has none; no SMS permission and server-side verification are absolute.
+- **Decision:** one real `TextInput` (six boxes, if wanted, are drawn over it) with `textContentType="oneTimeCode"` and `autoComplete="one-time-code"` on iOS and `autoComplete="sms-otp"` on Android, `number-pad`, digits normalised and cut to six in code (never `maxLength={6}`, which truncates a pasted SMS before it is parsed); when six digits are present the app submits once; Android zero-tap reading uses the SMS Retriever API with the app hash of the Play App Signing key appended to the SMS, never the `READ_SMS` permission; the server sends a per-platform template and stays the only judge of the code. Template wording, lengths and timers are defaults when the project has none; no SMS permission and server-side verification are absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - One `TextInput` holds the code; separate boxes are only a visual layer over it, so OS autofill and paste work.
-- iOS: `textContentType="oneTimeCode"` and `autoComplete="one-time-code"`; Android: `autoComplete="sms-otp"`; both `keyboardType="number-pad"`, `maxLength={6}`.
+- iOS: `textContentType="oneTimeCode"` and `autoComplete="one-time-code"`; Android: `autoComplete="sms-otp"`; both `keyboardType="number-pad"`. `maxLength` stays loose (200): the OS truncates a paste to `maxLength` before `onChangeText`, so a pasted SMS cut to 6 characters loses the code.
 - Input is normalised as typed: Arabic-Indic and Persian digits to ASCII, everything else dropped; a pasted "رمز التحقق 482913" keeps `482913`, and digits inside the hash line are never glued onto the code.
 - Six digits submit automatically once; the input is locked while the request runs; a wrong code clears the field and shows the server's message.
 - The app never verifies, stores or logs the code, and never shows it in a toast or analytics event.
@@ -26,7 +26,7 @@
 
 ### Standard — adds
 
-- Android SMS Retriever (zero-tap): the app starts listening when the code screen opens and stops when it closes; the SMS ends with the 11-character app hash.
+- Android SMS Retriever (zero-tap): the app starts listening when the code screen opens and again on every resend (a Retriever session ends after 5 minutes), and stops when the screen closes; the SMS ends with the 11-character app hash.
 - The app hash is computed from the Play App Signing certificate (the one Google signs store builds with), not the upload key; debug, preview and production builds each have their own hash, and the server keeps the list per environment in `SystemSettings`.
 - The server picks the template by the requesting app's platform (`X-App-Platform`): Android gets the hash line, iOS does not; both stay within one SMS segment (70 characters for Arabic text).
 - The code screen shows the destination masked (`+20 10•• ••• 789`) and a "wrong number?" link back.
@@ -69,7 +69,7 @@ export function ExtractCode(Raw: string) {
   return /(^|\D)(\d{6})(?!\d)/.exec(Ascii)?.[2] ?? Ascii.replace(/\D/g, "").slice(0, 6)
 }
 
-export function OtpInput({ OnComplete, Disabled }: { OnComplete: (Code: string) => Promise<void>; Disabled: boolean }) {
+export function OtpInput({ OnComplete, Disabled, SentAt }: { OnComplete: (Code: string) => Promise<void>; Disabled: boolean; SentAt: number }) {
   const [Code, SetCode] = useState("")
   const Busy = useRef(false)
 
@@ -92,11 +92,11 @@ export function OtpInput({ OnComplete, Disabled }: { OnComplete: (Code: string) 
   useEffect(() => {
     if (Platform.OS !== "android") return
     void startOtpListener((Message) => {
-      const Found = /(^|\D)(\d{6})(?!\d)/.exec(String(Message))?.[2]
+      const Found = /(^|\D)(\d{6})(?!\d)/.exec(ToAsciiDigits(String(Message)))?.[2]
       if (Found) void AcceptRef.current(Found)
     })
     return () => removeListener()
-  }, [])
+  }, [SentAt])
 
   return (
     <TextInput
@@ -104,7 +104,7 @@ export function OtpInput({ OnComplete, Disabled }: { OnComplete: (Code: string) 
       onChangeText={(S) => void Accept(S)}
       editable={!Disabled}
       keyboardType="number-pad"
-      maxLength={6}
+      maxLength={200}
       textContentType="oneTimeCode"
       autoComplete={Platform.OS === "ios" ? "one-time-code" : "sms-otp"}
       importantForAutofill="yes"
@@ -115,14 +115,14 @@ export function OtpInput({ OnComplete, Disabled }: { OnComplete: (Code: string) 
 }
 ```
 
-`OnComplete` posts the code through `ApiFetch` (no idempotency key needed: verification is one conditional update on the server) and throws on a wrong code, which clears the field. Android SMS template from the server, with the hash for the production signing key from `SystemSettings`:
+`OnComplete` posts the code through `ApiFetch` (no idempotency key needed: verification is one conditional update on the server) and throws on a wrong code, which clears the field. `SentAt` changes on every successful send or resend, which restarts the Retriever. Android SMS template from the server, with the hash for the production signing key from `SystemSettings`:
 
 ```text
 رمز الدخول 482913 لا تشاركه مع أحد
 FA+9qCX9VSu
 ```
 
-`react-native-otp-verify` needs a development build (not Expo Go); `getHash()` from the same library prints the hash for the build it runs in, which is how each environment's hash is recorded. Typechecked with `tsc --strict` against React Native 0.88 `TextInput` (`autoComplete` values `one-time-code` and `sms-otp`, `textContentType`, `importantForAutofill`) and `react-native-otp-verify` 1.2 typings; `ExtractCode` was run on Arabic-Indic, Persian and full-SMS inputs. The library's Android build on the New Architecture was not run here and must be confirmed in a dev build.
+`react-native-otp-verify` needs a development build (not Expo Go); `getHash()` from the same library prints the hash for the build it runs in, which is how each environment's hash is recorded. Typechecked with `tsc --strict` against React Native 0.88 `TextInput` (`autoComplete` values `one-time-code` and `sms-otp`, `textContentType`, `importantForAutofill`) and `react-native-otp-verify` 1.2 typings; `ExtractCode` was run on Arabic-Indic, Persian and full-SMS inputs. The library is a legacy bridge module (`NativeModules` plus `NativeEventEmitter`, no TurboModule spec), so on the New Architecture it relies on React Native's interop layer: its Android build was not run here, so confirm zero-tap in a dev build of your SDK version, or swap in a maintained SMS Retriever module with the same hash rules.
 
 Other stacks: Flutter `pinput` with `autofillHints: [AutofillHints.oneTimeCode]` and `smart_auth` for the SMS Retriever / User Consent APIs.
 

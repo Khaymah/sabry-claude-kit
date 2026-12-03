@@ -208,3 +208,8 @@
 - (rv:obsrel) security/incoming-webhook-verification.md: ProcessedWebhooks schema never lists CreatedAt; business-metrics-monitoring.md relies on it with an index
 - (rv:obsrel) OWNER: slo-error-budgets.md: SLA wording (maintenance cap, credits) is marked for the owner's lawyer; confirm default SLO 99.5% / SLA 99% for single-VPS clients
 - (rv:obsrel) OWNER: log-retention-cost.md: retention periods vs any client contract or legal requirement (lawyer)
+- (rv:mob1) quality/TRAPS.md: react-native-webview hands URLs outside originWhitelist to Linking.openURL without calling onShouldStartLoadWithRequest (confirmed in 14.0.1 source)
+- (rv:mob1) quality/performance/mobile-app-performance.md: link mobile/list-performance.md and mobile/image-caching.md (followup, not my file)
+- (rv:mob1) frontend/forms.md reads ApiError.Fields; error-format.md Details items have no Message (same trap I fixed in forms-keyboard.md)
+- (rv:mob1) OWNER: Per gateway (Paymob, Kashier, Geidea, Fawry): is the hosted page allowed inside a WebView, and which wallet hand-off schemes/hosts go in IsAllowedWalletLink
+- (rv:mob1) OWNER: Store policy wording on what an OTA update may change and yearly target-SDK deadlines: confirm in Play Console / App Store Connect before each release

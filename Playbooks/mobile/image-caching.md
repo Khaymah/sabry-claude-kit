@@ -49,7 +49,7 @@
 | No network | Cached images show; uncached ones show the thumbhash; no infinite spinner |
 | Old rows: products uploaded before variants and thumbhashes existed | A backfill job generates them; until then the API returns the nearest variant and a neutral colour placeholder |
 | Data at 100×: grid of 2,000 products, three columns, on 4G | 320 px WebP thumbnails (tens of KB each), loaded only for visible rows plus the draw distance; disk cache hits on revisit; data use stays a few MB per session |
-| Twice / parallel: the same image in the list row and the detail header | Same URL or `cacheKey` → one download shared by both |
+| Twice / parallel: the same image in the list row and the detail header | Same URL or `cacheKey` → one cache entry; the second view is a memory or disk hit, not a second file on disk |
 
 ## Example — Standard, Expo SDK 58 (`expo-image`)
 

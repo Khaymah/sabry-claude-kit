@@ -67,7 +67,9 @@ const CompleteSchema = z.object({ Status: z.enum(["Ready", "Processing"]) })
 export async function PickPhotos(Limit: number) {
   const Res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: Limit, quality: 1, exif: false })
   if (Res.canceled) return []
-  return Promise.all(Res.assets.map((A) => PrepareImage(A.uri, A.width, A.height)))
+  const Prepared: File[] = []
+  for (const A of Res.assets) Prepared.push(await PrepareImage(A.uri, A.width, A.height))
+  return Prepared
 }
 
 export async function PrepareImage(Uri: string, Width: number, Height: number) {
@@ -109,7 +111,7 @@ export async function UploadOne(Item: { LocalId: string; Path: string; Purpose: 
 }
 ```
 
-`UploadQueue` is the persisted queue in the local database; its single-flight runner calls `UploadOne` for at most three items at once, applies the backoff for network errors and `5xx`, and records `Ready` with the returned `FileId`. The form submits `FileIds`, never paths or URLs. The `PUT` sends the same `Content-Type` that `POST /files` signed, or storage answers `403`. Typechecked with `tsc --strict` against `expo-image-picker` 58.0 (`mediaTypes: ["images"]`, `selectionLimit`), the `expo-image-manipulator` 58 context API (`manipulate` → `resize` → `renderAsync` → `saveAsync`) and the `expo-file-system` 58 `File.upload` options (`httpMethod`, `uploadType`, `sessionType`, `signal`, `onProgress`).
+Photos are prepared one at a time: five 12 MP decodes in parallel can run a low-end Android out of memory. `UploadQueue` is the persisted queue in the local database; its single-flight runner calls `UploadOne` for at most three items at once, applies the backoff for network errors and `5xx`, and records `Ready` with the returned `FileId`. The form submits `FileIds`, never paths or URLs. The `PUT` sends the same `Content-Type` that `POST /files` signed, or storage answers `403`. Typechecked with `tsc --strict` against `expo-image-picker` 58.0 (`mediaTypes: ["images"]`, `selectionLimit`), the `expo-image-manipulator` 58 context API (`manipulate` → `resize` → `renderAsync` → `saveAsync`) and the `expo-file-system` 58 `File.upload` options (`httpMethod`, `uploadType`, `sessionType`, `signal`, `onProgress`).
 
 Other stacks: Flutter `image_picker` with `maxWidth`/`imageQuality`, `flutter_image_compress` for HEIC, and `background_downloader` for background uploads; same three-step server flow.
 

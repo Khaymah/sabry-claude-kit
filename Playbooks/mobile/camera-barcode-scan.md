@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| The camera detects the same EAN 15 times per second | Handled once; the next scan of the same code counts only after 2 s, or immediately after a different code |
+| The camera detects the same EAN 15 times per second | Handled once; the next scan of the same code counts only 2 s after the server answered the first (a slow answer cannot cause a second count), or immediately after a different code |
 | Misread EAN-13 with a wrong check digit | Rejected on the device; scanning continues; no request |
 | QR contains `https://evil.example/login` or `tel:0900…` | "Unsupported code" shown as text; nothing opened, dialled or fetched |
 | QR from our host for another tenant's order | Allow-list passes; the API answers `404`; "not available" |
@@ -94,6 +94,7 @@ export function ScanScreen({ TaskId }: { TaskId: string }) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       ShowScanResult(await SubmitScan({ TaskId, Barcode: Scan.Code, ScanId: NewIdempotencyKey() }))
     } finally {
+      Last.current = { Value: R.data, At: Date.now() }
       Busy.current = false
     }
   }, [TaskId])
@@ -111,7 +112,7 @@ export function ScanScreen({ TaskId }: { TaskId: string }) {
 }
 ```
 
-`SubmitScan` posts through `ApiFetch` and queues the scan with its `ScanId` when offline; the server answers `422 UNKNOWN_BARCODE`, `422 WRONG_ITEM` or `409 OVER_PICK` per `domains/logistics/warehouse-picking.md`, which `ShowScanResult` renders with the reason. `OpenLink` is the deep-link handler from `mobile/push-deep-links.md`, so a QR link follows the same allow-list, auth and `404` rules as any other link. The torch button and manual entry field sit on top of the camera view. Typechecked with `tsc --strict` against `expo-camera` 58.0 (`CameraView` props `active`, `enableTorch`, `barcodeScannerSettings`, `onBarcodeScanned`), `expo-haptics` and `expo-router`'s `useIsFocused`; `IsValidGtin` was run against known valid and corrupted EAN-13 and UPC-A codes.
+`SubmitScan` posts through `ApiFetch` and queues the scan with its `ScanId` when offline; the server answers `422 UNKNOWN_BARCODE`, `422 WRONG_ITEM` or `409 OVER_PICK` per `domains/logistics/warehouse-picking.md`, which `ShowScanResult` renders with the reason. `OpenLink` is the deep-link handler from `mobile/push-deep-links.md`, so a QR link follows the same allow-list, auth and `404` rules as any other link. iOS may report a UPC-A as a 13-digit EAN with a leading `0`, so the server compares GTINs left-padded to 14 digits. The torch button and manual entry field sit on top of the camera view. Typechecked with `tsc --strict` against `expo-camera` 58.0 (`CameraView` props `active`, `enableTorch`, `barcodeScannerSettings`, `onBarcodeScanned`), `expo-haptics` and `expo-router`'s `useIsFocused`; `IsValidGtin` was run against known valid and corrupted EAN-13 and UPC-A codes.
 
 Other stacks: `react-native-vision-camera` with its code scanner when the project already uses it; Flutter `mobile_scanner` with the same lock and validation; Zebra DataWedge intents instead of keyboard wedge on managed fleets.
 

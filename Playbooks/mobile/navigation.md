@@ -52,7 +52,7 @@
 | Cold start with an expired session on a slow network | Splash stays until the refresh answers or times out (default 8 s), then login or the cached home with an offline banner |
 | Old rows: users who saw onboarding in an older build without the flag | Treated as seen when a session already exists; onboarding only for new installs |
 | Data at 100×: order list with 5,000 rows, user opens 30 details in a row | Each detail push is one screen; detail data comes from the API with the list row as placeholder; memory stays bounded because the stack keeps at most the path list → detail |
-| Twice / parallel: double tap on a row, or two pushes for the same order arrive together | One push: the tap guard ignores the second press until focus returns; `NavigateUnique` skips a route equal to the current top screen |
+| Twice / parallel: double tap on a row, or two pushes for the same order arrive together | One push: the tap guard ignores the second press until focus returns; `NavigateUnique` from `mobile/push-deep-links.md` skips a push whose screen and id equal the current top screen |
 
 ## Example — Standard, Expo Router (SDK 58)
 

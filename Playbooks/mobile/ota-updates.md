@@ -28,7 +28,7 @@
 ### Standard — adds
 
 - Flow: publish to `preview`, test on preview builds, then `eas update --channel production --rollout-percentage 10`; widen with `eas update:edit --rollout-percentage 50` and `100` only while the update's crash-free sessions stay at or above the previous update's.
-- Rollback: `eas update:republish --group <previous group id> --destination-channel production`, or `eas update:roll-back-to-embedded` when no earlier update is good; the commands and the last good group id are in the release note.
+- Rollback: while a rollout is in progress, `eas update:revert-update-rollout --channel production`; after it, `eas update:republish --group <previous group id> --destination-channel production`, or `eas update:roll-back-to-embedded` when no earlier update is good; the commands and the last good group id are in the release note.
 - The app also checks on resume, at most every 4 hours: `checkForUpdateAsync` then `fetchUpdateAsync`; the new code applies at the next cold start.
 - A critical fix is flagged in `/app-config` (`mobile/force-update.md`); the app shows "restart to apply" and reloads on the user's tap or at the next safe point.
 - `Updates.isEmergencyLaunch` (the embedded bundle was used because an update failed) is reported as an error with `emergencyLaunchReason`.
@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | A fix also adds a native module | Fingerprint changes; the update targets the new runtime only; installed binaries stay on their last update until the store build reaches them |
-| New update crashes on open for 4% of users at a 10% rollout | Rollout not widened; previous group republished to `production`; devices pick it up on the next launch; `isEmergencyLaunch` events show who fell back to the embedded bundle |
+| New update crashes on open for 4% of users at a 10% rollout | Rollout not widened, then reverted (`eas update:revert-update-rollout`), so the 10% get the previous update back on their next launch; `isEmergencyLaunch` events show who fell back to the embedded bundle |
 | Update downloaded while the user is paying | Nothing reloads; it applies at the next cold start; the payment status flow is untouched |
 | Phone offline at launch | Runs the last downloaded update immediately; checks again when online |
 | A new update is published while an earlier one is still rolling out | Decide explicitly: finish or end the earlier rollout; `--force-end-active-rollout` ends it so the new update supersedes it, never two overlapping rollouts on one runtime |
@@ -77,7 +77,7 @@ export function UseUpdateChecks(IsSafePoint: () => boolean, IsCritical: () => bo
         const Result = await Updates.checkForUpdateAsync()
         if (!Result.isAvailable) return
         await Updates.fetchUpdateAsync()
-        if (IsCritical() && IsSafePoint()) ShowRestartBanner(() => Updates.reloadAsync())
+        if (IsCritical()) ShowRestartBanner(async () => { if (IsSafePoint()) await Updates.reloadAsync() })
       } catch (E) {
         ReportError(E, { Channel: Updates.channel, Runtime: Updates.runtimeVersion })
       }
@@ -96,7 +96,7 @@ eas update:edit <group-id> --rollout-percentage 50 --non-interactive
 eas update:republish --group <previous-group-id> --destination-channel production --non-interactive
 ```
 
-`UpdatesConfig` is spread into `app.config.ts` (`mobile/expo-project-structure.md`). `IsSafePoint` returns false while a checkout, payment, upload or dirty form is active; `IsCritical` reads the flag from the cached `/app-config`. `ShowRestartBanner` asks the user before calling `reloadAsync`. `ReportError` is the crash tracker's capture (`mobile/crash-reporting.md`). The CI job that publishes also uploads source maps, using an `EXPO_TOKEN` from the CI secret store. Typechecked with `tsc --strict` against `expo-updates` 58.0 (`checkForUpdateAsync`, `fetchUpdateAsync`, `reloadAsync`, `isEmergencyLaunch`, `emergencyLaunchReason`, `channel`, `runtimeVersion`) and the `expo/config` types for `runtimeVersion.policy` and `updates`; the commands were checked against EAS CLI 27.11 `--help`.
+`UpdatesConfig` is spread into `app.config.ts` (`mobile/expo-project-structure.md`). `IsSafePoint` returns false while a checkout, payment, upload or dirty form is active; `IsCritical` reads the flag from the cached `/app-config`. `ShowRestartBanner` asks the user, and the reload runs only if the tap lands at a safe point; otherwise the update applies at the next cold start. `ReportError` is the crash tracker's capture (`mobile/crash-reporting.md`). The CI job that publishes also uploads source maps, using an `EXPO_TOKEN` from the CI secret store. Typechecked with `tsc --strict` against `expo-updates` 58.0 (`checkForUpdateAsync`, `fetchUpdateAsync`, `reloadAsync`, `isEmergencyLaunch`, `emergencyLaunchReason`, `channel`, `runtimeVersion`) and the `expo/config` types for `runtimeVersion.policy` and `updates`; the commands were checked against EAS CLI 27.11 `--help`.
 
 Other stacks: self-hosted update server implementing the Expo Updates protocol with code signing; Flutter uses Shorebird for code push with the same staged-rollout and rollback rules.
 

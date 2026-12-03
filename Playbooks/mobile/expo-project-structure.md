@@ -49,8 +49,8 @@
 | Old rows: project with committed `android/` holding hand edits to `AndroidManifest.xml` | Each edit is moved into a config plugin and verified with a prebuild diff before the folders are removed; until then no `prebuild --clean` |
 | Attacker decompiles the APK and extracts every key and URL | Finds only public values; the Maps key works only for our package and certificate; no endpoint trusts the app for prices, roles or tenant |
 | Deep link path or route param with another tenant's id | The route file passes it to the screen; the API answers `404`; nothing in the app grants access (`mobile/navigation.md`) |
-| Data at 100×: app grows from 20 to 200 screens and 40 native-heavy dependencies | Heavy modules imported only by their feature screens; Atlas shows the bundle per feature; cold start re-measured per release (`quality/performance/mobile-app-performance.md`) |
-| Twice / parallel: two branches both bump `versionCode` to 57 | Build numbers are not in git: `appVersionSource: "remote"` with `autoIncrement` gives each build a unique number |
+| Data at 100×: app grows from 20 to 200 screens and 40 native-heavy dependencies | Heavy modules stay inside their feature folders and load on first use (check that lazy imports are on in your Babel/Metro config: Metro ships one bundle, so folder placement alone saves nothing); Atlas shows what each feature adds; cold start re-measured per release (`quality/performance/mobile-app-performance.md`) |
+| Twice / parallel: two branches both bump `versionCode` to 57 | Build numbers are not in git: `cli.appVersionSource: "remote"` in `eas.json` with `autoIncrement` on the production profile gives each build a unique number (`mobile/store-release.md`) |
 | White-label brand B built with brand A's API tenant | The brand file is validated in `app.config.ts` (bundle id and tenant slug must match the brand's slug); mismatch fails the build |
 
 ## Example — Standard, Expo `app.config.ts`
