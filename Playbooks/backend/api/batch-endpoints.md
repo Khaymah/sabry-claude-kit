@@ -50,7 +50,7 @@ A generic envelope that wraps many HTTP calls in one request (`POST /batch` with
 | Attacker: item references a `CategoryId` of another tenant | That item `Failed` with `CATEGORY_NOT_FOUND`, identical to an unknown id |
 | `ExternalId` already used by another tenant | Separate key space (`TenantId` is in the unique key); created in the caller's tenant, nothing revealed |
 | `ExternalId` matches a product soft-deleted in our app | `Failed` with `PRODUCT_DELETED`; restoring is a deliberate action, not a side effect of a sync |
-| Twice / parallel: two syncs send the same `ExternalId` at the same moment | The unique index serialises them; one inserts, the other updates or is `Unchanged`; never two rows |
+| Twice / parallel: two syncs send overlapping `ExternalId`s at the same moment, in different orders | Both upserts write in `ExternalId` order, so the second waits on the first's row locks (no deadlock); one inserts, the other updates or is `Unchanged`; never two rows |
 | Data at 100×: an ERP pushes 200,000 products | 400 requests of 500; each is three statements plus the outbox insert, about 100 ms; the item-based rate limit paces the run without starving app users |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -86,7 +86,7 @@ export async function BatchUpsertProducts(TenantId: string, Source: string, Raw:
       if (!Cats.has(V.Item.CategoryId)) return Fail(V, "CATEGORY_NOT_FOUND"), false
       if (Existing.get(V.Item.ExternalId)?.IsDeleted) return Fail(V, "PRODUCT_DELETED"), false
       return true
-    })
+    }).sort((A, B) => (A.Item.ExternalId < B.Item.ExternalId ? -1 : A.Item.ExternalId > B.Item.ExternalId ? 1 : 0))
     if (Ok.length === 0) return
     const Written = await Tx.insert(Products)
       .values(Ok.map(({ Item: I }) => ({ TenantId, Source, ExternalId: I.ExternalId, Name: I.Name, PriceMinor: BigInt(I.PriceMinor), CategoryId: I.CategoryId })))
@@ -102,13 +102,13 @@ export async function BatchUpsertProducts(TenantId: string, Source: string, Raw:
       const Status = !ById.has(V.Item.ExternalId) ? "Unchanged" : Existing.has(V.Item.ExternalId) ? "Updated" : "Created"
       Results[V.Index] = { Index: V.Index, ExternalId: V.Item.ExternalId, Status, Id }
     }
-    await EnqueueMany(Tx, TenantId, Written.map((W) => ({ Topic: "product.synced", AggregateId: W.Id, Payload: { ProductId: W.Id } })))
+    await EnqueueMany(Tx, TenantId, Written.map((W) => ({ Name: "Search.IndexProduct", Data: { ProductId: W.Id } })))
   })
   return Results
 }
 ```
 
-The route validates the envelope with `z.object({ Source: z.enum(["Erp", "Pos"]), Items: z.array(z.unknown()).min(1).max(500) })` behind `bodyLimit({ maxSize: 2 * 1024 * 1024 })` and takes `TenantId` from the API key. A row inserted by a concurrent sync between the lookup and the upsert is reported as `Created` though it was an update; the data is still correct. `EnqueueMany` writes nothing for an empty list.
+The route validates the envelope with `z.object({ Source: z.enum(["Erp", "Pos"]), Items: z.array(z.unknown()).min(1).max(500) })` behind `bodyLimit({ maxSize: 2 * 1024 * 1024 })` and takes `TenantId` from the API key. Items are written sorted by `ExternalId`, so two overlapping batches take row locks in the same order and wait instead of deadlocking. A row inserted by a concurrent sync between the lookup and the upsert is reported as `Created` though it was an update; the data is still correct. `EnqueueMany` writes nothing for an empty list.
 
 Other stacks: Prisma has no conditional upsert for many rows; use `$executeRaw` with the same statement. Laravel `upsert()` rewrites unchanged rows; add the `IS DISTINCT FROM` condition in raw SQL when side effects depend on it.
 

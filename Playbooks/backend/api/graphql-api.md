@@ -21,10 +21,10 @@
 - Loaders are created inside the per-request context, keyed by id, with the tenant id captured at creation; a module-level loader caches one tenant's rows for the next request.
 - A batch function runs one `inArray` query with the tenant filter and returns results in the order of the keys, `null` for a missing or foreign id.
 - Resolvers call service functions (`OrdersService.Get(TenantId, Id)`); no query builder or permission check written inside a resolver that REST does not share.
-- Another tenant's id returns `null` with error code `NOT_FOUND`, exactly like a missing id; never `FORBIDDEN`.
-- Unexpected errors are masked (`Unexpected error.` plus the request id); only `GraphQLError`s with an `extensions.code` reach the client. Input validation errors carry `VALIDATION_FAILED` with field paths, like `backend/api/error-format.md`.
+- Another tenant's id returns `null` with error code `<ENTITY>_NOT_FOUND` (`ORDER_NOT_FOUND`), exactly like a missing id; never `FORBIDDEN`.
+- Unexpected errors are masked (`Unexpected error.`, the request id in the `x-request-id` response header); only `GraphQLError`s with an `extensions.code` reach the client. Input validation errors carry `VALIDATION_FAILED` with field paths, like `backend/api/error-format.md`.
 - Introspection and "Did you mean" field suggestions are off in production unless the schema is published on purpose.
-- With cookie sessions, a request must carry a custom header (CSRF prevention) and mutations are never accepted over `GET`.
+- With cookie sessions, a request that a browser can send cross-site without preflight (form or `text/plain` body) must carry a custom header (Yoga's CSRF plugin), CORS allows only the app's origins, and mutations are never accepted over `GET`.
 - HTTP batching (an array of operations in one request) is off; it multiplies every limit.
 
 ### Standard — adds
@@ -46,14 +46,14 @@
 | Case | Expected behaviour |
 |---|---|
 | `{ Orders(First: 100) { Customer { Name } } }` | Two queries: orders, then one `WHERE "TenantId" = $t AND "Id" IN (…)` for the distinct customers; never 101 |
-| Attacker: query nested 30 levels (`Customer { Orders { Customer { Orders …` | Rejected at validation by the depth rule; no resolver runs, no query reaches the database |
+| Attacker: query nested 30 levels (`Customer { Orders { Customer { Orders …` | Rejected at validation by the depth or cost rule (whichever fires first); no resolver runs, no query reaches the database |
 | Attacker: 500 aliases of `Search(Q: "a")` in one document | Rejected by the alias limit (15) before execution |
 | A JSON array of 1,000 operations in one POST | Rejected: batching is off; one operation per request |
-| `Order(Id: "<another tenant's id>")` | `null` with `NOT_FOUND`, the same as a random id; nothing about the other tenant leaks |
+| `Order(Id: "<another tenant's id>")` | `null` with `ORDER_NOT_FOUND`, the same as a random id; nothing about the other tenant leaks |
 | `Orders(First: 100000)` | `VALIDATION_FAILED` on `First` (max 100); nothing loaded |
-| A database error inside a resolver | Client sees `Unexpected error.` with the request id; the full error and query are logged server-side only |
+| A database error inside a resolver | Client sees `Unexpected error.` (`INTERNAL_SERVER_ERROR`) and the request id in `x-request-id`; the error code and a query label are logged server-side, never the raw Drizzle message (it holds the SQL and bound values) |
 | `{ __schema { types { name } } }` or a misspelt field in production | Introspection refused; the error carries no "Did you mean" suggestion |
-| Cross-site form posts a mutation with the victim's session cookie | Refused: the custom CSRF header is missing |
+| Cross-site form posts a mutation with the victim's session cookie | `403`: the custom CSRF header is missing |
 | Cashier queries `Product { CostMinor }` without `Products.ViewCost` | `CostMinor: null` with `FORBIDDEN` on that path; the other fields returned |
 | Data at 100×: 300 operations/s, each with 3 nested relations over 100 rows | 4 queries per operation whatever the row count; each loader query hits `("TenantId", "Id")` or `("TenantId", "<ForeignKey>")`; cost limit keeps the worst document bounded |
 | Twice / parallel: `CreateOrder` retried after a timeout | The same `IdempotencyKey` returns the first result; one order |
@@ -61,7 +61,8 @@
 ## Example — Standard, Bun + Hono + Yoga
 
 ```ts
-import { createYoga } from "graphql-yoga"
+import { createYoga, maskError } from "graphql-yoga"
+import { GraphQLError } from "graphql"
 import { EnvelopArmorPlugin } from "@escape.tech/graphql-armor"
 import { useDisableIntrospection } from "@graphql-yoga/plugin-disable-introspection"
 import { useCSRFPrevention } from "@graphql-yoga/plugin-csrf-prevention"
@@ -86,7 +87,14 @@ export const Yoga = createYoga<{ User: TUser }>({
   graphqlEndpoint: "/graphql",
   graphiql: !IsProduction,
   batching: false,
-  maskedErrors: true,
+  logging: false,
+  maskedErrors: {
+    maskError: (Err, Message, IsDev) => {
+      const Original = (Err as GraphQLError).originalError
+      if (Original && !(Original instanceof GraphQLError)) Logger.error({ Code: (Original.cause as { code?: string } | undefined)?.code ?? "UNKNOWN", Path: (Err as GraphQLError).path }, "graphql.unexpected")
+      return maskError(Err, Message, IsDev)
+    },
+  },
   context: ({ User }) => ({ User, TenantId: User.TenantId, Loaders: CreateLoaders(User.TenantId) }),
   plugins: [
     EnvelopArmorPlugin({
@@ -105,7 +113,7 @@ export const Yoga = createYoga<{ User: TUser }>({
 App.on(["GET", "POST"], "/graphql", bodyLimit({ maxSize: 100 * 1024 }), Auth, (c) => Yoga.fetch(c.req.raw, { User: c.get("User") }))
 ```
 
-`First` caps live in each list field's argument schema; the armor cost limit is static per field and does not multiply by `First`, so the cap is what bounds rows. `maxBatchSize` splits a 2,000-key batch into chunks the `IN` list can carry. Yoga refuses mutations over `GET` by default.
+`First` caps live in each list field's argument schema; the armor cost limit is static per field and does not multiply by `First`, so the cap is what bounds rows. `maxBatchSize` splits a 2,000-key batch into chunks the `IN` list can carry. Yoga's default logger prints the raw error message (a Drizzle error carries the SQL and bound values), so it is off and `maskError` logs the code and path only; the project's request logger keeps access logs. Yoga refuses mutations over `GET` (`405`) and batched arrays (`400`) by default. Checked against graphql-yoga 6 and graphql-armor 3; check your versions.
 
 Other stacks: Apollo Server uses the same armor package (`ApolloArmor`) and `introspection: false`; Pothos resolvers read `ctx.Loaders` exactly as above.
 
@@ -113,7 +121,7 @@ Other stacks: Apollo Server uses the same armor package (`ApolloArmor`) and `int
 
 - [ ] `[M]` A query log in a test shows 2 queries for 100 orders with their customers.
 - [ ] `[M]` A depth-30 query and a 500-alias query are rejected with no database query logged.
-- [ ] `[M]` `Order(Id:)` with another tenant's id returns `null` and `NOT_FOUND`.
+- [ ] `[M]` `Order(Id:)` with another tenant's id returns `null` and `ORDER_NOT_FOUND`.
 - [ ] `[M]` Production rejects introspection; a thrown `Error("db password …")` reaches the client as `Unexpected error.`.
 - [ ] `[S]` An unregistered document from the mobile app is refused in production; every hash of supported builds is registered.
 - [ ] `[A]` Removing a field still used by a client fails the schema diff in CI.

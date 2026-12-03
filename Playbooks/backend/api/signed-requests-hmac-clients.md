@@ -16,13 +16,13 @@
 
 ### Minimum — always, never cut
 
-- The canonical string is fixed and documented byte for byte: uppercase method, the path and raw query exactly as received, the timestamp in Unix seconds, the nonce, and the lowercase hex SHA-256 of the raw body (of an empty string for no body).
+- The canonical string is fixed and documented byte for byte: uppercase method, the percent-encoded path and query as sent (the server reads them through `new URL`, which removes `..` segments and percent-encodes spaces and non-ASCII, so clients sign the encoded form), the timestamp in Unix seconds, the nonce, and the lowercase hex SHA-256 of the raw body (of an empty string for no body).
 - Verify over the raw body bytes before any parsing; re-serialising parsed JSON changes bytes and breaks valid signatures.
 - The body size is limited before hashing (`bodyLimit`, default 1 MB for signed routes).
 - Header formats are checked first: timestamp 10 digits, nonce 16–64 URL-safe characters, signature exactly 64 hex characters; anything else is `401 SIGNATURE_INVALID` with no exception thrown by the comparison.
 - `|now − timestamp| > 300 s` → `401 SIGNATURE_EXPIRED`; the response carries the server's `Date` header so the client can see its skew.
 - Digests are compared with `timingSafeEqual` on two 32-byte buffers, never `===` on strings (`security/timing-attacks-comparisons.md`).
-- The nonce is stored only after the signature verifies: `UsedNonces(KeyId, Nonce)` primary key, `INSERT … ON CONFLICT DO NOTHING RETURNING`; no row back → `401 SIGNATURE_REPLAYED`. Rows older than 10 minutes are purged in batches.
+- The nonce is stored only after the signature verifies: `UsedNonces(KeyId, Nonce)` primary key, `INSERT … ON CONFLICT DO NOTHING RETURNING`; no row back → `401 SIGNATURE_REPLAYED`. Rows are purged after 15 minutes in batches: longer than the 600 s span a timestamp stays acceptable (±300 s), with margin for clock differences between instances.
 - The signing secret is 32 random bytes, shown once, stored encrypted with the app's data key (`security/encryption-at-rest-key-rotation.md`); it never appears in logs, errors or URLs.
 - Tenant, scopes and revocation come from the key row; a valid signature on a revoked key is `401`.
 
@@ -52,7 +52,7 @@
 | A proxy reorders query parameters | Mismatch → `401`; Nginx is configured not to rewrite, and the docs say "sign the query exactly as sent" |
 | Valid signature by tenant A's key for `GET /orders/<tenant B id>` | `404 ORDER_NOT_FOUND`: the key's tenant scopes the query |
 | Body of 20 MB on a signed route | `413` before hashing |
-| Data at 100×: 2,000 signed requests/s | HMAC costs microseconds; decrypted secrets cached in memory for 60 s; one primary-key insert per request into `UsedNonces`, purged every minute (or Redis `SET NX EX 600`) |
+| Data at 100×: 2,000 signed requests/s | HMAC costs microseconds; decrypted secrets cached in memory for 60 s; one primary-key insert per request into `UsedNonces` (about 1.8M live rows at 15 minutes), purged every minute in batches of 10,000 (or Redis `SET NX EX 900`) |
 | Twice / parallel: the same signed request arrives twice at the same moment on two instances | The nonce insert succeeds once; the other gets `401 SIGNATURE_REPLAYED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -90,7 +90,7 @@ export const VerifySignedRequest = createMiddleware<AppEnv>(async (c, Next) => {
 })
 ```
 
-Routes: `PayoutsRoutes.post("/", bodyLimit({ maxSize: 1024 * 1024 }), VerifySignedRequest, RequireScope("Payouts.Create"), zValidator("json", PayoutBody), …)`; `zValidator` reads the body Hono already cached from `arrayBuffer()`. `SigningKeyCache` is an LRU (60 s) that loads the key row and decrypts its one or two active secrets into `Buffer`s, returning `null` for unknown, revoked or expired keys, so revocation takes effect within the TTL. A purge job runs `DELETE … WHERE "CreatedAt" < now() - interval '10 minutes'` in batches of 10,000.
+Routes: `PayoutsRoutes.post("/", bodyLimit({ maxSize: 1024 * 1024 }), VerifySignedRequest, RequireScope("Payouts.Create"), zValidator("json", PayoutBody), …)`; `zValidator` reads the body Hono already cached from `arrayBuffer()`. `SigningKeyCache` is an LRU (60 s) that loads the key row and decrypts its one or two active secrets into `Buffer`s, returning `null` for unknown, revoked or expired keys, so revocation takes effect within the TTL. A purge job (systemd timer or pg-boss schedule) runs `DELETE … WHERE "CreatedAt" < now() - interval '15 minutes'` in batches of 10,000.
 
 Other stacks: the client side in any language is `HMAC_SHA256(secret, canonical)` in hex; Python `hmac.compare_digest`, Go `hmac.Equal`, PHP `hash_equals` on the server.
 

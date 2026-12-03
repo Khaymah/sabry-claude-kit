@@ -74,7 +74,7 @@ const ListOrdersRoute = createRoute({
   },
 })
 
-PublicApi.openapi(ListOrdersRoute, async (c) => c.json(await ListPublicOrders(c.req.valid("query")), 200))
+PublicApi.openapi(ListOrdersRoute, async (c) => c.json(await ListPublicOrders(c.get("Principal").TenantId, c.req.valid("query")), 200))
 
 export function BuildPublicDocument(Version: string) {
   return PublicApi.getOpenAPI31Document({
@@ -85,7 +85,7 @@ export function BuildPublicDocument(Version: string) {
 }
 ```
 
-A build script writes `BuildPublicDocument(Release)` to `docs/public-openapi-<Release>.json`; the internal document is built the same way from the app router and served by a route behind `Auth` and `Require("Staff.Docs")`. `ListOrdersQuery`, `OrdersPage` and `ErrorResponse` are the contract schemas, with `.openapi({ example })` holding fake values.
+The handler sits behind `ApiKeyAuth` (`backend/api/public-vs-internal-api.md`), so the tenant comes from the key. A build script writes `BuildPublicDocument(Release)` to `docs/public-openapi-<Release>.json`; the internal document is built the same way from the app router and served by a route behind `Auth` and `Require("Staff.Docs")`. `ListOrdersQuery`, `OrdersPage` and `ErrorResponse` are the contract schemas, with `.openapi({ example })` holding fake values.
 
 Other stacks: FastAPI and NestJS generate the same document from their models; apply the same split, examples and access rules.
 

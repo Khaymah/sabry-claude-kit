@@ -84,16 +84,17 @@ export async function HomeScreen(User: TUser, Log: AppEnv["Variables"]["Log"]) {
       Data[N] = await RunPart(HomeParts[N], User)
     } catch (E) {
       if (HomeParts[N].Required) throw E
+      const Code = E instanceof AppError ? E.Code : PgCode(E) === "57014" ? "PART_TIMEOUT" : "PART_FAILED"
       Data[N] = null
-      Errors.push({ Part: N, Code: E instanceof AppError ? E.Code : "PART_FAILED" })
-      Log.warn({ Part: N, Err: E }, "screen part failed")
+      Errors.push({ Part: N, Code })
+      Log.warn({ Part: N, Code, DbCode: PgCode(E) }, "screen part failed")
     }
   })
   return { Data, Errors }
 }
 ```
 
-`RunLimited` is the bounded runner from `backend/api/search-endpoints.md`. `Math.trunc` keeps `sql.raw` to a number we control (`SET` takes no parameters). A database statement cancelled by its timeout surfaces as an error and becomes `PART_FAILED` or `PART_TIMEOUT`, whichever comes first; `CourierService` maps provider failures to `UPSTREAM_UNAVAILABLE` and honours `Signal`. The route returns `c.json({ Success: true, Data: Shape(AppVersion, Data), Errors })`.
+`RunLimited` and `PgCode` (reads `cause.code` first, since Drizzle 0.44+ wraps driver errors) are from `backend/api/search-endpoints.md`. The log carries codes only: a Drizzle error's message holds the SQL and every bound value. `Math.trunc` keeps `sql.raw` to a number we control (`SET` takes no parameters). A database statement cancelled by its timeout (`57014`) becomes `PART_TIMEOUT`, like the outer timer; `CourierService` maps provider failures to `UPSTREAM_UNAVAILABLE` and honours `Signal`. The route returns `c.json({ Success: true, Data: Shape(AppVersion, Data), Errors })`.
 
 Other stacks: the same part table in NestJS or Laravel; a GraphQL gateway gives the same composition with field-level errors.
 
@@ -102,7 +103,7 @@ Other stacks: the same part table in NestJS or Laravel; a GraphQL gateway gives 
 - [ ] `[M]` With the courier stub failing, the home screen returns 200 with `Shipments: null` and one error entry.
 - [ ] `[M]` A user without `Orders.View` triggers no order query (query log).
 - [ ] `[S]` A part forced to sleep 5 s returns `PART_TIMEOUT` and the response arrives within the 3 s budget.
-- [ ] `[S]` 100 concurrent screen requests never hold more than 300 pool connections in total (3 each), and the pool is sized for it.
+- [ ] `[S]` Under 100 concurrent screen requests no request holds more than 3 pool connections at once; the rest wait for the pool instead of exhausting it.
 
 ## Pitfalls
 

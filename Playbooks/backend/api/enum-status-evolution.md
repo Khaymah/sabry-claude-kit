@@ -49,7 +49,7 @@
 | Old app filters `?Status=Canceled` after the rename | Mapped to `Cancelled` during the window; afterwards `400 VALIDATION_FAILED` |
 | Input `Status: "active"` or `"نشط"` | `400 VALIDATION_FAILED`: codes are exact |
 | Attacker: `?Status=Deleted` to list hidden rows | Not in the filter allow-list → `400`; soft-deleted rows are never reachable through a status filter |
-| Old rows violate a narrower rule (a status being removed still has 12 rows) | The `CHECK` change waits; the 12 rows are migrated first, or the new constraint is added `NOT VALID` so it guards new writes while the rows are fixed |
+| Old rows violate a narrower rule (a status being removed still has 12 rows) | The `CHECK` change waits; the 12 rows are migrated first, or the new constraint is added `NOT VALID` so it guards new writes while the rows are fixed. Under `NOT VALID` any `UPDATE` of those 12 rows fails with `23514` unless it also moves them off the old value |
 | Tenant deletes a custom stage used by 40 deals | `409 STATUS_IN_USE { Count: 40 }`; the admin reassigns first |
 | Data at 100×: widening the `CHECK` on a 50M-row table | `ADD CONSTRAINT … NOT VALID` takes a brief lock; `VALIDATE` scans without blocking writes; `lock_timeout = '3s'` makes the migration retry instead of queueing behind traffic |
 | Twice / parallel: two branches each add a value to the same `CHECK` | The second migration regenerates the list from the merged constant; review catches a migration whose list drops a value added by the other |
@@ -99,7 +99,7 @@ ALTER TABLE "Subscriptions" ADD CONSTRAINT "SubscriptionsStatusCheck"
 ALTER TABLE "Subscriptions" VALIDATE CONSTRAINT "SubscriptionsStatusCheck";
 ```
 
-The two SQL blocks are two migrations, so the validating scan runs without the exclusive lock of the first. The `IN` list is generated from `SubscriptionStatuses` by the migration script, never typed by hand. `AppVersion` is the validated `X-App-Version` from `backend/api/versioning.md` (`null` for web), and `CompareSemver` is that file's helper. `Object.hasOwn` keeps `__proto__` from resolving to a prototype.
+The two SQL blocks are two migrations applied in separate runs (the Drizzle migrator applies every pending migration in one transaction, which would hold the first block's exclusive lock through the whole scan), so the validating scan runs without it; `pg_get_constraintdef` prints the list as `= ANY (ARRAY[…])`. Checked on PostgreSQL 16. The `IN` list is generated from `SubscriptionStatuses` by the migration script, never typed by hand. `AppVersion` is the validated `X-App-Version` from `backend/api/versioning.md` (`null` for web), and `CompareSemver` is that file's helper. `Object.hasOwn` keeps `__proto__` from resolving to a prototype.
 
 Other stacks: Prisma enums map to Postgres enum types (the `ADD VALUE` rules apply); Laravel stores strings with a `CHECK` added in a raw migration.
 

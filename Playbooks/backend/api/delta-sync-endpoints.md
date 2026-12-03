@@ -45,6 +45,7 @@
 | A row updated 50 times between two pulls | Returned once, with its latest state and stamps |
 | A row created and deleted between two pulls | Returned as `{ Id, IsDeleted: true }`; the consumer ignores an id it never had |
 | Cursor from 45 days ago, retention 30 | `410 RESYNC_REQUIRED`; the consumer reloads from an empty cursor |
+| Consumer polls every minute, tenant has no changes for 40 days | Each empty page returns the same position with a fresh `At`; never `410` |
 | Malformed or hand-edited cursor (`"abc"`, `T` = `1e30`) | `400 INVALID_CURSOR`; values are validated integers within `bigint` range |
 | Attacker: tenant A's key with `?TenantId=B` or a cursor taken from tenant B | Tenant comes from the key; the cursor is only a position, so the result is tenant A's rows |
 | A migration updates 200,000 rows in one transaction | All share one `TxId`; the consumer pages through them by `ChangeSeq` within that `TxId`, 500 at a time |
@@ -93,9 +94,8 @@ export async function OrderChanges(TenantId: string, RawCursor: string | undefin
     .limit(Limit + 1)
   const Page = Rows.slice(0, Limit)
   const Last = Page.at(-1)
-  const NextCursor = Last
-    ? Buffer.from(JSON.stringify({ V: 1, T: String(Last.TxId), S: String(Last.ChangeSeq), At: Date.now() })).toString("base64url")
-    : RawCursor ?? null
+  const Position = Last ? { T: String(Last.TxId), S: String(Last.ChangeSeq) } : { T: Cur.T, S: Cur.S }
+  const NextCursor = Buffer.from(JSON.stringify({ V: 1, ...Position, At: Date.now() })).toString("base64url")
   return {
     Items: Page.map(({ TxId, ChangeSeq, ...R }) => (R.IsDeleted ? { Id: R.Id, IsDeleted: true, ChangeSeq: String(ChangeSeq) } : { ...R, ChangeSeq: String(ChangeSeq) })),
     NextCursor,
@@ -104,7 +104,7 @@ export async function OrderChanges(TenantId: string, RawCursor: string | undefin
 }
 ```
 
-`TxId` and `ChangeSeq` are `bigint` columns in `mode: "bigint"`, sent as strings. `At` is refreshed on every page, so an active consumer never reaches the retention limit; an empty page returns the cursor it was given. The trigger is shared by every synced table.
+`TxId` and `ChangeSeq` are `bigint` columns in `mode: "bigint"`, sent as strings. `At` is refreshed on every page, empty ones included (same position, new `At`), so a consumer polling a quiet tenant never reaches the retention limit; tombstones are purged one day after the retention window, which covers a transaction still open at the last poll. The trigger is shared by every synced table.
 
 Other stacks: Laravel or Prisma use the same trigger and a raw query for the row comparison; Debezium replaces polling at the Advanced level.
 

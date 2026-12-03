@@ -20,7 +20,7 @@
 - Native apps that cannot send cookies get a ticket from `POST /ws-tickets` (32 random bytes, stored hashed, single use, 30 s); never a long-lived token or API key in the URL, which lands in logs.
 - `maxPayloadLength` is set to what the protocol needs (default 64 KB); Bun's default is 16 MB per message.
 - Every message is parsed in `try`, validated by a Zod discriminated union on `Type`, and rejected with `{ Type: "Error", Code: "VALIDATION_FAILED" }`; after 10 invalid messages the socket is closed with `1008`.
-- A message that names a resource (`DocumentId`) is authorized through the same service as HTTP (membership, tenant, scope) when the client joins it; not found or not allowed → `{ Type: "Error", Code: "NOT_FOUND" }`, never a hint that it exists.
+- A message that names a resource (`DocumentId`) is authorized through the same service as HTTP (membership, tenant, scope) when the client joins it; not found or not allowed → `{ Type: "Error", Code: "DOCUMENT_NOT_FOUND" }`, never a hint that it exists.
 - Writes carry a `ClientMessageId` and go through the same service, validation and idempotency as the HTTP write; the ack returns the stored result.
 - Messages per connection are rate-limited (default 20/s burst 40); sustained excess closes with `1008`.
 
@@ -45,8 +45,9 @@
 | Attacker: a page on another site opens a socket to our host with the victim's cookie | `Origin` not on the list → `403`, no upgrade |
 | A 5 MB message | Bun closes the socket with `1009` (over `maxPayloadLength`); nothing parsed |
 | Malformed JSON or unknown `Type` | `{ Type: "Error", Code: "VALIDATION_FAILED" }`; the eleventh one closes with `1008` |
-| `Join` with another tenant's `DocumentId` | `{ Type: "Error", Code: "NOT_FOUND" }`; not joined, nothing about the document sent |
-| User removed from a document while connected | Membership event: the server leaves the document for that socket and sends `{ Type: "Error", Code: "NOT_FOUND", DocumentId }` |
+| `Edit` hits a version conflict or a database error | `{ Type: "Error", Code, ClientMessageId }` (the same `409` code as over HTTP, else `INTERNAL_ERROR`); the socket stays open, no unhandled rejection |
+| Attacker: `Join` with another tenant's `DocumentId` | `{ Type: "Error", Code: "DOCUMENT_NOT_FOUND" }`; not joined, nothing about the document sent |
+| User removed from a document while connected | Membership event: the server leaves the document for that socket and sends `{ Type: "Error", Code: "DOCUMENT_NOT_FOUND", DocumentId }` |
 | Session revoked on another device | Socket closed with `4401` within 60 s; reconnect gets `401` |
 | A script sends 300 messages per second | Rate limit drops the excess, then closes with `1008` |
 | Client on weak 3G falls behind, buffer passes 1 MB | Closed by the backpressure limit; it reconnects and catches up over HTTP |
@@ -88,14 +89,20 @@ App.get("/ws", CheckOrigin, Auth, ReserveSocketSlot, upgradeWebSocket((c) => {
       const Msg = M.data
       if (Msg.Type === "Join") {
         const Doc = await DocumentsService.GetForMember(User.TenantId, User.Id, Msg.DocumentId)
-        if (!Doc) return Reply(Ws, { Type: "Error", Code: "NOT_FOUND", DocumentId: Msg.DocumentId })
+        if (!Doc) return Reply(Ws, { Type: "Error", Code: "DOCUMENT_NOT_FOUND", DocumentId: Msg.DocumentId })
         Conn.Joined.add(Doc.Id)
         return Reply(Ws, { Type: "Joined", DocumentId: Doc.Id, Version: Doc.Version })
       }
-      if (!Conn.Joined.has(Msg.DocumentId)) return Reply(Ws, { Type: "Error", Code: "NOT_FOUND", DocumentId: Msg.DocumentId })
+      if (!Conn.Joined.has(Msg.DocumentId)) return Reply(Ws, { Type: "Error", Code: "DOCUMENT_NOT_FOUND", DocumentId: Msg.DocumentId })
       if (Msg.Type === "Cursor") return Hub.RelayEphemeral(User.TenantId, Msg.DocumentId, { Type: "Cursor", UserId: User.Id, Position: Msg.Position })
-      const Result = await DocumentsService.ApplyEdit(User, Msg)
-      Reply(Ws, { Type: "Ack", ClientMessageId: Msg.ClientMessageId, ...Result })
+      try {
+        const Result = await DocumentsService.ApplyEdit(User, Msg)
+        Reply(Ws, { Type: "Ack", ClientMessageId: Msg.ClientMessageId, ...Result })
+      } catch (E) {
+        const Code = E instanceof AppError ? E.Code : "INTERNAL_ERROR"
+        if (Code === "INTERNAL_ERROR") Log.error({ DbCode: PgCode(E), Route: "/ws Edit" }, "ws edit failed")
+        Reply(Ws, { Type: "Error", Code, ClientMessageId: Msg.ClientMessageId })
+      }
     },
     onClose: () => Hub.Remove(Conn),
     onError: () => Hub.Remove(Conn),
@@ -108,7 +115,7 @@ export default {
 }
 ```
 
-`ReserveSocketSlot` counts synchronously per user (5) and per instance (5,000) and answers `429 TOO_MANY_SOCKETS` or `503 OVERLOADED` with `Retry-After`, like the SSE hub; `Hub.Remove` releases it once. `DocumentsService.ApplyEdit` checks membership again inside its transaction, applies the edit with the version guard and the `ClientMessageId` unique key, and calls `PublishChange` so other instances wake through `LISTEN`. `NewBucket` is an in-memory token bucket. Recent Hono releases mark `hono/bun` deprecated in favour of the `@hono/bun` package with the same `upgradeWebSocket` and `websocket` exports; import from whichever the project's Hono version uses.
+`ReserveSocketSlot` counts synchronously per user (5) and per instance (5,000) and answers `429 TOO_MANY_SOCKETS` or `503 OVERLOADED` with `Retry-After`, like the SSE hub; `Hub.Remove` releases it once. `DocumentsService.ApplyEdit` checks membership again inside its transaction, applies the edit with the version guard and the `ClientMessageId` unique key, and calls `PublishChange` so other instances wake through `LISTEN`. `NewBucket` is an in-memory token bucket. An error thrown in `onMessage` is an unhandled rejection (checked on Bun 1.4 with Hono 4.13), so the edit is wrapped and answered with its code; `PgCode` is from `backend/api/search-endpoints.md`, and the raw error is never logged (a Drizzle message holds the SQL and bound values). Recent Hono releases mark `hono/bun` deprecated in favour of the `@hono/bun` package with the same `upgradeWebSocket` and `websocket` exports; import from whichever the project's Hono version uses.
 
 Other stacks: Node uses `ws` with `verifyClient` for the origin and session check and `maxPayload`; Socket.IO only where the project already runs it, with the same checks in its middleware.
 
@@ -116,7 +123,7 @@ Other stacks: Node uses `ws` with `verifyClient` for the origin and session chec
 
 - [ ] `[M]` An upgrade with a foreign `Origin` returns 403; without a session, 401.
 - [ ] `[M]` A 100 KB message closes the socket with 1009; a malformed message gets `VALIDATION_FAILED`.
-- [ ] `[M]` `Join` with another tenant's document returns `NOT_FOUND` and later `Edit`s for it are refused.
+- [ ] `[M]` `Join` with another tenant's document returns `DOCUMENT_NOT_FOUND` and later `Edit`s for it are refused.
 - [ ] `[S]` Revoking the session closes the socket with 4401 within 60 s.
 - [ ] `[S]` Resending an edit with the same `ClientMessageId` after reconnect applies it once.
 

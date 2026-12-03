@@ -66,8 +66,8 @@ const OrderFields = {
 type TOrderField = keyof typeof OrderFields
 
 export function ParseFields(Raw: string | undefined, Perms: Set<string>): TOrderField[] {
-  if (Raw === undefined) return Object.keys(OrderFields).filter((F) => !("Permission" in OrderFields[F as TOrderField])) as TOrderField[]
-  const Names = [...new Set(Raw.slice(0, 2000).split(",").map((N) => N.trim()))]
+  if (Raw === undefined) return (Object.keys(OrderFields) as TOrderField[]).filter((F) => { const S = OrderFields[F]; return !("Permission" in S) || Perms.has(S.Permission) })
+  const Names = Raw.length > 2000 ? [] : [...new Set(Raw.split(",").map((N) => N.trim()))]
   if (Names.length === 0 || Names.length > 30 || Names.some((N) => N.length === 0 || N.length > 50)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Fields", Code: "invalid" }])
   Names.forEach((N, Index) => {
     if (!Object.hasOwn(OrderFields, N)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Fields", Code: "unknown_field", Params: { Index } }])
@@ -86,7 +86,7 @@ export async function ListOrdersProjected(Fields: TOrderField[], Limit: number) 
 }
 ```
 
-`Object.hasOwn` keeps `__proto__` and `constructor` out. The default projection (no `Fields`) is every field the caller could see before the parameter existed; a permission-gated field is only returned when asked for. The cache key and `ETag` use `Fields.join(",")` after the sort. Cursor pagination is left out for brevity (`backend/api/pagination.md`).
+`Object.hasOwn` keeps `__proto__` and `constructor` out. The default projection (no `Fields`) is every field the caller could see before the parameter existed, permission-gated ones included when the caller holds the permission. A `Fields` value over 2,000 characters is `400`, never truncated. The cache key and `ETag` use `Fields.join(",")` after the sort. Cursor pagination is left out for brevity (`backend/api/pagination.md`).
 
 Other stacks: JSON:API `fields[type]=` is the same idea; Prisma builds `select` from the same allow-list.
 

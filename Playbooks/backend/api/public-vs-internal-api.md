@@ -50,7 +50,7 @@
 | An internal field is renamed for the new web screen | Partners unaffected: their mapper reads the service result, not the internal response |
 | An admin route is accidentally registered under the public router | The route-inventory test fails in CI |
 | Partner sends `X-Tenant-Id: <another tenant>` | Ignored; the key's tenant is used |
-| Data at 100×: one partner pulls 1M orders at 50 requests/s while the app serves 300 users | Per-key limit and keyset pages (`backend/api/pagination.md`, `backend/api/delta-sync-endpoints.md`); separate rate-limit buckets; at Advanced a separate process keeps app p95 unchanged |
+| Data at 100×: one partner pulls 1M orders at 50 requests/s while the app serves 300 users | `RateLimit.PublicKey` per key (default 600/min, `429 RATE_LIMITED` with `Retry-After`), keyset pages of at most 100 on `("TenantId", "CreatedAt", "Id")` (`backend/api/pagination.md`, `backend/api/delta-sync-endpoints.md`); app users sit in other buckets; at Advanced a separate process keeps app p95 unchanged |
 | Twice / parallel: partner retries `POST /public/v1/orders` after a timeout | Same `Idempotency-Key` → the first response replayed; one order |
 
 ## Example — Standard, Bun + Hono

@@ -20,8 +20,8 @@
 - One route per intent, named with a business verb in kebab case: `/invoices/:Id/void`, `/orders/:Id/mark-delivered`; never `/invoices/:Id/status` with a free `Status` value, never `/doVoid`.
 - Each action has its own permission (`Invoices.Void`), narrower than `Invoices.Edit` (`backend/auth/rbac.md`).
 - The body holds only the action's inputs (`Reason` 3–500 characters, `DeliveredAt` within the allowed range), validated by its own Zod schema.
-- The state check is in the `UPDATE`'s `WHERE`, with the tenant filter; no row back → load the current row: missing or another tenant's → `404 <ENTITY>_NOT_FOUND`; already in the target status → `200` with it and no new history or job; else `409 INVALID_TRANSITION { Current, Requested }`.
-- External effects (email, SMS, provider calls, webhooks) are queued with `Enqueue(Tx, TenantId, Job)` in the transaction and run after commit (`backend/reliability/background-jobs.md`); no network call inside the transaction.
+- The state check is in the `UPDATE`'s `WHERE`, with the tenant filter, through the one `Transition()` of `backend/workflows/state-machines.md` (history in `StatusHistory`); no row back → load the current row: missing or another tenant's → `404`, the same body as a random id; already in the target status → `200` with it and no new history or job; else `409 INVALID_TRANSITION { Current, Requested }`.
+- External effects (email, SMS, provider calls, webhooks) are queued with `EnqueueMany(Tx, TenantId, Jobs)` (or `Enqueue`) in the transaction and run after commit (`backend/reliability/background-jobs.md`); no network call inside the transaction.
 
 ### Standard — adds
 
@@ -44,14 +44,14 @@
 | Void an invoice that is already `Paid` | `409 INVALID_TRANSITION { Current: "Paid", Requested: "Void" }`; nothing written |
 | Two managers press "approve" at the same moment | The guarded update matches once and writes one history row; the other finds `Approved` already and gets `200` with the record, no second history row or job |
 | Double click on "send invoice" with the same `Idempotency-Key` | One email job; the second request replays the first response |
-| Attacker: `POST /invoices/<another tenant's id>/void` | `404 INVOICE_NOT_FOUND`, identical to a random id |
+| Attacker: `POST /invoices/<another tenant's id>/void` | `404`, byte-for-byte the body of a random id; nothing written |
 | Cashier without `Invoices.Void` | `403 FORBIDDEN` before any query |
 | `Reason` of 10,000 characters, or empty | `400 VALIDATION_FAILED` with `Details` on `Reason` |
 | Void an e-invoice already submitted to the tax authority | Status moves to `VoidPending` and a job sends the cancellation; the final status follows the authority's answer, never assumed |
 | The email provider is down after the action committed | The action stays done; the outbox job retries the email (`backend/reliability/retries-dead-letters.md`) |
 | Quote says 1,500.00 EGP, a price changed before save | Save recomputes 1,550.00; with `ExpectedTotalMinor: "150000"` it answers `409 PRICE_CHANGED` with the new totals |
 | Data at 100×: 5M invoices, 50 actions/s | Each action is one primary-key `UPDATE` with the tenant filter plus one history insert and one outbox insert; cost does not grow with the table |
-| Twice / parallel: the same void retried after a timeout without an idempotency key | The invoice is already `Void`: `200` with the record, no second history row, no second `invoice.voided` job (the outbox `DedupeKey` also blocks it) |
+| Twice / parallel: the same void retried after a timeout without an idempotency key | The invoice is already `Void`: `200` with the record, no second `StatusHistory` row, no second `Invoices.SendVoidNotice` job (its `DedupeKey` also blocks it) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,25 +64,16 @@ InvoicesRoutes.post("/:Id/void", Auth, Require("Invoices.Void"), Idempotent,
 
 export async function VoidInvoice(User: TUser, Id: string, Reason: string) {
   return db.transaction(async (Tx) => {
-    const [Row] = await Tx.update(Invoices)
-      .set({ Status: "Void", VoidReason: Reason, VoidedAt: sql`now()`, Version: sql`${Invoices.Version} + 1` })
-      .where(and(eq(Invoices.TenantId, User.TenantId), eq(Invoices.Id, Id), inArray(Invoices.Status, ["Draft", "Issued"])))
-      .returning()
-    if (!Row) {
-      const [Current] = await Tx.select().from(Invoices)
-        .where(and(eq(Invoices.TenantId, User.TenantId), eq(Invoices.Id, Id)))
-      if (!Current) throw new AppError("INVOICE_NOT_FOUND", 404)
-      if (Current.Status === "Void") return InvoiceResponse.parse(Current)
-      throw new AppError("INVALID_TRANSITION", 409, { Current: Current.Status, Requested: "Void" })
-    }
-    await Tx.insert(InvoiceHistory).values({ TenantId: User.TenantId, InvoiceId: Id, ActorId: User.Id, ToStatus: "Void", Reason })
-    await Enqueue(Tx, User.TenantId, { Topic: "invoice.voided", AggregateId: Id, DedupeKey: `invoice.voided:${Id}`, Payload: { InvoiceId: Id } })
+    const Actor = { TenantId: User.TenantId, UserId: User.Id, Role: User.Role, Type: "User" as const }
+    const { Changed } = await Transition(Tx, InvoiceMachine, Actor, Id, "Void", Reason)
+    if (Changed) await EnqueueMany(Tx, User.TenantId, [{ Name: "Invoices.SendVoidNotice", Data: { InvoiceId: Id }, DedupeKey: `Invoices.SendVoidNotice:${Id}` }])
+    const [Row] = await Tx.select().from(Invoices).where(and(eq(Invoices.TenantId, User.TenantId), eq(Invoices.Id, Id)))
     return InvoiceResponse.parse(Row)
   })
 }
 ```
 
-`InvoiceResponse` is the same schema the `GET` route uses. `Idempotent` is the middleware from `backend/reliability/idempotency.md`; `Require` is from `backend/auth/rbac.md`. Allowed source states come from the entity's transition map in `backend/workflows/state-machines.md`; they are inlined here for brevity. The history insert and the outbox row commit with the status change or not at all.
+`Transition` and `InvoiceMachine` (the transition map) are from `backend/workflows/state-machines.md`: one statement locks the row in an allowed source state, updates it and writes the `StatusHistory` row with `FromStatus`; no row back → `404` for a missing or foreign id, `Changed: false` when it is already `Void`, else `409 INVALID_TRANSITION`. The job is queued only when `Changed` is true, and its `DedupeKey` stops a second one. `InvoiceResponse` is the same schema the `GET` route uses. `Idempotent` is the middleware from `backend/reliability/idempotency.md`; `Require` is from `backend/auth/rbac.md`. The history row and the outbox row commit with the status change or not at all.
 
 Other stacks: tRPC names procedures `invoices.void` with the same guarded service; Laravel uses invokable controllers per action with the same conditional update.
 
@@ -97,7 +88,7 @@ Other stacks: tRPC names procedures `invoices.void` with the same guarded servic
 ## Pitfalls
 
 - **`PATCH { Status }` for every transition** → any editor can jump states, no per-action permission → one route per action.
-- **Read the status, check in JS, then update** → two approvals both write history and send two emails → guarded `UPDATE … WHERE "Status" IN (…)`.
+- **Read the status, check in JS, then update** → two approvals both write history and send two emails → `Transition()`'s guarded `UPDATE … WHERE "Status" IN (…)`.
 - **Sending the email inside the transaction** → email sent for a rolled-back action, or a held lock while SMTP hangs → outbox after commit.
 - **Trusting totals from the preview at save** → stale prices saved → recompute, compare `ExpectedTotalMinor`.
 

@@ -2,7 +2,7 @@
 
 - **Situation:** a search box in the app header that finds customers, orders, invoices and products at once; "typing the order number should open the order"; "the cashier sees invoices in search results"; "global search is slow because products are huge"; a phone number pasted into search.
 - **Skip when:** search inside one list or entity (matching, Arabic folding, indexes, ranking): `backend/data/search.md`. Typing behaviour on the client: `frontend/search-as-you-type.md`. Pickers in forms: `backend/api/autocomplete-lookups.md`.
-- **Decision:** one `POST /search` with `{ Q, Types? }` (the term never goes in the URL, so phones and names stay out of access logs and browser history) first tries exact identifiers (order or invoice number, phone, SKU or barcode) through unique indexes and returns that single hit; otherwise it runs each entity's own search function, only for the types the caller may view, at most 3 at a time, each in its own transaction with an 800 ms `statement_timeout`, 5 results per type, and returns summaries `{ Type, Id, Label, Sublabel }`; a type that times out is reported in `TimedOut` while the others are returned. Limits, route and shape are defaults when the project has none; the per-type permission, tenant and scope filters and edge validation are absolute.
+- **Decision:** one `POST /search` with `{ Q, Types? }` (the term never goes in the URL, so phones and names stay out of access logs and browser history) first tries exact identifiers (order or invoice number, phone, SKU or barcode) through their indexes and returns only those hits (one order, or the customers sharing a phone); otherwise it runs each entity's own search function, only for the types the caller may view, at most 3 at a time, each in its own transaction with an 800 ms `statement_timeout`, 5 results per type, and returns summaries `{ Type, Id, Label, Sublabel }`; a type that times out is reported in `TimedOut` while the others are returned. Limits, route and shape are defaults when the project has none; the per-type permission, tenant and scope filters and edge validation are absolute.
 
 ## Levels
 
@@ -40,7 +40,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `Q = "ORD-2026-000123"` | One hit from the unique index on `("TenantId", "Number")`; no fuzzy query runs |
-| `Q = "٠١٠١٢٣٤٥٦٧٨"` (Arabic digits) | Normalised to `+201012345678`; the customer with that phone is the single hit |
+| `Q = "٠١٠١٢٣٤٥٦٧٨"` (Arabic digits) | Normalised to `+201012345678`; the customers with that phone (contact phones may repeat) are the only hits, by the index `("TenantId", "Phone")` |
 | Attacker: another tenant's order number | No hit, identical to a number that does not exist; timing is one index probe either way |
 | Cashier without `Invoices.View`, no `Types` | Invoices are not queried; results cover the permitted types only |
 | Cashier sends `Types: ["Invoices"]` | `403 FORBIDDEN`; nothing queried |
@@ -79,8 +79,8 @@ export async function GlobalSearch(User: TUser, Q: string, Asked?: TSearchType[]
   const Allowed = SearchTypes.filter((T) => User.Permissions.has(Providers[T].Permission))
   if (Asked?.some((T) => !Allowed.includes(T))) throw new AppError("FORBIDDEN", 403)
   const Types = Asked ?? Allowed
-  const Exact = await FindExact(User, Q, Types)
-  if (Exact) return { Groups: [{ Type: Exact.Type, Items: [Exact], More: false }], Partial: false, TimedOut: [] }
+  const Exact = await FindExact(User, Q, Types, 6)
+  if (Exact.length > 0) return { Groups: [{ Type: Exact[0].Type, Items: Exact.slice(0, 5), More: Exact.length > 5 }], Partial: false, TimedOut: [] }
   const ByType = new Map<TSearchType, THit[]>()
   const TimedOut: TSearchType[] = []
   await RunLimited(Types, 3, async (T) => {
@@ -99,7 +99,7 @@ export async function GlobalSearch(User: TUser, Q: string, Asked?: TSearchType[]
 }
 ```
 
-Drizzle 0.44+ wraps driver errors in `DrizzleQueryError` with the Postgres error as `cause`, hence `PgCode`. `FindExact` checks the patterns in order and runs only the lookups for types in `Types`, each through the same scoped function as the type's detail endpoint. The `Search…Hits` functions are each entity's search from `backend/data/search.md`, returning summaries and taking the transaction so the timeout applies. The route is `SearchRoutes.post("/", Auth, RateLimit("Search", (c) => c.get("User").Id), zValidator("json", SearchBody), …)` with `RateLimit.Search` (30 per 10 s) in `SystemSettings`.
+Drizzle 0.44+ wraps driver errors in `DrizzleQueryError` with the Postgres error as `cause`, hence `PgCode`. `FindExact` checks the patterns in order, returns the hits of the first one that matches (at most 6, else `[]`) and runs only the lookups for types in `Types`, each through the same scoped function as the type's detail endpoint. The `Search…Hits` functions are each entity's search from `backend/data/search.md`, returning summaries and taking the transaction so the timeout applies. The route is `SearchRoutes.post("/", Auth, RateLimit("Search", (c) => c.get("User").Id), zValidator("json", SearchBody), …)` with `RateLimit.Search` (30 per 10 s) in `SystemSettings`.
 
 Other stacks: the same shape with Laravel or Prisma; Meilisearch multi-search replaces the fan-out at the Advanced level.
 

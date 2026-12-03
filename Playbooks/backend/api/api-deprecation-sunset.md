@@ -44,11 +44,13 @@
 | Security fix forces removal before the announced date | `410` at once, an email explains the reason; the only case where the date moves earlier |
 | Mobile build 3.2 still calls the route and cannot be updated in time | `App.MinVersion` raised before the sunset; users see the upgrade screen (`426`), not a broken screen (`410`) |
 | Anonymous caller (no key, no app headers) | Counted under `anon`; no IP address stored for this purpose |
+| App 3.2 used by tenants A and B | Two rows, one per tenant (the key includes `TenantId`, `NULLS NOT DISTINCT`); each tenant's admins are told about their own usage only |
+| The flush insert fails (database restart) | The counts go back into the in-memory map and are retried next minute; a route never looks unused because a flush failed |
 | `Sunset` written as `2027-06-30` or a Cairo time | Sent as `Wed, 30 Jun 2027 23:59:59 GMT`; the stored value is UTC |
 | Attacker: tenant A calls `GET /api-usage/deprecated?TenantId=B` | The parameter is ignored; the report reads the caller's tenant only |
 | Route deleted, then a forgotten cron job calls it | During the grace period `410` with the replacement; after it a plain `404` |
-| Data at 100×: 5,000 calls/s on a deprecated route across 4 instances | One in-memory counter per (route, client, day) per instance; each instance flushes one upsert per minute; no write on the request path |
-| Twice / parallel: two instances flush the same (route, client, day) at once | `ON CONFLICT … DO UPDATE SET "Count" = "Count" + excluded."Count"` adds both; no lost counts |
+| Data at 100×: 5,000 calls/s on a deprecated route across 4 instances | One in-memory counter per (route, client, tenant, day) per instance; each instance flushes one upsert per minute in chunks of 1,000 rows; no write on the request path |
+| Twice / parallel: two instances flush the same (route, client, tenant, day) at once | `ON CONFLICT … DO UPDATE SET "Count" = "Count" + excluded."Count"` adds both; no lost counts |
 | Deprecating an enum value or error code instead of a route | Handled as a contract change: `backend/api/enum-status-evolution.md` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,7 +62,7 @@ export const DeprecatedUsage = pgTable("DeprecatedUsage", {
   Day: text("Day").notNull(),
   TenantId: uuid("TenantId"),
   Count: bigint("Count", { mode: "number" }).notNull(),
-}, (T) => [primaryKey({ columns: [T.Route, T.ClientKey, T.Day] })])
+}, (T) => [unique("DeprecatedUsageKey").on(T.Route, T.ClientKey, T.Day, T.TenantId).nullsNotDistinct()])
 
 const Pending = new Map<string, { Route: string; ClientKey: string; Day: string; TenantId: string | null; Count: number }>()
 
@@ -83,7 +85,7 @@ export const Deprecated = (P: { Since: string; Sunset: string; DocsUrl: string }
   const { ClientKey, TenantId } = ClientOf(c)
   const Route = routePath(c, -1)
   const Day = new Date().toISOString().slice(0, 10)
-  const MapKey = `${Route}|${ClientKey}|${Day}`
+  const MapKey = `${Route}|${ClientKey}|${Day}|${TenantId}`
   const Row = Pending.get(MapKey) ?? { Route, ClientKey, Day, TenantId, Count: 0 }
   Row.Count += 1
   Pending.set(MapKey, Row)
@@ -97,10 +99,22 @@ export async function FlushDeprecatedUsage() {
   if (Pending.size === 0) return
   const Rows = [...Pending.values()]
   Pending.clear()
-  await db.insert(DeprecatedUsage).values(Rows).onConflictDoUpdate({
-    target: [DeprecatedUsage.Route, DeprecatedUsage.ClientKey, DeprecatedUsage.Day],
-    set: { Count: sql`${DeprecatedUsage.Count} + excluded."Count"` },
-  })
+  try {
+    for (let I = 0; I < Rows.length; I += 1_000) {
+      await db.insert(DeprecatedUsage).values(Rows.slice(I, I + 1_000)).onConflictDoUpdate({
+        target: [DeprecatedUsage.Route, DeprecatedUsage.ClientKey, DeprecatedUsage.Day, DeprecatedUsage.TenantId],
+        set: { Count: sql`${DeprecatedUsage.Count} + excluded."Count"` },
+      })
+    }
+  } catch (Err) {
+    for (const Row of Rows) {
+      const MapKey = `${Row.Route}|${Row.ClientKey}|${Row.Day}|${Row.TenantId}`
+      const Current = Pending.get(MapKey)
+      if (Current) Current.Count += Row.Count
+      else Pending.set(MapKey, Row)
+    }
+    throw Err
+  }
 }
 ```
 
