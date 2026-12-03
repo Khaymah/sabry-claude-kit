@@ -1,0 +1,289 @@
+{
+ "files": [
+  {
+   "path": "domains/logistics/delivery-attempts-rescheduling.md",
+   "lines": 116,
+   "keywords": [
+    "failed delivery attempt",
+    "reschedule delivery",
+    "customer not answering",
+    "max delivery attempts",
+    "return to origin rto",
+    "ndr follow up",
+    "re-attempt next day",
+    "fake delivery attempt",
+    "العميل مش بيرد",
+    "تاجيل الشحنه",
+    "محاولات التسليم",
+    "الشحنه رجعت"
+   ],
+   "situation": "Failed delivery attempts, customer reschedules to another day, how many attempts before returning to the merchant, fake attempts"
+  },
+  {
+   "path": "domains/logistics/hubs-line-haul-manifests.md",
+   "lines": 109,
+   "keywords": [
+    "sorting hub",
+    "line haul",
+    "trip manifest",
+    "bag seal",
+    "hub scan in scan out",
+    "missing parcels on arrival",
+    "parcel custody",
+    "missort",
+    "المانيفست",
+    "الشحنه ضاعت بين الفروع",
+    "تسليم واستلام بين الهبات",
+    "سكان الشحنات"
+   ],
+   "situation": "Moving parcels between hubs and cities, bags and seals, manifests, missing or extra parcels on arrival, who holds the parcel now"
+  },
+  {
+   "path": "domains/logistics/volumetric-weight-pricing.md",
+   "lines": 109,
+   "keywords": [
+    "volumetric weight",
+    "dimensional weight",
+    "chargeable weight",
+    "volumetric divisor",
+    "re-weigh at hub",
+    "weight adjustment charge",
+    "dimension scanner",
+    "multi-piece shipment",
+    "الوزن الحجمي",
+    "فرق الوزن",
+    "اعاده وزن الشحنه"
+   ],
+   "situation": "Chargeable weight from dimensions, re-weighing at the hub and weight adjustment charges to merchants"
+  },
+  {
+   "path": "domains/logistics/driver-cash-wallets.md",
+   "lines": 108,
+   "keywords": [
+    "driver cash limit",
+    "driver owes cash",
+    "netting earnings against cash",
+    "gig driver wallet",
+    "rider pays restaurant cash",
+    "driver deposit fawry",
+    "driver negative balance",
+    "cash orders blocked",
+    "رصيد المندوب بالسالب",
+    "حد الكاش للمندوب",
+    "تسويه حساب السواق",
+    "المندوب مش بيستلم كاش"
+   ],
+   "situation": "Gig drivers keep cash and earn per trip: cash limit, daily netting, deposits by Fawry or InstaPay"
+  },
+  {
+   "path": "domains/logistics/route-optimisation.md",
+   "lines": 118,
+   "keywords": [
+    "route optimisation",
+    "route optimization",
+    "vehicle routing problem",
+    "vrp solver",
+    "vroom osrm",
+    "multi-drop route",
+    "stop sequencing",
+    "optimise driver routes",
+    "time windows capacity routing",
+    "خط سير المناديب",
+    "ترتيب العناوين",
+    "توزيع الشحنات علي المناديب"
+   ],
+   "situation": "Optimising drivers' multi-stop routes with capacities, time windows and cash limits, then publishing them as assignments"
+  },
+  {
+   "path": "domains/logistics/delivery-time-slots.md",
+   "lines": 112,
+   "keywords": [
+    "delivery time slot",
+    "delivery window",
+    "slot capacity",
+    "same-day cutoff",
+    "hold slot at checkout",
+    "slot full",
+    "grocery delivery slots",
+    "iftar delivery slot",
+    "ميعاد التوصيل",
+    "المعاد اتملي",
+    "التوصيل في نفس اليوم"
+   ],
+   "situation": "Customer picks a delivery window at checkout, slot capacity per area, cut-off times, slots filling up"
+  },
+  {
+   "path": "domains/logistics/pickup-points-lockers.md",
+   "lines": 101,
+   "keywords": [
+    "parcel locker",
+    "pickup point",
+    "locker compartment",
+    "pickup code",
+    "collect from locker",
+    "uncollected parcel",
+    "locker full",
+    "click and collect point",
+    "نقطه استلام",
+    "لوكر الشحنات",
+    "كود الاستلام"
+   ],
+   "situation": "Delivering to pickup points or parcel lockers, compartment sizes, pickup codes, uncollected parcels"
+  },
+  {
+   "path": "domains/logistics/shipment-insurance-claims.md",
+   "lines": 105,
+   "keywords": [
+    "shipment insurance",
+    "declared value",
+    "lost parcel claim",
+    "damaged parcel claim",
+    "compensation cap",
+    "claim window",
+    "courier liability",
+    "found after claim paid",
+    "تعويض الشحنه",
+    "الشحنه اتكسرت",
+    "الشحنه ضاعت مين يدفع",
+    "تامين الشحنات"
+   ],
+   "situation": "Declared value and insurance fee, lost or damaged parcel claims, compensation caps and deadlines"
+  },
+  {
+   "path": "domains/logistics/bulk-shipment-upload.md",
+   "lines": 121,
+   "keywords": [
+    "bulk shipment upload",
+    "upload shipments excel",
+    "shipments csv import",
+    "merchant bulk orders",
+    "area matching import",
+    "duplicate merchant reference",
+    "batch awb labels",
+    "رفع شحنات من اكسل",
+    "شيت الشحنات",
+    "رفع اوردرات كتير"
+   ],
+   "situation": "Merchants upload an Excel or CSV of many shipments: area and phone normalisation, duplicates, batch pricing"
+  },
+  {
+   "path": "domains/logistics/courier-performance-kpis.md",
+   "lines": 112,
+   "keywords": [
+    "delivery success rate",
+    "first attempt delivery rate",
+    "fadr",
+    "on-time delivery rate",
+    "rto rate",
+    "driver scorecard",
+    "courier kpis",
+    "hub dwell time",
+    "نسبه التسليم",
+    "تقييم المناديب",
+    "اداء المندوب",
+    "نسبه المرتجع"
+   ],
+   "situation": "Delivery success, first-attempt and on-time rates, RTO rate, driver scorecards and rankings"
+  },
+  {
+   "path": "domains/logistics/ride-hailing-dispatch.md",
+   "lines": 113,
+   "keywords": [
+    "ride hailing",
+    "ride-hailing dispatch",
+    "match nearest driver",
+    "driver offer timeout",
+    "surge pricing",
+    "upfront fare",
+    "rider cancellation fee",
+    "no-show fee",
+    "dispatch fairness",
+    "تطبيق توصيل ركاب",
+    "زي اوبر",
+    "اقرب سواق"
+   ],
+   "situation": "Ride-hailing: matching riders to the nearest driver, offers that expire, surge, upfront fares, cancellation fees"
+  },
+  {
+   "path": "domains/logistics/food-delivery-dispatch.md",
+   "lines": 104,
+   "keywords": [
+    "food delivery dispatch",
+    "rider waiting at restaurant",
+    "order ready time",
+    "prep time estimate",
+    "batch two orders",
+    "food got cold",
+    "iftar rush delivery",
+    "restaurant delivery riders",
+    "الطيار وصل والاكل مش جاهز",
+    "توصيل اكل",
+    "طيارين المطعم"
+   ],
+   "situation": "Dispatching riders for restaurant orders timed to the kitchen, batching, waits at the restaurant, iftar rush"
+  },
+  {
+   "path": "domains/logistics/cold-chain.md",
+   "lines": 105,
+   "keywords": [
+    "cold chain",
+    "temperature logger",
+    "temperature excursion",
+    "chilled 2-8",
+    "frozen delivery",
+    "vaccine delivery",
+    "pharma transport",
+    "quality hold release",
+    "سلسله التبريد",
+    "توصيل ادويه مبرده",
+    "درجه حراره الشحنه"
+   ],
+   "situation": "Delivering medicines or chilled and frozen goods: temperature loggers, excursions, quality hold and release"
+  },
+  {
+   "path": "domains/logistics/freight-forwarding.md",
+   "lines": 109,
+   "keywords": [
+    "freight forwarding",
+    "fcl lcl",
+    "air freight chargeable weight",
+    "bill of lading hbl mbl",
+    "container number check digit",
+    "demurrage detention",
+    "job profit cost sheet",
+    "shipping line invoice",
+    "شحن بحري",
+    "شركه شحن دولي",
+    "فاتوره الخط الملاحي",
+    "الارضيات والغرامات"
+   ],
+   "situation": "Freight forwarder jobs: sea and air shipments, HBL/MBL, demurrage, buy and sell lines and real job profit"
+  },
+  {
+   "path": "domains/logistics/international-customs.md",
+   "lines": 112,
+   "keywords": [
+    "customs clearance",
+    "customs broker",
+    "hs code",
+    "commercial invoice",
+    "aci acid nafeza",
+    "customs hold",
+    "duties ddp dap",
+    "import permit restricted items",
+    "مخلص جمركي",
+    "الشحنه واقفه في الجمارك",
+    "الافراج الجمركي",
+    "نافذه"
+   ],
+   "situation": "International shipments through Egyptian customs: HS codes, documents, ACID, holds, duties and release before delivery"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Existing files disagree on the pre-assignment status: tracking-status.md uses Created/Assigned while delivery-assignment.md guards on Status = 'Unassigned'. My files follow delivery-assignment (Unassigned) for assignment and tracking-status for transitions; worth one reconciliation pass.",
+  "Re-attempt by another driver: I let the hub scan end the assignment and re-assign a Failed delivery with a guarded update on Status = 'Failed' AND DriverId IS NULL (status stays Failed until OutForDelivery), instead of adding a status. Also added reasons NotAttempted, CustomerRescheduled, NotCollected, QualityRejected to proof-of-delivery's list.",
+  "ReturnedToHub after max attempts is set at the hub scan (ReturnDue flag), slightly more precise than proof-of-delivery's 'moves to ReturnedToHub'; food deliveries use ReturnedToHub as the terminal non-delivered state although food never reaches a hub.",
+  "Regulatory facts written as confirm-with-broker/lawyer/pharmacist: ACI/ACID scope (sea since 2021, air unclear), NTRA/EDA/NFSA permits, ride-hailing regulation, licensed-insurer requirement for 'insurance', cold-chain record retention, volumetric divisors (5000/6000)."
+ ]
+}
