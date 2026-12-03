@@ -1,0 +1,119 @@
+{
+ "changed": [
+  "frontend/route-protection-middleware.md",
+  "frontend/nextjs-app-router-structure.md",
+  "frontend/error-boundaries.md",
+  "frontend/modals-dialogs.md",
+  "frontend/toasts-feedback.md",
+  "frontend/navigation-shell.md",
+  "frontend/command-palette.md",
+  "frontend/phone-input.md",
+  "frontend/address-forms.md",
+  "frontend/rich-text-editor.md",
+  "frontend/file-previewers.md",
+  "frontend/image-cropper-gallery.md",
+  "frontend/drag-and-drop.md"
+ ],
+ "fixes": [
+  {
+   "file": "frontend/route-protection-middleware.md",
+   "was": "PublicPaths without /api/auth: with an expired session JWT the POST /api/auth/refresh (and login) call got 401 from middleware, so refresh could never succeed",
+   "now": "/api/auth is public (rule, Decision, example, row); ran the proxy function under bun: refresh path 200, others 401/307"
+  },
+  {
+   "file": "frontend/route-protection-middleware.md",
+   "was": "401 code UNAUTHENTICATED; row promised a redirect to a refresh route handler the example never did; 'Edge by default before 15.5'",
+   "now": "401 AUTH_REQUIRED (backend/auth/rbac.md); expired-token page load row matches the example (login, optional RefreshOnce); middleware.ts Edge unless opted into Node (15.5+), proxy.ts Node only (Next 16.5 docs)"
+  },
+  {
+   "file": "frontend/error-boundaries.md",
+   "was": "Retry only via Router.refresh()+reset(); error typed Error; boundary reported every error although the rule says server errors are reported once in onRequestError",
+   "now": "Next 16.3+ retry prop (16.2 unstable_retry, older refresh+reset); error is unknown and narrowed for digest; client reports only digest-less errors; widget resetKeys include TenantId as the rule says"
+  },
+  {
+   "file": "frontend/rich-text-editor.md",
+   "was": "Toolbar aria-pressed read editor.isActive in render (stale in TipTap 3, which no longer re-renders per transaction); Link added beside StarterKit (duplicate in v3); cancelling the link prompt removed the link and a javascript: URL silently unlinked",
+   "now": "TipTap 3 example (StarterKit link config, CharacterCount from @tiptap/extensions, useEditorState); prompt cancel = no-op, empty = unlink, refused scheme = error; data-URL row matches a schema without Image"
+  },
+  {
+   "file": "frontend/file-previewers.md",
+   "was": "isEvalSupported:false required on every version (removed in pdfjs-dist 6.x; react-pdf 11 ships 6.5); ReadTextHead downloaded a whole file when a 200 had no Content-Length",
+   "now": "4.2.67+ always, isEvalSupported only on 4.x/5.x (checked 4.10.38, 5.4.296, 6.5.438); missing Content-Length on a non-206 is refused; ran ReadTextHead against a bun server (UTF-8 cut, windows-1256 fallback, no-range refusal)"
+  },
+  {
+   "file": "frontend/phone-input.md",
+   "was": "Rows said the client rejects the old 10-digit mobile and a +966 number; libphonenumber-js/min accepts both",
+   "now": "Egypt-only schema adds a parsed-country refine (PHONE_COUNTRY_NOT_ALLOWED); old 10-digit row says /min passes it and the server /max answers 400 PHONE_INVALID (ran all edge inputs under bun)"
+  },
+  {
+   "file": "frontend/modals-dialogs.md",
+   "was": "Double-submit guard read Save.isPending state inside handleSubmit (a second submit in the same tick still saw false)",
+   "now": "useRef in-flight guard released in onSettled; bg-background instead of bg-white"
+  },
+  {
+   "file": "frontend/nextjs-app-router-structure.md",
+   "was": "Row claimed the env schema rejects NEXT_PUBLIC_ secrets (example cannot); env 'validated at startup'; nothing about next.config env",
+   "now": "next.config env inlines every entry (Next docs) added to the rule and row; CI grep of .next/static is the control; env throws on first import"
+  },
+  {
+   "file": "frontend/drag-and-drop.md",
+   "was": "Move body {ItemId, ListId, AfterId} to /api/list-items/move; From -1 not guarded",
+   "now": "POST …/{ItemId}/move with {ListId, AfterId} as manual-ordering-positions.md; From < 0 guarded"
+  },
+  {
+   "file": "frontend/image-cropper-gallery.md",
+   "was": "createImageBitmap resize options (Safari support uncertain); gallery cap race not covered",
+   "now": "draw the decoded <img> scaled onto a ≤2048 px canvas; cap counted under the product row lock"
+  },
+  {
+   "file": "frontend/navigation-shell.md",
+   "was": "switcher attacker row bare 404; twice row claimed the router dedupes and shows pending",
+   "now": "404 TENANT_NOT_FOUND (multi-org-membership-switching.md); twice row states real behaviour"
+  },
+  {
+   "file": "frontend/command-palette.md",
+   "was": "over-long term only capped on the client",
+   "now": "server schema answers 400 VALIDATION_FAILED"
+  },
+  {
+   "file": "frontend/address-forms.md",
+   "was": "cross-governorate CityId rejected 'through the composite key'",
+   "now": "server check answers 400 VALIDATION_FAILED on CityId before insert; FK is the backstop"
+  },
+  {
+   "file": "frontend/toasts-feedback.md",
+   "was": "FlashToast used useEffect/usePathname without imports",
+   "now": "imports added; all three blocks typecheck"
+  }
+ ],
+ "ran": [
+  "tsc 7.0.2 strict typecheck of every TSX/TS example in all 15 files except nextjs-app-router-structure GetOrder (Drizzle) and address-forms AddressFields (many project stubs), against next 16.5, react 19.3, jose 6.2, cmdk 1.1.1, sonner 2.0.8, react-day-picker 10.0.2, date-fns 4.4, @tiptap/* 3.35.1, react-pdf 11.1.0, react-easy-crop 6.2.5, @dnd-kit/core 6.3.1 + sortable 10, @tanstack/react-query 5.108, react-error-boundary 6.1.6, react-hook-form, @radix-ui/react-dialog, zod 4.6.7",
+  "bun: route-protection proxy() with NextRequest (anonymous page/API, /api/auth, /login-admin, signed-in /login, expired, alg none, x-tenant-id stripping)",
+  "bun: ParseMinor + forms.md ArabicToAscii on 15 inputs; phone CleanPhone/EgyptPhoneField with libphonenumber-js 1.13.18 min and max; date-fns parse of 31/02 and toISOString off-by-one under TZ=Africa/Cairo and America/New_York; ReadTextHead against a Bun.serve range server; @tiptap/html generateHTML under node",
+  "npm audit advisory ranges: GHSA-wgrm-67xf-hhpq (pdfjs-dist <=4.1.392) and GHSA-f82v-jwr5-mffw (next 15.2.3 / 14.2.25 / 13.5.9)",
+  "Not run: no SQL in these files; nothing run in a real browser (EXIF drawImage orientation, iOS canvas limit, Radix focus, cmdk Arabic layout)"
+ ],
+ "outside": [
+  "backend/data/soft-delete.md: toasts-feedback.md assumes restore of an already-restored row answers success (idempotent Undo); soft-delete.md only defines the 409 on unique clash: state the idempotent restore",
+  "frontend/server-actions-rsc.md and mobile/kiosk-tablets.md use UNAUTHENTICATED while backend/auth/rbac.md and api-keys.md use 401 AUTH_REQUIRED: pick one in error-format.md (route-protection-middleware now uses AUTH_REQUIRED for API 401s and keeps the server-action result code UNAUTHENTICATED)",
+  "frontend/auth-ui.md: its middleware sample has no public /api/auth, so RefreshOnce gets 401 once the session cookie expires; add /api/auth to its PublicPaths",
+  "backend/data/manual-ordering-positions.md: no route shape in an example; drag-and-drop now assumes POST …/{ItemId}/move with { ListId, AfterId }",
+  "domains/egypt/phone-numbers.md: no error code for a foreign number in an Egypt-only field; phone-input uses PHONE_COUNTRY_NOT_ALLOWED as the client message key",
+  "quality/TRAPS.md candidates: next.config env inlines into the client bundle; TipTap 3 useEditor no longer re-renders per transaction (isActive in render is stale); libphonenumber-js/min isValidPhoneNumber accepts old 10-digit Egyptian mobiles and any +country number even with default EG"
+ ],
+ "owner": [],
+ "routes": [
+  {
+   "path": "frontend/error-boundaries.md",
+   "keywords": [
+    "error.tsx retry prop"
+   ]
+  },
+  {
+   "path": "frontend/rich-text-editor.md",
+   "keywords": [
+    "tiptap toolbar not updating"
+   ]
+  }
+ ]
+}

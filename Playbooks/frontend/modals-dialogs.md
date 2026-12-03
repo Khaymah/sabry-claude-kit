@@ -61,6 +61,12 @@ export function EditCustomerDialog({ Open, OnOpenChange, Customer }: EditCustome
   const Form = useForm<UpdateCustomerInput>({ resolver: zodResolver(UpdateCustomerSchema), values: Customer })
   const [AskDiscard, SetAskDiscard] = useState(false)
   const Save = useMutation({ mutationFn: PatchCustomer, onSuccess: () => OnOpenChange(false) })
+  const InFlight = useRef(false)
+  const Submit = Form.handleSubmit((Values) => {
+    if (InFlight.current) return
+    InFlight.current = true
+    Save.mutate({ Id: Customer.Id, Version: Customer.Version, ...Values }, { onSettled: () => { InFlight.current = false } })
+  })
   const GuardClose = (Event: Event) => {
     if (!Form.formState.isDirty) return
     Event.preventDefault()
@@ -70,10 +76,10 @@ export function EditCustomerDialog({ Open, OnOpenChange, Customer }: EditCustome
     <Dialog open={Open} onOpenChange={(Next) => (Next || !Form.formState.isDirty ? OnOpenChange(Next) : SetAskDiscard(true))}>
       <DialogContent onEscapeKeyDown={GuardClose} onInteractOutside={GuardClose} className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>{Labels.EditCustomer}</DialogTitle>
-        <form onSubmit={Form.handleSubmit((Values) => !Save.isPending && Save.mutate({ Id: Customer.Id, Version: Customer.Version, ...Values }))}>
+        <form onSubmit={Submit}>
           {Save.isError && <p role="alert">{MessageFor(Save.error)}</p>}
           <CustomerFields Form={Form} />
-          <div className="sticky bottom-0 flex justify-end gap-3 bg-white pt-4">
+          <div className="sticky bottom-0 flex justify-end gap-3 bg-background pt-4">
             <button type="submit" disabled={Save.isPending} aria-busy={Save.isPending}>{Labels.Save}</button>
           </div>
         </form>
@@ -100,7 +106,7 @@ export default function OrderModal({ params }: { params: Promise<{ Id: string }>
 }
 ```
 
-The second file is `app/(app)/@modal/(.)orders/[Id]/page.tsx` (`use` unwraps the `params` Promise); `@modal/default.tsx` returns `null` and the `(app)/layout.tsx` renders `{modal}` next to `{children}`. `ConfirmDiscard` is an `AlertDialog` whose initial focus is Keep editing. Other stacks: React Aria `Modal`, Headless UI `Dialog`, or native `<dialog>` with `showModal()` give the same behaviour; Vue and Nuxt use a route query (`?Order=123`) for shareable modals.
+The second file is `app/(app)/@modal/(.)orders/[Id]/page.tsx` (`use` unwraps the `params` Promise); `@modal/default.tsx` returns `null` and the `(app)/layout.tsx` renders `{modal}` next to `{children}`. `ConfirmDiscard` is an `AlertDialog` whose initial focus is Keep editing. `InFlight` is a ref because `isPending` is state: a second submit in the same tick (Enter then click) would still see `false`. Other stacks: React Aria `Modal`, Headless UI `Dialog`, or native `<dialog>` with `showModal()` give the same behaviour; Vue and Nuxt use a route query (`?Order=123`) for shareable modals.
 
 ## Verify
 

@@ -42,9 +42,9 @@
 | Case | Expected behaviour |
 |---|---|
 | Paste from Word with fonts, colours and tables | Only allowed marks and nodes survive (bold, lists, paragraphs); fonts, colours and unsupported tables are dropped by the schema |
-| Paste or drop an image as a data URL | Refused with "upload images with the image button"; no base64 enters the JSON |
+| Paste or drop an image as a data URL | Without the Image node the schema drops it; with Image enabled, the paste and drop handler refuses `data:` sources with "upload images with the image button"; no base64 enters the JSON either way |
 | Link dialog given `javascript:alert(1)` or `//evil.com` | Rejected in the dialog; a crafted request with the same href is dropped by the server sanitiser |
-| Attacker posts JSON with an `iframe` node, 500-level nesting or 2 MB of text to the API | `400 VALIDATION_FAILED` from the JSON schema before rendering; nothing stored |
+| Attacker posts JSON with an `iframe` node, 500-level nesting or 60,000 characters of text to the API | `400 VALIDATION_FAILED` from the JSON schema before rendering; nothing stored |
 | Attacker loads or saves another tenant's article id in the editor | Load and save are tenant-scoped: `404` |
 | Old rows stored only as HTML | Loaded with `setContent(Html)`, which parses through the same schema; the next save stores JSON |
 | Arabic paragraph followed by an English paragraph | Each aligns to its own start; mixed words inside a line keep bidi order |
@@ -57,16 +57,20 @@
 ```tsx
 "use client"
 
-import { useEditor, EditorContent, type Editor as TipTapEditor } from "@tiptap/react"
+import { useEditor, useEditorState, EditorContent, type Editor as TipTapEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
+import { CharacterCount } from "@tiptap/extensions"
 
 export function RichTextEditor({ Initial, OnChange, LabelId, Limit = 50_000 }: RichTextEditorProps) {
   const Editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      StarterKit.configure({ heading: { levels: [2, 3] }, horizontalRule: false }),
-      AllowedLink.configure({ openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" } }),
-      CharacterLimit.configure({ limit: Limit }),
+      StarterKit.configure({
+        heading: { levels: [2, 3] },
+        horizontalRule: false,
+        link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow ugc", target: "_blank" } },
+      }),
+      CharacterCount.configure({ limit: Limit }),
     ],
     content: Initial,
     editorProps: {
@@ -75,11 +79,12 @@ export function RichTextEditor({ Initial, OnChange, LabelId, Limit = 50_000 }: R
     },
     onUpdate: ({ editor }) => OnChange(editor.getJSON()),
   })
+  const Active = useEditorState({ editor: Editor, selector: ({ editor }) => ({ Bold: editor?.isActive("bold") ?? false }) })
   if (!Editor) return <div className="h-40 animate-pulse rounded-md border" aria-hidden="true" />
   return (
     <div>
       <div role="toolbar" aria-label={Labels.Formatting} className="flex gap-1">
-        <button type="button" aria-label={Labels.Bold} aria-pressed={Editor.isActive("bold")} onClick={() => Editor.chain().focus().toggleBold().run()}>B</button>
+        <button type="button" aria-label={Labels.Bold} aria-pressed={Active?.Bold ?? false} onClick={() => Editor.chain().focus().toggleBold().run()}>B</button>
         <button type="button" aria-label={Labels.Link} onClick={() => AskLink(Editor)}><LinkIcon aria-hidden="true" /></button>
       </div>
       <EditorContent editor={Editor} />
@@ -88,8 +93,11 @@ export function RichTextEditor({ Initial, OnChange, LabelId, Limit = 50_000 }: R
 }
 
 export function AskLink(Editor: TipTapEditor) {
-  const Url = SafeHref(window.prompt(Labels.EnterLink) ?? "")
-  if (!Url) return Editor.chain().focus().extendMarkRange("link").unsetLink().run()
+  const Raw = window.prompt(Labels.EnterLink)
+  if (Raw === null) return
+  if (Raw.trim() === "") return Editor.chain().focus().extendMarkRange("link").unsetLink().run()
+  const Url = SafeHref(Raw.trim())
+  if (!Url) return ShowError(Labels.LinkNotAllowed)
   Editor.chain().focus().extendMarkRange("link").setLink({ href: Url }).run()
 }
 ```
@@ -102,7 +110,7 @@ import dynamic from "next/dynamic"
 export const RichTextEditorLazy = dynamic(() => import("./RichTextEditor").then((M) => M.RichTextEditor), { ssr: false, loading: () => <div className="h-40 animate-pulse rounded-md border" aria-hidden="true" /> })
 ```
 
-`AllowedLink` and `CharacterLimit` are the project's imports of the Link and CharacterCount extensions: in TipTap 3 Link is already in StarterKit (configure it there as `link: { … }` and drop the separate entry) and CharacterCount comes from `@tiptap/extensions`; in TipTap 2 they are `@tiptap/extension-link` and `@tiptap/extension-character-count`. `SafeHref` is from `security/xss-user-content.md`; a real project replaces `window.prompt` with a dialog (`frontend/modals-dialogs.md`). The server turns the JSON into HTML with `generateHTML` and the same extension list, then `sanitizeHtml(…, Policy)`. Other stacks: Lexical (`$generateHtmlFromNodes` on the server) and Quill follow the same split.
+TipTap 3 (checked on 3.35): Link and Underline are inside StarterKit, CharacterCount is in `@tiptap/extensions`, and `useEditor` no longer re-renders on every transaction, so toolbar state comes from `useEditorState`. TipTap 2 uses `@tiptap/extension-link` and `@tiptap/extension-character-count` as separate extensions. Cancelling the link prompt changes nothing; an empty value removes the link; a refused scheme shows an error instead of silently unlinking. `SafeHref` is from `security/xss-user-content.md`; a real project replaces `window.prompt` with a dialog (`frontend/modals-dialogs.md`). The server turns the JSON into HTML with `generateHTML` from `@tiptap/html` (its Node entry needs no DOM) and the same extension list, then `sanitizeHtml(…, Policy)`. Other stacks: Lexical (`$generateHtmlFromNodes` on the server) and Quill follow the same split.
 
 ## Verify
 

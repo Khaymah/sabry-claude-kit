@@ -65,6 +65,8 @@ export function AppToaster({ Dir }: { Dir: "rtl" | "ltr" }) {
 ```tsx
 "use client"
 
+import { useEffect } from "react"
+import { usePathname } from "next/navigation"
 import { toast } from "sonner"
 
 const FlashMessages = new Map<string, string>([

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Never decode a phone photo at full size onto a canvas: read its dimensions with an `<img>`, then `createImageBitmap(File, { resizeWidth, resizeQuality: "high", imageOrientation: "from-image" })` to at most 2048 px on the longest side. iOS Safari refuses canvases above about 16.7 million pixels and tabs crash on memory.
+- Never draw a phone photo onto a full-size canvas: decode it in an `<img>` (which applies the EXIF orientation), then draw it scaled onto a canvas of at most 2048 px on the longest side and work from that copy. iOS Safari refuses canvases above about 16.7 million pixels and tabs crash on memory.
 - Export with `canvas.toBlob(…, "image/jpeg", 0.9)` (Safari silently returns PNG for unsupported types such as WebP) and upload through the normal flow (`frontend/file-upload-ui.md`); revoke every object URL when the cropper closes.
 - The server sniffs, re-encodes and strips metadata (EXIF GPS included) from every image, cropped in the browser or not (`backend/files/uploads.md`).
 - Every image has `alt`: a product image defaults to the product name and position and stays editable; decorative images use `alt=""`.
@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Gallery images keep the original; the crop is `{ X, Y, Width, Height }` in original pixels; the server checks `0 ≤ X`, `X + Width ≤ ImageWidth` (same for Y), a minimum of 200 px and the allowed aspect ratio, then renders variants in a job.
-- Order uses the relative move of `backend/data/manual-ordering-positions.md` (`{ ImageId, AfterId | null }`); drag and drop plus "move earlier / later" buttons (`frontend/drag-and-drop.md`).
+- Order uses the relative move of `backend/data/manual-ordering-positions.md` (the image id plus `AfterId | null`, under the product row lock); drag and drop plus "move earlier / later" buttons (`frontend/drag-and-drop.md`).
 - Exactly one main image per product: a partial unique index on `(TenantId, ProductId) WHERE IsMain AND NOT IsDeleted`; "set as main" clears the old one in the same transaction; deleting the main image promotes the first remaining one.
 - A cap per gallery (default 10 images); the add button disables at the cap and the server answers `409 GALLERY_FULL` beyond it.
 - Alt text per locale (`AltAr`, `AltEn`), length-capped at 200, rendered as text.
@@ -42,11 +42,11 @@
 | Case | Expected behaviour |
 |---|---|
 | 48-megapixel photo cropped on an iPhone | Working copy at 2048 px; the cropper and canvas stay small; no crash; the result uploads in seconds |
-| Photo taken in portrait with an EXIF rotation tag | Shown and cropped upright (`imageOrientation: "from-image"`); the server strips EXIF from the stored file |
+| Photo taken in portrait with an EXIF rotation tag | Shown and cropped upright (the `<img>` decode applies the orientation and the working copy is drawn from it); the server strips EXIF from the stored file |
 | HEIC from an iPhone on Chrome desktop (cannot decode) | Avatar: message to choose a JPEG or PNG, or upload the original for a server-side crop; gallery: original uploads, the server converts and applies the stored rectangle |
 | Crafted crop `{ X: -50, Width: 100000 }` sent to the API | `400 VALIDATION_FAILED` with `Details` on `Crop`; no render job queued |
 | Attacker sets another tenant's image as main, or moves it | Loaded with `TenantId` and `ProductId` → `404 IMAGE_NOT_FOUND`; nothing changes |
-| Upload of the 11th image | Button disabled with the reason; a direct API call gets `409 GALLERY_FULL` |
+| Upload of the 11th image, or two uploads racing for the 10th slot | Button disabled with the reason; the server counts under the product row lock, so a direct or parallel call past 10 gets `409 GALLERY_FULL` |
 | Main image deleted | The first remaining image becomes main in the same transaction; the grid updates from the response |
 | User cancels the crop dialog | No upload; object URLs and bitmaps released (`Bitmap.close()`, `URL.revokeObjectURL`) |
 | Data at 100×: catalogue grid with 2,000 products | Server-side pages of 48, 320 px WebP variants from the CDN with `sizes`, `loading="lazy"` below the fold; the lightbox fetches large variants only on open |
@@ -66,12 +66,12 @@ export async function PrepareWorkingImage(File: File, MaxSide = 2048) {
     Probe.src = ProbeUrl
     await Probe.decode()
     const Scale = Math.min(1, MaxSide / Math.max(Probe.naturalWidth, Probe.naturalHeight))
-    const Bitmap = await createImageBitmap(File, { resizeWidth: Math.round(Probe.naturalWidth * Scale), resizeQuality: "high", imageOrientation: "from-image" })
     const Canvas = document.createElement("canvas")
-    Canvas.width = Bitmap.width
-    Canvas.height = Bitmap.height
-    Canvas.getContext("2d")!.drawImage(Bitmap, 0, 0)
-    Bitmap.close()
+    Canvas.width = Math.round(Probe.naturalWidth * Scale)
+    Canvas.height = Math.round(Probe.naturalHeight * Scale)
+    const Context = Canvas.getContext("2d")!
+    Context.imageSmoothingQuality = "high"
+    Context.drawImage(Probe, 0, 0, Canvas.width, Canvas.height)
     return await ToJpeg(Canvas)
   } finally {
     URL.revokeObjectURL(ProbeUrl)

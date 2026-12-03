@@ -45,7 +45,7 @@
 | Staff user types "refund" or "users" | No admin action or route appears; record search returns only their tenant's matches |
 | Attacker edits `localStorage` recents to `{ Type: "Order", Id: <other tenant's id> }` | Resolve call answers `404` for it; the item is dropped silently; nothing about it is shown |
 | User types `ahmed` fast, then `ahm` arrives after `ahmed` | Only the current term's results render; superseded requests were aborted |
-| Search term of 5,000 characters or `%_` | Input capped at 100 characters; the server escapes wildcards and binds the value |
+| Search term of 5,000 characters or `%_` | Input capped at 100 characters; a script sending more gets `400 VALIDATION_FAILED` from the endpoint's schema; the server escapes `%` and `_` and binds the value |
 | Network fails while typing | Navigation and action groups still work; the records group shows "couldn't search, retry" |
 | Data at 100×: 2 million customers, 50,000 orders a month | Server returns 5 per type from indexed search (`backend/data/search.md`); the client renders at most ~30 items; no full list is ever loaded |
 | Twice / parallel: Enter pressed twice on "New invoice" | Palette closes on the first select; the dialog opens once |

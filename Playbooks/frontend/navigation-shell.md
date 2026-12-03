@@ -46,10 +46,10 @@
 | `/orders/123/edit` and `/orders-archive` | Orders highlighted on the first; Orders Archive (its own item) on the second; never both |
 | User collapsed the sidebar yesterday and reloads | Server renders it collapsed; no open-then-close flash, no layout shift |
 | Switch from company A to B while a list loads | Full page load of B's home after the server switch; in-flight A responses die with the old page; the other tab reloads; no A data visible under B's name |
-| Attacker posts a company id they do not belong to the switcher endpoint | `404`; the session scope stays unchanged |
+| Attacker posts a company id they do not belong to the switcher endpoint | `404 TENANT_NOT_FOUND` (`backend/auth/multi-org-membership-switching.md`); the session scope stays unchanged |
 | Drawer open on a phone, user taps an item | Navigates, drawer closes, focus on the new `<h1>`, body scroll unlocked |
 | Data at 100×: 12 badges, 5,000 active users | One counts call per user per 60 s (about 83 requests/s), each one query with `count(*) FILTER (WHERE …)` on indexed `(TenantId, AssigneeId, Status)` columns or cached counters; never 12 calls per page view |
-| Twice / parallel: user double-clicks a menu item | One navigation; the router dedupes; the item shows pending once |
+| Twice / parallel: user double-clicks a menu item, or 5 tabs poll counts at once | Same URL twice: the second soft navigation reuses the prefetched payload and renders the same page; links never mutate, so nothing runs twice; counts poll only in the visible tab (`document.visibilityState`) |
 | A new permission is granted while the user is signed in | Next server render (or the permission refetch on focus) shows the new item; no logout needed |
 
 ## Example — Standard, Next.js App Router

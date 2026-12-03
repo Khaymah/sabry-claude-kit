@@ -2,7 +2,7 @@
 
 - **Situation:** reordering by dragging in a list or strip: menu items, form questions, product photos, homepage sections, checklist steps, choosing and ordering table columns (available ↔ shown), "the order jumps back after refresh", "dragging on the phone scrolls instead", "clicking the item started a drag", "how does a keyboard user reorder".
 - **Skip when:** the order comes from data (sort in the query), the items are cards in status columns (`frontend/kanban-boards.md`), or the drop target is for files (`frontend/file-upload-ui.md`). Positions, gaps and locks on the server: `backend/data/manual-ordering-positions.md`.
-- **Decision:** one library (`@dnd-kit/core` + `@dnd-kit/sortable` by default) with mouse, touch and keyboard sensors, a visible drag handle that is a real `<button>`, translated screen-reader announcements, and move earlier / later buttons on every item as the non-drag path; a drop sends one relative move `{ ItemId, ListId, AfterId | null }` with an optimistic reorder and rollback, mutations on one list run in drop order, and a drop that changes nothing sends nothing. The project's drag library, endpoint and codes win over the defaults below; the non-drag alternative and the server-side tenant and list checks stay absolute.
+- **Decision:** one library (`@dnd-kit/core` + `@dnd-kit/sortable` by default) with mouse, touch and keyboard sensors, a visible drag handle that is a real `<button>`, translated screen-reader announcements, and move earlier / later buttons on every item as the non-drag path; a drop sends one relative move (`POST …/{ItemId}/move` with `{ ListId, AfterId | null }`, the shape of `backend/data/manual-ordering-positions.md`) with an optimistic reorder and rollback, mutations on one list run in drop order, and a drop that changes nothing sends nothing. The project's drag library, endpoint and codes win over the defaults below; the non-drag alternative and the server-side tenant and list checks stay absolute.
 
 ## Levels
 
@@ -71,11 +71,11 @@ export function SortableList({ ListId, Items }: { ListId: string; Items: ListIte
   )
   const Move = useMutation({
     scope: { id: `list-${ListId}` },
-    mutationFn: (Body: { ItemId: string; ListId: string; AfterId: string | null }) => PostJson("/api/list-items/move", Body),
+    mutationFn: ({ ItemId, ...Body }: { ItemId: string; ListId: string; AfterId: string | null }) => PostJson(`/api/list-items/${ItemId}/move`, Body),
     onError: () => { Client.invalidateQueries({ queryKey: Key }); toast.error(Labels.MoveFailed) },
   })
   const Apply = (From: number, To: number) => {
-    if (From === To || To < 0 || To >= Items.length) return
+    if (From < 0 || From === To || To < 0 || To >= Items.length) return
     const Next = arrayMove(Items, From, To)
     Client.setQueryData(Key, Next)
     Move.mutate({ ItemId: Items[From].Id, ListId, AfterId: Next[To - 1]?.Id ?? null })
@@ -111,7 +111,7 @@ function SortableRow({ Item, OnEarlier, OnLater }: SortableRowProps) {
 ## Verify
 
 - [ ] `[M]` Reorder with the keyboard only, and with the move buttons only: the order survives a reload.
-- [ ] `[M]` The request body holds `ItemId`, `ListId` and `AfterId`, never an index or the full array.
+- [ ] `[M]` The request path holds the item id and the body only `ListId` and `AfterId`, never an index or the full array.
 - [ ] `[S]` On a phone, scroll a long list by swiping over items: no drag starts.
 - [ ] `[S]` With a screen reader in Arabic: pick up, move and drop are announced.
 - [ ] `[S]` Make the move endpoint fail: the list returns to the server's order with a message.

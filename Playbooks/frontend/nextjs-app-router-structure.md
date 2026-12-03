@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - Every module that touches the database, secrets, cookies or the session starts with `import "server-only"`; a client import of it fails the build instead of shipping the code.
-- Only values meant for every visitor use the `NEXT_PUBLIC_` prefix (they are inlined into the JS at build time). Secrets, database URLs and provider keys never carry it.
-- Env is validated at startup by one Zod schema in `src/server/env.ts`; a missing or malformed value stops the boot with the variable name, never its value.
+- Only values meant for every visitor use the `NEXT_PUBLIC_` prefix (they are inlined into the JS at build time). Secrets, database URLs and provider keys never carry it, and never go in `next.config`'s `env` key, which inlines every entry into the browser bundle with or without the prefix.
+- Env is validated by one Zod schema in `src/server/env.ts` that all server code reads (`Env.X`, never `process.env.X`); a missing or malformed value throws on first import with the variable name, never its value.
 - No module-level mutable state in server code (`let CurrentUser`, a store singleton): one Node process serves many users at once. Per-request data goes through `cache()` or arguments.
 - Route params are untrusted input: validate `Id` with Zod (`z.uuid()`) and call `notFound()` on failure before any query. In Next 15+ `params` and `searchParams` are Promises; await them.
 - The tenant comes from the session, never from the URL segment or a header the client sends. A tenant slug in the path is cosmetic and must equal the session's tenant (`backend/data/multi-tenancy.md`).
@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | A client component imports a helper that imports `db` | Build fails with the `server-only` error naming the chain; nothing ships |
-| Someone renames `STRIPE_KEY` to `NEXT_PUBLIC_STRIPE_KEY` to "make it work" in the browser | Env schema rejects any `NEXT_PUBLIC_*` name on the secret list; CI greps the built `.next/static` for known secret prefixes (`sk_live_`, `postgres://`) and fails |
+| Someone renames `STRIPE_KEY` to `NEXT_PUBLIC_STRIPE_KEY`, or adds it to `next.config` `env`, to "make it work" in the browser | The value would be inlined into public JS: CI greps the built `.next/static` for known secret prefixes (`sk_live_`, `postgres://`) and fails the build; the key is rotated if it ever shipped |
 | Attacker opens `/acme/orders/<id>` while signed in to tenant `beta` | Slug differs from the session tenant → `notFound()`; the order query is scoped by the session tenant anyway, so a correct slug with another tenant's id is also 404 |
 | `/orders/not-a-uuid` or a 5,000-character id | Zod fails → `notFound()`; no database call, no 500 |
 | Two route groups both define `settings/page.tsx` | Build error (two pages resolve to the same path); rename one, never rely on group order |

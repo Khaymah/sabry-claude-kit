@@ -2,7 +2,7 @@
 
 - **Situation:** writing or reviewing `middleware.ts` (`proxy.ts` in Next 16): which paths it covers, what it may check, combining locale and auth redirects, API routes getting HTML redirects, redirect loops on `/login`, forwarding headers to server code, "is middleware enough to protect the admin pages", the `x-middleware-subrequest` bypass.
 - **Skip when:** the app has no middleware and protects pages only with server checks (valid; add middleware only for the redirect experience). The login screens, refresh flow and role-based UI: `frontend/auth-ui.md`; this file covers the middleware itself.
-- **Decision:** middleware is a fast routing filter, never the security boundary: it matches every path except static assets and an explicit public list, does an optimistic check of the session cookie with no database or network call, redirects pages to `/login?Next=` and answers API paths with `401` JSON, and strips client-sent internal headers before forwarding; every page, route handler and server action re-checks the session, permission and tenant on its own. Path lists, cookie names and the error shape are defaults when the project has none; the server-side re-check, the patched Next version and header stripping stay absolute.
+- **Decision:** middleware is a fast routing filter, never the security boundary: it matches every path except static assets and an explicit public list, does an optimistic check of the session cookie with no database or network call, redirects pages to `/login?Next=` and answers API paths with `401 AUTH_REQUIRED` JSON (the auth endpoints under `/api/auth` stay public so login and refresh can run), and strips client-sent internal headers before forwarding; every page, route handler and server action re-checks the session, permission and tenant on its own. Path lists, cookie names and the error shape are defaults when the project has none; the server-side re-check, the patched Next version and header stripping stay absolute.
 
 ## Levels
 
@@ -26,11 +26,11 @@
 ### Standard — adds
 
 - A signed session token (JWT) is verified for signature, algorithm and expiry with `jose`'s `jwtVerify`, key imported once at module load; an opaque session id gets only a presence check (validating it needs the database, which belongs to the server layer).
-- Paths under `/api/` answer `401 UNAUTHENTICATED` JSON in the project's error shape (`backend/api/error-format.md`), never a `307` to the login HTML that `fetch` silently follows.
+- Paths under `/api/` answer `401 AUTH_REQUIRED` JSON in the project's error shape (`backend/api/error-format.md`, the code `backend/auth/rbac.md` uses), never a `307` to the login HTML that `fetch` silently follows. `/api/auth/*` (login, refresh, logout) is on the public list: with an expired session token the refresh call must still reach its handler.
 - A signed-in user who opens `/login` goes to the home page; `/login` itself is never redirected to `/login` (no loop).
 - One `middleware` function composes the steps in a fixed order: skip assets → locale (`frontend/rtl-i18n.md` allow-list) → auth → headers. Only one middleware file exists per app.
 - Role checks in middleware only choose a redirect (staff opening `/admin` → `/`); the page still enforces the permission and shows the no-access state on `403`.
-- Keep the code to Web APIs (`crypto`, `TextEncoder`, `jose`): middleware ran on the Edge runtime by default before 15.5; Next 16 `proxy.ts` runs on Node. Follow the project's version.
+- Keep the code to Web APIs (`crypto`, `TextEncoder`, `jose`): `middleware.ts` runs on the Edge runtime unless it opts into Node (stable from 15.5); Next 16 renames it `proxy.ts`, which runs on Node only (a `runtime` option there throws). Follow the project's version.
 
 ### Advanced — adds
 
@@ -46,8 +46,8 @@
 | Attacker sends `x-tenant-id: <other tenant>` with a valid session | Header deleted in middleware; server uses the session tenant; another tenant's order id → `404` |
 | New page `/reports/vat` added without touching middleware | Protected: allow-by-default matcher; anonymous request → `/login?Next=%2Freports%2Fvat` |
 | `/LOGIN`, `/login-admin`, `/login/../admin` | Not on the public list as whole segments → treated as protected (fails closed); `/admin` still needs the server check |
-| `fetch("/api/orders")` with an expired session | `401` JSON with `UNAUTHENTICATED`; the client runs its single refresh (`frontend/auth-ui.md`), never parses a login page |
-| Expired token cookie on a page request, refresh cookie present | Redirect to the refresh route handler with `Next`; it rotates the cookies and redirects back, or to `/login` when refresh fails |
+| `fetch("/api/orders")` with an expired session | `401` JSON with `AUTH_REQUIRED`; the client runs its single `RefreshOnce()` (`POST /api/auth/refresh`, public, so middleware lets it through) and retries once (`frontend/auth-ui.md`), never parses a login page |
+| Expired session token on a full page load (tab idle past the token lifetime) | Treated as signed out: `307` to `/login?Next=…`; the login page may call `RefreshOnce()` first and go straight to `SafeNext(Next)` when the refresh cookie is still valid |
 | `SESSION_JWT_SECRET` missing in production | Module load throws; the app fails to start instead of verifying against the string `"undefined"` |
 | Token signed with `alg: none` or HS256 forged with a public key | `jwtVerify` with `algorithms: ["HS256"]` rejects it; treated as signed out |
 | Data at 100×: 2,000 requests/s including prefetches | Assets excluded by the matcher; one in-memory HMAC check per request (well under 1 ms), no I/O; p95 overhead stays under 5 ms |
@@ -60,7 +60,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { jwtVerify, type JWTPayload } from "jose"
 
-const PublicPaths = ["/login", "/forgot-password", "/reset-password"]
+const PublicPaths = ["/login", "/forgot-password", "/reset-password", "/api/auth"]
 const InternalHeaders = ["x-user-id", "x-tenant-id", "x-user-role"]
 const Secret = process.env.SESSION_JWT_SECRET
 if (!Secret || Secret.length < 32) throw new Error("SESSION_JWT_SECRET missing or short")
@@ -85,7 +85,7 @@ export async function middleware(Request: NextRequest) {
   const Session = await ReadSession(Request.cookies.get("Session")?.value)
   if (!Session && !IsPublic(Path)) {
     if (Path.startsWith("/api/")) {
-      return NextResponse.json({ Success: false, Error: { Code: "UNAUTHENTICATED", Message: "Sign in required" } }, { status: 401 })
+      return NextResponse.json({ Success: false, Error: { Code: "AUTH_REQUIRED", Message: "Sign in required" } }, { status: 401 })
     }
     const Url = new URL("/login", Request.url)
     Url.searchParams.set("Next", Path + Request.nextUrl.search)

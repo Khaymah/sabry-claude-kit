@@ -146,3 +146,9 @@
 - (rv:sec2) domains/saas/white-label.md: says unique Host; custom-domains-ssl.md replaced it with partial unique on verified/active plus (TenantId, Host); white-label line 26 should match
 - (rv:sec2) IsUniqueViolation helper is used in custom-domains-ssl.md and domains/accounting/budgets.md but defined nowhere; should check err.cause.code (drizzle 0.44+)
 - (rv:sec2) OWNER: Law 151/2020 values (regulator hours, subject-notice days, DSR working days, sensitive list, exemptions, executive regulation status) stay as dated LegalRules rows for the owner's lawyer to confirm
+- (rv:fe1) backend/data/soft-delete.md: toasts-feedback.md assumes restore of an already-restored row answers success (idempotent Undo); soft-delete.md only defines the 409 on unique clash: state the idempotent restore
+- (rv:fe1) frontend/server-actions-rsc.md and mobile/kiosk-tablets.md use UNAUTHENTICATED while backend/auth/rbac.md and api-keys.md use 401 AUTH_REQUIRED: pick one in error-format.md (route-protection-middleware now uses AUTH_REQUIRED for API 401s and keeps the server-action result code UNAUTHENTICATED)
+- (rv:fe1) frontend/auth-ui.md: its middleware sample has no public /api/auth, so RefreshOnce gets 401 once the session cookie expires; add /api/auth to its PublicPaths
+- (rv:fe1) backend/data/manual-ordering-positions.md: no route shape in an example; drag-and-drop now assumes POST …/{ItemId}/move with { ListId, AfterId }
+- (rv:fe1) domains/egypt/phone-numbers.md: no error code for a foreign number in an Egypt-only field; phone-input uses PHONE_COUNTRY_NOT_ALLOWED as the client message key
+- (rv:fe1) quality/TRAPS.md candidates: next.config env inlines into the client bundle; TipTap 3 useEditor no longer re-renders per transaction (isActive in render is stale); libphonenumber-js/min isValidPhoneNumber accepts old 10-digit Egyptian mobiles and any +country number even with default EG

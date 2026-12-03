@@ -21,7 +21,7 @@
 - Files are served from the storage or a separate files origin, never from the app's origin, so a hostile file cannot read the app's cookies or DOM.
 - User HTML, XML and unknown types are never rendered: download only, served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 - SVG is shown only through `<img>` (scripts do not run there), never `<object>`, `<embed>`, an iframe or inline markup.
-- PDF.js is `pdfjs-dist` 4.2.67 or later (CVE-2024-4367 ran attacker JavaScript from a crafted font) and is created with `isEvalSupported: false`.
+- PDF.js is `pdfjs-dist` 4.2.67 or later (CVE-2024-4367, GHSA-wgrm-67xf-hhpq, ran attacker JavaScript from a crafted font); on 4.x and 5.x also pass `isEvalSupported: false` (the option is gone in 6.x). With `react-pdf` the `pdfjs-dist` it depends on is the one that counts (react-pdf 11 uses 6.x).
 
 ### Standard — adds
 
@@ -43,7 +43,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Crafted PDF with a font exploit or embedded JavaScript | Patched PDF.js with `isEvalSupported: false` renders it inert; it is served from the storage origin, so even a viewer bug cannot reach the app's cookies |
+| Crafted PDF with a font exploit or embedded JavaScript | Patched PDF.js (4.2.67+, plus `isEvalSupported: false` on 4.x/5.x) renders it inert; it is served from the storage origin, so even a viewer bug cannot reach the app's cookies |
 | `evil.html` uploaded as `scan.pdf` | Upload sniffing rejected it (`frontend/file-upload-ui.md`); an old row with `Kind` unknown is download-only with `attachment` |
 | SVG with `<script>` as an attachment | Displayed through `<img>`; the script never runs; opening the raw URL downloads it |
 | User requests the preview URL of another tenant's `FileId` | `404 FILE_NOT_FOUND`; no signed URL issued |
@@ -63,14 +63,12 @@ import { Document, Page, pdfjs } from "react-pdf"
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString()
 
-const PdfOptions = { isEvalSupported: false }
-
 export function PdfPreview({ Url, Width }: { Url: string; Width: number }) {
   const [Pages, SetPages] = useState(0)
   const [Current, SetCurrent] = useState(1)
   return (
     <div>
-      <Document file={Url} options={PdfOptions} onLoadSuccess={({ numPages }) => SetPages(numPages)} error={<PreviewFailed />} loading={<PreviewSkeleton />}>
+      <Document file={Url} onLoadSuccess={({ numPages }) => SetPages(numPages)} error={<PreviewFailed />} loading={<PreviewSkeleton />}>
         <Page pageNumber={Current} width={Width} renderTextLayer={false} renderAnnotationLayer={false} />
       </Document>
       <div className="flex items-center justify-center gap-3">
@@ -85,7 +83,8 @@ export function PdfPreview({ Url, Width }: { Url: string; Width: number }) {
 export async function ReadTextHead(Url: string, Signal: AbortSignal) {
   const Response = await fetch(Url, { headers: { Range: "bytes=0-65535" }, signal: Signal })
   if (!Response.ok) throw new PreviewError(Response.status)
-  if (Response.status !== 206 && Number(Response.headers.get("Content-Length") ?? 0) > 65536) throw new PreviewError(416)
+  const Length = Response.headers.get("Content-Length")
+  if (Response.status !== 206 && (Length === null || Number(Length) > 65536)) throw new PreviewError(416)
   const Raw = new Uint8Array(await Response.arrayBuffer())
   const Cut = Raw.length === 65536 ? Raw.lastIndexOf(0x0a) : -1
   const Bytes = Cut > 0 ? Raw.subarray(0, Cut) : Raw
@@ -105,11 +104,11 @@ export function FilePreview({ File, Url }: { File: { Kind: FileKind; Name: strin
 }
 ```
 
-`ReadTextHead` cuts the bytes at the last newline before decoding, so a multi-byte Arabic character split at the 64 KB boundary cannot force the wrong fallback, and it refuses a storage answer that ignored `Range` for a large file instead of downloading all of it. The worker path works with the bundlers Next uses; follow the `react-pdf` README for the installed version. Other stacks: Vue uses `vue-pdf-embed` over the same PDF.js settings.
+`ReadTextHead` cuts the bytes at the last newline before decoding, so a multi-byte Arabic character split at the 64 KB boundary cannot force the wrong fallback, and it refuses a storage answer that ignored `Range` for a large file instead of downloading all of it. The example targets react-pdf 11 (`pdfjs-dist` 6.x); on 4.x/5.x add `options={{ isEvalSupported: false }}` to `Document` (a stable constant, not a new object per render). The worker is set in the same module as `Document` and must be the exact `pdfjs-dist` version react-pdf uses (react-pdf README). Other stacks: Vue uses `vue-pdf-embed` over the same PDF.js settings.
 
 ## Verify
 
-- [ ] `[M]` `bun pm ls | grep pdfjs-dist` shows 4.2.67 or later; `isEvalSupported: false` is set.
+- [ ] `[M]` `bun pm ls | grep pdfjs-dist` shows 4.2.67 or later, one version only; on 4.x/5.x `isEvalSupported: false` is set.
 - [ ] `[M]` Request another tenant's preview URL: `404`.
 - [ ] `[M]` An uploaded SVG with a script and an HTML file never execute (preview and direct URL).
 - [ ] `[S]` On Android Chrome, a PDF attachment opens inside the app.

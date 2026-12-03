@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `error.tsx` and `global-error.tsx` are client components (`"use client"`); `global-error.tsx` renders its own `<html lang dir>` and `<body>` because it replaces the root layout.
-- Never render `error.message` or `error.stack`. Show a translated message and, when present, `error.digest` in an LTR span as "reference" so support can find the server log.
+- Never render `error.message` or `error.stack`. Show a translated message and, when present, `error.digest` in an LTR span as "reference" so support can find the server log. Next 16.3+ types `error` as `unknown` (a client throw may not be an `Error`): narrow before reading `digest`.
 - Expected outcomes are not exceptions: a missing record calls `notFound()`, a validation failure returns field errors (`frontend/forms.md`), a `403` renders the no-access state (`frontend/four-states.md`).
 - Every fallback has a way out: Retry, and a link to the home page. Never a dead end.
 - Errors in event handlers, `setTimeout` and promises are not caught by boundaries: the handler catches, shows a toast or inline message (`frontend/toasts-feedback.md`) and reports.
@@ -26,11 +26,11 @@
 
 - `error.tsx` for each segment that loads its own data (`orders`, `orders/[Id]`, `settings`), so a failure keeps the shell, sidebar and unsaved work elsewhere.
 - An `error.tsx` does not catch errors thrown by the `layout.tsx` of its own segment; the parent segment's boundary does. Put risky data reads in pages or child components, not layouts.
-- Retry re-runs the server work inside a transition: `StartRetry(() => { Router.refresh(); reset() })` (`useTransition`). `reset()` alone re-renders the client tree with the same failed server payload.
+- Retry re-runs the server work: Next 16.3+ passes `retry` to `error.tsx` and `global-error.tsx` (16.2: `unstable_retry`); older versions call `StartRetry(() => { Router.refresh(); reset() })` in a `useTransition`. `reset()` alone re-renders the client tree with the same failed server payload.
 - Dashboards: each widget sits in `QueryErrorResetBoundary` + `ErrorBoundary`, so one failure shows one card's error and Retry refetches only that query (`useSuspenseQuery` or `throwOnError`).
 - Component boundaries reset when their inputs change: `resetKeys={[Pathname, TenantId]}`.
 - `try/catch` around code that may call `notFound()`, `redirect()` or `forbidden()` rethrows them with `unstable_rethrow(Error)` first; swallowing them turns a 404 into an error page.
-- Report in the boundary's effect with the digest, route pattern and release, never the URL query or form values (`quality/observability/error-tracking.md`); server-side errors are reported once in `instrumentation.ts` `onRequestError`, not again from the client.
+- Server-side errors (they reach the client with a `digest`) are reported once, in `instrumentation.ts` `onRequestError`; the boundary's effect reports only errors without a digest (client render errors), with route pattern and release, never the URL query or form values (`quality/observability/error-tracking.md`).
 
 ### Advanced — adds
 
@@ -45,7 +45,7 @@
 | Server component throws a database error containing SQL and a customer email | Production replaces the message; the fallback shows the generic text and `digest`; the server log holds the full error with that digest; nothing sensitive reaches the browser |
 | The `orders/layout.tsx` itself throws | `orders/error.tsx` does not catch it; the parent `(app)/error.tsx` renders inside the app shell; a root layout error renders `global-error.tsx` |
 | Click handler throws while saving | No boundary involved; the handler's catch shows "not saved" with Retry, the form keeps its values, the error is reported |
-| User presses Retry after the API recovered | `Router.refresh()` plus `reset()` refetches the segment; the page renders without a full reload |
+| User presses Retry after the API recovered | `retry()` (before 16.2: `Router.refresh()` plus `reset()`) refetches the segment; the page renders without a full reload |
 | `notFound()` called inside a `try` block | `unstable_rethrow` lets it through; the user sees the 404 page, not "something went wrong" |
 | One of 12 dashboard widgets throws while rendering bad data | That card shows its fallback with Retry; the other 11 stay interactive |
 | Attacker sends crafted input to trigger stack traces | Validation returns `400 VALIDATION_FAILED` before any throw; unexpected errors show only the digest; the tracker scrubs bodies and query strings |
@@ -59,18 +59,17 @@
 "use client"
 
 import { useEffect, useTransition } from "react"
-import { useRouter } from "next/navigation"
 
-export default function SegmentError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  const Router = useRouter()
+export default function SegmentError({ error, retry }: { error: unknown; retry: () => void }) {
   const [Pending, StartRetry] = useTransition()
-  useEffect(() => { ReportError(error, { Digest: error.digest }) }, [error])
+  const Digest = error instanceof Error && "digest" in error && typeof error.digest === "string" ? error.digest : undefined
+  useEffect(() => { if (!Digest) ReportError(error) }, [error, Digest])
   return (
     <section role="alert" className="mx-auto max-w-md p-6 text-center">
       <h2 className="text-lg font-semibold">{Labels.SomethingFailed}</h2>
-      {error.digest && <p className="mt-2 text-sm">{Labels.Reference} <span dir="ltr">{error.digest}</span></p>}
+      {Digest && <p className="mt-2 text-sm">{Labels.Reference} <span dir="ltr">{Digest}</span></p>}
       <div className="mt-4 flex justify-center gap-3">
-        <button disabled={Pending} onClick={() => StartRetry(() => { Router.refresh(); reset() })} className="focus-visible:ring-2">{Labels.Retry}</button>
+        <button disabled={Pending} onClick={() => StartRetry(() => retry())} className="focus-visible:ring-2">{Labels.Retry}</button>
         <a href="/" className="focus-visible:ring-2">{Labels.Home}</a>
       </div>
     </section>
@@ -85,14 +84,14 @@ import { QueryErrorResetBoundary } from "@tanstack/react-query"
 import { ErrorBoundary } from "react-error-boundary"
 import { usePathname } from "next/navigation"
 
-export function WidgetBoundary({ Children, Title }: { Children: React.ReactNode; Title: string }) {
+export function WidgetBoundary({ Children, Title, TenantId }: { Children: React.ReactNode; Title: string; TenantId: string }) {
   const Pathname = usePathname()
   return (
     <QueryErrorResetBoundary>
       {({ reset }) => (
         <ErrorBoundary
           onReset={reset}
-          resetKeys={[Pathname]}
+          resetKeys={[Pathname, TenantId]}
           onError={(Error) => ReportError(Error, { Widget: Title })}
           fallbackRender={({ resetErrorBoundary }) => (
             <div role="alert" className="rounded-lg border p-4">
@@ -109,7 +108,7 @@ export function WidgetBoundary({ Children, Title }: { Children: React.ReactNode;
 }
 ```
 
-`ReportError` wraps the tracker SDK with the scrubbing from `quality/observability/error-tracking.md` and its own per-session dedupe. Other stacks: Remix `ErrorBoundary` exports and SvelteKit `+error.svelte` follow the same three layers.
+The first file is `error.tsx` for Next 16.3+; on older versions take `reset`, call `useRouter()` and retry with `StartRetry(() => { Router.refresh(); reset() })`. `ReportError` wraps the tracker SDK with the scrubbing from `quality/observability/error-tracking.md` and its own per-session dedupe. Other stacks: Remix `ErrorBoundary` exports and SvelteKit `+error.svelte` follow the same three layers.
 
 ## Verify
 

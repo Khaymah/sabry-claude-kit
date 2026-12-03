@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | User picks Giza, then Sheikh Zayed, then switches to Alexandria | City cleared, Alexandria's cities load; submitting without a city shows the field error |
-| Attacker posts `CityId` from another governorate | Server rejects through the composite key → `400`, field error on City |
+| Attacker posts `CityId` from another governorate | The server's same-governorate check answers `400 VALIDATION_FAILED` with `Details` on `CityId` before the insert (the composite foreign key is the backstop); field error on City |
 | Attacker loads or edits `/addresses/<id>` of another customer or tenant | `404`; no data returned, nothing changed |
 | 50 KB pasted into Street | Client stops at 200; a script posting it directly gets `400 VALIDATION_FAILED` with `too_big` |
 | Saved address uses a governorate that was later deactivated | Shown read-only in the address book; choosing it at checkout prompts "update this address"; the server refuses new orders on it with `400` |
