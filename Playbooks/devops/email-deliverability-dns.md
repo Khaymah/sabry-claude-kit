@@ -18,7 +18,7 @@
 
 - No SMTP from the app server: port 25 is blocked by many VPS providers and a fresh IP has no reputation. A provider (SES, Postmark, Mailgun, Brevo, Resend) sends.
 - Exactly one `v=spf1` TXT record per name. Two records is a `permerror`, which receivers treat as failing.
-- SPF stays within 10 DNS lookups (`include`, `a`, `mx`, `exists`, `redirect` each count, nested ones too). Each sending subdomain has its own short SPF instead of piling every provider onto the apex.
+- SPF stays within 10 DNS lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect` each count, nested ones too). Each sending subdomain has its own short SPF instead of piling every provider onto the apex.
 - DKIM signing on with the provider's selector records (2048-bit), on the same domain as the visible `From` (aligned). DKIM survives forwarding; SPF does not, so DKIM is what carries DMARC.
 - `_dmarc` record on the organisational domain with `p=none` and an `rua` mailbox from the first day; without reports you cannot move to enforcement safely.
 - The `From` domain is ours (`no-reply@mail.example.com`), never a customer's or a free-mail address.
@@ -60,6 +60,7 @@ mail.example.com.                 TXT    "v=spf1 include:spf.provider.example -a
 sel1._domainkey.mail.example.com. CNAME  sel1.dkim.provider.example.
 bounce.mail.example.com.          CNAME  bounces.provider.example.
 news.example.com.                 TXT    "v=spf1 include:spf.campaigns.example -all"
+_dmarc.news.example.com.          TXT    "v=DMARC1; p=none; rua=mailto:dmarc@example.com"
 _dmarc.example.com.               TXT    "v=DMARC1; p=none; sp=reject; rua=mailto:dmarc@example.com; adkim=r; aspf=r"
 _dmarc.mail.example.com.          TXT    "v=DMARC1; p=none; rua=mailto:dmarc@example.com"
 old-brand.example.                TXT    "v=spf1 -all"
@@ -74,11 +75,11 @@ Domain="${1:?domain}"
 Spf=$(dig +short TXT "$Domain" | grep -c '"v=spf1' || true)
 [ "$Spf" = "1" ] || echo "FAIL: $Domain has $Spf SPF records"
 dig +short TXT "_dmarc.$Domain" | grep -q 'v=DMARC1' || echo "FAIL: no DMARC on $Domain"
-Lookups=$(dig +short TXT "$Domain" | grep '"v=spf1' | grep -oE '(include:|a:|mx:|exists:|redirect=|[[:space:]]a[[:space:]]|[[:space:]]mx[[:space:]])' | wc -l || true)
+Lookups=$(dig +short TXT "$Domain" | grep '"v=spf1' | tr -d '"' | tr ' ' '\n' | grep -cE '^[+~?-]?(include:|a$|a[:/]|mx$|mx[:/]|ptr|exists:|redirect=)' || true)
 echo "$Domain: $Lookups top-level SPF lookups (nested includes count too; keep the total under 10)"
 ```
 
-Selector names and `include:` hosts come from the chosen provider's setup page; copy them exactly. `sp=reject` on the apex protects subdomains that have no DMARC of their own while `mail.` runs its own `p=none` during the reporting phase. Move each policy step in `ops/dns.txt` with the date. Other stacks: Google Workspace for staff mail keeps its own SPF include on the apex; app mail stays on the subdomains.
+Selector names and `include:` hosts come from the chosen provider's setup page; copy them exactly. `sp=reject` on the apex protects subdomains that have no DMARC of their own while `mail.` and `news.` run their own `p=none` during the reporting phase; a sending subdomain without its own `_dmarc` record would fall under `sp=reject` on day one. Move each policy step in `ops/dns.txt` with the date. Other stacks: Google Workspace for staff mail keeps its own SPF include on the apex; app mail stays on the subdomains.
 
 ## Verify
 

@@ -19,13 +19,13 @@
 - `listen_addr = 127.0.0.1` (add the private IP only for remote app servers); 6432 is never public, and `auth_type = scram-sha-256`, never `trust` or `md5`.
 - `pool_mode = transaction`. Session mode gives no gain over direct connections for this app; statement mode breaks transactions.
 - Two URLs in the app's environment: `DATABASE_URL` → `:6432` for request and job queries; `DIRECT_DATABASE_URL` → `:5432` for `LISTEN` listeners (`backend/data/system-settings-table.md`, `backend/api/realtime-sse.md`) and pg-boss. Migrations use `MIGRATION_DATABASE_URL`, also direct (`devops/migrations-in-deploy.md`).
-- Nothing session-level through PgBouncer: no `SET` (use `set_config(…, true)` or `SET LOCAL`), no `pg_advisory_lock` (use `pg_advisory_xact_lock`), no temp tables or `WITH HOLD` cursors across transactions; postgres.js `prepare: false` (`quality/performance/connection-pooling.md`).
+- Nothing session-level through PgBouncer: no `SET` (use `set_config(…, true)` or `SET LOCAL`; PgBouncer restores only `client_encoding`, `DateStyle`, `TimeZone`, `standard_conforming_strings` and `application_name` per client, plus any `track_extra_parameters`), no `pg_advisory_lock` (use `pg_advisory_xact_lock`), no temp tables or `WITH HOLD` cursors across transactions; postgres.js `prepare: false` (`quality/performance/connection-pooling.md`).
 - Budget: `max_db_connections` + direct connections (listeners per instance, pg-boss pool, migrator, 10 admin) stays under `max_connections`.
 
 ### Standard — adds
 
 - `default_pool_size = 20`, `reserve_pool_size = 5` after `reserve_pool_timeout = 3`, `max_db_connections = 40`, `max_client_conn = 1000`, and a systemd drop-in `LimitNOFILE=4096` so the client limit is reachable.
-- `query_wait_timeout = 5`: a client waiting longer gets an error instead of hanging for the 120 s default; the app maps it to `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`).
+- `query_wait_timeout = 5`: a client waiting longer gets an error (message `query_wait_timeout`, SQLSTATE `08P01`, on `err.cause` under drizzle-orm 0.44+; the connection is closed and the pool replaces it) instead of hanging for the 120 s default; the app maps it to `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`).
 - `idle_transaction_timeout = 60` as a second net behind Postgres's `idle_in_transaction_session_timeout` (`devops/postgres-ops.md`).
 - `userlist.txt` holds SCRAM secrets read from `pg_authid` by a script (owner `postgres`, mode `640`); after any password change for a pooled role the script runs and PgBouncer reloads.
 - Admin console only from localhost with a dedicated `admin_users` entry; check `SHOW POOLS` (`cl_waiting`, `maxwait`) when latency rises, and alert when `cl_waiting` stays above 0 for a minute.
@@ -35,7 +35,7 @@
 
 - Remote app servers: `client_tls_sslmode = require` with a certificate, and ufw opening 6432 only to the app servers' private IPs (`devops/scaling-out-multi-server.md`).
 - When one PgBouncer process saturates a core, run two with `so_reuseport = 1` on the same port.
-- `max_prepared_statements` above 0 only after the concurrency suite passes with prepared statements enabled in the driver.
+- Keep postgres.js at `prepare: false` even though PgBouncer 1.21+ can track protocol-level prepared statements (`max_prepared_statements`; its default differs by version, check `SHOW CONFIG`); turn driver preparing on only after the concurrency suite passes through PgBouncer (`quality/performance/connection-pooling.md`).
 
 ## Edge cases
 
@@ -43,15 +43,15 @@
 |---|---|
 | 8 instances × pool 15 = 120 client connections | All accepted (`max_client_conn 1000`); at most 20 (+5 reserve) server connections per user and database, capped at 40 overall |
 | Burst exceeds the pool for more than 5 s | Waiting clients get the `query_wait_timeout` error; the app answers `503 OVERLOADED` with `Retry-After`, the database is not overloaded |
-| `SET TIME ZONE 'Africa/Cairo'` run through PgBouncer | Leaks to whichever request gets that server connection next; zones are applied per query with `AT TIME ZONE` (`backend/data/time-zones.md`) |
+| `SET statement_timeout = 0` or `SET app.tenant_id = …` run through PgBouncer | Stays on that server connection and applies to whichever client gets it next; use `SET LOCAL` / `set_config(…, true)` inside the transaction (`TimeZone` is the exception PgBouncer restores per client, and zones are still applied per query, `backend/data/time-zones.md`) |
 | A job takes `pg_advisory_lock` through PgBouncer | The lock sits on a server connection now serving other clients and may never be released; transaction-level locks only (`backend/data/advisory-locks.md`) |
 | Settings listener connected through `:6432` | Notifications arrive on random connections or not at all; the listener uses `DIRECT_DATABASE_URL` |
 | `prepared statement "…" does not exist` after enabling PgBouncer | postgres.js still prepares; `prepare: false` fixes it |
 | Password of `app` rotated in Postgres only | PgBouncer rejects logins with the old secret; the rotation runbook regenerates `userlist.txt` and reloads in the same step |
 | Attacker on the internet scans 6432 | Listening on localhost (or private IP with ufw) only; nothing answers publicly |
 | Tenant context through PgBouncer under 200 concurrent requests | `set_config('app.tenant_id', …, true)` inside each transaction; nothing leaks between tenants (`security/row-level-security-postgres.md`) |
-| Data at 100×: 20 instances, 4,000 client connections, 6,000 queries/s | One PgBouncer process handles it with short transactions; when its CPU core saturates, a second process with `so_reuseport` shares the port |
-| Twice / parallel: two config edits reloaded close together | Each `reload` re-reads the files atomically; clients stay connected; a broken file keeps the previous config and logs the error |
+| Data at 100×: 20 instances × pool 15 = 300 client connections, 6,000 queries/s | Under `max_client_conn 1000`; 40 server connections carry it while transactions stay under about 5 ms; when the PgBouncer core saturates, a second process with `so_reuseport` shares the port |
+| Twice / parallel: two config edits reloaded close together | Each `reload` re-reads the files and the last one wins; clients stay connected; the PgBouncer log is checked after each reload for rejected settings |
 
 ## Example — Standard, `/etc/pgbouncer/pgbouncer.ini`
 

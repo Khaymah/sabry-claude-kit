@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - Migrations never run on app boot or from a worker; only the deploy step runs them, from the new release directory, before any instance of it serves traffic.
-- The runner uses its own client with `max: 1` to `MIGRATION_DATABASE_URL` (port `5432`, not PgBouncer): the advisory lock and `SET` are session state and need one real connection.
+- The runner uses its own client with `max: 1` and `max_lifetime: null` to `MIGRATION_DATABASE_URL` (port `5432`, not PgBouncer): the advisory lock and `SET` are session state and need one real connection that postgres.js never recycles mid-run (its default lifetime is 30–60 minutes).
 - `pg_try_advisory_lock` on a fixed key, tried for up to 60 s, then exit "another migration is running"; the host `flock` in the deploy script does not cover a second server.
-- `lock_timeout = '5s'`, `statement_timeout = '60s'` on the session; a `55P03` (lock not available) is retried 3 times 10 s apart, then the deploy fails with the old release still serving.
+- `lock_timeout = '5s'`, `statement_timeout = '60s'` for the transactional migrations; a `55P03` (lock not available, read from `err.cause.code` first) is retried 3 times 10 s apart, then the deploy fails with the old release still serving. Online files run with `lock_timeout = '10min'` and no statement timeout: `CONCURRENTLY` waits for every older transaction but never blocks writes.
 - `app_migrator` owns the schema; the app role `app` has only `SELECT, INSERT, UPDATE, DELETE` through `ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator`, so tables created later are usable by the app and never droppable by it.
 - `MIGRATION_DATABASE_URL` lives in `/etc/app/migrate.env` (owner `deploy`, mode `600`), separate from the app's `/etc/app/app.env`.
 - Drizzle's `migrate()` applies all pending files in one transaction and treats a file as pending only when its journal `when` is newer than the newest applied one. A migration merged with an older timestamp is skipped silently, so branches regenerate their migration on top of `main` instead of hand-merging `meta/_journal.json`.
@@ -40,14 +40,15 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two app servers deploy the same release at once | The advisory lock admits one; the other waits, finds nothing pending, and continues; neither applies a file twice |
+| Two app servers deploy the same release at once | The advisory lock admits one; the other waits up to 60 s, finds nothing pending, and continues (or exits "another migration is running" and its deploy is retried); neither applies a file twice |
 | Branch migration `0012` has an older `when` than `0013` already applied in production | CI's journal-order check fails the PR; without it the file would never run and the next release would crash on a missing column |
 | `CREATE INDEX CONCURRENTLY` put in a normal migration | The whole transaction fails with "cannot run inside a transaction block", nothing is applied, the deploy stops before the switch |
 | Online index build interrupted (deploy killed) | The index exists as `INVALID`; the next run drops it with `DROP INDEX CONCURRENTLY` and builds it again |
 | A long report query holds a lock the migration needs | `lock_timeout` fires after 5 s, the runner retries 3 times, then fails; users never queue behind the migration's lock |
+| Online `CREATE INDEX CONCURRENTLY` while a 3-minute report transaction is open | It waits for that transaction (online `lock_timeout` is 10 min) and then builds; with the 5 s transactional timeout it would fail with `55P03` and leave an `INVALID` index |
 | Runner pointed at PgBouncer in transaction mode | Advisory lock and `SET` land on random server connections; the rule is a direct `5432` URL and the runner refuses a URL with port `6432` |
 | Migration creates table `Refunds`; app gets "permission denied" | Default privileges grant DML to `app` for every table `app_migrator` creates; verified by a test insert as `app` on staging |
-| SQL injection in the app sends `DROP TABLE "Orders"` | `app` has no DDL rights: `permission denied`, logged, nothing dropped |
+| SQL injection in the app sends `DROP TABLE "Orders"` | `app` owns nothing: `ERROR: must be owner of table Orders` (SQLSTATE `42501`), logged, nothing dropped |
 | Someone starts the new release by hand before migrating | Boot check sees the database behind the journal and exits non-zero naming the step to run |
 | Data at 100×: index on a 50M-row table takes 25 minutes | It is an online file in its own release, run in a quiet window; the transactional part of other deploys stays under a minute |
 | Twice / parallel: the same release's migrate step re-run after a failed health check | Nothing pending, online files already recorded: a no-op in under a second |
@@ -62,12 +63,13 @@ import { migrate } from "drizzle-orm/postgres-js/migrator"
 const LOCK_KEY = 73140520
 const Url = new URL(process.env.MIGRATION_DATABASE_URL!)
 if (Url.port === "6432") throw new Error("migrations must connect to Postgres directly, not PgBouncer")
-const Sql = postgres(Url.toString(), { max: 1, onnotice: () => {} })
-const PgCode = (Err: unknown) => (Err as { code?: string }).code ?? (Err as { cause?: { code?: string } }).cause?.code
+const Sql = postgres(Url.toString(), { max: 1, max_lifetime: null, onnotice: () => {} })
+const PgCode = (Err: unknown) => (Err as { cause?: { code?: string } }).cause?.code ?? (Err as { code?: string }).code
 
 async function RunOnline() {
   await Sql`CREATE TABLE IF NOT EXISTS "OnlineMigrations" ("Name" text PRIMARY KEY, "AppliedAt" timestamptz NOT NULL DEFAULT now())`
   await Sql`SET statement_timeout = 0`
+  await Sql`SET lock_timeout = '10min'`
   const Files = [...new Bun.Glob("*.sql").scanSync("./drizzle-online")].sort()
   for (const File of Files) {
     const Index = /^\d{4}_([A-Za-z0-9_]+)\.sql$/.exec(File)?.[1]
@@ -113,12 +115,12 @@ GRANT USAGE ON SCHEMA drizzle TO app;
 GRANT SELECT ON drizzle.__drizzle_migrations TO app;
 ```
 
-`db:migrate` is `bun run src/db/migrate.ts` (or the built file); the deploy script sources `/etc/app/migrate.env` before it. Each online file holds a single statement: a multi-statement string runs as one implicit transaction and `CONCURRENTLY` fails there too. Recent drizzle-orm wraps driver errors with the original in `cause`, hence `PgCode`. Re-check the "pending by timestamp" behaviour when upgrading Drizzle across majors. Other stacks: Prisma `migrate deploy` takes its own advisory lock but has the same `CONCURRENTLY` limits; Laravel `migrate --isolated` locks through the cache store.
+`db:migrate` is `bun run src/db/migrate.ts` (or the built file); the deploy script sources `/etc/app/migrate.env` before it. Each online file holds a single statement: a multi-statement string runs as one implicit transaction and `CONCURRENTLY` fails there too. drizzle-orm 0.44+ throws `DrizzleQueryError` whose own `code` is empty and whose `cause.code` is `55P03`, hence `PgCode`; its `message` holds the SQL, so the deploy log shows migration text, never app data. Re-check the "pending by timestamp" behaviour when upgrading Drizzle across majors. Other stacks: Prisma `migrate deploy` takes its own advisory lock but has the same `CONCURRENTLY` limits; Laravel `migrate --isolated` locks through the cache store.
 
 ## Verify
 
 - [ ] `[M]` Two `bun run db:migrate` started together: one prints "another migration is running" or waits, the schema is applied once.
-- [ ] `[M]` As `app`: `DROP TABLE "Orders"` fails with `permission denied`; a fresh table created by a migration accepts an insert as `app`.
+- [ ] `[M]` As `app`: `DROP TABLE "Orders"` fails with `must be owner of table Orders` (`42501`); a fresh table created by a migration accepts an insert as `app`.
 - [ ] `[S]` A PR whose journal `when` goes backwards, or whose schema changed without a generated file, fails CI.
 - [ ] `[S]` Kill an online index build midway, rerun: the invalid index is dropped and rebuilt, `indisvalid` is true.
 - [ ] `[S]` Starting a release whose migration has not run exits non-zero with the message.

@@ -44,7 +44,7 @@
 | Server move with TTL 86400 on the `A` record | Some users hit the old IP for up to a day; lower to 300 s a day ahead, then switch; the old server keeps serving (or proxies to the new one) until its logs go quiet |
 | `dig new.example.com` was run before the record existed | The NXDOMAIN is cached for the SOA negative TTL; wait it out, query authoritative servers (`dig @ns1… `) to confirm the record itself |
 | `shop.example.com` still `CNAME`s to a deleted store builder | An attacker registers that name and serves content on the client's subdomain; the weekly check flags the dead target and the record is deleted |
-| Attacker phishes the freelancer's registrar password | 2FA blocks login; registrar lock blocks a transfer even from a hijacked session without the client's confirmation |
+| Attacker phishes the freelancer's registrar password | 2FA blocks the login; if a session is hijacked anyway, the transfer still needs the lock removed and the auth code, and the registrant's email (on another domain) gets the notice in time to stop it |
 | Domain renewal card expired, domain in redemption | Expiry check alerts 30 days ahead; in redemption, restoring costs a fee and the site and email are down until it is paid |
 | DNS provider changed with DNSSEC still on at the registrar | Validating resolvers return SERVFAIL; remove DS first, wait its TTL, change nameservers, re-enable DNSSEC at the new host |
 | Apex `example.com` must point at a hostname | Use the provider's CNAME flattening or `ALIAS`; a plain `CNAME` on the apex breaks `MX` and `TXT` |
@@ -68,11 +68,11 @@ Alerts=""
 while read -r Name Ttl Type Value _; do
   [ "$Type" = "CNAME" ] || continue
   Value="${Value%.}"
-  if [ -z "$(dig +short "$Value" A)$(dig +short "$Value" AAAA)" ]; then Alerts+="$Name -> $Value does not resolve; "; fi
+  if ! { dig +short "$Value" A; dig +short "$Value" AAAA; } | grep -qE '^([0-9]+\.){3}[0-9]+$|:'; then Alerts+="$Name -> $Value has no address; "; fi
 done < <(grep -vE '^\s*($|#)' /srv/ops/dns.txt)
 
 while read -r Domain; do
-  Expiry=$(curl -fsS -m 15 "https://rdap.org/domain/$Domain" | jq -r '.events[] | select(.eventAction=="expiration") | .eventDate' || true)
+  Expiry=$(curl -fsSL -m 15 "https://rdap.org/domain/$Domain" | jq -r '.events[] | select(.eventAction=="expiration") | .eventDate' || true)
   [ -n "$Expiry" ] || { Alerts+="$Domain expiry unknown; "; continue; }
   Days=$(( ($(date -d "$Expiry" +%s) - $(date +%s)) / 86400 ))
   [ "$Days" -ge 30 ] || Alerts+="$Domain expires in $Days days; "
@@ -81,7 +81,7 @@ done < /srv/ops/domains.txt
 [ -z "$Alerts" ] || /usr/local/bin/notify "DNS check: $Alerts"
 ```
 
-`/srv/ops` is a read-only checkout of the repo's `ops/` folder (`dns.txt`, and `domains.txt` with one domain per line). Run weekly from a systemd timer (`devops/cron-systemd-timers.md`) on any box; `notify` is the sender from `devops/monitoring-logs.md`. A TLD with no RDAP reports "expiry unknown" and is then tracked by hand in the inventory with its date. Other stacks: OctoDNS or Terraform's Cloudflare provider replace `ops/dns.txt` at Advanced with the same review rule.
+`/srv/ops` is a read-only checkout of the repo's `ops/` folder (`dns.txt`, and `domains.txt` with one domain per line). Run weekly from a systemd timer (`devops/cron-systemd-timers.md`) on any box; `notify` is the sender from `devops/monitoring-logs.md`. `rdap.org` redirects to the TLD's RDAP server, hence `-L`. A `CNAME` chain that ends without an IP is flagged; a target that still resolves but shows the provider's "no such app/bucket" page needs an HTTP check too. A TLD with no RDAP reports "expiry unknown" and is then tracked by hand in the inventory with its date. Other stacks: OctoDNS or Terraform's Cloudflare provider replace `ops/dns.txt` at Advanced with the same review rule.
 
 ## Verify
 

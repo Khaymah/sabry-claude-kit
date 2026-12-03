@@ -64,7 +64,7 @@ Release="$Root/releases/$Sha"
 exec 8>"/var/lock/preview-$Pr.lock"; flock 8
 
 exec 9>/var/lock/preview-slots.lock; flock 9
-Slot=$(grep -lx -- "$Pr" "$Root"/slots/[0-9] | head -1 | xargs -r basename || true)
+Slot=$(grep -lx -- "$Pr" "$Root"/slots/[0-9] 2>/dev/null | head -1 | xargs -r basename || true)
 if [ -z "$Slot" ]; then
   for S in 0 1 2 3 4 5 6 7 8 9; do [ -s "$Root/slots/$S" ] || { Slot=$S; break; }; done
 fi
@@ -92,11 +92,12 @@ for I in $(seq 1 30); do curl -fsS "http://127.0.0.1:$Port/health" >/dev/null &&
 [ "${Ok:-0}" = "1" ] || { systemctl stop "preview@$Pr"; exit 1; }
 
 printf 'server {\n listen 443 ssl;\n server_name pr-%s.preview.example.com;\n include /etc/nginx/preview-common.conf;\n location / { proxy_pass http://127.0.0.1:%s; }\n}\n' "$Pr" "$Port" > "/etc/nginx/preview.d/pr-$Pr.conf"
-nginx -t && nginx -s reload
+nginx -t || { rm -f "/etc/nginx/preview.d/pr-$Pr.conf"; systemctl stop "preview@$Pr"; exit 1; }
+nginx -s reload
 touch "$Root/slots/$Slot"
 ```
 
-`deploy` may run only `/usr/local/bin/preview-up` and `/usr/local/bin/preview-down` through sudo; each script validates its own arguments, because a sudoers line cannot. `deploy-entry` on the staging box accepts `preview <N> <sha>` and `preview-down <N>`. `preview-common.conf` holds the wildcard certificate for `*.preview.example.com` (DNS-01, `devops/cert-renewal.md`), `auth_basic`, the `noindex` header and the proxy headers of `devops/nginx-tls.md`. `preview-down` stops and disables the unit, removes the Nginx file and reloads, `dropdb --force`, deletes the env file and empties the slot; the nightly sweep calls it for every slot file older than 7 days (`find … -mtime +7`). `preview_seed` is rebuilt from `main` by the staging deploy and has no open connections (a template cannot be copied while in use). Other stacks: Vercel or Netlify previews for a separate frontend; point them at a preview API, never the production one.
+`deploy` may run only `/usr/local/bin/preview-up` and `/usr/local/bin/preview-down` through sudo; each script validates its own arguments, because a sudoers line cannot. `deploy-entry` on the staging box accepts `preview <N> <sha>` and `preview-down <N>`. A broken Nginx file is removed before the script fails, so it never blocks the next reload (under `set -e`, `nginx -t && …` would not stop the script). A `default_server` for `*.preview.example.com` returns `404`. `preview-common.conf` holds the wildcard certificate for `*.preview.example.com` (DNS-01, `devops/cert-renewal.md`), `auth_basic`, the `noindex` header and the proxy headers of `devops/nginx-tls.md`. `preview-down` stops and disables the unit, removes the Nginx file and reloads, `dropdb --force`, deletes the env file and empties the slot; the nightly sweep calls it for every slot file older than 7 days (`find … -mtime +7`). `preview_seed` is rebuilt from `main` by the staging deploy and has no open connections (a template cannot be copied while in use). Other stacks: Vercel or Netlify previews for a separate frontend; point them at a preview API, never the production one.
 
 ## Verify
 

@@ -1,0 +1,119 @@
+{
+ "changed": [
+  "devops/github-actions-pipelines.md",
+  "devops/ci-secrets.md",
+  "devops/preview-environments.md",
+  "devops/migrations-in-deploy.md",
+  "devops/cert-renewal.md",
+  "devops/dns-management.md",
+  "devops/email-deliverability-dns.md",
+  "devops/object-storage-s3.md",
+  "devops/log-shipping.md",
+  "devops/fail2ban-intrusion.md",
+  "devops/os-patching.md",
+  "devops/scaling-out-multi-server.md",
+  "devops/nginx-load-balancing.md",
+  "devops/pgbouncer-setup.md"
+ ],
+ "fixes": [
+  {
+   "file": "devops/migrations-in-deploy.md",
+   "was": "online CREATE INDEX CONCURRENTLY ran under the 5 s lock_timeout, so any transaction older than 5 s failed it with 55P03 and left an INVALID index",
+   "now": "online files run with lock_timeout 10min (CIC never blocks writes); new edge row; reproduced on PG16"
+  },
+  {
+   "file": "devops/migrations-in-deploy.md",
+   "was": "postgres.js client without max_lifetime: null (default 30-60 min recycles the connection holding the advisory lock and SETs); PgCode read err.code first",
+   "now": "max_lifetime: null; PgCode reads cause.code first (DrizzleQueryError.code is undefined, cause.code 55P03, tested)"
+  },
+  {
+   "file": "devops/migrations-in-deploy.md",
+   "was": "DROP TABLE as app fails with 'permission denied'",
+   "now": "'must be owner of table Orders' (42501), as PG16 returns"
+  },
+  {
+   "file": "devops/github-actions-pipelines.md",
+   "was": "claimed main runs queue and none is cancelled, with no concurrency shown; changes job skipped the work when git diff failed",
+   "now": "on/concurrency block added (group PR number or SHA, cancel only on pull_request, merge_group trigger); git diff failure fails the job; tested in a scratch repo"
+  },
+  {
+   "file": "devops/nginx-load-balancing.md",
+   "was": "timed-out POST edge row said client gets 504",
+   "now": "error_page maps it to 503 with Retry-After, as the example config does"
+  },
+  {
+   "file": "devops/pgbouncer-setup.md",
+   "was": "SET TIME ZONE through PgBouncer leaks (PgBouncer restores TimeZone per client); 100x row had 4,000 clients over max_client_conn 1000; max_prepared_statements default implied 0; reload 'keeps previous config' unverified",
+   "now": "leak row uses statement_timeout/app.tenant_id; 300 clients; version-dependent default softened; reload row checks the log; query_wait_timeout error = 08P01 on err.cause"
+  },
+  {
+   "file": "devops/dns-management.md",
+   "was": "RDAP curl without -L (rdap.org answers 302, so every domain read 'expiry unknown'); CNAME check passed dangling chains",
+   "now": "curl -fsSL (302 confirmed); check requires an actual A/AAAA address"
+  },
+  {
+   "file": "devops/email-deliverability-dns.md",
+   "was": "apex sp=reject put sending subdomain news. under reject on day one; SPF lookup count regex missed terms",
+   "now": "_dmarc.news p=none added; lookup counter rewritten and tested (ptr included)"
+  },
+  {
+   "file": "devops/preview-environments.md",
+   "was": "'nginx -t && nginx -s reload' under set -e let a broken config pass and exit 0",
+   "now": "failed nginx -t removes the file, stops the unit, exits 1; default_server 404 stated"
+  },
+  {
+   "file": "devops/os-patching.md",
+   "was": "needrestart qr(^app) also excluded apparmor/apport; dpkg-lock row polled systemctl",
+   "now": "qr(^app[@-]) (tested); DPkg::Lock::Timeout=600 in row and script; Postgres minor updates stated to arrive in the window"
+  },
+  {
+   "file": "devops/object-storage-s3.md",
+   "was": "HeadObject listed as an IAM action; sweep lacked ListBucket and per-key lookups; 'bucket public' row expected 403; Files index differed from uploads.md",
+   "now": "GetObject covers HEAD; sweep key adds ListBucket, one tenant-filtered IN query per 1,000-key page; row expects 200 -> alert; index (TenantId, OwnerId, CreatedAt) as uploads.md"
+  },
+  {
+   "file": "devops/ci-secrets.md",
+   "was": "secrets-in-if row vague; key file written before chmod; grep missed multi-line run scripts",
+   "now": "job env boolean + step if; umask 077; grep over all ${{ github.event. }} hits"
+  },
+  {
+   "file": "devops/log-shipping.md",
+   "was": "vector validate without the env file; Nginx error log (full query string) not addressed",
+   "now": "validate in a subshell with env loaded and --no-environment; error log not shipped"
+  },
+  {
+   "file": "devops/cert-renewal.md",
+   "was": "'Let's Encrypt validates over IPv6 first' as absolute",
+   "now": "prefers IPv6; fails when the wrong box answers there"
+  },
+  {
+   "file": "devops/fail2ban-intrusion.md",
+   "was": "recidive silently used iptables-allports",
+   "now": "banaction_allports = ufw"
+  },
+  {
+   "file": "devops/scaling-out-multi-server.md",
+   "was": "4x2x15 stated as 135+",
+   "now": "120 pooled plus workers and listeners"
+  }
+ ],
+ "ran": [
+  "PG16 private cluster port 55471: migrate.ts from the playbook (parallel runs, advisory lock, 55P03 retry after a held lock, online CIC with an open REPEATABLE READ transaction, ALTER DEFAULT PRIVILEGES + DROP as app) with drizzle-orm 0.45.4 and postgres 3.4.10",
+  "drizzle-orm 0.45.4 dialect.js migrate(): one transaction, pending = when > newest created_at (confirmed)",
+  "postgres.js 3.4.10 and 4.2.0 source: max_lifetime default 30-60 min, null disables",
+  "pgbouncer userlist SQL against PG16",
+  "@aws-sdk/client-s3 3.1184.0: requestChecksumCalculation/responseChecksumValidation WHEN_REQUIRED accepted",
+  "bash: changes-job diff logic in a scratch git repo; preview slot allocation and PR regex; cert -checkend against a 10-day openssl s_server; SPF lookup counter; CNAME address regex; webhook curl -K - with jq JSON against a local bun server",
+  "git ls-remote: setup-bun v2.0.2, cache v4.2.3, checkout v4.2.2 tags exist; rdap.org returns 302",
+  "libapt-pkg strings: DPkg::Lock::Timeout exists; perl -c on needrestart override line; bash -n on every bash block; YAML parse of every yaml block",
+  "Not run: vector validate (running the downloaded binary was denied), pgbouncer and nginx -t (Ubuntu archive 504, packages not installable), fail2ban-client -t"
+ ],
+ "outside": [
+  "devops/postgres-ops.md: line 34 says Postgres minor updates come through unattended-upgrades; os-patching.md holds postgresql-/pgbouncer for the monthly window: align to the window",
+  "devops/postgres-ops.md: edge row 'SET TIME ZONE leaks through pgbouncer' is wrong (PgBouncer restores TimeZone per client); use statement_timeout or a custom GUC as the leaking example",
+  "devops/ci-cd.md: CI concurrency group ci-${{ github.ref }} with cancel only on PRs still cancels pending main runs when a third push queues; use PR number or github.sha as in github-actions-pipelines.md",
+  "backend/files/uploads.md: declare a unique index on Files.StorageKey (object-storage-s3.md's orphan sweep looks keys up by it)"
+ ],
+ "owner": [],
+ "routes": []
+}

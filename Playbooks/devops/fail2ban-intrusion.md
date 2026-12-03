@@ -56,6 +56,7 @@
 ```ini
 [DEFAULT]
 banaction = ufw
+banaction_allports = ufw
 ignoreip = 127.0.0.1/8 ::1 203.0.113.50 203.0.113.51
 
 [sshd]
@@ -97,7 +98,7 @@ systemctl restart fail2ban
 fail2ban-client status
 ```
 
-The first block is `/etc/fail2ban/jail.d/app.local` and replaces the `sshd.local` that `devops/vps-setup.md` wrote (delete that file, so one place holds the `sshd` values); the `203.0.113.x` addresses stand for the uptime checker's published IPs. Drop the `nginx-limit-req` section on a server behind Cloudflare. `notify` is the sender from `devops/monitoring-logs.md`; the login alert script runs as root from PAM, so it takes only `PAM_*` values and never reads user-controlled files. `fail2ban-client -t` tests the configuration before the restart. Other stacks: CrowdSec is acceptable when the client already runs it; keep the same login alert and port check.
+The first block is `/etc/fail2ban/jail.d/app.local` and replaces the `sshd.local` that `devops/vps-setup.md` wrote (delete that file, so one place holds the `sshd` values); the `203.0.113.x` addresses stand for the uptime checker's published IPs. Drop the `nginx-limit-req` section on a server behind Cloudflare. `notify` is the sender from `devops/monitoring-logs.md`; the login alert script runs as root from PAM, so it takes only `PAM_*` values and never reads user-controlled files. `banaction_allports` makes `recidive` ban through ufw too (its stock action is iptables). `fail2ban-client -t` tests the configuration before the restart. Other stacks: CrowdSec is acceptable when the client already runs it; keep the same login alert and port check.
 
 ## Verify
 

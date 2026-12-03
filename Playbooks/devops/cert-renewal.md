@@ -26,7 +26,7 @@
 
 - A CAA record names the CAs you use (`0 issue "letsencrypt.org"`), so no other CA can issue for the domain; when adding a CA (Cloudflare edge certificates), add it to CAA first.
 - Wildcards and origins locked to Cloudflare's ranges use DNS-01 (`certbot-dns-cloudflare`) with an API token limited to `Zone:DNS:Edit` on that one zone, stored in `/etc/letsencrypt/cloudflare.ini` mode `600`.
-- `AAAA` records exist only when the server really answers on IPv6; Let's Encrypt validates over IPv6 first.
+- `AAAA` records exist only when the server really answers on IPv6; Let's Encrypt prefers IPv6 when an `AAAA` exists, and an answer from the wrong box there fails the challenge.
 - The renewal service failing alerts once through `OnFailure` (`devops/process-manager-systemd.md`), in addition to the 14-day check.
 - One certificate per site (`example.com` + `www`), not one certificate listing every client's domain: one bad name then blocks the renewal of all.
 
@@ -40,7 +40,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Origin ufw allows 80 only from Cloudflare, hostname is DNS-only (grey cloud) | HTTP-01 cannot reach the server and renewal fails; that hostname uses DNS-01, and `--dry-run` proves it before the old certificate gets close to expiry |
-| Old `AAAA` record points at the previous server | Validation goes over IPv6 to the wrong box and fails; delete the record or serve the challenge there |
+| Old `AAAA` record points at the previous server, which still answers on port 80 | Validation goes over IPv6 to the wrong box and fails; delete the record or serve the challenge there |
 | Renewal succeeded, browsers still see the old expiry | The deploy hook was missing; adding it and reloading fixes it, the outside check shows the new date |
 | `too many certificates already issued` while testing | Production limit hit for the week; switch to `--test-cert`, and wait out the window for production |
 | Attacker points their own domain at our IP with on-demand TLS enabled | The `ask` endpoint returns `200` only for verified tenant domains; others get no certificate, so they cannot burn our rate limit or impersonate a tenant |

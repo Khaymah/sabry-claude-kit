@@ -27,7 +27,7 @@
 - Parse the JSON line into fields and delete `password`, `token`, `otp`, `authorization`, `cookie` if they appear, as a second net behind the app's redaction.
 - Labels (indexed): `host`, `unit`, `env` only. Request id, tenant id, user id and path are fields, searched with a JSON filter, never labels: each new label value is a new stream and the store slows down or bills more.
 - Disk buffer 512 MB with `when_full: block`: when the store is down, Vector stops reading, journald keeps the rest up to its cap, and Vector resumes from its checkpoint.
-- Nginx access log in a JSON format that uses `$uri` (no query string), so reset tokens and signed-URL signatures in query strings never leave the server.
+- Nginx access log in a JSON format that uses `$uri` (no query string), so reset tokens and signed-URL signatures in query strings never leave the server. The Nginx error log repeats the full request line with its query string, so it is not shipped.
 - Retention set in the store: 30 days by default; the audit trail lives in the database, not in logs (`backend/data/audit-log.md`).
 - Saved queries for the top incidents (5xx by route, slow requests, worker failures), linked from the runbook.
 
@@ -102,7 +102,7 @@ usermod -aG systemd-journal,adm vector
 install -m 600 -o root -g root /root/vector.env /etc/vector/vector.env
 mkdir -p /etc/systemd/system/vector.service.d
 printf '[Service]\nEnvironmentFile=/etc/vector/vector.env\n' > /etc/systemd/system/vector.service.d/env.conf
-vector validate /etc/vector/vector.yaml
+( set -a; . /etc/vector/vector.env; vector validate --no-environment /etc/vector/vector.yaml )
 systemctl daemon-reload
 systemctl enable --now vector
 ```
@@ -112,7 +112,7 @@ log_format json_safe escape=json '{"time":"$time_iso8601","ip":"$remote_addr","m
 access_log /var/log/nginx/access.json json_safe;
 ```
 
-`vector validate` checks the config before the restart; `${…}` values come from the env file through systemd, so the token is not in the YAML. Add a `file` source on `/var/log/nginx/access.json` (and its own `remap` with `parse_json`) to ship Nginx lines. Other stacks: Grafana Alloy replaces Promtail (deprecated) with the same label rules; Better Stack and Datadog have Vector sinks, so only the `sinks` block changes.
+`vector validate` checks the config before the restart, with the env file loaded in a subshell so the `${…}` values resolve (`--no-environment` skips the live sink health check); `${…}` values come from the env file through systemd, so the token is not in the YAML. Add a `file` source on `/var/log/nginx/access.json` (and its own `remap` with `parse_json`) to ship Nginx lines. Other stacks: Grafana Alloy replaces Promtail (deprecated) with the same label rules; Better Stack and Datadog have Vector sinks, so only the `sinks` block changes.
 
 ## Verify
 

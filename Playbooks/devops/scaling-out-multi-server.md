@@ -48,7 +48,7 @@
 | Nightly backup timer copied to both app servers | Backups run on `db` only; app servers run only their own release prune timer |
 | Attacker reaches `app1:8080` directly from the internet | ufw on app servers allows 8080 only from `10.8.0.10`; the app-server Nginx trusts `X-Forwarded-For` only from that address (`set_real_ip_from 10.8.0.10`) |
 | `app2` dies at peak | The LB marks it failed after `max_fails` and sends traffic to `app1`; at Standard that means degraded capacity, which is why Advanced plans N+1 |
-| Data at 100×: 4 app servers × 2 instances × pool 15 + workers | 135+ connections exceed `max_connections = 100`; PgBouncer on `db` in transaction mode, app pools point at `10.8.0.1:6432` |
+| Data at 100×: 4 app servers × 2 instances × pool 15 + workers | 120 pooled connections plus workers and listeners exceed `max_connections = 100`; PgBouncer on `db` in transaction mode, app pools point at `10.8.0.1:6432` |
 | Twice / parallel: CI starts the deploy on all servers at once | Not allowed: the loop is sequential; if two migrate steps still meet, the advisory lock admits one and the other finds nothing to do |
 | Private network spans data centres and is not encrypted | Postgres uses `hostssl`; other internal traffic (LB → app) goes over WireGuard or stays inside one data centre |
 

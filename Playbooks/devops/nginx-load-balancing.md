@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `GET /orders` to `app1`, connection refused (process restarting) | Retried on `app2` within the same request; the user sees nothing |
-| `POST /orders` sent to `app1`, which times out before answering | Not retried (non-idempotent, already sent); the client gets `504`, retries with the same `Idempotency-Key`, and gets the original result |
+| `POST /orders` sent to `app1`, which times out before answering | Not retried (non-idempotent, already sent); the gateway timeout is answered as `503` with `Retry-After` by the `error_page` rule; the client retries with the same `Idempotency-Key` and gets the original result |
 | `app2` powered off | After 3 failures within 10 s it is skipped for 10 s at a time; traffic goes to `app1`; the per-server check alerts |
 | Attacker sends `X-Forwarded-For: 10.8.0.10` to the public site | The balancer overwrites the header with the real peer; app servers never see the forged value |
 | Attacker finds `app1`'s public IP and hits 8080 | ufw allows 8080 only from `10.8.0.10`; the port is closed from outside |
@@ -121,7 +121,7 @@ server {
 }
 ```
 
-The `limit_req_zone`, `map $http_upgrade $ConnectionUpgrade` and the auth and upload locations come from `devops/nginx-tls.md` and live on the balancer. The second block is on each app server (its own private IP); `App` is the local blue/green upstream that includes `/etc/nginx/app-live/live.inc`, so deploys on each server stay local and need no balancer change. `worker_shutdown_timeout 30s;` goes in the main context of the balancer's `nginx.conf`. Other stacks: HAProxy gives active health checks for free and is fine when the client prefers it; keep the same retry and header rules.
+The `limit_req_zone`, `map $http_upgrade $ConnectionUpgrade` and the auth and upload locations come from `devops/nginx-tls.md` and live on the balancer. The second block is on each app server (its own private IP); `App` is the local blue/green upstream that includes `/etc/nginx/app-live/live.inc`, so deploys on each server stay local and need no balancer change. `error_page` turns the internal redirect into a `GET`, so a failed `POST` still gets the static page. `worker_shutdown_timeout 30s;` goes in the main context of the balancer's `nginx.conf`. Other stacks: HAProxy gives active health checks for free and is fine when the client prefers it; keep the same retry and header rules.
 
 ## Verify
 

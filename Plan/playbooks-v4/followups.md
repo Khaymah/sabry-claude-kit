@@ -197,3 +197,7 @@
 - (rv:ai2) ai/cost-limits.md vs domains/saas/usage-metering.md: both define a function named RecordUsage with different signatures
 - (rv:ai2) ai/arabic-text.md UnknownNumbers skips numbers under 3 digits (percentages like 12 vs 11.6 pass); report-narratives now uses a stricter local check, consider documenting the limit where UnknownNumbers is used for facts (output-guardrails, hallucination-guards)
 - (rv:ai2) OWNER: egyptian-dialect.md defaults: 00:00-04:00 'بكرة' ambiguity window, day-part slot hours (09-12, 12-15, 15-18, 18-20, 20-23), explicit-yes word list (does a bare 'اه' count as yes?)
+- (rv:devops1) devops/postgres-ops.md: line 34 says Postgres minor updates come through unattended-upgrades; os-patching.md holds postgresql-/pgbouncer for the monthly window: align to the window
+- (rv:devops1) devops/postgres-ops.md: edge row 'SET TIME ZONE leaks through pgbouncer' is wrong (PgBouncer restores TimeZone per client); use statement_timeout or a custom GUC as the leaking example
+- (rv:devops1) devops/ci-cd.md: CI concurrency group ci-${{ github.ref }} with cancel only on PRs still cancels pending main runs when a third push queues; use PR number or github.sha as in github-actions-pipelines.md
+- (rv:devops1) backend/files/uploads.md: declare a unique index on Files.StorageKey (object-storage-s3.md's orphan sweep looks keys up by it)
