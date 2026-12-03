@@ -58,7 +58,7 @@
 
 ```ts
 export async function Dispense(Ctx: TCtx, LineId: string, Unit: string, Qty: number) {
-  if (!Number.isInteger(Qty) || Qty <= 0 || Qty > 100_000) throw new AppError("QUANTITY_INVALID", 400)
+  if (!Number.isInteger(Qty) || Qty <= 0 || Qty > 100_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "invalid_value" }])
   return db.transaction(async (Tx) => {
     const [Line] = await Tx.select().from(PrescriptionLines)
       .innerJoin(Prescriptions, eq(Prescriptions.Id, PrescriptionLines.PrescriptionId))

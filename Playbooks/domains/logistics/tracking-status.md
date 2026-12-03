@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Status values and allowed transitions live in one table in code: `Created → Assigned → PickedUp → OutForDelivery → Arrived → Delivered | Failed`, `Failed → OutForDelivery` (re-attempt) or `ReturnedToHub`, `Cancelled` from any state before `PickedUp`.
+- Status values and allowed transitions live in one table in code: `Unassigned → Assigned → PickedUp → OutForDelivery → Arrived → Delivered | Failed`, `Failed → OutForDelivery` (re-attempt) or `ReturnedToHub`, `Cancelled` from any state before `PickedUp`. `Unassigned` is the one pre-assignment status (the guard of `domains/logistics/delivery-assignment.md`). `ReturnedToHub` is also the end state of an undelivered food order, closed by the rider's disposition tap with `FoodDisposition` (`domains/logistics/food-delivery-dispatch.md`).
 - Final states (`Delivered`, `ReturnedToHub`, `Cancelled`) are terminal: no event moves a delivery out of them; correcting one is an admin action with a reason, recorded as its own event.
 - Each change inserts a `DeliveryEvents(DeliveryId, Status, OccurredAt, ReceivedAt, ActorId, ClientEventId, Lat, Lng)` row and updates `Deliveries.Status` in the same transaction; history rows are never updated or deleted.
 - Only the assigned driver (or an admin) can post events for a delivery; tenant and `DriverId` are taken from the session, never the body.
@@ -51,23 +51,23 @@
 | Admin corrects a wrongly `Delivered` delivery | Explicit `CorrectStatus` with a reason and role check; new event row, old one kept |
 | Delivered at 00:10 Cairo time, reported in "yesterday's" deliveries | Day bucket by `OccurredAt` in `Africa/Cairo`; it belongs to the new day |
 | Someone enumerates tracking tokens on the public page | Every unknown token is the same `404`; the per-IP rate limit (e.g. 30/min) stops scanning; 128-bit tokens make guessing hopeless |
-| Data at 100×: 20M events, 500 events/s at peak | Index `(TenantId, DeliveryId, OccurredAt)`; unique `(DeliveryId, ClientEventId)` stays a plain (non-partitioned) unique index, since a partitioned table would force the partition key into it and break the dedupe; the current status is a column, never recomputed from history on read; history pages 50 events at a time |
+| Data at 100×: 20M events, 500 events/s at peak | Index `(TenantId, DeliveryId, OccurredAt)`; unique `(TenantId, DeliveryId, ClientEventId)` stays a plain (non-partitioned) unique index, since a partitioned table would force the partition key into it and break the dedupe; the current status is a column, never recomputed from history on read; history pages 50 events at a time |
 | Twice / parallel: the app retries the same `Delivered` tap three times | One event row (unique `ClientEventId`), one status change, one notification; each retry answers 200 |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const Rank: Record<string, number> = { Created: 1, Assigned: 2, PickedUp: 3, OutForDelivery: 4, Arrived: 5, Failed: 6, Delivered: 7, ReturnedToHub: 7, Cancelled: 7 }
+const Rank: Record<string, number> = { Unassigned: 1, Assigned: 2, PickedUp: 3, OutForDelivery: 4, Arrived: 5, Failed: 6, Delivered: 7, ReturnedToHub: 7, Cancelled: 7 }
 const Finals = ["Delivered", "ReturnedToHub", "Cancelled"]
 
 export async function PostDeliveryEvent(TenantId: string, DriverId: string, Input: TDeliveryEventInput, Now: Date) {
   const OccurredAt = Input.OccurredAt.getTime() > Now.getTime() + 300_000 ? Now : Input.OccurredAt
-  if (!(Input.Status in Rank)) throw new AppError("STATUS_INVALID", 400)
+  if (!(Input.Status in Rank)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Status", Code: "invalid_value" }])
   return db.transaction(async (Tx) => {
     const [Delivery] = await Tx.select().from(Deliveries)
       .where(and(eq(Deliveries.Id, Input.DeliveryId), eq(Deliveries.TenantId, TenantId), eq(Deliveries.DriverId, DriverId))).for("update")
     if (!Delivery) throw new AppError("DELIVERY_NOT_FOUND", 404)
-    if (OccurredAt < Delivery.CreatedAt) throw new AppError("OCCURRED_AT_INVALID", 400)
+    if (OccurredAt < Delivery.CreatedAt) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "OccurredAt", Code: "too_small" }])
     const [Event] = await Tx.insert(DeliveryEvents)
       .values({ TenantId, DeliveryId: Delivery.Id, Status: Input.Status, OccurredAt, ReceivedAt: Now, ActorId: DriverId, ClientEventId: Input.ClientEventId })
       .onConflictDoNothing().returning()
@@ -84,7 +84,7 @@ export async function PostDeliveryEvent(TenantId: string, DriverId: string, Inpu
 }
 ```
 
-The row lock serialises events for one delivery; the unique `(DeliveryId, ClientEventId)` makes the retry a no-op before any rule runs. The transition table check (`CanTransition`) is omitted here for brevity and sits before the update.
+The row lock serialises events for one delivery; the unique `(TenantId, DeliveryId, ClientEventId)` makes the retry a no-op before any rule runs. The transition table check (`CanTransition`) is omitted here for brevity and sits before the update.
 
 Other stacks: same shape; the unique client event id and the rank guard are the whole idea.
 

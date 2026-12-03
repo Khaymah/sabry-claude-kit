@@ -97,7 +97,7 @@ export async function RunPledge(Tx: TTx, TenantId: string, PledgeId: string, Tod
 
 The selection job lists due `(TenantId, Id)` pairs by the partial index and calls `RunPledge` in its own transaction per pledge, so one bad pledge rolls back alone. A pledge more than 400 periods behind is marked `Missed` in chunks and charged only on the run that reaches today. `Donation.Charge` loads the donation and pledge with `TenantId`, skips anything not `Pending`, and calls the provider with the stored amount. `NextDue` advances from the previous due date, never from today, so a late run does not shift the cycle.
 
-Other stacks: the same unique `(PledgeId, DueOn)` with `INSERT … ON CONFLICT DO NOTHING` in any SQL client.
+Other stacks: the same unique `(TenantId, PledgeId, DueOn)` with `INSERT … ON CONFLICT DO NOTHING` in any SQL client.
 
 ## Verify
 
@@ -111,7 +111,7 @@ Other stacks: the same unique `(PledgeId, DueOn)` with `INSERT … ON CONFLICT D
 ## Pitfalls
 
 - **Subscription-style catch-up** → a donor charged three months at once after downtime → only the latest period, the rest `Missed`.
-- **"Already charged this month?" checked in JS** → double charge with two workers → unique `(PledgeId, DueOn)`.
+- **"Already charged this month?" checked in JS** → double charge with two workers → unique `(TenantId, PledgeId, DueOn)`.
 - **Fund read from today's campaign instead of the pledge** → zakat lands in a general campaign → fund stored on the pledge and copied to the donation.
 - **Provider call inside the run's transaction** → locks held for seconds, duplicates on retry → Outbox job after commit.
 

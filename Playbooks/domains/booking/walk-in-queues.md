@@ -88,7 +88,7 @@ export async function CallNext(TenantId: string, LocationId: string, BusinessDat
 }
 ```
 
-A concurrent first join for the same phone hits the partial unique index; the handler reads `23505` from `err.cause.code` (drizzle 0.44+ wraps driver errors), logs only that code, and returns the existing ticket (the `QueueDays` increment rolls back with it). `Called` still counts as waiting for `MaxWaiting`; moving to `Serving`, `Skipped`, `Left` or `Done` decrements `Waiting` in the same guarded transaction. The `QueueDays` row for a date is created ahead by the daily job or on first join with `ON CONFLICT DO NOTHING`.
+A concurrent first join for the same phone hits the partial unique index; the handler reads `23505` with `PgCode` (`backend/data/advisory-locks.md`), logs only that code, and returns the existing ticket (the `QueueDays` increment rolls back with it). `Called` still counts as waiting for `MaxWaiting`; moving to `Serving`, `Skipped`, `Left` or `Done` decrements `Waiting` in the same guarded transaction. The `QueueDays` row for a date is created ahead by the daily job or on first join with `ON CONFLICT DO NOTHING`.
 
 ## Verify
 

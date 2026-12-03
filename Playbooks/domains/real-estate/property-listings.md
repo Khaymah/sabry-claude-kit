@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `ListingRevisions (ListingId, RevisionNo, Fields jsonb, Photos, Status)`, unique `(ListingId, RevisionNo)`. Non-material edits (description typo) may apply directly if the owner allows; material ones create a pending revision.
+- `ListingRevisions (ListingId, RevisionNo, Fields jsonb, Photos, Status)`, unique `(TenantId, ListingId, RevisionNo)`. Non-material edits (description typo) may apply directly if the owner allows; material ones create a pending revision.
 - Moderation needs the moderator role. A moderator claims a revision (`UPDATE … SET "ClaimedBy" = $m, "ClaimedAt" = now() WHERE "Id" = $r AND "TenantId" = $t AND ("ClaimedBy" IS NULL OR "ClaimedAt" < now() - interval '15 minutes') RETURNING`; the parentheses matter, without them the claim matches every stale row); approve/reject sends the `RevisionNo` it reviewed; if a newer pending revision exists → `409 REVISION_CHANGED`.
 - Approving sets `PublishedRevisionId` and, if the price changed, inserts `ListingPriceChanges (ListingId, OldMinor, NewMinor, ChangedAt)` in the same transaction. "Price dropped" badges and charts read only this table.
 - Fingerprint at submit: normalised governorate + area/compound + building/street + `AreaM2` bucket + rooms + floor + purpose, hashed; same fingerprint from a different account → flagged `PossibleDuplicate` with links; same account → `409 DUPLICATE_LISTING` unless the earlier one is archived.

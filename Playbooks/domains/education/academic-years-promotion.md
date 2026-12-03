@@ -18,18 +18,18 @@
 
 - Who sees a promotion decision: staff with `Years.Promote`; the student and linked guardians with `CanViewGrades` only after the school publishes final results (`domains/education/report-cards.md`); teachers see their own classes' decisions. Another school's student or year id is `404`.
 - `AcademicYears(Name, StartsOn date, EndsOn date, Status: Planned | Active | Closing | Closed)` with partial unique `(TenantId) WHERE "Status" = 'Active'`; activating a second one → `409 YEAR_ALREADY_ACTIVE`. "Current year" is chosen by status, never by comparing today's date, so the summer between years is unambiguous.
-- `StudentYears(StudentId, AcademicYearId, GradeId, SectionId null, Status: Registered | Active | Withdrawn | Graduated)` unique `(StudentId, AcademicYearId)` is the per-year record that class enrollments, fees and report cards hang from.
+- `StudentYears(StudentId, AcademicYearId, GradeId, SectionId null, Status: Registered | Active | Withdrawn | Graduated)` unique `(TenantId, StudentId, AcademicYearId)` is the per-year record that class enrollments, fees and report cards hang from.
 - A `Closed` year is read-only: writes to its sessions, attendance, scores, fee schedules or decisions → `409 YEAR_CLOSED`, checked in the write's `WHERE` through the year's status; reopening needs `Years.Reopen`, a reason and an audit row (`backend/data/audit-log.md`).
 - Bulk steps are set-based and tenant-filtered; they never take a list of student ids from the client.
 
 ### Standard — adds
 
 - Rollover stages on `YearRollovers(FromYearId, ToYearId, Status: Preparing | DecisionsComputed | DecisionsApproved | Applied | Closed)` with guarded transitions (`backend/workflows/state-machines.md`): prepare the next year (terms, classes, `FeeStructures`), compute decisions, approve, apply, close.
-- `PromotionDecisions(StudentId, FromYearId, FromGradeId, Decision: Promote | Retain | SecondRound | Graduate | Leave | Pending, ToGradeId, Source: Auto | Override, Reason, ApprovedAt)` unique `(StudentId, FromYearId)`. Rules per grade as data (`PromotionRules`: subjects required, maximum failed subjects for second round, whether lower grades promote automatically); the regulation's values are confirmed by the owner each year.
+- `PromotionDecisions(StudentId, FromYearId, FromGradeId, Decision: Promote | Retain | SecondRound | Graduate | Leave | Pending, ToGradeId, Source: Auto | Override, Reason, ApprovedAt)` unique `(TenantId, StudentId, FromYearId)`. Rules per grade as data (`PromotionRules`: subjects required, maximum failed subjects for second round, whether lower grades promote automatically); the regulation's values are confirmed by the owner each year.
 - Computing reads only published final grades (`domains/education/grading.md`); a student with missing results is `Pending`, never promoted by default. Recomputing replaces only `Auto` rows; `Override` rows (with a reason) stay.
 - Second round: `SecondRound` students get no next-year record until the re-exam is published; their decision is then recomputed to `Promote` or `Retain` and applied alone.
-- Apply: one `INSERT … SELECT … ON CONFLICT ("StudentId", "AcademicYearId") DO NOTHING` per rollover for approved `Promote` and `Retain` decisions of active students, then fee schedule jobs per new record with `DedupeKey` (`domains/education/fees-installments.md`); sections are assigned after, respecting class capacity (`domains/education/enrollment.md`).
-- Carry forward: each student's unpaid amount at close becomes one `PreviousYearBalance` fee line in the new year, unique `(StudentId, ToYearId, Kind)`; the old installments are marked `CarriedForward` with a link in the same transaction, so a later payment is allocated to the new line and the debt is never counted twice.
+- Apply: one `INSERT … SELECT … ON CONFLICT ("TenantId", "StudentId", "AcademicYearId") DO NOTHING` per rollover for approved `Promote` and `Retain` decisions of active students, then fee schedule jobs per new record with `DedupeKey` (`domains/education/fees-installments.md`); sections are assigned after, respecting class capacity (`domains/education/enrollment.md`).
+- Carry forward: each student's unpaid amount at close becomes one `PreviousYearBalance` fee line in the new year, unique `(TenantId, StudentId, ToYearId, Kind)`; the old installments are marked `CarriedForward` with a link in the same transaction, so a later payment is allocated to the new line and the debt is never counted twice.
 - `Leave` (did not re-register) and `Graduate` end the student's active status after the year closes; guardian links stay for certificates and records, read-only.
 - Guardians are notified once when results and decisions are published, with "results are available"; the decision itself is read in the app.
 
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| "Apply" run twice, or the job retried after a timeout | Unique `(StudentId, AcademicYearId)`: the second run inserts nothing and schedules no new fee jobs |
+| "Apply" run twice, or the job retried after a timeout | Unique `(TenantId, StudentId, AcademicYearId)`: the second run inserts nothing and schedules no new fee jobs |
 | A final grade re-published after decisions were computed, before apply | Recompute changes that student's `Auto` decision; an `Override` stays and is flagged for review |
 | A regrade after apply turns `Retain` into `Promote` | Staff move the student's next-year record to the higher grade explicitly, audited; fees regenerate as adjustment lines |
 | Student in second round passes in August | Decision recomputed to `Promote`, applied alone, fee schedule generated; seat assigned in a section with space |
@@ -71,7 +71,7 @@ export async function ApplyPromotions(Ctx: TCtx, RolloverId: string) {
       JOIN "Students" S ON S."TenantId" = D."TenantId" AND S."Id" = D."StudentId" AND S."Status" = 'Active'
       WHERE D."TenantId" = ${Ctx.TenantId} AND D."FromYearId" = ${R.FromYearId}
         AND D."Decision" IN ('Promote', 'Retain') AND D."ApprovedAt" IS NOT NULL
-      ON CONFLICT ("StudentId", "AcademicYearId") DO NOTHING
+      ON CONFLICT ("TenantId", "StudentId", "AcademicYearId") DO NOTHING
       RETURNING "StudentId"`)
     for (let I = 0; I < Rows.length; I += 1_000) {
       await EnqueueMany(Tx, Ctx.TenantId, Rows.slice(I, I + 1_000).map((Row) => ({

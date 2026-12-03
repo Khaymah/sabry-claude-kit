@@ -55,6 +55,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 type TSection<T> = { Status: "Ok"; Data: T } | { Status: "Hidden" } | { Status: "Unavailable" }
 
 async function RunSection<T>(Allowed: boolean, Name: string, Load: (Tx: TTx) => Promise<T>): Promise<TSection<T>> {
@@ -66,7 +68,7 @@ async function RunSection<T>(Allowed: boolean, Name: string, Load: (Tx: TTx) => 
     }, { accessMode: "read only" })
     return { Status: "Ok", Data }
   } catch (Err) {
-    Logger.warn({ Section: Name, Code: (Err as { cause?: { code?: string } }).cause?.code ?? "unknown" }, "customer 360 section failed")
+    Logger.warn({ Section: Name, Code: PgCode(Err) ?? "unknown" }, "customer 360 section failed")
     return { Status: "Unavailable" }
   }
 }

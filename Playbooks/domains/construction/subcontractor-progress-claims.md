@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - `ProgressClaims (TenantId, WorkContractId, Number, PeriodEnd date, Status, BoqVersionId, GrossCumMinor, DeductionsCumMinor, NetCumMinor, NetThisMinor, Version)`, unique `(TenantId, WorkContractId, Number)`; `WorkContracts.Direction = 'Payable'` (`domains/construction/projects-boq.md`).
-- `ClaimLines (TenantId, ClaimId, ItemKey, CumQtyMilli, RateMinor, CumAmountMinor, PrevCumAmountMinor)`, unique `(ClaimId, ItemKey)`; `CumAmountMinor = (CumQtyMilli × RateMinor + 500) ÷ 1000` from the cumulative quantity, never a sum of rounded period amounts.
+- `ClaimLines (TenantId, ClaimId, ItemKey, CumQtyMilli, RateMinor, CumAmountMinor, PrevCumAmountMinor)`, unique `(TenantId, ClaimId, ItemKey)`; `CumAmountMinor = (CumQtyMilli × RateMinor + 500) ÷ 1000` from the cumulative quantity, never a sum of rounded period amounts.
 - Status: `Draft → Submitted → Approved → Posted`, plus `Returned` (back to `Draft` with the reviewer's note). Each move is a guarded `UPDATE … WHERE "Status" = <expected>`; an edit of an `Approved` or `Posted` certificate is `409 CLAIM_LOCKED`.
-- One open certificate per subcontract: partial unique index on `WorkContractId WHERE "Status" IN ('Draft','Submitted','Returned')`; a second → `409 CLAIM_OPEN_EXISTS`. Certificate N is created only after N−1 is `Approved` or `Posted`, and its previous cumulative values are copied from N−1 in the creating transaction.
+- One open certificate per subcontract: partial unique index on `(TenantId, WorkContractId) WHERE "Status" IN ('Draft','Submitted','Returned')`; a second → `409 CLAIM_OPEN_EXISTS`. Certificate N is created only after N−1 is `Approved` or `Posted`, and its previous cumulative values are copied from N−1 in the creating transaction.
 - Cumulative quantity per item is checked against the current BOQ version and the overrun tolerance: beyond it → `409 BOQ_QTY_EXCEEDED` (`domains/construction/projects-boq.md`).
 - Amounts are `bigint` piasters, quantities milli-units, item rates piasters per unit, percentages (retention, recovery, statutory) basis points (`backend/data/money.md`); every read and write filters `TenantId`, and a subcontractor portal user reads only certificates of his own subcontracts.
 

@@ -51,10 +51,10 @@
 |---|---|
 | Saudi picked, `0501234567` or `٠٥٠١٢٣٤٥٦٧` | `+966501234567`, mobile |
 | Saudi picked, `+966 50 123 4567` | Same value; one unique key |
-| UAE picked, `042345678` | `+97142345678`, landline; refused as an OTP target (`PHONE_NOT_MOBILE`) |
+| UAE picked, `042345678` | `+97142345678`, landline; refused as an OTP target (`400 VALIDATION_FAILED`, `phone_not_mobile`) |
 | Kuwait picked, `50012345` (no trunk zero) | `+96550012345`, mobile |
 | Saudi picked, `+201012345678` typed | `400 VALIDATION_FAILED`, `phone_country_mismatch` |
-| Saudi picked, `05012345` (too short) | `400 PHONE_INVALID` from `NormalizePhone` |
+| Saudi picked, `05012345` (too short) | `400 VALIDATION_FAILED` (`invalid_format`) from `NormalizePhone` |
 | Saudi iqama type with `1012345678` | `400 VALIDATION_FAILED`, `id_invalid_prefix` |
 | Emirates ID `784-1990-1234567-1` | Stored `784199012345671`; birth year not derived |
 | Emirates ID of 15 digits not starting with `784` | Saved with a warning for the reviewer; not rejected |
@@ -97,7 +97,7 @@ export function ParseGulfId(Type: TGulfId, Input: string) {
   if (Input.length > 32) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "too_big", Params: { Max: 32 } }])
   const Id = AsciiDigits(Input).replace(/[\s-]/g, "")
   const Rule = IdRules[Type]
-  if (!Rule) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdType", Code: "invalid_enum_value" }])
+  if (!Rule) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdType", Code: "invalid_value" }])
   if (!/^[0-9]+$/.test(Id) || Id.length < Rule.Min || Id.length > Rule.Max) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "id_invalid_format" }])
   if (Rule.Prefix && !Rule.Prefix.test(Id)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "IdNumber", Code: "id_invalid_prefix" }])
   return { Id, Warning: Type === "AE_EmiratesId" && !Id.startsWith("784") ? "UNUSUAL_PREFIX" : null }

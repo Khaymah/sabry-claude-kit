@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Commit `Shipments(Id, OrderId, PackageId, Carrier, Status = 'Requested')` before the outbound call; never call the carrier inside the database transaction (`backend/reliability/outbound-calls.md`).
-- One active shipment per order package: partial unique index `(PackageId) WHERE "Status" NOT IN ('Cancelled', 'Failed')`.
+- One active shipment per order package: partial unique index `(TenantId, PackageId) WHERE "Status" NOT IN ('Cancelled', 'Failed')`.
 - Send our `Shipments.Id` as the carrier's reference or idempotency field (an order with several packages has several shipments, so it replaces the `OrderId` reference of `domains/commerce/shipping.md`; a project that already sends `OrderId` with one shipment per order keeps it); store the carrier's tracking number in a unique `(Carrier, TrackingNumber)` column.
 - Label files are fetched once and stored in private storage (`backend/files/uploads.md`); reprints serve the stored file, they never create a new label.
 - Carrier API keys live in secrets per tenant (`security/secrets.md`), never in the shipment row, logs or error bodies; carrier error messages are stored after stripping auth headers and the address payload.

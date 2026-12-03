@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Tables (BranchId, Code, MinCovers, MaxCovers, Combinable)` and `Reservations (TenantId, BranchId, BusinessDate, PartySize, StartsAt, EndsAt, Status, CustomerPhoneE164, Version)`.
-- `ReservationTables (TenantId, ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Held','Booked','Seated'))` (`domains/booking/double-booking.md`); `Held` (deposit pending, Advanced) occupies the table like a booking.
+- `ReservationTables (TenantId, ReservationId, TableId, StartsAt, EndsAt, Status)` with `btree_gist` enabled and `EXCLUDE USING gist ("TenantId" WITH =, "TableId" WITH =, tstzrange("StartsAt", "EndsAt", '[)') WITH &&) WHERE ("Status" IN ('Held','Booked','Seated'))` (`domains/booking/double-booking.md`); `Held` (deposit pending, Advanced) occupies the table like a booking.
 - A table or combination fits only if `MinCovers <= PartySize <= MaxCovers`; checked on the server at assignment.
 - Times are stored as `timestamptz`; slots are defined in `Africa/Cairo` local time (`backend/data/time-zones.md`).
 - Every query and update filters `TenantId` and `BranchId`; a host sees only his branch. Input bounds at the edge: `PartySize` 1–50, `TableIds` 1–6 distinct ids, phone normalised to E.164.
@@ -32,7 +32,7 @@
 - No-show: a job marks `Booked` reservations `NoShow` when `StartsAt + Grace` (default 15 min) has passed and not seated, frees their tables and slot covers, and records it on the customer.
 - Walk-ins are reservations with `Source = 'WalkIn'` and `StartsAt = now()`, so they go through the same constraint.
 - Party size change at arrival re-checks the fit; a larger party with no fitting table → the host chooses a combo or `409 NO_TABLE_FITS`.
-- One active booking per phone per branch per business date by default: unique `(BranchId, CustomerPhoneE164, BusinessDate) WHERE "Status" IN ('Held','Booked','Seated')`, to stop duplicate online bookings. `BusinessDate` is a stored column set on the server from the branch's local date.
+- One active booking per phone per branch per business date by default: unique `(TenantId, BranchId, CustomerPhoneE164, BusinessDate) WHERE "Status" IN ('Held','Booked','Seated')`, to stop duplicate online bookings. `BusinessDate` is a stored column set on the server from the branch's local date.
 
 ### Advanced — adds
 
@@ -58,6 +58,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function AssignTables(TenantId: string, ReservationId: string, TableIds: string[]) {
   try {
     return await db.transaction(async (Tx) => {
@@ -72,7 +74,7 @@ export async function AssignTables(TenantId: string, ReservationId: string, Tabl
       return R
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("TABLE_TAKEN", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("TABLE_TAKEN", 409)
     throw Err
   }
 }

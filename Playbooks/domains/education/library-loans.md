@@ -18,7 +18,7 @@
 
 - Who sees a child's loans and reading history: the student, linked guardians when the school enables `ShowReadingToGuardians` (`domains/education/parent-portal.md`), librarians, and staff with `Library.Manage`; teachers see only class-level counts by default. Another child's loans, or another school's copy or borrower id, are `404`.
 - `BookCopies(TitleId, Barcode, BranchId, Status: Available | OnLoan | OnHold | Lost | Withdrawn, HoldMemberId null)` with unique `(TenantId, Barcode)`; a scanned barcode is normalised (trim, Arabic-Indic digits to ASCII, at most 32 characters) and looked up with `TenantId`.
-- `Loans(CopyId, MemberId, LoanedAt, DueOn date, ReturnedAt, RenewCount)` with partial unique `(CopyId) WHERE "ReturnedAt" IS NULL`.
+- `Loans(CopyId, MemberId, LoanedAt, DueOn date, ReturnedAt, RenewCount)` with partial unique `(TenantId, CopyId) WHERE "ReturnedAt" IS NULL`.
 - Checkout in one transaction: `UPDATE "BookCopies" SET "Status" = 'OnLoan' WHERE "Status" = 'Available'` (or `OnHold` for this member) and `UPDATE "LibraryMembers" SET "OpenLoans" = "OpenLoans" + 1 WHERE "OpenLoans" < "MaxOpenLoans" AND "Status" = 'Active'`; no copy row → `409 COPY_ON_LOAN`, no member row → `409 LOAN_LIMIT`.
 - Money in integer piasters (`backend/data/money.md`); fines and replacement charges are charges on the student's account through `domains/education/fees-installments.md`, never a free-typed amount.
 
@@ -27,8 +27,8 @@
 - `LoanPolicies(MemberKind, GradeFrom, GradeTo, MaxOpenLoans, LoanSchoolDays, MaxRenewals, FinePerDayMinor, FineCapMinor)` as data; many schools set fines to 0 for young children.
 - `DueOn` = `AddWorkingDays(LoanedOn, LoanSchoolDays)` on the school calendar (`backend/data/working-days-holidays-calendar.md`), so it never lands on a Friday, Saturday or holiday; overdue days are counted in school days.
 - Renewal: allowed while not overdue, `RenewCount < MaxRenewals` and no waiting hold on the title; a conditional update on the loan, else `409 RENEWAL_NOT_ALLOWED` with the reason.
-- Holds: `Holds(TitleId, MemberId, Position, Status: Waiting | Ready | Fulfilled | Expired, ReadyUntil)` unique `(TitleId, MemberId) WHERE "Status" IN ('Waiting', 'Ready')`. A return with a waiting hold sets the copy `OnHold` for the first in line in the same transaction, for 3 school days (default); expiry passes it to the next.
-- Fine at return: `LEAST(OverdueSchoolDays × FinePerDayMinor, FineCapMinor)`, one charge per loan (unique `(LoanId, Kind)`); waiving needs a reason and is audited.
+- Holds: `Holds(TitleId, MemberId, Position, Status: Waiting | Ready | Fulfilled | Expired, ReadyUntil)` unique `(TenantId, TitleId, MemberId) WHERE "Status" IN ('Waiting', 'Ready')`. A return with a waiting hold sets the copy `OnHold` for the first in line in the same transaction, for 3 school days (default); expiry passes it to the next.
+- Fine at return: `LEAST(OverdueSchoolDays × FinePerDayMinor, FineCapMinor)`, one charge per loan (unique `(TenantId, LoanId, Kind)`); waiving needs a reason and is audited.
 - Lost: declaring a copy lost closes the loan, sets the copy `Lost`, and charges `ReplacementCostMinor` copied from the title at that moment plus the policy's processing fee; a copy found later in the same year gets the replacement charge reversed by a credit line, the overdue fine kept.
 - End-of-year clearance: a report of open loans and unpaid library charges per student; whether report cards or certificates wait for clearance is the owner's written policy (`domains/education/report-cards.md`).
 - Notifications: the student and guardians with `CanReceiveNotifications` get "a library book is due on <date>" with the title only when the school enables it.

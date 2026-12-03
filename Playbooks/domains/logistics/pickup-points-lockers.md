@@ -51,7 +51,7 @@
 | Locker id of another tenant in the checkout request | `404 LOCKER_NOT_FOUND`; no availability leaked |
 | Parcel 70 cm long, largest compartment 60 cm | Locker not offered at checkout; staffed points with shelf space still are |
 | Data at 100×: 2,000 lockers × 60 compartments, 300 reservations a minute at peak | Reservation subquery on index `(TenantId, LockerId, Status, Size, Id)`; one statement per reservation; availability counts cached per locker and refreshed on change |
-| Twice / parallel: the driver app retries the drop event | Unique `ClientEventId` (tracking-status) makes it a no-op; the compartment stays `Occupied` once; one pickup code sent |
+| Twice / parallel: the driver app retries the drop event | Unique `(TenantId, DeliveryId, ClientEventId)` (tracking-status) makes it a no-op; the compartment stays `Occupied` once; one pickup code sent |
 | Twice / parallel: the customer taps "send code again" five times | Rate limited to 3 resends per delivery (`429` after that); since only the hash is stored, each resend issues a new code and replaces the hash; a resend never resets the wrong-try counter |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -77,7 +77,7 @@ export async function ReserveCompartment(TenantId: string, LockerId: string, Del
 }
 ```
 
-The caller has already loaded the delivery and locker through the tenant filter (unknown → 404). Two parallel calls for one delivery both pass the `Existing` read; the second hits the partial unique index on live compartments and its `23505` (on `err.cause.code`) is mapped to a re-read of the first reservation. `Until` goes in as `toISOString()` with `::timestamptz` because the postgres driver throws on a JS `Date` in a raw `sql` template. `SKIP LOCKED` lets parallel reservations take different compartments instead of queueing on the same one; the outer `"Status" = 'Free'` re-check and the partial unique index on live compartments per delivery are the second wall against a double reservation. The statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 (size 2 requested: M first, then L, then no row).
+The caller has already loaded the delivery and locker through the tenant filter (unknown → 404). Two parallel calls for one delivery both pass the `Existing` read; the second hits the partial unique index on live compartments and its `23505` (read with `PgCode` (`backend/data/advisory-locks.md`)) is mapped to a re-read of the first reservation. `Until` goes in as `toISOString()` with `::timestamptz` because the postgres driver throws on a JS `Date` in a raw `sql` template. `SKIP LOCKED` lets parallel reservations take different compartments instead of queueing on the same one; the outer `"Status" = 'Free'` re-check and the partial unique index on live compartments per delivery are the second wall against a double reservation. The statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 (size 2 requested: M first, then L, then no row).
 
 Other stacks: the same `UPDATE … WHERE "Id" = (SELECT … FOR UPDATE SKIP LOCKED)` works from any SQL client.
 

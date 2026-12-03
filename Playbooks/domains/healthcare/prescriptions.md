@@ -18,7 +18,7 @@
 
 - Line columns: `DrugId`, snapshot `DrugName`, `Strength`, `Form`; `DoseAmount numeric(10,3)`; `DoseUnit` from an enum (`mg`, `g`, `mcg`, `ml`, `IU`, `Tablet`, `Capsule`, `Drop`, `Puff`, `Sachet`, `Application`); `Route`; `FrequencyPerDay` or `EveryHours`; `IsPrn`; `DurationDays`; `Instructions` text. Never one free-text "dose" field on a structured system.
 - Dose input is parsed from a string at the edge: Arabic-Indic digits and `٫` normalised, `"1/2"` and `"½"` → `0.5`; more than 3 decimals, zero or negative → 400. Never JS float arithmetic on doses.
-- The unit must be allowed for the drug's form (`Tablet` form → `Tablet` or a mass unit; `Syrup` → `ml`); a mismatch is 400 `DOSE_UNIT_INVALID`.
+- The unit must be allowed for the drug's form (`Tablet` form → `Tablet` or a mass unit; `Syrup` → `ml`); a mismatch is `400 VALIDATION_FAILED` (`invalid_value` on `DoseUnit`).
 - Every read and write filters by `TenantId`; prescriptions are clinical data under the access rules of `domains/healthcare/patient-records.md`; another tenant's or an unreadable patient's prescription id → 404.
 - Edge bounds: 1–30 lines per prescription, `FrequencyPerDay` 1–24, `EveryHours` 1–168, `DurationDays` 1–365, `Instructions` ≤ 500 chars, `QuantityBase` 1–100,000.
 
@@ -43,7 +43,7 @@
 |---|---|
 | Dose typed `"٢٫٥"` ml | Parsed to `2.5` with unit `ml`; stored exactly as `2.500` |
 | Dose `"1/2"` tablet, or `"0"`, or `"-1"`, or `"2.5555"` | `0.5` accepted; the rest → 400 |
-| `mg` dose on a syrup line | 400 `DOSE_UNIT_INVALID` unless the drug's allowed units include `mg` |
+| `mg` dose on a syrup line | `400 VALIDATION_FAILED` (`invalid_value` on `DoseUnit`) unless the drug's allowed units include `mg` |
 | Doctor edits an issued prescription | 409 `PRESCRIPTION_ISSUED`; the UI offers "replace" which creates a superseding draft |
 | Replacement issued while the pharmacy is dispensing the original | Dispense locks the original prescription row and its line; superseding updates that same row, so the two serialise; if it commits first, the new prescription must keep the dispensed line; if supersede commits first, the dispense gets 409 `PRESCRIPTION_SUPERSEDED` |
 | Drug discontinued or renamed in the catalogue after issue | The issued prescription prints with its snapshot; new drafts cannot pick the discontinued drug |
@@ -62,7 +62,7 @@ const FRACTIONS: Record<string, string> = { "½": "0.5", "¼": "0.25", "1/2": "0
 export function ParseDose(Input: string): string {
   const Clean = Input.trim().replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/٫/g, ".")
   const Value = FRACTIONS[Clean] ?? Clean
-  if (!/^\d{1,6}(\.\d{1,3})?$/.test(Value) || /^0+(\.0+)?$/.test(Value)) throw new AppError("DOSE_INVALID", 400)
+  if (!/^\d{1,6}(\.\d{1,3})?$/.test(Value) || /^0+(\.0+)?$/.test(Value)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Dose", Code: "invalid_format" }])
   return Value
 }
 

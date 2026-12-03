@@ -81,7 +81,7 @@ export async function PublishRoster(Ctx: TCtx, RosterId: string, RowVersion: num
 }
 ```
 
-Validation runs before the transaction so no lock waits on it; the conditional update on `RowVersion` and `Draft` makes a roster edited meanwhile fail the publish. `DiffAgainstPrevious` returns one entry per employee whose shifts changed, with their dates. The transaction helper maps a unique violation (read from `err.cause?.code ?? err.code`, drizzle 0.44+ wraps driver errors) to `409 ROSTER_VERSION_CONFLICT`. Attendance reads the shift of the `Published` version for each date.
+Validation runs before the transaction so no lock waits on it; the conditional update on `RowVersion` and `Draft` makes a roster edited meanwhile fail the publish. `DiffAgainstPrevious` returns one entry per employee whose shifts changed, with their dates. The transaction helper maps a unique violation (read with `PgCode` (`backend/data/advisory-locks.md`)) to `409 ROSTER_VERSION_CONFLICT`. Attendance reads the shift of the `Published` version for each date.
 
 ## Verify
 

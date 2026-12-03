@@ -104,7 +104,7 @@ export function CheckWorkingTime(Week: TSegment[], Limits: TLimits): TViolation[
 ## Pitfalls
 
 - **Hours from local clock times** → DST nights off by an hour → instants in the tenant zone.
-- **Limits hard-coded from the old law** → silently wrong after Law 14 of 2025 → dated rows confirmed by the lawyer.
+- **Limits hard-coded from the old law** → silently wrong after a new labour law (Law 14 of 2025, to confirm) → dated rows confirmed by the lawyer.
 - **Returning only the first violation** → supervisors fix one shift at a time → all violations in `Details`.
 
 ## Related

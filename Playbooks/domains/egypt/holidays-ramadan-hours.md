@@ -50,7 +50,7 @@
 | Two Ramadan seasons overlapping for one branch | Second save refused `409 SEASON_OVERLAP` |
 | Another tenant's `BranchId` in an hours update | `404`; the update's `WHERE` has `TenantId` |
 | Data at 100×: 2,000 branches, 500 "open now" reads/s at iftar | Hours, seasons, overrides and iftar times for the week cached per branch; the check is in-memory, no query per read |
-| Twice / parallel: two admins add the same Eid override | Unique `("TenantId", "BranchId", "Day")` on `HourOverrides`; the second insert hits `23505` (read from `err.cause.code` in drizzle 0.44+) → `409 OVERRIDE_EXISTS` |
+| Twice / parallel: two admins add the same Eid override | Unique `("TenantId", "BranchId", "Day")` on `HourOverrides`; the second insert hits `23505` (read with `PgCode`) → `409 OVERRIDE_EXISTS` |
 
 ## Example — Standard, Bun
 

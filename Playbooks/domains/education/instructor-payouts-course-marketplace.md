@@ -53,7 +53,7 @@
 | Instructor opens another instructor's statement, or asks for buyer emails of a sale | `404` for the statement; sale rows have no buyer contact fields at all |
 | Shares changed from 60/40 to 50/50 on 1 March | Sales from 1 March split 50/50; February's entries unchanged |
 | Data at 100×: 50,000 course sales on a sale day | Split computed in the payment's transaction per line (a few inserts each); the release job reads the partial index on unreleased entries by `ReleaseOn`; statements read `(VendorId, CreatedAt)` |
-| Twice / parallel: the gateway's paid webhook delivered twice, or the payout run started twice | Ledger unique key writes each part once; the payout's unique `(VendorId, Period)` creates one payout |
+| Twice / parallel: the gateway's paid webhook delivered twice, or the payout run started twice | Ledger unique key writes each part once; the payout's unique `(TenantId, VendorId, Period)` creates one payout |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

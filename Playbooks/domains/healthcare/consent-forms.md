@@ -27,7 +27,7 @@
 - `ConsentWithdrawals(ConsentId unique, WithdrawnAt, Reason, RecordedBy)`. A consent is valid when signed, `ValidUntil` is null or in the future, and no withdrawal row exists.
 - Starting a procedure that requires consent checks validity in the same transaction as the status change to `InProgress`; missing → 409 `CONSENT_REQUIRED`.
 - A patient below the consent age needs `SignedBy = 'Guardian'` with name and relation. The age is computed from the birth date on the signing date in `Africa/Cairo`; the threshold is a setting (`ConsentAgeYears`, 18 in the examples below) whose legal value, per procedure type, comes from the owner's counsel, not this file.
-- Each signing session has an id used as the idempotency key (unique `SigningSessionId` on `Consents`), so a retried submit returns the same consent and PDF.
+- Each signing session has an id used as the idempotency key (unique `(TenantId, SigningSessionId)` on `Consents`), so a retried submit returns the same consent and PDF.
 - Withdrawal does not undo what already happened: actions before `WithdrawnAt` stand; anything scheduled after it that depends on consent is blocked and flagged for staff.
 
 ### Advanced — adds

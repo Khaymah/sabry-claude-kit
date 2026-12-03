@@ -25,12 +25,12 @@
 ### Standard — adds
 
 - Routing: `BranchStationRoutes (BranchId, ItemId | CategoryId, StationId)`; item route beats category route; unmapped items go to the branch's default station, never dropped. Combo child lines route individually (`domains/restaurants/menu-modifiers.md`).
-- `KitchenTicketLines (TicketId, OrderLineId, Kind)` with `Kind` in `New`, `Void`, `Refire`; partial unique index `(OrderLineId) WHERE "Kind" = 'New'`, so a line is sent as new once.
+- `KitchenTicketLines (TicketId, OrderLineId, Kind)` with `Kind` in `New`, `Void`, `Refire`; partial unique index `(TenantId, OrderLineId) WHERE "Kind" = 'New'`, so a line is sent as new once.
 - Courses: lines carry `Course`; send fires only courses marked `Fire`; held courses stay unsent until "fire mains".
 - Void after send: requires a reason and, by the owner's rule, a manager approval (`domains/restaurants/voids-refunds.md`); creates a VOID ticket to the line's original station; if the station had marked it `Preparing` or `Ready`, the waste is recorded (`domains/restaurants/recipes-stock.md`).
 - Re-fire: a new ticket with `Kind = 'Refire'`, a reason (`Dropped`, `Wrong`, `Returned`), the original line id; no new order line and no charge; stock is consumed again as waste.
 - Line kitchen status `Sent → Preparing → Ready → Served` updated by the KDS with guarded transitions; out-of-order updates (`Ready` before `Preparing`) are accepted only forward, never backward.
-- Printer delivery: a job per ticket in the queue with retries (`backend/reliability/background-jobs.md`); a printer failing for 30 s raises an alert on the POS and shows the ticket on any KDS of that station.
+- Printer delivery: a job per ticket in the queue with retries (`backend/reliability/background-jobs.md`); a printer failing for 30 s raises an alert on the POS and shows the ticket on any KDS of that station. A Bluetooth job that failed after bytes were sent is not retried automatically; staff choose reprint (`mobile/bluetooth-printers.md`).
 
 ### Advanced — adds
 

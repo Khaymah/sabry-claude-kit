@@ -30,7 +30,7 @@
 - Tag page indexing: `PublishedCount >= 3` → indexable and in the sitemap with `lastmod` of its newest article; below → `noindex, follow`, still reachable; `0` → `404` unless the owner keeps it as an evergreen landing page.
 - Merge (`tags-labels.md` merge statement) plus: insert `TagRedirects` for the source slug, repoint existing redirects that targeted the source, delete the source, recompute the target's count, purge both pages; all in one transaction, audited.
 - Renaming a tag changes its slug only when the editor asks; the old slug goes to `TagRedirects`; a new tag that takes an old slug deletes that redirect (same rules as post slugs).
-- Link table `PostTags(TenantId, TagId, PostId, PublishedAt)` with primary key `(TagId, PostId)` (the link shape of `tags-labels.md`); tag pages are keyset-paged by `(PublishedAt DESC, PostId DESC)` through the index `(TenantId, TagId, PublishedAt DESC, PostId DESC)`, with `PublishedAt` copied onto the link row at publish.
+- Link table `PostTags(TenantId, TagId, PostId, PublishedAt)` with primary key `(TenantId, TagId, PostId)` (the link shape of `tags-labels.md`); tag pages are keyset-paged by `(PublishedAt DESC, PostId DESC)` through the index `(TenantId, TagId, PublishedAt DESC, PostId DESC)`, with `PublishedAt` copied onto the link row at publish.
 - Search logs: `SearchQueries(TenantId, QueryKey, Day, Results, Count)` upserted per folded query per Cairo day with no user id or IP; a weekly report lists the top zero-result queries for editors (new tags, synonyms, articles to write).
 - "Related articles": same tags weighted by tag rarity, newest first, top 5, computed at publish and cached on the article; never a live query per page view.
 - Rate limit search per IP (default 30 per minute → `429 RATE_LIMITED`); anonymous result pages cached at the CDN for 60 seconds by normalised query.
@@ -70,7 +70,7 @@ export async function MergeTags(Ctx: TCtx, FromId: string, IntoId: string) {
     await Tx.execute(sql`
       INSERT INTO "PostTags" ("TenantId", "PostId", "TagId", "PublishedAt")
       SELECT "TenantId", "PostId", ${IntoId}, "PublishedAt" FROM "PostTags" WHERE "TenantId" = ${Ctx.TenantId} AND "TagId" = ${FromId}
-      ON CONFLICT ("TagId", "PostId") DO NOTHING`)
+      ON CONFLICT ("TenantId", "TagId", "PostId") DO NOTHING`)
     await Tx.delete(PostTags).where(and(eq(PostTags.TenantId, Ctx.TenantId), eq(PostTags.TagId, FromId)))
     await Tx.update(TagRedirects).set({ TagId: IntoId }).where(and(eq(TagRedirects.TenantId, Ctx.TenantId), eq(TagRedirects.TagId, FromId)))
     await Tx.insert(TagRedirects).values({ TenantId: Ctx.TenantId, Language: From.Language, OldSlug: From.Slug, TagId: IntoId })

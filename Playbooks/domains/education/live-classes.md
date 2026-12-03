@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Join window: opens 15 minutes before `StartsAt` and closes at `EndsAt` (defaults); earlier → `409 LIVE_NOT_OPEN` with `OpensAt`; later → `409 LIVE_ENDED`; a cancelled session → `409 SESSION_CANCELLED`; a link not created yet → `409 LIVE_LINK_PENDING`.
-- Per-student links: a job registers every enrolled student with the provider before the session (Zoom registrants, or the meeting SDK signed per user) and stores `MeetingRegistrants(SessionId, StudentId, RegistrantId, JoinUrlEnc)` unique `(SessionId, StudentId)`. A student who enrolls later is registered by the enrollment's event.
+- Per-student links: a job registers every enrolled student with the provider before the session (Zoom registrants, or the meeting SDK signed per user) and stores `MeetingRegistrants(SessionId, StudentId, RegistrantId, JoinUrlEnc)` unique `(TenantId, SessionId, StudentId)`. A student who enrolls later is registered by the enrollment's event.
 - Attendance: provider join and leave events are verified, deduplicated through `ProcessedWebhooks` (`security/incoming-webhook-verification.md`) and stored as `MeetingParticipation(SessionId, StudentId, JoinedAt, LeftAt)`; a job at `EndsAt + 15 min` merges overlapping intervals per student (two devices never double count), clips them to the session, and upserts `Present` when minutes ≥ 50% of scheduled minutes (default), else `Absent`, with `Source = 'Auto'`.
 - A row with `Source = 'Manual'` is never overwritten by the job; a late webhook re-runs the job, which changes only `Auto` rows.
 - Recordings are stored privately (`backend/files/video-audio-uploads.md`), visible to students enrolled in the class and its teachers through signed URLs, deleted at the retention date the school sets (default: end of term).
@@ -50,7 +50,7 @@
 | A leave event earlier than `StartsAt` (joined 15:45, left 15:55), or a leave timestamped before its join (clock skew, reordered events) | Filtered out before building ranges, so no minutes credited and no `range lower bound must be less than or equal to range upper bound` error failing the whole session's attendance |
 | Student requests the join route or a recording for another class's session, or another school's session id | `404 NOT_FOUND`; nothing about the session is revealed |
 | Data at 100×: 3,000 students in one session, most clicking join in the first 2 minutes | Registrant links were created by the job in advance; each join is one indexed read on `(SessionId, StudentId)` plus a redirect; no provider call on the click path |
-| Twice / parallel: the registration job retried while it was half done | Unique `(SessionId, StudentId)` on registrants; already registered students are skipped, so no duplicate registrant at the provider |
+| Twice / parallel: the registration job retried while it was half done | Unique `(TenantId, SessionId, StudentId)` on registrants; already registered students are skipped, so no duplicate registrant at the provider |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

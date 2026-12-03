@@ -51,7 +51,7 @@
 | Sale priced at last week's menu version during a 3-hour outage | Accepted with the device price, flagged `StalePrice` for review |
 | Device token of branch A pushes an op whose payload names branch B or another tenant's order id | Applied with the device's own `TenantId` and `BranchId`; the foreign order id is not found there: op stored as rejected `NOT_FOUND`, nothing leaks |
 | Device stolen and revoked while holding unsynced sales | Its later sync is rejected (403); the owner's process decides recovery from the device export |
-| Data at 100×: 40 terminals reconnect at once with 2,000 ops each | Per-device sequential processing in a queue; batches of 200 ops; `SyncedOps` partitioned by month |
+| Data at 100×: 40 terminals reconnect at once with 2,000 ops each | Per-device sequential processing in a queue; batches of 200 ops; `SyncedOps` one table, not partitioned (a partitioned table's unique key must hold the partition column, which would break the op dedupe), old rows deleted in batches |
 | Twice / parallel: the same device syncs from two tabs or a retry overlaps the first push | Per-device advisory lock (`pg_advisory_xact_lock` on `DeviceId`) per op: the second push waits, then finds each op already in `SyncedOps` and returns the stored results |
 
 ## Example — Standard, Bun + Hono + Drizzle

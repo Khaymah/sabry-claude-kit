@@ -53,7 +53,7 @@
 | Item points to a record in another tenant (bad producer) | The build loads sources with the user's tenant filter, finds nothing, drops the item |
 | Security alert while the user has every category on digest | Sent instantly; the category is mandatory and never digested |
 | Data at 100×: 1M users, 20M items a day | Builds spread over users' send hours; each build is one indexed `UPDATE` on the partial index `(TenantId, UserId, Category, CreatedAt) WHERE "DigestNotificationId" IS NULL`; claimed items deleted after 30 days by a daily job in batches of 10,000 (the table is not partitioned: a unique key on a partitioned table must contain the partition column, and the event key cannot) |
-| Twice / parallel: the build job runs twice, or two workers pick it | The `Notifications` unique index `(UserId, DedupeKey, Channel)` of `domains/messaging/notifications.md` (the key carries `TenantId`) lets one insert win; the other gets no row and returns |
+| Twice / parallel: the build job runs twice, or two workers pick it | The `Notifications` unique index `(TenantId, UserId, DedupeKey, Channel)` of `domains/messaging/notifications.md` lets one insert win; the other gets no row and returns |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

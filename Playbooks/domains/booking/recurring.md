@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- A series row holds `RRule`, `LocalStartTime`, `DurationMinutes`, `TimeZone` (default `Africa/Cairo`), `StartsOn` (`date`), `UntilOn` (`date`, nullable) and `TenantId`. Each occurrence is a `Bookings` row with `SeriesId`, `OccurrenceDate` (`date`) and UTC `StartsAt`/`EndsAt`, with `UNIQUE ("SeriesId", "OccurrenceDate")`.
+- A series row holds `RRule`, `LocalStartTime`, `DurationMinutes`, `TimeZone` (default `Africa/Cairo`), `StartsOn` (`date`), `UntilOn` (`date`, nullable) and `TenantId`. Each occurrence is a `Bookings` row with `SeriesId`, `OccurrenceDate` (`date`) and UTC `StartsAt`/`EndsAt`, with `UNIQUE ("TenantId", "SeriesId", "OccurrenceDate")`.
 - Always store UTC instants on occurrences. The local time lives on the series, because Egypt's DST law can change and a fixed `+02:00` would be wrong (see `backend/data/time-zones.md`).
 - Every occurrence is created through the same insert that guards overlap (`domains/booking/double-booking.md`). A series is never created by a loop that skips the constraint.
 - Creating a series is one transaction: if any occurrence conflicts, none is created and the response lists the conflicting dates (409), unless the owner chose "skip conflicts", in which case the response lists what was skipped.
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- A job extends every open series to the horizon daily; it is idempotent through the unique `(SeriesId, OccurrenceDate)` with `ON CONFLICT DO NOTHING`, and a conflict with another booking is recorded as a skipped occurrence for the owner, never silently dropped.
+- A job extends every open series to the horizon daily; it is idempotent through the unique `(TenantId, SeriesId, OccurrenceDate)` with `ON CONFLICT DO NOTHING`, and a conflict with another booking is recorded as a skipped occurrence for the owner, never silently dropped.
 - Edit one occurrence: update that row only and mark `IsException = true`, so regeneration never overwrites it. Cancel one: status `Cancelled` on that row, kept so the job does not recreate it.
 - Edit this and following: set `UntilOn` of the old series to the day before, create a new series from the chosen date with the new rule, and move the future occurrences in one transaction; past occurrences are never touched.
 - Edit all: only future, non-exception occurrences change; exceptions keep their edits unless the user confirms overriding them.
@@ -37,7 +37,7 @@
 
 - Enrolment in a class series is per occurrence (`Seats`), with a series-level subscription row that auto-enrols into each new occurrence if capacity allows.
 - A rule change that crosses a zone rule change re-derives instants from local time for future occurrences only.
-- Partition `Bookings` by month; the extension job runs per tenant in batches with an advisory lock per series.
+- Keep `Bookings` one table (PostgreSQL 16 cannot put the overlap exclusion constraint on a partitioned table) and archive finished bookings; the extension job runs per tenant in batches with an advisory lock per series.
 
 ## Edge cases
 
@@ -80,7 +80,7 @@ export async function ExtendSeries(Tx: TTx, SeriesId: string, Horizon: string) {
     const EndsAt = new Date(StartsAt.getTime() + Series.DurationMinutes * 60_000)
     try {
       await Tx.transaction((Sp) => Sp.insert(Bookings).values({ TenantId: Series.TenantId, SeriesId, OccurrenceDate: Day, ResourceId: Series.ResourceId, StartsAt, EndsAt, OccupiedFrom: StartsAt, OccupiedUntil: EndsAt, Status: "Confirmed" })
-        .onConflictDoNothing({ target: [Bookings.SeriesId, Bookings.OccurrenceDate] }))
+        .onConflictDoNothing({ target: [Bookings.TenantId, Bookings.SeriesId, Bookings.OccurrenceDate] }))
     } catch (E) {
       if (PgCode(E) !== "23P01") throw E
       await RecordSkipped(Tx, SeriesId, Day)
@@ -91,7 +91,7 @@ export async function ExtendSeries(Tx: TTx, SeriesId: string, Horizon: string) {
 }
 ```
 
-`ToInstant` uses the `Temporal` API (polyfill `@js-temporal/polyfill` on runtimes without it); Luxon `DateTime.fromISO(..., { zone })` is equivalent. The `RRULE` dates are treated as plain dates, never as instants. Each insert runs in its own savepoint (a nested `Tx.transaction`), so an overlap (`23P01`) rolls back only that insert: the date is recorded as skipped by `RecordSkipped`, or the whole series aborts, per the chosen mode. `GeneratedUntil` becomes the last date generated, not the horizon, when the 200 cap cut the batch, so no date is skipped. `OccurrenceDates` anchors the rule at `StartsOn`, includes the last day (`To` + 1 day, exclusive) and stops at `UntilOn`.
+`PgCode` is the helper from `backend/data/advisory-locks.md` (`cause.errno ?? cause.code ?? code`). `ToInstant` uses the `Temporal` API (polyfill `@js-temporal/polyfill` on runtimes without it); Luxon `DateTime.fromISO(..., { zone })` is equivalent. The `RRULE` dates are treated as plain dates, never as instants. Each insert runs in its own savepoint (a nested `Tx.transaction`), so an overlap (`23P01`) rolls back only that insert: the date is recorded as skipped by `RecordSkipped`, or the whole series aborts, per the chosen mode. `GeneratedUntil` becomes the last date generated, not the horizon, when the 200 cap cut the batch, so no date is skipped. `OccurrenceDates` anchors the rule at `StartsOn`, includes the last day (`To` + 1 day, exclusive) and stops at `UntilOn`.
 
 Other stacks: Python `dateutil.rrule` with `zoneinfo`; Java `ical4j` with `ZonedDateTime`.
 

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `RenewalOffers (TenantId, LeaseId, RenterId, OfferedRentMinor, NewEndDate, TermsSnapshot, ValidUntil, Status, Version)`, `Draft → Sent → Accepted | Declined | Expired | Withdrawn`; one open offer per lease (partial unique on `LeaseId WHERE "Status" IN ('Draft','Sent')`) → `409 OFFER_EXISTS`.
+- `RenewalOffers (TenantId, LeaseId, RenterId, OfferedRentMinor, NewEndDate, TermsSnapshot, ValidUntil, Status, Version)`, `Draft → Sent → Accepted | Declined | Expired | Withdrawn`; one open offer per lease (partial unique on `(TenantId, LeaseId) WHERE "Status" IN ('Draft','Sent')`) → `409 OFFER_EXISTS`.
 - Sending is allowed until `EndDate − NoticeDays` (from the lease); later needs a manager's override with a reason, else `409 NOTICE_PERIOD_PASSED`. Reminders fire at the owner's offsets before that date.
 - Accepting is a guarded `UPDATE … WHERE "Status" = 'Sent' AND "ValidUntil" >= <today in Cairo>`; after expiry → `409 OFFER_EXPIRED`. In the same transaction: the new lease starts exactly at the old `EndDate` with `PreviousLeaseId`, its own escalation clause and steps, and the deposit carried over plus a top-up charge when the lease fixes the deposit as N months of rent.
 - A daily job expires offers past `ValidUntil` and flags leases ending within 60 days with no open offer.

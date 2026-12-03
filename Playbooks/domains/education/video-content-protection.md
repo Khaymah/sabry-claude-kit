@@ -83,7 +83,7 @@ App.get("/media/keys/:VideoId/:KeyNo", async (C) => {
 })
 ```
 
-`StartPlayback` runs inside the transaction that has already checked the enrollment through the lesson (`domains/education/lms-courses-lessons.md`); a `23505` from the partial unique index (on `err.cause.code` with drizzle-orm 0.44+) retries that whole transaction once, which then revokes the winner's session. The playlist is generated per session with key URIs pointing at this route, and the player (hls.js `xhrSetup`, or the native app's loader) adds the token header; for Safari's native HLS, which cannot add headers, use DRM or the session cookie on a key subdomain. Typechecked against drizzle-orm 0.45 and hono 4.
+`StartPlayback` runs inside the transaction that has already checked the enrollment through the lesson (`domains/education/lms-courses-lessons.md`); a `23505` from the partial unique index (read with `PgCode` (`backend/data/advisory-locks.md`)) retries that whole transaction once, which then revokes the winner's session. The playlist is generated per session with key URIs pointing at this route, and the player (hls.js `xhrSetup`, or the native app's loader) adds the token header; for Safari's native HLS, which cannot add headers, use DRM or the session cookie on a key subdomain. Typechecked against drizzle-orm 0.45 and hono 4.
 
 Other stacks: a hosted video platform with signed playback and DRM can replace all of this; keep the enrollment check and the one-active-session rule on our side.
 

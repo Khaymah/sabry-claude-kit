@@ -27,7 +27,8 @@
 - The doorbell is `PublishChange` from `backend/api/realtime-sse.md` inside the send transaction: `Type = 'chat.message'`, `EntityId = ConversationId`, `Version = Seq`, `Audience = 'conv:<ConversationId>'`; the stream hub adds `conv:<Id>` audiences from the user's active memberships at connect and recomputes them on a `chat.membership` event, so `pg_notify` wakes every instance and resume uses `Last-Event-ID`. Typing goes over the separate path in `domains/messaging/presence-typing.md`.
 - On connect and on every gap (`Seq` jumps by more than 1) the client fetches `GET /conversations/:Id/messages?AfterSeq=&Limit=100` until empty.
 - Read receipts: `UPDATE … SET "LastReadSeq" = GREATEST("LastReadSeq", LEAST($1, "Conversations"."LastSeq"))` (a client value above the conversation's `LastSeq` is clamped, so unread never goes negative or hides future messages); sending sets the sender's own `LastReadSeq` to the new `Seq`.
-- `AfterSeq` and `Limit` are validated integers (`AfterSeq ≥ 0`, `Limit` 1–100, default 100).
+- Older history scrolls back with `GET …/messages?BeforeSeq=&Limit=50` (`WHERE "Seq" < $BeforeSeq ORDER BY "Seq" DESC LIMIT $Limit` on the `(TenantId, ConversationId, Seq)` key, shown oldest first); `AfterSeq` and `BeforeSeq` are mutually exclusive.
+- `AfterSeq`, `BeforeSeq` and `Limit` are validated integers (`AfterSeq ≥ 0`, `BeforeSeq ≥ 1`, `Limit` 1–100, default 100); anything else is `400 VALIDATION_FAILED`.
 - Members not connected get a push through `domains/messaging/notifications.md`, collapsed per conversation (one notification per conversation, latest text).
 - Edit within 15 minutes by the author (`403 EDIT_WINDOW_CLOSED` after); delete clears the body, sets `DeletedAt` and keeps the row so `Seq` has no hole.
 - Attachments go through `backend/files/uploads.md`; the message stores `FileId` only, downloads re-check membership (`backend/files/signed-urls-storage.md`).
@@ -37,7 +38,7 @@
 
 - Groups over 1,000 members: no per-member rows written per message; fan-out is one `Events` row per message, push only to members with notifications on.
 - A conversation over ~200 messages/s outgrows one counter row: shard by time bucket or assign `Seq` in a single writer per conversation.
-- Messages partitioned by month; retention and legal export per `backend/data/data-retention.md`.
+- Messages stay one table, not partitioned (a partitioned table's unique key must hold the partition column, which would break the `ClientMessageId` and `Seq` keys); retention and legal export per `backend/data/data-retention.md`.
 
 ## Edge cases
 

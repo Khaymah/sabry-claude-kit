@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Rate tables are versioned: `RateVersions(Id, EffectiveFrom, Status)`; editing rates creates a new version with a future `EffectiveFrom`, never updates rows in a published one.
-- Distance tiers are half-open ranges in meters `[FromM, ToM)` with a `CHECK (FromM < ToM)` and a no-overlap exclusion constraint per version (`EXCLUDE USING gist ("RateVersionId" WITH =, int4range("FromM", "ToM") WITH &&)`, needs `btree_gist`); per-km charges round the distance up to the tier's unit once, stated in code (`Ceil(Meters / 1000)`).
+- Distance tiers are half-open ranges in meters `[FromM, ToM)` with a `CHECK (FromM < ToM)` and a no-overlap exclusion constraint per version (`EXCLUDE USING gist ("TenantId" WITH =, "RateVersionId" WITH =, int4range("FromM", "ToM") WITH &&)`, needs `btree_gist`); per-km charges round the distance up to the tier's unit once, stated in code (`Ceil(Meters / 1000)`).
 - Distance is the routing distance from a maps provider when available, cached per (origin cell, destination cell); if the provider fails, fall back to straight-line × a stored factor (default 1.3) and mark the quote `Estimated`.
 - Chargeable weight = max(actual grams, volumetric grams from stored dimensions ÷ divisor), computed on the server.
 - Surcharges are rows with a type (`Express`, `Night`, `Friday`, `Remote`, `Cod`, `Fragile`), an amount or basis points, and conditions; time-based ones are evaluated in `Africa/Cairo` at the pickup time, not the request time.
@@ -55,7 +55,7 @@
 | Customer books with a quote id issued to another customer or tenant | `404`; the quote lookup filters `TenantId` and `CustomerId` |
 | A script calls the quote endpoint 10,000 times a minute | Rate limit answers `429` after the per-customer budget; the maps provider is called only on a cache miss per (origin cell, destination cell) |
 | Data at 100×: 1M quotes per day (≈12/s) | Quotes are one insert each, read by primary key at booking; purged daily in batches of 10,000 by index `(ExpiresAt)` after 7 days; pricing is pure CPU plus one cached rate lookup per version |
-| Twice / parallel: the app books the same quote twice | Unique `(QuoteId)` on bookings; the second returns the existing booking (`backend/reliability/idempotency.md`) |
+| Twice / parallel: the app books the same quote twice | Unique `(TenantId, QuoteId)` on bookings; the second returns the existing booking (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

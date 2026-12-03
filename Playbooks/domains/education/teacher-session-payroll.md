@@ -97,7 +97,7 @@ Other stacks: the same set-based insert and unique source key; never a script th
 - **Paying from the timetable** → the regular teacher is paid for the substitute's sessions → `Sessions.TeacherId` as taught, `Held` only.
 - **Revenue share on amounts due** → the teacher is paid for debts never collected → share of allocations actually received.
 - **Editing a paid statement** → the bank transfer no longer matches the records → delta lines on the next one.
-- **Statement by date range with no source key** → sessions marked late are never paid, or paid twice → unique `(SourceKind, SourceId)`.
+- **Statement by date range with no source key** → sessions marked late are never paid, or paid twice → unique `(TenantId, SourceKind, SourceId)`.
 
 ## Related
 

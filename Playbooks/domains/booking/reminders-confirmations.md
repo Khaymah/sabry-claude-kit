@@ -66,7 +66,7 @@ export async function ClaimDueReminders(TenantId: string, Kind: string, OffsetMs
       INSERT INTO "BookingReminders" ("TenantId", "BookingId", "Kind", "ForStartsAt", "Status")
       SELECT B."TenantId", B."Id", ${Kind}, B."StartsAt", 'Claimed'
       FROM "Bookings" B
-      WHERE B."TenantId" = ${TenantId} AND B."Status" = 'Confirmed' AND B."StartsAt" > ${From} AND B."StartsAt" <= ${To} AND B."CreatedAt" <= B."StartsAt" - ${`${OffsetMs} milliseconds`}::interval
+      WHERE B."TenantId" = ${TenantId} AND B."Status" = 'Confirmed' AND B."StartsAt" > ${From.toISOString()}::timestamptz AND B."StartsAt" <= ${To.toISOString()}::timestamptz AND B."CreatedAt" <= B."StartsAt" - ${`${OffsetMs} milliseconds`}::interval
         AND NOT EXISTS (SELECT 1 FROM "BookingReminders" R WHERE R."TenantId" = B."TenantId" AND R."BookingId" = B."Id" AND R."Kind" = ${Kind} AND R."ForStartsAt" = B."StartsAt")
       ORDER BY B."StartsAt" LIMIT ${Limit}
       ON CONFLICT ("TenantId", "BookingId", "Kind", "ForStartsAt") DO NOTHING

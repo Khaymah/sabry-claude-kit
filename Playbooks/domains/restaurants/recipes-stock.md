@@ -49,7 +49,7 @@
 | Order sent twice or synced twice from an offline terminal | Ledger unique key on the order line reference: consumed once |
 | Same plate re-fired twice | Two `Waste` movements, each referencing its own re-fire ticket |
 | Received 2 boxes of 12 kg cheese | `+24,000 g` via the conversion factor; average cost updated |
-| Data at 100×: 300 lines/hour × 8 ingredients × 50 branches | Movements inserted in one statement per send; `StockLevels` updated with one `UPDATE … FROM (VALUES …)`; movements partitioned by month |
+| Data at 100×: 300 lines/hour × 8 ingredients × 50 branches | Movements inserted in one statement per send; `StockLevels` updated with one `UPDATE … FROM (VALUES …)`; movements stay one table (the ledger's unique key has no date, and a partitioned table's unique key must hold the partition column) |
 | Branch A manager posts waste against branch B's ingredient row | Branch scope finds no row: `404`, no movement |
 | Twice / parallel: two terminals send lines using the same ingredient at once | `StockLevels` rows locked with `SELECT … ORDER BY "ProductId" FOR UPDATE` before the relative update; both consumptions apply, totals exact, no deadlock |
 

@@ -53,7 +53,7 @@
 | Data at 100×: 8,000 guarantees across 12 banks | Expiry dashboard on index `(TenantId, Status, ActByDate)`; reminder job pages by id |
 | User of tenant B requests tenant A's guarantee or release id | Tenant filter finds nothing: `404 GUARANTEE_NOT_FOUND` / `404 RELEASE_NOT_FOUND` |
 | Twice / parallel: two users approve releases on one contract at the same moment | Both lock the work contract row; the second re-reads the balance and gets `409 RETENTION_EXCEEDS_HELD` if it no longer fits |
-| Twice / parallel: the certificate posting job retried | Unique `SourceKey`: one `Withheld` movement |
+| Twice / parallel: the certificate posting job retried | Unique `(TenantId, SourceKey)`: one `Withheld` movement |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

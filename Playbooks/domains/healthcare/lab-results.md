@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Analyzer import: messages carry the instrument's sample id and result id; unique `(InstrumentId, InstrumentResultId)` makes re-sends no-ops. Imported results land as `Preliminary` until verified.
+- Analyzer import: messages carry the instrument's sample id and result id; unique `(TenantId, InstrumentId, InstrumentResultId)` makes re-sends no-ops. Imported results land as `Preliminary` until verified.
 - Critical values (`LL`/`HH` or the lab's list) create a task that someone must acknowledge with who was called and when; unacknowledged after N minutes escalates.
 - Patient portal shows only `Final`/`Amended` results, after the owner's delay for sensitive tests.
 
@@ -53,7 +53,7 @@
 | Portal patient requests `/results/:id` of another patient or tenant | 404 `NOT_FOUND`; the lookup carries `TenantId` and the caller's `PatientId` |
 | Data at 100×: 50M result rows, 200 history reads/s | `LabResults` carries denormalised `PatientId` and `CollectedAt`; history reads partial index `(TenantId, PatientId, CollectedAt DESC) WHERE "IsCurrent"`, trend reads `(TenantId, PatientId, AnalyteCode, CollectedAt DESC) WHERE "IsCurrent"`, both keyset-paginated, 50 rows per page |
 | Twice / parallel: two technicians amend the same result | Partial unique index on current rows plus a lock on the order test: the second gets 409 `RESULT_CHANGED` with the latest version |
-| Twice / parallel: analyzer re-sends the same message | Unique `(InstrumentId, InstrumentResultId)`: the duplicate is acknowledged and ignored |
+| Twice / parallel: analyzer re-sends the same message | Unique `(TenantId, InstrumentId, InstrumentResultId)`: the duplicate is acknowledged and ignored |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

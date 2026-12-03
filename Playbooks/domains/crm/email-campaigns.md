@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Campaign statuses: `draft → scheduled → sending → sent`, plus `paused`, `canceled`, `failed`. Transitions through one function with `UPDATE … WHERE "Status" = $from RETURNING`.
-- Snapshot at the start of sending (or at schedule time if the owner prefers): `INSERT INTO "CampaignRecipients" … SELECT` from the segment members (`domains/crm/customer-segments.md`) minus suppressed and non-consenting, deduped by normalised email, with unique `(CampaignId, EmailNormalized)`.
+- Snapshot at the start of sending (or at schedule time if the owner prefers): `INSERT INTO "CampaignRecipients" … SELECT` from the segment members (`domains/crm/customer-segments.md`) minus suppressed and non-consenting, deduped by normalised email, with unique `(TenantId, CampaignId, EmailNormalized)`.
 - The snapshot is the audience: contacts added to the segment afterwards are not included; contacts who unsubscribe after the snapshot are skipped at send time by a re-check per batch.
 - Batch jobs claim N rows (default 500) with `Status = 'pending' … FOR UPDATE SKIP LOCKED`, send, then set `Status = 'sent'`, `ProviderMessageId`, `SentAt` per row. Provider idempotency key = recipient row id.
 - Rate per tenant and per provider account (default from `SystemSettings`), so one big campaign does not starve transactional email; transactional uses its own queue.
@@ -45,7 +45,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Contact in the segment twice (two contacts, same email) | One recipient row; unique `(CampaignId, EmailNormalized)` |
+| Contact in the segment twice (two contacts, same email) | One recipient row; unique `(TenantId, CampaignId, EmailNormalized)` |
 | Contact unsubscribes while the campaign is sending | Their pending row is skipped at the batch re-check and marked `skipped` with reason `unsubscribed` |
 | Worker crashes after the provider accepted a batch but before rows were marked | Rows stay `sending` with `ClaimedAt`; a sweeper re-queues stale `sending` rows; the resend carries the recipient row id as the provider idempotency key, so nobody gets two; for a provider without keys, stale rows are reconciled against the provider log before any resend |
 | Provider returns `429` on batch 37 of 200 | Batch retried with backoff; earlier batches untouched; campaign stays `sending` |

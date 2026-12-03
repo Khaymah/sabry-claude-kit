@@ -74,7 +74,7 @@ export async function ReadEntries(Ctx: TCtx, PatientId: string, Before?: { Signe
     const Rows = await Tx.select({ Id: ClinicalEntries.Id, Kind: ClinicalEntries.Kind, Body: ClinicalEntries.Body, AuthorId: ClinicalEntries.AuthorId, SignedAt: ClinicalEntries.SignedAt, CorrectsEntryId: ClinicalEntries.CorrectsEntryId })
       .from(ClinicalEntries)
       .where(and(eq(ClinicalEntries.TenantId, Ctx.TenantId), eq(ClinicalEntries.PatientId, PatientId), eq(ClinicalEntries.Status, "Signed"),
-        Before ? sql`(${ClinicalEntries.SignedAt}, ${ClinicalEntries.Id}) < (${Before.SignedAt}, ${Before.Id})` : undefined))
+        Before ? sql`(${ClinicalEntries.SignedAt}, ${ClinicalEntries.Id}) < (${Before.SignedAt.toISOString()}::timestamptz, ${Before.Id}::uuid)` : undefined))
       .orderBy(desc(ClinicalEntries.SignedAt), desc(ClinicalEntries.Id)).limit(50)
     await Tx.insert(RecordAccessLogs).values({ TenantId: Ctx.TenantId, PatientId, UserId: Ctx.UserId, Action: "ReadEntries", RequestId: Ctx.RequestId })
     return Rows

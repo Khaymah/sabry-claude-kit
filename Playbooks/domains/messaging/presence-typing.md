@@ -45,7 +45,7 @@
 | Wi-Fi drops for 3 s and reconnects | Offline announcement waits 10 s and is cancelled; no offline/online flicker for viewers |
 | Server instance crashes with 20k sockets | Their scores stop refreshing; users go offline within 60 s unless they reconnect elsewhere; no stuck "online" rows exist anywhere |
 | `GET /presence?UserIds=` with an id from another tenant or a stranger | That id is absent from the response, the same as an unknown id; no `403`, no `LastSeenAt` |
-| 5,000 ids in one presence request, or a non-uuid id | `400 VALIDATION_FAILED` with `Details` (`too_big` over 200 ids, `invalid_string` for the bad id); nothing queried |
+| 5,000 ids in one presence request, or a non-uuid id | `400 VALIDATION_FAILED` with `Details` (`too_big` over 200 ids, `invalid_format` for the bad id); nothing queried |
 | Attacker posts `typing` to a conversation id of another tenant or one they left | `404 CONVERSATION_NOT_FOUND`; nothing relayed |
 | Client sends 50 `typing` events per second from 3 tabs | The Redis `NX PX 3000` key lets one through per 3 s per user and conversation; the rest are dropped silently, `204` each |
 | Sender disconnects mid-typing | Server emits `typing.stop`; receivers also clear the indicator after 6 s with no refresh |

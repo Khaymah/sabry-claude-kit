@@ -88,7 +88,7 @@ export async function HoldSlot(TenantId: string, CartId: string, SlotId: string,
 }
 ```
 
-`Points` comes from the server's cart sizing, and the zone check runs before this call. The cart's live hold is locked first, then the slot rows in `Id` order, so two carts swapping slots serialise instead of deadlocking. Two first-time holds for one cart in parallel both see no `Old`; the second insert hits the live-hold unique index, its transaction (and its increment) rolls back, and the route handler maps that `23505` (on `err.cause.code` under drizzle-orm 0.44+, the wrapper's own `code` is not it) to a read of the existing hold. The `CHECK` on `Used` is the last wall if a code path forgets the condition. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
+`Points` comes from the server's cart sizing, and the zone check runs before this call. The cart's live hold is locked first, then the slot rows in `Id` order, so two carts swapping slots serialise instead of deadlocking. Two first-time holds for one cart in parallel both see no `Old`; the second insert hits the live-hold unique index, its transaction (and its increment) rolls back, and the route handler maps that `23505` (read with `PgCode` (`backend/data/advisory-locks.md`), the wrapper's own `code` is not it) to a read of the existing hold. The `CHECK` on `Used` is the last wall if a code path forgets the condition. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables.
 
 Other stacks: the same conditional increment and lock order in any ORM; Prisma `updateMany` and check `count`.
 

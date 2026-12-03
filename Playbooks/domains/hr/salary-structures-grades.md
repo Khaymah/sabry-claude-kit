@@ -31,11 +31,11 @@
 - The minimum wage is a dated `LabourRules` row (`RuleKey = 'MinimumWageMonthlyMinor'`, `domains/hr/working-hours-labour-law-egypt.md`); which pay items count toward it and which employers it covers are the accountant's call. A total below it on any day of a change is `409 SALARY_BELOW_MINIMUM`, and the payroll run re-checks it per period.
 - Payroll splits each item at its `EffectiveFrom` inside the period: a raise on the 10th gives two basic-salary lines with their own date ranges and pro-rata quantities (`domains/hr/payslips.md`).
 - A change effective in a locked period creates one `PayrollAdjustments` row (`domains/hr/payroll-runs.md`) per affected month and pay item: `Amount` = what that month's locked payslip would have paid with the new item minus what it paid, pro-rated by the run's stated method, signed (a cut is negative); `SourceType = 'CompensationChange'`, `SourceId` = the change id, `SourcePeriod` = that month's first day (NOT NULL). Unique `(TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod)` stops a retry from creating it twice. Tax and insurance on the difference are computed by the consuming run under the rule the accountant states for retro pay (`domains/hr/income-tax-egypt.md`, `domains/hr/social-insurance-egypt.md`), never guessed here.
-- The yearly increment (percentage, base items, eligibility after months of service) is a dated policy row confirmed by the owner's lawyer; Law 14 of 2025 sets rules here, so never a constant.
+- The yearly increment (percentage, base items, eligibility after months of service) is a dated policy row confirmed by the owner's lawyer; the labour law in force may set rules here (Law 14 of 2025 as of the 2025 review, a dated `LabourRules` row to confirm), so never a constant.
 
 ### Advanced — adds
 
-- Mass increment: a batch job that creates one `CompensationChanges` per employment, unique `(BatchId, EmploymentId)`, approved as one batch with a per-employee preview; rounding of each new amount follows one stated rule (default half-up to the pound when the owner asks for round salaries).
+- Mass increment: a batch job that creates one `CompensationChanges` per employment, unique `(TenantId, BatchId, EmploymentId)`, approved as one batch with a per-employee preview; rounding of each new amount follows one stated rule (default half-up to the pound when the owner asks for round salaries).
 - Grade steps, compa-ratio (`salary ÷ band mid`) and budget reports read the item valid on the report date, never today's.
 
 ## Edge cases

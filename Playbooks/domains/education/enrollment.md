@@ -1,8 +1,8 @@
 # Enrollment
 
 - **Situation:** registering students in a course, class or section (تسجيل في كورس/فصل), limited seats, "the class is full", waiting list (قائمة انتظار), two students taking the last seat, prerequisites, dropping a course, seats held while paying.
-- **Skip when:** classes have no seat limit and no waitlist; a unique `(StudentId, ClassId)` is the whole feature.
-- **Decision:** an enrollment is a row with a unique `(ClassId, StudentId)` among active statuses, and a seat is taken by one atomic conditional increment of `Enrolled` (plus `Held`) against `Capacity` on the class row; when a seat frees, the next waitlisted student by position gets a time-limited offer, never an automatic enrollment they did not confirm. Statuses, hold and offer times and codes the owner stated or the project already uses win over the defaults here.
+- **Skip when:** classes have no seat limit and no waitlist; a unique `(TenantId, StudentId, ClassId)` is the whole feature.
+- **Decision:** an enrollment is a row with a unique `(TenantId, ClassId, StudentId)` among active statuses, and a seat is taken by one atomic conditional increment of `Enrolled` (plus `Held`) against `Capacity` on the class row; when a seat frees, the next waitlisted student by position gets a time-limited offer, never an automatic enrollment they did not confirm. Statuses, hold and offer times and codes the owner stated or the project already uses win over the defaults here.
 
 ## Levels
 
@@ -18,13 +18,13 @@
 
 - Every query filters by `TenantId` (school or academy) and the student is resolved from the session or the caller's permitted scope, never trusted from the body (a parent enrolling a child goes through `domains/education/parent-portal.md`).
 - Seat taken with `UPDATE "Classes" SET "Taken" = "Taken" + 1 WHERE "Id" = $1 AND "Taken" < "Capacity" RETURNING`, in the same transaction as the enrollment insert; no row → 409 `CLASS_FULL` (`backend/data/concurrency.md`). `CHECK ("Taken" <= "Capacity")` is not used because capacity may later be lowered; see the edge case.
-- A partial unique index on `(ClassId, StudentId) WHERE "Status" IN ('Held', 'Enrolled', 'Waitlisted', 'Offered')` stops double enrollment and a student waiting for a class they already hold.
+- A partial unique index on `(TenantId, ClassId, StudentId) WHERE "Status" IN ('Held', 'Enrolled', 'Waitlisted', 'Offered')` stops double enrollment and a student waiting for a class they already hold.
 - Dropping is a conditional status change that decrements `Taken` in the same transaction. A student or parent drops only their own enrollment: the student condition is in the `WHERE`, and a foreign or unknown id → 404.
 
 ### Standard — adds
 
 - Statuses: `Held → Enrolled`, `Enrolled → Dropped`, `Held → Expired`, `Waitlisted → Offered → Enrolled | Declined | OfferExpired`. A held seat counts in `Taken`; expiry frees it (same mechanics as holds in `domains/booking/double-booking.md`, default 15 minutes for payment).
-- Waitlist: rows with `Status = 'Waitlisted'` and `Position` from a counter on the class (`NextWaitlistPos`), unique `(ClassId, Position)`. Joining when the class is not full → 409 `CLASS_NOT_FULL` (enroll instead).
+- Waitlist: rows with `Status = 'Waitlisted'` and `Position` from a counter on the class (`NextWaitlistPos`), unique `(TenantId, ClassId, Position)`. Joining when the class is not full → 409 `CLASS_NOT_FULL` (enroll instead).
 - When a seat frees (drop, expiry, capacity increase), in the same transaction: pick the lowest-position `Waitlisted` row `FOR UPDATE SKIP LOCKED`, set it `Offered` with `OfferExpiresAt` (default 24 h), and keep the seat counted in `Taken` for the offer. Notify by a job.
 - Accepting an offer is `UPDATE … WHERE "Status" = 'Offered' AND "OfferExpiresAt" > now()`; expiry releases the seat and offers it to the next.
 - Drop deadline per term: after it, drop is refused (409 `DROP_DEADLINE_PASSED`) or becomes `Withdrawn` (fees through `domains/education/fees-installments.md`), per the owner's rule.
@@ -55,6 +55,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function Enroll(Ctx: TCtx, ClassId: string, StudentId: string) {
   try {
     return await db.transaction(async (Tx) => {
@@ -66,7 +68,7 @@ export async function Enroll(Ctx: TCtx, ClassId: string, StudentId: string) {
       return Row
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23505") throw new AppError("ALREADY_ENROLLED", 409)
+    if (PgCode(Err) === "23505") throw new AppError("ALREADY_ENROLLED", 409)
     throw Err
   }
 }

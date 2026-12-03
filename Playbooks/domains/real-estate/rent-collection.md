@@ -17,16 +17,16 @@
 ### Minimum — always, never cut
 
 - `Leases (TenantId, UnitId, RenterId, StartDate date, EndDate date, RentMinor, Frequency, DueDay, DepositMinor, Status)`; dates are `date`, the range is end-exclusive `[Start, End)`.
-- No two active leases on one unit overlap (`btree_gist` enabled, hand-written migration): `EXCLUDE USING gist ("UnitId" WITH =, daterange("StartDate", "EndDate", '[)') WITH &&) WHERE ("Status" IN ('Active','Upcoming'))`.
+- No two active leases on one unit overlap (`btree_gist` enabled, hand-written migration): `EXCLUDE USING gist ("TenantId" WITH =, "UnitId" WITH =, daterange("StartDate", "EndDate", '[)') WITH &&) WHERE ("Status" IN ('Active','Upcoming'))`.
 - Rent is `bigint` piasters; a lease's rent never changes in place: an increase is a `RentSteps (LeaseId, FromDate, RentMinor)` row agreed in the lease or a new lease.
 - Every query, update and delete filters `TenantId`; a renter sees only his own leases and charges. A recorded payment is a positive integer amount; recording one needs the collector or manager role.
 
 ### Standard — adds
 
-- A daily job (Africa/Cairo) creates `RentCharges (LeaseId, PeriodStart, PeriodEnd, DueDate, AmountMinor, PaidMinor)` for periods starting within the next N days, with unique `(LeaseId, PeriodStart)`. Charges are rows, not computed on each read.
+- A daily job (Africa/Cairo) creates `RentCharges (LeaseId, PeriodStart, PeriodEnd, DueDate, AmountMinor, PaidMinor)` for periods starting within the next N days, with unique `(TenantId, LeaseId, PeriodStart)`. Charges are rows, not computed on each read.
 - First and last partial periods are prorated by days in that month (default; the lease or owner may use 30-day months instead), computed with integers and rounded half-up once (`backend/data/money.md`).
 - Payments allocate to the oldest open charge first in one transaction with the lease's charges locked in `DueDate` order; allocations are rows (`domains/fintech/installments.md`). A payment larger than all open charges stays as `CreditMinor` on the lease and is applied when the next charge is generated, in that job's transaction.
-- Late fee: one `Fees` row per charge per rule, unique `(ChargeId, FeeType)`, after the grace days; never added into the charge amount.
+- Late fee: one `Fees` row per charge per rule, unique `(TenantId, ChargeId, FeeType)`, after the grace days; never added into the charge amount.
 - Deposit: received into a `Deposits` ledger account per lease; at move-out, deductions are itemized rows (unpaid rent, damage with photos), the rest is refunded; deductions never exceed the deposit without a separate invoice.
 - Renewal creates a new `Leases` row with `PreviousLeaseId`, the new rent and dates starting exactly at the old `EndDate`; the deposit is carried over by a transfer entry, not copied.
 - Early termination sets `EndDate` through a termination record; charges for periods after it are voided, not deleted, and the termination fee is a row.
@@ -46,7 +46,7 @@
 | Renter pays 3 months in advance before charges exist | Stored as lease credit; each generated charge is paid from it in the generating transaction |
 | Renewal starting the day the old lease ends | No overlap with `[)` ranges; the constraint accepts it |
 | New lease entered overlapping an active one by one day | Database rejects it (`23P01`) → `409 LEASE_OVERLAP` |
-| Charge job runs twice the same day | Unique `(LeaseId, PeriodStart)`: no duplicate charge |
+| Charge job runs twice the same day | Unique `(TenantId, LeaseId, PeriodStart)`: no duplicate charge |
 | Old leases imported with rent but no charges | A backfill job generates past charges marked `Imported`; no late fees on them |
 | Deposit 20,000.00, damages 25,000.00 | Deposit fully applied; 5,000.00 invoiced separately, never a negative deposit |
 | Data at 100×: 50,000 leases on the 1st of the month | Job pages 1,000 leases by id per `INSERT … ON CONFLICT DO NOTHING`; open-charge scans use partial index `("TenantId", "LeaseId", "DueDate") WHERE "PaidMinor" < "AmountMinor"` |
@@ -66,7 +66,7 @@ export async function GenerateCharges(Tx: TTx, TenantId: string, Today: string, 
       ORDER BY "Id" LIMIT 1000
     ) L
     CROSS JOIN LATERAL "NextRentPeriods"(L."Id", ${Today}::date, 7) P
-    ON CONFLICT ("LeaseId", "PeriodStart") DO NOTHING`)
+    ON CONFLICT ("TenantId", "LeaseId", "PeriodStart") DO NOTHING`)
 }
 
 export function Prorate(MonthlyRent: bigint, DaysUsed: number, DaysInMonth: number) {

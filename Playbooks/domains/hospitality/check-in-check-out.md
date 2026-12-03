@@ -44,7 +44,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two receptionists put two reservations in room 305 at once | One assignment commits; the other gets `23P01` (on `err.cause.code` with drizzle-orm 0.44+) → `409 ROOM_UNAVAILABLE`; the desk picks another ready room of the type |
+| Two receptionists put two reservations in room 305 at once | One assignment commits; the other gets `23P01` (read with `PgCode`) → `409 ROOM_UNAVAILABLE`; the desk picks another ready room of the type |
 | Guest arrives 03:00 for a reservation arriving "today", night audit not run yet | Business date is still yesterday: `409 ARRIVAL_NOT_TODAY`; the desk either moves the arrival to the business date (an extra night, if available and accepted) or waits for audit |
 | Room 210 still `Dirty` at 14:00 | `409 ROOM_NOT_READY`; the desk assigns another clean room of the type or waits; housekeeping sees the room flagged as an arrival priority |
 | A POS charge arrives during check-out | Both lock the folio: either the charge lands first (balance not zero → the cashier settles it) or check-out closes first (charge → `409 FOLIO_CLOSED`, handled as a late charge) |
@@ -58,6 +58,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function AssignRoom(TenantId: string, ReservationId: string, RoomId: string) {
   try {
     return await db.transaction(async (Tx) => {
@@ -73,8 +75,7 @@ export async function AssignRoom(TenantId: string, ReservationId: string, RoomId
       return Row
     })
   } catch (Err) {
-    const E = Err as { code?: string; cause?: { code?: string } }
-    if ((E.cause?.code ?? E.code) === "23P01") throw new AppError("ROOM_UNAVAILABLE", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("ROOM_UNAVAILABLE", 409)
     throw Err
   }
 }

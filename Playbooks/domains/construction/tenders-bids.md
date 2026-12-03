@@ -86,7 +86,7 @@ export async function ListBids(TenantId: string, PackageId: string) {
 }
 ```
 
-`BidRejection` returns `404 PACKAGE_NOT_FOUND` when the bidder is not invited, else `409 BID_CLOSED`. The unique `(TenantId, PackageId, BidderId, VersionNo)` turns two simultaneous revisions from one bidder into one success and one retryable conflict (`23505`, read from `err.cause.code` first). Bid lines are inserted in the same transaction after the header; `ListBids` is for staff, while a bidder reads his own bid through a separate scoped query.
+`BidRejection` returns `404 PACKAGE_NOT_FOUND` when the bidder is not invited, else `409 BID_CLOSED`. The unique `(TenantId, PackageId, BidderId, VersionNo)` turns two simultaneous revisions from one bidder into one success and one retryable conflict (`23505`, read with `PgCode` (`backend/data/advisory-locks.md`)). Bid lines are inserted in the same transaction after the header; `ListBids` is for staff, while a bidder reads his own bid through a separate scoped query.
 
 ## Verify
 

@@ -2,7 +2,7 @@
 
 - **Situation:** employment contracts (fixed-term or open-ended, full or part time), contract renewals and expiry, contract amendments, probation period and its end review, notice periods, "العقد خلص ومحدش جدده", "فترة الاختبار", "نمدد فترة الاختبار؟", the signed copy of the contract.
 - **Skip when:** contracts are paper only and the system never acts on their dates; then store the signed file as a document (`domains/hr/employee-documents.md`).
-- **Decision:** each employment has versioned `EmploymentContracts` rows (type, start, end, probation end, notice days, pay basis, the signed file), where a signed version is immutable and any change is a new amendment version effective from a date; probation end and fixed-term expiry are stored dates that drive review tasks and reminders from a daily job with a unique key per `(TenantId, EmploymentId, Kind, OffsetDays, TargetDate)` (so an amendment that keeps the date does not re-send), and the outcome (confirm, end, renew) is an explicit recorded decision, never something the system infers by doing nothing. The legal limits (maximum probation, no repeated probation with the same employer, what continuing to work after a fixed term expires means, notice periods) are dated `LabourRules` rows confirmed by the owner's lawyer under Law 14 of 2025. Types, states and codes are defaults when the project has none; the owner's rules win.
+- **Decision:** each employment has versioned `EmploymentContracts` rows (type, start, end, probation end, notice days, pay basis, the signed file), where a signed version is immutable and any change is a new amendment version effective from a date; probation end and fixed-term expiry are stored dates that drive review tasks and reminders from a daily job with a unique key per `(TenantId, EmploymentId, Kind, OffsetDays, TargetDate)` (so an amendment that keeps the date does not re-send), and the outcome (confirm, end, renew) is an explicit recorded decision, never something the system infers by doing nothing. The legal limits (maximum probation, no repeated probation with the same employer, what continuing to work after a fixed term expires means, notice periods) are dated `LabourRules` rows confirmed by the owner's lawyer under the labour law in force (Law 14 of 2025 as of the 2025 review, to confirm). Types, states and codes are defaults when the project has none; the owner's rules win.
 
 ## Levels
 
@@ -89,7 +89,7 @@ export async function QueueContractReminders(TenantId: string, Today: string) {
 
 - **Contract auto-renewed by a cron** → legal status changed without a decision → review task and recorded outcome.
 - **Salary kept on the contract and on compensation** → two sources disagree in payroll → pay terms only in compensation items.
-- **Probation limit hard-coded from the old law** → wrong after Law 14 of 2025 → dated rule rows.
+- **Probation limit hard-coded from the old law** → wrong after a new labour law (Law 14 of 2025, to confirm) → dated rule rows.
 
 ## Related
 

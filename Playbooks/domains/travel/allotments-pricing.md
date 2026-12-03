@@ -50,7 +50,7 @@
 | Child 12 years old on the check-in date, band 2–11.99 | Priced as an adult in the room's occupancy |
 | Hotel raises its net after we sold | Sold bookings keep their snapshot; new sales use the new row |
 | Hotel cuts the allotment from 10 to 5 with 7 sold | `409 ALLOTMENT_BELOW_SOLD`; nothing changed until bookings are moved or the hotel agrees |
-| Import with two season rows overlapping for one room type | Exclusion constraint (`23P01`, read from `err.cause.code` first) → `409 CONTRACT_RATE_OVERLAP` with both rows; no partial import |
+| Import with two season rows overlapping for one room type | Exclusion constraint (`23P01`, read with `PgCode` (`backend/data/advisory-locks.md`)) → `409 CONTRACT_RATE_OVERLAP` with both rows; no partial import |
 | Agent of another tenant uses our `ContractId`; a 60-night request | `404 CONTRACT_NOT_FOUND`; `400 VALIDATION_FAILED` (maximum 30 nights unless the owner sets more) |
 | Data at 100×: 300 contracts × 10 room types × 365 days (1.1M rows), "Sharm, 7 nights" search | One query on `(TenantId, ContractId, RoomTypeCode, StayDate)` with `inArray` over the destination's contracts, grouped; rates loaded in one query for the same keys |
 | Twice / parallel: two agents take the last allotment room for overlapping nights | Row locks serialise the conditional updates; one succeeds, the other `409 ALLOTMENT_EXHAUSTED` |

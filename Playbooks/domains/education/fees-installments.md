@@ -18,16 +18,16 @@
 
 - Money in `bigint` piasters (`backend/data/money.md`); every query filters by `TenantId` (school) and the user's scope; parents see only their linked children (`domains/education/parent-portal.md`).
 - `FeeStructures(AcademicYear, GradeId, FeeType, AmountMinor, Refundable, Version)` are the price list; a student's `FeeLines` copy the amounts when generated. Changing the price list never changes a generated schedule.
-- Payments are rows; installments store `AmountMinor` and cached `PaidMinor` changed only in the payment's transaction. The allocated amount is read from the payment row (positive, loaded by `TenantId` and the student), never from the request; an accountant's cash entry is validated as an integer from 1 to 10^10 piasters.
+- Payments are rows: `Payments(TenantId, Id, StudentId null, ApplicationId null, AmountMinor, Currency, Method, ReceivedAt)` with `CHECK ("StudentId" IS NOT NULL OR "ApplicationId" IS NOT NULL)`; a seat deposit paid before the student exists carries only `ApplicationId` and gets its `StudentId` at enrollment (`domains/education/admissions-applications.md`); only rows with a `StudentId` are allocated. Installments store `AmountMinor` and cached `PaidMinor` changed only in the payment's transaction. The allocated amount is read from the payment row (positive, loaded by `TenantId` and the student), never from the request; an accountant's cash entry is validated as an integer from 1 to 10^10 piasters.
 - The academic year runs on dates in `Africa/Cairo` (e.g. 2026-09-01 to 2027-06-30); "due today" compares `date` columns with the Cairo date.
 
 ### Standard — adds
 
-- Installment splits use the remainder rule from `backend/data/money.md` (default: remainder on the last installment). Schedule generation is idempotent: unique `(StudentId, AcademicYear)` on the schedule.
+- Installment splits use the remainder rule from `backend/data/money.md` (default: remainder on the last installment). Schedule generation is idempotent: unique `(TenantId, StudentId, AcademicYear)` on the schedule.
 - Sibling discount: siblings are students linked to the same family (`FamilyId`) and enrolled in the same year; ranking and rates come from the school's policy row (example policy: by birth date, eldest pays full, 2nd gets the 2nd rate, 3rd and later the 3rd rate; some schools rank youngest first or by enrollment date). Stored as a negative `FeeLine` with the rule and rank used. Applies to the fee types the policy names (usually tuition, not bus or books).
 - A sibling withdrawing later does not re-rank or re-price the others in the same year unless the owner's policy says so; if it does, the change is an adjustment line, never an edit of past lines.
-- Allocation follows `domains/fintech/installments.md`: oldest `DueDate` first, installments locked in that order, allocation rows with unique `(PaymentId, InstallmentId)`, and a payment that already has allocation rows is returned as processed. This file adds only the school rules.
-- Late fee: one `InstallmentCharges` row per installment and kind (unique `(InstallmentId, Kind)`, `Kind = 'LateFee'`), charged by a daily job after `DueDate + GraceDays`; waiving it is a reversing row with an approver.
+- Allocation follows `domains/fintech/installments.md`: oldest `DueDate` first, installments locked in that order, allocation rows with unique `(TenantId, PaymentId, InstallmentId)`, and a payment that already has allocation rows is returned as processed. This file adds only the school rules.
+- Late fee: one `InstallmentCharges` row per installment and kind (unique `(TenantId, InstallmentId, Kind)`, `Kind = 'LateFee'`), charged by a daily job after `DueDate + GraceDays`; waiving it is a reversing row with an approver.
 - Withdrawal refund: policy as data, tiers by date, loaded from the school's written policy; there is no built-in default (example policy only: before term start → all refundable fees minus an admin fee; first 2 weeks → 50% of the term's tuition; later → nothing for the current term, future terms fully). Computed on the paid amount per refundable line, capped at what was paid, created through `domains/billing/refunds.md`. Unpaid future installments are cancelled, not refunded.
 
 ### Advanced — adds
@@ -45,7 +45,7 @@
 | Twins born the same day | Tie broken by the owner's rule or by student id, stated once, so the result is stable |
 | Parent pays 5,000 when 11,250 is due | Installment `PartiallyPaid`, `PaidMinor` 500000; late fee, if any, applies per policy to the unpaid part or the whole installment, as configured |
 | Payment larger than everything due | Applied to future installments in order; beyond the schedule total → 409 `OVERPAYMENT` |
-| Late-fee job runs twice on the same day | Unique `(InstallmentId, Kind)` on `InstallmentCharges`: the second insert is `ON CONFLICT DO NOTHING`, one fee |
+| Late-fee job runs twice on the same day | Unique `(TenantId, InstallmentId, Kind)` on `InstallmentCharges`: the second insert is `ON CONFLICT DO NOTHING`, one fee |
 | Due date 2026-10-31, payment at 23:30 Cairo on the 31st (21:30 UTC) | On time: compared with the Cairo date of `PaidAt` |
 | Withdrawal on day 10 of the term under the example policy, tuition paid 22,500 for the term, bus paid 3,000 non-refundable | Refund 50% of paid term tuition = 11,250; bus 0; future installments cancelled |
 | Fee structure raised after schedules were generated | Existing schedules unchanged; a deliberate "regenerate" by an admin creates adjustment lines with an audit entry |

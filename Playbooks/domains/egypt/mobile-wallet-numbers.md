@@ -78,8 +78,8 @@ export function ParseWalletDestination(Kind: "MobileWallet" | "InstaPay", Provid
     if (!/^[a-z0-9._-]{1,64}@instapay$/.test(Address)) throw Invalid("instapay_address_invalid")
     return { Kind, Provider: "InstaPay", Address }
   }
-  if (!Provider || !WalletProviders.includes(Provider)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Provider", Code: "invalid_enum_value" }])
-  const { Phone, Type } = NormalizePhone(Input)
+  if (!Provider || !WalletProviders.includes(Provider)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Provider", Code: "invalid_value" }])
+  const { Phone, Type } = NormalizePhone(Input, "Address")
   if (Type === "Foreign") throw Invalid("country_not_supported")
   if (Type !== "Mobile") throw Invalid("phone_not_mobile")
   return { Kind, Provider, Address: Phone }

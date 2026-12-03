@@ -20,9 +20,9 @@
 - Governorate codes live in a reference table `NationalIdGovernorateCodes (Code, GovernorateId)` seeded by a migration, never inlined in code. The two-digit codes are not the same as any internal governorate ids; seed them from a source the owner confirms (lists that circulate online are unofficial), including whatever code that source gives for births registered abroad. A missing code is a row, not a deploy.
 - Store and transport it as a string. Never `number`, `bigint` or an integer column: it is an identifier, and form inputs must not use `type="number"` (`frontend/forms.md`).
 - Normalise at the edge: trim, remove spaces and dashes, map `٠-٩` and `۰-۹` to `0-9`. Then require `^[23]\d{13}$`.
-- Validate the birth date is a real calendar date (no 31 February) and not after today in Africa/Cairo; validate the governorate code against the reference table. Failure → `400 NATIONAL_ID_INVALID` with the failing part (`Format`, `BirthDate`, `Governorate`).
+- Validate the birth date is a real calendar date (no 31 February) and not after today in Africa/Cairo; validate the governorate code against the reference table. Failure → `400 VALIDATION_FAILED` with `Details: [{ Field: "NationalId", Code: "invalid_format", Params: { Part } }]`, `Part` being `Format`, `BirthDate` or `Governorate` (`backend/api/error-format.md`).
 - Do not reject on the check digit unless the owner supplies an algorithm they have verified; a wrong guess rejects real citizens.
-- Never log it, never put it in a URL, an error body or an analytics event (the `400` names the failing part, never echoes the value); lists show a masked value (`security/personal-data.md`). Input longer than 32 characters is rejected before normalising.
+- Never log it, never put it in a URL, an error body or an analytics event (the `400` names the failing part, never echoes the value); lists show a masked value (`security/personal-data.md`). Input longer than 32 characters is rejected before normalising (`too_big`).
 
 ### Standard — adds
 
@@ -40,7 +40,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `"٢٩٠٠١٠١٠١٢٣٤٥٦"` (Arabic-Indic digits) or `"2900 1010 1234 56"` | Normalised to `29001010123456`, then validated |
-| 13 or 15 digits, letters, or first digit `1` or `4` | `400 NATIONAL_ID_INVALID`, part `Format` |
+| 13 or 15 digits, letters, or first digit `1` or `4` | `400 VALIDATION_FAILED`, part `Format` |
 | Birth part `990231` (31 February) | `400`, part `BirthDate` |
 | Century `3`, birth date after today | `400`, part `BirthDate` |
 | Governorate code that is not in the reference table | `400`, part `Governorate`; if real IDs fail this way, the table is missing a row: add it, do not drop the check |
@@ -55,18 +55,20 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export function ParseNationalId(Input: string, GovernorateCodes: Set<string>, TodayCairo: string) {
+export function ParseNationalId(Input: string, GovernorateCodes: Set<string>, TodayCairo: string, Field = "NationalId") {
+  const Invalid = (Part: string) => new AppError("VALIDATION_FAILED", 400, [{ Field, Code: "invalid_format", Params: { Part } }])
+  if (Input.length > 32) throw new AppError("VALIDATION_FAILED", 400, [{ Field, Code: "too_big", Params: { Max: 32 } }])
   const Id = Input.trim().replace(/[\s-]/g, "")
     .replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660))
     .replace(/[۰-۹]/g, (D) => String(D.charCodeAt(0) - 0x06f0))
-  if (!/^[23]\d{13}$/.test(Id)) throw new AppError("NATIONAL_ID_INVALID", 400, { Part: "Format" })
+  if (!/^[23]\d{13}$/.test(Id)) throw Invalid("Format")
   const Year = (Id[0] === "2" ? 1900 : 2000) + Number(Id.slice(1, 3))
   const BirthDate = `${Year}-${Id.slice(3, 5)}-${Id.slice(5, 7)}`
   const Parsed = new Date(`${BirthDate}T00:00:00Z`)
   if (Number.isNaN(Parsed.getTime()) || Parsed.toISOString().slice(0, 10) !== BirthDate || BirthDate > TodayCairo)
-    throw new AppError("NATIONAL_ID_INVALID", 400, { Part: "BirthDate" })
+    throw Invalid("BirthDate")
   const GovernorateCode = Id.slice(7, 9)
-  if (!GovernorateCodes.has(GovernorateCode)) throw new AppError("NATIONAL_ID_INVALID", 400, { Part: "Governorate" })
+  if (!GovernorateCodes.has(GovernorateCode)) throw Invalid("Governorate")
   return { NationalId: Id, BirthDate, GovernorateCode, Gender: Number(Id[12]) % 2 === 1 ? "Male" : "Female" }
 }
 

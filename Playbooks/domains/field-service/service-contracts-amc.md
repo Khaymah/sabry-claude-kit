@@ -2,7 +2,7 @@
 
 - **Situation:** annual maintenance contracts (عقد صيانة سنوي) for air conditioners, elevators, generators, water plants or office equipment: which assets are covered, labour-only vs parts-and-labour vs comprehensive, 4 preventive visits a year, a limit on breakdown calls, a parts cap, consumables excluded (فريون، فلاتر), assets added mid-year, billing quarterly in advance, renewal with a price increase, "is this call free or chargeable?".
 - **Skip when:** one-off chargeable repairs only; the manufacturer's product warranty (`domains/field-service/warranty-claims.md`); software subscriptions (`domains/billing/subscriptions.md`).
-- **Decision:** a contract is a dated document listing covered assets as `ContractAssets` rows (one active contract per asset per date, exclusion constraint) with its terms snapshotted; coverage of a work order is decided once at creation for the work order's local date and stored on it, breakdown calls are counted by a guarded increment against the limit with one usage row per work order, parts are covered under the contract row lock up to the cap with the excess split to the customer, and preventive visits are generated rows unique per `(ContractId, AssetId, DueOn)`. Terms, codes and the cancellation formula are the owner's when stated and defaults otherwise; the stored coverage, the guarded counters and the tenant filter stay absolute.
+- **Decision:** a contract is a dated document listing covered assets as `ContractAssets` rows (one active contract per asset per date, exclusion constraint) with its terms snapshotted; coverage of a work order is decided once at creation for the work order's local date and stored on it, breakdown calls are counted by a guarded increment against the limit with one usage row per work order, parts are covered under the contract row lock up to the cap with the excess split to the customer, and preventive visits are generated rows unique per `(TenantId, ContractId, AssetId, DueOn)`. Terms, codes and the cancellation formula are the owner's when stated and defaults otherwise; the stored coverage, the guarded counters and the tenant filter stay absolute.
 
 ## Levels
 
@@ -28,7 +28,7 @@
 - Parts: `LabourOnly` or a category in `ExcludedCategories` → the customer pays the part; otherwise the contract row is locked (`FOR UPDATE`), the covered amount is `min(cost, cap − used)` (all of it when there is no cap), `PartsUsedMinor` rises by it, and any excess becomes a chargeable line on the work order.
 - Preventive schedule: at activation, `PmPerYear` visits per asset spread evenly from `StartsOn` (4 a year → every 3 months), inserted as `PmVisits (ContractId, AssetId, DueOn)` with `ON CONFLICT DO NOTHING`; a daily job opens the work order 7 days before `DueOn` and links it, once.
 - An asset added mid-term gets coverage from its `FromDate`, a prorated price (price × remaining days ÷ contract days, floored) and its own remaining preventive visits.
-- Billing schedule rows unique per `(ContractId, PeriodStart)`; contract revenue is deferred and recognised over the term (`domains/accounting/deferred-revenue-recognition.md`); VAT follows `domains/billing/vat-egypt.md`.
+- Billing schedule rows unique per `(TenantId, ContractId, PeriodStart)`; contract revenue is deferred and recognised over the term (`domains/accounting/deferred-revenue-recognition.md`); VAT follows `domains/billing/vat-egypt.md`.
 - Expiry: no midnight status flip is needed for coverage (dates decide); a job lists contracts ending in 30 days for renewal offers.
 - Renewal is a new contract with its own number, linked to the previous one, with the owner's escalation rate; comprehensive renewal of old equipment may require an inspection visit first.
 - Cancellation mid-term (default): refund = price × unused days ÷ total days − value of services delivered beyond the pro-rata share at list price, never below zero (`domains/billing/refunds.md`).
@@ -49,7 +49,7 @@
 | Work order reported 2026-12-31 23:30 Cairo, contract ends 2026-12-31 | Covered (local date); reported 00:10 on 1 January → `Chargeable` |
 | Asset added on day 100 of a 365-day, 10,000 EGP-per-asset contract | Price 10,000 × 266 ÷ 365 = 7,287.67 EGP; preventive visits only for the remaining quarters |
 | Same asset added to a second active contract for overlapping dates | `409 ASSET_ALREADY_UNDER_CONTRACT` |
-| Preventive generation job runs twice or crashes midway | Unique `(ContractId, AssetId, DueOn)`: rerun inserts only what is missing |
+| Preventive generation job runs twice or crashes midway | Unique `(TenantId, ContractId, AssetId, DueOn)`: rerun inserts only what is missing |
 | Another tenant's contract id or an asset of a different customer | `404 CONTRACT_NOT_FOUND` / `404 ASSET_NOT_FOUND` |
 | Data at 100×: 20k contracts, 300k covered assets, coverage check on every new work order | One indexed lookup on the gist index of `ContractAssets` by asset and date, then one guarded update; no scan of contracts |
 | Twice / parallel: a retried work-order creation resolves coverage again | The usage row's unique key `(TenantId, Kind, ReferenceId)` fails the second attempt and rolls back its increment; the call is counted once, and the creation's `Idempotency-Key` returns the first work order |

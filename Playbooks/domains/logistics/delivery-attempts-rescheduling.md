@@ -18,7 +18,7 @@
 
 - Reasons come from the fixed list of `domains/logistics/proof-of-delivery.md` (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text ≤ 300 chars) plus two this file adds: `CustomerRescheduled` (the customer asked for another day) and `NotAttempted` (our side: ran out of shift, vehicle broke down). `NotCollected` (`domains/logistics/pickup-points-lockers.md`) and `QualityRejected` (`domains/logistics/cold-chain.md`) are written by those flows and go straight to `ReturnDue`. Keep the project's list if it has one.
 - The server sets `Counts` on the attempt: `NotAttempted` never counts; `CustomerRescheduled` counts only after `MaxReschedules` (default 2) is used up; every other reason counts. The driver app never sends `Counts`.
-- `Deliveries.AttemptSeq` numbers all attempts (unique `(DeliveryId, AttemptNo)` from proof-of-delivery); `Deliveries.AttemptCount` counts only counting ones and rises by a conditional update `WHERE "AttemptCount" < $Max`. No row → `409 MAX_ATTEMPTS_REACHED`.
+- `Deliveries.AttemptSeq` numbers all attempts (unique `(TenantId, DeliveryId, AttemptNo)` from proof-of-delivery); `Deliveries.AttemptCount` counts only counting ones and rises by a conditional update `WHERE "AttemptCount" < $Max`. No row → `409 MAX_ATTEMPTS_REACHED`.
 - Status moves only through tracking-status's table: `OutForDelivery | Arrived → Failed`, `Failed → OutForDelivery` (re-attempt), `Failed → ReturnedToHub`. Nothing here adds a status; "rescheduled", "awaiting address" and "return due" are columns, not statuses.
 - A failed attempt writes no cash entry; the COD amount stays due (`domains/logistics/cod-settlement.md`).
 - Every query and UPDATE carries `TenantId`; driver calls add `DriverId = caller`; another driver's or tenant's delivery → `404 DELIVERY_NOT_FOUND`.
@@ -28,7 +28,7 @@
 - `NextAttemptOn date` (Cairo) is set by the server at the failure: the day the customer asked for (validated below), else the next working day from `backend/data/working-days-holidays-calendar.md` (`AddWorkingDays(Cal, Today, 1)`); `WrongAddress` and `NoCash` leave it null with `AwaitingCustomer = true` until the customer fixes the address or confirms.
 - A failed parcel never sleeps with the driver: it is scanned into the hub the same day (`domains/logistics/hubs-line-haul-manifests.md`); that scan ends the assignment (`EndReason = 'ReturnedForRetry'`), releases his capacity and expected cash, and clears `Deliveries.DriverId`.
 - Re-assigning a failed delivery uses the guarded update of `domains/logistics/delivery-assignment.md` with `"Status" = 'Failed' AND "DriverId" IS NULL AND "NextAttemptOn" <= $Today` in place of `'Unassigned'`; the status stays `Failed` until the new driver posts `OutForDelivery`.
-- Customer reschedule (tracking link token, call centre): a working day from tomorrow to `Today + HoldDays` (default 5); allowed while `Created` (or the project's `Unassigned`), `Assigned`, `PickedUp` or `Failed` and not awaiting return; while `OutForDelivery` or `Arrived` it is `409 DELIVERY_IN_PROGRESS` and the driver is told by push instead.
+- Customer reschedule (tracking link token, call centre): a working day from tomorrow to `Today + HoldDays` (default 5); allowed while `Unassigned`, `Assigned`, `PickedUp` or `Failed` and not awaiting return; while `OutForDelivery` or `Arrived` it is `409 DELIVERY_IN_PROGRESS` and the driver is told by push instead.
 - After each failure an NDR message (SMS or WhatsApp, `domains/messaging/whatsapp.md`) goes through the outbox with `DedupeKey = Attempt:<DeliveryId>:<AttemptNo>`, carrying the reschedule link; it shows the reason in customer words, never the driver's note.
 - When the counting failure reaches `MaxAttempts` (default 3, per tenant or merchant contract) `NextAttemptOn` stays null and `ReturnDue = true`; the hub scan then sets `ReturnedToHub` and the reverse flow starts.
 - `Refused` with a refusal the customer confirms on the NDR call goes straight to `ReturnDue`; refusals of COD parcels are a top fraud and cost signal reported per customer phone (`NormalizePhone`).
@@ -37,7 +37,7 @@
 
 - Each attempt stores the device fix and `DistanceFromDropM`; `CustomerNotAnswering` needs at least 2 calls through the app's masked calling within 10 minutes before the tap. Over 500 m from the drop point or no call log flags the attempt `Unverified` for a supervisor; it does not block the driver offline.
 - The customer may dispute ("nobody came") from the NDR link within 24 h; an upheld dispute sets `Counts = false` and `AttributedTo = 'Driver'` (for `domains/logistics/courier-performance-kpis.md`) and lowers `AttemptCount` and clears `ReturnDue` by a guarded update while the delivery is still `Failed`; once `ReturnedToHub` only the audited correction of tracking-status can change it.
-- Re-attempt and return fees are price lines from the delivery's `RateVersionId` (`domains/logistics/zones-pricing.md`), one per counting attempt (unique `(DeliveryId, Kind, AttemptNo)`), billed to the merchant, never to the customer at the door.
+- Re-attempt and return fees are price lines from the delivery's `RateVersionId` (`domains/logistics/zones-pricing.md`), one per counting attempt (unique `(TenantId, DeliveryId, Kind, AttemptNo)`), billed to the merchant, never to the customer at the door.
 
 ## Edge cases
 
@@ -53,7 +53,7 @@
 | Reschedule link token of another delivery, or an id of another tenant in the call-centre screen | Unknown token → the same `404` as any bad token, rate limited per IP; tenant-filtered lookup → `404 DELIVERY_NOT_FOUND` |
 | `WrongAddress`; the customer fixes the pin into another zone | Re-quoted (`domains/logistics/zones-pricing.md`); a higher fee needs the merchant's acceptance before `AwaitingCustomer` clears |
 | Data at 100×: 30k failures a day, re-attempt board for 40 hubs at 07:00 | Board reads `WHERE "Status" = 'Failed' AND "NextAttemptOn" <= $Today` on partial index `(TenantId, HubId, NextAttemptOn) WHERE "Status" = 'Failed'`, keyset pages of 100; NDR messages enqueued with `EnqueueMany` per transaction batch |
-| Twice / parallel: the app retries the same `Failed` tap | Unique `(DeliveryId, ClientEventId)` makes the retry a no-op before the attempt code runs; one attempt row, one NDR message |
+| Twice / parallel: the app retries the same `Failed` tap | Unique `(TenantId, DeliveryId, ClientEventId)` makes the retry a no-op before the attempt code runs; one attempt row, one NDR message |
 | Twice / parallel: customer reschedules from the link while the call centre sets another day | Both are guarded updates on the delivery row; the last committed day wins, `RescheduleCount` rises twice and both are in the history |
 
 ## Example — Standard, Bun + Hono + Drizzle

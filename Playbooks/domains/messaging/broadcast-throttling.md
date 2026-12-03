@@ -91,7 +91,7 @@ export async function BroadcastBatch(Job: { data: { TenantId: string; BroadcastI
   await MarkResults(TenantId, Results)
   const Throttled = Results.find((R) => R.Status === "Throttled")
   if (Throttled) await SlowDown(Key)
-  await Boss.send("BroadcastBatch", Job.data, Throttled ? { startAfter: Throttled.RetryAfterSeconds ?? 5 } : undefined)
+  await Boss.send("BroadcastBatch", Job.data, Throttled ? { startAfter: Throttled.RetryAfter ?? 5 } : undefined)
 }
 ```
 

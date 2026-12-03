@@ -18,7 +18,7 @@
 
 - Who sees a report card: the student, linked guardians with `CanViewGrades` (`domains/education/parent-portal.md`), the homeroom teacher, and staff with `ReportCards.View`. Subject teachers see only their own course's grades through grading, not the whole card. Another child's card, or another school's, is `404`.
 - Generation reads only published grades (`PublishedGrades`, latest version per course, `domains/education/grading.md`) and stores the versions it used; never live scores. A course of the class with nothing published blocks generation with `409 GRADES_NOT_PUBLISHED` listing the courses.
-- `ReportCards(TermId, ClassId, StudentId, Version, Status: Draft | Released | Superseded, Data jsonb, ReleasedAt, PdfFileId, PdfSha256)` unique `(TermId, StudentId, Version)` and partial unique `(TermId, StudentId) WHERE "Status" = 'Released'`.
+- `ReportCards(TermId, ClassId, StudentId, Version, Status: Draft | Released | Superseded, Data jsonb, ReleasedAt, PdfFileId, PdfSha256)` unique `(TenantId, TermId, StudentId, Version)` and partial unique `(TenantId, TermId, StudentId) WHERE "Status" = 'Released'`.
 - `Data` is the complete snapshot (names, courses, totals, letters, attendance numbers, comments, scale used); rendering a card never joins live tables.
 - PDFs are rendered once per released version by a job (`backend/files/pdf-generation.md`), stored privately with their hash, and downloaded through an app route that re-checks access and redirects to a short-lived signed URL.
 
@@ -51,7 +51,7 @@
 | Cards from a previous system imported as PDFs | Stored as version 1 `Released` with the PDF and a minimal `Data`; never regenerated |
 | Data at 100×: 3,000 students × 12 courses released on one morning | Generation is one set-based insert per class reading the latest published version per course with `DISTINCT ON`; PDFs rendered by a queue with bounded workers; guardians hitting the page read the stored row and PDF, no recomputation |
 | Twice / parallel: "release" clicked twice for the same class | Conditional `Draft → Released`; the second call finds no drafts and returns the released count; one PDF job and one notice per card by `DedupeKey` |
-| Twice / parallel: generation job retried after a timeout | Drafts of the class are deleted and rebuilt in one transaction under the class row lock; unique `(TermId, StudentId, Version)` keeps one draft each |
+| Twice / parallel: generation job retried after a timeout | Drafts of the class are deleted and rebuilt in one transaction under the class row lock; unique `(TenantId, TermId, StudentId, Version)` keeps one draft each |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Enable `btree_gist` and add `EXCLUDE USING gist ("ResourceId" WITH =, "TenantId" WITH =, tstzrange("OccupiedFrom", "OccupiedUntil", '[)') WITH &&) WHERE ("Status" IN ('Held','Confirmed'))`. Drizzle has no builder for it: put it in a hand-written migration.
-- Insert and let the constraint decide. Catch SQLSTATE `23P01` (exclusion violation) and answer `409 SLOT_TAKEN` (default code) with fresh nearby slots; never a 500.
+- Enable `btree_gist` and add `EXCLUDE USING gist ("TenantId" WITH =, "ResourceId" WITH =, tstzrange("OccupiedFrom", "OccupiedUntil", '[)') WITH &&) WHERE ("Status" IN ('Held','Confirmed'))`. Drizzle has no builder for it: put it in a hand-written migration.
+- Insert and let the constraint decide. Catch SQLSTATE `23P01` (exclusion violation) through `PgCode` (`backend/data/advisory-locks.md`; drizzle-orm 0.44+ puts it on `cause`, never read `err.code`) and answer `409 SLOT_TAKEN` (default code) with fresh nearby slots; never a 500.
 - Cancelled and expired rows are excluded by the `WHERE` of the constraint, so the slot frees by a status change alone.
 - The booking's tenant, resource and customer ids come from the session and the server's lookups, never from the body, and the resource is verified to belong to the tenant (foreign id → `404`).
 - The client sends only the service, resource and `StartsAt`. `EndsAt`, the occupied range (buffers) and whether a payment hold is needed are computed from the service row on the server; `StartsAt` must be in the future and within the booking horizon (default 90 days), else `400`.
@@ -56,6 +56,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function CreateBooking(Input: { TenantId: string; CustomerId: string; ServiceId: string; ResourceId: string; StartsAt: Date }, Clock: TClock) {
   const Now = Clock.Now()
   const Svc = await LoadServiceForResource(Input.TenantId, Input.ServiceId, Input.ResourceId)
@@ -83,7 +85,7 @@ export async function CreateBooking(Input: { TenantId: string; CustomerId: strin
       return Row
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code === "23P01") throw new AppError("SLOT_TAKEN", 409)
+    if (PgCode(Err) === "23P01") throw new AppError("SLOT_TAKEN", 409)
     throw Err
   }
 }
@@ -107,7 +109,7 @@ ALTER TABLE "Bookings" ADD CONSTRAINT "BookingsNoOverlap"
   WHERE ("Status" IN ('Held', 'Confirmed'));
 ```
 
-The expiry `UPDATE` and the insert share one transaction and the same clock value.
+The expiry `UPDATE` and the insert share one transaction and the same clock value. Ran on PostgreSQL 16 + drizzle-orm 0.45: a second overlapping insert gives `err.code` undefined and `PgCode` `23P01` under both postgres.js and Bun SQL.
 
 Other stacks: without PostgreSQL, lock the resource row (`SELECT … FOR UPDATE`), check overlap, insert, in one short transaction.
 

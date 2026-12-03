@@ -19,7 +19,7 @@
 - Who sees a student's progress: the student, linked guardians with `CanViewGrades` (`domains/education/parent-portal.md`), teachers of that course run, and staff with `Courses.ViewProgress`. Another student's enrollment or another school's lesson id is `404`, never `403`.
 - Every lesson read joins `Lessons → Classes (course run) → Enrollments` with `TenantId`, `StudentId = session student`, `Enrollments.Status = 'Enrolled'` and `Lessons.Status = 'Published'`; never load the lesson by id and check enrollment afterwards (`security/idor-object-access.md`).
 - Media is private and served by short-lived signed URLs after that check (`backend/files/signed-urls-storage.md`); a URL is never stored in the lesson row or cached past its life. Paid video protection is `domains/education/video-content-protection.md`.
-- `LessonProgress(TenantId, EnrollmentId, LessonId, MaxPositionSeconds, WatchedSeconds, DurationSeconds, LastBeatAt, CompletedAt)` unique `(EnrollmentId, LessonId)`; writes are one upsert, never read-then-write.
+- `LessonProgress(TenantId, EnrollmentId, LessonId, MaxPositionSeconds, WatchedSeconds, DurationSeconds, LastBeatAt, CompletedAt)` unique `(TenantId, EnrollmentId, LessonId)`; writes are one upsert, never read-then-write.
 - Inputs validated at the edge: `PositionSeconds` and `DeltaSeconds` integers, `0 ≤ Delta ≤ 60`, position at most the lesson duration; anything else → `400 VALIDATION_FAILED`.
 
 ### Standard — adds
@@ -50,7 +50,7 @@
 | Enrollment dropped or refunded mid-course | Next lesson read and heartbeat return `404`; progress rows are kept for reports and for re-enrollment |
 | Student posts a heartbeat for a lesson of a course they are not enrolled in, or another school's lesson id | `404 NOT_FOUND`; the upsert's `SELECT` matches nothing, no row is created |
 | Old completions imported from a previous platform | Inserted with `CompletedAt` from the import and `WatchedSeconds = DurationSeconds`; never recomputed by the heartbeat rule |
-| Data at 100×: 20,000 students watching at 20:00, heartbeat every 30 s (about 700 writes/s) | One upsert per beat by the unique `(EnrollmentId, LessonId)`, no reads first; course percentage read from progress counts only on page load; completion check runs only when a lesson's `CompletedAt` was just set |
+| Data at 100×: 20,000 students watching at 20:00, heartbeat every 30 s (about 700 writes/s) | One upsert per beat by the unique `(TenantId, EnrollmentId, LessonId)`, no reads first; course percentage read from progress counts only on page load; completion check runs only when a lesson's `CompletedAt` was just set |
 | Twice / parallel: the same lesson open in two tabs, both sending heartbeats | Each beat is credited at most twice the time since the previous beat of either tab, so the total never exceeds two times real time; one row |
 | Twice / parallel: the last two required lessons complete in two requests at once | Each locks the enrollment row before the completion check, so the second check sees the first lesson committed: exactly one request stamps `CompletedAt` and enqueues the certificate. Without the lock both checks miss the other's lesson and the course never completes (reproduced on PostgreSQL 16) |
 
@@ -69,7 +69,7 @@ export async function LessonHeartbeat(Ctx: TCtx, LessonId: string, PositionSecon
         AND E."StudentId" = ${Ctx.StudentId} AND E."Status" = 'Enrolled'
         AND coalesce(L."ReleaseOn", (E."EnrolledAt" AT TIME ZONE ${Ctx.Zone})::date + coalesce(L."ReleaseAfterDays", 0)) <= (now() AT TIME ZONE ${Ctx.Zone})::date
       ORDER BY E."EnrolledAt" DESC LIMIT 1
-      ON CONFLICT ("EnrollmentId", "LessonId") DO UPDATE SET
+      ON CONFLICT ("TenantId", "EnrollmentId", "LessonId") DO UPDATE SET
         "DurationSeconds" = EXCLUDED."DurationSeconds",
         "MaxPositionSeconds" = GREATEST("LessonProgress"."MaxPositionSeconds", EXCLUDED."MaxPositionSeconds"),
         "WatchedSeconds" = LEAST(EXCLUDED."DurationSeconds", "LessonProgress"."WatchedSeconds"

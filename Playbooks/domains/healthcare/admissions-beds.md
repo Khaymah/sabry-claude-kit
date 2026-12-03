@@ -84,7 +84,7 @@ export async function TransferBed(Ctx: TCtx, AdmissionId: string, ToBedId: strin
 }
 ```
 
-`PgCode` reads `code` from the error or its `cause` (drizzle-orm 0.44 wraps driver errors in `DrizzleQueryError`). The failed insert aborts the transaction, so the closed stay rolls back with it. Typechecked against drizzle-orm 0.44.7 (tables, `WriteAudit` and `PgCode` as stubs).
+`PgCode` (`backend/data/advisory-locks.md`) reads `cause.errno ?? cause.code ?? code` (drizzle-orm 0.44 wraps driver errors in `DrizzleQueryError`). The failed insert aborts the transaction, so the closed stay rolls back with it. Typechecked against drizzle-orm 0.44.7 (tables, `WriteAudit` and `PgCode` as stubs).
 
 Other stacks: databases without exclusion constraints need a lock on the bed row plus an overlap check in the same transaction, and a nightly overlap report.
 

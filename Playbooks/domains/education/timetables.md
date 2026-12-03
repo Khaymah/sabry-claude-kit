@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Changing the timetable from a date closes affected entries (`ValidTo = date`) and inserts new ones, in one transaction; past entries and the sessions already held stay.
-- Sessions are materialised for the term from entries and `Periods`, minus school holidays (`Holidays(Date, Scope)`), with unique `(EntryId, SessionDate)`; regeneration after a change deletes only future `Scheduled` sessions with no attendance and inserts the new ones with `ON CONFLICT ("EntryId", "SessionDate") DO NOTHING` (a named target, so no other unique violation is silently swallowed).
+- Sessions are materialised for the term from entries and `Periods`, minus school holidays (`Holidays(Date, Scope)`), with unique `(TenantId, EntryId, SessionDate)`; regeneration after a change deletes only future `Scheduled` sessions with no attendance and inserts the new ones with `ON CONFLICT ("TenantId", "EntryId", "SessionDate") DO NOTHING` (a named target, so no other unique violation is silently swallowed).
 - A session with attendance already marked is never deleted by regeneration; it stays and is reported.
 - One-day substitution changes `TeacherId` on that session only (`SubstituteFor` keeps the original); the transaction locks the substitute's teacher row (`FOR UPDATE`) before checking their sessions in that period on that date, so two substitutions for one teacher cannot both pass; a clash → `409 TIMETABLE_CONFLICT`.
 - Holidays added mid-term cancel the matching future sessions (`Status = 'Cancelled'`), which attendance excludes (`domains/education/attendance.md`).
@@ -56,6 +56,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function ReplaceEntry(Ctx: TCtx, EntryId: string, FromDate: string, Changes: TEntryChanges) {
   try {
     return await db.transaction(async (Tx) => {
@@ -73,8 +75,8 @@ export async function ReplaceEntry(Ctx: TCtx, EntryId: string, FromDate: string,
       return New
     })
   } catch (Err) {
-    const Code = (Err as { code?: string; constraint?: string }).code
-    if (Code === "23P01") throw new AppError("TIMETABLE_CONFLICT", 409, { Kind: ConflictKind((Err as { constraint: string }).constraint) })
+    const C = (Err as { cause?: { constraint_name?: string; constraint?: string } }).cause
+    if (PgCode(Err) === "23P01") throw new AppError("TIMETABLE_CONFLICT", 409, { Kind: ConflictKind(C?.constraint_name ?? C?.constraint ?? "") })
     throw Err
   }
 }
@@ -97,7 +99,7 @@ Other stacks: without exclusion constraints, lock the teacher, room and group ro
 
 - [ ] `[M]` Two entries for one teacher in one period cannot both exist (database test, not only the form).
 - [ ] `[S]` A change from a date leaves held sessions and their attendance untouched.
-- [ ] `[S]` Regeneration twice produces the same sessions (unique `(EntryId, SessionDate)`).
+- [ ] `[S]` Regeneration twice produces the same sessions (unique `(TenantId, EntryId, SessionDate)`).
 - [ ] `[S]` A holiday cancels that day's sessions.
 - [ ] `[A]` A teacher over the weekly load limit cannot be assigned.
 

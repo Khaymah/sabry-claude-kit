@@ -25,8 +25,8 @@
 ### Standard — adds
 
 - `Assignments(ClassId, DueAt timestamptz, LateUntil null, AllowResubmit, LatePenaltyBpsPerDay, MaxLatePenaltyBps, AssessmentId, Status: Draft | Published | Closed)`. A due date typed as a Cairo date defaults to 23:59 Cairo and is converted once to an instant (`backend/data/time-zones.md`); a local time inside the spring DST gap is `400 VALIDATION_FAILED`.
-- `AssignmentExtensions(AssignmentId, StudentId, DueAt, LateUntil, GrantedBy, Reason)` unique `(AssignmentId, StudentId)`; the effective deadline is the extension's, else the assignment's.
-- `Submissions(AssignmentId, StudentId, RevisionNo, IsCurrent, SubmittedAt, IsLate, IdempotencyKey, Status: Submitted | Returned | Graded)` unique `(AssignmentId, StudentId, RevisionNo)` and partial unique `(AssignmentId, StudentId) WHERE "IsCurrent"`.
+- `AssignmentExtensions(AssignmentId, StudentId, DueAt, LateUntil, GrantedBy, Reason)` unique `(TenantId, AssignmentId, StudentId)`; the effective deadline is the extension's, else the assignment's.
+- `Submissions(AssignmentId, StudentId, RevisionNo, IsCurrent, SubmittedAt, IsLate, IdempotencyKey, Status: Submitted | Returned | Graded)` unique `(TenantId, AssignmentId, StudentId, RevisionNo)` and partial unique `(TenantId, AssignmentId, StudentId) WHERE "IsCurrent"`.
 - After `LateUntil` (or `DueAt` when there is no late window) submit is `409 SUBMISSION_CLOSED`. Resubmitting is allowed while `AllowResubmit` and the current revision is not `Graded`; a `Returned` revision may always be resubmitted; else `409 ALREADY_SUBMITTED`.
 - Late penalty at grading: days late = whole 24-hour periods started after the deadline (25 h late = 2 days), penalty = `LEAST(days × LatePenaltyBpsPerDay, MaxLatePenaltyBps)`; raw points, penalty and final points are stored on the grade; a waiver needs a reason and is audited (`backend/data/audit-log.md`).
 - The teacher grades a named `RevisionNo`; if the student submitted a newer one meanwhile, `409 REVISION_CHANGED`. The final points are upserted into `Scores` for the assignment's `AssessmentId` (`domains/education/grading.md`), so the gradebook's draft and publish rules apply.
@@ -101,7 +101,7 @@ export async function Submit(Ctx: TCtx, AssignmentId: string, FileIds: string[],
 }
 ```
 
-`FileIds` is de-duplicated by the edge schema (`z.array(z.uuid()).max(10)` plus a uniqueness refine), so the length comparison is exact. drizzle-orm 0.44+ wraps driver errors, so the PostgreSQL code is on `cause.code` (checked on 0.45.4). `IsOpen` falls back from the extension's late window to its due time, then the assignment's. Typechecked against drizzle-orm 0.45.
+`FileIds` is de-duplicated by the edge schema (`z.array(z.uuid()).max(10)` plus a uniqueness refine), so the length comparison is exact. drizzle-orm 0.44+ wraps driver errors, so the PostgreSQL code is read with `PgCode` (`cause.errno ?? cause.code ?? code`, checked on 0.45.4). `IsOpen` falls back from the extension's late window to its due time, then the assignment's. Typechecked against drizzle-orm 0.45.
 
 Other stacks: the same rule; the deadline comparison happens in SQL with the database clock, never in the browser.
 

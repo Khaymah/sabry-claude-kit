@@ -561,3 +561,21 @@
 - (cp:quality-devops:outside) timeouts-retries Retries->MaxAttempts: no other playbook passes Retries to OutboundFetch (grep), so nothing outside changes
 - (cp:quality-devops:outside) devops/process-manager-systemd.md could add one line: a stray kill (SIGTERM) leaves a Restart=on-failure service down (TRAPS row points there)
 - (cp:quality-devops:outside) Stacks/GraphQL.md (if it uses GraphQL Yoga): pass logging with the project logger, Yoga logs unmasked resolver errors (TRAPS row points there)
+
+## Consistency pass: domains-rest
+- (cp:domains-rest:left) 225 messaging/broadcast-throttling own TakeTokens/SendBuckets vs integrations/provider-quotas ProviderBuckets: not a listed decision; choosing needs the integrations owner (outside scope), left for the lead
+- (cp:domains-rest:left) 220 restaurants/pos-orders vs retail ChangeMinor / OrderLines filter: retail is outside scope; restaurants file is internally consistent
+- (cp:domains-rest:left) 233 hr/payroll-loans shared deduction-cap policy name: needs a cross-domain naming decision (commission clawback lives elsewhere)
+- (cp:domains-rest:left) 310 real-estate/broker-commissions shared ledger (DocumentType, DocumentId) with insurance: design change across two domains, not a smallest change
+- (cp:domains-rest:left) 224/448 CollectorCashEntries vs DriverCashEntries generalisation: design change across logistics and utilities, not a listed decision
+- (cp:domains-rest:left) 109 PayoutDestinations vs BankDetails: fintech/payouts is outside scope; egypt/mobile-wallet-numbers unchanged
+- (cp:domains-rest:left) Items marked OWNER/accountant/lawyer/pharmacist/sharia board in scope not touched
+- (cp:domains-rest:left) memberships and real-estate PendingPayment kept: these are membership/reservation statuses, decision 12 covers commerce order status only
+- (cp:domains-rest:outside) frontend/phone-input.md: Details codes invalid_format / country_not_supported / phone_not_mobile instead of PHONE_INVALID / PHONE_COUNTRY_NOT_ALLOWED
+- (cp:domains-rest:outside) commerce/order-notifications.md: write GuestRef 'Order:<Id>' (and UserId only for a customer), never the order id in UserId, per messaging/notifications.md
+- (cp:domains-rest:outside) fintech/payouts.md: skip netting drivers until that day's DriverNettings row exists
+- (cp:domains-rest:outside) billing/refunds.md: follow PaymentAttempts / Paid (decision 12)
+- (cp:domains-rest:outside) integrations/provider-quotas.md: decide whether broadcasts use ProviderBuckets (followup 225)
+- (cp:domains-rest:outside) retail POS: ChangeMinor placement and OrderLines active filter vs restaurants/pos-orders (followup 220)
+- (cp:domains-rest:outside) commerce and payments RetryAfter field rename items from followup 474
+- (cp:domains-rest:outside) any file outside scope still using a 'Created' delivery status: logistics now uses Unassigned as the pre-assignment status

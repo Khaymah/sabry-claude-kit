@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- `Segments(TenantId, Name, Rule jsonb, RuleVersion, Status, LastCalculatedAt, MemberCount)`; `SegmentMembers(TenantId, SegmentId, ContactId, AddedAt)` with primary key `(SegmentId, ContactId)`.
+- `Segments(TenantId, Name, Rule jsonb, RuleVersion, Status, LastCalculatedAt, MemberCount)`; `SegmentMembers(TenantId, SegmentId, ContactId, AddedAt)` with primary key `(TenantId, SegmentId, ContactId)`.
 - Recalculation is a job (`backend/reliability/background-jobs.md`), one per segment at a time (`pg_try_advisory_xact_lock(hashtext('Segment:' || "Id"))`; a run that cannot take it exits): build the new set into a temp table, then `INSERT` the new members and `DELETE` the ones that left, in one transaction, and update `MemberCount` from the result.
 - Recalculate on a schedule (default nightly, in the tenant's night) and when the rule changes; editing a rule bumps `RuleVersion`, and a job that finishes with an older version discards its result.
 - Aggregates used by rules (total spend, last order date, order count) come from a maintained `CustomerStats` table updated by order events, not computed per segment from raw orders.

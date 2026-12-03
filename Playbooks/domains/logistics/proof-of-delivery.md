@@ -20,14 +20,14 @@
 - Photos and signatures upload to private object storage first (`backend/files/uploads.md`); the `Delivered` call references the upload ids, and the server checks they exist, belong to this delivery and were uploaded by this driver.
 - `DeliveryProofs(DeliveryId, Kind, FileId, OtpVerifiedAt, RecipientName, RecipientRelation, Lat, Lng, CapturedAt)` is insert-only; a wrong proof is corrected by a new row with a reason, never an update.
 - Every query and UPDATE on deliveries, proofs and attempts carries `TenantId`, and driver endpoints also `DriverId = caller`; another driver's delivery → 404. Edge bounds: at most 5 proofs per call, `RecipientName` ≤ 100 chars, `CapturedAt` not in the future nor older than 72 h, OTP exactly 6 digits, collected amount 0 to 10^8 piasters. The OTP and its hash are never logged.
-- A failed attempt requires a reason from a fixed list (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text) and, for `CustomerNotAnswering`, a call log or photo of the door.
+- A failed attempt requires a reason from a fixed list (`CustomerNotAnswering`, `WrongAddress`, `Refused`, `Closed`, `NoCash`, `Other` with text; plus `CustomerRescheduled` and `NotAttempted` from `domains/logistics/delivery-attempts-rescheduling.md`, `NotCollected` from `domains/logistics/pickup-points-lockers.md` and `QualityRejected` from `domains/logistics/cold-chain.md`, which those flows write) and, for `CustomerNotAnswering`, a call log or photo of the door.
 
 ### Standard — adds
 
 - Delivery OTP: 6 digits from a CSPRNG as in `backend/auth/otp.md`, stored hashed, sent to the customer when the delivery goes `OutForDelivery`, valid until a final state; max 5 wrong tries, then locked and the supervisor can unlock (rules from `backend/auth/otp.md`, minus the short expiry).
 - The OTP is verified server-side together with the status change in one transaction; the driver app never receives the code or its hash.
 - Resend OTP is rate limited (3 per delivery) and goes to the phone on the order, never to a number typed by the driver.
-- Attempts are rows `DeliveryAttempts(DeliveryId, AttemptNo, Outcome, Reason, OccurredAt)` with unique `(DeliveryId, AttemptNo)`; after `MaxAttempts` (default 3, config per tenant) the delivery moves to `ReturnedToHub` instead of another attempt.
+- Attempts are rows `DeliveryAttempts(DeliveryId, AttemptNo, Outcome, Reason, OccurredAt)` with unique `(TenantId, DeliveryId, AttemptNo)`; after `MaxAttempts` (default 3, config per tenant) the delivery moves to `ReturnedToHub` instead of another attempt.
 - COD with OTP: cash collected is recorded in the same transaction as `Delivered` (`domains/logistics/cod-settlement.md`).
 - Proof media is served only to staff and the customer of that order through short-lived signed URLs.
 

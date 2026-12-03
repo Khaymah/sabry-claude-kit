@@ -20,7 +20,7 @@
 - Default (uninsured) liability, tier caps, premium basis points, minimum premium, deductible, excluded categories (cash, gold, documents, phones without IMEI) and claim windows are rows of a dated `CoveragePolicies` version per tenant or merchant contract; a delivery stores the `CoveragePolicyId` it was booked under.
 - One live claim per delivery (partial unique `(TenantId, DeliveryId) WHERE "Status" <> 'Withdrawn'`); a second claim → `409 CLAIM_EXISTS` with the existing one.
 - Claims move `Submitted → UnderReview → Approved → Paid`, or `UnderReview → Rejected`, or `Withdrawn` before a decision, by guarded updates; decisions record the decider, the reason and the evidence ids (`backend/data/audit-log.md`).
-- Payout = `min(DeclaredValueMinor, ProvenMinor, TierCapMinor) − DeductibleMinor`, floored at 0, computed by one function; it is a credit entry on the merchant's ledger (`domains/marketplace/vendor-payouts.md` style) with unique `(ReferenceType = 'Claim', ReferenceId)`, so it is paid once.
+- Payout = `min(DeclaredValueMinor, ProvenMinor, TierCapMinor) − DeductibleMinor`, floored at 0, computed by one function; it is a credit entry on the merchant's ledger (`domains/marketplace/vendor-payouts.md` style) with unique `(TenantId, ReferenceType, ReferenceId)` (`ReferenceType = 'Claim'`), so it is paid once.
 - Merchants see only their own claims; another merchant's or tenant's delivery or claim id → `404`.
 
 ### Standard — adds

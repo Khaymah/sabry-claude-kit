@@ -20,11 +20,11 @@
 - Student codes are unique per centre, short and printed on the card as QR or barcode; the door lookup is `(TenantId, Code)` and a scan of an unknown code is `404 STUDENT_NOT_FOUND` with nothing else.
 - Phones are normalised with `NormalizePhone` (`domains/egypt/phone-numbers.md`); one phone may belong to several students (siblings, a parent's phone), so a phone is a search key, never an identity. Desk search by name uses `NameKeyV2` (`domains/egypt/arabic-text-search.md`).
 - Money in integer piasters (`backend/data/money.md`). A charge copies the group's price at check-in; a later price change never touches existing charges or paid months.
-- `SessionCharges(SessionId, StudentId, Kind: PerSession | CoveredByMonth | Makeup | Free, AmountMinor, PaidMinor, Status: Open | Paid | Void)` unique `(SessionId, StudentId)`; attendance is upserted in the same transaction (`domains/education/attendance.md`).
+- `SessionCharges(SessionId, StudentId, Kind: PerSession | CoveredByMonth | Makeup | Free, AmountMinor, PaidMinor, Status: Open | Paid | Void)` unique `(TenantId, SessionId, StudentId)`; attendance is upserted in the same transaction (`domains/education/attendance.md`).
 
 ### Standard — adds
 
-- Monthly: `MonthlySubscriptions(StudentId, ClassId, Month date, AmountMinor, SessionsIncluded, SessionsUsed, Status: Unpaid | Paid)` unique `(StudentId, ClassId, Month)`; `Month` is the Cairo month of the session date. Coverage is a conditional `SessionsUsed + 1 WHERE "SessionsUsed" < "SessionsIncluded" AND "Status" = 'Paid'`, done only when the charge row was newly inserted.
+- Monthly: `MonthlySubscriptions(StudentId, ClassId, Month date, AmountMinor, SessionsIncluded, SessionsUsed, Status: Unpaid | Paid)` unique `(TenantId, StudentId, ClassId, Month)`; `Month` is the Cairo month of the session date. Coverage is a conditional `SessionsUsed + 1 WHERE "SessionsUsed" < "SessionsIncluded" AND "Status" = 'Paid'`, done only when the charge row was newly inserted.
 - Joining mid-month: price for the remaining sessions of that month, or per-session until the next month, per the owner's rule; never the full month silently.
 - Debt (آجل): the sum of open charges per student may not exceed `MaxDebtMinor` (centre setting, default 0); above it the check-in is refused with `402 PAYMENT_REQUIRED` and `OwedMinor`, and the desk collects before scanning again.
 - Desk payments are `Payments` rows tied to the desk's cash shift (`domains/restaurants/cash-drawer-shifts.md`); Vodafone Cash or InstaPay transfers are recorded with their reference and confirmed by a manager (`domains/payments-egypt/wallets-instapay.md`).
@@ -43,7 +43,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Student scanned twice at the door, or at two desks at once | Unique `(SessionId, StudentId)`: one charge, one attendance row; the second scan returns the existing charge and never increments `SessionsUsed` again |
+| Student scanned twice at the door, or at two desks at once | Unique `(TenantId, SessionId, StudentId)`: one charge, one attendance row; the second scan returns the existing charge and never increments `SessionsUsed` again |
 | Monthly student (8 sessions) attends a 9th session in the month | Coverage update matches no row; the charge stays `PerSession` at the snapshot price |
 | Price raised from 80 to 100 EGP on the 15th | Charges and months already created keep 80; sessions checked in from then cost 100 |
 | Student owes 160 EGP with a limit of 150 and pays nothing | `402 PAYMENT_REQUIRED` with `OwedMinor: "24000"` after including today's 80 EGP; nothing recorded |
@@ -69,7 +69,7 @@ export async function CheckIn(Ctx: TCtx, SessionId: string, Code: string, PaidNo
       .where(and(eq(Students.TenantId, Ctx.TenantId), eq(Students.Code, Code))).for("update", { of: Students })
     if (!St) throw new AppError("STUDENT_NOT_FOUND", 404)
     const [Charge] = await Tx.insert(SessionCharges).values({ TenantId: Ctx.TenantId, SessionId, StudentId: St.Id, Kind: "PerSession", AmountMinor: S.PriceMinor, PaidMinor: 0n, Status: "Open" })
-      .onConflictDoNothing({ target: [SessionCharges.SessionId, SessionCharges.StudentId] }).returning()
+      .onConflictDoNothing({ target: [SessionCharges.TenantId, SessionCharges.SessionId, SessionCharges.StudentId] }).returning()
     if (!Charge) return { Duplicate: true }
     const Month = `${S.SessionDate.slice(0, 7)}-01`
     const [Covered] = await Tx.update(MonthlySubscriptions).set({ SessionsUsed: sql`${MonthlySubscriptions.SessionsUsed} + 1` })
@@ -86,7 +86,7 @@ export async function CheckIn(Ctx: TCtx, SessionId: string, Code: string, PaidNo
       if (BigInt(Owed.Minor) > MaxDebtMinor) throw new AppError("PAYMENT_REQUIRED", 402, { OwedMinor: Owed.Minor })
     }
     await Tx.insert(Attendance).values({ TenantId: Ctx.TenantId, SessionId, StudentId: St.Id, Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now })
-      .onConflictDoUpdate({ target: [Attendance.SessionId, Attendance.StudentId], set: { Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now } })
+      .onConflictDoUpdate({ target: [Attendance.TenantId, Attendance.SessionId, Attendance.StudentId], set: { Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now } })
     return { Duplicate: false, ChargeId: Charge.Id, Covered: Boolean(Covered) }
   })
 }

@@ -30,7 +30,7 @@
 - Approval stores `ApprovedBy`, `ApprovedAt`, the threshold that applied and a reason when rejected; audit row per decision (`backend/data/audit-log.md`).
 - `ValidUntil` is a `date` in the tenant zone (`backend/data/time-zones.md`), end of that day in `Africa/Cairo`; a job marks versions `expired` after it; accepting an expired version → `409 QUOTE_EXPIRED`.
 - Sending version N marks every earlier `sent` version `superseded`; accepting a superseded version → `409 QUOTE_SUPERSEDED`.
-- Convert to order: one transaction that locks the quote, checks the version is `accepted`, inserts the order with a unique `SourceQuoteId`, copies lines and amounts from the version as stored, and sets the quote `converted`. A second conversion hits the unique index and returns the existing order.
+- Convert to order: one transaction that locks the quote, checks the version is `accepted`, inserts the order with a unique `(TenantId, SourceQuoteId)`, copies lines and amounts from the version as stored, and sets the quote `converted`. A second conversion hits the unique index and returns the existing order.
 - Products deleted or repriced after the quote do not change it; conversion uses the version's lines (stock checks happen in the order flow).
 
 ### Advanced — adds

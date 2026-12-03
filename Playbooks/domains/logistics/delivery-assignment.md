@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `DeliveryAssignments(Id, DeliveryId, DriverId, Status, OfferedAt, AcceptedAt, EndedAt, EndReason)` with a partial unique index on `(DeliveryId) WHERE "EndedAt" IS NULL`: two active assignments for one delivery cannot exist.
+- `DeliveryAssignments(Id, DeliveryId, DriverId, Status, OfferedAt, AcceptedAt, EndedAt, EndReason)` with a partial unique index on `(TenantId, DeliveryId) WHERE "EndedAt" IS NULL`: two active assignments for one delivery cannot exist.
 - Reassign in one transaction: end the current assignment with a guarded `UPDATE … WHERE "EndedAt" IS NULL AND "DriverId" = $old`, insert the new one. If the old driver already moved it to `PickedUp`, reassign is `409 DELIVERY_IN_PROGRESS` unless a supervisor forces a handover, which records both drivers.
 - The dispatcher board sends the `Version` it saw; a stale version is `409 EDIT_CONFLICT` with the current state (`backend/data/concurrency.md`).
 - Driver capacity (max open deliveries, max weight) is checked with a conditional increment on `Drivers.OpenCount`, never by counting in JS, and decremented in the same transaction when the delivery is delivered, failed, rejected or unassigned; the COD cash limit is checked the same way against expected cash and answers `409 DRIVER_CASH_LIMIT` (`domains/logistics/cod-settlement.md`).

@@ -16,6 +16,7 @@
 
 ### Minimum — always, never cut
 
+- `Tickets` carry `RequesterId` (the portal login, null for a ticket opened by an agent or a channel) and `ContactId` (the CRM contact every channel resolves to, `domains/crm/contacts-dedup.md`; a portal user is linked to one contact), as in `domains/support/omnichannel-inbox.md`; agent and CRM views read by `ContactId`.
 - Customer reads use `WHERE "RequesterId" = $me` (or the requester's organisation when the tenant enables shared tickets) inside the query; a foreign ticket number or id is `404`.
 - Ticket numbers come from the per-tenant counter row of `backend/data/ids-and-numbers.md` (`NextNumber(Tx, TenantId, "Ticket", Year)` on `DocumentCounters`) in the ticket's transaction; unique `(TenantId, Number)`. Gaps after a rollback are accepted; the number is never `MAX()+1`.
 - Status changes only through `Transition()` with the allowed-from guard; a generic edit never touches `Status`.
@@ -27,7 +28,7 @@
 - Claim: `UPDATE … SET "AssigneeId" = $me WHERE "Id" = $1 AND "TenantId" = $tenant AND "AssigneeId" IS NULL AND "Status" IN ('New', 'Open', 'Pending')` → no row → `409 TICKET_ALREADY_ASSIGNED`; reassign is a separate permission (`backend/auth/rbac.md`).
 - Statuses default to `New → Open → Pending (waiting on customer) → Solved → Closed`; `Pending` pauses the resolution SLA; a customer reply moves `Pending` or `Solved` back to `Open`.
 - First response: `FirstRespondedAt` is set once by the first `Public` message from an agent (`WHERE "FirstRespondedAt" IS NULL`); auto-acknowledgements and internal notes never count.
-- SLA deadlines in business hours of the tenant zone (`Africa/Cairo` default) are computed and stored as in `domains/real-estate/maintenance-requests.md`; a breach job sets `BreachedAt` once.
+- SLA deadlines in business hours of the tenant zone (`Africa/Cairo` default) are the shared `SlaClocks` rows of `backend/workflows/sla-timers.md` (metrics `FirstResponse` and `Resolution`, paused in `Pending`); its breach job sets `BreachedAt` once.
 - Reopen window: a reply to a `Solved` ticket within 7 days reopens it; to a `Closed` one or later creates a follow-up ticket linked by `FollowUpOfId`.
 - Email intake and replies use `domains/messaging/inbound-email.md` (reply token per ticket); WhatsApp intake uses `domains/messaging/whatsapp.md`.
 - Merge: the source ticket becomes `Merged` with `MergedIntoId`; its messages stay where they are and are shown on the target; replies to the source's token route to the target.
@@ -51,7 +52,7 @@
 | Merge A into B, then someone tries to merge B into A | `409 TICKET_MERGED`: A is already merged, so no merge target can be a merged ticket and no cycle can form |
 | Auto-acknowledgement email is sent on creation | `FirstRespondedAt` stays null; only the first public agent reply sets it |
 | Customer opens 30 tickets in a minute from the web form | Rate limit per requester and IP → `429`; a duplicate body within 2 minutes returns the existing ticket |
-| Data at 100×: 2M tickets, agent view "my open tickets by due time" | Partial index `(TenantId, AssigneeId, ResolveDueAt) WHERE "Status" IN ('New','Open','Pending')`; keyset paging; bodies not selected in lists |
+| Data at 100×: 2M tickets, agent view "my open tickets by due time" | `ResolveDueAt` on the ticket is a copy of its `Resolution` clock's `DueAt`, written in the same transaction as every clock change, so the list reads one stored value; partial index `(TenantId, AssigneeId, ResolveDueAt) WHERE "Status" IN ('New','Open','Pending')`; keyset paging; bodies not selected in lists |
 | Twice / parallel: web form submitted twice | Unique `(TenantId, RequesterId, ClientRequestId)` → second returns the first ticket with `200` |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -44,7 +44,7 @@
 | Same ingredient and strength, one is a tablet and one a suspension | Different `FormGroup`, not a substitute |
 | Combination drug imported with ingredients in a different order | Keys are sorted before joining: same key |
 | Imported row with a missing strength | `CompositionKey` null; the drug is sellable but has no substitutes and appears in a "needs pharmacist review" list |
-| Strength typed `"٢٥٠"` mg per `"٥"` ml; or `"0.0001"` mg; or `"1e3"` | First normalised to 50 mg/ml; the other two → `400 STRENGTH_INVALID` |
+| Strength typed `"٢٥٠"` mg per `"٥"` ml; or `"0.0001"` mg; or `"1e3"` | First normalised to 50 mg/ml; the other two → `400 VALIDATION_FAILED` (`invalid_format` on `Strength`) |
 | Public price rises today; 12 boxes on the shelf show the old printed price | The till charges per the `PackPriceRule` row in force on the sale date (confirmed with the owner's pharmacist/lawyer); the batch keeps its printed price; a rule change is a new dated row, audited |
 | One barcode on two products after an import | Scan returns both for the cashier to choose; a report lists the duplicate |
 | Tenant A requests `/products/:id` or substitutes of a tenant B product | `404 PRODUCT_NOT_FOUND`; the lookup carries `TenantId` |
@@ -63,19 +63,19 @@ const UNIT_SCALE: Record<string, { Scale: bigint; Family: string }> = {
 function ToScaled(Value: string, Scale: bigint): bigint {
   const Clean = Value.trim().replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/٫/g, ".")
   const M = /^(\d{1,9})(?:\.(\d{1,3}))?$/.exec(Clean)
-  if (!M) throw new AppError("STRENGTH_INVALID", 400)
+  if (!M) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Strength", Code: "invalid_format" }])
   const Milli = BigInt(M[1]) * 1000n + BigInt((M[2] ?? "").padEnd(3, "0"))
-  if (Milli === 0n || (Milli * Scale) % 1000n !== 0n) throw new AppError("STRENGTH_INVALID", 400)
+  if (Milli === 0n || (Milli * Scale) % 1000n !== 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Strength", Code: "invalid_format" }])
   return (Milli * Scale) / 1000n
 }
 
 const Gcd = (A: bigint, B: bigint): bigint => (B === 0n ? A : Gcd(B, A % B))
 
 export function CompositionKey(Parts: { IngredientId: string; Amount: string; Unit: string; PerVolumeMl?: string }[], FormGroup: string, Route: string) {
-  if (Parts.length === 0 || Parts.length > 10) throw new AppError("STRENGTH_INVALID", 400)
+  if (Parts.length === 0 || Parts.length > 10) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Strength", Code: "invalid_format" }])
   const Keys = Parts.map((P) => {
     const U = UNIT_SCALE[P.Unit]
-    if (!U) throw new AppError("STRENGTH_INVALID", 400)
+    if (!U) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Strength", Code: "invalid_format" }])
     const Num = ToScaled(P.Amount, U.Scale)
     const Den = P.PerVolumeMl ? ToScaled(P.PerVolumeMl, 1_000n) : 1n
     const G = Gcd(Num, Den)

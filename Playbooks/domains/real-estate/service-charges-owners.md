@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `ServiceChargeBudgets (TenantId, CompoundId, FiscalYear, Version, Status, TotalMinor)`, `Draft → Approved → Superseded`; an approved version is immutable (`409 BUDGET_LOCKED`); lines per category (security, cleaning, landscaping, common utilities, management fee, reserve contribution).
-- `ServiceChargeShares (TenantId, BudgetId, UnitId, AreaM2x100, AnnualMinor)`, unique `(BudgetId, UnitId)`, computed in the approval transaction by the largest-remainder rule; `SUM(AnnualMinor) = TotalMinor` checked before commit.
+- `ServiceChargeShares (TenantId, BudgetId, UnitId, AreaM2x100, AnnualMinor)`, unique `(TenantId, BudgetId, UnitId)`, computed in the approval transaction by the largest-remainder rule; `SUM(AnnualMinor) = TotalMinor` checked before commit.
 - `ServiceCharges (TenantId, UnitId, PayerPartyId, PeriodStart date, PeriodEnd date, Kind, AmountMinor, PaidMinor, Status)`, unique `(TenantId, UnitId, PeriodStart, Kind)`; `Kind` in `Regular`, `TrueUp`, `LateFee`. Charges are rows, never recomputed on read.
 - The payer is the owner of record on each day; before the unit's handover sign-off date (`domains/real-estate/handover-snagging.md`), and for unsold units, the payer is the developer's own party.
 - Payments allocate oldest open charge first with the unit's charges locked in due-date order (`domains/real-estate/rent-collection.md`); amounts `bigint` piasters; every query filters `TenantId`, and an owner reads only his own units.

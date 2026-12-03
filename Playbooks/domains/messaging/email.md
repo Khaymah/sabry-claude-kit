@@ -51,7 +51,7 @@
 | Provider outage for an hour | Retries with backoff; the user sees "check your email" and a resend after 60 s cooldown |
 | Webhook replayed or out of order | Upsert by provider event id; an older status never overwrites a newer one |
 | Attacker replays a captured, validly signed bounce webhook a day later | Timestamp outside the 5-minute window: `401`, nothing suppressed; inside it, the event-id unique key makes it a no-op |
-| Data at 100×: 5M sends a month, webhook batches of 1,000 events | `EmailSends` partitioned by month with bodies kept out (template id plus variables), purged after retention; suppression check is one lookup on unique `(Address)`; each webhook batch is two multi-row inserts, not 2,000 round trips |
+| Data at 100×: 5M sends a month, webhook batches of 1,000 events | `EmailSends` one table, not partitioned (a partitioned table's unique key must hold the partition column, which would break the `DedupeKey` dedupe), with bodies kept out (template id plus variables), purged after retention; suppression check is one lookup on unique `(Address)`; each webhook batch is two multi-row inserts, not 2,000 round trips |
 | Twice / parallel: the job runs twice | `DedupeKey` unique on `EmailSends`; the second run sees `Sent` and exits |
 | Gmail clips messages over ~102 KB | Keep HTML small; no inline base64 images, host images by URL |
 

@@ -18,11 +18,11 @@
 
 - Every query, UPDATE and DELETE filters by `TenantId`; an employment or run id of another tenant or outside the HR user's scope → 404. Creating, approving and paying a settlement need server-checked HR permissions (`backend/auth/rbac.md`), never a hidden button.
 - `Employments (TenantId, EmployeeId, HireDate, LastWorkingDate, ExitReason, Status)` with dates as `date`; `LastWorkingDate` is validated at the edge (not before `HireDate`, not more than 180 days ahead, reason ≤ 500 chars); a rehire is a new employment row, so balances and loans never leak between stints.
-- Exactly one run pays the final partial month: the regular run skips an employment whose `LastWorkingDate` falls in the period and has a final settlement; enforced by unique `(EmploymentId, PeriodStart, Component)` on paid salary components.
+- Exactly one run pays the final partial month: the regular run skips an employment whose `LastWorkingDate` falls in the period and has a final settlement; enforced by unique `(TenantId, EmploymentId, PeriodStart, Component)` on paid salary components.
 - Pro-rata method (calendar days of the month, fixed 30-day month, or working days) is a tenant policy with an effective date, stated on the payslip line as quantity and rate.
 - Unused leave = the leave ledger balance at `LastWorkingDate` including accrual up to that date (`domains/hr/leave-balances.md`) × daily rate from the policy's divisor; caps on encashable days are policy values. A negative balance is a deduction only when the policy says so.
 - Outstanding loans and advances are deducted (`domains/hr/payroll-loans.md`); any shortfall becomes a receivable record, never a negative net.
-- One settlement per employment: partial unique index `(EmploymentId) WHERE "RunType" = 'FinalSettlement' AND "Status" <> 'Cancelled'`.
+- One settlement per employment: partial unique index `(TenantId, EmploymentId) WHERE "RunType" = 'FinalSettlement' AND "Status" <> 'Cancelled'`.
 - Approval by someone other than the preparer; every step in the audit log (`backend/data/audit-log.md`).
 
 ### Standard — adds

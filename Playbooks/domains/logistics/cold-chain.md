@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `Loggers(Id, Serial, CalibratedUntil, IntervalSeconds)` and `LoggerAssignments(LoggerId, DeliveryId, From, To)`; readings `TemperatureReadings(LoggerId, RecordedAt, DeciC)` with unique `(LoggerId, RecordedAt)`, uploaded in batches (≤ 2,000 readings per call), each value within −500..+700 tenths (else stored as `SensorFault`, never as a temperature).
+- `Loggers(Id, Serial, CalibratedUntil, IntervalSeconds)` and `LoggerAssignments(LoggerId, DeliveryId, From, To)`; readings `TemperatureReadings(LoggerId, RecordedAt, DeciC)` with unique `(TenantId, LoggerId, RecordedAt)`, uploaded in batches (≤ 2,000 readings per call), each value within −500..+700 tenths (else stored as `SensorFault`, never as a temperature).
 - Excursion: consecutive readings outside the class range for longer than the product's allowance (default 0 minutes for vaccines, as configured) make the delivery `QualityHold = true`; a gap with no readings longer than 2 × the logger interval counts as unknown, and unknown is treated as an excursion, never as in range.
 - `QualityHold` blocks `Delivered`: the proof transaction checks it and answers `409 COLD_CHAIN_HOLD`; the driver app shows "call quality" instead of the OTP step.
 - Release or reject is a guarded action by a user with `Quality.Release` (the pharmacist or QA), with a reason and the readings reviewed (`backend/data/audit-log.md`); reject sends the parcel back as `Failed` with reason `QualityRejected` and `ReturnDue`, and the reverse flow writes it off (`domains/logistics/reverse-logistics.md`).
@@ -52,7 +52,7 @@
 | Driver's cooler-box certificate expired yesterday | Not eligible for cold jobs: `409 DRIVER_NOT_AVAILABLE` on assignment |
 | Logger id of another tenant in an upload | `404`; no readings stored; the device credential is checked against the tenant |
 | Data at 100×: 5,000 loggers at one reading a minute (7.2M rows a day) | Readings partitioned by month on `RecordedAt` (dedupe key includes it), batch inserts of 2,000, excursion evaluated incrementally per logger from the last processed reading, never by rescanning a shipment's history |
-| Twice / parallel: the logger gateway re-uploads the same batch | Unique `(LoggerId, RecordedAt)` → `onConflictDoNothing`; excursion state unchanged |
+| Twice / parallel: the logger gateway re-uploads the same batch | Unique `(TenantId, LoggerId, RecordedAt)` → `onConflictDoNothing`; excursion state unchanged |
 | Twice / parallel: two QA users release and reject the same hold at once | Guarded update `WHERE "QualityHold" = true`; the first decision wins, the second gets `409 HOLD_ALREADY_DECIDED` |
 
 ## Example — Standard, Bun + Hono + Drizzle

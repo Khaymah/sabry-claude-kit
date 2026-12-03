@@ -76,7 +76,7 @@ export async function ImportStatementLines(TenantId: string, ConnectionId: strin
 }
 ```
 
-`TStatementLine` comes from the connection's parser with amounts already in signed minor units and kinds mapped from the aggregator's labels; the connection was loaded through the tenant and branch scope before this call. A re-import inserts nothing because every line hits the unique `(TenantId, ConnectionId, StatementLineId)`. The integration keeps its own `AggregatorOrders` row (`integrations/delivery-aggregators-talabat.md`) and creates the POS order under the same unique key: a `23505` on `Orders` (read from `err.cause.code`) means the other path won, so it links to that order instead of failing.
+`TStatementLine` comes from the connection's parser with amounts already in signed minor units and kinds mapped from the aggregator's labels; the connection was loaded through the tenant and branch scope before this call. A re-import inserts nothing because every line hits the unique `(TenantId, ConnectionId, StatementLineId)`. The integration keeps its own `AggregatorOrders` row (`integrations/delivery-aggregators-talabat.md`) and creates the POS order under the same unique key: a `23505` on `Orders` (read with `PgCode` (`backend/data/advisory-locks.md`)) means the other path won, so it links to that order instead of failing.
 
 ## Verify
 

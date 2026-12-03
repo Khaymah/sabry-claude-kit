@@ -30,7 +30,7 @@
 - `Held` stores the reason and `StorageFreeUntil`; a timer (`backend/workflows/sla-timers.md`) alerts 2 days before storage charges start and before the abandonment deadline (a dated row from the broker).
 - The broker's assessment is a document plus `DutyAssessedMinor`, `VatAssessedMinor` and fees; estimates shown earlier are labelled "estimate" and never posted to accounts.
 - Who pays: `DDP` bills the shipper or merchant; `DAP` makes the consignee pay before last-mile dispatch, by payment link or as a separate `Duties` line collected at the door (`domains/logistics/cod-settlement.md`), never merged into the goods' COD amount. Duties we pay on someone's behalf are disbursements, not our revenue (confirm treatment with the owner's accountant).
-- Last-mile assignment for an import is blocked until `Released`: the assignment guard of `domains/logistics/delivery-assignment.md` adds `NOT EXISTS` an entry not `Released`, answering `409 CUSTOMS_NOT_RELEASED`. The delivery status meanwhile stays `Created`; customs milestones show on tracking from the entry.
+- Last-mile assignment for an import is blocked until `Released`: the assignment guard of `domains/logistics/delivery-assignment.md` adds `NOT EXISTS` an entry not `Released`, answering `409 CUSTOMS_NOT_RELEASED`. The delivery status meanwhile stays `Unassigned`; customs milestones show on tracking from the entry.
 
 ### Advanced — adds
 
@@ -52,7 +52,7 @@
 | Customs rate differs from our rate on the declaration date | The assessment amounts govern; the difference is recorded on the entry, never re-computed backwards |
 | Merchant B opens merchant A's customs entry | `404` from the tenant- and merchant-filtered lookup |
 | Data at 100×: 10k import parcels a day in consolidated manifests | Manifest import chunked (500 rows per transaction), requirement rows cached per effective date, the readiness check one set-based `NOT EXISTS` per entry, not a query per document kind |
-| Twice / parallel: the broker's assessment uploaded twice, or two staff mark the entry submitted | Assessment unique per `(EntryId, AssessmentRef)`; status changes are guarded, the second gets `409 CUSTOMS_STATUS_CONFLICT` |
+| Twice / parallel: the broker's assessment uploaded twice, or two staff mark the entry submitted | Assessment unique per `(TenantId, EntryId, AssessmentRef)`; status changes are guarded, the second gets `409 CUSTOMS_STATUS_CONFLICT` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

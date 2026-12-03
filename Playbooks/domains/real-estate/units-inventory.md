@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Hierarchy `Projects → Phases → Buildings → Units`, every row carries `TenantId`; unit `Code` is text, unique per `(TenantId, BuildingId)` (`"B12-0304"` is not a number).
+- Hierarchy `Projects → Phases → Buildings → Units`, every row carries `TenantId`; `Units (TenantId, Id, ProjectId, BuildingId, Code, UnitType, Bedrooms, AreaM2x100, PriceMinor, Status, HoldExpiresAt)` with `ProjectId` copied from the building so matching filters by project on one index (`domains/real-estate/lead-unit-matching.md`); unit `Code` is text, unique per `(TenantId, BuildingId, Code)` (`"B12-0304"` is not a number).
 - `Units.Status` is one of `Available`, `Held`, `Reserved`, `Contracted`, `Blocked` (developer withheld), `Handed`. Allowed transitions are one table in code (`domains/commerce/order-state-machine.md`).
 - Every status change is a conditional `UPDATE` with the expected status in `WHERE`; no row back is `409 UNIT_NOT_AVAILABLE` (default code). Never read the status, check it in JS, then write (`backend/data/concurrency.md`).
 - Price is `PriceMinor bigint` in piasters: a 12,500,000 EGP unit is 1,250,000,000 minor units, above 2^31 (`backend/data/money.md`). Area is an integer in the smallest unit you sell by (cm² or m² × 100), never a float.
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `UnitClaims (TenantId, UnitId, Kind, PartyId, AgentId, PriceMinor, PriceListId, ExpiresAt, Status, CreatedAt)` written in the same transaction as the status change. A partial unique index on `UnitId WHERE Status = 'Active'` makes "one active claim per unit" a constraint, not an `if`.
+- `UnitClaims (TenantId, UnitId, Kind, PartyId, AgentId, PriceMinor, PriceListId, ExpiresAt, Status, CreatedAt)` written in the same transaction as the status change. A partial unique index on `(TenantId, UnitId) WHERE "Status" = 'Active'` makes "one active claim per unit" a constraint, not an `if`.
 - Hold = `Held` with `ExpiresAt` (default 48 h, owner's value wins). An expired hold counts as free: the claim `WHERE` accepts `Status = 'Held' AND "HoldExpiresAt" < now()`, and a job marks expired claims every few minutes so lists stay honest.
 - Hold → `Reserved` only when the reservation payment is confirmed (cleared, not "cheque received"); the reservation keeps the hold's price snapshot.
 - Price lists are versioned rows `(PhaseId, EffectiveFrom)`; a claim stores the `PriceListId` and `PriceMinor` it was made at. Publishing a new price list never changes an existing claim.

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ReceiptCounters (TenantId, BranchId, Period, Last)` with primary key `(BranchId, Period)`; close runs `UPDATE … SET "Last" = "Last" + 1 … RETURNING "Last"` in its transaction; never `MAX(Number) + 1` (`domains/billing/vat-egypt.md`). `Orders.ReceiptNo` is unique per tenant.
+- `ReceiptCounters (TenantId, BranchId, Period, Last)` with primary key `(TenantId, BranchId, Period)`; close runs `UPDATE … SET "Last" = "Last" + 1 … RETURNING "Last"` in its transaction; never `MAX(Number) + 1` (`domains/billing/vat-egypt.md`). `Orders.ReceiptNo` is unique per tenant.
 - Number format default `<BranchCode>-<YYYY>-<Seq>` (e.g. `NC01-2026-000154`), reset yearly; the period is the business date's year in `Africa/Cairo`.
 - A receipt shows only stored data: order lines with name and price snapshots, service, VAT, total, tenders, change, cashier, table, business date and closed time.
 - Printing never blocks the close: the close commits, then a print job is queued (`backend/reliability/background-jobs.md`).
@@ -62,7 +62,7 @@ export async function AssignReceiptNumber(Tx: TTx, TenantId: string, BranchId: s
     .where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, OrderId)))
   if (Existing?.ReceiptNo) return Existing.ReceiptNo
   const [Counter] = await Tx.insert(ReceiptCounters).values({ TenantId, BranchId, Period, Last: 1 })
-    .onConflictDoUpdate({ target: [ReceiptCounters.BranchId, ReceiptCounters.Period], set: { Last: sql`${ReceiptCounters.Last} + 1` } })
+    .onConflictDoUpdate({ target: [ReceiptCounters.TenantId, ReceiptCounters.BranchId, ReceiptCounters.Period], set: { Last: sql`${ReceiptCounters.Last} + 1` } })
     .returning({ Last: ReceiptCounters.Last })
   const [Branch] = await Tx.select({ Code: Branches.Code }).from(Branches).where(and(eq(Branches.TenantId, TenantId), eq(Branches.Id, BranchId)))
   const ReceiptNo = `${Branch.Code}-${Period}-${String(Counter.Last).padStart(6, "0")}`

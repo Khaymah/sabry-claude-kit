@@ -56,25 +56,23 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function AddEntry(Ctx: TCtx, TimesheetId: string, Input: { ProjectId: string; WorkDate: string; Minutes: number; Billable: boolean; Note?: string }) {
+export async function AddEntry(Tx: TTx, Ctx: TCtx, TimesheetId: string, Input: { ProjectId: string; WorkDate: string; Minutes: number; Billable: boolean; Note?: string }) {
   if (!Number.isInteger(Input.Minutes) || Input.Minutes < 1 || Input.Minutes > 1_440) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Minutes", Code: "out_of_range", Params: { Min: 1, Max: 1_440 } }])
-  return db.transaction(async (Tx) => {
-    const [Sheet] = await Tx.select().from(Timesheets)
-      .where(and(eq(Timesheets.Id, TimesheetId), eq(Timesheets.TenantId, Ctx.TenantId), eq(Timesheets.EmployeeId, Ctx.EmployeeId))).for("update")
-    if (!Sheet) throw new AppError("NOT_FOUND", 404)
-    if (Sheet.Status !== "Draft") throw new AppError("TIMESHEET_NOT_DRAFT", 409)
-    if (Input.WorkDate < Sheet.WeekStart || Input.WorkDate >= AddDays(Sheet.WeekStart, 7)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "WorkDate", Code: "outside_week" }])
-    await RequireOpenMembership(Tx, Ctx.TenantId, Input.ProjectId, Ctx.EmployeeId, Input.WorkDate)
-    const [Day] = await Tx.select({ Total: sql<number>`coalesce(sum(${TimeEntries.Minutes}), 0)::int` }).from(TimeEntries)
-      .where(and(eq(TimeEntries.TenantId, Ctx.TenantId), eq(TimeEntries.TimesheetId, TimesheetId), eq(TimeEntries.WorkDate, Input.WorkDate)))
-    if (Day.Total + Input.Minutes > 1_440) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Minutes", Code: "day_over_24h", Params: { Total: Day.Total + Input.Minutes } }])
-    const [Entry] = await Tx.insert(TimeEntries).values({ TenantId: Ctx.TenantId, TimesheetId, ...Input }).returning()
-    return Entry
-  })
+  const [Sheet] = await Tx.select().from(Timesheets)
+    .where(and(eq(Timesheets.Id, TimesheetId), eq(Timesheets.TenantId, Ctx.TenantId), eq(Timesheets.EmployeeId, Ctx.EmployeeId))).for("update")
+  if (!Sheet) throw new AppError("NOT_FOUND", 404)
+  if (Sheet.Status !== "Draft") throw new AppError("TIMESHEET_NOT_DRAFT", 409)
+  if (Input.WorkDate < Sheet.WeekStart || Input.WorkDate >= AddDays(Sheet.WeekStart, 7)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "WorkDate", Code: "outside_week" }])
+  await RequireOpenMembership(Tx, Ctx.TenantId, Input.ProjectId, Ctx.EmployeeId, Input.WorkDate)
+  const [Day] = await Tx.select({ Total: sql<number>`coalesce(sum(${TimeEntries.Minutes}), 0)::int` }).from(TimeEntries)
+    .where(and(eq(TimeEntries.TenantId, Ctx.TenantId), eq(TimeEntries.TimesheetId, TimesheetId), eq(TimeEntries.WorkDate, Input.WorkDate)))
+  if (Day.Total + Input.Minutes > 1_440) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Minutes", Code: "day_over_24h", Params: { Total: Day.Total + Input.Minutes } }])
+  const [Entry] = await Tx.insert(TimeEntries).values({ TenantId: Ctx.TenantId, TimesheetId, ...Input }).returning()
+  return Entry
 }
 ```
 
-The timesheet row lock serialises entries of one week, so two tabs cannot both pass the 24-hour check. `RequireOpenMembership` throws `404` for a project outside tenant or membership and `409 PROJECT_NOT_OPEN` for a closed one.
+`AddEntry` runs on the caller's transaction: the route calls `db.transaction((Tx) => AddEntry(Tx, Ctx, Id, Input))`, and a timer stop (`domains/projects/time-tracking-billing.md`) calls it on its own `Tx`. The timesheet row lock serialises entries of one week, so two tabs cannot both pass the 24-hour check. `RequireOpenMembership` throws `404` for a project outside tenant or membership and `409 PROJECT_NOT_OPEN` for a closed one.
 
 ## Verify
 

@@ -59,6 +59,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function OfferFreedSlot(Freed: TFreedSlot, Now: Date, OfferTtlMs: number) {
   return db.transaction(async (Tx) => {
     const [Entry] = await Tx.select().from(WaitlistEntries)
@@ -82,7 +84,7 @@ export async function OfferFreedSlot(Freed: TFreedSlot, Now: Date, OfferTtlMs: n
       await Enqueue(Tx, Freed.TenantId, "WaitlistOffer", { EntryId: Entry.Id })
       return Hold
     } catch (Err) {
-      if ((Err as { code?: string }).code === "23P01") return null
+      if (PgCode(Err) === "23P01") return null
       throw Err
     }
   })

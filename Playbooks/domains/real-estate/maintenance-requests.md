@@ -2,7 +2,7 @@
 
 - **Situation:** residents or renters open maintenance tickets (طلب صيانة / شكوى) for a unit or a common area: categories and priority, assigning technicians, SLA timers, waiting on the resident, photos, who pays (owner, renter, developer warranty, building fund), "الطلب مفتوح من اسبوع".
 - **Skip when:** a generic support helpdesk with no units, technicians or costs; use the project's ticketing or a SaaS helpdesk.
-- **Decision:** a ticket is a state machine with guarded transitions; SLA deadlines are computed at creation (and on priority change) from the category's targets in business hours of `Africa/Cairo`, pause only in `WaitingOnResident`, and are stored, not recomputed on read; costs are line rows assigned to exactly one payer with a reason, and a charge to a renter or owner above the approval threshold needs an approval row. Categories, SLA targets, working hours and thresholds the owner states win over the defaults here.
+- **Decision:** a ticket is a state machine with guarded transitions; SLA deadlines are computed at creation (and on priority change) from the category's targets in business hours of `Africa/Cairo`, pause only in `WaitingOnResident`, and are stored as the shared `SlaClocks` rows of `backend/workflows/sla-timers.md`, not recomputed on read; costs are line rows assigned to exactly one payer with a reason, and a charge to a renter or owner above the approval threshold needs an approval row. Categories, SLA targets, working hours and thresholds the owner states win over the defaults here.
 
 ## Levels
 
@@ -25,9 +25,9 @@
 
 ### Standard — adds
 
-- `SlaPolicies (Category, Priority, ResponseMinutes, ResolveMinutes, BusinessHoursOnly)`; at creation, `ResponseDueAt` and `ResolveDueAt` are computed with the tenant's calendar (working days, Friday off, official holidays) and stored.
-- Pause: entering `WaitingOnResident` records `PausedAt`; leaving it adds the paused business minutes to both due times. No other status pauses the clock.
-- Breach is computed by a job every few minutes as one set-based `UPDATE … SET "BreachedAt" = now() WHERE "ResolveDueAt" < now() AND "BreachedAt" IS NULL AND "Status" NOT IN (...) RETURNING "Id"`, in batches of 1,000, and notifies the escalation chain once (`domains/messaging/notifications.md`).
+- Clocks are `SlaClocks` rows (`backend/workflows/sla-timers.md`) with `EntityType = 'MaintenanceTicket'` and metrics `FirstResponse` and `Resolution`, started in the creating transaction from `SlaPolicies` per category and priority and the tenant's calendar (working days, Friday off, official holidays); screens read their stored `DueAt`.
+- Pause: entering `WaitingOnResident` pauses both clocks and leaving it resumes them (`ResumeClock`). No other status pauses the clock; `Resolved` stops them.
+- Breach is the shared job of `sla-timers.md`: a guarded `UPDATE … WHERE "Id" IN (SELECT "Id" … ORDER BY "DueAt" LIMIT 1000 FOR UPDATE SKIP LOCKED)` per batch sets `BreachedAt` once, and the escalation chain is notified once (`domains/messaging/notifications.md`).
 - Reopen within N days (default 7) of `Resolved` returns the same ticket to `InProgress` with a `ReopenCount`; after that, a new ticket linked to the old one.
 - Cost lines `TicketCosts (TenantId, TicketId, Kind, AmountMinor, Payer, Reason, ApprovedBy)`, `AmountMinor` a positive integer under the tenant's per-line ceiling; `Payer` in `Renter`, `Owner`, `Developer`, `BuildingFund`. Warranty: if `UnitHandoverDate + WarrantyMonths >= ReportedDate` (Cairo dates) and the category is covered, default payer is `Developer`.
 - A charge to a renter or owner above the threshold stays `PendingApproval` until the payer or manager approves; approved charges become invoice lines or rent fees (`domains/real-estate/rent-collection.md`).
@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Preventive maintenance: recurring schedules create tickets by a job with unique `(ScheduleId, OccurrenceDate)`.
+- Preventive maintenance: recurring schedules create tickets by a job with unique `(TenantId, ScheduleId, OccurrenceDate)`.
 - Vendor SLA penalties are computed from stored breach data at month end, per vendor contract.
 
 ## Edge cases
@@ -49,7 +49,7 @@
 | Handover 2024-03-10, 12-month warranty, reported 2025-03-10 | Covered (inclusive), default payer Developer; 2025-03-11 is not |
 | Renter opens a ticket for a unit he no longer leases | `404` (not his unit, as for any foreign id, `backend/auth/rbac.md`); the lease must be active on the report date |
 | Technician resolves with no cost lines on a chargeable category | Allowed; payer section stays empty; charge cannot be added after `Closed` without reopening |
-| Data at 100×: 500,000 tickets, dashboard of open breaches | Partial index `(TenantId, ResolveDueAt) WHERE "Status" NOT IN ('Resolved','Closed','Cancelled')`; breach job pages |
+| Data at 100×: 500,000 tickets, dashboard of open breaches | The open-clock partial index of `sla-timers.md` on `"DueAt"`; the breach job claims 1,000 clocks per statement; the dashboard joins open tickets to their `Resolution` clock by `(TenantId, EntityType, EntityId)` |
 | Twice / parallel: two technicians press "accept" on the same ticket | Guarded `UPDATE … WHERE "Status" = 'Open' AND "AssignedTo" IS NULL`: one wins, the other gets 409 |
 | Breach job runs twice | `BreachedAt IS NULL` in `WHERE`: one notification |
 
@@ -65,19 +65,18 @@ export async function AcceptTicket(TenantId: string, TicketId: string, Technicia
   return Row
 }
 
-export async function ResumeFromResident(Tx: TTx, TenantId: string, TicketId: string, Calendar: TBusinessCalendar) {
-  const [T] = await Tx.select().from(Tickets).where(and(eq(Tickets.TenantId, TenantId), eq(Tickets.Id, TicketId), eq(Tickets.Status, "WaitingOnResident"))).for("update")
+export async function ResumeFromResident(Tx: TTx, TenantId: string, TicketId: string, Cal: TCalendar, Now: Date) {
+  const [T] = await Tx.update(Tickets).set({ Status: "InProgress", Version: sql`${Tickets.Version} + 1` })
+    .where(and(eq(Tickets.TenantId, TenantId), eq(Tickets.Id, TicketId), eq(Tickets.Status, "WaitingOnResident"))).returning({ Id: Tickets.Id })
   if (!T) throw new AppError("TICKET_NOT_PAUSED", 409)
-  const Paused = Calendar.BusinessMinutesBetween(T.PausedAt!, new Date())
-  await Tx.update(Tickets).set({
-    Status: "InProgress", PausedAt: null,
-    ResponseDueAt: Calendar.AddBusinessMinutes(T.ResponseDueAt, Paused),
-    ResolveDueAt: Calendar.AddBusinessMinutes(T.ResolveDueAt, Paused),
-  }).where(and(eq(Tickets.TenantId, TenantId), eq(Tickets.Id, TicketId)))
+  const Clocks = await Tx.select({ Id: SlaClocks.Id }).from(SlaClocks)
+    .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityType, "MaintenanceTicket"), eq(SlaClocks.EntityId, TicketId), isNotNull(SlaClocks.PausedAt), isNull(SlaClocks.StoppedAt)))
+    .orderBy(SlaClocks.Id)
+  for (const C of Clocks) await ResumeClock(Tx, TenantId, C.Id, Cal, Now)
 }
 ```
 
-`TBusinessCalendar` works in `Africa/Cairo` local time and is the only place that knows working hours and holidays.
+`TCalendar` and `ResumeClock` are those of `backend/workflows/sla-timers.md` (the calendar in `Africa/Cairo` local time is the only place that knows working hours and holidays); a ticket has at most two clocks, so the loop is bounded.
 
 ## Verify
 

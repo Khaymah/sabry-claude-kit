@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- One open dine-in order per table by default: partial unique index `(BranchId, TableId) WHERE "Status" = 'Open' AND "TableId" IS NOT NULL`. Seat-level checks, if the owner wants them, are separate orders with a `SeatNo`.
+- One open dine-in order per table by default: partial unique index `(TenantId, BranchId, TableId) WHERE "Status" = 'Open' AND "TableId" IS NOT NULL`. Seat-level checks, if the owner wants them, are separate orders with a `SeatNo`.
 - Adding lines is an insert (two waiters adding at once never conflict); editing or removing an unsent line is guarded by `"SentAt" IS NULL`; header edits (table, guests, discount) use the order's `Version` → `409 EDIT_CONFLICT`.
 - Service charge and VAT are per-branch settings (`ServiceBps`, `VatBps`), snapshotted on the order when it opens, never constants. Example default for Egyptian dine-in, to confirm with the owner's accountant before use: service 1200 bps on the net, VAT 1400 bps on net + service (whether VAT applies to the service charge is the accountant's call); takeaway and delivery usually carry no service. Rounding follows `domains/billing/vat-egypt.md` (per line, half-up, then summed) unless the accountant states order-level rounding.
 - Split by items: selected lines move to a new order (`ParentOrderId`) in one transaction. Split equally or by amount: a `SplitShares` set whose parts sum exactly to the total (remainder on the last part), each paid separately; the order closes when all shares are paid.
@@ -71,7 +71,7 @@ export async function RecalculateOrder(Tx: TTx, Order: { Id: string; TenantId: s
 }
 
 export async function MoveLines(TenantId: string, FromId: string, ToId: string, LineIds: string[]) {
-  if (LineIds.length === 0 || LineIds.length > 200) throw new AppError("LINES_INVALID", 400)
+  if (LineIds.length === 0 || LineIds.length > 200) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "LineIds", Code: "invalid_value" }])
   return db.transaction(async (Tx) => {
     const Locked = await Tx.select().from(Orders)
       .where(and(eq(Orders.TenantId, TenantId), inArray(Orders.Id, [FromId, ToId]), eq(Orders.Status, "Open")))

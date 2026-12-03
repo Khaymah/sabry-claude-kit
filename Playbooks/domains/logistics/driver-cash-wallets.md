@@ -18,7 +18,7 @@
 
 - Each driver has one `CashModel`: `Handover` (cod-settlement's cashier flow) or `Netting` (this file). A handover driver is never netted; switching models needs cash in hand at zero.
 - Amounts are `bigint` piasters (`backend/data/money.md`); cash in hand is the cached `Drivers.CashInHandMinor` (positive: he owes us), earnings are the cached `Wallets.Balance` (positive: we owe him); each changes only by a relative update in the same transaction as its entry.
-- Entry kinds on the cash side, each unique per `(DeliveryId, Kind)` or `(ReferenceId, Kind)`: `Collected` (+, cash from the customer or rider), `PaidToMerchant` (−, cash the rider paid a restaurant), `Deposited` (−, a confirmed Fawry, InstaPay or hub payment), `OffsetFromEarnings` (−, netting), plus cod-settlement's `HandedOver`, `Shortage`, `Overage`.
+- Entry kinds on the cash side, each unique per `(TenantId, DeliveryId, Kind)` or `(TenantId, ReferenceId, Kind)`: `Collected` (+, cash from the customer or rider), `PaidToMerchant` (−, cash the rider paid a restaurant), `Deposited` (−, a confirmed Fawry, InstaPay or hub payment), `OffsetFromEarnings` (−, netting), plus cod-settlement's `HandedOver`, `Shortage`, `Overage`.
 - Cash tips never enter either ledger; card tips are earnings.
 - Drivers see only their own ledgers (driver id from the session); another driver's statement id → `404`. Ops staff see drivers in their scope (`backend/auth/scoped-access.md`).
 
@@ -54,7 +54,7 @@
 | Driver asks for the statement of another driver's id | Lookup filters `DriverId = caller` and tenant → `404` |
 | Driver amount typed as `"١٢٠٠"` on a manual hub deposit | Normalised by `ToMinor` at the edge; cashier-confirmed entry; a mismatch with the counted cash follows cod-settlement's shortage rule |
 | Data at 100×: 50k drivers, 1M cash jobs a day | Offer check is one primary-key conditional update; nightly netting pages drivers 500 at a time on index `(TenantId, CashModel) WHERE "CashInHandMinor" > 0`, one short transaction per driver |
-| Twice / parallel: the netting job runs twice for the same day, or overlaps a payout | Unique `(DriverId, Day)` on `DriverNettings` makes the second a no-op; netting locks the driver row then the wallet, the payout locks the wallet, so they serialise on the wallet and the payout reads the balance after the offset |
+| Twice / parallel: the netting job runs twice for the same day, or overlaps a payout | Unique `(TenantId, DriverId, Day)` on `DriverNettings` makes the second a no-op; netting locks the driver row then the wallet, the payout locks the wallet, so they serialise on the wallet and the payout reads the balance after the offset |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

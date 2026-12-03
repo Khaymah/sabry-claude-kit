@@ -2,7 +2,7 @@
 
 - **Situation:** employee files: national ID copy, contract, work permit, criminal record certificate (فيش وتشبيه), military status, health certificate, qualifications; expiry dates and reminders, renewals, who may open which document, "البطاقة خلصت ومحدش نبهنا".
 - **Skip when:** documents live in a separate document-management system and we only keep a link.
-- **Decision:** each document is a typed, versioned record (type, masked or encrypted number, issue and expiry dates, private file key) where only one version per employee and type is current; expiry reminders come from a daily job with a unique key per `(DocumentId, OffsetDays, ExpiryDate)` so each reminder is sent once and a renewal re-arms them; files and sensitive numbers are reached only through role and scope checks, a logged access, and short-lived signed URLs. Reminder offsets and visible types per role are defaults when the project has none; the owner's rules win.
+- **Decision:** each document is a typed, versioned record (type, masked or encrypted number, issue and expiry dates, private file key) where only one version per employee and type is current; expiry reminders come from a daily job with a unique key per `(TenantId, DocumentId, OffsetDays, ExpiryDate)` so each reminder is sent once and a renewal re-arms them; files and sensitive numbers are reached only through role and scope checks, a logged access, and short-lived signed URLs. Reminder offsets and visible types per role are defaults when the project has none; the owner's rules win.
 
 ## Levels
 

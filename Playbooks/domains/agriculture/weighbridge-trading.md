@@ -50,7 +50,7 @@
 | 29,700 kg at 2,000.00 EGP per ardeb, the season's factor row saying 150 kg | 198 ardeb = 396,000.00 EGP (39,600,000 piasters) |
 | Voiding a ticket already in a settlement paid yesterday | `409 TICKET_SETTLED`; settlement reversal first |
 | User of site A opens a ticket of site B or another tenant | `404` |
-| Data at 100×: harvest season, 3,000 trucks a day per site, 40 sites, 10M tickets | Readings partitioned by month; open tickets on partial index `(TenantId, ScaleId) WHERE "Status" = 'Open'`; party statements keyset-paged on `(TenantId, PartyId, ServiceDay, Id)` |
+| Data at 100×: harvest season, 3,000 trucks a day per site, 40 sites, 10M tickets | Readings partitioned by month on `ReadAt` (primary key `(Id, ReadAt)`, since a partitioned table's unique key must hold the partition column); open tickets on partial index `(TenantId, ScaleId) WHERE "Status" = 'Open'`; party statements keyset-paged on `(TenantId, PartyId, ServiceDay, Id)` |
 | Twice / parallel: two operators complete the same ticket | Guarded `Open → Completed` with `Version`: one succeeds, the other `409 TICKET_STATE` |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -16,6 +16,7 @@
 
 ### Minimum — always, never cut
 
+- Tables: `Posts (TenantId, Id, Language, Slug, Title, Status, AuthorId, Version, PublishedRevisionId null, PublishedAt, PublishAt null)` holding the draft, and insert-only `PostRevisions (TenantId, Id, PostId, Title, BodyHtml, CreatedBy, CreatedAt)`. Other content files read these names and add their own `Posts` columns: `TakenDownAt`, `ModifiedAt` (`blog-news-publishing.md`), `AccessLevel` (`paywall-content.md`), `TranslationGroupId`, `TranslationStatus`, `IsPrimaryLanguage`, `SourceRevisionId` (`translation-workflow.md`), `CommentsCount`, `CommentsMode` (`comment-threads.md`), `HiddenAt` (`ugc-moderation.md`).
 - Public queries select only rows with a `PublishedRevisionId` and `Status = 'Published'`; drafts are never reachable by a public URL or API.
 - Rich-text HTML is sanitised on save by the one sanitiser of `security/xss-user-content.md` (allowlist, no `script`, `on*` attributes or `javascript:` URLs; embeds only as a stored provider + video id rendered by our own template); render the sanitised copy.
 - Slugs: Unicode NFC, Arabic diacritics and tatweel removed, every run of non-letters/digits becomes `-`, trimmed, at most 80 characters; an empty result falls back to `post-<first 8 of Id>`.

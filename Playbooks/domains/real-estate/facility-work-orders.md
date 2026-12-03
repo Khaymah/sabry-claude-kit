@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `PmPlans (TenantId, AssetId, ChecklistTemplateId, Trigger, IntervalMonths, IntervalDays, IntervalMeterTenths, Anchor, StartDate, NextDueDate, NextDueMeterTenths, LeadDays, IsStatutory, IsActive)`; `Trigger` `Calendar` or `Meter`; a calendar plan sets exactly one of `IntervalMonths` (monthly, quarterly, yearly) or `IntervalDays`; `Anchor` `Fixed` or `FromCompletion`. Statutory plans are always `Fixed`.
-- A daily job (Cairo day) generates work orders for plans due within `LeadDays` with unique `(PlanId, DueDate)` and a partial unique index on `PlanId WHERE "Status" NOT IN ('Closed','Cancelled','Skipped')`, so one plan never has two open work orders; one `INSERT … SELECT … ON CONFLICT DO NOTHING` per page of plans.
+- A daily job (Cairo day) generates work orders for plans due within `LeadDays` with unique `(TenantId, PlanId, DueDate)` and a partial unique index on `(TenantId, PlanId) WHERE "Status" NOT IN ('Closed','Cancelled','Skipped')`, so one plan never has two open work orders; one `INSERT … SELECT … ON CONFLICT DO NOTHING` per page of plans.
 - `Fixed` next due = `StartDate` + N × interval (month ends clamped, never chained from a clamped date); `FromCompletion` next due = completion date + interval, set in the completion transaction.
 - An occurrence that comes due while the previous work order is still open is recorded as `Skipped` with the reason "previous open", so compliance reports show the gap instead of hiding it.
 - The checklist template version is snapshotted onto the work order's checklist rows when it starts (`backend/workflows/checklists-tasks.md`); `Completed` requires every mandatory item answered and every required reading entered, else `409 CHECKLIST_INCOMPLETE`; a failed item can spawn a linked corrective work order.
@@ -43,7 +43,7 @@
 |---|---|
 | Monthly `Fixed` plan starting Jan 31 | Due Feb 28 (or 29), Mar 31, Apr 30: anchored to day 31 and clamped |
 | `FromCompletion` 90-day plan completed 10 days late on Apr 20 | Next due Jul 19 |
-| Generation job runs twice the same day | Unique `(PlanId, DueDate)`: one work order |
+| Generation job runs twice the same day | Unique `(TenantId, PlanId, DueDate)`: one work order |
 | Previous quarter's work order still open when the next is due | No second open work order; the occurrence is `Skipped` with reason "previous open" |
 | 250-hour plan, reading jumps from 1,240 h to 1,600 h | One work order, not two; next due 1,850 h after completion at 1,600 h |
 | Technician completes without the mandatory pressure reading | `409 CHECKLIST_INCOMPLETE` |

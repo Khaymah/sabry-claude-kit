@@ -25,11 +25,11 @@
 
 ### Standard — adds
 
-- `CreditLedger (TenantId, MembershipId, PeriodStart date, Kind, Minutes, BookingId)`; `Kind` in `Grant`, `Use`, `Refund`, `Expire`; unique `(MembershipId, PeriodStart, Kind) WHERE "Kind" IN ('Grant','Expire')`. A job grants at each period start (Cairo date) and expires the unused balance at its end; credits do not roll over unless the plan says so.
+- `CreditLedger (TenantId, MembershipId, PeriodStart date, Kind, Minutes, BookingId)`; `Kind` in `Grant`, `Use`, `Refund`, `Expire`; unique `(TenantId, MembershipId, PeriodStart, Kind) WHERE "Kind" IN ('Grant','Expire')`. A job grants at each period start (Cairo date) and expires the unused balance at its end; credits do not roll over unless the plan says so.
 - Booking in one transaction: lock the membership row, insert the booking (the constraint decides the slot), read the period balance, write `Use` for `min(balance, minutes)`, and an overage charge row for the rest at `OverageRateMinorPerHour × minutes ÷ 60`, rounded half-up once.
 - Cancellation at least the window (default 24 h) before start writes a `Refund` of the used minutes and voids the overage row; later cancellations and no-shows keep both.
 - Hot desks: `HotDeskDays (TenantId, LocationId, Day, Used, Capacity)`; check-in or a day pass is `UPDATE … SET "Used" = "Used" + 1 WHERE "Used" < "Capacity" RETURNING`; no row → `409 HOT_DESK_FULL`. One check-in per member per day: the `HotDeskCheckIns (TenantId, MemberId, Day)` row is inserted first with `ON CONFLICT DO NOTHING`, and the counter moves only when that insert returned a row, so re-scanning the card is a no-op.
-- Company seats: adding a member locks the membership and counts active members; above `Seats` → `409 SEATS_EXHAUSTED` (`domains/saas/seats-licensing.md`).
+- Company seats: adding a member locks the membership and counts active members; above `Seats` → `409 NO_SEATS` (`domains/saas/seats-licensing.md`).
 - Billing monthly in advance with a prorated first month (`domains/billing/proration.md`, `domains/billing/subscriptions.md`); the security deposit is a liability; overage from the previous month is added to the next invoice. VAT on these services is a dated rate row confirmed with the owner's accountant.
 - Ending or suspending a membership writes an outbox row that revokes access cards at the end of the last Cairo day (`architecture/events-side-effects.md`); future bookings after the end date are cancelled with a notice.
 
@@ -42,14 +42,14 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two members book Room A 10:00–11:00 at the same moment | One commits; the other gets `409 ROOM_TAKEN` (`23P01` read from `err.cause.code` first) with free slots nearby |
+| Two members book Room A 10:00–11:00 at the same moment | One commits; the other gets `409 ROOM_TAKEN` (`23P01` read with `PgCode`) with free slots nearby |
 | Bookings 10:00–10:45 and 10:45–11:30 | Both accepted (`[)` ranges); a configured buffer would be added to the stored range |
 | Member with 120 credit minutes books 180 minutes at 300.00/hour overage | `Use` 120 minutes; overage 60 minutes = 300.00 on the next invoice |
 | Cancelled 2 hours before start with a 24-hour window | No refund of credits or overage |
 | 40 minutes unused at period end | `Expire` row of 40; the new period starts from the new grant only |
 | Hot-desk area of 40 with 40 checked in, a 41st scans | `409 HOT_DESK_FULL` |
 | Dedicated desk assigned Jan–Jun, another membership asks Jun 15–Dec | `409 SPACE_ASSIGNED` |
-| Company with 5 seats adds a sixth member | `409 SEATS_EXHAUSTED` |
+| Company with 5 seats adds a sixth member | `409 NO_SEATS` |
 | Booking 9 hours long or 6 months ahead | `400 VALIDATION_FAILED` |
 | Member passes a room id of another tenant or a non-room space | `404 SPACE_NOT_FOUND` before any insert; no booking, no busy information |
 | Member of company A requests company B's booking details | `404 BOOKING_NOT_FOUND`; only busy blocks are visible |
@@ -60,6 +60,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function BookRoom(TenantId: string, MemberId: string, MembershipId: string, SpaceId: string, Start: Date, End: Date, PeriodStart: string) {
   const Minutes = BigInt(Math.round((End.getTime() - Start.getTime()) / 60_000))
   return db.transaction(async (Tx) => {
@@ -72,8 +74,8 @@ export async function BookRoom(TenantId: string, MemberId: string, MembershipId:
     const Booking = await Tx.insert(RoomBookings)
       .values({ TenantId, SpaceId, MembershipId, MemberId, During: sql`tstzrange(${Start.toISOString()}::timestamptz, ${End.toISOString()}::timestamptz, '[)')`, Status: "Active" })
       .returning({ Id: RoomBookings.Id })
-      .catch((Err: { cause?: { code?: string }; code?: string }) => {
-        if ((Err.cause?.code ?? Err.code) === "23P01") throw new AppError("ROOM_TAKEN", 409)
+      .catch((Err: unknown) => {
+        if (PgCode(Err) === "23P01") throw new AppError("ROOM_TAKEN", 409)
         throw Err
       })
     const BookingId = Booking[0].Id

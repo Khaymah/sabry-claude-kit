@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Finding on tooth `19` or `56` | `400 VALIDATION_FAILED`; no such FDI tooth |
-| Surface `O` on tooth 11 | `400 SURFACE_INVALID`; incisors take `I` |
+| Surface `O` on tooth 11 | `400 VALIDATION_FAILED` (`invalid_value` on `Surfaces`); incisors take `I` |
 | Adult with retained milk tooth 55 | Allowed; primary codes are not age-checked |
 | Price list rises 20% after the plan was accepted | Accepted items keep their prices; new plan versions use the new list |
 | Plan v2 drops a filling already done | `409 PLAN_ITEM_PERFORMED` naming the item |
@@ -63,7 +63,7 @@ export function ValidateTooth(Tooth: number, Surfaces: string[]) {
   const Valid = Number.isInteger(Tooth) && ((Q >= 1 && Q <= 4 && P >= 1 && P <= 8) || (Q >= 5 && Q <= 8 && P >= 1 && P <= 5))
   if (!Valid) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Tooth", Code: "invalid_fdi" }])
   const Allowed = ANTERIOR.has(P) ? ["M", "D", "B", "L", "I"] : ["M", "D", "B", "L", "O"]
-  if (new Set(Surfaces).size !== Surfaces.length || Surfaces.some((S) => !Allowed.includes(S))) throw new AppError("SURFACE_INVALID", 400, { Allowed })
+  if (new Set(Surfaces).size !== Surfaces.length || Surfaces.some((S) => !Allowed.includes(S))) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Surfaces", Code: "invalid_value", Params: { Allowed } }])
 }
 
 export async function PerformStage(Ctx: TCtx, ItemId: string, VisitId: string) {

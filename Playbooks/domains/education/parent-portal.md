@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- `GuardianLinks(TenantId, GuardianUserId, StudentId, Relation, CanViewGrades, CanViewAttendance, CanPayFees, CanReceiveNotifications, Status: Pending | Active | Revoked, VerifiedBy)` with unique `(GuardianUserId, StudentId)`.
+- `GuardianLinks(TenantId, GuardianUserId, StudentId, Relation, CanViewGrades, CanViewAttendance, CanPayFees, CanReceiveNotifications, Status: Pending | Active | Revoked, VerifiedBy)` with unique `(TenantId, GuardianUserId, StudentId)`.
 - Child switcher: the dashboard lists linked children from links; the selected child id is stored client-side only for convenience, never trusted.
 - Revoking a link takes effect on the next request (links are read per request, or cached with a version bump on change, as in `backend/auth/scoped-access.md`).
 - Notifications (absence, grades published, fee due) go to each guardian with `CanReceiveNotifications` on the link, once per guardian per event.

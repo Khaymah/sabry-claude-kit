@@ -102,7 +102,7 @@ export async function CheckIn(Ctx: TCrmCtx, Input: unknown, Now: Date) {
 }
 ```
 
-The partial unique index on open visits raises `23505` on a second open visit; the error middleware reads `Err.cause.code` and `Err.cause.constraint_name` (drizzle-orm 0.44+ wraps the driver error) and maps that constraint to `409 VISIT_ALREADY_OPEN`. When a `Planned` row exists for the rep, account and day, the same statement shape updates it (`WHERE "Status" = 'Planned'`) instead of inserting, so the plan is not marked `Missed`. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there. `ON CONFLICT` names only the `ClientVisitId` key, so a retried request returns the stored visit while a different visit still hits the open-visit index. The box bounds in the schema are the Egypt-only setting; a multi-country tenant uses the plain −90..90 / −180..180 ranges.
+The partial unique index on open visits raises `23505` on a second open visit; the error middleware reads the code with `PgCode` (`backend/data/advisory-locks.md`) and the constraint from `cause.constraint_name` (postgres.js) or `cause.constraint` (Bun SQL) and maps that constraint to `409 VISIT_ALREADY_OPEN`. When a `Planned` row exists for the rep, account and day, the same statement shape updates it (`WHERE "Status" = 'Planned'`) instead of inserting, so the plan is not marked `Missed`. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there. `ON CONFLICT` names only the `ClientVisitId` key, so a retried request returns the stored visit while a different visit still hits the open-visit index. The box bounds in the schema are the Egypt-only setting; a multi-country tenant uses the plain −90..90 / −180..180 ranges.
 
 ## Verify
 

@@ -85,7 +85,7 @@ export async function CreateBatch(Tx: TTx, TenantId: string, Run: TLockedRun, Ba
 }
 ```
 
-`Lines` holds only payslips with net above zero, built from the locked payslips and the account active on the run's pay date. A unique violation on `PaymentLines` (a payslip already live in another batch) rolls back the batch with `409 PAYMENT_ALREADY_LIVE`; the error mapper reads the PostgreSQL code from `err.cause?.code ?? err.code` (drizzle 0.44+ wraps driver errors) and never logs the raw error, whose message carries the bound IBAN values. `RenderBankFile` streams the adapter's output to private storage and stores its `Sha256`; a re-run writes the identical file.
+`Lines` holds only payslips with net above zero, built from the locked payslips and the account active on the run's pay date. A unique violation on `PaymentLines` (a payslip already live in another batch) rolls back the batch with `409 PAYMENT_ALREADY_LIVE`; the error mapper reads the PostgreSQL code with `PgCode` (`backend/data/advisory-locks.md`) and never logs the raw error, whose message carries the bound IBAN values. `RenderBankFile` streams the adapter's output to private storage and stores its `Sha256`; a re-run writes the identical file.
 
 ## Verify
 

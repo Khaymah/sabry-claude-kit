@@ -80,7 +80,7 @@ export async function Timeline(ContactId: string, Cursor: { At: Date; Id: string
   return db.select().from(Activities)
     .where(and(
       ForTenant(Activities), eq(Activities.ContactId, ContactId), NotDeleted(Activities),
-      Cursor ? sql`(${Activities.OccurredAt}, ${Activities.Id}) < (${Cursor.At}, ${Cursor.Id})` : undefined,
+      Cursor ? sql`(${Activities.OccurredAt}, ${Activities.Id}) < (${Cursor.At.toISOString()}::timestamptz, ${Cursor.Id}::uuid)` : undefined,
     ))
     .orderBy(desc(Activities.OccurredAt), desc(Activities.Id))
     .limit(Math.min(Math.max(Math.trunc(Limit) || 50, 1), 100))

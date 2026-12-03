@@ -19,7 +19,7 @@
 - Money follows `backend/data/money.md`: `bigint` minor units, one currency per ledger; amounts from the app are integers 0 to 10^8 piasters, sent as strings.
 - Every query and UPDATE carries `TenantId`; a driver sees only his own ledger, a cashier only his hub's drivers.
 - The amount to collect is `Deliveries.CodAmountMinor` set by the server at booking; the driver app confirms the collected amount, it never sets what was due.
-- Collection inserts `DriverCashEntries(DriverId, Kind = 'Collected', AmountMinor, DeliveryId)` in the same transaction as `Delivered`, with unique `(DeliveryId, Kind)` so a retried delivery call never counts the cash twice.
+- Collection inserts `DriverCashEntries(DriverId, Kind = 'Collected', AmountMinor, DeliveryId)` in the same transaction as `Delivered`, with unique `(TenantId, DeliveryId, Kind)` so a retried delivery call never counts the cash twice.
 - The driver's cash in hand is the cached `Drivers.CashInHandMinor`, changed only by relative updates in the same transaction as its entry (`backend/data/money.md` Advanced).
 - Entries are never deleted and their amount, kind and driver never change; a mistake is a reversing entry with a reason and the actor (`backend/data/audit-log.md`). The only update allowed is stamping `HandoverId` once on a `Collected` entry, guarded by `WHERE "HandoverId" IS NULL`.
 
@@ -54,7 +54,7 @@
 | Driver leaves the company with an open balance | Offboarding blocked until cash in hand is zero or a supervisor records the write-off |
 | Cashier of hub A confirms a handover of hub B, or a driver calls confirm on his own handover | No row matches the guarded `UPDATE`: `409 HANDOVER_NOT_OPEN`, no entries; a handover id of another tenant reads as `404` on `GET` |
 | Data at 100×: 5k drivers, 200k collections per day (≈70M entries a year) | Open collections read by partial index `(TenantId, DriverId) WHERE "HandoverId" IS NULL AND "Kind" = 'Collected'`; cash in hand from the cached column; full sums only in the nightly check, one `GROUP BY "DriverId"` per tenant |
-| Twice / parallel: two cashiers count the same driver at two hubs | One open handover per driver (partial unique index on `DriverId WHERE Status = 'Counting'`); the second gets `409 HANDOVER_IN_PROGRESS` |
+| Twice / parallel: two cashiers count the same driver at two hubs | One open handover per driver (partial unique index on `(TenantId, DriverId) WHERE "Status" = 'Counting'`); the second gets `409 HANDOVER_IN_PROGRESS` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -86,7 +86,7 @@ export async function ConfirmHandover(Ctx: TCtx, HandoverId: string, CountedMino
 
 Sign convention: `Collected` is positive (cash with the driver), `HandedOver` negative; `Shortage` is negative because the driver owes it, so cash in hand drops by the expected amount and the shortage lives as an open receivable. `CollectionIds` was fixed when counting started; stamping them first and comparing the count means a collection already settled elsewhere rolls the confirm back (`409 HANDOVER_STALE`) instead of closing a wrong expected sum. A cashier outside the handover's hub, or the driver himself, matches no row.
 
-Other stacks: any ledger works; keep the unique `(DeliveryId, Kind)` and the guarded handover status.
+Other stacks: any ledger works; keep the unique `(TenantId, DeliveryId, Kind)` and the guarded handover status.
 
 ## Verify
 

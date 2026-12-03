@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Who sees what: the student and linked guardians (an `Active` link; a school that wants a separate switch adds `CanViewBehaviour` to the link) see only their own child's involvement rows marked `VisibleToGuardian` (`domains/education/parent-portal.md`); teachers see non-confidential notes of students they teach this year; the homeroom teacher and social worker see all non-confidential notes of their students; only staff with `Behaviour.Confidential` (counsellor, principal) see confidential ones. Anything else, and any id from another school, is `404`, and list endpoints simply omit it.
-- `BehaviourIncidents(AcademicYearId, OccurredAt, Category, Kind: Praise | Concern, Severity 1–3, StaffDescription, Confidential, ReportedBy, IdempotencyKey, Status: Open | Resolved | Withdrawn)` unique `(TenantId, ReportedBy, IdempotencyKey)`, and `IncidentStudents(IncidentId, StudentId, Role: Involved | Affected | Witness, GuardianSummary, VisibleToGuardian, Points, ActionTaken, Edited)` unique `(IncidentId, StudentId)`.
+- `BehaviourIncidents(AcademicYearId, OccurredAt, Category, Kind: Praise | Concern, Severity 1–3, StaffDescription, Confidential, ReportedBy, IdempotencyKey, Status: Open | Resolved | Withdrawn)` unique `(TenantId, ReportedBy, IdempotencyKey)`, and `IncidentStudents(IncidentId, StudentId, Role: Involved | Affected | Witness, GuardianSummary, VisibleToGuardian, Points, ActionTaken, Edited)` unique `(TenantId, IncidentId, StudentId)`.
 - Guardian and student responses are built from an explicit column list (`GuardianSummary`, category label, date, action); `StaffDescription`, other involvement rows, the reporter's notes and other students' names are never selected for them.
 - Edge validation: `StaffDescription` and `GuardianSummary` at most 2,000 characters, at most 30 students per incident, `OccurredAt` not in the future and at most one academic year back, category from the school's list; else `400 VALIDATION_FAILED`.
 - Notes are never deleted: a change creates a version (`backend/data/versioned-records-history.md`), removal sets `Withdrawn` with a reason; both are audited (`backend/data/audit-log.md`).
@@ -28,7 +28,7 @@
 - `Affected` students (the bullied child) get a summary written for their family, such as "your child was supported by the social worker after an incident", never the other children's names.
 - Confidential categories (bullying victim, family circumstances, health, self-harm, child protection) default to `Confidential = true` and `VisibleToGuardian = false`; child-protection concerns follow the school's safeguarding procedure outside app notifications.
 - Notifications: guardians with `CanReceiveNotifications` get "a new note was added for <first name>, open the app" for guardian-visible notes; no category, description or points in push, SMS or WhatsApp.
-- Points and escalation: rules as data (example: 3 concerns of severity 2 or more in 30 days → a meeting task for the homeroom teacher and social worker); a daily job creates tasks with unique `(StudentId, RuleId, WindowStart)`; withdrawn notes stop counting.
+- Points and escalation: rules as data (example: 3 concerns of severity 2 or more in 30 days → a meeting task for the homeroom teacher and social worker); a daily job creates tasks with unique `(TenantId, StudentId, RuleId, WindowStart)`; withdrawn notes stop counting.
 - Appeals: a guardian can add one appeal per involvement row (unique), which a named staff member resolves with a reply; the note itself changes only through a staff edit.
 - Retention: guardian visibility ends at the end of the academic year (default); records are deleted or anonymised after the period the owner's lawyer confirms; confidential records follow the safeguarding policy. Report cards show only the summary the school chooses (`domains/education/report-cards.md`).
 
@@ -52,7 +52,7 @@
 | Guardian of another child, a restricted guardian, or another school's id | `404 NOT_FOUND` through the guardian link and `TenantId` |
 | Data at 100×: 5,000 students, 40,000 notes a year | Timelines read `IncidentStudents (TenantId, StudentId)` joined to incidents ordered by `OccurredAt DESC` with keyset pages (`backend/api/pagination.md`); the teacher's view joins their classes, never loads all notes and filters in code |
 | Twice / parallel: a teacher double-submits the same incident | The client's idempotency key is unique per reporter; the second returns the first incident |
-| Twice / parallel: the escalation job runs twice | Unique `(StudentId, RuleId, WindowStart)`: one meeting task |
+| Twice / parallel: the escalation job runs twice | Unique `(TenantId, StudentId, RuleId, WindowStart)`: one meeting task |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

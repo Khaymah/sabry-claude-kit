@@ -36,7 +36,7 @@
 
 ### Advanced — adds
 
-- Live driver positions: one `DriverLocations` row per driver upserted (`ON CONFLICT ("DriverId") DO UPDATE`), history, if needed, to a monthly-partitioned table written in batches.
+- Live driver positions: one `DriverLocations` row per driver upserted (`ON CONFLICT ("TenantId", "DriverId") DO UPDATE`), history, if needed, to a monthly-partitioned table written in batches.
 - Distance matrices (many drivers × one pickup) go through the provider's matrix endpoint in batches, after a straight-line prefilter to the nearest 25.
 - Monthly provider spend per tenant is metered in money and alerts at 80% of the owner's budget.
 

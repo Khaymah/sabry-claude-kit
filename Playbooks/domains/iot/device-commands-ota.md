@@ -31,7 +31,7 @@
 - Settings that must converge (reporting interval, thresholds, schedules) are a desired-state document with a `Version` (`DeviceConfig.DesiredVersion` vs `ReportedVersion`); the device fetches the newest on connect and reports what it applied. Commands are for actions, not for settings.
 - When a device reconnects, the bridge republishes its unexpired `Queued`/`Sent` commands in creation order.
 - `FirmwareReleases (Model, BuildNumber, Version, Sha256, Signature, SizeBytes, MinFromBuild, Status)`; downloads through short-lived signed URLs with HTTP range support so a weak link resumes (`backend/files/signed-urls-storage.md`).
-- `OtaCampaigns (ReleaseId, Stage, StagePercent, FailureThresholdBps, Status)` with stages (default 1% → 10% → 50% → 100%); `OtaJobs (CampaignId, ReleaseId, DeviceId, TenantId, Status)` unique `(ReleaseId, DeviceId)` (a platform table: the vendor rolls out across tenants; `TenantId` is copied for tenant-scoped reads); a stage advances only after its devices report and its failure rate stays under the threshold (default 2%), otherwise the campaign pauses itself and alerts.
+- `OtaCampaigns (ReleaseId, Stage, StagePercent, FailureThresholdBps, Status)` with stages (default 1% → 10% → 50% → 100%); `OtaJobs (CampaignId, ReleaseId, DeviceId, TenantId, Status)` unique `(TenantId, ReleaseId, DeviceId)` (a platform table: the vendor rolls out across tenants; `TenantId` is copied for tenant-scoped reads); a stage advances only after its devices report and its failure rate stays under the threshold (default 2%), otherwise the campaign pauses itself and alerts.
 - The device installs only on mains power or battery above the model's threshold and when idle (no open valve, no active session); it reports `Downloading`, `Verifying`, `Installing`, then the new version after reboot, which alone marks the job `Succeeded`.
 
 ### Advanced — adds
@@ -56,7 +56,7 @@
 | Stage of 1,000 devices has 31 failures (3.1%) with a 2% threshold | Campaign pauses itself; no further device is targeted; alert with the failure codes |
 | Someone pushes an older, vulnerable signed build to a device | Device refuses: build number lower than the running one |
 | Data at 100×: campaign to 500,000 devices | `OtaJobs` created per stage with `INSERT … SELECT … ON CONFLICT DO NOTHING` in 5,000-row chunks; downloads jittered over the stage window from the CDN; progress counted by status with an index `(CampaignId, Status)` |
-| Twice / parallel: the "Start campaign" button clicked twice, or two workers advance a stage | Unique `(ReleaseId, DeviceId)` on jobs; stage advance is a guarded `UPDATE … WHERE "Stage" = $current`: one advance |
+| Twice / parallel: the "Start campaign" button clicked twice, or two workers advance a stage | Unique `(TenantId, ReleaseId, DeviceId)` on jobs; stage advance is a guarded `UPDATE … WHERE "Stage" = $current`: one advance |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

@@ -37,7 +37,7 @@
 
 - Inactive users (no visit in 30 days) are skipped by fan-out; on return, a job rebuilds the last 3 days from followees before the first feed page, which meanwhile uses the direct query.
 - Ranked feed: candidates from the same sources, scored by a versioned function (recency, engagement, affinity); the cursor carries the score version and the candidate snapshot id.
-- Monthly partitions on `FeedItems.PublishedAt` (`backend/data/partitioning-time-series.md`); trimming drops whole partitions.
+- Monthly partitions on `FeedItems.PublishedAt` (`backend/data/partitioning-time-series.md`); a partitioned table's unique key must hold the partition column, so the conflict key becomes `(TenantId, UserId, PostId, PublishedAt)` (a post's `PublishedAt` is copied unchanged into every row); trimming drops whole partitions.
 
 ## Edge cases
 

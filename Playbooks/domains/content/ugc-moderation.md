@@ -30,7 +30,7 @@
 - A decision closes the case; a moderator restore sets `Cleared = true`, after which new reports only reopen the case in the queue and never auto-hide; a reporter counts once per content, ever. Content by trusted authors is never auto-hidden either, only queued first.
 - Trust level 0 (new account) content with links, phone numbers or more than 3 posts in 10 minutes is held for review (`Status = 'Held'`) and visible only to its author.
 - Editing hidden or held content keeps it hidden and puts the edit in the case.
-- Appeals: one per action, unique `(ActionId)`; a different moderator decides it.
+- Appeals: one per action, unique `(TenantId, ActionId)`; a different moderator decides it.
 - Moderator queue is ordered by weight and age with a claim (`backend/workflows/bulk-operations.md` style guarded update), never two moderators on one case.
 
 ### Advanced — adds

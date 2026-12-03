@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- `Shifts (TenantId, BranchId, DrawerId, CashierId, BusinessDate, Status, OpenedAt, ClosedAt, OpeningFloatMinor, CountedMinor, ExpectedMinor, VarianceMinor)`; one open shift per drawer: partial unique index `(DrawerId) WHERE "Status" = 'Open'`.
-- `CashMovements (TenantId, ShiftId, Kind, AmountMinor, ReferenceType, ReferenceId, CreatedBy, Reason)`, signed amounts set by the server from `Kind` and the server-side record (a pay-in or pay-out amount typed at the POS is a positive integer under the tenant's ceiling, never a signed value from the client), `Kind` in `Float`, `Sale`, `Change`, `Refund`, `PayIn`, `PayOut`, `Drop`, `Pickup`, `Adjustment`. Unique `(ReferenceType, ReferenceId, Kind)` so a retried sale posts once.
+- `Shifts (TenantId, BranchId, DrawerId, CashierId, BusinessDate, Status, OpenedAt, ClosedAt, OpeningFloatMinor, CountedMinor, ExpectedMinor, VarianceMinor)`; one open shift per drawer: partial unique index `(TenantId, DrawerId) WHERE "Status" = 'Open'`.
+- `CashMovements (TenantId, ShiftId, Kind, AmountMinor, ReferenceType, ReferenceId, CreatedBy, Reason)`, signed amounts set by the server from `Kind` and the server-side record (a pay-in or pay-out amount typed at the POS is a positive integer under the tenant's ceiling, never a signed value from the client), `Kind` in `Float`, `Sale`, `Change`, `Refund`, `PayIn`, `PayOut`, `Drop`, `Pickup`, `Adjustment`. Unique `(TenantId, ReferenceType, ReferenceId, Kind)` so a retried sale posts once.
 - A cash payment, cash refund or payout writes its movement in the same transaction, after locking the shift row with `Status = 'Open'`; no open shift → `409 NO_OPEN_SHIFT`.
 - `Expected = SUM(AmountMinor)` of the shift's movements. Never a running total typed or edited by a user.
 - A cashier opens, posts to and closes only his own shift (id from the session); another cashier's or another branch's shift id is `404`. Counted amounts are non-negative integers.
@@ -61,12 +61,12 @@ export async function PostCash(Tx: TTx, TenantId: string, DrawerId: string, Kind
     .where(and(eq(Shifts.TenantId, TenantId), eq(Shifts.DrawerId, DrawerId), eq(Shifts.Status, "Open"))).for("update")
   if (!Shift) throw new AppError("NO_OPEN_SHIFT", 409)
   await Tx.insert(CashMovements).values({ TenantId, ShiftId: Shift.Id, Kind, AmountMinor, ReferenceType: Ref.Type, ReferenceId: Ref.Id, CreatedBy: UserId })
-    .onConflictDoNothing({ target: [CashMovements.ReferenceType, CashMovements.ReferenceId, CashMovements.Kind] })
+    .onConflictDoNothing({ target: [CashMovements.TenantId, CashMovements.ReferenceType, CashMovements.ReferenceId, CashMovements.Kind] })
   return Shift
 }
 
 export async function CloseShift(TenantId: string, ShiftId: string, CashierId: string, CountedMinor: bigint, Threshold: bigint) {
-  if (CountedMinor < 0n) throw new AppError("COUNT_INVALID", 400)
+  if (CountedMinor < 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "CountedMinor", Code: "too_small" }])
   return db.transaction(async (Tx) => {
     const [S] = await Tx.select().from(Shifts).where(and(eq(Shifts.TenantId, TenantId), eq(Shifts.Id, ShiftId), eq(Shifts.CashierId, CashierId))).for("update")
     if (!S) throw new AppError("SHIFT_NOT_FOUND", 404)

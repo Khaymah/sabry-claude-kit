@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Spot selection (bike or mat number) adds a unique `(SessionId, SpotNo)` among live bookings.
+- Spot selection (bike or mat number) adds a unique `(TenantId, SessionId, SpotNo)` among live bookings.
 - Strikes: 3 no-shows in 30 days block booking for 7 days; the block is a dated row, lifted by a manager with a reason.
 - Booking-window rushes (popular class opens at 08:00): the single conditional update holds; add a rate limit per member and a short-lived cache of the timetable, never a queue in application memory.
 

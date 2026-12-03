@@ -52,7 +52,7 @@
 | Case | Expected behaviour |
 |---|---|
 | First invoice of a new unit | ICV 1, PIH = the SDK's initial value (confirmed against the SDK sample); unit row stores this document's hash |
-| Two cashiers on one unit issue at the same millisecond | Row lock serialises: ICV 41 and 42, the second's PIH is the first's hash; a duplicate ICV would hit `23505` on `(TenantId, EgsUnitId, Icv)`, read from `err.cause.code` |
+| Two cashiers on one unit issue at the same millisecond | Row lock serialises: ICV 41 and 42, the second's PIH is the first's hash; a duplicate ICV would hit `23505` on `(TenantId, EgsUnitId, Icv)`, read with `PgCode` (`backend/data/advisory-locks.md`) |
 | Clearance call times out | `Unknown`; retry resends the same bytes; the invoice is not shared until cleared |
 | Clearance rejected for a wrong buyer VAT number | Errors stored; buyer fixed; a new document with the next ICV is cleared; the old one stays `Rejected` |
 | Simplified invoice issued 23:50 Riyadh, network down until 21:00 next day | Reported from the queue before the 24-hour mark; an alert fires at the configured margin |

@@ -25,7 +25,7 @@
 
 - What counts is named once: default = invoice paid, net of VAT and discounts, credited on the paid date. A won deal without payment does not count unless the owner says so.
 - Credit goes to the deal owner at the moment the credit event happens, stored on the `SalesCredits` row (`RepId`, `TeamId`, `CreditDate`, `AmountMinor`, `SourceType`, `SourceId`). Later reassignment of the deal does not move past credit.
-- Unique `(SourceType, SourceId, Kind)` on `SalesCredits`, so a retried payment webhook or job credits once (`backend/reliability/idempotency.md`).
+- Unique `(TenantId, SourceType, SourceId, Kind)` on `SalesCredits`, so a retried payment webhook or job credits once (`backend/reliability/idempotency.md`).
 - Refund or cancellation writes a negative credit on its own date to the same rep, by default; the owner can choose "reverse in the original period" only while that period is open.
 - Period close: after close (default: day 5 of the next month), credits for that period are frozen; later reversals land in the current open period. Closing is an explicit action recorded with who and when.
 - Target change mid-period updates the target row and writes `SalesTargetChanges(Old, New, ChangedBy, Reason)`; achievement always uses the current target unless the owner chose pro-rating.
@@ -52,7 +52,7 @@
 | Partial payment of an invoice | Credit equals the paid amount (net of VAT share), not the full invoice |
 | Old won deals from before credits existed | A one-time backfill creates credits for open periods only; closed periods keep their reported numbers |
 | Data at 100×: 5,000 reps, 20M credits, dashboard every minute | Reads daily aggregates indexed by `(TenantId, Day, RepId)`, about 150k rows a month; never sums raw invoices or credits per request |
-| Rep requests the numbers of a rep id from another tenant, or of a peer | Foreign rep id → `404`; a peer in the same tenant without `Reports.Sales` → `403`; the query filters by tenant first |
+| Rep requests the numbers of a rep id from another tenant, or of a peer | Foreign rep id → `404`; a peer in the same tenant without `Reports.Sales` → `404` too, like every out-of-scope id in the CRM files, so the answer does not reveal which reps exist; the query filters by tenant and the caller's scope first |
 | Twice / parallel: the payment webhook arrives twice | The second credit insert hits `(SourceType, SourceId, Kind)` unique; achievement unchanged |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -70,7 +70,7 @@ export const SalesCredits = pgTable("SalesCredits", {
   SourceId: uuid("SourceId").notNull(),
   Kind: text("Kind").notNull(),
 }, (T) => [
-  uniqueIndex("SalesCreditsSource").on(T.SourceType, T.SourceId, T.Kind),
+  uniqueIndex("SalesCreditsSource").on(T.TenantId, T.SourceType, T.SourceId, T.Kind),
   index("SalesCreditsRepDay").on(T.TenantId, T.RepId, T.CreditDate),
 ])
 

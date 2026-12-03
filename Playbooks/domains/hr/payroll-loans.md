@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (TenantId, LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, PostponedMinor, RecoveredByRunId, Status)`, unique `(LoanId, Number)`, `CHECK ("RecoveredMinor" >= 0 AND "PostponedMinor" >= 0 AND "RecoveredMinor" + "PostponedMinor" <= "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
+- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (TenantId, LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, PostponedMinor, RecoveredByRunId, Status)`, unique `(TenantId, LoanId, Number)`, `CHECK ("RecoveredMinor" >= 0 AND "PostponedMinor" >= 0 AND "RecoveredMinor" + "PostponedMinor" <= "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
 - Approval by a role other than the requester, recorded in the audit log; the employee cannot approve their own loan.
 - A payslip deduction line references `LoanInstallmentId`; the installment's `RecoveredMinor` moves only in the transaction that locks the run (`domains/hr/payroll-runs.md`). In a `Draft` or `Calculated` run the deduction is tentative and recalculation recreates it identically.
 - Disbursement is recorded once (`DisbursedAt`, method, reference); a disbursement through payroll is a non-taxable earning line by default, or a payment outside payroll; the owner states which.
@@ -27,7 +27,7 @@
 - Deduction cap: the total of loan deductions in a month is at most `MaxDeductionBps` of the base the policy names (net or gross); the excess of the due installment becomes a `Postponed` remainder row due next period, never dropped.
 - A skip approved for a month moves that installment to the end of the schedule as a new row; the original is marked `Skipped` with the approval reference.
 - Early settlement: a payment (cash, transfer or a payroll line) is allocated to the remaining installments oldest first under a lock on the loan's installments; the loan becomes `Settled` when all are recovered.
-- A new loan while one is active is either blocked (partial unique index on `(EmployeeId) WHERE "Status" = 'Active'`) or allowed by policy with recovery oldest loan first.
+- A new loan while one is active is either blocked (partial unique index on `(TenantId, EmployeeId) WHERE "Status" = 'Active'`) or allowed by policy with recovery oldest loan first.
 - At termination the remaining balance is a deduction in the final settlement (`domains/hr/end-of-service.md`); whatever the settlement cannot cover becomes an employee receivable record, not a negative payslip.
 - Limits (maximum principal as a salary multiple, maximum term) are policy rows with effective dates.
 
@@ -77,7 +77,7 @@ export async function RecoverOnLock(Tx: TTx, TenantId: string, RunId: string, Ex
 }
 ```
 
-`RecoverOnLock` runs inside the run's lock transaction as one set-based statement (unique `(RunId, LoanInstallmentId)` on loan lines), so 10,000 installments are one round trip, not 10,000; `Expected` is the count of loan lines on the run, and a retry after a committed lock never reaches it because the run is already `Locked`. Postponed remainders are inserted as new installment rows by the same transaction, and the original's `PostponedMinor` is set to the same amount, so its open amount (`AmountMinor − RecoveredMinor − PostponedMinor`) is zero and the remainder is counted once.
+`RecoverOnLock` runs inside the run's lock transaction as one set-based statement (unique `(TenantId, RunId, LoanInstallmentId)` on loan lines), so 10,000 installments are one round trip, not 10,000; `Expected` is the count of loan lines on the run, and a retry after a committed lock never reaches it because the run is already `Locked`. Postponed remainders are inserted as new installment rows by the same transaction, and the original's `PostponedMinor` is set to the same amount, so its open amount (`AmountMinor − RecoveredMinor − PostponedMinor`) is zero and the remainder is counted once.
 
 ## Verify
 

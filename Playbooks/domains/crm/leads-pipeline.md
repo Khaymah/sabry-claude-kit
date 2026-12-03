@@ -79,21 +79,24 @@ export async function MoveLead(Tx: TTx, LeadId: string, ToStageId: string, Expec
   return After
 }
 
-export async function NextRep(Tx: TTx, TenantId: string, TeamId: string): Promise<string | null> {
+export async function NextRep(Tx: TTx, TenantId: string, TeamId: string, Excluded: string[] = [], Cap: number | null = null): Promise<string | null> {
   await Tx.execute(sql`SELECT 1 FROM "Teams" WHERE "Id" = ${TeamId} AND "TenantId" = ${TenantId} FOR UPDATE`)
   const Rows = await Tx.execute<{ UserId: string }>(sql`
     UPDATE "TeamMembers" SET "LastAssignedAt" = clock_timestamp()
     WHERE "Id" = (
-      SELECT "Id" FROM "TeamMembers"
-      WHERE "TenantId" = ${TenantId} AND "TeamId" = ${TeamId} AND "IsActive" AND NOT "OnLeaveToday"
-      ORDER BY "LastAssignedAt" NULLS FIRST, "Id"
+      SELECT M."Id" FROM "TeamMembers" M
+      WHERE M."TenantId" = ${TenantId} AND M."TeamId" = ${TeamId} AND M."IsActive" AND NOT M."OnLeaveToday"
+        AND M."UserId" <> ALL (string_to_array(${Excluded.join(",")}, ',')::uuid[])
+        AND (${Cap}::int IS NULL OR (SELECT count(*) FROM "Leads" L WHERE L."TenantId" = M."TenantId" AND L."OwnerId" = M."UserId"
+          AND L."Status" = 'open' AND L."FirstContactedAt" IS NULL) < ${Cap}::int)
+      ORDER BY M."LastAssignedAt" NULLS FIRST, M."Id"
       LIMIT 1)
     RETURNING "UserId"`)
   return Rows[0]?.UserId ?? null
 }
 ```
 
-`OnLeaveToday` stands for the leave check in the tenant zone; a real project joins its leave table there.
+`OnLeaveToday` stands for the leave check in the tenant zone; a real project joins its leave table there. `Excluded` skips reps who already had the lead (reassignment) and `Cap` skips reps with that many open uncontacted leads (`domains/crm/lead-assignment.md`); the ids go in as one joined string because Drizzle expands a JS array into a list of parameters. Ran on PostgreSQL 16: with a cap of 2 a rep holding 2 open leads is skipped, and excluding every other rep returns `null`.
 
 ## Verify
 

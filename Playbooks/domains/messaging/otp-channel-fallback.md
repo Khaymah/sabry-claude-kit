@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - WhatsApp uses an approved authentication template: Meta fixes its text ("<code> is your verification code", optional security note and expiry line), allows no URLs, media or emojis, and offers a copy-code or one-tap autofill button that carries the code too (`domains/messaging/whatsapp-templates-flows.md`).
-- Automatic fallback: when the WhatsApp send reaches `Failed` with a permanent code (`NotOnChannel`, `InvalidNumber`), the fallback job inserts the next `OtpSends` row unique on `FallbackOf`; only when that insert returns a row does it rotate the code and enqueue. A replayed status therefore rotates nothing.
+- Automatic fallback: when the WhatsApp send reaches `Failed` with a permanent code (`NotOnChannel`, `InvalidNumber`), the fallback job inserts the next `OtpSends` row unique on `(TenantId, FallbackOf)`; only when that insert returns a row does it rotate the code and enqueue. A replayed status therefore rotates nothing.
 - No automatic fallback on `NoReport` or slowness: after 30 seconds the screen offers "send by SMS"; after an SMS attempt and another 60 seconds, "call me" (voice, `domains/messaging/voice-ivr.md`).
 - SMS text fits one segment: Arabic UCS-2 at most 70 characters, English GSM-7 at most 160 (`domains/messaging/sms.md`). Android SMS Retriever needs the 11-character app hash on the last line; web autofill (WebOTP) needs `@<domain> #<code>` as the last line. Count both in the segment budget.
 - Voice reads the code digit by digit, slowly, twice, in the user's language; the call is a paid send like SMS.
@@ -47,7 +47,7 @@
 | User cycles WhatsApp, SMS, voice, WhatsApp to get many codes | Each counts against the one `Dest:` hourly cap (5) and the 60 s cooldown; the sixth in an hour → `429 RATE_LIMITED` with `Retry-After` until the next hour |
 | Request asks for `Voice` on a tenant that allows only WhatsApp and SMS | `400 VALIDATION_FAILED` with `Details` on `Channel` |
 | Attacker asks for a voice code to a premium-rate or foreign number | `GuardSms` refuses: `400 VALIDATION_FAILED`, nothing sent or counted |
-| The same delivery-failed webhook is processed twice | Unique `FallbackOf` on `OtpSends`: one fallback, one code rotation |
+| The same delivery-failed webhook is processed twice | Unique `(TenantId, FallbackOf)` on `OtpSends`: one fallback, one code rotation |
 | Correct code from tenant A entered at tenant B for the same phone | Invalid at B: codes are per `(TenantId, Destination, Purpose)` |
 | Tenant allows WhatsApp only and the number is not on WhatsApp | No fallback, nothing else is sent; after 30 s the screen offers email or support, the same screen as any code that did not arrive, so it reveals nothing |
 | Data at 100×: 100 OTP requests/s at a launch | One upsert on the unique `(TenantId, Destination, Purpose)` row, four capped counters (destination, tenant, range, global last), one outbox row per request; WhatsApp and SMS jobs run in the `Critical` queue |
@@ -67,14 +67,14 @@ async function IssueCode(Tx: TTx, TenantId: string, Destination: string, Purpose
       set: { CodeHash: sql`excluded."CodeHash"`, Attempts: 0, ExpiresAt: sql`excluded."ExpiresAt"`, UsedAt: null, LastSentAt: sql`excluded."LastSentAt"` },
       setWhere: sql`${OtpCodes.LastSentAt} < ${new Date(Now.getTime() - 60_000).toISOString()}::timestamptz`,
     }).returning({ Id: OtpCodes.Id })
-  if (!Row) throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: 60 })
+  if (!Row) throw new AppError("RATE_LIMITED", 429, { RetryAfter: 60 })
   return { OtpCodeId: Row.Id, Code }
 }
 
 async function TakeDestinationCap(Tx: TTx, TenantId: string, Phone: string, Now: Date) {
   const Scope = `Dest:${TenantId}:${createHash("sha256").update(Phone).digest("hex")}`
   if (!(await Take(Tx, Scope, CairoWindows(Now).Hour, GetSetting<number>("Otp.DestinationHourlyCap"))))
-    throw new AppError("RATE_LIMITED", 429, { RetryAfterSeconds: 3600 - (Math.floor(Now.getTime() / 1000) % 3600) })
+    throw new AppError("RATE_LIMITED", 429, { RetryAfter: 3600 - (Math.floor(Now.getTime() / 1000) % 3600) })
 }
 
 export async function RequestOtp(TenantId: string, Body: unknown, Now: Date) {

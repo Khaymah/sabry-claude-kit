@@ -16,14 +16,14 @@
 
 ### Minimum — always, never cut
 
-- Store `PhoneE164` and `EmailNormalized` next to the raw values; normalise at the edge (trim, Arabic-Indic digits to ASCII, `01xxxxxxxxx` → `+201xxxxxxxxx`, email lower-cased and trimmed). Unparseable phone → `400`.
+- Store `PhoneE164` and `EmailNormalized` next to the raw values; normalise at the edge (phones with `NormalizePhone` from `domains/egypt/phone-numbers.md`, email lower-cased and trimmed). Unparseable phone → `400 VALIDATION_FAILED` with `{ Field: "Phone", Code: "invalid_format" }`.
 - Matching keys are compared only within the tenant (`backend/data/multi-tenancy.md`); a contact in another tenant is never a duplicate and never revealed.
 - Create checks for an exact match on phone or email and returns it (`409 CONTACT_EXISTS` with the existing id, or link to it, per the project's flow), never silently creates a second row.
 - A name alone is never enough to block or auto-merge; two "Mohamed Ahmed" rows are different people until a key matches or a person confirms.
 
 ### Standard — adds
 
-- Partial unique indexes `(TenantId, PhoneE164) WHERE NOT "IsDeleted" AND NOT "PhoneIsShared"` and `(TenantId, EmailNormalized) WHERE NOT "IsDeleted"`; the index, not a prior `SELECT`, stops parallel creates (`backend/data/concurrency.md`).
+- Partial unique indexes `(TenantId, PhoneE164) WHERE NOT "IsDeleted" AND NOT "PhoneIsShared"` and `(TenantId, EmailNormalized) WHERE NOT "IsDeleted"`; the index, not a prior `SELECT`, stops parallel creates (`backend/data/concurrency.md`). Plain indexes `(TenantId, PhoneE164)` and `(TenantId, EmailNormalized)` cover every row, deleted and shared included, so a consent withdrawal finds every holder of the identifier (`domains/crm/consent-unsubscribes.md`).
 - Several phones or emails per contact live in `ContactIdentifiers(TenantId, ContactId, Kind, Value)` with the unique index on `(TenantId, Kind, Value)`, so a second phone also blocks duplicates.
 - Merge = `MergeContacts(SurvivorId, LoserIds, FieldChoices)` with 1 to 20 losers (`400` above) in one transaction: lock all rows by `Id` order, mark losers `IsDeleted` with `MergedIntoId` first (so their phone and email leave the unique indexes), then copy chosen fields to the survivor, move identifiers, and re-point every child table (`Activities`, `Leads`, `Deals`, `Tasks`, `Orders`, `Notes`, `Attachments`) with `UPDATE … SET "ContactId" = Survivor WHERE "ContactId" IN (Losers)`.
 - Every table with a `ContactId` is in one list used by merge; a test fails when a new table references contacts and is not in it.
@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Arabic name normalisation for fuzzy matching (أ/إ/آ → ا, ة → ه, ى → ي, remove tatweel and diacritics, "عبد ال" joined) as in `backend/data/search.md`.
+- Arabic name normalisation for fuzzy matching with the one fold function `NameKeyV2` (`domains/egypt/arabic-text-search.md`).
 - Automatic merge only for rules the owner approved (same phone and same email); everything else goes to review.
 - Unmerge within N days from the stored merge snapshot.
 
@@ -47,7 +47,7 @@
 | Two contacts share one company phone (switchboard) | The owner may mark a number as shared (`PhoneIsShared`); shared numbers are left out of the unique index and of auto-match |
 | Merge A into B while C was already merged into A | C's `MergedIntoId` is updated to B in the same transaction; no chain points to a deleted survivor |
 | Merge where both contacts have an open lead in the same pipeline | Both leads move to the survivor and are flagged for review; they are not silently merged |
-| Merge a contact with itself, or with one from another tenant | `422 INVALID_MERGE`; another tenant's id is `404` |
+| Merge a contact with itself, or with one from another tenant | `400 VALIDATION_FAILED` (`Details` on `LoserIds`); another tenant's id is `404` |
 | Old rows that violate the new unique index | The migration lists duplicates first; they go to the review queue and the index is created after cleanup, never by dropping rows |
 | Data at 100×: 500k contacts, nightly duplicate scan | Candidate job compares only rows sharing a key or a trigram block (GIN trigram index on normalised name), in batches of 1,000; never all pairs. Merge re-points each child table through its `(TenantId, ContactId)` index, and `Contacts (MergedIntoId)` is indexed, so a merge touches only the affected rows |
 | Twice / parallel: a web form and an import create the same phone at once | One insert wins on the unique index; the other gets the conflict and links or updates the existing contact |
@@ -56,16 +56,9 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export function NormalizePhoneEg(Raw: string): string {
-  const Digits = Raw.replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[^\d+]/g, "")
-  const National = Digits.replace(/^\+?20/, "0").replace(/^0020/, "0")
-  if (!/^01[0125]\d{8}$/.test(National)) throw new AppError("PHONE_INVALID", 400)
-  return `+2${National}`
-}
-
 export async function MergeContacts(Tx: TTx, SurvivorId: string, LoserIds: string[], ActorId: string) {
-  if (LoserIds.includes(SurvivorId)) throw new AppError("INVALID_MERGE", 422)
-  if (LoserIds.length === 0 || LoserIds.length > 20) throw new AppError("INVALID_MERGE", 400)
+  if (LoserIds.includes(SurvivorId)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "LoserIds", Code: "invalid_value" }])
+  if (LoserIds.length === 0 || LoserIds.length > 20) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "LoserIds", Code: LoserIds.length ? "too_big" : "too_small" }])
   const Ids = [...new Set([SurvivorId, ...LoserIds])].sort()
   const Rows = await Tx.select().from(Contacts)
     .where(and(inArray(Contacts.Id, Ids), ForTenant(Contacts))).orderBy(Contacts.Id).for("update")

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Consents` rows carry `TenantId`, `SubjectId` (the contact), `Purpose`, `Granted`, `NoticeVersion`, `Source`, `Evidence`, `IdentifierValue`, `RecordedBy`, server time; index `(TenantId, IdentifierValue, Purpose, Id DESC)` next to the subject index of `consent-quiet-hours.md`.
+- `Consents` rows carry `TenantId`, `SubjectId` (the contact), `Purpose`, `Channel`, `Granted`, `NoticeVersion` (both not null), `Source`, `Evidence`, `IdentifierValue`, `RecordedBy`, server time; index `(TenantId, IdentifierValue, Purpose, Id DESC)` next to the subject index of `consent-quiet-hours.md`.
 - Every marketing send in the CRM (campaigns, journeys, a rep's marketing template in the inbox, SMS blasts) goes through the send-time gate of `consent-quiet-hours.md`; no CRM screen sends around it.
 - Contact ids in consent requests are loaded with the tenant and CRM scope (`domains/crm/territories-teams.md`); another tenant's or out-of-scope contact → `404`.
 

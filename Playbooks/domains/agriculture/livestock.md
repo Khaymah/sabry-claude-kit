@@ -50,7 +50,7 @@
 | Physical count 9,860, system 9,900 | `CountAdjustment` −40 with the counter's name; above the threshold it waits for approval |
 | Mortality 3× the vet's threshold overnight | One escalation to the vet and manager for that flock and day |
 | User of farm A records a death on farm B's flock or another tenant's | `404 FLOCK_NOT_FOUND` |
-| Data at 100×: 40 broiler houses × 25,000 birds, dairy herd of 3,000 milked twice a day for years | Flock counts are one guarded update per event; milk records partitioned by month and indexed `(TenantId, AnimalId, EventAt)`; daily reports from per-day aggregates |
+| Data at 100×: 40 broiler houses × 25,000 birds, dairy herd of 3,000 milked twice a day for years | Flock counts are one guarded update per event; milk records in one table indexed `(TenantId, AnimalId, EventAt)`, not partitioned (the `(TenantId, ClientMutationId)` key has no date, and a partitioned table's unique key must hold the partition column); daily reports from per-day aggregates |
 | Twice / parallel: two workers record the same mortality from two phones | Different mutation ids are two events (real duplicates are caught at the daily count); the same mutation re-sent is one event |
 
 ## Example — Standard, Bun + Hono + Drizzle

@@ -88,7 +88,7 @@ export async function RebuildCourierDay(TenantId: string, Day: string) {
 }
 ```
 
-One set-based statement per day, whatever the volume; the `NOT EXISTS` probe uses the unique `(DeliveryId, AttemptNo)` index. Rows hold counts; rates are divided when read. `AttributedTo` is stamped by the dispute review of `domains/logistics/delivery-attempts-rescheduling.md` (Advanced): an upheld "nobody came" dispute sets `Counts = false` for the customer and `AttributedTo = 'Driver'` for the score. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 with sample attempts, twice per day with identical results (a `NotAttempted` before a delivery still counts as a first-attempt success; a 22:10 UTC delivery in March lands on the next Cairo day).
+One set-based statement per day, whatever the volume; the `NOT EXISTS` probe uses the unique `(TenantId, DeliveryId, AttemptNo)` index. Rows hold counts; rates are divided when read. `AttributedTo` is stamped by the dispute review of `domains/logistics/delivery-attempts-rescheduling.md` (Advanced): an upheld "nobody came" dispute sets `Counts = false` for the customer and `AttributedTo = 'Driver'` for the score. Typechecked with drizzle-orm 0.45 and TypeScript 5.9 against stub tables; the statement was run through drizzle-orm 0.45 on postgres-js against PostgreSQL 16 with sample attempts, twice per day with identical results (a `NotAttempted` before a delivery still counts as a first-attempt success; a 22:10 UTC delivery in March lands on the next Cairo day).
 
 Other stacks: the same SQL; any scheduler that drains dirty days.
 

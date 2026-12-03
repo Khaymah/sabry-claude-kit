@@ -18,7 +18,7 @@
 
 - Bank routes require a staff permission (`QuestionBank.View`) in middleware: a student or guardian gets `403` without anything being loaded. A teacher sees only banks of subjects they are assigned to; a question id outside them, or from another school, is `404`.
 - Students receive questions only through the exam payload, stripped of keys, scores per option and explanations (`domains/education/exams-online.md`).
-- `QuestionVersions(QuestionId, VersionNo, Type: SingleChoice | MultiChoice | TrueFalse | Numeric | ShortText | Essay, Stem, Options jsonb, AnswerKey jsonb, Points, Difficulty 1–5, StemHash)` unique `(QuestionId, VersionNo)`; a version referenced by any attempt or published exam is never updated (a trigger rejects it).
+- `QuestionVersions(QuestionId, VersionNo, Type: SingleChoice | MultiChoice | TrueFalse | Numeric | ShortText | Essay, Stem, Options jsonb, AnswerKey jsonb, Points, Difficulty 1–5, StemHash)` unique `(TenantId, QuestionId, VersionNo)`; a version referenced by any attempt or published exam is never updated (a trigger rejects it).
 - Edge validation: stem at most 10,000 characters, at most 10 options of at most 1,000 characters, `Points` 0.25–100 in steps of 0.25, numeric keys as decimal strings with a tolerance; images only by uploaded file id; rich text and LaTeX sanitised on save (`security/xss-user-content.md`). Errors → `400 VALIDATION_FAILED` with every field.
 
 ### Standard — adds

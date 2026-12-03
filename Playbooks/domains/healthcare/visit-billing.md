@@ -60,7 +60,7 @@
 
 ```ts
 export async function RecordPayment(Ctx: TCtx, InvoiceId: string, AmountMinor: bigint, Method: TMethod) {
-  if (AmountMinor <= 0n || AmountMinor > 100_000_000_000n) throw new AppError("AMOUNT_INVALID", 400)
+  if (AmountMinor <= 0n || AmountMinor > 100_000_000_000n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "invalid_value" }])
   return db.transaction(async (Tx) => {
     const [Inv] = await Tx.select().from(Invoices)
       .where(and(eq(Invoices.TenantId, Ctx.TenantId), inArray(Invoices.BranchId, Ctx.BranchIds), eq(Invoices.Id, InvoiceId)))

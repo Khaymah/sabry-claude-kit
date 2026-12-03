@@ -19,7 +19,7 @@
 - Who sees a rider's transport data: the student, linked guardians (`domains/education/parent-portal.md`), the supervisor and driver of that trip while it runs, and staff with `Transport.Manage`. A supervisor sees only first name, photo, stop and authorised pickup adults of the children on their trip, never grades, fees or medical notes beyond what the school marks as needed on the bus. Another trip's or another school's id is `404`.
 - Assignments are effective-dated: `StudentTransport(StudentId, RouteId, Shift, PickupStopId, DropStopId, ValidFrom, ValidTo)` with an exclusion constraint so a student has one route per shift on any date (`backend/data/effective-dating.md`, `btree_gist`).
 - Route capacity: assigning locks the route row (`FOR UPDATE`) and counts assignments overlapping the new range; reaching `Capacity` → `409 BUS_FULL`.
-- `TripEvents(Id, TripId, StudentId, Kind: Boarded | DroppedOff | NoShow | HandedBack, StopId, ClientAt, ReceivedAt, ByUserId, HandedToPersonId, Unlisted)` unique `(TripId, StudentId, Kind)`; the client sends a UUID `Id`, so retries and offline syncs insert once.
+- `TripEvents(Id, TripId, StudentId, Kind: Boarded | DroppedOff | NoShow | HandedBack, StopId, ClientAt, ReceivedAt, ByUserId, HandedToPersonId, Unlisted)` unique `(TenantId, TripId, StudentId, Kind)`; the client sends a UUID `Id`, so retries and offline syncs insert once.
 - A trip moves to `Completed` only if every `Boarded` student has `DroppedOff` or `HandedBack`; otherwise `409 STUDENTS_STILL_ON_BUS` listing them. A trip still `Started` 30 minutes after its last stop's planned time alerts the transport manager.
 - A child physically on the bus is always recorded: a student of the school who is not on the route's list is recorded with `Unlisted = true` and alerts the transport manager; a student id of another school is `404`.
 
@@ -43,7 +43,7 @@
 |---|---|
 | Supervisor presses "end trip" while one boarded KG child has no drop-off | `409 STUDENTS_STILL_ON_BUS` with that student id; the bus is checked before the trip can close |
 | KG2 child at the drop stop, no authorised adult there | No `DroppedOff`; the child returns to school, `HandedBack` recorded at the school, guardians called and notified |
-| Boarding scanned twice (double tap, retry after timeout) | Unique `(TripId, StudentId, Kind)` and the client UUID: one row, one guardian notice |
+| Boarding scanned twice (double tap, retry after timeout) | Unique `(TenantId, TripId, StudentId, Kind)` and the client UUID: one row, one guardian notice |
 | Supervisor app syncs 40 minutes of offline events | Events inserted with their `ClientAt`; boarded notices older than 60 minutes dropped, drop-off notices sent with the real times |
 | Guardian marks "not riding" at 06:20 after a 06:00 cutoff | Accepted and flagged on the supervisor's list as late notice; the bus does not wait at that stop |
 | Route with capacity 30 and 30 assigned; admin assigns a 31st from next week | `409 BUS_FULL`, even if one rider leaves the week after; the count is over overlapping ranges |

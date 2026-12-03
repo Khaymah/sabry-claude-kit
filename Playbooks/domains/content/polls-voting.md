@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `PollBallots(Id, TenantId, PollId, UserId, Counted, CreatedAt, UpdatedAt)` and `PollBallotChoices(TenantId, BallotId, OptionId)` with primary key `(BallotId, OptionId)`; changing a vote is allowed until close unless `AllowChange = false` → `409 ALREADY_VOTED`.
+- `PollBallots(Id, TenantId, PollId, UserId, Counted, CreatedAt, UpdatedAt)` and `PollBallotChoices(TenantId, BallotId, OptionId)` with primary key `(TenantId, BallotId, OptionId)`; changing a vote is allowed until close unless `AllowChange = false` → `409 ALREADY_VOTED`.
 - Tally moves: options removed from the ballot −1, added +1, unchanged untouched; option rows updated in id order; `Polls.BallotCount` +1 only on a new counted ballot.
 - Trust: ballots from accounts younger than 7 days or under a fraud flag are stored with `Counted = false` and excluded from tallies, as in `reactions-counters.md`; the voter still sees their own choice; the promotion job adds them later.
 - Close times: the creator's local time is converted in the tenant zone (`Africa/Cairo` default, DST-aware, `backend/data/time-zones.md`); "closes end of Thursday" stores the start of Friday from `DayBounds`, never `23:59:59`.

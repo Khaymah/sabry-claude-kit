@@ -89,7 +89,7 @@ export async function ApplyCallEvent(TenantId: string, ConnectionId: string, E: 
 }
 ```
 
-`MatchSingleContact` returns an id only when exactly one non-shared contact identifier matches. The callback task is enqueued before matching, so a missed call from an unknown number still gets one (for the team pool); the handler inserts it with unique `(TenantId, SourceType, SourceId)`, so a retry creates one task. `NormalizePhone` throws `400 PHONE_INVALID` on a withheld or malformed number; `PhoneOrNull` stores the call with a null number instead of failing the job. `MarkFirstContactForContact` applies `MarkFirstContact` of `lead-assignment.md` to the contact's open leads owned by that agent. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there.
+`MatchSingleContact` returns an id only when exactly one non-shared contact identifier matches. The callback task is enqueued before matching, so a missed call from an unknown number still gets one (for the team pool); the handler inserts it with unique `(TenantId, SourceType, SourceId)`, so a retry creates one task. `NormalizePhone` throws `400 VALIDATION_FAILED` (`invalid_format`) on a withheld or malformed number; `PhoneOrNull` stores the call with a null number instead of failing the job. `MarkFirstContactForContact` applies `MarkFirstContact` of `lead-assignment.md` to the contact's open leads owned by that agent. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there.
 
 ## Verify
 

@@ -51,7 +51,7 @@
 | Manager requests the employee's holiday group | Field absent from the response; group lists are HR payroll only |
 | Tenant admin edits a holiday on another tenant's calendar id | `404` |
 | Data at 100×: 10,000 employees, a holiday moved affecting two dates | One `EnqueueMany` of 20 jobs (chunks of 500 employees, `DedupeKey` per holiday change and chunk); each job loads holidays, groups, attendance and rates for its chunk with one `inArray` query per table and writes entries with one multi-row upsert |
-| Twice / parallel: two HR users confirm the same Eid change | Unique `(CalendarId, Day)` and conditional confirm: one change, one recompute set; adjustment keys stop duplicates |
+| Twice / parallel: two HR users confirm the same Eid change | Unique `(TenantId, CalendarId, Day)` and conditional confirm: one change, one recompute set; adjustment keys stop duplicates |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

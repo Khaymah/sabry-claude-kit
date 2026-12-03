@@ -18,8 +18,9 @@
 
 - Minutes are integers; amounts are integer minor units (`backend/data/money.md`). Multipliers are basis points (`15000` = ×1.5) stored on the rate row.
 - `OvertimeRates (TenantId, Category, MultiplierBps, EffectiveFrom, EffectiveTo)` with no overlapping ranges per category (exclusion constraint on `daterange("EffectiveFrom", "EffectiveTo")` with `"TenantId" WITH =, "Category" WITH =`, which needs `btree_gist`). The rate used is the one effective on the work date, not on the approval or payroll date.
-- Hourly rate = monthly base in effect on the work date ÷ the policy's divisor (days × hours); the divisor is a policy value, stated, never `30 * 8` inline.
-- Amount = `Minutes × HourlyRateMinor × MultiplierBps ÷ (60 × 10,000)`, integer math, rounded once per entry by the stated rule.
+- The base is the monthly salary in effect on the work date and the policy's divisor in minutes (days × hours × 60, 14,400 for 30 × 8); the divisor is a policy value, stated, never `30 * 8` inline.
+- Amount = `Minutes × MonthlyBaseMinor × MultiplierBps ÷ (DivisorMinutes × 10,000)`, integer math, divided once and rounded once per entry by the stated rule; an hourly rate is never rounded first.
+- The `Holiday` category: for monthly staff, whose salary already pays the holiday, `MultiplierBps` is only the premium on top (double pay = `10000`, as in `domains/hr/official-holidays-egypt.md`); daily and hourly workers get the full rate for the minutes worked (their own category row). The value is the lawyer's dated row, not a fixed fact.
 - Only `Approved` entries reach payroll. Approval is a conditional update `WHERE "Status" = 'Pending'`; the approver is in scope and is not the employee (`backend/auth/rbac.md`).
 - Tenant filter on every query, UPDATE and DELETE; an entry id outside tenant or the approver's scope → 404. Manual requests are bounded at the edge: minutes 1–1,440 per day, a work date within the open payroll period or the 31 days before, reason ≤ 500 chars.
 - No rate row effective for the work date → the calculation fails with `409 OVERTIME_RATE_MISSING` (default code), never a zero or a default multiplier.
@@ -68,9 +69,9 @@ export async function RateFor(TenantId: string, Category: string, WorkDate: stri
   return Rate
 }
 
-export function OvertimeAmount(Minutes: bigint, HourlyRateMinor: bigint, MultiplierBps: bigint) {
-  const Numerator = Minutes * HourlyRateMinor * MultiplierBps
-  const Denominator = 60n * 10_000n
+export function OvertimeAmount(Minutes: bigint, MonthlyBaseMinor: bigint, DivisorMinutes: bigint, MultiplierBps: bigint) {
+  const Numerator = Minutes * MonthlyBaseMinor * MultiplierBps
+  const Denominator = DivisorMinutes * 10_000n
   return (Numerator + Denominator / 2n) / Denominator
 }
 

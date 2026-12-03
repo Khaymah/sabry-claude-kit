@@ -57,6 +57,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => { const C = (E as { cause?: { errno?: string; code?: string } }).cause; return C?.errno ?? C?.code ?? (E as { code?: string }).code }
+
 export async function BookAnyStaff(Input: TAnyStaffBooking, Now: Date) {
   const Candidates = await CandidateStaff(Input.TenantId, Input.ServiceId, Input.LocalDate, Input.OccupiedFrom, Input.OccupiedUntil, 10)
   if (!Candidates.length) throw new AppError("SLOT_TAKEN", 409)
@@ -73,7 +75,7 @@ export async function BookAnyStaff(Input: TAnyStaffBooking, Now: Date) {
           return Row
         })
       } catch (Err) {
-        if ((Err as { code?: string }).code !== "23P01") throw Err
+        if (PgCode(Err) !== "23P01") throw Err
       }
     }
     throw new AppError("SLOT_TAKEN", 409)

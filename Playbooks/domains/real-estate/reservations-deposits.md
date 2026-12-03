@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Reservations (TenantId, Number, UnitId, ClaimId, PartyId, AgentId, PriceMinor, PriceListId, RequiredDepositMinor, PaidMinor, Status, ContractDueAt, ExtensionCount, PolicySnapshot, Version)`; `Status` `PendingPayment → Active → Converted | Expired | Cancelled`. One live reservation per unit: partial unique index on `UnitId WHERE "Status" IN ('PendingPayment','Active')`.
+- `Reservations (TenantId, Number, UnitId, ClaimId, PartyId, AgentId, PriceMinor, PriceListId, RequiredDepositMinor, PaidMinor, Status, ContractDueAt, ExtensionCount, PolicySnapshot, Version)`; `Status` `PendingPayment → Active → Converted | Expired | Cancelled`. One live reservation per unit: partial unique index on `(TenantId, UnitId) WHERE "Status" IN ('PendingPayment','Active')`.
 - Price and price list come from the hold claim's snapshot (`domains/real-estate/units-inventory.md`); a new price list never changes a reservation.
 - Only cleared money counts: card, wallet and InstaPay on the verified callback, cash on the cashier's receipt, a cheque only when `Cleared` (`domains/real-estate/developer-sales-cheques.md`). A received cheque leaves the reservation `PendingPayment` and does not extend the hold.
 - Activation is one transaction: lock the reservation, add the payment with `PaidMinor = "PaidMinor" + $1`, and if `PaidMinor ≥ RequiredDepositMinor` move the unit `Held → Reserved` with `WHERE "Status" = 'Held' AND "HeldBy" = <agent> AND "HoldExpiresAt" > now()`; no unit row → the money is kept as a customer credit for refund and the reservation is `Cancelled` with reason `HoldLost`, never attached to another unit.

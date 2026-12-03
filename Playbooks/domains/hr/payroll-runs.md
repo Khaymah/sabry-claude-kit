@@ -16,10 +16,10 @@
 
 ### Minimum — always, never cut
 
-- Unique `(TenantId, PeriodStart, RunType)` for regular runs; the period is a calendar month in the tenant's zone (`backend/data/time-zones.md`) stored as `date` columns.
+- Unique `(TenantId, PayGroupId, PeriodStart, RunType)` for regular runs; the period is a calendar month in the tenant's zone (`backend/data/time-zones.md`) stored as `date` columns, or the group's week or day for weekly and daily pay groups (`domains/hr/daily-part-time-workers.md`); a tenant with one monthly group still has its `PayGroupId`.
 - Status moves only by conditional update (`UPDATE … SET "Status" = 'Approved' WHERE "Id" = $1 AND "Status" = 'Calculated' AND "TenantId" = $2 RETURNING`); no row → `409 PAYROLL_STATE_CONFLICT` (default code) with the current status.
 - Amounts are `bigint` minor units with one stated rounding rule (`backend/data/money.md`); the run header stores totals and a check job (or `CHECK` via trigger) proves header totals = sum of payslip totals.
-- `Locked` is final: no update path exists for a locked run's lines. A correction is a `PayrollAdjustments (EmployeeId, Amount, PayItemCode, Reason, SourceRunId, CreatedBy, ConsumedByRunId)` row.
+- `Locked` is final: no update path exists for a locked run's lines. A correction is a `PayrollAdjustments (TenantId, EmployeeId, Amount, PayItemCode, Reason, SourceType, SourceId, SourcePeriod, SourceRunId, CreatedBy, ConsumedByRunId)` row: `Amount` is `bigint` minor units, signed in the pay item's direction (positive adds to that earning or deduction, negative reverses it); `SourceType`, `SourceId` and `SourcePeriod` (`date`) are `NOT NULL` and name what produced it (a bonus award, a penalty, a retro salary change, a benefit difference), with unique `(TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod)` so a retried writer inserts once (`ON CONFLICT DO NOTHING`).
 - The approver is a different user from the one who calculated (`backend/auth/rbac.md`); every transition is in the audit log (`backend/data/audit-log.md`).
 - Payroll data is readable only by payroll roles; tenant filter on every query (`backend/data/multi-tenancy.md`).
 

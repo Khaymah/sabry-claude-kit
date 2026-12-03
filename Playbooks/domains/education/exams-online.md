@@ -24,9 +24,9 @@
 
 ### Standard — adds
 
-- `Attempts(ExamId, StudentId, AttemptNo, StartedAt, DeadlineAt, Status: InProgress | Submitted | AutoSubmitted | Graded, SubmittedAt)` with unique `(ExamId, StudentId, AttemptNo)`. Starting attempt N+1 is allowed only when no attempt is `InProgress` and `N < MaxAttempts`; a partial unique index on `(ExamId, StudentId) WHERE "Status" = 'InProgress'` enforces one at a time.
+- `Attempts(ExamId, StudentId, AttemptNo, StartedAt, DeadlineAt, Status: InProgress | Submitted | AutoSubmitted | Graded, SubmittedAt)` with unique `(TenantId, ExamId, StudentId, AttemptNo)`. Starting attempt N+1 is allowed only when no attempt is `InProgress` and `N < MaxAttempts`; a partial unique index on `(TenantId, ExamId, StudentId) WHERE "Status" = 'InProgress'` enforces one at a time.
 - Starting again while an attempt is in progress resumes it (same `DeadlineAt`); a disconnect never resets the timer.
-- `Answers(AttemptId, QuestionId, Response jsonb, ClientSeq int, SavedAt)` unique `(AttemptId, QuestionId)`; upsert keeps the row with the higher `ClientSeq`, so a delayed older save never overwrites a newer one.
+- `Answers(AttemptId, QuestionId, Response jsonb, ClientSeq int, SavedAt)` unique `(TenantId, AttemptId, QuestionId)`; upsert keeps the row with the higher `ClientSeq`, so a delayed older save never overwrites a newer one.
 - Auto-save from the client every few seconds or on change, debounced; the server accepts it under the deadline rule.
 - Final submit: conditional `UPDATE … SET "Status" = 'Submitted' WHERE "Status" = 'InProgress' AND now() <= "DeadlineAt" + grace`; a repeat returns the submitted attempt.
 - A job scheduled at `DeadlineAt + grace` (`backend/reliability/background-jobs.md`) sets `AutoSubmitted` if still `InProgress`; grading then runs on the saved answers. Correctness does not depend on the job: reads treat an expired `InProgress` attempt as closed.
@@ -69,7 +69,7 @@ export async function SaveAnswer(Ctx: TCtx, AttemptId: string, QuestionId: strin
       AND A."Status" = 'InProgress' AND now() <= A."DeadlineAt" + interval '10 seconds'
       AND EXISTS (SELECT 1 FROM "AttemptQuestions" Q WHERE Q."AttemptId" = A."Id" AND Q."QuestionId" = ${QuestionId})
     FOR SHARE OF A
-    ON CONFLICT ("AttemptId", "QuestionId") DO UPDATE
+    ON CONFLICT ("TenantId", "AttemptId", "QuestionId") DO UPDATE
       SET "Response" = EXCLUDED."Response", "ClientSeq" = EXCLUDED."ClientSeq", "SavedAt" = now()
       WHERE "Answers"."ClientSeq" < EXCLUDED."ClientSeq"
     RETURNING "AttemptId"`)

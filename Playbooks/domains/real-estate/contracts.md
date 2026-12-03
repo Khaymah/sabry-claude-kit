@@ -16,12 +16,12 @@
 
 ### Minimum — always, never cut
 
-- `Contracts (TenantId, UnitId, Number, Status, CurrentVersionId)` and `ContractVersions (ContractId, VersionNo, Terms jsonb, PriceMinor, PlanSnapshot, CancellationPolicy, Parties, DocumentHash, Status)`, unique `(ContractId, VersionNo)`.
+- `Contracts (TenantId, UnitId, Number, Status, CurrentVersionId)` and `ContractVersions (ContractId, VersionNo, Terms jsonb, PriceMinor, PlanSnapshot, CancellationPolicy, Parties, DocumentHash, Status)`, unique `(TenantId, ContractId, VersionNo)`.
 - Status: `Draft → PendingSignature → Signed → (Amended) → Cancelled | Completed`. Every change is a guarded `UPDATE … WHERE "Status" = <expected>`; an illegal or lost-race move is `409` (`domains/commerce/order-state-machine.md`).
 - A version in `PendingSignature` or `Signed` is never updated: any edit attempt is `409 CONTRACT_LOCKED`. Enforce it with a trigger or a `WHERE "Status" = 'Draft'` on every version update, not only in the UI.
 - Signing stores the rendered document's SHA-256 (`DocumentHash`), the signer ids and the signed time; the stored PDF is the one whose hash matches.
 - Contract numbers come from a counter row per tenant (and project, if the owner wants), incremented in the signing transaction; never `MAX + 1` (`backend/data/concurrency.md`).
-- One live contract per unit: partial unique index `UnitId WHERE "Status" IN ('PendingSignature','Signed','Amended')`.
+- One live contract per unit: partial unique index `(TenantId, UnitId) WHERE "Status" IN ('PendingSignature','Signed','Amended')`.
 
 ### Standard — adds
 
