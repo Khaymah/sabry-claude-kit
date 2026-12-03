@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- API limits have a per-tenant bucket next to the per-user one (default 20 requests/s sustained, burst 100; `429 TENANT_RATE_LIMITED` with `Retry-After`), so 50 users of one client cannot take the whole server.
+- API limits have a per-tenant bucket next to the per-user one (default 20 requests/s sustained, burst 100; `429 RATE_LIMITED` with `Retry-After`, as `backend/reliability/rate-limit.md`), so 50 users of one client cannot take the whole server.
 - Bulk features (import, campaign, bulk edit, re-index) never call `Boss.insert` with every item of a tenant: items go to a table, the queue sees only what the dispatcher releases.
 - Open long operations are capped per tenant and type (`backend/api/long-running-operations.md`, default 3), checked under the per-tenant advisory lock.
 - The application's database role has `statement_timeout` (default 15 s, `ALTER ROLE app SET statement_timeout = '15s'`); report and export jobs use their own role or `SET LOCAL` with a larger limit, and their queries carry the tenant filter on an index that starts with `TenantId`.
@@ -40,13 +40,13 @@
 | Case | Expected behaviour |
 |---|---|
 | Tenant A starts a 200,000-email campaign; tenant B sends one password-reset email a second later | B's email is a separate interactive job, and A's campaign holds at most 20 items in the shared queue; B's email starts within one dispatch tick, not after A's 200,000 |
-| 100 small tenants each add 10 items while A has 200,000 pending | Each dispatch serves up to 200 tenants by `LastServedAt`; every small tenant gets its 10 into flight in the first tick |
+| 100 small tenants each add 10 items while A has 200,000 pending | New tenants (`LastServedAt` NULL) come first and each tick claims up to 500 items: 50 small tenants in the first tick, the other 50 in the second (4 s); A keeps its 20 in flight |
 | A's month-end report runs a 90-second query on the primary | Cancelled at 15 s on the app role (`57014`) → job fails with `REPORT_TOO_SLOW`, moved to the report role on the replica; other tenants' requests unaffected |
 | 50 users of one tenant export at the same time | Per-tenant cap: 3 open exports, the rest `429 OPERATIONS_LIMIT` with `Retry-After`; other tenants still get their own 3 |
 | Attacker in tenant A adds `WorkItems` with tenant B's id through an import body | `TenantId` is set from the session on insert, never from the body; the dispatcher claims by the stored `TenantId`, so B is never charged or touched |
 | Dispatcher crashes after marking items `Queued`, before sending them | The sweeper returns them to `Pending` after 5 minutes; handlers claim `Queued → Running`, so a later duplicate send is a no-op |
-| Tenant deleted or suspended with pending items | The dispatcher skips suspended tenants; offboarding (`domains/saas/tenant-offboarding.md`) deletes their items |
-| Data at 100×: 10,000 tenants, 20M pending items, 5 workers | Dispatch reads `TenantQueues` by `("Queue", "LastServedAt")` and claims per tenant through index `("TenantId", "Queue", "Status", "Priority", "Id")`: at most 500 claimed rows per tick; `Done` items purged in batches |
+| Tenant deleted or suspended with pending items | Suspension deletes its `TenantQueues` rows (items stay `Pending`), so the dispatcher never reaches them; reactivation re-inserts them; offboarding (`domains/saas/tenant-offboarding.md`) deletes the items |
+| Data at 100×: 10,000 tenants, 20M pending items, 5 workers | Dispatch reads `TenantQueues` by index `("Queue", "LastServedAt" NULLS FIRST)`, skips tenants already at `PerTenant`, and claims through `("TenantId", "Queue", "Status", "Priority" DESC, "Id")` (matches the `ORDER BY`, no sort): at most 500 rows per tick; `Done` items purged in batches |
 | Twice / parallel: two dispatchers run at once (deploy overlap) | `FOR UPDATE SKIP LOCKED` gives each item to one of them; at worst a tenant briefly has up to 2× `PerTenant` in flight, never a duplicate item |
 
 ## Example — Standard, Bun + Drizzle + pg-boss
@@ -55,11 +55,11 @@
 export async function DispatchFair(Queue: string, PerTenant = 20, MaxItems = 500) {
   const Claimed = await db.transaction((Tx) => Tx.execute<{ Id: string; TenantId: string }>(sql`
     WITH Due AS (
-      SELECT Q."TenantId",
-        ${PerTenant} - (SELECT count(*) FROM "WorkItems" A
-          WHERE A."TenantId" = Q."TenantId" AND A."Queue" = Q."Queue" AND A."Status" IN ('Queued', 'Running')) AS "Free"
+      SELECT Q."TenantId", ${PerTenant} - F."InFlight" AS "Free"
       FROM "TenantQueues" Q
-      WHERE Q."Queue" = ${Queue}
+      CROSS JOIN LATERAL (SELECT count(*)::int AS "InFlight" FROM "WorkItems" A
+        WHERE A."TenantId" = Q."TenantId" AND A."Queue" = Q."Queue" AND A."Status" IN ('Queued', 'Running')) F
+      WHERE Q."Queue" = ${Queue} AND F."InFlight" < ${PerTenant}
         AND EXISTS (SELECT 1 FROM "WorkItems" P WHERE P."TenantId" = Q."TenantId" AND P."Queue" = Q."Queue" AND P."Status" = 'Pending')
       ORDER BY Q."LastServedAt" NULLS FIRST
       LIMIT 200
@@ -70,7 +70,7 @@ export async function DispatchFair(Queue: string, PerTenant = 20, MaxItems = 500
         SELECT "Id" FROM "WorkItems"
         WHERE "TenantId" = D."TenantId" AND "Queue" = ${Queue} AND "Status" = 'Pending'
         ORDER BY "Priority" DESC, "Id"
-        LIMIT GREATEST(D."Free", 0)
+        LIMIT D."Free"
         FOR UPDATE SKIP LOCKED
       ) W
       LIMIT ${MaxItems}
@@ -89,7 +89,7 @@ export async function DispatchFair(Queue: string, PerTenant = 20, MaxItems = 500
 }
 ```
 
-The in-flight count per tenant is bounded by `PerTenant`, so the correlated `count(*)` reads at most 20 index entries. `Boss.insert` runs after commit: a job that started before commit would find no `Queued` row. The handler starts with `UPDATE "WorkItems" SET "Status" = 'Running' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Queued' RETURNING` and exits when nothing comes back.
+The in-flight count per tenant is bounded by `PerTenant`, so the lateral `count(*)` reads about 20 index entries. Tenants already at their cap are filtered out before the `LIMIT 200`: ordering by `LastServedAt` alone let 200 saturated tenants (never stamped, so always first) fill the window and claim nothing (reproduced on PG16; this version claimed 500 items from 25 tenants). `Boss.insert` runs after commit: a job that started before commit would find no `Queued` row. The handler starts with `UPDATE "WorkItems" SET "Status" = 'Running' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Queued' RETURNING` and exits when nothing comes back.
 
 Other stacks: BullMQ Pro groups (per-group concurrency and round robin) where the project already pays for it; Laravel `RateLimited` job middleware keyed by tenant for the simple per-tenant cap.
 

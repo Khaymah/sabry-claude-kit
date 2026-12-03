@@ -11567,9 +11567,9 @@
   ],
   "backend/reliability/distributed-locks.md": [
     "distributed lock",
-    "advisory lock",
-    "pg_try_advisory_xact_lock",
+    "lease row",
     "lease expiry",
+    "lease token",
     "fencing token",
     "redis setnx lock",
     "lock stuck after crash",

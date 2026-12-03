@@ -26,7 +26,7 @@
 
 - Tolerances, written next to the check: JWT `clockTolerance: 30` (`security/jwt-pitfalls.md`); signed webhook timestamps 5 minutes old to 1 minute ahead (`security/incoming-webhook-verification.md`); TOTP ±1 step, never wider (`backend/auth/two-factor-totp.md`).
 - At startup and in `/ready`, the app compares its clock with `SELECT clock_timestamp()`: more than 2 s apart logs a warning and a metric; more than 30 s fails readiness, so a host with a broken clock takes no traffic (`quality/observability/health-checks.md`).
-- Offline or mobile clients: the server returns its time (the `Date` header) on every sync; the client stores `DeviceOffset` and sends both `ClientTime` and its corrected estimate; the server still writes `ReceivedAt = now()` (`mobile/offline-sync.md`).
+- Offline or mobile clients send each record's `ClientTime` (`ClientCreatedAt` in `mobile/offline-sync.md`) plus `ClientNow`, the device clock at the moment of the sync request; the server computes the device offset itself (`ClientNow − now()`), never accepts an offset from the body, and writes `ReceivedAt = now()`.
 - Presigned storage URLs are signed with the server clock; S3-compatible stores reject requests whose signing time is more than 15 minutes off (`RequestTimeTooSkewed`), so a skewed host breaks uploads before it breaks anything else (`backend/files/signed-urls-storage.md`).
 
 ### Advanced — adds
@@ -41,7 +41,7 @@
 | Server A is 90 s ahead of server B; A writes a reservation, B checks it | Both `ExpiresAt` and the check come from the database's `now()`; the reservation lasts exactly its 10 minutes on every server |
 | NTP steps the clock back 2 s during a request | Duration from `performance.now()` stays correct; a timeout computed from `Date.now()` would have fired late or gone negative |
 | Mobile device clock set to 2030 sends a record | Stored with `ClientTime = 2030-…` and `ReceivedAt = now()`; lists and reports use `ReceivedAt` (or the corrected time); a `ClientTime` more than 24 h ahead is flagged |
-| Attacker: an employee sets the phone back 20 minutes to check in "on time" | Check-in time is the server's `ReceivedAt` (or, offline, `ClientTime` corrected by the last known `DeviceOffset`, flagged when the gap is over 5 minutes); the device's own clock never decides lateness |
+| Attacker: an employee sets the phone back 20 minutes to check in "on time" | Online: `ClientNow` is 20 minutes behind too, so the corrected time equals receipt and `ReceivedAt` decides. Offline, with the clock moved back only for the check-in: the corrected time sits 20 minutes before receipt and is flagged (gap over 5 minutes); the device clock never decides lateness |
 | Attacker: client sends `SubmittedAt` one second before an offer closed | Ignored for the decision; server receive time after the close → `409 OFFER_EXPIRED`, unless the owner stated a grace period |
 | JWT issued by an auth server 20 s ahead of the API server | Accepted within `clockTolerance: 30`; 3 minutes ahead → rejected and the readiness skew metric points at the host |
 | Signed webhook timestamp 70 s in the future | `401` (outside the 1-minute future tolerance); repeated cases alert that our clock may be behind |
@@ -67,18 +67,17 @@ Health.get("/ready", async (c) => {
   return c.json({ Ready: true })
 })
 
-export async function RecordCheckIn(TenantId: string, EmployeeId: string, Body: { ClientTime: string; DeviceOffsetMs: number }) {
-  const ClientTime = new Date(Body.ClientTime)
-  const Corrected = new Date(ClientTime.getTime() - Body.DeviceOffsetMs)
+export async function RecordCheckIn(TenantId: string, EmployeeId: string, Body: { ClientTime: string; ClientNow: string }) {
+  const Corrected = sql`(${Body.ClientTime}::timestamptz - (${Body.ClientNow}::timestamptz - now()))`
   const [Row] = await db.insert(CheckIns).values({
-    TenantId, EmployeeId, ClientTime, CorrectedTime: Corrected, ReceivedAt: sql`now()`,
-    Flagged: sql`abs(extract(epoch from (now() - ${Corrected.toISOString()}::timestamptz))) > 300`,
+    TenantId, EmployeeId, ClientTime: new Date(Body.ClientTime), CorrectedTime: Corrected, ReceivedAt: sql`now()`,
+    Flagged: sql`abs(extract(epoch from (now() - ${Corrected}))) > 300`,
   }).returning({ Id: CheckIns.Id, ReceivedAt: CheckIns.ReceivedAt })
   return Row
 }
 ```
 
-`Body` is validated at the edge (`ClientTime` an ISO instant within 7 days back and 1 day ahead, `DeviceOffsetMs` an integer within ±1 day) → otherwise `400 VALIDATION_FAILED`. An online check-in that arrives within seconds is judged by `ReceivedAt`; an offline one synced later keeps its corrected time and the flag for a manager's review. The midpoint of the two `Date.now()` calls removes most of the query's round-trip from the skew estimate.
+`Body` is validated at the edge (both ISO instants with an offset, `ClientTime` at most 7 days before `ClientNow` and not after it; a phone set to 2030 still passes, the offset absorbs it) → otherwise `400 VALIDATION_FAILED`. The strings go to SQL as `::timestamptz` parameters, never as JS `Date` objects inside `sql` (the postgres driver rejects those). An online check-in that arrives within seconds is judged by `ReceivedAt`; an offline one synced later keeps its corrected time and the flag for a manager's review. The midpoint of the two `Date.now()` calls removes most of the query's round-trip from the skew estimate.
 
 Other stacks: `chronyc tracking` shows the host offset; Java/.NET use `System.nanoTime` / `Stopwatch` for durations.
 
@@ -87,7 +86,7 @@ Other stacks: `chronyc tracking` shows the host offset; Java/.NET use `System.na
 - [ ] `[M]` `timedatectl` on every host: `System clock synchronized: yes`, `Time zone: UTC`.
 - [ ] `[M]` `grep -rn "Date.now()" src/` shows no expiry or lease comparison against a stored timestamp; durations use `performance.now()`.
 - [ ] `[S]` With a fake clock offset of 60 s injected in the app, `/ready` reports the skew and reservations still expire on time.
-- [ ] `[S]` A check-in with `ClientTime` 20 minutes behind the corrected time is flagged.
+- [ ] `[S]` A check-in recorded offline 20 minutes before its sync is flagged; one sent live from a phone set 20 minutes back is not, and carries the receipt time.
 - [ ] `[A]` Stopping time sync on a test host raises the offset alert.
 
 ## Pitfalls

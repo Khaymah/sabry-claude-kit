@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Products sold through retailers need GTINs assigned by GS1 (Egypt: GS1 Egypt, prefix `622`, by membership); never invent numbers in a GS1 company range we were not given.
-- Internal shelf and warehouse codes use restricted-circulation EAN-13: `20` + a 10-digit number from `NextNumber(Tx, TenantId, "Barcode", Year)` (`backend/data/ids-and-numbers.md`) + check digit; valid only inside the business, unique per tenant (`UNIQUE ("TenantId", "Code")` on the barcodes table).
+- Internal shelf and warehouse codes use restricted-circulation EAN-13: `20` + two-digit year + 8-digit sequence from `NextNumber(Tx, TenantId, "Barcode", Year)` (`backend/data/ids-and-numbers.md`) + check digit; valid only inside the business, unique per tenant (`UNIQUE ("TenantId", "Code")` on `VariantBarcodes`, `domains/inventory/barcode-labels.md`). The prefix must be one the store's scales do not use for weighed items (scales often use `21`–`29`); change it per tenant when they clash.
 - Weighed items (price or weight inside a `2x` code) follow the layout configured on the store's scales; confirm the layout with the scale vendor before parsing or printing them.
 - Size: EAN-13 nominal 37.29 × 25.93 mm (allowed roughly 80–200%); QR at least 2 cm wide for phones at arm's length; thermal labels (203 or 300 dpi) use a module width that is a whole number of printer dots, never a scaled image.
 - Error correction `M` by default; `H` when a logo covers the centre, tested with real phones before printing.
@@ -49,7 +49,7 @@
 | Scanner in front of a PC with the Arabic keyboard layout sends `٦٢٢١٢٣…` or Arabic letters, plus a trailing Enter | Input trimmed, Arabic-Indic digits mapped to ASCII; Arabic letters in a code field → `422 UNKNOWN_BARCODE` with a hint to set the scanner to send key codes for US layout |
 | Barcode PNG scaled to fit a 203 dpi thermal label | Bars blur and scans fail; the label uses an integer dot width per module or the printer's native barcode command |
 | Logo pasted over a QR at error correction `M` | Unreadable on some phones; regenerated at `H` with the logo under ~20% of the area and tested |
-| The same internal number generated for two items | Impossible from `NextNumber`; an imported duplicate hits `UNIQUE ("TenantId", "Code")` → `409 BARCODE_TAKEN` |
+| The same internal number generated for two items | Impossible from `NextNumber`; an imported duplicate hits `UNIQUE ("TenantId", "Code")` on `VariantBarcodes` → `409 BARCODE_TAKEN` |
 | Data at 100×: 50,000 shelf labels for a new branch | One job, chunks of 1,000, cached SVGs, one PDF per chunk in storage; rendering ~1 ms per code; no request renders more than one code |
 | Twice / parallel: the same label image requested twice at once | Deterministic output for the same value; the second is served from the cache or rebuilt identically; `ETag` from the content hash |
 
@@ -90,7 +90,7 @@ export async function NewInternalBarcode(Tx: TTx, TenantId: string, Year: number
 }
 ```
 
-`NewInternalBarcode` runs last in the transaction that creates the variant (as `DocumentCounters` requires) and inserts the code into the barcodes table in the same transaction. The year inside the number keeps the per-year counter from repeating codes across years. `qrcode.toString` returns a promise without a callback; `bwip-js` `toSVG` is synchronous. Ticket QRs that must verify offline add the HMAC described in `domains/booking/events-ticketing-seats.md`.
+`NewInternalBarcode` runs last in the transaction that creates the variant (as `DocumentCounters` requires) and inserts the code into the barcodes table in the same transaction. The year inside the number keeps the per-year counter from repeating codes across years. `qrcode.toString` returns a promise without a callback; `bwip-js` `toSVG` is synchronous (run with qrcode 1.5.4 and bwip-js 4.11.4: both return SVG strings, and bwip-js itself also rejects a wrong EAN-13 check digit). Ticket QRs that must verify offline add the HMAC described in `domains/booking/events-ticketing-seats.md`.
 
 Other stacks: Python `segno` / `python-barcode`; .NET `ZXing.Net`; browsers can render the same SVG from the validated value with `qrcode` in the client when no server image is needed.
 

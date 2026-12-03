@@ -1,8 +1,8 @@
 # Distributed locks
 
 - **Situation:** "only one sync per integration at a time", two servers must not run the same thing at once, a "Sync now" button pressed twice, a lock that stayed held after a crash, Redis `SETNX` locks, advisory locks through PgBouncer, a process that paused and woke up still thinking it held the lock.
-- **Skip when:** the rule fits an atomic conditional `UPDATE … RETURNING` or a unique index (`backend/data/concurrency.md`): that is always better than a lock. One schedule that must not overlap: a queue with a policy (`backend/workflows/scheduled-jobs.md`). One long-lived process for the whole cluster: `backend/reliability/single-runner-leader.md`.
-- **Decision:** work that fits in one short database transaction takes `pg_try_advisory_xact_lock(hashtextextended(<TenantId>:<Name>, 0))` inside that transaction; work that spans network calls or minutes takes a `Leases` row with an expiry computed from the database clock and an increasing `Token`, renews it while it runs, and re-checks the token with `FOR SHARE` in the same transaction as every write it protects. Names and lifetimes are defaults when the project has none; the project's existing lock helper wins. Tenant-scoped lock names built from server-loaded ids, and the token check before protected writes, are absolute.
+- **Skip when:** the rule fits an atomic conditional `UPDATE … RETURNING` or a unique index (`backend/data/concurrency.md`): that is always better than a lock. One schedule that must not overlap: a queue with a policy (`backend/workflows/scheduled-jobs.md`). One long-lived process for the whole cluster: `backend/reliability/single-runner-leader.md`. Advisory-lock keys, namespaces and helpers: `backend/data/advisory-locks.md` (this file adds leases).
+- **Decision:** work that fits in one short database transaction takes a transaction-scoped advisory lock with `TryLock(Tx, LockNs.<Name>, TenantId, Resource)` from `backend/data/advisory-locks.md`; work that spans network calls or minutes takes a `Leases` row with an expiry computed from the database clock and an increasing `Token`, renews it while it runs, and re-checks the token with `FOR SHARE` in the same transaction as every write it protects; busy is `409 OPERATION_IN_PROGRESS`. Names and lifetimes are defaults when the project has none; the project's existing lock helper wins. Tenant-scoped lock names built from server-loaded ids, and the token check before protected writes, are absolute.
 
 ## Levels
 
@@ -18,16 +18,16 @@
 
 - Prefer no lock: a conditional update, a unique index or `SELECT … FOR UPDATE` on the row itself decides most races.
 - Advisory locks are transaction-scoped (`pg_try_advisory_xact_lock`); never the session form (`pg_advisory_lock`) on a pooled connection: it stays held on a connection another request reuses, and through PgBouncer in transaction mode it lands on a random server connection.
-- The key is `hashtextextended('<TenantId>:<Name>', 0)` (64-bit); `<Name>` is a constant plus ids the server loaded through the tenant filter, never a raw client string.
+- The key is the two-part key of `backend/data/advisory-locks.md` (a `LockNs` number plus `hashtext('<TenantId>:<Resource>')`); `<Resource>` is ids the server loaded through the tenant filter, never a raw client string.
 - No network call, sleep or provider request while a transaction holds an advisory lock: the transaction and its connection stay open for the whole wait.
-- `try` form by default: a busy lock answers at once (`409 <THING>_RUNNING` for a user action, a log line and exit for a job); a blocking lock in a request runs under `SET LOCAL lock_timeout = '2s'`.
+- `try` form by default: a busy lock answers at once (`409 OPERATION_IN_PROGRESS` for a user action, a log line and exit for a job); a blocking lock in a request runs under `SET LOCAL lock_timeout = '2s'`.
 
 ### Standard — adds
 
 - `Leases(TenantId, Name, Owner, Token, ExpiresAt)`, primary key `(TenantId, Name)`; platform-wide leases use a fixed `PlatformTenantId` (the all-zero uuid), not `NULL`.
 - Acquire is one `INSERT … ON CONFLICT DO UPDATE … WHERE "ExpiresAt" < now() RETURNING "Token"`: the token increases on every new holder; no row back means busy.
 - Expiry and renewal use the database's `now()`, never the app clock (`backend/reliability/clock-skew.md`). Default lifetime 30 s, renewed every 10 s; a failed renewal stops the work at the next step.
-- Every write the lease protects runs in a transaction that first runs `SELECT 1 FROM "Leases" WHERE … AND "Token" = $t AND "ExpiresAt" > now() FOR SHARE`; no row → `LEASE_LOST`, roll back. A new holder's acquire waits for that transaction, so an old holder can never write after losing the lease.
+- Every write the lease protects runs in a transaction whose first statement is `SELECT 1 FROM "Leases" WHERE … AND "Token" = $t AND "ExpiresAt" > now() FOR SHARE`; no row → `LEASE_LOST`, roll back. A new holder's acquire waits for that transaction, so an old holder can never write after losing the lease.
 - External calls made under a lease carry an idempotency key derived from the work item, not from the token, so a takeover repeats them harmlessly.
 - Release sets `"ExpiresAt" = now()` for the matching `Owner` and `Token`; never `DELETE` the row, or the next token restarts at 1 and older holders pass the check.
 
@@ -40,7 +40,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| "Sync now" pressed twice, or two instances start the same sync | One `AcquireLease` gets a token; the other gets no row and answers `409 SYNC_RUNNING` (job: logs and exits) |
+| "Sync now" pressed twice, or two instances start the same sync | One `AcquireLease` gets a token; the other gets no row and answers `409 OPERATION_IN_PROGRESS` (job: logs and exits) |
 | Holder's VM pauses 60 s with a 30 s lease; another worker takes token 8; the old one wakes with token 7 | Its next protected write finds no lease row with token 7, throws `LEASE_LOST` and rolls back; nothing it computed is written |
 | Process crashes while holding a lease | No release runs; the lease expires after 30 s and the next acquire takes over with a higher token |
 | Process crashes inside a transaction holding an advisory lock | The connection closes, the transaction rolls back, the lock is gone at once |
@@ -50,7 +50,7 @@
 | Lock name built from a 10,000-character query parameter | Never: names are built from validated ids (uuid) and constants; the parameter fails validation with `400 VALIDATION_FAILED` |
 | One transaction takes 20,000 advisory locks (one per order) | Fails with `out of shared memory` (locks share the lock table); lock the rows with `FOR UPDATE` in id order, or take one coarse lock |
 | Data at 100×: 10,000 tenants each running an hourly sync under a lease | 10,000 lease rows, every acquire, renew and check is a primary-key statement; renewals every 10 s ≈ 1,000 tiny updates/s at peak, so lifetimes grow to 60 s with renewal every 20 s if that load matters |
-| Twice / parallel: two acquires for an expired lease in the same millisecond | The second waits on the first's row lock, re-checks `"ExpiresAt" < now()` against the new row, updates nothing and returns no token |
+| Twice / parallel: two acquires for an expired lease in the same millisecond | The second waits on the first's row lock, re-checks `"ExpiresAt" < now()` against the new row, updates nothing and returns no token (three parallel acquires on PG16: one token) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,11 +62,6 @@ export const Leases = pgTable("Leases", {
   Token: bigint("Token", { mode: "number" }).notNull(),
   ExpiresAt: timestamp("ExpiresAt", { withTimezone: true }).notNull(),
 }, (T) => [primaryKey({ columns: [T.TenantId, T.Name] })])
-
-export async function TryXactLock(Tx: TTx, TenantId: string, Name: string) {
-  const [Row] = await Tx.execute<{ Ok: boolean }>(sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`${TenantId}:${Name}`}, 0)) AS "Ok"`)
-  return Row.Ok
-}
 
 export async function AcquireLease(TenantId: string, Name: string, Owner: string, Seconds = 30) {
   const Rows = await db.execute<{ Token: string }>(sql`
@@ -100,7 +95,7 @@ export const ReleaseLease = (L: TLease) => db.execute(sql`
   WHERE "TenantId" = ${L.TenantId} AND "Name" = ${L.Name} AND "Owner" = ${L.Owner} AND "Token" = ${L.Token}`)
 ```
 
-A sync acquires `Sync:<IntegrationId>`, renews from a timer every 10 s, and wraps each page of results in `db.transaction(async (Tx) => { await AssertLease(Tx, L); … })`. `Owner` is `<hostname>:<pid>:<random>` for logs only; the token is what the check trusts.
+A sync acquires `Sync:<IntegrationId>`, renews from a timer every 10 s, and wraps each page of results in `db.transaction(async (Tx) => { await AssertLease(Tx, L); … })`. `Owner` is `<hostname>:<pid>:<random>` for logs only; the token is what the check trusts. Run on PG16: an acquire for an expired lease waited for the old holder's `FOR SHARE` transaction to commit, then took the next token.
 
 Other stacks: Laravel `Cache::lock()` (owner token, release only by the owner) plus a token check before writes; Python `pg_try_advisory_xact_lock` the same way.
 
@@ -121,4 +116,4 @@ Other stacks: Laravel `Cache::lock()` (owner token, release only by the owner) p
 
 ## Related
 
-`backend/data/concurrency.md` · `backend/reliability/single-runner-leader.md` · `backend/reliability/clock-skew.md` · `backend/reliability/idempotency.md` · `quality/performance/connection-pooling.md`
+`backend/data/concurrency.md` · `backend/data/advisory-locks.md` · `backend/reliability/single-runner-leader.md` · `backend/reliability/clock-skew.md` · `backend/reliability/idempotency.md` · `quality/performance/connection-pooling.md`

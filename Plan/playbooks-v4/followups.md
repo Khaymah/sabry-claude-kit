@@ -166,3 +166,15 @@
 - (rv:pract) quality/TRAPS.md candidate: license-checker 25.0.1 --onlyAllow substring match passes '(MIT AND GPL-3.0)' and non-SPDX strings reported as 'MIT*'; systemd Restart=on-failure does not restart after SIGTERM
 - (rv:pract) OWNER: Confirm defaults: coverage Sun-Thu 09:00-18:00 Cairo, response S1 1 h / S2 4 h / S3 2 working days, out-of-hours 1.5x weekdays and 2x Fri/Sat/holidays, retainer 8-16 h with one-month rollover, 60-day warranty from sign-off, 14-day quote validity, change bucket 10% of build hours, deposit 30-50% of first milestone (solo-on-call, maintenance-contracts-sla, estimation, change-requests, project-kickoff, client-handover)
 - (rv:pract) OWNER: Lawyer: GPL libraries in App Store apps, AGPL/SSPL in client SaaS, and the IP-assignment/pre-existing-components contract wording (open-source-licences)
+- (rv:reliab) backend/data/advisory-locks.md: its leader election (session lock on a reserved connection) should point to backend/reliability/single-runner-leader.md for leaders whose writes need fencing; its Skip-when lease pointer could also name distributed-locks.md Leases
+- (rv:reliab) security/security-events.md: LogSecurityEvent needs a job-side entry point (no Hono Context) and TSecurityEvent lacks File.Infected (used by virus-scanning.md)
+- (rv:reliab) security/incoming-webhook-verification.md: receiver insert should store Payload (and Attempts/Outcome columns) that inbox-exactly-once-consumers.md adds to ProcessedWebhooks (followup 'Inbox reuses ProcessedWebhooks')
+- (rv:reliab) backend/api/long-running-operations.md: Operations row lacks the Cursor jsonb column that long-jobs-progress-resume.md adds
+- (rv:reliab) Stacks/Database.md SystemSettings has no Version column while security/secrets.md edge row uses a 'Version check' on settings; kill-switches/maintenance now use UpdatedAt
+- (rv:reliab) backend/reliability/rate-limit.md: add the per-tenant bucket that tenant-fairness requires (same 429 RATE_LIMITED)
+- (rv:reliab) Three tenant-transaction helpers exist (InTenant in multi-tenancy.md, WithTenant in connection-pooling.md and row-level-security-postgres.md): unify
+- (rv:reliab) mobile/offline-sync.md: adopt ClientNow sent at sync with server-computed offset (clock-skew.md) next to ClientCreatedAt
+- (rv:reliab) routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' now belong to backend/data/advisory-locks.md
+- (rv:reliab) OWNER: barcode-qr-generation.md: which EAN-13 prefix (20-29) the store's scales use, so internal codes avoid it (default 20)
+- (rv:reliab) OWNER: maintenance-mode.md: default maintenance window 02:00-05:00 Cairo
+- (rv:reliab) OWNER: inbox-exactly-once-consumers.md: retention 30 days must exceed each provider's redelivery window (confirm per provider)

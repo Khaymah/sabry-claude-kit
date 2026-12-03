@@ -30,7 +30,7 @@
 - Dates in the template's declared format only (`yyyy-mm-dd` default); `03/04/2026` without a declared format → error, never a guess; two-digit years rejected.
 - Booleans from an allow-list (`true/false`, `1/0`, `yes/no`, `نعم/لا`); anything else is a row error.
 - Empty cell means "not provided": on update imports the field is left unchanged; clearing needs the template's explicit token (default `-`), so a blank column never wipes data.
-- Line endings `\r\n`, `\n` and lone `\r` all accepted; empty and whitespace-only records skipped and not counted.
+- Line endings `\r\n`, `\n` and lone `\r` all accepted; empty and whitespace-only records are skipped but still counted, because Excel shows them as rows and the error row numbers must match.
 - Writing CSV for Excel: UTF-8 with BOM, every text cell quoted with `""` doubling, `\r\n` record endings, formula escaping (`SafeCell` in `backend/files/import-export.md`), no `sep=` first line (Excel then ignores the BOM and Arabic breaks); users whose Excel uses `,` as decimal get `;` as delimiter by choice.
 
 ### Advanced — adds
@@ -70,22 +70,20 @@ export function DecodeCsv(Bytes: Buffer) {
   }
 }
 
-export function DetectDelimiter(Text: string) {
+export function DetectDelimiter(Text: string, ExpectedColumns: number) {
   const End = Text.search(/\r\n|\n|\r/)
   const Header = End === -1 ? Text : Text.slice(0, End)
   const Count = (D: string) => Header.replace(/"[^"]*"/g, "").split(D).length - 1
   const [Best] = [",", ";", "\t", "|"].map((D) => [D, Count(D)] as const).sort((A, B) => B[1] - A[1])
-  if (Best[1] === 0) throw new AppError("CSV_DELIMITER_UNKNOWN", 400)
+  if (Best[1] === 0 && ExpectedColumns > 1) throw new AppError("CSV_DELIMITER_UNKNOWN", 400)
   return Best[0]
 }
 
 export function CsvRecords(Text: string, Aliases: Record<string, string>, Required: string[]) {
   return parse(Text, {
-    delimiter: DetectDelimiter(Text),
+    delimiter: DetectDelimiter(Text, Required.length),
     bom: true,
     relax_column_count: true,
-    skip_empty_lines: true,
-    skip_records_with_empty_values: true,
     max_record_size: 64_000,
     info: true,
     columns: (Headers: string[]) => {
@@ -101,7 +99,7 @@ export function CsvRecords(Text: string, Aliases: Record<string, string>, Requir
 }
 ```
 
-Each yielded item is `{ record, info }`. The loop counts records itself (Excel row = count + 1 for the header), and with `relax_column_count` an inconsistent record arrives with `info.error` set, which becomes the row error `CSV_COLUMN_COUNT`. Files above the in-memory cap (default 20 MB) stream instead: sniff the encoding on the first 64 KB, then pipe `iconv.decodeStream(Encoding)` into `parse` (`backend/files/import-export.md`). Aliases map `NameKeyV2(alias)` to the field name.
+Each yielded item is `{ record, info }`; the Excel row is `info.records + 1` (header = row 1). The loop first skips a record whose values are all blank (an empty line arrives as one empty field), then turns `info.error` (`CSV_RECORD_INCONSISTENT_COLUMNS`, set under `relax_column_count`) into the row error `CSV_COLUMN_COUNT`. No `skip_empty_lines`: skipped lines are not counted in `info.records`, so row numbers would drift from Excel. Checked with csv-parse 7.0.3: `false` in the returned header array drops that column, an error thrown in `columns` reaches the caller unchanged, and a quoted line break stays one record. Files above the in-memory cap (default 20 MB) stream instead: sniff the encoding on the first 64 KB, then pipe `iconv.decodeStream(Encoding)` into `parse` (`backend/files/import-export.md`). Aliases map `NameKeyV2(alias)` to the field name.
 
 Other stacks: Python `csv` module with `newline=""` and an explicit dialect; .NET `CsvHelper` with `BadDataFound` and `MissingFieldFound` handlers.
 

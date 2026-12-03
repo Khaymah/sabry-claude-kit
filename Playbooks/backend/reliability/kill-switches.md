@@ -17,9 +17,9 @@
 ### Minimum — always, never cut
 
 - The check sits where the effect happens: the SMS adapter checks `Kill.Sms` before every send, whatever code path called it; a switch only in the UI or one route leaves the jobs sending.
-- Keys are constants in code (`TKillKey`); an unknown key is a type error, and every key exists as a row created by a migration with `On = false`.
+- Keys are constants in code (`TKillKey`) that pass the `SystemSettings` key check (`Kill.Sms`, `Kill.Payments.Paymob`: dot-separated, PascalCase); an unknown key is a type error, and every key exists as a row created by a migration with `On = false`.
 - Changes are made by staff with `System.KillSwitch` permission only, require a `Reason`, and write an audit row (`backend/data/audit-log.md`); tenants never see or change platform switches.
-- A paused queue keeps its jobs: workers stop taking them and resume from where they were; a paused request path answers `503 FEATURE_PAUSED` with `Retry-After` (or a stated fallback such as "pay by another method"); nothing is marked failed or deleted because of a switch.
+- A paused queue keeps its jobs: the queue is paused (pg-boss `pauseQueue`), fetches return nothing, and `resumeQueue` continues from where it was; a paused request path answers `503 FEATURE_PAUSED` with `Retry-After` (or a stated fallback such as "pay by another method"); nothing is marked failed or deleted because of a switch.
 - Incoming webhooks keep being verified and recorded while their processing is paused (`backend/reliability/inbox-exactly-once-consumers.md`); never answer a provider `200` without recording the event.
 
 ### Standard — adds
@@ -32,14 +32,14 @@
 
 ### Advanced — adds
 
-- Scoped switches (`Kill.Sms.Tenant:<TenantId>`) for one runaway tenant, checked after the global one.
+- Scoped switches for one runaway tenant: the switch's value carries `Tenants: [<TenantId>…]`, checked at the adapter after the global flag; a job blocked by a scoped switch re-schedules itself 5 minutes later instead of failing.
 - A circuit breaker (`quality/reliability/timeouts-retries.md`) may trip a switch automatically on error rate; only a person turns it back off.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| `Kill.Sms` turned on while 40,000 campaign SMS are queued | Every instance stops consuming the SMS queues within ~1 s (`NOTIFY`) or 5 s at most; jobs stay queued; turning it off resumes them, none lost or sent twice |
+| `Kill.Sms` turned on while 40,000 campaign SMS are queued | The first instance to reload (~1 s after `NOTIFY`, 5 s at most) pauses the SMS queues for all; jobs stay queued; turning it off resumes them, none lost or sent twice |
 | An OTP requested while `Kill.Sms` is on | The OTP route answers `503 FEATURE_PAUSED` with `Retry-After: 300`, or offers the email channel when the project has one; the stale OTP job never sends later (`NotAfter`, `backend/reliability/job-priorities.md`) |
 | Switch flipped during an in-flight provider call | The call completes and is recorded; the next call is blocked |
 | Database unreachable when an instance reloads | Last known values stay; an instance starting with no values is not ready (`/ready` fails), so it takes no traffic with switches unknown |
@@ -47,57 +47,60 @@
 | `Kill.Payments.Paymob` on during checkout | Checkout shows other enabled methods; with none left, `503 FEATURE_PAUSED`; payment webhooks for earlier payments are still recorded and processed after resume |
 | A switch left on for 9 days after an incident | Daily reminder to the owner from day 2; the admin screen shows "on for 9 days" |
 | Data at 100×: 20 instances, 50 switches, checked on every send at 2,000 sends/s | In-memory lookup per check; one reload query of 50 rows per instance per 5 s; no query per send |
-| Twice / parallel: two staff flip the same switch at once | `Version` on the row: the second save gets `409 EDIT_CONFLICT` with the current state; both attempts audited |
+| Twice / parallel: two staff flip the same switch at once | The save is conditional on the `UpdatedAt` each operator loaded: the second gets `409 EDIT_CONFLICT` with the current state; both attempts audited |
 
 ## Example — Standard, Bun + Hono + pg-boss
 
 ```ts
-const Kills = new Map<TKillKey, boolean>()
+const Kills = new Map<TKillKey, TKillValue>()
+let Reloading = Promise.resolve()
 
-export async function ReloadKills() {
+async function ReloadKills() {
   const Rows = await db.select({ Key: SystemSettings.Key, Value: SystemSettings.Value }).from(SystemSettings).where(like(SystemSettings.Key, "Kill.%"))
-  for (const R of Rows) Kills.set(R.Key as TKillKey, KillValue.parse(R.Value).On)
+  for (const R of Rows) Kills.set(R.Key as TKillKey, KillValue.parse(R.Value))
   await ApplyQueueKills()
 }
 
-export const IsKilled = (Key: TKillKey) => Kills.get(Key) === true
+const Reload = () => (Reloading = Reloading.then(ReloadKills).catch((Err) => Logger.error({ Code: PgCode(Err) ?? (Err as Error).name }, "kill switch reload failed")))
+
+export const IsKilled = (Key: TKillKey, TenantId?: string) => {
+  const V = Kills.get(Key)
+  return V?.On === true || (TenantId !== undefined && V?.Tenants?.includes(TenantId) === true)
+}
 
 export async function StartKillSwitches() {
   await ReloadKills()
-  await PgClient.listen("system_settings", () => void ReloadKills().catch((Err) => Logger.error({ Err }, "kill switch reload failed")))
-  setInterval(() => void ReloadKills().catch((Err) => Logger.error({ Err }, "kill switch reload failed")), 5_000)
+  await PgClient.listen("system_settings", () => void Reload())
+  setInterval(() => void Reload(), 5_000)
 }
 
 const QueueKills: [string, TKillKey][] = [["Bulk.Campaign.Sms", "Kill.Sms"], ["Critical.Sms.Otp", "Kill.Sms"]]
-const Consuming = new Set<string>()
+const Applied = new Map<string, boolean>()
 
 async function ApplyQueueKills() {
   for (const [Queue, Key] of QueueKills) {
-    if (IsKilled(Key) && Consuming.has(Queue)) {
-      await Boss.offWork(Queue)
-      Consuming.delete(Queue)
-    } else if (!IsKilled(Key) && !Consuming.has(Queue)) {
-      await StartWorker(Queue)
-      Consuming.add(Queue)
-    }
+    const Paused = IsKilled(Key)
+    if (Applied.get(Queue) === Paused) continue
+    await (Paused ? Boss.pauseQueue(Queue) : Boss.resumeQueue(Queue))
+    Applied.set(Queue, Paused)
   }
 }
 
-export const NotKilled = (Key: TKillKey) => createMiddleware(async (c, Next) => {
-  if (IsKilled(Key)) {
+export const NotKilled = (Key: TKillKey) => createMiddleware<AppEnv>(async (c, Next) => {
+  if (IsKilled(Key, c.get("User")?.TenantId)) {
     c.header("Retry-After", "300")
     throw new AppError("FEATURE_PAUSED", 503)
   }
   await Next()
 })
 
-export async function SendSms(To: string, Body: string, IdempotencyKey: string) {
-  if (IsKilled("Kill.Sms")) throw new AppError("PROVIDER_PAUSED", 503)
+export async function SendSms(TenantId: string, To: string, Body: string, IdempotencyKey: string) {
+  if (IsKilled("Kill.Sms", TenantId)) throw new AppError("FEATURE_PAUSED", 503)
   return SmsProvider.Send({ To, Body, IdempotencyKey })
 }
 ```
 
-The admin update writes the row, the audit row and `SELECT pg_notify('system_settings', ${Key})` in one transaction, so instances reload only after commit. `PgClient` is the raw `postgres` client under Drizzle (`listen` needs a dedicated connection, which postgres.js opens itself). The adapter check is the last line of defence for any path that bypassed the queue gate. Check `offWork`'s signature on the installed pg-boss major.
+The admin update writes the row (conditional on the `UpdatedAt` the operator loaded), the audit row and `SELECT pg_notify('system_settings', ${Key})` in one transaction, so instances reload only after commit. `PgClient` is the raw `postgres` client under Drizzle (`listen` needs a dedicated connection, which postgres.js opens itself). Reloads run one at a time (`Reloading` chain), so a `NOTIFY` and the timer never apply the same change twice. `pauseQueue` / `resumeQueue` store the paused state on the pg-boss queue row and every instance's next fetch reads it (checked against pg-boss 12.40.1; check your version has them). The adapter check is the last line of defence for any path that bypassed the queue gate.
 
 Other stacks: Unleash or LaunchDarkly "kill switch" flags read server-side, with the same rule that pausing defers work; Laravel `Queue::pause` (where the queue driver supports it) plus a config row.
 

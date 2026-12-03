@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Define the set once at the start and store it: filter plus an upper bound (`UpTo` = the largest `Id` at start), so rows created during the run do not stretch it forever.
+- Define the set once at the start and store it: filter plus an upper bound (`UpTo` = the largest `Id` at start, read with `ORDER BY "Id" DESC LIMIT 1`: PostgreSQL has no `max(uuid)`), so rows created during the run do not stretch it forever. This needs time-ordered ids (UUIDv7, identity); with random v4 ids store `StartedAt` and filter `"CreatedAt" <= StartedAt` instead.
 - Walk it by keyset (`"Id" > Cursor ORDER BY "Id" LIMIT 500`), never `OFFSET`: rows deleted or inserted mid-run would skip or repeat items.
 - One chunk = one transaction: lock the `Operations` row (`FOR UPDATE`), do the chunk's writes in set-based statements, write the new `Cursor` and `Processed`, commit. A cursor stored in memory or committed separately repeats or skips a chunk after a crash.
 - Every chunk's queries carry the tenant from the operation row, and the job sets the tenant context (RLS) per transaction.
@@ -41,13 +41,13 @@
 |---|---|
 | Deploy sends `SIGTERM` while chunk 812 is running | The chunk's transaction rolls back or commits whole; the worker exits; the sweeper or the queue's retry continues at chunk 812, and every product gets the increase exactly once |
 | Invoice-email job: the chunk committed, then the email job died after the provider accepted the message | The chunk is never rerun (cursor committed); the email job retries with the same `<OperationId>:<ItemId>` key sent to the provider as its idempotency key, so one email |
-| 3,000 products created during a 40-minute reprice | `Id > UpTo` → not touched; the summary states the cut-off |
+| 3,000 products created during a 40-minute reprice | `Id > UpTo` (UUIDv7 ids) → not touched; the summary states the cut-off |
 | A product deleted mid-run | Not returned by the next chunk's query; nothing fails |
 | One item always throws (bad data) | Recorded in `OperationErrors` with its code; the loop continues; the item is not retried forever |
 | User cancels at 63% | The next chunk sees `Cancelling`, sets `Cancelled` with `Processed` at 63% of `Total`; committed changes stay and are listed |
 | Attacker: cancel or read progress of another tenant's operation | `404 OPERATION_NOT_FOUND` from the tenant- and actor-scoped routes; the job itself only reads the operation by `(TenantId, Id)` |
 | The queue expires a job that ran 20 minutes | Never reached: each run stops after its 5-minute budget and continues in a new job |
-| Data at 100×: 5M products, chunks of 500 | 10,000 chunks walked on the primary-key index, each a bounded `UPDATE … WHERE "Id" IN (…)`; memory flat; a continuation every 5 minutes; progress writes per chunk, not per item |
+| Data at 100×: 5M products, chunks of 500 | 10,000 chunks walked on index `("TenantId", "CategoryId", "Id")` (the primary key alone would scan other tenants' rows), each a bounded `UPDATE … WHERE "Id" IN (…)`; memory flat; a continuation every 5 minutes; progress writes per chunk, not per item |
 | Twice / parallel: the continuation and a sweeper re-enqueue run at the same time | Both lock the `Operations` row per chunk; the second waits, then reads the advanced `Cursor`, so no chunk runs twice |
 
 ## Example — Standard, Bun + Drizzle
@@ -59,7 +59,7 @@ const BudgetMs = 5 * 60_000
 export async function RunReprice(OperationId: string, TenantId: string) {
   const Started = performance.now()
   for (;;) {
-    const Step = await WithTenant(TenantId, async (Tx) => {
+    const Step = await InTenant(TenantId, async (Tx) => {
       const [Op] = await Tx.select().from(Operations)
         .where(and(eq(Operations.TenantId, TenantId), eq(Operations.Id, OperationId), inArray(Operations.Status, ["Running", "Cancelling"])))
         .for("update")
@@ -96,7 +96,7 @@ export async function RunReprice(OperationId: string, TenantId: string) {
 }
 ```
 
-The first run (after `ClaimOperation` moves `Queued → Running`) stores `Cursor = { LastId: <nil uuid>, UpTo: <max Id at start>, Chunk: 0 }`. Ids sort as text the same way PostgreSQL compares uuids (lowercase hex), so `sort().at(-1)` is the chunk's largest id. Each chunk is its own transaction, so `now()` is fresh per heartbeat; in one long transaction it would stay at the start time (`clock_timestamp()` there).
+`Cursor jsonb` is a column this file adds to the `Operations` row of `backend/api/long-running-operations.md`; `InTenant` is the tenant transaction of `backend/data/multi-tenancy.md`. The first run (after `ClaimOperation` moves `Queued → Running`) stores `Cursor = { LastId: <nil uuid>, UpTo: <largest Id at start>, Chunk: 0 }`; a continuation job calls `RunReprice` directly, since the row is already `Running`. Ids sort as text the same way PostgreSQL compares uuids (lowercase hex), so `sort().at(-1)` is the chunk's largest id. Each chunk is its own transaction, so `now()` is fresh per heartbeat; in one long transaction it would stay at the start time (`clock_timestamp()` there).
 
 Other stacks: Laravel `chunkById` inside a job that re-dispatches itself; Sidekiq Iteration / `job-iteration` gem, which implements the same cursor-and-interrupt model.
 

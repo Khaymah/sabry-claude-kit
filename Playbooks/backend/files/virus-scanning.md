@@ -93,7 +93,7 @@ export async function ScanFile(TenantId: string, FileId: string) {
   if (Reply === "stream: OK") return SetScanResult(TenantId, FileId, "Ready", null)
   if (Found) {
     await Storage.Move(File.StorageKey, `quarantine/${TenantId}/${FileId}`)
-    await LogSecurityEvent(null, "File.Infected", { TenantId, FileId, Signature: Found[1] })
+    await db.insert(SecurityEvents).values({ Event: "File.Infected", At: new Date(), TenantId, ActorId: File.OwnerId, Details: { FileId, Signature: Found[1].slice(0, 256) } })
     return SetScanResult(TenantId, FileId, "Infected", Found[1])
   }
   throw new AppError("SCAN_FAILED", 503, { Reply: Reply.slice(0, 200) })
@@ -104,7 +104,7 @@ const SetScanResult = (TenantId: string, FileId: string, Status: "Ready" | "Infe
     .where(and(eq(Files.TenantId, TenantId), eq(Files.Id, FileId), eq(Files.Status, "Scanning")))
 ```
 
-`INSTREAM` takes chunks prefixed by a 4-byte big-endian length and ends with a zero-length chunk; `clamd` replies `stream: OK`, `stream: <Signature> FOUND` or an error, then closes. Any thrown error (socket, timeout, unknown reply) fails the job, which retries and finally sets `ScanFailed`. `/var/run/clamav/clamd.ctl` is the Debian/Ubuntu `clamav-daemon` socket; check `LocalSocket` in `clamd.conf`.
+`INSTREAM` takes chunks prefixed by a 4-byte big-endian length and ends with a zero-length chunk; `clamd` replies `stream: OK`, `stream: <Signature> FOUND` or an error, then closes. Any thrown error (socket, timeout, unknown reply) fails the job, which retries and finally sets `ScanFailed`. `/var/run/clamav/clamd.ctl` is the Debian/Ubuntu `clamav-daemon` socket; check `LocalSocket` in `clamd.conf`. A job has no request context for `LogSecurityEvent` (`security/security-events.md`), so it writes the `SecurityEvents` row directly with the uploader as actor.
 
 Other stacks: the `clamscan` npm package (`NodeClam`, `scanStream`) wraps the same protocol; Python `clamd`; managed alternatives where the storage provider offers scanning (results still decide `Ready`).
 

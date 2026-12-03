@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Bytes never pass through the app process: the client uploads to storage with presigned URLs; the app signs and records.
-- Allow-lists checked by `ffprobe` on the stored object before any transcode: `format_name` in `mov,mp4,m4a,3gp,3g2,mj2` / `matroska,webm` / `mp3` / `ogg` / `wav`; video codec in `h264, hevc, vp8, vp9, av1`; audio in `aac, mp3, opus, vorbis, pcm_s16le`; at most one video stream; width × height ≤ 3840 × 2160; duration ≤ the purpose's limit (default 10 minutes video, 5 minutes voice note).
+- Allow-lists checked by `ffprobe -format_whitelist mov,matroska,mp3,ogg,wav` (so a playlist is refused before it opens anything) on the stored object before any transcode: `format_name` in `mov,mp4,m4a,3gp,3g2,mj2` / `matroska,webm` / `mp3` / `ogg` / `wav`; video codec in `h264, hevc, vp8, vp9, av1`; audio in `aac, mp3, opus, vorbis, pcm_s16le`; at most one video stream; width × height ≤ 3840 × 2160; duration ≤ the purpose's limit (default 10 minutes video, 5 minutes voice note).
 - `ffmpeg` runs with the demuxer forced (`-f mov` / `-f matroska` / …) from the probe, never auto-detected, so a playlist or `concat` file can never make it read other files or URLs; plus `-nostdin`, `-t <limit>`, `-fs <max output bytes>`, a process timeout and `execFile` with an argument array.
 - Output: video `libx264 -preset veryfast -crf 23`, at most 720p (`scale=-2:'min(720,ih)'`), `aac 128k`, `-movflags +faststart`; audio `aac 96k` `.m4a`. `-map_metadata -1` removes GPS and device data.
 - The `Files` row stays `Processing` until the output exists; playback uses only the output key, never the original.
@@ -41,7 +41,7 @@
 |---|---|
 | iPhone `.mov` with HEVC video and a rotation flag | Accepted (`mov` + `hevc`); transcoded to H.264 720p, rotation applied by `ffmpeg`'s default autorotate; plays on Android and older browsers |
 | Chrome voice note `audio/webm;codecs=opus` whose header has no duration | `ffprobe` reports duration `N/A`; the `-t 300` cap on the transcode bounds it, and the output's probed duration is stored |
-| File named `.mp4` that is an HLS playlist pointing at `file:///etc/passwd` or an internal URL | No allowed `format_name` (or no detected type at `complete`) → `400 FILE_NOT_ALLOWED`; `ffmpeg` never runs on it, and the forced demuxer would refuse it anyway |
+| File named `.mp4` that is an HLS playlist pointing at `file:///etc/passwd` or an internal URL | No detected media type at `complete` → `400 FILE_NOT_ALLOWED`; otherwise `ffprobe -format_whitelist` refuses the `hls` demuxer before any URL or file is opened, the probe fails and the row ends `Failed` with `MEDIA_UNREADABLE`; `ffmpeg` never runs on it |
 | Declared 16384 × 16384 video, or 6 hours long | Rejected after `ffprobe`: `VIDEO_TOO_LARGE` / `MEDIA_TOO_LONG` on the row, shown to the uploader; never transcoded |
 | 2 GB upload on a mobile connection that drops at 70% | Parts already uploaded stay; the client lists them and resumes the rest; an upload never completed is aborted after 24 h |
 | `ffmpeg` hangs on a corrupt file | Killed at the process timeout; the row becomes `Failed` with `MEDIA_UNREADABLE`; no retry loop beyond 2 attempts |
@@ -59,7 +59,7 @@ const VideoCodecs = new Set(["h264", "hevc", "vp8", "vp9", "av1"])
 const AudioCodecs = new Set(["aac", "mp3", "opus", "vorbis", "pcm_s16le"])
 
 export async function ProbeMedia(Path: string, MaxSeconds: number) {
-  const { stdout } = await Run("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", Path], { timeout: 30_000, maxBuffer: 1_000_000 })
+  const { stdout } = await Run("ffprobe", ["-v", "error", "-format_whitelist", "mov,matroska,mp3,ogg,wav", "-print_format", "json", "-show_format", "-show_streams", Path], { timeout: 30_000, maxBuffer: 1_000_000 })
   const Info = FfprobeSchema.parse(JSON.parse(stdout))
   const Demuxer = Demuxers[Info.format.format_name]
   if (!Demuxer) throw new AppError("FILE_NOT_ALLOWED", 400)
@@ -81,7 +81,7 @@ export const TranscodeArgs = (Input: string, Output: string, Demuxer: string, Ha
 ]
 ```
 
-The job downloads the object to a temp directory, runs `ProbeMedia`, then `Run("ffmpeg", TranscodeArgs(…), { timeout: MaxSeconds * 4_000 })`, uploads the output to `tenants/<TenantId>/<Purpose>/<FileId>/play.mp4` (or `.m4a`), and sets `Ready` with `UPDATE … WHERE "Status" = 'Processing'`. The `AppError`s are written to the row as the reason, not retried. `0:a:0?` keeps silent videos valid. `ffmpeg` and `ffprobe` come from the distribution and are kept patched; they parse hostile input.
+The job downloads the object to a temp directory, runs `ProbeMedia`, then `Run("ffmpeg", TranscodeArgs(…), { timeout: MaxSeconds * 4_000 })`, uploads the output to `tenants/<TenantId>/<Purpose>/<FileId>/play.mp4` (or `.m4a`), and sets `Ready` with `UPDATE … WHERE "Status" = 'Processing'`. The `AppError`s are written to the row as the reason, not retried. `0:a:0?` keeps silent videos valid. Run with ffmpeg 6.1: a 1080×1920 iPhone-style clip came out H.264 406×720, and `-format_whitelist` made `ffprobe` refuse an HLS playlist with `Format not on whitelist` while WebM and MP4 passed. `ffmpeg` and `ffprobe` come from the distribution and are kept patched; they parse hostile input.
 
 Other stacks: Mux / Cloudflare Stream direct uploads with signed playback when the owner prefers a service; Laravel `pbmedia/laravel-ffmpeg` with the same allow-lists.
 

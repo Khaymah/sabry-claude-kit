@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- The row keeps `Payload` (validated JSON, at most 1 MB), `Attempts`, `LastError`, `ReceivedAt`, `ProcessedAt`, `Outcome`; a sweeper re-enqueues rows still `Received` after 1 minute.
+- The row keeps `Payload` (validated JSON, at most 1 MB; columns this file adds to `ProcessedWebhooks`), `Attempts`, `LastError`, `ReceivedAt`, `ProcessedAt`, `Outcome`; a sweeper re-enqueues rows still `Received` after 1 minute.
 - Out-of-order events: each effect is a state transition guarded in its `WHERE` (`"Status" IN ('Pending','Authorized')` for "paid") or by the provider's sequence or event time (`"LastEventAt" < $1`); an event that does not apply is recorded as `Done` with `Outcome = 'Stale'`, never re-applied over newer state.
 - An event for a record not committed yet (`order not found`) is retried with backoff up to 10 attempts, then `Dead` and alerted; never silently dropped.
 - Retries and dead letters follow `backend/reliability/retries-dead-letters.md`; replay is for `Dead` rows only.
@@ -45,11 +45,11 @@
 | Effect commits, then the provider call in the outbox fails | The outbox job retries with the same `<Provider>:<EventId>:<Effect>` key; the provider sees one request per key |
 | `payment.refunded` arrives before `payment.succeeded` | Refund needs status `Paid`: no match → retried with backoff until the payment event lands, then applied; after 10 attempts `Dead` and alerted |
 | `order.shipped` (provider time 10:05) arrives after `order.delivered` (10:20) | The guarded update `"LastEventAt" < '10:05'` matches nothing; row `Done` with `Outcome = 'Stale'`; status stays `Delivered` |
-| Verified event for connection A naming an order of tenant B | The order is loaded with A's tenant → not found → anomaly logged, row `Dead` with `Outcome = 'ForeignReference'`, nothing changed |
+| Verified event for connection A naming an order of tenant B | The order is loaded with A's tenant only → not found → retried like an early event, then `Dead` after 10 attempts with an alert; B's order is never read or changed |
 | Amount `"150.5"` (major units) where minor units are expected, or a negative amount | Fails the payload schema → `Dead` with `Outcome = 'Invalid'`, never applied |
 | Broker message acknowledged before the inbox insert committed, then the process dies | Never done: `ack` happens after commit, so the broker redelivers and the insert dedupes it |
 | Data at 100×: 500 events/s, 40M inbox rows | Unique index serves the insert; the sweeper reads a partial index `("ReceivedAt") WHERE "Status" = 'Received'`; `Done` rows older than the retention are deleted in batches of 10,000 |
-| Old rows: events received before `Payload` was stored | The consumer re-fetches the event from the provider API by id when `Payload` is null |
+| Old rows: events received before `Payload` was stored | A job re-fetches each from the provider API by id, outside any transaction, and stores `Payload`; the consumer never calls the provider inside its transaction |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -77,7 +77,7 @@ export async function ConsumePaymentEvent(InboxId: string, TenantId: string) {
 }
 ```
 
-`MarkUnapplied` loads the order (same tenant) to decide the outcome inside the transaction: missing → throws `ORDER_NOT_FOUND_YET` (the transaction rolls back, the row stays `Received`, the job retries); already `Paid` or later → `Outcome = 'Stale'`; amount or currency mismatch → `Outcome = 'AmountMismatch'` and an alert. A `ZodError` from `parse` is caught by the job wrapper, which sets the row `Dead` in a separate statement; the wrapper also increments `Attempts` and stores `LastError` after any rollback. The `DedupeKey` makes a second outbox row for the same event impossible.
+`MarkUnapplied` loads the order (same tenant) to decide the outcome inside the transaction: missing → throws `ORDER_NOT_FOUND_YET` (the transaction rolls back, the row stays `Received`, the job retries); already `Paid` or later → `Outcome = 'Stale'`; amount or currency mismatch → `Outcome = 'AmountMismatch'` and an alert. A `ZodError` from `parse` is caught by the job wrapper, which sets the row `Dead` in a separate statement; the wrapper also increments `Attempts` and stores `LastError` after any rollback: the error code only (`AppError` code or `PgCode(Err)`, `backend/data/advisory-locks.md`), never the raw Drizzle error, whose message carries the SQL and every parameter. The `DedupeKey` makes a second outbox row for the same event impossible.
 
 Other stacks: Laravel `DB::transaction` with `where('Status', 'Received')->update()` and the affected-row count; MassTransit/NServiceBus inbox features where the project already uses them.
 

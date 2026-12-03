@@ -2,7 +2,7 @@
 
 - **Situation:** "put the site in maintenance while we upgrade the database", a migration that cannot run online, fixing corrupted data with nobody writing, a read-only window during a move to a new server, "users saw a Nginx 502 page during the upgrade", Google dropping pages after downtime, the mobile app crashing on an HTML error page.
 - **Skip when:** ordinary releases: blue/green deploys need no downtime (`devops/deploy-zero-downtime.md`). Pausing one integration or queue: `backend/reliability/kill-switches.md`.
-- **Decision:** maintenance is a `SystemSettings` row (`Maintenance` = `{ Mode: Off | ReadOnly | Full, Message, EndsAt }`) enforced by one server middleware: `ReadOnly` refuses unsafe methods, `Full` refuses everything, both with `503 MAINTENANCE` and `Retry-After`, while health checks, incoming webhooks and staff stay allowed; when the app itself is down, Nginx serves a static maintenance page with status `503` (never `200`, never a bare `502`), JSON for `/api`. Names and timings are defaults when the project has none; the owner's announced window and the project's existing banner win. `503` with `Retry-After`, webhooks still recorded or retried by the provider, and enforcement on the server are absolute.
+- **Decision:** maintenance is a `SystemSettings` row (`Maintenance.Mode` = `{ Mode: Off | ReadOnly | Full, Message, EndsAt }`) enforced by one server middleware: `ReadOnly` refuses unsafe methods, `Full` refuses everything, both with `503 MAINTENANCE` and `Retry-After`, while health checks, incoming webhooks and staff stay allowed; when the app itself is down, Nginx serves a static maintenance page with status `503` (never `200`, never a bare `502`), JSON for `/api`. Names and timings are defaults when the project has none; the owner's announced window and the project's existing banner win. `503` with `Retry-After`, webhooks still recorded or retried by the provider, and enforcement on the server are absolute.
 
 ## Levels
 
@@ -33,7 +33,7 @@
 
 ### Advanced — adds
 
-- `ReadOnly` is also enforced by PostgreSQL: `ALTER ROLE app SET default_transaction_read_only = on`, then the pool is recycled (role settings apply to new sessions only); a missed write path fails with `25006`, mapped to `503 MAINTENANCE`.
+- `ReadOnly` is also enforced by PostgreSQL: `ALTER ROLE app SET default_transaction_read_only = on`, then the pool is recycled (role settings apply to new sessions only); a missed write path fails with `25006`, mapped to `503 MAINTENANCE`. Allow-listed writes (sign-in, webhook inbox) open their transaction `READ WRITE` explicitly (Drizzle `db.transaction(Fn, { accessMode: "read write" })`), which the role default permits (checked on PG16).
 - A runbook per maintenance type with rehearsed timings on staging (`devops/postgres-major-upgrade.md`).
 
 ## Edge cases
@@ -49,7 +49,7 @@
 | Search engine crawls during a 2-hour window | Gets `503` with `Retry-After`; pages are not dropped from the index |
 | Maintenance overruns `EndsAt` | `Retry-After` stays at least 60 s; the banner says "extended"; never a `Retry-After` of 0 or a negative value |
 | Data at 100×: 5,000 requests/s refused during the window | The middleware answers from the in-memory mode without touching the database; the Nginx page is a static file |
-| Twice / parallel: two operators set different modes at once | `Version` on the settings row: the second gets `409 EDIT_CONFLICT`; both attempts audited |
+| Twice / parallel: two operators set different modes at once | The save is conditional on the `UpdatedAt` each operator loaded: the second gets `409 EDIT_CONFLICT`; both attempts audited |
 
 ## Example — Standard, Bun + Hono + Nginx
 
@@ -62,13 +62,16 @@ export const MaintenanceGate = createMiddleware<AppEnv>(async (c, Next) => {
   if (M.Mode === "Off" || AllowAlways.some((R) => R.test(c.req.path))) return Next()
   if (M.Mode === "ReadOnly" && !Unsafe.has(c.req.method)) return Next()
   if (c.get("User")?.Permissions.includes("System.Maintenance")) return Next()
-  const Seconds = Math.max(60, Math.ceil((new Date(M.EndsAt).getTime() - Date.now()) / 1000))
+  const Seconds = M.EndsAt ? Math.max(60, Math.ceil((Date.parse(M.EndsAt) - Date.now()) / 1000)) : 600
   c.header("Retry-After", String(Seconds))
   throw new AppError("MAINTENANCE", 503, { EndsAt: M.EndsAt })
 })
 ```
 
 ```nginx
+location ~ ^/(health|ready)$ {
+    proxy_pass http://app_live;
+}
 location /webhooks/ {
     proxy_pass http://app_live;
 }
@@ -86,7 +89,7 @@ location = /maintenance.html { root /var/www/maintenance; internal; add_header R
 location = /maintenance.json { root /var/www/maintenance; internal; default_type application/json; add_header Retry-After 600 always; }
 ```
 
-The middleware runs after the session middleware and before routes. Nginx's `error_page` here handles only errors Nginx produces itself (upstream unreachable, the flag file), so the app's own `503 MAINTENANCE` and `503 OVERLOADED` JSON pass through unchanged; `error_page` without `=` keeps the `503` status. `maintenance.json` holds `{"Success":false,"Error":{"Code":"MAINTENANCE","Message":"…"}}`.
+The middleware runs after the session middleware and before routes. Nginx's `error_page` here handles only errors Nginx produces itself (upstream unreachable, the flag file), so the app's own `503 MAINTENANCE` and `503 OVERLOADED` JSON pass through unchanged; `error_page` without `=` keeps the `503` status. `maintenance.json` holds `{"Success":false,"Error":{"Code":"MAINTENANCE","Message":"…"}}`. Health routes bypass the flag file. A mode without `EndsAt` answers `Retry-After: 600`; `Math.max` alone would turn a missing date into `NaN`.
 
 Other stacks: Laravel `php artisan down --retry=600` (secret bypass disabled; staff route allow-listed); Next.js middleware reading the same flag.
 

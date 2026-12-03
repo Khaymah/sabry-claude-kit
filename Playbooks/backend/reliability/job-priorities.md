@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Every queue name declares its class (`Critical.Sms.Otp`, `Interactive.Export.Small`, `Bulk.Campaign.Send`); a new job type picks its class in review.
-- Critical and Interactive queues have their own workers (`Boss.work` registrations) that never take Bulk jobs; Bulk workers never take Critical jobs. A busy Bulk class cannot delay a Critical job by more than one poll interval.
+- Critical and Interactive queues have their own workers (`Boss.work` registrations with their own `localConcurrency`) that never take Bulk jobs; Bulk workers never take Critical jobs. A busy Bulk class cannot delay a Critical job by more than one poll interval.
 - No "priority" field on a single shared queue as the only mechanism: a steady stream of high jobs starves the low ones forever, and a burst of low ones already being worked still blocks.
 - OTP, sign-in links and payment confirmations are Critical; a job is never moved up a class to "make it faster" without moving its peers.
 - Jobs with a natural expiry carry `NotAfter` (an OTP SMS: 5 minutes, a "your order is ready" push: 2 hours); the handler compares it with the database clock and completes as `Expired` without sending.
@@ -64,12 +64,10 @@ type TClass = keyof typeof Classes
 export async function Register(Class: TClass, Name: string, Handler: (Data: TJobData) => Promise<void>) {
   const Queue = `${Class}.${Name}`
   await Boss.createQueue(Queue, { retryLimit: Class === "Bulk" ? 3 : 5, retryBackoff: true })
-  for (let I = 0; I < Classes[Class].Workers; I++) {
-    await Boss.work<TJobData>(Queue, { batchSize: 1, pollingIntervalSeconds: Classes[Class].PollSeconds }, async ([Job]) => {
-      if (Job.data.NotAfter && !(await StillDue(Job.data.NotAfter))) return Logger.info({ JobId: Job.id, Queue }, "job expired")
-      await Handler(Job.data)
-    })
-  }
+  await Boss.work<TJobData>(Queue, { batchSize: 1, localConcurrency: Classes[Class].Workers, pollingIntervalSeconds: Classes[Class].PollSeconds }, async ([Job]) => {
+    if (Job.data.NotAfter && !(await StillDue(Job.data.NotAfter))) return Logger.info({ JobId: Job.id, Queue }, "job expired")
+    await Handler(Job.data)
+  })
 }
 
 const StillDue = async (NotAfter: string) => {
@@ -82,7 +80,7 @@ await Register("Bulk", "Campaign.Send", SendCampaignMessage)
 await Enqueue(Tx, TenantId, "Critical.Sms.Otp", { OtpId, NotAfter: ExpiresAt.toISOString() })
 ```
 
-Each `Boss.work` registration processes one batch at a time, so `Workers` registrations of `batchSize: 1` give that class exactly that concurrency. `NotAfter` is checked against the database clock, not the worker's. Check the installed pg-boss major for option names (`pollingIntervalSeconds`, `batchSize`); they changed between majors.
+`localConcurrency` runs that many independent polling workers for the queue on each process, so with `batchSize: 1` the class gets exactly that concurrency per process. `NotAfter` is checked against the database clock, not the worker's. `localConcurrency`, `batchSize`, `pollingIntervalSeconds` (minimum 0.5) and the queue options `retryLimit` / `retryBackoff` were checked against the pg-boss 12.40.1 type declarations; older majors named them differently, so check your version.
 
 Other stacks: BullMQ separate queues with separate `Worker` concurrency (its `priority` option is ordering inside one queue, not reserved capacity); Laravel `queue:work --queue=critical` workers per class.
 

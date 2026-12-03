@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Writes made by the leader run `AssertLease(Tx, Lease)` first in the same transaction (`FOR SHARE` on the lease row): a leader that froze and lost the lease cannot write after its successor started.
-- Followers retry acquisition every 10 s with ±2 s jitter; takeover after a crash is at most lifetime + one retry (≈ 40 s). If that gap is too long for the role, shorten both, never below 3× the renewal interval.
+- Followers retry acquisition every 10–12 s (a random period per instance); takeover after a crash is at most lifetime + one retry (≈ 40 s). If that gap is too long for the role, shorten both, never below 3× the renewal interval.
 - On `SIGTERM` the leader stops the loop, waits for the current step, then releases (`"ExpiresAt" = now()`), so the new release takes over within one retry instead of a full lifetime (`quality/reliability/graceful-shutdown.md`).
 - Each instance exposes `IsLeader` and the role in `/ready` details and logs every acquire and loss with the token.
 - The loop's own cursor (last processed id, provider page token) is stored in a row, not memory, so the next leader resumes where the last one stopped.
@@ -56,28 +56,39 @@
 export function RunAsLeader(Role: string, Loop: (Ctx: { Lease: TLease; Signal: AbortSignal }) => Promise<void>) {
   const Owner = `${hostname()}:${process.pid}:${crypto.randomUUID()}`
   let Stopping = false
+  let Busy = false
   let Current: { Lease: TLease; Abort: AbortController; Done: Promise<void> } | null = null
+  let Draining: Promise<void> | null = null
+
+  function Drop() {
+    if (!Current) return
+    Current.Abort.abort()
+    Draining = Current.Done.finally(() => { Draining = null })
+    Current = null
+  }
 
   async function Tick() {
-    if (Stopping) return
+    if (Stopping || Busy || Draining) return
+    Busy = true
     try {
       if (Current) {
         if (await RenewLease(Current.Lease)) return
         Logger.warn({ Role, Token: Current.Lease.Token }, "leadership lost")
-        Current.Abort.abort()
-        Current = null
-        return
+        return Drop()
       }
       const Lease = await AcquireLease(PlatformTenantId, `Leader:${Role}`, Owner)
       if (!Lease) return
       Logger.info({ Role, Token: Lease.Token }, "leadership acquired")
       const Abort = new AbortController()
-      const Done = Loop({ Lease, Signal: Abort.signal }).catch((Err) => Logger.error({ Role, Err }, "leader loop failed"))
+      const Done = Loop({ Lease, Signal: Abort.signal })
+        .catch((Err) => Logger.error({ Role, Code: PgCode(Err) ?? (Err as Error).name }, "leader loop failed"))
+        .finally(() => { if (Current?.Lease === Lease) { Current = null; void ReleaseLease(Lease) } })
       Current = { Lease, Abort, Done }
     } catch (Err) {
-      Logger.error({ Role, Err }, "leader tick failed")
-      Current?.Abort.abort()
-      Current = null
+      Logger.error({ Role, Code: PgCode(Err) ?? (Err as Error).name }, "leader tick failed")
+      Drop()
+    } finally {
+      Busy = false
     }
   }
 
@@ -87,15 +98,15 @@ export function RunAsLeader(Role: string, Loop: (Ctx: { Lease: TLease; Signal: A
   return async function Stop() {
     Stopping = true
     clearInterval(Timer)
-    if (!Current) return
-    Current.Abort.abort()
-    await Current.Done
-    await ReleaseLease(Current.Lease)
+    const Last = Current
+    Drop()
+    await Draining
+    if (Last) await ReleaseLease(Last.Lease)
   }
 }
 ```
 
-The loop checks `Signal.aborted` between items and passes `Signal` to `fetch`; each item's write runs `AssertLease(Tx, Lease)` first. `setInterval` here is a renewal heartbeat, not scheduled business work; the business work itself belongs to the loop. `Stop` is called from the shutdown handler.
+The loop checks `Signal.aborted` between items and passes `Signal` to `fetch`; each item's write runs `AssertLease(Tx, Lease)` first. `Busy` stops a slow tick from overlapping the next; `Draining` stops this instance from taking the lease again until its aborted loop has finished, so one process never runs two loops; a loop that ends or crashes releases the lease so another instance can lead. Errors are logged by code (`PgCode`, `backend/data/advisory-locks.md`), never as the raw Drizzle error, whose message carries the SQL and its parameters. `setInterval` here is a renewal heartbeat, not scheduled business work; the business work itself belongs to the loop. `Stop` is called from the shutdown handler.
 
 Other stacks: Kubernetes `coordination.k8s.io` `Lease` with client-go `leaderelection` (still check the token before writes); Laravel `onOneServer()` for scheduled commands only.
 
@@ -111,7 +122,7 @@ Other stacks: Kubernetes `coordination.k8s.io` `Lease` with client-go `leaderele
 
 - **An env var `IS_LEADER=true` on one server** → two leaders during deploys, none after that server dies → elected lease.
 - **Renewing inside the loop after each item** → one slow item lets the lease lapse while the loop keeps going → separate renewal timer plus the abort signal.
-- **Session advisory lock as leadership on a pooled client** → the pool reconnects silently and leadership is lost without notice → lease row, or a dedicated connection checked every tick.
+- **Session advisory lock as leadership on a pooled client** → the pool reconnects silently and leadership is lost without notice → lease row; the reserved direct connection of `backend/data/advisory-locks.md` elects a leader but gives no token, so use it only when the leader's writes need no fencing.
 
 ## Related
 

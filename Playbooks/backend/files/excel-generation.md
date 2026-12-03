@@ -42,14 +42,14 @@
 | Case | Expected behaviour |
 |---|---|
 | Phone `01012345678` and order number `1234567890123456789` | Text cells; Excel shows every digit and the leading zero |
-| Payment at `2026-10-29T21:30:00Z` for a Cairo tenant | Cell shows the Cairo wall time per the tzdata rules of that date, formatted `yyyy-mm-dd hh:mm`; never the UTC hour |
+| Payment at `2026-10-29T21:30:00Z` for a Cairo tenant | Cell shows `2026-10-29 23:30` (tzdata: DST ends at local midnight that night, so `20:30Z` also shows 23:30 and the sheet keeps UTC order); a July `21:30Z` shows `00:30` next day; never the UTC hour |
 | Amount `125050` minor EGP and `1250500` minor KWD | Numeric `1250.50` with `#,##0.00`, and `1250.500` with `#,##0.000`; both summable |
 | Amount of `10^16` minor units | Written as the formatted text with the currency; Excel cannot hold it exactly as a number |
 | Description `=HYPERLINK("http://evil.example","Click")` | String cell: displayed as typed, never evaluated |
 | Customer website `javascript:alert(1)` | Plain text; only generated `https:` links become hyperlinks |
 | Sheet per branch named `فرع: المعادي / الجديدة` and another `فرع المعادي` | Sanitised to `فرع  المعادي   الجديدة` (cut to 31), the second kept; a case-insensitive clash gets ` (2)` |
 | Attacker: `GET /customers/<another tenant's Id>/statement.xlsx` | Customer loaded with the tenant filter → `404 CUSTOMER_NOT_FOUND`; no workbook built |
-| Statement with 0 lines | Header and a zero total; the file opens without a repair prompt |
+| Statement with 0 lines | Header and a plain `0` total cell (no `SUM` over an empty range, which would be circular); the file opens without a repair prompt |
 | Data at 100×: a 200,000-row statement | Above the sync cap → job; streaming writer with column styles; memory flat; file built once and downloaded through a signed link |
 | Twice / parallel: user clicks "Download Excel" twice | Below the cap: two identical files built from the same query; above it the operation dedupe returns the first `OperationId` |
 
@@ -72,7 +72,7 @@ export function MinorToCell(Minor: bigint, Currency: string): number | string {
 export const MoneyFormat = (Currency: string) => (CURRENCY_EXPONENT[Currency] === 0 ? "#,##0" : `#,##0.${"0".repeat(CURRENCY_EXPONENT[Currency])}`)
 
 export function SafeSheetName(Name: string, Used: Set<string>) {
-  let Base = Name.replace(/[:\\/?*[\]]/g, " ").replace(/^'+|'+$/g, "").trim().slice(0, 31) || "Sheet"
+  let Base = Name.replace(/[:\\/?*[\]]/g, " ").trim().slice(0, 31).replace(/^'+|'+$/g, "").trim() || "Sheet"
   if (Base.toLowerCase() === "history") Base = "History 1"
   let Candidate = Base
   for (let N = 2; Used.has(Candidate.toLowerCase()); N++) Candidate = `${Base.slice(0, 31 - ` (${N})`.length)} (${N})`
@@ -92,15 +92,17 @@ export async function BuildStatement(S: TStatement, Zone: string, Arabic: boolea
   for (const L of S.Lines) Sheet.addRow({ At: ExcelLocal(L.At, Zone), Number: L.Number, Description: L.Description.slice(0, 32_000), Amount: MinorToCell(L.AmountMinor, S.Currency) })
   const LastLine = Sheet.rowCount
   const Total = S.Lines.reduce((Sum, L) => Sum + L.AmountMinor, 0n)
+  const TotalCell = MinorToCell(Total, S.Currency)
+  const AllNumeric = typeof TotalCell === "number" && S.Lines.every((L) => typeof MinorToCell(L.AmountMinor, S.Currency) === "number")
   const TotalRow = Sheet.addRow({ Description: Arabic ? "الإجمالي" : "Total" })
-  TotalRow.getCell("Amount").value = { formula: `SUM(D2:D${Math.max(LastLine, 2)})`, result: MinorToCell(Total, S.Currency) as number }
+  TotalRow.getCell("Amount").value = S.Lines.length && AllNumeric ? { formula: `SUM(D2:D${LastLine})`, result: TotalCell } : TotalCell
   TotalRow.font = { bold: true }
   Sheet.autoFilter = { from: "A1", to: { row: 1, column: 4 } }
   return Buffer.from(await Book.xlsx.writeBuffer())
 }
 ```
 
-The header text uses the tenant's zone name; the Arabic label here assumes Cairo. `CURRENCY_EXPONENT` and `FormatMinor` are the money helpers (`backend/data/money.md`); a statement whose total exceeds 15 digits writes the total as text too. The route sends it with `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and the file name rules of `backend/api/file-downloads.md`.
+The header text uses the tenant's zone name; the Arabic label here assumes Cairo. `CURRENCY_EXPONENT` and `FormatMinor` are the money helpers (`backend/data/money.md`). The total is a plain value, not a formula, when there are no lines (`SUM(D2:D2)` would point at the total cell itself, a circular reference) or when any amount had to be written as text (`SUM` skips text, so a recalculation would be wrong). Run with exceljs 4.4.0: a value starting with `=` is stored as a shared string, and a re-read file returns the formula with its cached result. The route sends it with `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and the file name rules of `backend/api/file-downloads.md`.
 
 Other stacks: Python `openpyxl` (`write_only=True` for size), .NET `ClosedXML`; same rules on types, dates and sheet names.
 

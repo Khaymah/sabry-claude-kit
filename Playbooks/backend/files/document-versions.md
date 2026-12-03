@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - A version is never overwritten or edited: new bytes → new `Files` row, new storage key, new `DocumentVersions` row. Only its note and status flags may change.
-- `VersionNo` comes from the document row, locked (`FOR UPDATE`) or incremented with a conditional `UPDATE … RETURNING` inside the transaction that inserts the version; never `MAX(VersionNo) + 1` from a `SELECT`. `UNIQUE (DocumentId, VersionNo)` backs it.
+- `VersionNo` comes from the document row, locked (`FOR UPDATE`) or incremented with a conditional `UPDATE … RETURNING` inside the transaction that inserts the version; never `MAX(VersionNo) + 1` from a `SELECT`. `UNIQUE (TenantId, DocumentId, VersionNo)` backs it.
 - Every read of any version (list, preview, download) checks the document's permission with the tenant filter; an old version is not less protected than the current one.
 - The file of a version is `Ready` (uploaded, checked, scanned where required: `backend/files/virus-scanning.md`) before the version is created; a failed upload creates no version.
 
@@ -49,8 +49,8 @@
 | A user with view rights on the current version tries an old version after their access was removed | Same permission check per request → `404`; no cached signed URL outlives its minutes (`backend/files/signed-urls-storage.md`) |
 | `BaseVersionNo` missing, negative or `99999999999` | `400 VALIDATION_FAILED` (positive integer within the int range) |
 | Old rows: documents migrated from a system that overwrote files | Each gets v1 from its current file with `Note = 'Migrated'`; no fake history is invented |
-| Data at 100×: 1M documents, 20M versions | List of documents joins only the current version through `CurrentVersionNo` and unique `(DocumentId, VersionNo)`; a document's history reads by `("TenantId", "DocumentId", "VersionNo" DESC)` with a page limit of 50 |
-| Twice / parallel: the same client retries a new-version request after a timeout | The retry carries the same `Idempotency-Key` and gets the first response (`backend/reliability/idempotency.md`); without it, the base-version check gives `409` instead of a duplicate version |
+| Data at 100×: 1M documents, 20M versions | List of documents joins only the current version through `CurrentVersionNo` and unique `(TenantId, DocumentId, VersionNo)`; a document's history reads by `("TenantId", "DocumentId", "VersionNo" DESC)` with a page limit of 50 |
+| Twice / parallel: the same client retries a new-version request after a timeout | The retry carries the same `Idempotency-Key` and gets the first response (`backend/reliability/idempotency.md`); without it, its file's hash equals the new current version's → `200` with `Unchanged: true`, never a duplicate version |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,8 +64,8 @@ export async function AddVersion(TenantId: string, UserId: string, DocumentId: s
       .where(and(eq(Documents.TenantId, TenantId), eq(Documents.Id, DocumentId), eq(Documents.IsDeleted, false)))
       .for("update")
     if (!Doc) throw new AppError("DOCUMENT_NOT_FOUND", 404)
-    if (Doc.CurrentVersionNo !== Body.BaseVersionNo) throw new AppError("VERSION_CONFLICT", 409, { CurrentVersionNo: Doc.CurrentVersionNo })
     if (Doc.CurrentSha256 === File.Sha256) return { VersionNo: Doc.CurrentVersionNo, Unchanged: true }
+    if (Doc.CurrentVersionNo !== Body.BaseVersionNo) throw new AppError("VERSION_CONFLICT", 409, { CurrentVersionNo: Doc.CurrentVersionNo })
     const VersionNo = Doc.CurrentVersionNo + 1
     await Tx.insert(DocumentVersions).values({ TenantId, DocumentId, VersionNo, FileId: File.Id, Sha256: File.Sha256, SizeBytes: File.SizeBytes, CreatedBy: UserId, Note: Body.Note?.slice(0, 500) })
     await Tx.update(Documents).set({ CurrentVersionNo: VersionNo, CurrentSha256: File.Sha256, UpdatedAt: sql`now()` })
@@ -75,14 +75,14 @@ export async function AddVersion(TenantId: string, UserId: string, DocumentId: s
 }
 ```
 
-The route checks `Documents.Edit` on this document before calling (`backend/auth/rbac.md`) and validates `Body` with Zod. The `FOR UPDATE` on the document row serialises new versions of one document; the unique `(DocumentId, VersionNo)` index is the last guard. `Sha256` is computed by the upload's completion job from the stored bytes, never taken from the client.
+The route checks `Documents.Edit` on this document before calling (`backend/auth/rbac.md`) and validates `Body` with Zod. The `FOR UPDATE` on the document row serialises new versions of one document; the unique `(TenantId, DocumentId, VersionNo)` index is the last guard. The hash check runs before the base check, so a retry of an upload that already became the current version answers `Unchanged` instead of `409`. `Sha256` is computed by the upload's completion job from the stored bytes, never taken from the client.
 
 Other stacks: S3 bucket versioning is not this design (no per-document permission, no frozen rule, no restore history); keep it only as a storage safety net. SharePoint or Google Drive versioning when documents already live there.
 
 ## Verify
 
 - [ ] `[M]` Uploading a new version leaves the previous file downloadable and unchanged (hash check).
-- [ ] `[M]` Two parallel new-version requests on the same base: one `201`, one `409 VERSION_CONFLICT`.
+- [ ] `[M]` Two parallel new-version requests with different files on the same base: one `201`, one `409 VERSION_CONFLICT`.
 - [ ] `[S]` Restore creates a new version and copies no bytes in storage.
 - [ ] `[S]` The retention job never purges a frozen version (test with a signed version older than the window).
 - [ ] `[A]` Legal hold blocks purge and delete of every version until released, with audit rows.

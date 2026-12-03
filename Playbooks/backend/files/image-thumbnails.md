@@ -44,7 +44,7 @@
 | Transparent PNG logo converted to a JPEG thumbnail | Flattened on white (`.flatten({ background: "#ffffff" })`), never black; WebP output keeps the alpha |
 | Portrait phone photo with EXIF orientation 6 | `.rotate()` applies it; the thumbnail is upright and its metadata stripped |
 | 300-page PDF, or a PDF that makes `pdftoppm` hang | Only page 1 rendered; after the 30 s timeout the process is killed and `VariantsError = 'PREVIEW_UNAVAILABLE'` |
-| Video of 0.4 s | `-ss 1` yields no frame; retried from 0 s; still nothing → video icon |
+| Video of 0.4 s | `-ss 1` exits `0` with no frame; the job sees no file, retries from 0 s; still nothing → `PREVIEW_UNAVAILABLE` and the video icon |
 | iPhone HEIC upload with no decoder on the worker | Rejected at `complete` with `400 FILE_NOT_ALLOWED`; never stored as a file the list cannot preview |
 | Spec changed from widths `[160, 480]` to `[160, 480, 960]` | Backfill job builds the missing width for every file with an older `VariantsVersion`; lists use the largest available until done |
 | Original deleted | Its preview keys are deleted by the same cleanup job; the signed-URL route already returns `404` from the row |
@@ -67,10 +67,10 @@ export async function BuildPreview(TenantId: string, FileId: string) {
     const Raster = await ToRaster(File.MimeType, Source, Dir)
     if (!Raster) return MarkPreview(TenantId, FileId, "PREVIEW_UNAVAILABLE")
     const Base = sharp(Raster, { limitInputPixels: 50_000_000 }).rotate()
-    for (const Size of PreviewSpec.Sizes) {
-      const Body = await Base.clone().resize(Size, Size, { fit: "cover", position: sharp.strategy.attention }).webp({ quality: 75 }).toBuffer()
-      await Storage.Put(`${File.StorageKey}/preview/${Size}.webp`, Body, { ContentType: "image/webp" })
-    }
+    const Bodies = await Promise.all(PreviewSpec.Sizes.map((Size) =>
+      Base.clone().resize(Size, Size, { fit: "cover", position: sharp.strategy.attention }).webp({ quality: 75 }).toBuffer())).catch(() => null)
+    if (!Bodies) return MarkPreview(TenantId, FileId, "PREVIEW_UNAVAILABLE")
+    for (const [I, Size] of PreviewSpec.Sizes.entries()) await Storage.Put(`${File.StorageKey}/preview/${Size}.webp`, Bodies[I], { ContentType: "image/webp" })
     await MarkPreview(TenantId, FileId, null)
   } finally {
     await rm(Dir, { recursive: true, force: true })
@@ -86,8 +86,10 @@ async function ToRaster(Mime: string, Source: string, Dir: string) {
       return `${Out}.png`
     }
     if (Mime.startsWith("video/")) {
-      await Run("ffmpeg", ["-nostdin", "-v", "error", "-ss", "1", "-i", Source, "-frames:v", "1", "-y", `${Out}.png`], { timeout: 30_000 })
-      return `${Out}.png`
+      for (const At of ["1", "0"]) {
+        await Run("ffmpeg", ["-nostdin", "-v", "error", "-format_whitelist", "mov,matroska", "-ss", At, "-i", Source, "-frames:v", "1", "-y", `${Out}.png`], { timeout: 30_000 })
+        if (await Bun.file(`${Out}.png`).exists()) return `${Out}.png`
+      }
     }
   } catch {
     return null
@@ -101,7 +103,7 @@ const MarkPreview = (TenantId: string, FileId: string, Reason: string | null) =>
     .where(and(eq(Files.TenantId, TenantId), eq(Files.Id, FileId), lt(Files.VariantsVersion, PreviewSpec.Version)))
 ```
 
-The video branch's retry from second 0 and the icon fallback are left out for length. `sharp` reads only the first frame of a GIF unless `animated: true` is passed. Keys sit under the original's private key, so the signed-URL route signs them after the same `Files` check. Install `poppler-utils` and `ffmpeg` from the distribution and keep them patched; both parse hostile files.
+`ffmpeg -ss 1` on a 0.4 s video exits `0` and writes no file (checked with ffmpeg 6.1), so the branch checks the file and retries from second 0; `-format_whitelist` refuses an HLS playlist or `concat` list posing as a video. A decode error from `sharp` (corrupt or over 50 MP) marks the preview unavailable instead of retrying forever; storage errors still fail the job and retry. `sharp` reads only the first frame of a GIF unless `animated: true` is passed. Keys sit under the original's private key, so the signed-URL route signs them after the same `Files` check. Install `poppler-utils` and `ffmpeg` from the distribution and keep them patched; both parse hostile files.
 
 Other stacks: Laravel `spatie/pdf-to-image` and `intervention/image` in a queued job; `imgproxy` for raster previews when an image service already exists (signed URLs on).
 
