@@ -54,18 +54,19 @@
 | Customer asks for the driver's position after delivery, or a dispatcher of another tenant or branch asks at any time | `404` |
 | Point at `(0, 0)` or with impossible speed | Rejected or flagged; never used for arrival |
 | Old rows: points stored before retention existed | Deleted by the retention job in batches, partition by partition |
-| Data at 100×: 5,000 drivers × a point every 30 s (≈14M rows a day) | Multi-row inserts per batch, daily partitions, one `CurrentLocations` upsert per batch |
+| Data at 100×: 5,000 drivers × a point every 30 s (≈14M rows a day, ~170 batch requests/s at a 30 s flush) | One multi-row insert and one `CurrentLocations` upsert per batch, device and shift checks served by primary-key and `(TenantId, UserId) WHERE EndedAt IS NULL` indexes, daily partitions dropped whole for retention; dispatcher maps read `CurrentLocations` (one row per driver), never `LocationPoints` |
+| Attacker: driver posts a batch for another user's `DeviceId` | `LoadOwnDevice` finds no row for this user and tenant → `404`; nothing stored |
 | Twice / parallel: two batches from one device arrive at once | Unique sequence prevents duplicates; the conditional upsert keeps the newest position whichever commits last |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 const PointSchema = z.object({
-  DeviceSeq: z.number().int().nonnegative(),
+  DeviceSeq: z.number().int().nonnegative().safe(),
   RecordedAt: z.string().datetime({ offset: true }).transform((V) => new Date(V)),
   Lat: z.number().min(-90).max(90),
   Lng: z.number().min(-180).max(180),
-  AccuracyM: z.number().nonnegative(),
+  AccuracyM: z.number().nonnegative().max(100_000),
 }).refine((P) => P.Lat !== 0 || P.Lng !== 0)
 
 const BatchSchema = z.object({ DeviceId: z.string().uuid(), Points: z.array(PointSchema).min(1).max(500) })

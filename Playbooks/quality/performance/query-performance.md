@@ -21,6 +21,8 @@
 - Select the columns the response needs; never `SELECT *` for lists.
 - Filter and sort in SQL, never by loading rows and calling `.filter()` / `.sort()` in JS.
 - Existence checks use `SELECT 1 … LIMIT 1` or `exists()`, not `COUNT(*)` or loading the row.
+- Every query, including the batched lookup of related rows, filters by the tenant column; an index that serves a tenant's list leads with `TenantId`.
+- Sort and filter fields come from an allow-list mapped to column objects; `Limit` and the cursor are validated at the edge (`Limit` an integer 1–100, the cursor a date plus a UUID); raw SQL only through parameters.
 
 ### Standard — adds
 
@@ -41,42 +43,43 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `IN (…)` with 10,000 ids | Chunked (e.g. 1,000 per query) or replaced by a join on a temp table / `= ANY($1::uuid[])` |
+| `IN (…)` with 10,000 ids | Chunked `inArray` (1,000 per query) or a join on a temp table; in Drizzle never `= ANY(${Ids})` inside `sql` (the array expands to `($1, $2, …)`) |
 | Relation that returns many children per parent (orders → 500 lines) | Children paginated or counted, not embedded in a list response |
 | Sorting by a column with no index on a big table | Add the index or restrict the sort options the API accepts |
 | Search with `ILIKE '%term%'` | `pg_trgm` GIN index, or full-text search; never a sequential scan per keystroke |
 | ORM lazy relations (TypeORM, Prisma includes in loops, Eloquent) | Eager loading declared on the query (`with`, `include`, `with()` in Laravel) |
-| Data at 100× today's size | The query plan still uses an index (check with `EXPLAIN` on a generated dataset) |
+| Data at 100× today's size (20M orders, 50 tenants) | The page query is an index range scan on `(TenantId, CreatedAt DESC, Id DESC) WHERE "DeletedAt" IS NULL` reading ~50 rows, under 5 ms; the customer lookup hits the primary key; check with `EXPLAIN (ANALYZE, BUFFERS)` on a generated dataset |
+| Attacker: tenant A pages with a cursor or customer ids taken from tenant B | Both queries filter by A's `TenantId`; B's rows never appear; a malformed cursor is `400` |
 | 100×: The same list requested 1,000 times a second | The first page is cached or served from a replica; the query count per request stays constant |
 | Twice / parallel: Two requests page through a list while rows are inserted | Keyset pagination keeps pages stable; offset would skip or repeat rows |
 
 ## Example — Standard, Drizzle
 
 ```ts
-export async function ListOrdersWithCustomers(Cursor: TCursor | null, Limit: number) {
+export async function ListOrdersWithCustomers(TenantId: string, Cursor: TCursor | null, Limit: number) {
   const Page = await db.select({ Id: Orders.Id, CustomerId: Orders.CustomerId, TotalMinor: Orders.TotalMinor, CreatedAt: Orders.CreatedAt })
     .from(Orders)
-    .where(and(NotDeleted(Orders), Cursor ? lt(sql`(${Orders.CreatedAt}, ${Orders.Id})`, sql`(${Cursor.CreatedAt}, ${Cursor.Id})`) : undefined))
+    .where(and(eq(Orders.TenantId, TenantId), NotDeleted(Orders), Cursor ? lt(sql`(${Orders.CreatedAt}, ${Orders.Id})`, sql`(${Cursor.CreatedAt}, ${Cursor.Id})`) : undefined))
     .orderBy(desc(Orders.CreatedAt), desc(Orders.Id))
-    .limit(Math.min(Limit, 100))
+    .limit(Math.min(Math.max(Limit, 1), 100))
 
   const CustomerIds = [...new Set(Page.map((O) => O.CustomerId))]
   const Customers = CustomerIds.length
-    ? await db.select({ Id: Users.Id, Name: Users.Name }).from(Users).where(inArray(Users.Id, CustomerIds))
+    ? await db.select({ Id: Users.Id, Name: Users.Name }).from(Users).where(and(eq(Users.TenantId, TenantId), inArray(Users.Id, CustomerIds)))
     : []
   const ById = new Map(Customers.map((C) => [C.Id, C]))
   return Page.map((O) => ({ ...O, Customer: ById.get(O.CustomerId) ?? null }))
 }
 ```
 
-Two queries for any page size. The N+1 version (`for (const O of Page) await GetUser(O.CustomerId)`) is 1 + page size.
+Two queries for any page size, served by the index `(TenantId, CreatedAt DESC, Id DESC)` (partial on not deleted) and the users primary key. The N+1 version (`for (const O of Page) await GetUser(O.CustomerId)`) is 1 + page size.
 
 ```ts
 test("orders list runs a constant number of queries", async () => {
   await SeedOrders(1)
-  const One = await CountQueries(() => ListOrdersWithCustomers(null, 50))
+  const One = await CountQueries(() => ListOrdersWithCustomers(TenantId, null, 50))
   await SeedOrders(49)
-  const Fifty = await CountQueries(() => ListOrdersWithCustomers(null, 50))
+  const Fifty = await CountQueries(() => ListOrdersWithCustomers(TenantId, null, 50))
   expect(Fifty).toBe(One)
 })
 ```

@@ -19,6 +19,8 @@
 - One `AppError` class (or a small family; the project's existing one if it has it) with `Code` (stable, `UPPER_SNAKE` by default), `Status` and optional `Details`; thrown with `throw new AppError("ORDER_NOT_FOUND", 404)`.
 - One error middleware maps `AppError` to the response shape and everything else to `500 INTERNAL_ERROR` with `RequestId`; no stack, SQL or provider message ever reaches the client.
 - `catch` only where you can do something: recover, add context and rethrow, or translate. No empty catch, no log-and-continue for errors that leave data half-written.
+- A record that does not exist, is soft-deleted, or belongs to another tenant or user the caller may not see is `404 <ENTITY>_NOT_FOUND`, never `403`; `403` is only for a visible record the caller's role may not change.
+- `Details` carries field names and our codes only; never echo the rejected value of a secret field, a SQL fragment, a constraint's `detail` text or a provider response.
 - Validation errors come from the schema at the route (`zValidator`), returned as `400` (or the project's validation status) with field-level `Details`.
 - `process.on("unhandledRejection")` and `uncaughtException`: log as fatal, report, exit non-zero; PM2 or systemd restarts the process.
 
@@ -44,7 +46,9 @@
 | Third-party SDK throws strings or plain objects | The adapter wraps them in `AppError` or `Error` with context |
 | Error while rendering the error response | The middleware falls back to a minimal static 500 body |
 | User sends malformed JSON | `400 INVALID_JSON`, not a 500 |
-| 100×: a dependency fails for every request | One tracker issue, the alert fires once, responses are fast 503s (`quality/reliability/timeouts-retries.md`) |
+| 100×: a dependency fails for every request (1,000 requests/s) | One tracker issue (grouped, rate-limited), the alert fires once, the circuit opens and responses are 503s in under 10 ms (`quality/reliability/timeouts-retries.md`); each error logs one line, no stack per retry |
+| Attacker: signs up with an existing email to learn who is registered | The unique violation is not shown as `409 USER_EXISTS` on sign-up or reset; those routes follow the enumeration rule of `backend/auth/` (same response, a message to the address owner) |
+| Attacker: requests `/orders/<id>` of another tenant | `404 ORDER_NOT_FOUND`, identical to a missing id |
 | Twice / parallel: two requests create the same unique row | The loser gets `409 <ENTITY>_EXISTS` from the translated `23505`, never a 500 |
 
 ## Example — Standard, Bun + Hono
@@ -76,13 +80,14 @@ App.onError((Err, c) => {
   return c.json({ Success: false, Error: { Code: "INTERNAL_ERROR", Message: T(c, "INTERNAL_ERROR"), RequestId: c.get("RequestId") } }, 500)
 })
 
-process.on("unhandledRejection", (Reason) => {
+process.on("unhandledRejection", async (Reason) => {
   Logger.fatal({ err: Reason }, "unhandled rejection")
+  await Promise.race([Sentry.close(2000), Bun.sleep(2000)])
   process.exit(1)
 })
 ```
 
-`ReportUnexpected` logs once and sends to the tracker; `T` translates the code for the request's language.
+`ReportUnexpected` logs once and sends to the tracker; the fatal handler gives the tracker two seconds to flush before exiting; `T` translates the code for the request's language.
 
 ## Verify
 

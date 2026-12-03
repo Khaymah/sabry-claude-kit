@@ -23,6 +23,8 @@
 - Open model (`constant-arrival-rate`, `ramping-arrival-rate`), so a slow server receives more concurrent requests instead of fewer (no coordinated omission).
 - Each virtual user has its own account, token and data drawn from a pool; nobody hits one row unless the hotspot is the thing under test.
 - Expected business errors (`409 OUT_OF_STOCK`) are declared expected, so they don't count as failures and real failures aren't hidden.
+- The seeded tokens in `users.json` are valid only on the load-test environment, expire within 24 hours, and the file is generated per run and git-ignored; the environment holds no copy of production personal data.
+- Rate limits stay on during capacity runs except for the generator's allow-listed IPs, and one scenario runs from an unlisted IP to prove the limiter still answers `429` cheaply under load.
 - Server metrics are captured for the run: DB pool waits, slow queries (`pg_stat_statements`), CPU, memory, event-loop lag, queue depth; a result without them is incomplete.
 
 ### Standard — adds
@@ -54,7 +56,8 @@
 | DB pool wait time above zero at peak | Investigate queries and pool size before adding instances (`quality/performance/query-performance.md`) |
 | Cold cache right after a deploy | A separate first-minute scenario with empty caches |
 | Old rows: years of history in large tenants | Seeded, so list and report endpoints are measured with real index depth |
-| Data at 100×: future growth run | Seeded to 100× today's volume; query plans compared with the 1× run; any seq scan on a hot path fails review |
+| Data at 100×: future growth run (for example 20M orders, 40 checkouts/s) | Seeded to 100× today's volume; query plans compared with the 1× run; any seq scan on a hot path fails review; p95 budgets unchanged |
+| Attacker-shaped traffic: 500 requests/s of failed logins from one IP during the peak | The limiter answers `429` in under 10 ms; checkout p95 for real users stays within budget |
 | Twice / parallel: the script retries a timed-out order with the same idempotency key | One order per key after the run; duplicates fail the test |
 
 ## Example — Standard, k6

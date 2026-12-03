@@ -26,6 +26,8 @@
 - PM2 `wait_ready: true` + `process.send("ready")` after boot, so `pm2 reload` only swaps to a process that is really up.
 - Job workers stop taking new jobs on signal; a job still running at the deadline is left in a state the queue will retry (lease expiry), and its handler is idempotent.
 - Nothing important happens in `process.on("exit")`: it can't await.
+- Shutdown is triggered by signals from the supervisor only; there is no HTTP endpoint that stops or restarts the process.
+- The database role sets `idle_in_transaction_session_timeout` (e.g. 30 s) and transactions hold no network calls, so a process frozen or killed mid-transaction never keeps row locks for long.
 
 ### Advanced — adds
 
@@ -41,7 +43,9 @@
 | Signal arrives during boot (before ready) | Exit immediately; nothing to drain |
 | Unhandled rejection during shutdown | Logged; exit non-zero after cleanup |
 | Docker-free VPS with PM2 cluster mode | `pm2 reload` replaces workers one by one, each draining |
-| 100×: 500 in-flight requests at deploy time | The drain delay and deadline cover them; requests slower than the deadline are what to fix, not the deadline to raise |
+| 100×: 500 in-flight requests at deploy time (2,000 requests/s, p99 300 ms) | The 3 s drain and 10 s deadline cover them; requests slower than the deadline are what to fix, not the deadline to raise; instances reload one by one, so capacity drops by one instance at a time |
+| Process killed with `SIGKILL` while holding a row lock | The connection drops and Postgres rolls back; if the host froze instead, `idle_in_transaction_session_timeout` ends the session within 30 s |
+| Attacker: tries to trigger restarts to cause downtime | No shutdown route exists; only the supervisor sends signals |
 | Twice / parallel: two signals in quick succession | The first starts the drain; the second forces exit |
 
 ## Example — Standard, Bun + Hono

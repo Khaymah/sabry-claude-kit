@@ -24,6 +24,8 @@
 - Google purchases are acknowledged by the server after granting (unacknowledged purchases are refunded after 3 days); Apple transactions are finished by the app only after the server answers.
 - Store notifications are verified (Apple App Store Server Notifications V2: the `signedPayload` JWS and its certificate chain; Google RTDN: a Pub/Sub push subscription with its OIDC token checked) and deduplicated (`notificationUUID` for Apple, the Pub/Sub `messageId` for Google; `backend/reliability/idempotency.md`), then processed in a job.
 - A Google RTDN carries only the purchase token and a notification type: the job always fetches the current state from the Play Developer API before changing an entitlement. Apple V2 payloads carry signed transaction and renewal info, verified like any signed transaction.
+- Only completed purchases are granted: Google `purchaseState = 0` (pending cash or carrier payments, common in Egypt, are `2` and wait for the RTDN), Apple transactions without `revocationDate`. Sandbox transactions on the production server are granted only to accounts flagged as store testers; anyone else gets `422 IAP_SANDBOX_NOT_ALLOWED` (TestFlight builds buy in sandbox for free).
+- Inputs are bounded before any store call: `Store` an enum, `SignedTransaction` at most 16 KB, `PurchaseToken` at most 1,000 characters, `ProductId` checked against the allow-list first, so arbitrary input never reaches the store API or our logs. Tokens and signed payloads are never logged in full.
 - Amounts are stored in minor units with the currency (`backend/data/money.md`), converted with the currency exponent: Google micros for EGP `priceAmountMicros / 10_000n`, Apple milli-units for EGP `price / 10n`.
 
 ### Standard — adds
@@ -56,7 +58,8 @@
 | Forged receipt from a modified app | Store verification fails; `422`, nothing granted |
 | Upgrade from monthly to yearly mid-period | Store handles proration; our entitlement updates from the notification; on Google the new purchase token carries `linkedPurchaseToken`, and the entitlement of the old token is ended, not doubled |
 | Old rows: purchases verified with the legacy `verifyReceipt` API | Kept as is; new verifications use the App Store Server API; `originalTransactionId` links them |
-| Data at 100×: renewal day with 100k notifications | Queued as jobs, deduplicated by notification id, processed within provider retry windows |
+| Data at 100×: renewal day with 100k notifications (~30/s for an hour) | The webhook verifies, inserts into `StoreNotifications` unique on `(Store, NotificationId)` and answers `200` in milliseconds; jobs at a bounded concurrency (for example 10) call the store APIs within their quota; `StorePurchases` looked up by the unique `(Store, TransactionId)` index |
+| Attacker: a TestFlight user buys premium in sandbox, or replays another user's signed transaction | Sandbox → `422 IAP_SANDBOX_NOT_ALLOWED` unless a tester account; another user's token → `409`, logged |
 | Twice / parallel: user taps "restore" twice | Both verify the same transactions; unique keys keep one row each; same entitlements returned |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -69,6 +72,8 @@ App.post("/iap/verify", RequireAuth, async (C) => {
     ? await AppleStore.VerifySignedTransaction(Body.SignedTransaction)
     : await GooglePlay.VerifyProductPurchase(Body.ProductId, Body.PurchaseToken)
   if (Purchase.AccountToken !== User.Id) throw new AppError("IAP_ACCOUNT_MISMATCH", 409)
+  if (Purchase.Environment === "Sandbox" && !User.IsStoreTester) throw new AppError("IAP_SANDBOX_NOT_ALLOWED", 422)
+  if (Purchase.State !== "Purchased") throw new AppError("IAP_NOT_COMPLETED", 409)
   const Product = IAP_PRODUCTS[Purchase.ProductId]
   if (!Product) throw new AppError("IAP_UNKNOWN_PRODUCT", 422)
   const Granted = await db.transaction(async (Tx) => {
@@ -87,7 +92,7 @@ App.post("/iap/verify", RequireAuth, async (C) => {
 })
 ```
 
-`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted. The acknowledge queue is created with `policy: "exclusive"`, or pg-boss ignores the `singletonKey` (`backend/reliability/background-jobs.md`). The acknowledge job is enqueued even on a replay (`Granted` empty), so a crash between the grant and the enqueue is repaired by the app's next report.
+`AppleStore.VerifySignedTransaction` wraps Apple's `app-store-server-library` (`SignedDataVerifier`); `GooglePlay.VerifyProductPurchase` calls the Android Publisher API with a service account from secrets. Both return one normalised shape with `AmountMinor` already converted and `State` from Google's `purchaseState` or Apple's revocation fields; both run before the database transaction, so no row lock waits on the store. The acknowledge queue is created with `policy: "exclusive"`, or pg-boss ignores the `singletonKey` (`backend/reliability/background-jobs.md`). The acknowledge job is enqueued even on a replay (`Granted` empty), so a crash between the grant and the enqueue is repaired by the app's next report.
 
 Other stacks: RevenueCat or Adapty can own verification and notifications; then our server consumes their signed webhooks with the same unique keys and entitlement table.
 

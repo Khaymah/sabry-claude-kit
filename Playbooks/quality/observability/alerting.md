@@ -28,6 +28,9 @@
 - One channel the owner actually watches (Telegram bot, WhatsApp via provider, email as last resort); phone push for alert 1.
 - Each alert text says what is wrong, where, and links the runbook line or dashboard.
 - Scheduled jobs (cron) report success to a heartbeat monitor (Healthchecks.io, Better Stack, Uptime Kuma push); missing heartbeat = alert.
+- Alert text carries the symptom, service, counts and a dashboard or runbook link; never a customer's name, phone, email, token, query parameters or a stack trace with values. Chat channels (Telegram, WhatsApp) are third parties and are forwarded and screenshotted.
+- Bot tokens and heartbeat URLs live in the secret store (`security/secrets.md`), never in the repo or the runbook table.
+- A security symptom alert: a spike in `401`/`429` on login, OTP or password reset (default: 10× the 7-day baseline for 5 minutes) notifies the owner; it is the first sign of credential stuffing or SMS pumping.
 
 ### Advanced — adds
 
@@ -45,7 +48,8 @@
 | Alert channel itself down (bot token expired) | A weekly test alert proves the path |
 | Client wants their own status page | Public status page from the uptime tool, fed by the same checks |
 | Many alerts from one root cause (DB down) | Grouped: the uptime alert pages, dependent alerts are suppressed or batched |
-| 100×: Ten services instead of one | Alerts grouped by user journey and root cause; monthly review deletes alerts nobody acted on |
+| 100×: Ten services instead of one, 1,000 requests/s | Alerts read pre-aggregated counters (`quality/observability/metrics.md`) over 5-minute windows, never a `COUNT(*)` over the logs or the orders table every minute; grouped by user journey and root cause; monthly review deletes alerts nobody acted on |
+| Attacker: credential stuffing at 50 login attempts/s | Login `401` rate crosses 10× baseline; one alert with counts and top source networks (no usernames), rate limiting already active (`backend/reliability/rate-limit.md`) |
 | Twice / parallel: Two people act on the same alert | Acknowledge in the channel before acting; the runbook names who owns which alert |
 
 ## Example — Standard
@@ -70,12 +74,15 @@ The table goes in the project's runbook (`practices/documentation.md`), so whoev
 - [ ] `[S]` Each of the four alerts was triggered once on purpose and reached the owner.
 - [ ] `[S]` Every alert names its action or runbook section.
 - [ ] `[S]` Every cron job has a heartbeat.
+- [ ] `[S]` A test alert's text contains no personal data, token or query string; bot tokens are absent from the repo (`gitleaks`).
+- [ ] `[S]` A burst of failed logins in staging fires the auth-failure alert once.
 - [ ] `[A]` SLOs written down and burn-rate alerts tested with a synthetic error burst.
 
 ## Pitfalls
 
 - **Alerting on CPU > 80%** → noise with no user impact → alert on symptoms, graph the causes.
 - **Alerts to a channel nobody watches** → outages found by the client → one watched channel.
+- **Pasting the error payload into the alert** → customer phone numbers and tokens in a chat group → counts, ids and a link.
 - **Backups without a heartbeat** → silent failure for months → alert on missing success.
 
 ## Related

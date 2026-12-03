@@ -26,7 +26,8 @@
 
 ### Standard — adds
 
-- Pull: `GET /sync?Cursor=` returns changes ordered by a server `ChangeSeq` (`bigint` from a sequence, set on every insert, update and soft delete), including tombstones; pages of 500; the cursor is opaque.
+- Pull: `GET /sync?Cursor=` returns changes ordered by a server `ChangeSeq` (`bigint` from a sequence, set on every insert, update and soft delete), including tombstones; pages of 500; the cursor is opaque. Index `(TenantId, ChangeSeq)` on every synced table, and the pull filters by the caller's tenant and scope.
+- IMPORTANT: sequence values commit out of order, so a pull that reads `ChangeSeq > cursor` can skip a row whose transaction commits after a higher value was read. Each row also stores `TxId bigint`, set to `pg_current_xact_id()::text::bigint` by the same trigger that sets `ChangeSeq`, and the pull returns only rows with `TxId < pg_snapshot_xmin(pg_current_snapshot())::text::bigint` (all transactions that could still commit are excluded until they finish).
 - Human-edited records carry `Version`; a push includes the base version; mismatch → `409 EDIT_CONFLICT` with the server copy, and the app shows the conflict (`backend/data/concurrency.md`). Last-write-wins only for fields declared so, ordered by server receive time.
 - Dependent mutations reference parents by client id; a rejected parent rejects its children with `DEPENDENCY_REJECTED`.
 - Push in batches (default up to 100 mutations), with a per-mutation result array; partial success is normal.
@@ -54,7 +55,8 @@
 | App updated with queued mutations in an old payload schema | Server accepts the old version inside the window, or the new build migrates the queue before sending |
 | Client UUID matches another tenant's row | `409`; nothing overwritten; the app regenerates the id for a create |
 | Old rows: server rows from before `ChangeSeq` existed | Backfilled from a sequence in id order; devices start with a full sync |
-| Data at 100×: 5,000 queued mutations on one device | Batches of 100 in order, resumable after each batch; pull pages by `ChangeSeq` |
+| Data at 100×: 5,000 queued mutations on one device, 2,000 devices syncing at 8 a.m. | Batches of 100 in order, resumable after each batch, one short transaction per mutation; pull pages of 500 by `(TenantId, ChangeSeq)` index range, never `OFFSET` or a full table scan |
+| Attacker: replays another user's `MutationId` or sends a `DeviceId` that is not theirs | Device from the session; a claim owned by another user comes back as `Rejected` with `MUTATION_ID_CONFLICT`, never their stored result |
 | Twice / parallel: foreground and background sync flush the same queue | Device single-flight lock; server claim on `MutationId` makes the second a replay |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -64,7 +66,8 @@ App.post("/sync/push", RequireAuth, async (C) => {
   const User = C.get("User")
   const Body = SyncPushSchema.parse(await C.req.json())
   const Results = []
-  for (const M of Body.Mutations) Results.push(await ApplyMutation(User, Body.DeviceId, M))
+  const DeviceId = C.get("DeviceId")
+  for (const M of Body.Mutations) Results.push(await ApplyMutation(User, DeviceId, M))
   return C.json({ Data: Results })
 })
 
@@ -76,7 +79,8 @@ async function ApplyMutation(User: TUser, DeviceId: string, M: TMutation) {
       .returning()
     if (!Claim) {
       const [Prev] = await Tx.select().from(ProcessedMutations)
-        .where(and(eq(ProcessedMutations.TenantId, User.TenantId), eq(ProcessedMutations.MutationId, M.MutationId)))
+        .where(and(eq(ProcessedMutations.TenantId, User.TenantId), eq(ProcessedMutations.MutationId, M.MutationId), eq(ProcessedMutations.UserId, User.Id)))
+      if (!Prev) return { MutationId: M.MutationId, Status: "Rejected", Code: "MUTATION_ID_CONFLICT" }
       return { MutationId: M.MutationId, ...Prev.Result, Replayed: true }
     }
     const Result = await Tx.transaction((Inner) => MUTATION_HANDLERS[M.Type](Inner, User, M.Payload)).then(
@@ -86,13 +90,13 @@ async function ApplyMutation(User: TUser, DeviceId: string, M: TMutation) {
         throw Err
       },
     )
-    await Tx.update(ProcessedMutations).set({ Result }).where(eq(ProcessedMutations.Id, Claim.Id))
+    await Tx.update(ProcessedMutations).set({ Result }).where(and(eq(ProcessedMutations.TenantId, User.TenantId), eq(ProcessedMutations.Id, Claim.Id)))
     return { MutationId: M.MutationId, ...Result }
   })
 }
 ```
 
-The inner transaction is a savepoint: a rejected mutation rolls back its own writes but keeps the claim and its stored rejection. A concurrent duplicate blocks on the unique index until the first commits, then replays. A `5xx` rolls back the claim, so the device retries. `SyncPushSchema` caps the batch size and validates every payload by `Type`.
+The inner transaction is a savepoint: a rejected mutation rolls back its own writes but keeps the claim and its stored rejection. A concurrent duplicate blocks on the unique index until the first commits, then replays. A `5xx` rolls back the claim, so the device retries. `SyncPushSchema` caps the batch size at 100 and validates every payload with a discriminated union on `Type`, so `MUTATION_HANDLERS[M.Type]` only ever sees a known key. `DeviceId` is set by the auth middleware from the session's registered device.
 
 Other stacks: WatermelonDB or PowerSync on the device with the same push contract; Laravel with the same `ProcessedMutations` table.
 
@@ -110,6 +114,7 @@ Other stacks: WatermelonDB or PowerSync on the device with the same push contrac
 - **New `MutationId` per HTTP attempt** → duplicates after timeouts → generate once at queue time.
 - **Server ids assigned on sync** → children can't reference parents created offline → device UUIDs.
 - **Pull by `UpdatedAt > lastSync` using the device clock** → missed changes → server `ChangeSeq` cursor.
+- **Pull cursor on a raw sequence without the snapshot filter** → rows committed late are skipped forever → `TxId < pg_snapshot_xmin(...)`.
 - **Trusting offline totals** → wrong prices and negative stock → server recomputes and may reject.
 
 ## Related

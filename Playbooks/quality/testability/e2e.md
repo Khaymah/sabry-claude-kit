@@ -27,6 +27,10 @@
 - Run against `bun run build && bun run start` (production build), not the dev server.
 - Traces and videos only on failure (`trace: "retain-on-failure"`).
 - Arabic and RTL: at least one journey runs with `locale: "ar-EG"` and asserts the `dir="rtl"` layout.
+- Test-only seeding routes are mounted only when `APP_ENV` is `test` and also require a per-run secret header (`X-Test-Seed-Key` compared with `timingSafeEqual`); a preview deployment on a public URL never runs with `APP_ENV=test`.
+- Saved auth states (`Test/E2E/.auth/*.json`) hold live session cookies: generated per run, git-ignored, and only for test accounts on the test database.
+- E2E never runs against production or a database with real data; test card numbers only, provider keys in test mode from CI secrets.
+- One security journey: a second customer opens the first customer's order URL and sees the "not found" page (`404`), not the order.
 
 ### Advanced — adds
 
@@ -43,7 +47,8 @@
 | Flaky test | Fixed or quarantined with an owner within a week; retries capped at 1 in CI |
 | Time-dependent UI (countdowns, expiry) | Clock controlled with `page.clock` |
 | Third-party scripts (chat, analytics) | Blocked in tests with route interception |
-| 100×: the app has 80 screens | Still 5–15 journeys; screens get component or integration tests instead |
+| 100×: the app has 80 screens | Still 5–15 journeys, under 5 minutes on 4 workers; screens get component or integration tests instead; seeding through one API call per test, not UI clicks |
+| Attacker: finds `/test/seed/product` on a preview or production URL | `404` unless `APP_ENV=test` and the seed key matches; the route is absent from production builds |
 | Twice / parallel: tests run in parallel workers | Each test uses its own user and data, never a shared account |
 
 ## Example — Standard, Playwright
@@ -54,7 +59,7 @@ import { test, expect } from "@playwright/test"
 test.use({ storageState: "Test/E2E/.auth/customer.json" })
 
 test("customer buys a product and sees the paid order", async ({ page, request }) => {
-  const Product = await (await request.post("/test/seed/product", { data: { PriceMinor: "15000" } })).json()
+  const Product = await (await request.post("/test/seed/product", { data: { PriceMinor: "15000" }, headers: { "X-Test-Seed-Key": process.env.TEST_SEED_KEY! } })).json()
   await page.goto(`/products/${Product.Id}`)
   await page.getByRole("button", { name: /add to cart|أضف للسلة/i }).click()
   await page.getByRole("link", { name: /checkout|إتمام الشراء/i }).click()

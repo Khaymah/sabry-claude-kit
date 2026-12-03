@@ -22,6 +22,7 @@
 - Every biometric login produces a normal server session (`backend/auth/sessions.md`) with `AuthMethod = "Biometric"` recorded; refresh tokens rotate as usual.
 - Password change, account lock, "sign out everywhere" and admin deactivation revoke every device credential of that user in the same transaction.
 - Biometric endpoints are rate limited per credential and per IP (`backend/reliability/rate-limit.md`); all failures return the same `401`.
+- Inputs are bounded at the edge: `CredentialId` a UUID, `Nonce` exactly the 43-character base64url the server issued, `Signature` base64 of at most 200 bytes (a P-256 DER signature is ≤ 72), `PublicKey` at enrolment at most 200 bytes and parsed as P-256 before it is stored.
 - The biometric option is hidden when the device has no enrolled biometrics; no weaker local PIN replaces it.
 
 ### Standard — adds
@@ -31,7 +32,8 @@
 - The public key is stored as SPKI DER: Android's `getEncoded()` already is; iOS `SecKeyCopyExternalRepresentation` returns the raw 65-byte point, which the app or server wraps in the P-256 SPKI header (or sends as JWK) before `createPublicKey`.
 - Mobile keystores produce DER-encoded ECDSA P-256 signatures: verify with `node:crypto` (DER by default), or convert to raw `r||s` before WebCrypto.
 - Users see their devices (name, last used) and can revoke one; revocation is effective on the next challenge.
-- Every enrolment, use and revocation writes an audit row (`backend/data/audit-log.md`).
+- Every enrolment, use and revocation writes an audit row (`backend/data/audit-log.md`); the nonce, signature and public key never go into logs.
+- `BiometricChallenges` has primary key `(CredentialId, Nonce)` and an index on `ExpiresAt`; a job deletes expired rows in batches, and at most 5 unexpired challenges per credential exist (older ones are deleted on insert), so the unauthenticated challenge endpoint cannot grow the table without bound.
 - On iOS, Keychain items survive uninstall: on the first launch after install, the app deletes leftover keys; orphaned server credentials unused for 90 days are revoked by a job.
 
 ### Advanced — adds
@@ -54,7 +56,8 @@
 | Account deactivated by an admin | `401` even with a valid signature |
 | Step-up for a 5,000 EGP transfer, amount changed to 50,000 after signing | `401`: the signed amount doesn't match the request |
 | Old rows: users with long-lived "remember me" tokens from before biometrics | Tokens keep their expiry; biometric enrolment offered after the next full login |
-| Data at 100×: many devices per user over years | Index `(UserId, RevokedAt)`; cleanup job revokes credentials unused for 90 days |
+| Data at 100×: 50 biometric logins/s, many devices per user over years | Verify is one `DELETE` by primary key, one select by credential primary key and one update; index `(UserId, RevokedAt)` for the device list; expired challenges purged so the table stays near 50 × 120 s ≈ 6,000 rows; cleanup job revokes credentials unused for 90 days |
+| Attacker: floods `/challenge` with random credential ids | Rate limit per IP; per-credential cap of 5 live challenges; rows expire in 2 minutes and are purged |
 | Twice / parallel: two verify requests with the same challenge | `DELETE … RETURNING` lets exactly one succeed; the other gets `401` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -80,7 +83,8 @@ App.post("/auth/biometric/verify", RateLimit("BiometricVerify"), async (C) => {
   const Key = Row && createPublicKey({ key: Buffer.from(Row.Credential.PublicKey, "base64"), format: "der", type: "spki" })
   const Signed = Buffer.from(`${Challenge?.Purpose}:${Body.CredentialId}:${Body.Nonce}`)
   if (!Row || !Key || !verify("sha256", Signed, Key, Buffer.from(Body.Signature, "base64"))) throw new AppError("BIOMETRIC_INVALID", 401)
-  await db.update(DeviceCredentials).set({ LastUsedAt: C.get("Now") }).where(eq(DeviceCredentials.Id, Row.Credential.Id))
+  await db.update(DeviceCredentials).set({ LastUsedAt: C.get("Now") })
+    .where(and(eq(DeviceCredentials.TenantId, Row.Credential.TenantId), eq(DeviceCredentials.Id, Row.Credential.Id), isNull(DeviceCredentials.RevokedAt)))
   return C.json({ Data: await IssueSession(Row.User, { AuthMethod: "Biometric", DeviceCredentialId: Row.Credential.Id }) })
 })
 ```

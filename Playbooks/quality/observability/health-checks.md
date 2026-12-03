@@ -25,6 +25,8 @@
 - The deploy script waits for `/ready` on the new process before switching traffic or finishing (`quality/availability/zero-downtime-deploy.md`).
 - An external uptime monitor (UptimeRobot, Better Stack, Uptime Kuma on another machine) checks the public `/health` every minute and a key page or API through the full stack.
 - During graceful shutdown `/ready` returns `503` first, so traffic drains before the process exits.
+- The `/ready` result is cached in memory for 2 seconds and concurrent calls share one in-flight check, so a flood of probes costs at most one `SELECT 1` per instance every 2 seconds.
+- Public responses carry only `Status`: no version, hostnames, connection strings or error messages (they map the attack surface).
 
 ### Advanced — adds
 
@@ -40,14 +42,27 @@
 | Readiness checked thousands of times per minute | Results cached for 2–5 s so the check doesn't load the database |
 | Health endpoint behind auth middleware | Mounted before auth, rate limit and logging middleware |
 | Nginx up, app down | The external monitor hits a path that goes through Nginx to the app, so it sees the 502 |
-| 100×: Fifty instances checked every few seconds | Readiness results cached 2–5 s per instance, so checks never load the database |
+| 100×: Fifty instances, each probed by two balancers and a monitor every 2 s | Cached result: at most 25 `SELECT 1`/s across the fleet, each from the existing pool |
+| Pool exhausted under load (every connection busy) | `SELECT 1` waits for a connection and times out → `503`; if every instance does this at once the balancer has nowhere to send traffic, so the balancer keeps the last instance (fail-open) and the alert fires |
+| Attacker: 5,000 requests/s to `/ready` | Served from the 2-second cache with no database work; the edge rate limit applies to it like any public path |
 | Twice / parallel: A deploy and a health check race | `/ready` flips to 503 before shutdown starts, so the balancer stops sending first |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
-const WithTimeout = <T>(P: Promise<T>, Ms: number) =>
-  Promise.race([P, new Promise<never>((_, Reject) => setTimeout(() => Reject(new Error("timeout")), Ms))])
+const WithTimeout = <T>(P: Promise<T>, Ms: number) => {
+  let Timer: ReturnType<typeof setTimeout> | undefined
+  const Timeout = new Promise<never>((_, Reject) => { Timer = setTimeout(() => Reject(new Error("timeout")), Ms) })
+  return Promise.race([P, Timeout]).finally(() => clearTimeout(Timer))
+}
+
+let Cached: { At: number; Ready: Promise<boolean> } | undefined
+const CheckReady = () => {
+  if (Cached && performance.now() - Cached.At < 2000) return Cached.Ready
+  const Ready = Promise.allSettled([WithTimeout(db.execute(sql`select 1`), 1000)]).then((R) => R.every((X) => X.status === "fulfilled"))
+  Cached = { At: performance.now(), Ready }
+  return Ready
+}
 
 let IsShuttingDown = false
 export const MarkShuttingDown = () => { IsShuttingDown = true }
@@ -56,8 +71,7 @@ App.get("/health", (c) => c.json({ Status: "ok" }))
 
 App.get("/ready", async (c) => {
   if (IsShuttingDown) return c.json({ Status: "draining" }, 503)
-  const Checks = await Promise.allSettled([WithTimeout(db.execute(sql`select 1`), 1000)])
-  const IsReady = Checks.every((R) => R.status === "fulfilled")
+  const IsReady = await CheckReady()
   return c.json({ Status: IsReady ? "ok" : "unavailable" }, IsReady ? 200 : 503)
 })
 ```

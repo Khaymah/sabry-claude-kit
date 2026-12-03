@@ -20,7 +20,8 @@
 - Every integration test that calls an endpoint validates the response body against that route's schema for the returned status, error responses included; an undocumented status fails the test.
 - Response validation in tests is strict (no unknown keys), so an internal column (`PasswordHash`, `CostMinor`) leaking into a response fails.
 - Wire types are part of the contract: a `bigint` amount sent as a string stays a string (`backend/data/money.md`); a type change is breaking.
-- Third-party payloads we receive (Paymob callback, Fawry notification, courier webhook) are kept as recorded, scrubbed fixtures; adapter tests parse them; a new provider format adds a fixture and keeps the old ones.
+- Third-party payloads we receive (Paymob callback, Fawry notification, courier webhook) are kept as recorded, scrubbed fixtures; adapter tests parse them; a new provider format adds a fixture and keeps the old ones. Scrubbed means no card data, phone numbers, real names or live secrets; the fixture's signature is recomputed with a test secret.
+- Each callback fixture is also run tampered (one amount changed, signature removed, old timestamp, replayed event id): the adapter rejects all four, so the contract includes the security checks, not just the shape.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | Provider removes a field our adapter reads | Nightly sandbox smoke fails and alerts before production traffic does |
 | Webhook consumer receives `Version: 2` it doesn't know | We keep sending v1 to subscriptions on v1 until they upgrade |
 | Old rows: app build 118 still on the v1 contract | `Contracts/v1` stays in CI until `MinBuild` passes 118 |
-| Data at 100×: 300 routes | The test HTTP helper validates every call automatically; the diff runs in seconds |
+| Data at 100×: 300 routes, 5,000 API calls per test run | The test HTTP helper validates every call automatically with strict schemas built once per route and status and cached; validation adds milliseconds, not minutes; the diff runs in seconds |
+| Attacker: a forged callback with a valid shape but a wrong signature | The tampered-fixture test fails if the adapter accepts it |
 | Twice / parallel: two PRs each make an additive change | Both pass; the committed contract is regenerated on release, and a merge conflict in it forces regeneration, never a hand merge |
 
 ## Example — Standard, Bun + Hono + Zod
@@ -61,10 +63,13 @@ export async function CallApi(Route: TRouteKey, Init: RequestInit & { Path: stri
   const Schema = CONTRACT[Route].Responses[Res.status]
   if (!Schema) throw new Error(`Undocumented status ${Res.status} for ${Route}`)
   const Body = Res.status === 204 ? undefined : await Res.clone().json()
-  const Check = Strict(Schema).safeParse(Body)
+  const Check = StrictOf(Schema).safeParse(Body)
   if (!Check.success) throw new Error(`${Route} ${Res.status} breaks its contract: ${Check.error.message}`)
   return { Res, Body }
 }
+
+const StrictCache = new Map<z.ZodTypeAny, z.ZodTypeAny>()
+const StrictOf = (Schema: z.ZodTypeAny) => StrictCache.get(Schema) ?? StrictCache.set(Schema, Strict(Schema)).get(Schema)!
 
 const Strict = (Schema: z.ZodTypeAny): z.ZodTypeAny => {
   if (Schema instanceof z.ZodObject) return z.object(Object.fromEntries(Object.entries(Schema.shape).map(([K, V]) => [K, Strict(V as z.ZodTypeAny)]))).strict()

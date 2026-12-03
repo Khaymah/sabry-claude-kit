@@ -24,13 +24,15 @@
 - A request with neither `X-App-Build` nor `X-App-Version` (but a mobile `X-App-Platform`) is treated as the oldest build (`backend/api/versioning.md`).
 - Endpoints that let a user finish an in-flight money flow (payment status, logout) are exempt from `426`, so nobody is stuck not knowing whether they paid.
 - `MinBuild` changes are settings with an audit row (`backend/data/audit-log.md`), not code deploys.
+- The build headers are client claims: the gate is a compatibility signal, never a security control. A fix for a security hole is enforced on the server for every caller (the vulnerable endpoint changed or disabled), not by raising `MinBuild` alone; a spoofed `X-App-Build: 999999` must gain nothing.
+- `X-App-Build` is validated as 1 to 9 digits and `X-App-Platform` against the allow-list; `/app-config` reads only the allow-listed platform key, never a setting name built from raw input.
 
 ### Standard — adds
 
 - `RecommendedBuild`: a dismissible prompt at most once a day; never blocks.
 - `/app-config` is public, cached (in memory and `Cache-Control: public, max-age=300`), and works before login; the app caches the last response for offline launches.
 - Compatibility window: the API supports every build ≥ `MinBuild`; request logs carry the build, and a dashboard shows usage per build before any old behaviour is removed (default window 3 months after the replacing release).
-- Feature kill switch: `/app-config` returns `DisabledFeatures` per build range, so a broken screen is turned off without forcing an update.
+- Feature kill switch: `/app-config` returns `DisabledFeatures` per build range, so a broken screen is turned off without forcing an update; when the reason is data corruption or security, the server rejects the feature's endpoints for those builds too.
 - OTA updates (Expo Updates, CodePush) ship JavaScript only and are pinned to a `runtimeVersion`; any native change or a fix to a native crash needs a store build and, if urgent, a `MinBuild` raise.
 - Android in-app updates API (immediate for hard, flexible for soft) where Google Play is present; iOS opens the App Store page.
 
@@ -53,7 +55,8 @@
 | Offline queue holds mutations from a now-blocked build | Queue kept; after updating, the new build migrates and sends it |
 | Huawei device without Google Play | AppGallery link (Advanced) or the APK download page; never a dead Play link |
 | Old rows: settings stored as a version string `"2.3.1"` | Migrated to integer builds per platform; the string kept only for display |
-| Data at 100×: 1M app opens a minute after a broadcast push | `/app-config` served from memory or CDN; no database read per call |
+| Data at 100×: 1M app opens a minute after a broadcast push (~17,000 requests/s) | `/app-config` served from memory and cached at the CDN per `Platform`; the gate reads the in-memory settings snapshot; no database read per call |
+| Attacker: sends `X-App-Build: 999999` or `Platform=../secret` | The high build passes the gate and gains nothing beyond what any current build may do; an unknown platform is `400` from `PlatformSchema` |
 | Twice / parallel: two admins change `MinBuild` at the same time | `Version` check on the settings form; the second gets `409`; both audited |
 
 ## Example — Standard, Bun + Hono

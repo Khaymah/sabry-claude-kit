@@ -22,12 +22,15 @@
 - `<link rel="canonical">` with the absolute, final URL (https, chosen host, no tracking params, no trailing-slash mismatch).
 - `<html lang>` and `dir` from the locale on the server render.
 - `robots`: production allows crawling; staging, previews, admin, `/api`, checkout and account pages send `noindex` (header or meta) and are disallowed in `robots.txt`. Never ship the staging `noindex` to production.
-- Real status codes: a missing product returns 404 (`notFound()`), a moved one 301 to the new URL. Never 200 with "not found" text.
+- Real status codes: a missing product returns 404 (`notFound()`), a moved one 301 to the new URL. Never 200 with "not found" text. Draft, unpublished, deleted and other tenants' items are "missing" too: the public lookup filters by tenant and `Status = 'Published'` in the query, so a guessed slug never renders or previews a draft.
+- Canonical, `og:url`, `hreflang` and sitemap URLs are built from one configured `SiteUrl`, never from the request's `Host` or `X-Forwarded-Host` header (a forged host poisons cached pages with links to the attacker's domain).
+- The slug from the URL is bounded (for example 1 to 200 characters) before it reaches the database; a longer one is a 404 without a query.
 - Every content image has a meaningful `alt`; decorative images have `alt=""`.
 
 ### Standard — adds
 
-- `app/sitemap.ts` generated from the database (only indexable, canonical URLs, with `lastModified`), and `app/robots.ts` that links to it. Split into a sitemap index above 50,000 URLs.
+- `app/sitemap.ts` generated from the database (only indexable, canonical URLs, with `lastModified`), and `app/robots.ts` that links to it. Split into a sitemap index above 50,000 URLs; each chunk is a keyset query (`WHERE Id > $last ORDER BY Id LIMIT 50000`) selecting only `Slug` and `UpdatedAt`, served with `revalidate` so a crawler hitting `/sitemap.xml` never scans the table per request.
+- `generateMetadata` and the page share one lookup wrapped in React `cache()`, so a render costs one query, not two; the lookup hits a unique index on `(TenantId, Slug)` (or `(Locale, Slug)`).
 - Open Graph and Twitter tags on every public page: `og:title`, `og:description`, `og:url`, `og:image` (1200×630, absolute URL, under 300KB), `og:locale` (`ar_EG` / `en_US`). Test a link in WhatsApp before calling it done.
 - JSON-LD that matches the visible page: `Organization` and `WebSite` on the home page, `Product` with `offers` (price, `priceCurrency: "EGP"`, availability) on product pages, `BreadcrumbList` on nested pages, `Article` on posts, `LocalBusiness` for a physical shop, `FAQPage` only when the Q&A is visible. No invented ratings or reviews.
 - Arabic and English: one URL per language (`/ar/...`, `/en/...`), `hreflang` alternates both ways plus `x-default`, each language written for its searchers, not machine-translated. Arabic slugs are fine; keep them stable.
@@ -50,14 +53,19 @@
 | Staging domain indexed by mistake | `noindex` header on every staging response and HTTP auth; ask removal in Search Console |
 | Arabic page shared on WhatsApp | Preview shows the Arabic title, description and the 1200×630 image |
 | Data at 100×: 500,000 product pages | Sitemap index of chunked sitemaps generated from a cursor query, cached; pages statically generated on demand (ISR), not at build |
+| Attacker: request with `Host: evil.example` or `X-Forwarded-Host` set | Canonical, OG and hreflang still point to `SiteUrl`; the CDN cache key never stores the forged host's links |
+| Attacker: guesses the slug of a draft or another tenant's product | 404 from the filtered lookup; no title, price or image in the preview |
 | Twice / parallel: two editors change the same slug | The last slug wins, a 301 exists from every earlier slug, no redirect chain longer than one hop |
 
 ## Example — Standard, Next.js App Router
 
 ```tsx
+const GetPublishedProduct = cache(async (Slug: string, Locale: string) =>
+  Slug.length > 200 ? null : GetProductBySlug(Slug, Locale, { Status: "Published" }))
+
 export async function generateMetadata({ params }: { params: Promise<{ locale: string; slug: string }> }): Promise<Metadata> {
   const { locale, slug } = await params
-  const Product = await GetProductBySlug(slug, locale)
+  const Product = await GetPublishedProduct(slug, locale)
   if (!Product) notFound()
   const Url = `${SiteUrl}/${locale}/products/${Product.Slug}`
   return {
@@ -73,6 +81,8 @@ export function ProductJsonLd({ Product, Url }: { Product: ProductView; Url: str
   return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(Data).replace(/</g, "\\u003c") }} />
 }
 ```
+
+`SiteUrl` comes from configuration; the page component calls the same `GetPublishedProduct`, which React dedupes within the request.
 
 Other stacks: Astro and Nuxt render on the server by default, same rules. A Vite SPA that must rank moves its public pages to Next.js or prerenders them; there is no meta-tag fix for client-only content.
 
@@ -93,6 +103,7 @@ Other stacks: Astro and Nuxt render on the server by default, same rules. A Vite
 - **Relative `og:image` or canonical** → previews break, canonical ignored → absolute URLs from one `SiteUrl` setting.
 - **`noindex` added for staging and left in production** → the whole site drops out of Google → set robots from the environment and check it in `seo-check.mjs`.
 - **JSON-LD built with string templates** → broken JSON or a `</script>` injection → `JSON.stringify` and escape `<`.
+- **Absolute URLs from `headers().get("host")`** → host-header poisoning of cached pages → one configured `SiteUrl`.
 
 ## Related
 

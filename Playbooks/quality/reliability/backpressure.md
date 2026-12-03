@@ -25,7 +25,8 @@
 - Rate limits per IP and per user on public and expensive endpoints (`backend/reliability/rate-limit.md`), returning `429` with `Retry-After`.
 - Background workers have a fixed concurrency per queue; queue depth and oldest-job age are visible and alert when they keep growing.
 - Expensive work requested in bursts (exports, reports, AI calls) is queued with a per-user limit on jobs in flight.
-- Nginx limits: `limit_req` on auth and public write routes, `limit_conn` per IP, upstream `max_fails` / timeouts.
+- Nginx limits: `limit_req` on auth and public write routes, `limit_conn` per IP, upstream `max_fails` / timeouts. Behind Cloudflare or a load balancer, the client IP comes from `real_ip_header` with `set_real_ip_from` listing only those proxies' ranges; otherwise every user shares the proxy's bucket, or an attacker picks their own IP with a forged `X-Forwarded-For`.
+- Per-user limits (jobs in flight, exports) are enforced atomically: a per-user advisory lock (`pg_advisory_xact_lock`) around the count and the insert, or a counter row updated with `WHERE "InFlight" < 2 RETURNING`; a count read before an unlocked insert lets parallel clicks pass the limit.
 
 ### Advanced — adds
 
@@ -40,10 +41,11 @@
 |---|---|
 | Flash sale: 50× normal traffic for 10 minutes | Static pages cached at Nginx; purchase requests bounded by the pool; excess gets a fast 503 and a retry button, not a 30 s spinner |
 | Queue grows for hours (provider slow) | Workers keep their concurrency; alert on oldest-job age; no new workers spawned without a limit |
-| One user triggers 100 exports | Per-user in-flight limit (e.g. 2); the rest rejected with a clear message |
+| One user triggers 100 exports, 20 of them in parallel | Per-user in-flight limit (e.g. 2) enforced under the advisory lock; the rest get `429 TOO_MANY_JOBS` with a clear message |
 | Webhook storm from a provider | Webhook route has its own bulkhead; events recorded and processed by jobs |
 | Retry storm after an outage | Clients and jobs use jitter; rate limits apply to retries too |
-| 100×: sustained growth, not a spike | Shedding is a stopgap; capacity is added (`quality/scalability/horizontal-scaling.md`) |
+| 100×: sustained growth, not a spike (300 → 30,000 requests/min) | Shedding is a stopgap; capacity is added (`quality/scalability/horizontal-scaling.md`); the in-flight cap and pool size are per process, so they scale with instances while the database `max_connections` is checked against instances × pool |
+| Attacker: 2,000 sign-in attempts/min from rotating IPs | Per-IP `limit_req` stops single sources; the per-account limit in `backend/reliability/rate-limit.md` stops the spread; the shed check rejects before any password hash runs |
 | Twice / parallel: the same expensive request from many users | Coalesced or cached (`quality/performance/round-trips.md`) |
 
 ## Example — Standard / Advanced, Bun + Hono

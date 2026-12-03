@@ -24,7 +24,8 @@
 - Initialise before anything else so startup errors are caught; the error middleware reports only 5xx and unknown errors.
 - Every event has `release` (git sha or version), `environment` (`APP_ENV`), `RequestId`, and `UserId` (an id, never email or name).
 - Source maps uploaded on each web build and deleted from the public bundle; release created in the deploy script.
-- `beforeSend` drops request bodies and cookies, and scrubs the same keys as the logger.
+- `beforeSend` drops request bodies, cookies, the `Authorization` and `Cookie` headers and the query string, and scrubs the same keys as the logger from `extra`, breadcrumbs and URLs. Database errors are reported by code and constraint name, not their `detail` text (Postgres echoes the duplicate value: `Key (Email)=(a@b.com)`).
+- The DSN for web and mobile is public by design; it allows only sending events, so the tracker's allowed-domains and rate limit are set, and no auth token for source map upload ever ships in the bundle (CI secret only).
 - An alert rule: a new issue or a spike in an existing one notifies a human (`quality/observability/alerting.md`).
 
 ### Advanced — adds
@@ -43,7 +44,8 @@
 | Error before the tracker initialises (bad config) | Process logs it and exits non-zero; PM2 or systemd restarts and the uptime alert fires |
 | The tracker is down or blocked | The SDK drops events without affecting requests; nothing awaits it on the request path |
 | Client asks for no third-party data processing | Self-hosted GlitchTip on our VPS, same SDK |
-| 100×: Error volume 100× higher | Sample rate and per-issue rate limits; a quota alert before the plan runs out |
+| 100×: Error volume 100× higher (a bug failing 500 requests/s) | Client-side `sampleRate` and per-issue rate limits keep events to a few per second; the SDK sends from an in-memory buffer in the background, so requests never wait on it; a quota alert before the plan runs out |
+| Attacker: a request with `?token=…` or an `Authorization` header triggers a 500 | The event shows the path and `RequestId` only; no header, query string or token reaches the tracker |
 | Twice / parallel: The same error hits many users at once | One issue grouped by fingerprint, with a user count, not thousands of issues |
 
 ## Example — Standard, Bun + Hono
@@ -58,9 +60,14 @@ Sentry.init({
   release: AppVersion,
   sendDefaultPii: false,
   beforeSend(Event) {
-    delete Event.request?.cookies
-    delete Event.request?.data
-    return Event
+    if (Event.request) {
+      delete Event.request.cookies
+      delete Event.request.data
+      delete Event.request.query_string
+      delete Event.request.headers
+      Event.request.url = Event.request.url?.split("?")[0]
+    }
+    return ScrubEvent(Event)
   },
 })
 
@@ -77,6 +84,8 @@ App.onError((Err, c) => {
   return ErrorResponse(c, Err)
 })
 ```
+
+`ScrubEvent` applies the logger's redaction keys to `extra`, `contexts` and breadcrumb data, and replaces a Postgres error's `detail` with its constraint name.
 
 Other stacks: `@sentry/nextjs` (wizard sets client, server and edge); `@sentry/react-native` with release health; Laravel `sentry/sentry-laravel`.
 
