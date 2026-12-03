@@ -21,7 +21,7 @@
 - `/api/*` and every authenticated page: `Cache-Control: private, no-store` unless the route sets `private, no-cache` with an ETag on purpose; CDN rules exclude them explicitly, whatever "cache everything" says.
 - A response with `Set-Cookie` is never cached at the edge.
 - Replaced images get a new key (`products/<Id>/<Hash>.webp`), never an overwrite of a cached URL.
-- Previous builds' hashed assets stay served for at least 7 days or 3 deploys; a user with the old HTML open never gets a 404 chunk.
+- Previous builds' hashed assets stay served for at least 7 days and at least the last 3 deploys, whichever keeps more; a user with the old HTML open never gets a 404 chunk.
 
 ### Standard — adds
 
@@ -44,12 +44,12 @@
 | Deploy swaps `page-3f2a.js` for `page-9c1b.js` while a user has the old HTML open | The old chunk is still on disk/bucket → `200`; no `ChunkLoadError`, no forced reload |
 | CDN "cache everything" rule and a dashboard page showing the user's name | Never cached: the page sends `private, no-store` and the rule excludes authenticated paths; `cf-cache-status` is `BYPASS` or `DYNAMIC`, never `HIT` |
 | `/api/me` behind the CDN | `private, no-store` → never cached at the edge; user A's response is never served to user B |
-| Attacker requests `/_next/static/app.js?v=<random>` 10,000 times a second | Query string not in the cache key: all `HIT`, origin load flat |
+| Attacker requests `/_next/static/app.js?v=<random>` 10,000 times a second | A cache rule drops the query string from the key for `/_next/static/*`: all `HIT`, origin load flat (most CDNs, Cloudflare included, keep the query string in the key by default, so the rule is required) |
 | Two tenants on custom domains with the same `/logo.png` path | Cache key includes `Host`; tenant A's logo never appears on tenant B's domain |
 | Product photo replaced by the admin | New object key and URL; pages that still reference the old URL keep working until they refresh |
 | Full Arabic font file (~400 KB) | Subset `woff2` ~60–90 KB per weight; LCP text not blocked (`swap`) |
 | Data at 100×: 1M page views a day, ~1.5 MB of static assets per first visit | ≥ 95% served by the CDN; origin bandwidth for assets under 5% |
-| Twice / parallel: two deploys ten minutes apart | Both builds' assets are present (retention by build count, not by "latest only") |
+| Twice / parallel: two deploys ten minutes apart, or the first deploy after 3 quiet weeks | The last 3 builds' files are kept by their file lists whatever their age; only files older than 7 days and in none of them are deleted |
 | Origin IP leaked, attacker skips the CDN | Advanced: origin firewall drops non-CDN traffic; otherwise Nginx rate limits still apply (`devops/nginx-tls.md`) |
 
 ## Example — Standard, Nginx + Next.js on a VPS
@@ -71,11 +71,18 @@ location / {
 ```
 
 ```bash
-rsync -rl .next/static/ /srv/app/shared/next-static/
-find /srv/app/shared/next-static -type f -mtime +7 -delete
+set -euo pipefail
+S=/srv/app/shared
+B=$(cat .next/BUILD_ID)
+rsync -rl .next/static/ "$S/next-static/"
+mkdir -p "$S/builds"
+(cd .next/static && find . -type f | sort) > "$S/builds/$B.txt"
+ls -1t "$S/builds"/*.txt | tail -n +4 | xargs -r rm --
+sort -u "$S/builds"/*.txt > "$S/keep.txt"
+(cd "$S/next-static" && find . -type f -mtime +7 | sort | comm -23 - "$S/keep.txt" | xargs -r -d '\n' rm --)
 ```
 
-The deploy step copies new hashed files next to the old ones (no `--delete`, no `-t`, so every file of the live build gets today's mtime) and then prunes files older than 7 days. The prune runs only in the deploy script, never from cron: a cron prune after 7 quiet days would delete the live build. `next start` already sends `immutable` for `/_next/static`; serving them from Nginx keeps old chunks alive across deploys and takes the load off Node.
+The deploy step copies new hashed files next to the old ones (no `--delete`), writes the build's file list, keeps the lists of the last 3 builds, and deletes only files that are older than 7 days and in none of those 3 builds. Pruning by age alone would delete the previous build at the first deploy after a quiet week, while users still have its HTML open. The prune runs only in the deploy script, never from cron. `next start` already sends `immutable` for `/_next/static`; serving them from Nginx keeps old chunks alive across deploys and takes the load off Node.
 
 ```ts
 export const NoStoreApi: MiddlewareHandler = async (c, next) => {

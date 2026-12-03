@@ -24,11 +24,11 @@
 
 ### Standard — adds
 
-- Key `presence:<TenantId>:<UserId>` is a sorted set of `ConnectionId → last heartbeat ms`; each heartbeat runs `ZADD`, `ZREMRANGEBYSCORE` of stale entries, and `EXPIRE` in one `MULTI`.
+- Key `presence:<TenantId>:<UserId>` is a sorted set of `ConnectionId → last heartbeat ms`; each heartbeat runs `ZADD`, `ZREMRANGEBYSCORE` of stale entries, and `EXPIRE` in one `MULTI`. `ConnectionId` is issued by the server when the stream or socket opens (over SSE the client echoes it signed with HMAC of the session id, so an invented or another user's id is refused), and a user holds at most 10 live connections; an 11th heartbeat id is refused with `429`, so a script cannot grow the set without bound.
 - Going offline is announced after a 10 s grace with no live connection, so a network flap does not flicker the dot.
 - `LastSeenAt` is written once when the last connection ends (`GREATEST` with the stored value), and at most every 5 minutes while online.
 - A user's "hide last seen" setting removes `LastSeenAt` from every response for others, and is read at response time.
-- Typing: the client sends at most one `typing` per 3 s per conversation; the server drops anything faster per connection; a disconnect emits `typing.stop` for that user's conversations.
+- Typing: the client sends at most one `typing` per 3 s per conversation; the server relays only when `SET typing:<TenantId>:<ConversationId>:<UserId> 1 NX PX 3000` succeeds, so faster events from any number of tabs are dropped; the membership check behind it is cached per connection for 60 s and dropped on a `chat.membership` event; a disconnect emits `typing.stop` for that user's conversations.
 - Bulk presence lookup takes at most 200 user ids, filters them by visibility in one query, then one Redis pipeline.
 
 ### Advanced — adds
@@ -45,12 +45,12 @@
 | Wi-Fi drops for 3 s and reconnects | Offline announcement waits 10 s and is cancelled; no offline/online flicker for viewers |
 | Server instance crashes with 20k sockets | Their scores stop refreshing; users go offline within 60 s unless they reconnect elsewhere; no stuck "online" rows exist anywhere |
 | `GET /presence?UserIds=` with an id from another tenant or a stranger | That id is absent from the response, the same as an unknown id; no `403`, no `LastSeenAt` |
-| 5,000 ids in one presence request, or a non-uuid id | `400 TOO_MANY_IDS` over 200, `400 INVALID_ID` for a bad id; nothing queried |
+| 5,000 ids in one presence request, or a non-uuid id | `400 VALIDATION_FAILED` with `Details` (`too_big` over 200 ids, `invalid_string` for the bad id); nothing queried |
 | Attacker posts `typing` to a conversation id of another tenant or one they left | `404 CONVERSATION_NOT_FOUND`; nothing relayed |
-| Client sends 50 `typing` events per second | Server forwards at most one per 3 s per user and conversation; the rest are dropped silently |
+| Client sends 50 `typing` events per second from 3 tabs | The Redis `NX PX 3000` key lets one through per 3 s per user and conversation; the rest are dropped silently, `204` each |
 | Sender disconnects mid-typing | Server emits `typing.stop`; receivers also clear the indicator after 6 s with no refresh |
 | User enables "hide last seen" while a viewer has their profile open | The next response omits `LastSeenAt`; the open socket gets a presence update without it |
-| Data at 100×: 100k concurrent connections, heartbeat every 25 s | ~4,000 Redis ops/s in pipelines, zero Postgres writes per heartbeat; `LastSeenAt` writes only on last disconnect |
+| Data at 100×: 100k concurrent connections, heartbeat every 25 s | ~4,000 heartbeats/s, each one `MULTI` round trip; sets capped at 10 members; zero Postgres writes per heartbeat; `LastSeenAt` writes only on last disconnect or every 5 min |
 | Twice / parallel: phone and laptop connect in the same second | Two members in the user's set; one "online" announcement because only the 0 → 1 transition announces |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -68,6 +68,11 @@ export async function Heartbeat(TenantId: string, UserId: string, ConnectionId: 
     .pexpire(Key, ONLINE_MS)
     .exec()
   const LiveBefore = Number(Results?.[1]?.[1] ?? 0)
+  const IsNew = Number(Results?.[2]?.[1] ?? 0) === 1
+  if (IsNew && LiveBefore >= 10) {
+    await Redis.zrem(Key, ConnectionId)
+    throw new AppError("TOO_MANY_CONNECTIONS", 429)
+  }
   if (LiveBefore === 0) await PublishPresence(TenantId, UserId, "online")
 }
 

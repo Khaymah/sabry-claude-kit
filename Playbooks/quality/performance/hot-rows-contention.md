@@ -43,7 +43,7 @@
 | 50 checkouts/s in one tenant, each taking an order number from `DocumentCounters` | Counter upsert runs last; lock held ~2–5 ms until commit → ceiling ~200/s; above it the owner chooses between a per-tenant sequence with gaps and per-branch series |
 | Order kind moved to a sequence because the counter row hit its ceiling | `nextval` on that tenant's sequence never waits; a rolled-back checkout leaves a gap, documented on the table; `UNIQUE ("TenantId", "Number")` still guards |
 | Same user likes twice in parallel | Unique `(PostId, UserId)`: one insert returns a row, the other returns none; the counter moves once |
-| Script sends 1,000 view events/s for one post | Deduped per `(PostId, VisitorId)` with `SET NX EX 3600`; rate limit per IP; malformed id → 400; another tenant's post → 404 |
+| Script sends 1,000 view events/s for one post, or random post ids | Deduped per `(PostId, VisitorId)` with `SET NX EX 3600`; rate limit per IP; malformed id → 400; unknown or another tenant's post → 404 at the route, and the flush `JOIN "Posts"` drops any id that slipped into the buffer |
 | Redis restarts between flushes | Up to 10 s of views lost, as stated; nothing else depends on the buffer |
 | Flush job dies after `RENAME`, before the `UPDATE` | The `views:flushing:*` key stays; the next run flushes it first. A crash between `UPDATE` and `DEL` double-counts one 10 s batch: accepted for views, never used for money or stock |
 | Two transactions update counters A, B and B, A | Keys sorted before updating; no deadlock |
@@ -72,7 +72,9 @@ export async function FlushViews() {
         return sql`(${TenantId}::uuid, ${PostId}::uuid, ${Number(N)}::int)`
       }), sql`, `)
       await db.execute(sql`
-        INSERT INTO "PostStats" ("TenantId", "PostId", "Views") VALUES ${Values}
+        INSERT INTO "PostStats" ("TenantId", "PostId", "Views")
+        SELECT v."TenantId", v."PostId", v."Views" FROM (VALUES ${Values}) AS v("TenantId", "PostId", "Views")
+        JOIN "Posts" p ON p."TenantId" = v."TenantId" AND p."Id" = v."PostId"
         ON CONFLICT ("TenantId", "PostId") DO UPDATE SET "Views" = "PostStats"."Views" + EXCLUDED."Views"`)
     }
     await Redis.del(Key)
@@ -81,8 +83,9 @@ export async function FlushViews() {
 
 export async function CreateOrderFast(TenantId: string, Zone: string, Input: TNewOrder) {
   return db.transaction(async (Tx) => {
-    const [Order] = await Tx.insert(Orders).values({ ...Input, TenantId }).returning({ Id: Orders.Id })
-    await Tx.insert(OrderLines).values(Input.Lines.map((L) => ({ ...L, TenantId, OrderId: Order.Id })))
+    const { Lines, ...Head } = Input
+    const [Order] = await Tx.insert(Orders).values({ ...Head, TenantId }).returning({ Id: Orders.Id })
+    await Tx.insert(OrderLines).values(Lines.map((L) => ({ ...L, TenantId, OrderId: Order.Id })))
     const Year = TenantYear(new Date(), Zone)
     const Seq = await NextNumber(Tx, TenantId, "Order", Year)
     const [Row] = await Tx.update(Orders).set({ Number: `ORD-${Year}-${String(Seq).padStart(6, "0")}` })
@@ -92,7 +95,7 @@ export async function CreateOrderFast(TenantId: string, Zone: string, Input: TNe
 }
 ```
 
-`FlushViews` is sent every 10 s to a pg-boss queue created with `policy: "stately"` (one active and one queued job at most; `singletonKey` alone does nothing on a `standard` queue); the loop runs a fixed number of statements per leftover key, and the number of distinct posts per flush is bounded by traffic in 10 s (chunk the `VALUES` at 1,000 rows if it grows). `KEYS` is acceptable here because only a handful of `flushing` keys ever exist; use `SCAN` if the keyspace is large. `NextNumber` and `TenantYear` are the ones from `backend/data/ids-and-numbers.md`; here the counter upsert comes after the heavy inserts, so its lock lives only for the final `UPDATE` and the commit. `Orders."Number"` is nullable until that update, and `UNIQUE ("TenantId", "Number")` is the guard.
+`FlushViews` is sent every 10 s to a pg-boss queue created with `policy: "stately"` (one active and one queued job at most; `singletonKey` alone does nothing on a `standard` queue); the loop runs a fixed number of statements per leftover key, and the number of distinct posts per flush is bounded by traffic in 10 s (chunk the `VALUES` at 1,000 rows if it grows). The `JOIN "Posts"` drops counts for ids that are not a post of that tenant, so forged or cross-tenant ids never create `PostStats` rows; the route calls `RecordView` only after the page loaded the post through the tenant filter (unknown or other tenant's post → `404`). `Input` is validated at the edge (`Lines` 1..200). `KEYS` is acceptable here because only a handful of `flushing` keys ever exist; use `SCAN` if the keyspace is large. `NextNumber` and `TenantYear` are the ones from `backend/data/ids-and-numbers.md`; here the counter upsert comes after the heavy inserts, so its lock lives only for the final `UPDATE` and the commit. `Orders."Number"` is nullable until that update, and `UNIQUE ("TenantId", "Number")` is the guard.
 
 Other stacks: Laravel `Redis::hincrby` + scheduled flush; Prisma `$executeRaw` for the `VALUES` update; Rails `update_counters` is still a hot row, buffer it the same way.
 

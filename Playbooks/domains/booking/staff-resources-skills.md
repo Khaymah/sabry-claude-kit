@@ -19,6 +19,7 @@
 - `StaffServices (TenantId, StaffId, ServiceId, DurationMinutes, PriceMinor, ActiveFrom, ActiveTo)` unique `(TenantId, StaffId, ServiceId, ActiveFrom)`; `NULL` duration or price means the service default.
 - A requested staff id is loaded with `TenantId`: not found is `404 STAFF_NOT_FOUND`; found but without an active skill on the booking's local date is `409 STAFF_CANNOT_PERFORM` (default codes).
 - The booking stores `StaffId` (and `RoomId` or `DeviceId` when needed), `DurationMinutes` and `PriceMinor` copied at booking; later skill or price changes never rewrite it.
+- Overlap is stopped by the exclusion constraint of `domains/booking/double-booking.md` (`CREATE EXTENSION btree_gist`, `EXCLUDE USING gist ("TenantId" WITH =, "ResourceId" WITH =, tstzrange("OccupiedFrom", "OccupiedUntil", '[)') WITH &&) WHERE ("Status" IN ('Held', 'Confirmed'))`), never by a read-then-insert check.
 - "Any staff" tries candidates in the stated order, each insert inside a savepoint (a nested `Tx.transaction`), because after a `23P01` the outer transaction is aborted; all candidates rejected is `409 SLOT_TAKEN`.
 - Candidates are capped (default 10 per request); the cap is a performance limit, not a business rule.
 - A service needing several resources inserts one occupancy row per resource in one transaction, ordered by resource id (`domains/booking/double-booking.md` Advanced); any rejection rolls back the whole combination.
@@ -50,7 +51,7 @@
 | Two staff with equal load | Lowest id wins, so the choice and the tests are deterministic |
 | Staff plus room: staff free, every room taken | The whole combination rolls back; next staff with a free room is tried up to the cap; else `409 SLOT_TAKEN` |
 | Old bookings with `StaffId NULL` from a previous "any" design | `NULL` never conflicts under `=` in the exclusion constraint, so they block nothing: a migration assigns them or lists them before go-live |
-| Data at 100×: 300 staff, "any" search for one slot | One skills query on index `(TenantId, ServiceId)`, one grouped bookings query for the day, at most 10 insert attempts |
+| Data at 100×: 300 staff, "any" search for one slot | One skills query on index `(TenantId, ServiceId)`, one grouped bookings query for the day on index `(TenantId, ResourceId, StartsAt)`, at most 10 insert attempts; never one query per staff member |
 | Twice / parallel: two customers book "any staff" for the same slot with two staff free | Each ends with a different staff member; the second's first try hits `23P01` and moves on; never both on one person |
 
 ## Example — Standard, Bun + Hono + Drizzle

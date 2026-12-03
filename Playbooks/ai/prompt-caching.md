@@ -1,7 +1,7 @@
 # Prompt caching
 
 - **Situation:** "the AI bill is mostly input tokens", a long system prompt or reference document sent on every call, chat history resent each turn, agent loops, "caching isn't working", `cache_read_input_tokens` stays zero, slow time to first token on long prompts.
-- **Skip when:** prompts are short (below the model's minimum cacheable prefix, 512 tokens on current Claude models; check the docs) or each request shares nothing with the next. Budgets and metering: `ai/cost-limits.md`; caching our own responses: `backend/reliability/caching.md`.
+- **Skip when:** prompts are short (below the model's minimum cacheable prefix: 512 tokens on the newest Claude models, up to 4,096 on older ones such as Haiku 4.5; check the docs for the model in use) or each request shares nothing with the next. Budgets and metering: `ai/cost-limits.md`; caching our own responses: `backend/reliability/caching.md`.
 - **Decision:** build every request in a fixed order (sorted tools → frozen system prompt → stable reference text → per-tenant stable block → history → the new message), mark cache breakpoints at those boundaries with `cache_control`, keep anything that changes per request after the last breakpoint, and prove hits through `cache_read_input_tokens` in the usage table. The breakpoint plan and TTL are defaults when the project has none; the project's existing prompt layout wins when its hit rate is measured and fine.
 
 ## Levels
@@ -20,11 +20,12 @@
 - Put the date or time, when needed, in the user turn at the end, rounded to the day in Africa/Cairo (or the tenant zone), not in the system prompt.
 - Serialise any JSON in the prefix deterministically (sorted keys) and send the tool list in a fixed, sorted order; a feature-dependent tool set is a different prefix per feature, by design.
 - Record `cache_creation_input_tokens` and `cache_read_input_tokens` per call in the usage table (`ai/cost-limits.md`); "caching works" means non-zero reads in production, not a flag in code.
-- Our provider cache is isolated per workspace or organisation, but our prompts still never mix tenants: a tenant's own data sits in a per-tenant block after the shared part, never in the shared system prompt.
+- The provider cache is isolated per workspace on the Claude API (per organisation on Bedrock and Vertex) and never shared across organisations, so traffic split across workspaces caches separately; but our prompts still never mix tenants: a tenant's own data sits in a per-tenant block after the shared part, never in the shared system prompt.
 
 ### Standard — adds
 
 - Breakpoint layout (max 4): after tools + system (shared by all tenants), after the per-tenant block (policies, catalogue extract), and on the last history message in a chat or agent loop, so each turn reads the previous turn's prefix.
+- Each breakpoint looks back at most 20 content positions for an earlier entry: an agent turn that appends more than ~15 positions of text or images gets an intermediate breakpoint, or the next request misses silently.
 - Prompts live in versioned files; a prompt change is deployed knowing it cold-starts the cache once.
 - Changing model, effort level or thinking settings mid-conversation invalidates the cache (caches are per model); route by feature, not per turn, and use mid-conversation system messages instead of editing `system` for instructions that change during a chat.
 - Alert when a feature's hit rate (`cache_read / (cache_read + cache_creation + input)`) drops below its 7-day level by half (`quality/observability/alerting.md`).
@@ -41,7 +42,7 @@
 |---|---|
 | System prompt starts with `Today is ${new Date()}` | Zero cache reads; fix moves the day into the last user turn; reads appear on the next calls |
 | Tool list built from `Object.keys` of a set that changes order between deploys or requests | Tools sorted by name before sending; identical bytes on every request |
-| Prefix of 400 tokens | Not cacheable on current models (minimum 512, check per model); no breakpoint added, no misleading metric |
+| Prefix of 400 tokens | Not cacheable (minimum 512 on the newest models, 1,024–4,096 on older ones); no breakpoint added, no misleading metric |
 | Tenant A's catalogue block in the cached prefix, tenant B calls next | B's prefix differs after the shared part, so B never reads A's block; the shared system prompt has no tenant data |
 | Attacker learns that a cached response layer of ours keys only by the question text | Our response cache (not the provider's) keys by `TenantId`, feature, model, schema version and input hash; a key without `TenantId` fails review |
 | Chat turn 30 of a long conversation | The breakpoint on the last history message makes turn 30 read turns 1–29 from cache; history trimming happens at fixed points so the prefix stays stable between trims |

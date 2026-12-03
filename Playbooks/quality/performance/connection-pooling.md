@@ -2,7 +2,7 @@
 
 - **Situation:** "timeout acquiring a connection", requests hang under load then all fail, sizing the app pool, separate pools for web and jobs, PgBouncer in transaction mode, `prepared statement does not exist`, tenant context or `SET` that leaks between requests, external calls inside transactions.
 - **Skip when:** the server side (max_connections budget, Postgres memory, installing PgBouncer) only: `devops/postgres-ops.md`. Managed serverless drivers that pool for you still follow the "no network inside a transaction" and "transaction-local state" rules.
-- **Decision:** each process has one small pool per role (web 10–20, jobs ≤ 5) inside a written connection budget; a connection is held only while SQL runs, so no transaction waits on the network; session state is transaction-local (`set_config(…, true)`, `SET LOCAL`), so nothing leaks to the next request; a request that cannot get a connection within 2 s fails fast with `503` (`quality/reliability/backpressure.md`). Pool sizes and codes are defaults when the project has its own.
+- **Decision:** each process has one small pool per role (web 10–20, jobs ≤ 5) inside a written connection budget; a connection is held only while SQL runs, so no transaction waits on the network; session state is transaction-local (`set_config(…, true)`, `SET LOCAL`), so nothing leaks to the next request; a request that cannot get a connection fails fast with `503 OVERLOADED` and `Retry-After` (node-postgres after a 2 s acquire wait; postgres.js, which has no acquire timeout, through an in-flight cap in front of database routes, `quality/reliability/backpressure.md`). Pool sizes and codes are defaults when the project has its own.
 
 ## Levels
 
@@ -43,7 +43,7 @@
 |---|---|
 | 200 req/s, 3 queries of 5 ms each per request | Needed concurrency ≈ 200 × 0.015 s = 3 connections; a pool of 15 has headroom |
 | Paymob or S3 call (p99 3 s) inside a transaction at 20 req/s | Needs ~60 connections → pool of 15 exhausted; after moving the call out, each request holds a connection ~10 ms |
-| Pool exhausted, 500 requests queued | Requests waiting > 2 s get `503 OVERLOADED` with `Retry-After`; the health route answers from memory, not from the pool |
+| Pool exhausted, 500 requests arrive at once | postgres.js: requests past the in-flight cap get `503 OVERLOADED` with `Retry-After` at once, before touching the pool; node-postgres: requests still waiting after 2 s get the same `503`; the health route answers from memory, not from the pool |
 | Deploy overlap: old and new instance both up | Budget counts both; `too many clients` never appears in a blue/green rehearsal |
 | Tenant set with `SET app.tenant_id` (session level), pool `max: 1` | The next request on that connection reads the previous tenant's rows; fixed by `set_config(…, true)`; a test alternates two tenants on `max: 1` and each sees only its own |
 | PgBouncer transaction mode with prepared statements on | `prepared statement "…" does not exist` on random requests; `prepare: false` |
@@ -73,7 +73,7 @@ export async function AttachInvoicePdf(TenantId: string, InvoiceId: string) {
     columns: { Id: true, Number: true, TotalMinor: true },
     where: and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId)),
   }))
-  if (!Invoice) throw new AppError("NOT_FOUND", 404)
+  if (!Invoice) throw new AppError("INVOICE_NOT_FOUND", 404)
   const Pdf = await RenderInvoicePdf(Invoice)
   const Key = `tenants/${TenantId}/invoices/${Invoice.Id}.pdf`
   await Storage.Put(Key, Pdf, { Signal: AbortSignal.timeout(15_000) })
@@ -92,7 +92,7 @@ Other stacks: node-postgres `new Pool({ max: 15, connectionTimeoutMillis: 2000 }
 - [ ] `[M]` Test with pool `max: 1`: requests for tenant A and B alternate 100 times; each sees only its own rows.
 - [ ] `[M]` Pool × instances × 2 + jobs + 10 < `max_connections`, written in the deploy docs.
 - [ ] `[S]` k6 at 2× peak: `SELECT count(*), application_name, state FROM pg_stat_activity GROUP BY 2, 3` never shows `idle in transaction` above 1 and pool waiting stays 0.
-- [ ] `[S]` With the pool saturated (load test), excess requests return 503 within 2 s, not 30 s timeouts.
+- [ ] `[S]` With the pool saturated (load test), excess requests return `503 OVERLOADED` with `Retry-After` within 2 s, not 30 s timeouts.
 - [ ] `[A]` Through PgBouncer, the concurrency test suite passes with `prepare: false`.
 
 ## Pitfalls

@@ -16,9 +16,9 @@
 
 ### Minimum — always, never cut
 
-- Serial normalised at the edge (trimmed, upper-case, spaces and dashes removed), 4–64 characters of `[A-Z0-9]`; IMEI fields must be 15 digits passing the Luhn check → else `400 SERIAL_INVALID`.
+- Serial normalised at the edge (trimmed, upper-case, spaces and dashes removed), 4–64 characters of `[A-Z0-9]`; IMEI fields must be 15 digits passing the Luhn check → else `400 VALIDATION_FAILED` with `Details` code `serial_invalid` naming the serial's field.
 - Unique `(TenantId, VariantId, NormalisedSerial)`; receiving an existing serial → `409 SERIAL_EXISTS`.
-- A line of quantity `n` for a serialised variant carries exactly `n` distinct serials (at most 1,000 per line) → else `400 SERIAL_COUNT_MISMATCH`.
+- A line of quantity `n` for a serialised variant carries exactly `n` distinct serials (at most 1,000 per line) → else `400 VALIDATION_FAILED` with `Details` code `serial_count_mismatch`.
 - Selling a serial is `UPDATE "SerialUnits" SET "Status" = 'Sold', "OrderLineId" = $l WHERE "TenantId" = $t AND "VariantId" = $v AND "NormalisedSerial" IN (…) AND "Status" = 'InStock' AND "BranchId" = $b RETURNING`; fewer rows than serials → `409 SERIAL_NOT_AVAILABLE` naming the missing ones, whole sale rolled back.
 - Serial lookups by staff are scoped by `TenantId`; a serial of another tenant is `404`, the same as an unknown one.
 
@@ -43,10 +43,10 @@
 |---|---|
 | Two cashiers scan the same serial at the same second | Guarded update `WHERE "Status" = 'InStock'`: one sale succeeds, the other `409 SERIAL_NOT_AVAILABLE` |
 | Serial in branch A sold from branch B's register | `409 SERIAL_NOT_AVAILABLE` (branch in the guard); transfer it first |
-| Same serial on two lines of one GRN, or already in stock | `400 SERIAL_COUNT_MISMATCH` for in-request duplicates; `409 SERIAL_EXISTS` for existing ones |
+| Same serial on two lines of one GRN, or already in stock | `400 VALIDATION_FAILED` (`serial_count_mismatch`) for in-request duplicates; `409 SERIAL_EXISTS` for existing ones |
 | The same serial string on two different products | Allowed: uniqueness is per variant |
-| Line quantity 3 with 2 serials | `400 SERIAL_COUNT_MISMATCH` |
-| IMEI `35-209900-176148-1` | Normalised to 15 digits, Luhn-checked, accepted; a wrong check digit → `400 SERIAL_INVALID` |
+| Line quantity 3 with 2 serials | `400 VALIDATION_FAILED` (`serial_count_mismatch`) |
+| IMEI `35-209900-176148-1` | Normalised to 15 digits, Luhn-checked, accepted; a wrong check digit → `400 VALIDATION_FAILED` (`serial_invalid`) |
 | Return of a serial bought on another order or at another store | `409 SERIAL_NOT_ON_ORDER`; another tenant's serial → `404` |
 | Delivered 31 January, 1-month warranty | `WarrantyEndsOn` 28 February (29 in a leap year) |
 | Delivered 23:30 Cairo on the last day of the month | Cairo date of delivery is the start, not the UTC date |
@@ -59,8 +59,8 @@
 ```ts
 export function NormaliseSerial(Raw: string, IsImei: boolean) {
   const S = Raw.trim().toUpperCase().replace(/[\s-]/g, "")
-  if (!/^[A-Z0-9]{4,64}$/.test(S)) throw new AppError("SERIAL_INVALID", 400)
-  if (IsImei && (!/^\d{15}$/.test(S) || !LuhnOk(S))) throw new AppError("SERIAL_INVALID", 400)
+  if (!/^[A-Z0-9]{4,64}$/.test(S)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Serials", Code: "serial_invalid" }])
+  if (IsImei && (!/^\d{15}$/.test(S) || !LuhnOk(S))) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Serials", Code: "serial_invalid" }])
   return S
 }
 
@@ -75,9 +75,9 @@ function LuhnOk(Digits: string) {
 }
 
 export async function SellSerials(Tx: Tx, Ctx: { TenantId: string; BranchId: string }, Line: { Id: string; VariantId: string; Quantity: number; IsImei: boolean }, RawSerials: string[]) {
-  if (RawSerials.length > 1_000) throw new AppError("SERIAL_COUNT_MISMATCH", 400)
+  if (RawSerials.length > 1_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Serials", Code: "serial_count_mismatch", Params: { Expected: Line.Quantity } }])
   const Serials = [...new Set(RawSerials.map((R) => NormaliseSerial(R, Line.IsImei)))]
-  if (Serials.length !== Line.Quantity || RawSerials.length !== Line.Quantity) throw new AppError("SERIAL_COUNT_MISMATCH", 400)
+  if (Serials.length !== Line.Quantity || RawSerials.length !== Line.Quantity) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Serials", Code: "serial_count_mismatch", Params: { Expected: Line.Quantity } }])
   const Sold = await Tx.update(SerialUnits)
     .set({ Status: "Sold", OrderLineId: Line.Id })
     .where(and(eq(SerialUnits.TenantId, Ctx.TenantId), eq(SerialUnits.VariantId, Line.VariantId), eq(SerialUnits.BranchId, Ctx.BranchId),

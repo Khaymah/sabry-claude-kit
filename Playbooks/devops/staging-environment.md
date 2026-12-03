@@ -18,7 +18,7 @@
 
 - Separate everything that holds state or secrets: database and role, `/etc/app-staging/app.env`, uploads directory, Redis prefix or instance, bucket path, OAuth app, webhook secrets. No value is shared with production.
 - Every provider in test mode: payment gateway sandbox keys (Paymob, Fawry, Stripe test), SMS and WhatsApp to a sandbox or an allowlist of team numbers, email to a catch-all (Mailpit, provider sandbox).
-- Boot validation refuses a live key when `AppEnv` is `staging` (key prefixes such as `sk_live_`, the production Paymob integration id, the production database host): the process exits instead of charging a real card.
+- Boot validation refuses a live key when `AppEnv` is `staging` (key prefixes such as `sk_live_`, the production Paymob integration id, the production database host and name): the process exits instead of charging a real card.
 - Basic auth (or SSO/IP allowlist) in Nginx on the whole host, plus `X-Robots-Tag: noindex, nofollow`; health endpoint excepted for the uptime check.
 - Cookies on staging are host-only (no `Domain=`) and production cookies are not set with `Domain=.example.com`, or a staging session is sent to production and the other way round.
 - A visible "STAGING" banner in the UI and the environment name in every log line and error-tracking event.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Someone copies the production `.env` to staging "to save time" | Boot validation sees the production database host or a live key with `AppEnv=staging` and exits non-zero naming the variable, not the value |
+| Someone copies the production `.env` to staging "to save time" | Boot validation sees the production database (same host and database name) or a live key with `AppEnv=staging` and exits non-zero naming the variable, not the value |
 | Staging job sends SMS to a phone number from old copied data | The SMS adapter on staging sends only to the allowlist; others are logged as `suppressed`, never sent |
 | Attacker finds `staging.example.com` in certificate transparency logs | Basic auth on the whole host; behind it only synthetic or anonymised data; no admin account with a production password |
 | Tester on staging requests another tenant's invoice id | `404`, exactly as production; the cross-tenant test suite runs against staging after every deploy |
@@ -84,7 +84,7 @@ const LIVE_MARKERS = [/^sk_live_/, /^rk_live_/]
 export function GuardEnvironment(Config: AppConfig) {
   if (Config.AppEnv === "production") return
   const Leaks: string[] = []
-  if (Config.DatabaseHost === Config.ProductionDatabaseHost) Leaks.push("DATABASE_URL")
+  if (Config.DatabaseHost === Config.ProductionDatabaseHost && Config.DatabaseName === Config.ProductionDatabaseName) Leaks.push("DATABASE_URL")
   for (const [Name, Value] of Object.entries(Config.ProviderKeys)) {
     if (LIVE_MARKERS.some((R) => R.test(Value))) Leaks.push(Name)
   }
@@ -95,7 +95,7 @@ export function GuardEnvironment(Config: AppConfig) {
 }
 ```
 
-`listen … ssl http2` works on Ubuntu 24.04's nginx 1.24; `http2 on;` needs 1.25.1+ (`devops/nginx-tls.md`). `ProductionDatabaseHost` is a non-secret constant in config; add each provider's live markers (Paymob live integration ids) to the list. Other stacks: the same guard in any boot path; Docker users get one Compose project per environment with separate volumes.
+`listen … ssl http2` works on Ubuntu 24.04's nginx 1.24; `http2 on;` needs 1.25.1+ (`devops/nginx-tls.md`). `ProductionDatabaseHost` and `ProductionDatabaseName` are non-secret constants in config; the name is compared too, because at Minimum both environments use `127.0.0.1`; add each provider's live markers (Paymob live integration ids) to the list. Other stacks: the same guard in any boot path; Docker users get one Compose project per environment with separate volumes.
 
 ## Verify
 

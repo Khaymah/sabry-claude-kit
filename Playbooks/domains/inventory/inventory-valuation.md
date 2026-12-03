@@ -56,13 +56,14 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: string; VariantId: string; Quantity: number; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000) throw new AppError("STOCK_INVALID_DELTA", 400)
+export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: string; VariantId: string; Quantity: number; FromReserved?: number; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
+  const Held = M.FromReserved ?? 0
+  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000 || !Number.isSafeInteger(Held) || Held < 0 || Held > M.Quantity) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "out_of_range" }])
   const [Level] = await Tx.select({ Quantity: StockLevels.Quantity, Reserved: StockLevels.Reserved, ValueMinor: StockLevels.ValueMinor })
     .from(StockLevels)
     .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
     .for("update")
-  if (!Level || Level.Quantity - Level.Reserved < M.Quantity) throw new AppError("OUT_OF_STOCK", 409)
+  if (!Level || Level.Reserved < Held || Level.Quantity - Level.Reserved + Held < M.Quantity) throw new AppError("OUT_OF_STOCK", 409)
   const Qty = BigInt(Level.Quantity)
   const Q = BigInt(M.Quantity)
   const Cost = Q === Qty ? Level.ValueMinor : (Level.ValueMinor * Q + Qty / 2n) / Qty
@@ -72,13 +73,13 @@ export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: st
   }).onConflictDoNothing().returning({ Id: StockMovements.Id })
   if (Inserted.length === 0) throw new AppError("MOVEMENT_CONFLICT", 409)
   await Tx.update(StockLevels)
-    .set({ Quantity: sql`${StockLevels.Quantity} - ${M.Quantity}`, ValueMinor: sql`${StockLevels.ValueMinor} - ${Cost}` })
+    .set({ Quantity: sql`${StockLevels.Quantity} - ${M.Quantity}`, Reserved: sql`${StockLevels.Reserved} - ${Held}`, ValueMinor: sql`${StockLevels.ValueMinor} - ${Cost}` })
     .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
   return { TotalCostMinor: Cost }
 }
 
 export async function ReceiveAtCost(Tx: Tx, M: { TenantId: string; BranchId: string; VariantId: string; Quantity: number; TotalCostMinor: bigint; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000 || M.TotalCostMinor < 0n) throw new AppError("STOCK_INVALID_DELTA", 400)
+  if (!Number.isSafeInteger(M.Quantity) || M.Quantity <= 0 || M.Quantity > 1_000_000_000 || M.TotalCostMinor < 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "out_of_range" }])
   const Inserted = await Tx.insert(StockMovements).values({
     TenantId: M.TenantId, BranchId: M.BranchId, ProductId: M.VariantId, Delta: M.Quantity, Reason: M.Reason,
     ReferenceType: M.ReferenceType, ReferenceId: M.ReferenceId, TotalCostMinor: M.TotalCostMinor, CreatedBy: M.UserId,
@@ -92,7 +93,7 @@ export async function ReceiveAtCost(Tx: Tx, M: { TenantId: string; BranchId: str
 }
 ```
 
-`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost. The movement is inserted before the level changes, so the unique movement index from `stock-ledger.md` stops a retried document from moving stock or value twice; the caller's idempotency layer turns that `409 MOVEMENT_CONFLICT` into the first result.
+`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost. A sale that converts its own reservation passes `FromReserved`, so its held units count as available to it and `Reserved` falls in the same `UPDATE` as `Quantity`, which keeps the `Reserved <= Quantity` check true (`domains/inventory/reservations.md`); without it a reserved order could never be issued. The movement is inserted before the level changes, so the unique movement index from `stock-ledger.md` stops a retried document from moving stock or value twice; the caller's idempotency layer turns that `409 MOVEMENT_CONFLICT` into the first result.
 
 Other stacks: the same two-column (quantity, value) approach works in any SQL database; avoid ERP-style stored unit cost with four decimals unless the accountant requires it.
 

@@ -69,7 +69,7 @@ export const Orders = pgTable("Orders", {
   index("OrdersTenantStatusCreatedIdx").on(T.TenantId, T.Status, T.CreatedAt.desc(), T.Id.desc()),
   index("OrdersTenantCustomerIdx").on(T.TenantId, T.CustomerId),
   index("OrdersTenantTotalIdx").on(T.TenantId, T.TotalMinor.desc(), T.Id.desc()),
-  index("OrdersPendingIdx").on(T.TenantId, T.CreatedAt).where(sql`"Status" = 'Pending' AND "DeletedAt" IS NULL`),
+  index("OrdersPendingIdx").on(T.TenantId, T.CreatedAt, T.Id).where(sql`"Status" = 'Pending' AND "DeletedAt" IS NULL`),
 ])
 
 const SORTS = { CreatedAt: Orders.CreatedAt, Total: Orders.TotalMinor } as const
@@ -79,7 +79,7 @@ export const ListPending = (TenantId: string, Limit: number) =>
   db.select({ Id: Orders.Id, CreatedAt: Orders.CreatedAt })
     .from(Orders)
     .where(and(eq(Orders.TenantId, TenantId), sql`"Status" = 'Pending' AND "DeletedAt" IS NULL`))
-    .orderBy(asc(Orders.CreatedAt))
+    .orderBy(asc(Orders.CreatedAt), asc(Orders.Id))
     .limit(Limit)
 ```
 

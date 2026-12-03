@@ -19,7 +19,7 @@
 - `Bun.password.hash(Password, { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 })` (the OWASP Password Storage Cheat Sheet minimum: 19 MiB, 2 passes; Bun's `memoryCost` is in KiB) unless the project already uses stronger parameters; never `hashSync` on a request path.
 - Store the full PHC string (`$argon2id$v=19$m=19456,t=2,p=1$…`) in `PasswordHash text NOT NULL`; it carries the algorithm and parameters, so no separate column is needed.
 - Length bounds at the edge: minimum 10 characters, maximum 256; over the maximum is `400` before any hashing (a 1 MB password is a CPU attack).
-- Normalise with `Password.normalize("NFKC")` before hash and verify; never trim, lowercase or strip characters. If existing hashes were made without normalising, verify the raw string when the normalised one fails, then rehash, so nobody is locked out by the change.
+- Normalise with `Password.normalize("NFKC")` before hash and verify; never trim, lowercase or strip characters. If existing hashes were made without normalising, verify the raw string when the normalised one fails and differs from it, then rehash, so nobody is locked out by the change; an unknown account does the same second verify against the dummy hash, so timing stays equal.
 - Unknown account: verify against a fixed dummy hash with the same parameters, so the response time does not reveal which emails exist; same `401 AUTH_INVALID` body.
 - The password never appears in logs, errors, audit rows, analytics or validation messages; request logging redacts `Password`, `CurrentPassword`, `NewPassword`.
 - bcrypt only for existing hashes: it truncates input at 72 bytes (an Arabic password reaches that at about 36 characters), so new hashes are argon2id.
@@ -28,8 +28,8 @@
 
 - After a successful verify, if the stored string's algorithm, `m` or `t` differ from current, rehash and save with a conditional `UPDATE … WHERE "PasswordHash" = <old>`.
 - Imported legacy hashes (`md5`, `sha1`, unsalted `sha256`) are wrapped at import: `argon2id(legacy_hash)`, stored with a `PasswordScheme` marker; on the next sign-in the plain password is rehashed and the marker cleared.
-- Imported bcrypt hashes (`$2y$`, `$2b$`) are verified as bcrypt and upgraded on sign-in; if the library rejects `$2y$`, rewrite the prefix to `$2b$` (same algorithm).
-- At most N hashes run at once (default: CPU cores, a starting point to tune with a load test, since each argon2id hash holds its `memoryCost` while it runs); beyond that, requests wait in a bounded queue (default 100), then `503 AUTH_BUSY` with `Retry-After`.
+- Imported bcrypt hashes (`$2y$`, `$2b$`) are verified as bcrypt and upgraded on sign-in; if the library rejects `$2y$`, rewrite the prefix to `$2b$` (same algorithm). `Bun.password.verify` pre-hashes bcrypt input over 72 bytes with SHA-512, so it can reject an imported hash for a long password that PHP truncated: test one, and if it fails verify imported bcrypt with `bcryptjs` (truncates like the source).
+- At most N hashes run at once (default: CPU cores, a starting point to tune with a load test, since each argon2id hash holds its `memoryCost` while it runs); beyond that, requests wait in a bounded queue (default 100), then `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`).
 - New passwords are checked against breached lists (k-anonymity range API, 2 s timeout, fail open with a log); never sent whole.
 - Password change requires the current password and revokes other sessions (`backend/auth/sessions.md`).
 
@@ -46,7 +46,7 @@
 | Password of 10,000 characters | `400 VALIDATION_FAILED` at the edge; no hash computed |
 | `" secret pass "` with spaces at both ends | Kept as typed; spaces are part of the password |
 | `"كلمة"` typed on two keyboards that produce different Unicode compositions | NFKC makes them equal; both verify |
-| Arabic password of 50 characters checked against an imported bcrypt hash | Verifies (bcrypt sees the first 72 bytes); rehashed to argon2id on success |
+| Arabic password of 50 characters (about 100 bytes) checked against an imported bcrypt hash | Verified with a truncating bcrypt (`bcryptjs`), since `Bun.password.verify` pre-hashes input over 72 bytes and would reject it; rehashed to argon2id on success |
 | Imported unsalted MD5 rows | Wrapped as `argon2id(md5)` at import, never left as bare MD5 for even one day |
 | Parameters raised from `m=19456` to `m=47104` | Old rows still verify; each is rehashed on its next sign-in |
 | Twice / parallel: two sign-ins of the same user both trigger a rehash | Conditional update on the old hash: one writes, the other matches no row and does nothing |
@@ -65,7 +65,7 @@ const Waiting: (() => void)[] = []
 
 async function WithHashSlot<T>(Fn: () => Promise<T>): Promise<T> {
   if (Free > 0) Free--
-  else if (Waiting.length >= 100) throw new AppError("AUTH_BUSY", 503)
+  else if (Waiting.length >= 100) throw new AppError("OVERLOADED", 503)
   else await new Promise<void>((Resolve) => Waiting.push(Resolve))
   try {
     return await Fn()
@@ -95,7 +95,7 @@ export async function VerifyPassword(TenantId: string, Email: string, Plain: str
 }
 ```
 
-A finished hash hands its slot straight to the next waiter, so the count never drifts; the queue is bounded, and the route maps `AUTH_BUSY` to `503` with `Retry-After: 2`. Legacy wrapped rows add a `PasswordScheme` branch before `Bun.password.verify`.
+A finished hash hands its slot straight to the next waiter, so the count never drifts; the queue is bounded, and the error handler sends `OVERLOADED` as `503` with `Retry-After: 2`. Legacy wrapped rows add a `PasswordScheme` branch before `Bun.password.verify`.
 
 Other stacks: Node uses the `argon2` package (`argon2.hash(P, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2 })`) and `argon2.needsRehash`; Laravel `Hash::make` with the `argon2id` driver and `Hash::needsRehash`.
 

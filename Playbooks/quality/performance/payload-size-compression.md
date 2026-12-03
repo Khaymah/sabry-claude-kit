@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Order list of 50 rows embedding customer, lines and audit log (~1.8 MB) | List DTO: 50 × ~400 B ≈ 20 KB, ~5 KB gzipped; lines and audit only on the detail endpoint |
-| `?limit=10000` | `400 VALIDATION_FAILED`; no query runs |
+| `?Limit=10000` | `400 VALIDATION_FAILED`; no query runs |
 | JSON response of 900 bytes | Sent uncompressed (`gzip_min_length 1024`); compressing would cost CPU for no gain |
 | PDF, JPEG or ZIP download | Sent as is; `Content-Encoding` absent |
 | Client without `Accept-Encoding` | Identity body; `Vary: Accept-Encoding` lets a CDN keep both variants |
@@ -75,8 +75,10 @@ app.get("/v1/orders", RequireAuth, zValidator("query", ListQuery), async (c) => 
     .innerJoin(Customers, and(eq(Customers.Id, Orders.CustomerId), eq(Customers.TenantId, Orders.TenantId)))
     .where(and(eq(Orders.TenantId, TenantId), CursorCondition(Cursor)))
     .orderBy(desc(Orders.CreatedAt), desc(Orders.Id))
-    .limit(Limit)
-  return c.json({ Items: Rows.map(OrderListItem), NextCursor: NextCursorOf(Rows, Limit) })
+    .limit(Limit + 1)
+  const HasMore = Rows.length > Limit
+  const Page = HasMore ? Rows.slice(0, Limit) : Rows
+  return c.json({ Items: Page.map(OrderListItem), Meta: { Limit, HasMore, NextCursor: HasMore ? EncodeCursor(Page[Page.length - 1]) : null } })
 })
 ```
 
@@ -89,15 +91,15 @@ gzip_proxied any;
 gzip_types application/json text/plain text/css application/javascript image/svg+xml;
 ```
 
-`CursorCondition` decodes and validates the opaque cursor (`backend/api/pagination.md`); a malformed cursor is a 400.
+`CursorCondition` and `EncodeCursor` are the opaque `(CreatedAt, Id)` cursor of `backend/api/pagination.md` (`Limit + 1` tells `HasMore` without a count); a malformed cursor is `400 VALIDATION_FAILED`.
 
 Other stacks: NestJS/Express `compression()` only when no proxy compresses; ASP.NET `ResponseCompression` off behind Nginx; Laravel API Resources for list DTOs.
 
 ## Verify
 
-- [ ] `[M]` `curl -s -H "Accept-Encoding: gzip" -o /dev/null -w "%{size_download}\n" /v1/orders?limit=50` and the same without the header: compressed size recorded, ratio ≥ 3×.
+- [ ] `[M]` `curl -s -H "Accept-Encoding: gzip" -o /dev/null -w "%{size_download}\n" /v1/orders?Limit=50` and the same without the header: compressed size recorded, ratio ≥ 3×.
 - [ ] `[M]` `curl -sI` on a JSON response shows exactly one `Content-Encoding: gzip`; a JPEG shows none.
-- [ ] `[M]` `?limit=101` returns 400.
+- [ ] `[M]` `?Limit=101` returns 400.
 - [ ] `[S]` Budget test: 50-row page under 50 KB uncompressed (`JSON.stringify(Body).length`).
 - [ ] `[S]` No base64 `data:` strings in API responses (`grep` the e2e fixtures).
 - [ ] `[A]` Metrics show p95 response bytes per route; a deploy that doubles it alerts.

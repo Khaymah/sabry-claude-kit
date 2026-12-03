@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Codes are 8 characters from an unambiguous alphabet (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), unique per tenant, matched uppercase; vanity codes are unique per tenant case-insensitively.
+- Generated codes are 8 characters from an unambiguous alphabet (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`); vanity codes are 4–20 letters or digits; all codes are stored uppercase with unique `(TenantId, Code)` and matched uppercase.
 - Unknown, expired or other-tenant code → `404 REFERRAL_CODE_NOT_FOUND` with the same body; code lookups are rate-limited per IP (10/min).
 - A user can be referred once: unique `(TenantId, RefereeId)` on `Referrals`; a code applied after the referee's first order → `409 REFERRAL_TOO_LATE`.
 - The referee is always the signed-in user (`Ctx.UserId`), never an id from the body. Self-referral (same user, or the referee's verified phone or national ID equals the referrer's) → `400 REFERRAL_SELF`.
@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Code `ab12cd34` typed in lowercase, or with leading/trailing spaces | Trimmed and uppercased at the edge; matched; anything outside the alphabet or length → `400 INVALID_CODE` |
+| Code `ab12cd34` typed in lowercase, or with leading/trailing spaces | Trimmed and uppercased at the edge; matched; anything other than 4–20 letters or digits → `400 VALIDATION_FAILED` with `Details: [{ Field: "Code" }]`, no lookup |
 | Code from tenant A entered on tenant B's signup | `404 REFERRAL_CODE_NOT_FOUND`; identical to a code that never existed |
 | User enters their own code, or a second account with their own national ID | `400 REFERRAL_SELF`; no `Referrals` row |
 | Code applied after the referee already ordered | `409 REFERRAL_TOO_LATE`; attribution unchanged |
@@ -57,7 +57,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const CodeSchema = z.string().trim().toUpperCase().regex(/^[A-HJ-NP-Z2-9]{8}$/)
+const CodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,20}$/)
 
 export async function ApplyReferral(Ctx: TCtx, Input: unknown) {
   const Code = CodeSchema.parse(Input)
@@ -94,7 +94,7 @@ export async function GrantReferralReward(TenantId: string, ReferralId: string) 
 }
 ```
 
-The job that flips `Pending → Qualified` runs after the return window from the order's delivery time; `GrantReferralReward` is guarded on status, so a replayed job finds no `Qualified` row and does nothing; the wallet is credited only when the reward row was inserted, and `CreditWallet` dedupes on its reference too.
+The job that flips `Pending → Qualified` runs after the return window from the order's delivery time and qualifies only the referee's first order if it was created after the `Referrals` row, so an order racing `ApplyReferral` never qualifies; `GrantReferralReward` is guarded on status, so a replayed job finds no `Qualified` row and does nothing; the wallet is credited only when the reward row was inserted, and `CreditWallet` dedupes on its reference too.
 
 Other stacks: the same unique keys in Prisma (`@@unique`) or Laravel migrations; affiliate cookies set by the backend, not by a client script.
 

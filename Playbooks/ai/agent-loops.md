@@ -27,11 +27,12 @@
 
 ### Standard — adds
 
-- `AgentRuns(Id, TenantId, ConversationId, UserId, Status, Steps, InputTokens, OutputTokens, StartedAt, EndedAt)` and `AgentSteps(TenantId, RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one `Running` run per conversation.
+- `AgentRuns(Id, TenantId, ConversationId, UserId, Status, Steps, InputTokens, OutputTokens, StartedAt, EndedAt)` and `AgentSteps(TenantId, RunId, ToolUseId, Tool, ArgsHash, Status, ResultSummary)`; a partial unique index allows one active (`Running` or `Cancelling`) run per conversation.
 - Write tools are idempotent: they insert `AgentSteps` with `UNIQUE ("TenantId", "RunId", "ToolUseId")` in the same transaction as the change; a replayed `ToolUseId` returns the stored result instead of acting twice. Calls to outside services use an idempotency key built from the same pair (`backend/reliability/idempotency.md`).
 - Token budget per run, checked before each step against the tenant budget (`ai/cost-limits.md`); exhausted → the run ends with `BudgetExceeded`.
 - No database transaction is held open across a model call or a slow tool; each step commits on its own.
 - Cancel: the user's stop request sets `Status = 'Cancelling'`; the loop checks it between steps and aborts the in-flight model call with an `AbortSignal`.
+- A run left `Running` or `Cancelling` past its wall cap plus 60 s (worker crash) is ended `Failed` by a sweeper or by the next start attempt, so a dead worker never locks the conversation.
 - Runs longer than a request go to a job (`backend/reliability/background-jobs.md`); the client follows progress by run id (`ai/streaming-ui.md`).
 
 ### Advanced — adds
@@ -50,7 +51,7 @@
 | `SearchOrders` matches 40,000 rows | Returns 50 rows, `Truncated: true` and a cursor; index `(TenantId, CreatedAt)` keeps it fast |
 | Tool times out after 10 s | `is_error` result "timed out"; the model may retry once; the run is not marked failed |
 | Worker crashes after `CreateRefundDraft` committed but before the result reached the model | On resume the same `ToolUseId` hits the unique key; the stored result is returned; one draft exists |
-| Twice / parallel: the user presses send twice, or two tabs start a run on one conversation | Partial unique index on `Running`: the second `INSERT` fails → `409 AGENT_RUN_ACTIVE`; one run executes |
+| Twice / parallel: the user presses send twice, or two tabs start a run on one conversation | Partial unique index on active runs (`Running`, `Cancelling`): the second `INSERT` fails → `409 AGENT_RUN_ACTIVE`; one run executes |
 | Same read tool called with identical args 3 times | Advanced: run ends `Looping`; Standard: the step cap ends it |
 | Token budget runs out mid-run | Before the next step the budget check fails; run ends `BudgetExceeded`; finished steps stay |
 | User cancels while a write tool runs | The write finishes and commits (it is atomic); the loop stops before the next model call |
@@ -69,23 +70,28 @@ export async function RunAgent(Ctx: { TenantId: string; UserId: string; Feature:
   if (!Run) throw new AppError("AGENT_RUN_ACTIVE", 409)
   const Tools = Registry.ForFeature(Ctx.Feature)
   const Deadline = Date.now() + 120_000
+  try {
+    for (let Step = 0; Step < 10; Step++) {
+      if (Date.now() > Deadline) return EndRun(Ctx.TenantId, Run.Id, "Timeout")
+      if (await IsCancelling(Ctx.TenantId, Run.Id)) return EndRun(Ctx.TenantId, Run.Id, "Cancelled")
+      await ReserveBudget(Ctx.TenantId, CurrentPeriod(), 4_000, await PlanLimit(Ctx.TenantId))
+      const Res = await Sdk.messages.create({ model: Env.LlmModelAgent, max_tokens: 4_000, system: AgentSystemPrompt, tools: Tools.Definitions, messages: Messages },
+        { timeout: Math.max(1_000, Deadline - Date.now()), signal: CancelSignal(Run.Id) })
+      await RecordRunUsage(Ctx.TenantId, Run.Id, Res.usage)
+      Messages.push({ role: "assistant", content: Res.content })
+      if (Res.stop_reason !== "tool_use") return EndRun(Ctx.TenantId, Run.Id, Res.stop_reason === "end_turn" ? "Done" : "Failed")
 
-  for (let Step = 0; Step < 10; Step++) {
-    if (Date.now() > Deadline) return EndRun(Ctx.TenantId, Run.Id, "Timeout")
-    if (await IsCancelling(Ctx.TenantId, Run.Id)) return EndRun(Ctx.TenantId, Run.Id, "Cancelled")
-    await ReserveBudget(Ctx.TenantId, CurrentPeriod(), 4_000, await PlanLimit(Ctx.TenantId))
-    const Res = await Sdk.messages.create({ model: Env.LlmModelAgent, max_tokens: 4_000, system: AgentSystemPrompt, tools: Tools.Definitions, messages: Messages })
-    await RecordRunUsage(Ctx.TenantId, Run.Id, Res.usage)
-    Messages.push({ role: "assistant", content: Res.content })
-    if (Res.stop_reason !== "tool_use") return EndRun(Ctx.TenantId, Run.Id, Res.stop_reason === "end_turn" ? "Done" : "Failed")
-
-    const Calls = Res.content.filter((B): B is Anthropic.ToolUseBlock => B.type === "tool_use")
-    const Results = await Promise.all(Calls.map((Call, I) => I < 5
-      ? Tools.Execute({ ...Ctx, RunId: Run.Id }, Call)
-      : Promise.resolve<Anthropic.ToolResultBlockParam>({ type: "tool_result", tool_use_id: Call.id, is_error: true, content: "too many tool calls in one step" })))
-    Messages.push({ role: "user", content: Results })
+      const Calls = Res.content.filter((B): B is Anthropic.ToolUseBlock => B.type === "tool_use")
+      const Results = await Promise.all(Calls.map((Call, I) => I < 5
+        ? Tools.Execute({ ...Ctx, RunId: Run.Id }, Call)
+        : Promise.resolve<Anthropic.ToolResultBlockParam>({ type: "tool_result", tool_use_id: Call.id, is_error: true, content: "too many tool calls in one step" })))
+      Messages.push({ role: "user", content: Results })
+    }
+    return EndRun(Ctx.TenantId, Run.Id, "StepLimit")
+  } catch (Err) {
+    await EndRun(Ctx.TenantId, Run.Id, Err instanceof AppError && Err.Code === "AI_BUDGET_EXCEEDED" ? "BudgetExceeded" : "Failed")
+    throw Err
   }
-  return EndRun(Ctx.TenantId, Run.Id, "StepLimit")
 }
 
 export async function ExecuteWrite(Ctx: TToolCtx, Call: Anthropic.ToolUseBlock, Tool: TWriteTool): Promise<Anthropic.ToolResultBlockParam> {
@@ -106,7 +112,7 @@ export async function ExecuteWrite(Ctx: TToolCtx, Call: Anthropic.ToolUseBlock, 
 }
 ```
 
-Migration: `CREATE UNIQUE INDEX "AgentRunsOneActive" ON "AgentRuns" ("TenantId", "ConversationId") WHERE "Status" = 'Running'` and `UNIQUE ("TenantId", "RunId", "ToolUseId")` on `AgentSteps`. `Tool.Run` does only database work inside `Tx`; a write tool that calls an outside API records the step first and calls out after commit with the idempotency key. `EndRun` settles the budget (`ai/cost-limits.md`).
+Migration: `CREATE UNIQUE INDEX "AgentRunsOneActive" ON "AgentRuns" ("TenantId", "ConversationId") WHERE "Status" IN ('Running', 'Cancelling')` and `UNIQUE ("TenantId", "RunId", "ToolUseId")` on `AgentSteps`. `Tool.Run` does only database work inside `Tx`; a write tool that calls an outside API records the step first and calls out after commit with the idempotency key. `EndRun` settles the budget (`ai/cost-limits.md`).
 
 Other stacks: the SDK tool runners (`toolRunner`, `@beta_tool`) can drive the loop; keep the caps, the registry and the idempotent write wrapper in our code either way. Hosted agents (Claude Managed Agents) replace the loop, not the tenant checks inside our tools.
 

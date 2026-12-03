@@ -55,6 +55,7 @@
 
 ```bash
 set -euo pipefail
+git fetch --tags --force origin
 Date=$(TZ=Africa/Cairo date +%Y.%m.%d)
 Last=$(git tag --list "v$Date.*" | sed "s/^v$Date\.//" | sort -n | tail -1)
 Tag="v$Date.$(( ${Last:-0} + 1 ))"
@@ -67,7 +68,8 @@ sha256sum release.tgz | tee "release-$Tag.sha256"
 set -euo pipefail
 Tag="$1"
 Host="$2"
-Sha=$(git rev-list -n 1 "$Tag")
+[[ "$Tag" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] || { echo "bad tag"; exit 1; }
+Sha=$(git rev-list -n 1 "refs/tags/$Tag")
 sha256sum -c "release-$Tag.sha256"
 mkdir -p stage
 tar -xzf release.tgz -C stage
@@ -75,7 +77,7 @@ rsync -az --delete stage/ "deploy@$Host:$Sha/"
 ssh "deploy@$Host" "deploy $Sha"
 ```
 
-The second script is the production deploy job: it downloads the artifact and checksum file staging used, refuses a mismatch, and goes through the `deploy-entry` forced command (`devops/ci-cd.md`). Rollback is `ssh deploy@$Host "deploy <previous release SHA>"`, the same switch back to the release kept on the server (`devops/deploy-zero-downtime.md`). The release job runs in CI with `contents: write` only for tagging. Other stacks: semver tags with `changesets` for libraries; mobile store releases follow the store's staged rollout percentages.
+The first script fetches tags because CI clones shallow without them; two release jobs racing for the same number fail on `git push` of an existing tag instead of overwriting it. The second script is the production deploy job; the tag is checked against the release pattern before it reaches `git`: it downloads the artifact and checksum file staging used, refuses a mismatch, and goes through the `deploy-entry` forced command (`devops/ci-cd.md`). Rollback is `ssh deploy@$Host "deploy <previous release SHA>"`, the same switch back to the release kept on the server (`devops/deploy-zero-downtime.md`). The release job runs in CI with `contents: write` only for tagging. Other stacks: semver tags with `changesets` for libraries; mobile store releases follow the store's staged rollout percentages.
 
 ## Verify
 

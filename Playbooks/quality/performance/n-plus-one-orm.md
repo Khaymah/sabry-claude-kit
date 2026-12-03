@@ -46,9 +46,9 @@
 | Serializer formats prices with a currency setting per row | Read from the settings snapshot: 0 queries per row |
 | Cart of 100 items reads prices from Redis one by one | One `MGET` of 100 keys: 1 round trip, ~1 ms instead of ~100 ms |
 | Bulk archive of 1,000 orders writes an audit row per order | One multi-row insert of 1,000 audit rows inside the same transaction |
-| `?limit=100000` | `400 VALIDATION_FAILED`; nothing is queried |
+| `?Limit=100000` | `400 VALIDATION_FAILED`; nothing is queried |
 | Cross-tenant: create an order with tenant B's `CustomerId` from tenant A | Customer loaded with `TenantId` of the session → `404`; a composite FK `(TenantId, CustomerId)` makes a wrong pair impossible to store |
-| Empty page (no orders) | No relation or count query runs; response `[]` |
+| Empty page (no orders) | 1 query (the list); the count query is skipped; response `[]` |
 | Data at 100×: the list endpoint at 200 req/s with 50 rows | 2 queries per request = 400 queries/s; the N+1 version would be 10,200 queries/s and exhaust a pool of 15 |
 | Twice / parallel: the same page requested by two users at once | Each request runs its own fixed queries; DataLoader and query counters are per request, nothing leaks between users |
 
@@ -85,11 +85,11 @@ export const db = drizzle(Client, {
 export const QueryBudget = (Max: number): MiddlewareHandler => async (c, next) => {
   const Store = { Count: 0 }
   await QueryCounter.run(Store, next)
-  if (Store.Count > Max) Logger.warn({ Path: c.req.routePath, Queries: Store.Count }, "query budget exceeded")
+  if (Store.Count > Max) Logger.warn({ Path: routePath(c, -1), Queries: Store.Count }, "query budget exceeded")
 }
 ```
 
-`QueryBudget(20)` is mounted in development and test; tests read `Store.Count` directly. Other stacks: Prisma `relationLoadStrategy: "join"` and `_count`; Laravel `with()` + `withCount()` + `Model::preventLazyLoading()`; Rails `includes` + `strict_loading`; GraphQL `dataloader` created in the request context.
+`QueryBudget(20)` is mounted in development and test (`routePath` from `hono/route`); tests read `Store.Count` directly. Other stacks: Prisma `relationLoadStrategy: "join"` and `_count`; Laravel `with()` + `withCount()` + `Model::preventLazyLoading()`; Rails `includes` + `strict_loading`; GraphQL `dataloader` created in the request context.
 
 ## Verify
 

@@ -45,7 +45,7 @@
 | Two PRs each add migration `0042_*` | The second to merge rebases and regenerates its migration (`0043_*`) and the journal; never hand-edit the other PR's migration |
 | PR reverted after merge, and it contained a migration | `git revert` removes the code only; the schema change stays and a new forward migration undoes it if needed (`backend/data/migrations.md`) |
 | A database dump with customer data was pushed to the remote | Treat as a personal-data leak: remove access, rotate credentials in it, purge with `git filter-repo`, force-push with the owner's approval, and follow `security/personal-data.md` for notification |
-| Attacker opens a PR from a fork that edits `.github/workflows` to print secrets | CI uses `pull_request` (no secrets for forks), CODEOWNERS blocks merging workflow changes without the owner, and the PR is closed |
+| Attacker opens a PR from a fork that edits `.github/workflows` to print secrets | CI uses `pull_request` (no secrets for forks), never `pull_request_target` that checks out the PR's code; CODEOWNERS blocks merging workflow changes without the owner, and the PR is closed |
 | A feature branch is 3 weeks old with 2,000 changed lines | Stop: merge the finished parts behind a flag in small PRs; the branch is not merged as one PR |
 | Data at 100×: team grows from 1 to 10, 50 PRs a week | Merge queue and CODEOWNERS keep `main` green; required checks finish under 10 minutes (cached install, sharded tests) or people bypass them |
 | Twice / parallel: two PRs pass separately but break `main` together | "Up to date before merge" (or the merge queue) runs checks on the combined result; the second PR waits |

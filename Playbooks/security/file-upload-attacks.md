@@ -66,6 +66,7 @@ export async function ProcessImage(Input: Buffer) {
   const Meta = await Image.metadata().catch(() => null)
   if (!Meta?.width || !Meta.height || Meta.width > 10_000 || Meta.height > 10_000) throw new AppError("FILE_NOT_ALLOWED", 400)
   return Image.rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
+    .catch(() => { throw new AppError("FILE_NOT_ALLOWED", 400) })
 }
 
 const Unsafe = /[\u0000-\u001f\u007f"\\/\u202a-\u202e\u2066-\u2069]/g

@@ -46,12 +46,12 @@
 | Admin deletes an option that 120 people chose | Hidden from new respondents; summary still shows its 120 under the old label marked "removed" |
 | Respondent loaded version 1, admin publishes version 2, respondent submits | Validated against version 1 (the `FormVersionId` they loaded) and stored as such |
 | Required question hidden by a condition the respondent triggered | Not required; any answer sent for it is dropped server-side |
-| Multi-select with max 3 receives 5 options, or an `OptionId` from another question | `400 INVALID_ANSWER` with the `QuestionId`; nothing stored |
+| Multi-select with max 3 receives 5 options, or an `OptionId` from another question | `400 VALIDATION_FAILED` with `Details: [{ Field: "Answers.<QuestionId>", Code: "too_big" }]` (or `invalid_option`), every bad answer listed; nothing stored |
 | Submit one minute after the Cairo close time | `410 FORM_CLOSED`; the count is unchanged |
 | Two respondents submit the 500th (last) slot at once | Conditional increment lets one through (`201`); the other gets `409 FORM_FULL` |
 | A bot posts 1,000 submissions a minute to a public form | After 10 per IP per minute → `429`; honeypot-filled posts are accepted with `201` and discarded |
 | Admin requests `/forms/<other tenant's id>/responses` | `404`; no counts or labels leak |
-| Data at 100×: one form with 1M responses, summary page | `GROUP BY "QuestionId", "OptionId"` on index `(FormId, QuestionId, OptionId)` in ResponseChoices; lists keyset-paged; export runs as a job |
+| Data at 100×: one form with 1M responses, summary page, 300 submits/s at launch | `GROUP BY "QuestionId", "OptionId"` on index `(TenantId, FormId, QuestionId, OptionId)` in `ResponseChoices`; lists keyset-paged, 100 per page; export runs as a job; submits serialise on the form row for a few ms each, so one form takes a few hundred per second |
 | Twice / parallel: Submit double-clicked | Unique `(TenantId, FormId, SubmissionId)`: the second returns the first response with `200`; the count rises once |
 | Old responses stored before versioning existed | Migration creates version 1 from the definition at that time and points them to it; labels kept as they were |
 
@@ -63,7 +63,7 @@ export async function SubmitResponse(Ctx: TCtx, FormSlug: string, Input: unknown
   const Version = await LoadVersion(Ctx, FormSlug, Body.FormVersionId)
   if (!Version) throw new AppError("FORM_NOT_FOUND", 404)
   const Answers = ValidateAnswers(Version.Questions, Body.Answers)
-  if (!Answers.Ok) throw new AppError("INVALID_ANSWER", 400, { Errors: Answers.Errors })
+  if (!Answers.Ok) throw new AppError("VALIDATION_FAILED", 400, { Details: Answers.Errors })
   return Db.transaction(async (Tx) => {
     const [Form] = await Tx.select({ Id: Forms.Id }).from(Forms)
       .where(and(eq(Forms.Id, Version.FormId), eq(Forms.TenantId, Version.TenantId))).for("update")
@@ -71,6 +71,11 @@ export async function SubmitResponse(Ctx: TCtx, FormSlug: string, Input: unknown
     const [Existing] = await Tx.select({ Id: Responses.Id }).from(Responses)
       .where(and(eq(Responses.TenantId, Version.TenantId), eq(Responses.FormId, Version.FormId), eq(Responses.SubmissionId, Body.SubmissionId)))
     if (Existing) return { Id: Existing.Id, Created: false }
+    if (Ctx.UserId) {
+      const [Mine] = await Tx.select({ Id: Responses.Id }).from(Responses)
+        .where(and(eq(Responses.TenantId, Version.TenantId), eq(Responses.FormId, Version.FormId), eq(Responses.RespondentId, Ctx.UserId))).limit(1)
+      if (Mine) throw new AppError("ALREADY_RESPONDED", 409)
+    }
     const [Slot] = await Tx.update(Forms).set({ ResponseCount: sql`${Forms.ResponseCount} + 1` })
       .where(and(eq(Forms.Id, Version.FormId), eq(Forms.TenantId, Version.TenantId), eq(Forms.Status, "Published"),
         sql`(${Forms.ClosesAt} IS NULL OR ${Forms.ClosesAt} > now())`,
@@ -88,13 +93,13 @@ export async function SubmitResponse(Ctx: TCtx, FormSlug: string, Input: unknown
 }
 ```
 
-The `Forms` row is locked before the duplicate check, so a parallel double click waits, then finds the first response and returns it without counting; unique `(TenantId, FormId, SubmissionId)` stays as the backstop. `FormRefusal` re-reads the form and throws `410 FORM_CLOSED` or `409 FORM_FULL`. `LoadVersion` resolves the public slug to its tenant and accepts only a published `FormVersionId` of that form; a logged-in respondent's tenant must match.
+The `Forms` row is locked before the duplicate check, so a parallel double click waits, then finds the first response and returns it without counting, and a second response by the same logged-in user is refused with `409 ALREADY_RESPONDED` before any count; unique `(TenantId, FormId, SubmissionId)` stays as the backstop. `FormRefusal` re-reads the form and throws `410 FORM_CLOSED` or `409 FORM_FULL`. `LoadVersion` resolves the public slug to its tenant and accepts only a published `FormVersionId` of that form; a logged-in respondent's tenant must match.
 
 Other stacks: JSON Schema plus Ajv can replace `ValidateAnswers` when the definition is stored as JSON Schema; the conditional rules still need the shared evaluator.
 
 ## Verify
 
-- [ ] `[M]` Posting an `OptionId` not in the loaded version returns `400`.
+- [ ] `[M]` Posting an `OptionId` not in the loaded version returns `400 VALIDATION_FAILED` naming that `QuestionId`.
 - [ ] `[M]` Another tenant's form id on admin routes returns `404`.
 - [ ] `[S]` 20 parallel submits on a form with 5 slots left: 5 `201`, 15 `409 FORM_FULL`, `ResponseCount` equals the row count.
 - [ ] `[S]` Renaming a question keeps the export to one column for it.

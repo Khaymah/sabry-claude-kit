@@ -25,7 +25,7 @@
 
 - Files and folders store `AncestorIds uuid[]` maintained on move (`backend/data/hierarchies-trees.md`, depth cap 20); access = share on the item or on any ancestor, so moving an item out of a shared folder removes inherited access at once.
 - Unique `(TenantId, ResourceId, GranteeType, GranteeId)` on shares; sharing again updates the role.
-- Link token: 32 random bytes, base64url in the URL, `sha256` in the table; lookups by hash; invalid → `404`, expired → `410 LINK_EXPIRED`, revoked → `404`.
+- Link token: 32 random bytes, base64url in the URL, `sha256` in the table with a unique index on `TokenHash`; lookups by hash; invalid → `404`, expired → `410 LINK_EXPIRED`, revoked → `404`.
 - Link password hashed with Argon2id; 5 wrong tries per link and IP in 15 minutes → `429`.
 - A link share on a folder grants only that subtree, never siblings or parents; listing through a link shows the subtree only.
 - Revoke deletes the share row; already-issued signed URLs die at their 5-minute expiry; open sessions re-check on the next request.
@@ -73,18 +73,19 @@ export function AccessibleFiles(Ctx: TCtx, MinRole: "viewer" | "editor" = "viewe
   ))
 }
 
-export async function OpenSharedLink(Token: string) {
+export async function OpenSharedLink(Token: string, Password: string | undefined, Ip: string) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(Token)) throw new AppError("LINK_NOT_FOUND", 404)
   const Hash = new Bun.CryptoHasher("sha256").update(Token).digest("hex")
-  const [Link] = await Db.select({ ResourceId: FileShares.ResourceId, TenantId: FileShares.TenantId, ExpiresAt: FileShares.ExpiresAt, HasPassword: FileShares.HasPassword })
+  const [Link] = await Db.select({ Id: FileShares.Id, ResourceId: FileShares.ResourceId, TenantId: FileShares.TenantId, ExpiresAt: FileShares.ExpiresAt, HasPassword: FileShares.HasPassword })
     .from(FileShares).where(and(eq(FileShares.TokenHash, Hash), eq(FileShares.GranteeType, "link")))
   if (!Link) throw new AppError("LINK_NOT_FOUND", 404)
   if (Link.ExpiresAt && Link.ExpiresAt <= new Date()) throw new AppError("LINK_EXPIRED", 410)
+  if (Link.HasPassword) await CheckLinkPassword(Link.Id, Password, Ip)
   return Link
 }
 ```
 
-`ANY(${Files.AncestorIds})` compares two columns, so no JS array is interpolated; group ids go through `inArray` (recent Drizzle versions turn an empty list into `false`; check yours, or skip the group branch when `Ctx.GroupIds` is empty). The link's `TenantId` then scopes every later query on that subtree. Downloads call the signed-URL route with the resolved file id only.
+`ANY(${Files.AncestorIds})` compares two columns, so no JS array is interpolated; group ids go through `inArray` (recent Drizzle versions turn an empty list into `false`; check yours, or skip the group branch when `Ctx.GroupIds` is empty). `CheckLinkPassword` claims an attempt in the per-link-and-IP limiter before verifying Argon2id (`Bun.password.verify`), so the 6th wrong try in 15 minutes is `429` without a hash check. The link's `TenantId` then scopes every later query on that subtree, and the tenant's `ExternalSharing` policy is re-read at this point (Advanced). Downloads call the signed-URL route with the resolved file id only.
 
 Other stacks: Google Drive-style ACL services or OpenFGA/SpiceDB replace the `exists` with a check call; keep the same "check, then sign" order.
 

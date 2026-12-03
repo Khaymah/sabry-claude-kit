@@ -19,7 +19,7 @@
 - Public queries select only rows with a `PublishedRevisionId` and `Status = 'Published'`; drafts are never reachable by a public URL or API.
 - Rich-text HTML is sanitised on save by the one sanitiser of `security/xss-user-content.md` (allowlist, no `script`, `on*` attributes or `javascript:` URLs; embeds only as a stored provider + video id rendered by our own template); render the sanitised copy.
 - Slugs: Unicode NFC, Arabic diacritics and tatweel removed, every run of non-letters/digits becomes `-`, trimmed, at most 80 characters; an empty result falls back to `post-<first 8 of Id>`.
-- Slug unique index `(TenantId, Language, Slug)`; a conflict appends `-2`, `-3` in a retry loop, never a check-then-insert.
+- Slug unique index `(TenantId, Language, Slug)`; a conflict appends `-2`, `-3` in a retry loop (at most 20 tries, then `-<first 8 of Id>`), never a check-then-insert.
 - Admin routes load posts through the tenant filter; another tenant's post id → `404`.
 
 ### Standard — adds
@@ -52,7 +52,7 @@
 | Body with `<img src=x onerror=alert(1)>` | `onerror` stripped on save; the image tag kept |
 | Admin opens `/admin/posts/<other tenant's id>` | `404`; nothing about the post leaks |
 | Data at 100×: 100k posts, category page sorted by date | Index `(TenantId, Language, Status, PublishedAt DESC, Id)`; keyset paging; lists select title, slug, excerpt only, never the body |
-| Twice / parallel: editor clicks Publish while the scheduler publishes the same post | Both lock the post row; the second sees it already points to that revision and does nothing |
+| Twice / parallel: editor clicks Publish while the scheduler publishes the same post | The editor's publish holds the row lock, so the scheduler skips it (`SKIP LOCKED`); manual publish sets `Status = 'Published'` and clears `ScheduledRevisionId`, so the next run finds nothing; one revision live, one after-publish job |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,23 +70,22 @@ export function Slugify(Title: string, Id: string) {
 
 export async function PublishDueScheduled() {
   await Db.transaction(async (Tx) => {
-    const Due = await Tx.select({ Id: Posts.Id, TenantId: Posts.TenantId, RevisionId: Posts.ScheduledRevisionId }).from(Posts)
-      .where(and(eq(Posts.Status, "Scheduled"), lte(Posts.PublishAt, sql`now()`)))
-      .orderBy(Posts.PublishAt).limit(200).for("update", { skipLocked: true })
-    for (const P of Due) {
-      await Tx.execute(sql`
-        UPDATE "Posts" SET "Status" = 'Published',
-          "PublishedRevisionId" = "ScheduledRevisionId",
-          "PublishedAt" = COALESCE("PublishedAt", "PublishAt"),
-          "ScheduledRevisionId" = NULL
-        WHERE "Id" = ${P.Id} AND "TenantId" = ${P.TenantId} AND "Status" = 'Scheduled'`)
-      await Tx.insert(Outbox).values({ TenantId: P.TenantId, Topic: "post.published", Key: `PostPublished:${P.Id}:${P.RevisionId}`, Payload: { PostId: P.Id } })
-    }
+    const Published = await Tx.execute<{ Id: string; TenantId: string; RevisionId: string }>(sql`
+      UPDATE "Posts" P SET "Status" = 'Published', "PublishedRevisionId" = P."ScheduledRevisionId",
+        "PublishedAt" = COALESCE(P."PublishedAt", P."PublishAt"), "ScheduledRevisionId" = NULL
+      FROM (SELECT "Id" FROM "Posts" WHERE "Status" = 'Scheduled' AND "PublishAt" <= now()
+            ORDER BY "PublishAt" LIMIT 200 FOR UPDATE SKIP LOCKED) D
+      WHERE P."Id" = D."Id" AND P."Status" = 'Scheduled'
+      RETURNING P."Id", P."TenantId", P."PublishedRevisionId" AS "RevisionId"`)
+    const ByTenant = new Map<string, typeof Published[number][]>()
+    for (const P of Published) ByTenant.set(P.TenantId, [...(ByTenant.get(P.TenantId) ?? []), P])
+    for (const [TenantId, Rows] of ByTenant)
+      await EnqueueMany(Tx, TenantId, Rows.map((P) => ({ Name: "Post.AfterPublish", Data: { PostId: P.Id, RevisionId: P.RevisionId } })))
   })
 }
 ```
 
-The scheduler is a system job over all tenants: it picks due rows by a partial index `(PublishAt) WHERE "Status" = 'Scheduled'` and every update still names the row's own `TenantId`. 200 posts per run keeps the transaction short; the next minute takes the rest. The outbox handler purges caches and rebuilds the sitemap.
+The scheduler is a system job over all tenants: one set-based `UPDATE` picks due rows by a partial index `(PublishAt) WHERE "Status" = 'Scheduled'`, and the outbox rows are written with one `EnqueueMany` per tenant in the batch (`backend/reliability/background-jobs.md`), never a statement per post. 200 posts per run keeps the transaction short; the next minute takes the rest. The job handler purges caches and rebuilds the sitemap.
 
 Other stacks: Next.js ISR revalidation by tag after the outbox event; WordPress-style `post_status = 'future'` follows the same guard.
 

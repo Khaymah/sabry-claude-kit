@@ -76,7 +76,7 @@ CREATE VIEW "ProjectSummaries" WITH (security_invoker = true) AS
 SELECT C.relname
 FROM pg_class C
 JOIN pg_attribute A ON A.attrelid = C.oid AND A.attname = 'TenantId' AND NOT A.attisdropped
-WHERE C.relkind = 'r' AND C.relnamespace = 'public'::regnamespace
+WHERE C.relkind IN ('r', 'p') AND C.relnamespace = 'public'::regnamespace
   AND (NOT C.relrowsecurity OR NOT C.relforcerowsecurity
        OR NOT EXISTS (SELECT 1 FROM pg_policy P WHERE P.polrelid = C.oid));
 ```

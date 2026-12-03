@@ -74,6 +74,7 @@ export function TicketSchema(CategoryIds: [string, ...string[]]) {
 }
 
 export async function ClassifyTicket(TenantId: string, TicketText: string) {
+  if ([...TicketText].length > 8_000) throw new AppError("INPUT_TOO_LONG", 413)
   const Categories = await db.select({ Id: TicketCategories.Id, Name: TicketCategories.Name })
     .from(TicketCategories).where(eq(TicketCategories.TenantId, TenantId)).limit(100)
   if (!Categories.length) throw new AppError("NO_CATEGORIES", 409)

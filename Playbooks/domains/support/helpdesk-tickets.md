@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - `Internal` messages are excluded by one helper `CustomerVisible(TicketMessages)` used by the customer API, email templates, the customer export and the AI summary; a test asserts an internal note never appears in any of them.
-- Claim: `UPDATE … SET "AssigneeId" = $me WHERE "Id" = $1 AND "AssigneeId" IS NULL` → no row → `409 TICKET_ALREADY_ASSIGNED`; reassign is a separate permission (`backend/auth/rbac.md`).
+- Claim: `UPDATE … SET "AssigneeId" = $me WHERE "Id" = $1 AND "TenantId" = $tenant AND "AssigneeId" IS NULL AND "Status" IN ('New', 'Open', 'Pending')` → no row → `409 TICKET_ALREADY_ASSIGNED`; reassign is a separate permission (`backend/auth/rbac.md`).
 - Statuses default to `New → Open → Pending (waiting on customer) → Solved → Closed`; `Pending` pauses the resolution SLA; a customer reply moves `Pending` or `Solved` back to `Open`.
 - First response: `FirstRespondedAt` is set once by the first `Public` message from an agent (`WHERE "FirstRespondedAt" IS NULL`); auto-acknowledgements and internal notes never count.
 - SLA deadlines in business hours of the tenant zone (`Africa/Cairo` default) are computed and stored as in `domains/real-estate/maintenance-requests.md`; a breach job sets `BreachedAt` once.
@@ -74,22 +74,22 @@ export async function AgentReply(Ctx: TCtx, TicketId: string, Input: unknown) {
     if (Visibility === "Public") {
       await Tx.update(Tickets).set({ FirstRespondedAt: sql`now()` })
         .where(and(eq(Tickets.Id, TicketId), ForTenant(Tickets), isNull(Tickets.FirstRespondedAt)))
-      await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "ticket.public-reply", Key: `TicketMessage:${Message.Id}`, Payload: { MessageId: Message.Id } })
+      await Enqueue(Tx, Ctx.TenantId, "Ticket.SendPublicReply", { MessageId: Message.Id })
     }
     return { Created: true, Message }
   })
 }
 
-export const CustomerThread = (Ctx: TCtx, TicketId: string, Limit = 100) =>
+export const CustomerThread = (Ctx: TCtx, TicketId: string, Limit: number) =>
   Db.select({ Id: TicketMessages.Id, Body: TicketMessages.Body, AuthorKind: TicketMessages.AuthorKind, CreatedAt: TicketMessages.CreatedAt })
     .from(TicketMessages)
     .innerJoin(Tickets, and(eq(Tickets.Id, TicketMessages.TicketId), eq(Tickets.TenantId, TicketMessages.TenantId)))
     .where(and(ForTenant(TicketMessages), eq(Tickets.Id, TicketId), eq(Tickets.RequesterId, Ctx.UserId), CustomerVisible(TicketMessages)))
     .orderBy(TicketMessages.CreatedAt, TicketMessages.Id)
-    .limit(Math.min(Limit, 100))
+    .limit(Limit)
 ```
 
-Older messages page by keyset on `(CreatedAt, Id)`. The ticket row is locked before the status read, so a concurrent close cannot slip between check and insert. The outbox job sends the email from `Public` messages only.
+The route validates `Limit` at the edge (`z.coerce.number().int().min(1).max(100).default(100)`) and first loads the ticket with the same `RequesterId` filter, so a foreign or unknown id is `404 TICKET_NOT_FOUND`, never an empty list. Older messages page by keyset on `(CreatedAt, Id)`. The ticket row is locked before the status read, so a concurrent close cannot slip between check and insert. The job, enqueued through the outbox helper of `backend/reliability/background-jobs.md`, sends the email from `Public` messages only.
 
 Other stacks: Laravel/Prisma keep the same `Visibility` helper as a global scope for customer queries.
 

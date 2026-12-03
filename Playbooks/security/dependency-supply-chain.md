@@ -43,7 +43,7 @@
 |---|---|
 | Attacker publishes a compromised patch release of a popular dependency with a `postinstall` that steals tokens | Cooldown keeps it out for 3 days; even if installed, its script does not run because it is not in `trustedDependencies` |
 | PR adds `expresss` or `lodahs` (typosquat) | Caught by the new-dependency review (age, downloads, name); rejected |
-| Lockfile diff where a package resolves to a tarball URL on an unknown host | A CI step that lists resolved hosts in `bun.lock` (a `grep` or `lockfile-lint`) fails: resolved sources must be the configured registries |
+| Lockfile diff where a package resolves to a tarball URL on an unknown host | A CI step that lists resolved hosts in `bun.lock` (a `grep`; `lockfile-lint` reads only npm and yarn lockfiles) fails: resolved sources must be the configured registries |
 | Critical advisory in a transitive dependency with no fixed parent release | `overrides` to the patched version, tests run; if none exists, an advisory-log entry with a review date and a mitigation note |
 | Advisory only in a devDependency used by the test runner | Fails the audit like any other; when the code never ships to production, an advisory-log entry with the reason and a review date unblocks it, and it is fixed in the next weekly update |
 | `@company/utils` exists privately and someone publishes `@company/utils` publicly | The scope is bound to the private registry; the public one is never fetched |

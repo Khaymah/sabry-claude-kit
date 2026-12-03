@@ -64,7 +64,7 @@ const Markdown = new MarkdownIt({ html: false, linkify: true })
 
 const Policy: sanitizeHtml.IOptions = {
   allowedTags: ["p", "br", "strong", "em", "u", "s", "a", "ul", "ol", "li", "blockquote", "code", "pre", "h2", "h3"],
-  allowedAttributes: { a: ["href"] },
+  allowedAttributes: { a: ["href", "rel", "target"] },
   allowedSchemes: ["http", "https", "mailto"],
   allowProtocolRelative: false,
   transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer nofollow ugc", target: "_blank" }) },
@@ -100,7 +100,7 @@ export function CommentBody({ Html }: { Html: string }) {
 }
 ```
 
-`CommentBody` receives only `BodyHtml` from the API; that stored column is the sanitised value `security/injection.md` requires before `dangerouslySetInnerHTML`, so the client does not sanitise again. For a TipTap editor, store its JSON as `BodySource` and render with `generateHTML` on the server, then the same `sanitizeHtml(…, Policy)`. `dir="auto"` lets Arabic and English comments align by their own first strong character.
+`CommentBody` receives only `BodyHtml` from the API; that stored column is the sanitised value `security/injection.md` requires before `dangerouslySetInnerHTML`, so the client does not sanitise again. For a TipTap editor, store its JSON as `BodySource` and render with `generateHTML` on the server, then the same `sanitizeHtml(…, Policy)`. `rel` and `target` are in `allowedAttributes` because `sanitize-html` filters attributes after `transformTags`; the transform overwrites any value the user sent. `dir="auto"` lets Arabic and English comments align by their own first strong character.
 
 Other stacks: DOMPurify needs a DOM on the server (`isomorphic-dompurify`/`jsdom`), slower than `sanitize-html` for bulk backfills; Rails `sanitize` with an explicit tag list; Laravel `mews/purifier` (HTML Purifier).
 

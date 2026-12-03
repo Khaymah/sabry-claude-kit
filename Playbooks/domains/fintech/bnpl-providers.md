@@ -51,8 +51,8 @@
 | Callback with a bad signature, or replayed | Bad signature `401` and nothing changes; replay deduped by event id |
 | Callback from tenant B's merchant account carrying tenant A's order reference | Attempt lookup is scoped to the verified merchant account; not found, stored as unmatched, alert |
 | Merchant fee changes with a new contract | New config row with `EffectiveFrom`; settlements reconcile against the row in force at the transaction date |
-| Data at 100×: sale night, 50 BNPL approvals a second | Provider calls run outside DB transactions with bounded concurrency per provider; pending attempts polled by index `(Status, NextCheckAt)` |
-| Twice / parallel: customer presses "pay with BNPL" twice | The partial unique index allows one open attempt; the second request returns the existing attempt's redirect |
+| Data at 100×: sale night, 50 BNPL approvals a second | Provider calls run outside DB transactions, at most 10 in flight per provider, over it `503 OVERLOADED` with `Retry-After`; the poller reads pending attempts 100 at a time by partial index `(NextCheckAt) WHERE "Status" = 'Pending'` |
+| Twice / parallel: customer presses "pay with BNPL" twice | The order lock and the partial unique index allow one open attempt; if both reach the provider, only the first saved redirect is kept (`WHERE "RedirectUrl" IS NULL`) and both get it |
 | Old BNPL orders recorded as generic card payments | Left as they are; settlement matching uses the provider reference, and new attempts carry `Method = 'Bnpl'` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -81,13 +81,17 @@ export async function StartBnplAttempt(TenantId: string, CustomerId: string, Ord
   })
   if (Attempt.RedirectUrl) return Attempt
   const Session = await BnplAdapters[Provider].CreateSession(TenantId, Attempt)
-  await db.update(PaymentAttempts).set({ ProviderOrderId: Session.ProviderOrderId, RedirectUrl: Session.RedirectUrl })
+  const [Saved] = await db.update(PaymentAttempts).set({ ProviderOrderId: Session.ProviderOrderId, RedirectUrl: Session.RedirectUrl })
+    .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, TenantId), isNull(PaymentAttempts.RedirectUrl)))
+    .returning()
+  if (Saved) return Saved
+  const [Current] = await db.select().from(PaymentAttempts)
     .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, TenantId)))
-  return { ...Attempt, RedirectUrl: Session.RedirectUrl }
+  return Current
 }
 ```
 
-The order row lock serialises two clicks, so the second finds the open attempt. The provider session is created after commit, keyed by our `MerchantOrderId`, so a crash between the two leaves a pending attempt the poller resolves. Confirmations go through the checkout's `ApplyPaymentResult` with the amount compared to `Attempt.AmountMinor`.
+The order row lock serialises two clicks, so the second finds the open attempt. The provider session is created after commit, keyed by our `MerchantOrderId`, so a crash between the two leaves a pending attempt the poller resolves; a second click that arrives before the redirect is saved may create a second provider session, and the `IS NULL` guard keeps the first one saved. Confirmations go through the checkout's `ApplyPaymentResult` with the amount compared to `Attempt.AmountMinor`.
 
 ## Verify
 

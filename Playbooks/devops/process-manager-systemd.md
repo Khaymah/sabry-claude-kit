@@ -28,11 +28,11 @@
 ### Standard — adds
 
 - The queue worker is its own unit (`app-worker.service`) with a longer `TimeoutStopSec` (job drain, default 120 s) than the API (30 s). Both stop with `SIGTERM` and drain.
-- `MemoryHigh` at 80% and `MemoryMax` at 100% of the budget per unit; an OOM kill restarts the unit and alerts. A restart for memory is a symptom (`quality/performance/memory.md`).
+- `MemoryHigh` at 80% and `MemoryMax` at 100% of the budget per unit; an OOM kill restarts the unit, and the OOM alert in `devops/monitoring-logs.md` (`journalctl -k | grep -i oom`) reports it, because `OnFailure` fires only when restarts give up. A restart for memory is a symptom (`quality/performance/memory.md`).
 - `OnFailure=notify-failure@%n.service` sends one message when the start limit is hit or a oneshot fails.
 - Sandboxing: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `ReadWritePaths=/srv/app/shared`, empty `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`.
 - `LimitNOFILE=65536`; the default soft limit of 1024 sockets is reached by a few hundred websockets plus the DB pool.
-- `deploy` gets passwordless sudo only for `systemctl restart|stop|start` of the named units (`app@3000`, `app@3001`, `app-worker`) in a `sudoers.d` file checked with `visudo -cf`. Never `app@*`: a sudoers `*` also matches spaces, so `systemctl stop app@x ssh postgresql` would pass.
+- `deploy` gets passwordless sudo only for `systemctl restart|stop|start` of the named units (`app@3000`, `app@3001`, `app-worker`) plus `nginx -t` and `nginx -s reload`, in the one `sudoers.d/90-deploy` file `devops/vps-setup.md` installs, checked with `visudo -cf`. Never `app@*`: a sudoers `*` also matches spaces, so `systemctl stop app@x ssh postgresql` would pass.
 - PM2 (existing servers only): an `ecosystem.config.cjs` in the repo, `pm2 startup systemd -u app --hp /srv/app`, `pm2 save` after every change, `max_memory_restart`, `kill_timeout` above the drain deadline, and `pm2-logrotate` installed, because PM2 writes its own unbounded log files under `~/.pm2/logs`.
 
 ### Advanced — adds
@@ -47,7 +47,7 @@
 |---|---|
 | A missing env var makes the app exit at boot | 5 restarts in 60 s, the unit enters `failed`, `OnFailure` sends one alert naming the unit; no endless restart loop filling the journal |
 | Server rebooted by the provider at night | Enabled units start after Postgres; `systemctl is-active app@<live port>` is `active` without anyone logging in |
-| Memory leak grows 50 MB/hour | `MemoryHigh` slows it first, `MemoryMax` kills it, `Restart` brings it back, the alert fires once per incident |
+| Memory leak grows 50 MB/hour | `MemoryHigh` slows it first, `MemoryMax` kills it, `Restart` brings it back; the OOM alert from `devops/monitoring-logs.md` fires (not `OnFailure`, which fires only when the start limit is hit) |
 | Attacker gets code execution through an app bug | Runs as `app` under `ProtectSystem=strict`: cannot write releases, units or `/etc`, cannot `sudo`; the DB role it holds has no `DROP` or superuser |
 | Another local user runs `systemctl show app@3000` | Sees the `EnvironmentFile` path only, never secret values, because none are in `Environment=` lines |
 | Port already taken by a stale process (`EADDRINUSE`) | The new unit fails, the deploy health check never passes, Nginx is not switched, the alert names the port |
@@ -101,10 +101,10 @@ ExecStart=/usr/local/bin/notify "%H: %i failed, see journalctl -u %i -n 50"
 ```
 
 ```bash
-cat > /etc/sudoers.d/91-deploy-app <<'CONF'
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@3000, /usr/bin/systemctl restart app@3001, /usr/bin/systemctl stop app@3000, /usr/bin/systemctl stop app@3001, /usr/bin/systemctl start app@3000, /usr/bin/systemctl start app@3001, /usr/bin/systemctl restart app-worker
+cat > /etc/sudoers.d/90-deploy <<'CONF'
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@3000, /usr/bin/systemctl restart app@3001, /usr/bin/systemctl stop app@3000, /usr/bin/systemctl stop app@3001, /usr/bin/systemctl start app@3000, /usr/bin/systemctl start app@3001, /usr/bin/systemctl restart app-worker, /usr/sbin/nginx -t, /usr/sbin/nginx -s reload
 CONF
-visudo -cf /etc/sudoers.d/91-deploy-app && chmod 440 /etc/sudoers.d/91-deploy-app
+visudo -cf /etc/sudoers.d/90-deploy && chmod 440 /etc/sudoers.d/90-deploy
 ```
 
 `/srv/app/current` is a symlink the deploy script repoints (atomic `mv -Tf`) before `systemctl restart app-worker`. `/usr/local/bin/notify` is the `Notify` function from `devops/monitoring-logs.md` saved as a script that takes the message as `$1`. Other stacks: Node uses the same unit with `node`; PM2 cluster mode replaces the N-instances pattern but must still start from `pm2 startup systemd` as `app`.
@@ -115,7 +115,7 @@ visudo -cf /etc/sudoers.d/91-deploy-app && chmod 440 /etc/sudoers.d/91-deploy-ap
 - [ ] `[M]` `ps -o user= -C bun` shows `app`; `systemctl show app@3000 -p Environment` shows no secret.
 - [ ] `[M]` Break `DATABASE_URL` on staging: the unit stops after 5 tries within a minute, not forever.
 - [ ] `[S]` `systemctl kill -s KILL app-worker`: it restarts; on the 6th kill in a minute the alert arrives.
-- [ ] `[S]` `sudo -l -U deploy` lists only the `systemctl` lines.
+- [ ] `[S]` `sudo -l -U deploy` lists only the `systemctl` and `nginx` lines, and `deploy` is not in the `sudo` group.
 - [ ] `[A]` `systemd-analyze security app@3000.service` reports 4.0 or lower.
 
 ## Pitfalls

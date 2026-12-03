@@ -24,11 +24,11 @@
 ### Standard — adds
 
 - XP rows: `(TenantId, UserId, Amount, Reason, SourceType, SourceId)` with unique `(TenantId, SourceType, SourceId, Reason)`, the same shape as `PointsLedger` in `domains/commerce/loyalty-points.md`; a reversed source writes a negative row whose `SourceId` is the refund or cancellation id.
-- Daily caps per reason (default 200 XP/day from one action type) use a counter row `XpDaily(TenantId, UserId, Day, Reason, Earned)`, inserted with `onConflictDoNothing` and then claimed with `UPDATE … SET "Earned" = "Earned" + $n WHERE "Earned" + $n <= 200 RETURNING` before the XP insert; no row returned → no XP, so parallel scripted actions cannot pass the cap.
+- Daily caps per reason (default 200 XP/day from one action type) use a counter row `XpDaily(TenantId, UserId, Day, Reason, Earned)`, inserted with `onConflictDoNothing` and then claimed with `UPDATE … WHERE "TenantId" = $t AND … AND "Earned" + $n <= 200 RETURNING` only after the XP insert returned a row (a replay inserts nothing and claims nothing); no row from the claim → the transaction rolls back the XP row, so parallel scripted actions cannot pass the cap.
 - Streak day = the event's `OccurredAt` converted to the user's IANA zone (`backend/data/time-zones.md`); never a fixed `+02:00` (Cairo has DST again).
 - Streak update: `Current + 1` when `LastActiveDate` is the previous local day, `1` when older, no change when the same day or later (late events never repair a broken streak).
 - Leaderboard period key is computed in the tenant zone (`2026-W49`, week starting Saturday or the owner's choice); a new period is a new key, nothing is deleted at reset.
-- Ranks use standard competition ranking (1, 1, 3); ties ordered by who reached the score first.
+- Ranks use standard competition ranking (1, 1, 3): a user's rank is 1 + the number of users with a strictly higher score (`ZCOUNT key (<score> +inf`), not `ZREVRANK`; tied users share the rank number and are listed in the sorted set's own order.
 - Users can opt out of public leaderboards; they still see their own rank.
 
 ### Advanced — adds
@@ -47,10 +47,10 @@
 | Badge threshold raised from 10 to 20 lessons | Users who earned it at 10 keep it; new awards need 20 |
 | The same "lesson completed" event replayed 3 times | One XP row, one badge row: unique keys absorb the replays |
 | Script completes 1,000 quiz attempts in an hour | XP stops at the daily cap of 200 for that reason; extra rows are not inserted; flagged for review |
-| `GET /leaderboards/weekly?Limit=5000` | `Limit` capped at 100; `400 INVALID_LIMIT` for non-numbers or negatives |
+| `GET /leaderboards/weekly?Limit=5000`, `Limit=-1` or `Limit=abc` | `400 VALIDATION_FAILED` with `Details: [{ Field: "Limit" }]` (schema allows 1–100, default 20); nothing read |
 | User asks for the leaderboard of another tenant by id | `404`; the board id is resolved through the caller's tenant only |
 | Order refunded after its XP was granted | Negative XP row; leaderboard score drops; badges already earned stay |
-| Data at 100×: 1M active users in one tenant's weekly board | Top 100 via `ZREVRANGE` and "my rank" via `ZREVRANK`, both O(log n); no `SUM` over the ledger per request |
+| Data at 100×: 1M active users in one tenant's weekly board | Top 100 via `ZREVRANGE 0 99`, "my rank" via `ZSCORE` + `ZCOUNT`, each O(log n); no `SUM` over the ledger per request |
 | Twice / parallel: two events for the same user on the same day update the streak at once | Conditional `UPDATE … WHERE "LastActiveDate" < $Day` matches once; the second changes nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -75,14 +75,14 @@ export async function AwardBadge(Tx: TTx, TenantId: string, UserId: string, Badg
   const [Award] = await Tx.insert(UserBadges).values({ TenantId, UserId, BadgeId, PeriodKey })
     .onConflictDoNothing({ target: [UserBadges.TenantId, UserBadges.UserId, UserBadges.BadgeId, UserBadges.PeriodKey] })
     .returning({ Id: UserBadges.Id })
-  if (Award) await Tx.insert(Outbox).values({ TenantId, Topic: "badge.awarded", Key: `Badge:${Award.Id}`, Payload: { AwardId: Award.Id } })
+  if (Award) await Enqueue(Tx, TenantId, "Badge.NotifyAwarded", { AwardId: Award.Id })
 }
 
 export const LocalDate = (At: Date, Zone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: Zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(At)
 ```
 
-`PeriodKey` is `"once"` for one-time badges and the period (`2026-12`) for repeatable ones, so the unique key never holds a `NULL`. The outbox job sends the "new badge" notification after commit, deduped by its key.
+`PeriodKey` is `"once"` for one-time badges and the period (`2026-12`) for repeatable ones, so the unique key never holds a `NULL`. The notification job is written through the outbox helper of `backend/reliability/background-jobs.md`, so it exists only when the award row committed, and a replayed event inserts no award and no job.
 
 Other stacks: any job runner works the same way; the unique keys and the conditional streak update are the whole design.
 

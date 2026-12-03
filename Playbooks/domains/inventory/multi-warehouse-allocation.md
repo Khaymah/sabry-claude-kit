@@ -81,7 +81,7 @@ export function ChooseWarehouses(Lines: { VariantId: string; Quantity: number }[
 
 export async function LoadCandidates(Tx: Tx, TenantId: string, Governorate: string, VariantIds: string[]) {
   if (VariantIds.length === 0) return []
-  if (VariantIds.length > 200) throw new AppError("CART_TOO_LARGE", 400)
+  if (VariantIds.length > 200) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "too_big", Params: { Max: 200 } }])
   return Tx.select({ WarehouseId: StockLevels.BranchId, VariantId: StockLevels.ProductId, Available: sql<number>`${StockLevels.Quantity} - ${StockLevels.Reserved} - ${StockLevels.OnlineBuffer}`, Rank: sql<number>`COALESCE(${WarehouseZones.Rank}, 999)`, Priority: Warehouses.Priority })
     .from(StockLevels)
     .innerJoin(Warehouses, and(eq(Warehouses.Id, StockLevels.BranchId), eq(Warehouses.TenantId, TenantId), eq(Warehouses.SellsOnline, true)))

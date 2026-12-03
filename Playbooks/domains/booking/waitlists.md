@@ -18,7 +18,7 @@
 
 - `WaitlistEntries (TenantId, CustomerId, ServiceId, ResourceId, WindowFrom, WindowTo, Status, OfferBookingId, OfferExpiresAt, CreatedAt)`, statuses `Waiting`, `Offered`, `Booked`, `Expired`, `Cancelled`.
 - One active entry per request shape: unique `(TenantId, CustomerId, ServiceId, ResourceId, WindowFrom, WindowTo) NULLS NOT DISTINCT WHERE "Status" IN ('Waiting','Offered')`, because `ResourceId` is `NULL` for "any".
-- Validation at the edge: `WindowFrom` in the future, `WindowTo > WindowFrom`, span at most 14 days, at most 5 active entries per customer → else `400` or `409 WAITLIST_LIMIT_REACHED`.
+- Validation at the edge: `WindowFrom` in the future, `WindowTo > WindowFrom`, span at most 14 days, at most 5 active entries per customer → else `400 VALIDATION_FAILED` with `Details`, or `409 WAITLIST_LIMIT_REACHED`.
 - Order is `CreatedAt, Id` (or a stored `Priority` first); never a position number that must be renumbered.
 - The customer sees their own entries only (tenant and customer filter); other people on the list are never revealed.
 
@@ -50,9 +50,9 @@
 | Customer cancels the entry while the offer is out | The hold is released in the same transaction and the next entry is offered |
 | Window crosses Egypt's DST change | Windows are UTC instants; matching compares instants, not local strings |
 | Customer of tenant A accepts an offer id from tenant B | `404 OFFER_NOT_FOUND`; accept loads by `TenantId` and `CustomerId` |
-| Window of 6 months, or `WindowTo` before `WindowFrom` | `400` at the edge |
+| Window of 6 months, or `WindowTo` before `WindowFrom` | `400 VALIDATION_FAILED` at the edge, `Details` on the window field; no entry |
 | Entries whose window passed | A daily job (Cairo date) marks them `Expired`; they are never offered |
-| Data at 100×: 20k waiting entries for one popular doctor | Match query on index `(TenantId, ResourceId, Status, WindowFrom)` with an overlap condition, `LIMIT 1 SKIP LOCKED`; one freed slot touches one entry |
+| Data at 100×: 20k waiting entries for one popular doctor | Match query walks partial index `(TenantId, ServiceId, CreatedAt, Id) WHERE "Status" = 'Waiting'` in queue order with resource and window as filters, `LIMIT 1 … SKIP LOCKED`; one freed slot touches one entry; the customer's list is capped at 5 active entries |
 | Twice / parallel: two workers process the same `SlotFreed` row | The outbox row is claimed once with `SKIP LOCKED`; even if not, the exclusion constraint allows one hold |
 | Twice / parallel: customer presses "join waitlist" twice | The partial unique index keeps one entry; the second request returns it |
 
@@ -79,7 +79,7 @@ export async function OfferFreedSlot(Freed: TFreedSlot, Now: Date, OfferTtlMs: n
       })
       await Tx.update(WaitlistEntries).set({ Status: "Offered", OfferBookingId: Hold.Id, OfferExpiresAt: ExpiresAt })
         .where(and(eq(WaitlistEntries.Id, Entry.Id), eq(WaitlistEntries.TenantId, Freed.TenantId), eq(WaitlistEntries.Status, "Waiting")))
-      await Tx.insert(Outbox).values({ TenantId: Freed.TenantId, Topic: "WaitlistOffer", Payload: { EntryId: Entry.Id } })
+      await Enqueue(Tx, Freed.TenantId, "WaitlistOffer", { EntryId: Entry.Id })
       return Hold
     } catch (Err) {
       if ((Err as { code?: string }).code === "23P01") return null
@@ -89,7 +89,7 @@ export async function OfferFreedSlot(Freed: TFreedSlot, Now: Date, OfferTtlMs: n
 }
 ```
 
-The caller checks the minimum notice before calling. The savepoint keeps the transaction usable after a `23P01`, so the entry simply stays `Waiting`.
+The caller checks the minimum notice before calling. `Enqueue` is the outbox helper of `backend/reliability/background-jobs.md`, so the notification exists only if the hold committed. The savepoint keeps the transaction usable after a `23P01`, so the entry simply stays `Waiting`.
 
 ## Verify
 

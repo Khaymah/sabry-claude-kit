@@ -31,7 +31,7 @@
 
 ### Advanced — adds
 
-- Click-tracking links carry an HMAC over campaign id and target; the redirect endpoint verifies it in constant time before redirecting. Targets are validated (`https:` or `http:`) when the link is signed.
+- Click-tracking links carry an HMAC over campaign id and target, serialised unambiguously (`JSON.stringify([CampaignId, Target])`, not joined with `|`); the redirect endpoint verifies it in constant time before redirecting. Targets are validated (`https:` or `http:`) when the link is signed.
 - Signing keys rotate with two valid keys (`security/secrets.md`); links in old emails keep working for the campaign's stated lifetime.
 
 ## Edge cases
@@ -73,7 +73,7 @@ AuthRoutes.post("/sign-in", zValidator("json", SignInBody), async (C) => {
 })
 
 const SignLink = (CampaignId: string, Target: string) =>
-  createHmac("sha256", Config.LinkSigningKey).update(`${CampaignId}|${Target}`).digest("base64url")
+  createHmac("sha256", Config.LinkSigningKey).update(JSON.stringify([CampaignId, Target])).digest("base64url")
 
 export function TrackedLink(CampaignId: string, Target: string) {
   const Url = new URL(Target)

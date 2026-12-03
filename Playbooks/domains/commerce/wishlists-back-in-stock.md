@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- The trigger is a crossing: available (`Quantity - Reserved`) goes from below `MinNotifyQuantity` (default 1) to at or above it; the movement transaction inserts `StockEvents(TenantId, VariantId, BranchId, Kind = 'BackInStock', Available)` (outbox).
+- The trigger is a crossing: available (`Quantity - Reserved`) goes from below `MinNotifyQuantity` (default 1) to at or above it; the movement transaction calls `Enqueue(Tx, TenantId, "Stock.BackInStock", { VariantId, BranchId, Available })`, an `Outbox` row committed with the movement (`backend/reliability/background-jobs.md`).
 - The job claims a wave: `UPDATE "StockAlerts" SET "Status" = 'Notified', "NotifiedAt" = $Now WHERE "Id" IN (SELECT … WHERE "TenantId" = $t AND "VariantId" = $v AND "Status" = 'Waiting' ORDER BY "CreatedAt" LIMIT $n FOR UPDATE SKIP LOCKED) RETURNING`; then sends. Wave size `n` = available × `WaveFactor` (default 3), next wave only if stock remains after `WaveGap` (default 30 min).
 - Guest subscriptions need explicit consent and a double opt-in link for email; each message carries an unsubscribe link (`backend/workflows/notification-preferences.md`).
 - Quiet hours in `Africa/Cairo` (default 22:00–09:00) defer sends, not drop them (`domains/messaging/notifications.md`).
@@ -51,14 +51,16 @@
 | Script subscribes 10,000 variants for one email | Capped at 50 active per contact → `409 LIMIT_REACHED`; endpoint rate-limited per IP |
 | Unsubscribed contact on a waiting alert | Skipped at send time and marked `Cancelled` |
 | Data at 100× (2M waiting alerts, 50 restocks a minute) | Wave query on index `(TenantId, VariantId, Status, CreatedAt)`; batches of 500 sent through a queue; never one job per subscriber in the transaction |
-| Twice / parallel: two job workers handle the same crossing event | `FOR UPDATE SKIP LOCKED` plus the `Status = 'Waiting'` guard: each alert is claimed by one worker; the event row is processed once by its own unique id |
+| Twice / parallel: two job workers handle the same crossing event | The claim transaction inserts `ProcessedEvents (EventId, Handler)` first; the second delivery hits the key and claims nothing, so the wave is not doubled. `FOR UPDATE SKIP LOCKED` plus the `Status = 'Waiting'` guard keep each alert in one claim |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ClaimWave(TenantId: string, VariantId: string, Size: number, Now: Date) {
-  if (!Number.isSafeInteger(Size) || Size < 1 || Size > 5_000) throw new AppError("WAVE_SIZE_INVALID", 400)
+export async function ClaimWave(EventId: string, TenantId: string, VariantId: string, Size: number, Now: Date) {
+  if (!Number.isSafeInteger(Size) || Size < 1 || Size > 5_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Size", Code: "out_of_range", Params: { Min: 1, Max: 5_000 } }])
   return db.transaction(async (Tx) => {
+    const First = await Tx.insert(ProcessedEvents).values({ EventId, Handler: "StockAlert.ClaimWave" }).onConflictDoNothing().returning({ EventId: ProcessedEvents.EventId })
+    if (First.length === 0) return 0
     const Claimed = await Tx.execute<{ Id: string; ContactId: string; Channel: string }>(sql`
       UPDATE "StockAlerts" SET "Status" = 'Notified', "NotifiedAt" = ${Now}
       WHERE "TenantId" = ${TenantId} AND "Id" IN (
@@ -67,11 +69,9 @@ export async function ClaimWave(TenantId: string, VariantId: string, Size: numbe
         ORDER BY "CreatedAt", "Id" LIMIT ${Size} FOR UPDATE SKIP LOCKED)
       AND "Status" = 'Waiting'
       RETURNING "Id", "ContactId", "Channel"`)
-    if (Claimed.length > 0) {
-      await Tx.insert(Outbox).values(Claimed.map((A) => ({
-        TenantId, Topic: "stock-alert.send", DedupeKey: `stock-alert:${A.Id}`, Payload: { AlertId: A.Id, ContactId: A.ContactId, Channel: A.Channel, VariantId },
-      }))).onConflictDoNothing()
-    }
+    await EnqueueMany(Tx, TenantId, Claimed.map((A) => ({
+      Name: "StockAlert.Send", Data: { AlertId: A.Id, ContactId: A.ContactId, Channel: A.Channel, VariantId }, SingletonKey: `stock-alert:${A.Id}`,
+    })))
     return Claimed.length
   })
 }
@@ -91,9 +91,9 @@ export async function Subscribe(TenantId: string, ContactId: string, VariantId: 
 }
 ```
 
-The outbox `DedupeKey` has a unique index, so a re-run of the claim cannot queue a message twice; the sender marks each outbox row done after the provider accepts it. The per-contact cap is counted on `(TenantId, ContactId, Status)` with the contact row locked first, so parallel requests cannot pass 50 together.
+A follow-up wave after `WaveGap` is its own job with its own `EventId`. `EnqueueMany` (`backend/reliability/background-jobs.md`) writes one multi-row `Outbox` insert in the claim's transaction, so a rollback queues nothing; a claimed alert is never `Waiting` again, so a re-run cannot claim it twice. The outbox delivers at least once: the send handler sets `SentAt` with a guarded `UPDATE … WHERE "SentAt" IS NULL` and passes the alert id as the provider's idempotency key, so a redelivered job sends nothing new. The per-contact cap is counted on `(TenantId, ContactId, Status)` with the contact row locked first, so parallel requests cannot pass 50 together.
 
-Other stacks: with pg-boss as the sender queue, `singletonKey` dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive`; the outbox unique key stays the real guard.
+Other stacks: with pg-boss as the sender queue, `singletonKey` dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive`; the alert's `Status` and `SentAt` guards stay the real protection.
 
 ## Verify
 

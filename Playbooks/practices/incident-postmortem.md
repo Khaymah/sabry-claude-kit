@@ -62,7 +62,7 @@ Since="$2"
 Dir="/root/incidents/$Id"
 install -d -m 700 "$Dir"
 journalctl --since "$Since" --utc -o short-iso > "$Dir/journal.log"
-cp /var/log/nginx/access.log /var/log/nginx/error.log "$Dir/"
+cp /var/log/nginx/access.log* /var/log/nginx/error.log* "$Dir/"
 sudo -u postgres psql -Atc "SELECT now(), state, query_start, left(query, 200) FROM pg_stat_activity WHERE state <> 'idle'" > "$Dir/pg-activity.txt"
 ss -tunap > "$Dir/sockets.txt"
 ps auxf > "$Dir/processes.txt"
@@ -85,7 +85,7 @@ sha256sum "$Dir"/* > "$Dir/SHA256SUMS"
 | Action | Owner | Due | Ticket |
 ```
 
-The capture copies only logs that already exist on the server and keeps them in a root-only directory; do not paste them into chat tools, since they may hold personal data. Other setups: managed platforms export logs from their console for the same window.
+The capture copies the current and rotated Nginx logs and only logs that already exist on the server, and keeps them in a root-only directory; do not paste them into chat tools, since they may hold personal data. Other setups: managed platforms export logs from their console for the same window.
 
 ## Verify
 

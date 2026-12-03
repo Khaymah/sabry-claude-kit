@@ -18,7 +18,7 @@ A project that holds customer money uses Standard here whatever its overall leve
 
 ### Minimum — always, never cut
 
-- `KycProfiles (TenantId, CustomerId, Level, Status, Version)` unique `(TenantId, CustomerId)`; `KycChecks (TenantId, CustomerId, Kind, Provider, ProviderRef, Result, ExpiresAt, FileIds)` insert-only, unique `(TenantId, Provider, ProviderRef)`; `ExpiresAt` is `NULL` for checks that do not expire.
+- `KycProfiles (TenantId, CustomerId, Level, Status, Version)` unique `(TenantId, CustomerId)`; `KycChecks (TenantId, CustomerId, Kind, Provider, ProviderRef, Result, ExpiresAt, FileIds)` insert-only except the one `Pending → Pass | Fail` update (`WHERE "Result" = 'Pending'`), unique `(TenantId, Provider, ProviderRef)`; `ExpiresAt` is `NULL` for checks that do not expire.
 - The national ID is validated and stored as `domains/egypt/national-id.md` says (encrypted value plus keyed hash). A second profile with the same hash in the tenant is `409 KYC_DUPLICATE_IDENTITY` and both go to review; the response never names the other account.
 - ID and selfie images: JPEG or PNG by magic bytes, at most 5 MB, stored private, shown to reviewers only through short-lived signed URLs (`backend/files/uploads.md`, `backend/files/signed-urls-storage.md`). Never in logs, URLs or error messages.
 - Level changes are one conditional `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Version" = $3`, by an actor holding `Kyc.Review` (`backend/auth/rbac.md`), written to the audit log with the checks relied on (`backend/data/audit-log.md`).
@@ -29,7 +29,7 @@ A project that holds customer money uses Standard here whatever its overall leve
 
 ### Standard — adds
 
-- OCR name versus typed name is compared after Arabic normalisation (`domains/egypt/arabic-text-search.md`); a mismatch goes to review, never overwrites what the customer typed.
+- OCR name versus typed name is compared by `NameKeyV2` (the one fold function, `domains/egypt/arabic-text-search.md`); a mismatch goes to review, never overwrites what the customer typed.
 - Sanctions and PEP screening runs at onboarding and when the list version changes; a hit sets `Status = 'OnHold'`, which freezes debits (`domains/fintech/wallets.md` `Frozen`), and a reviewer decides.
 - ID expiry is stored as a `date`. A daily job (Cairo date, `backend/workflows/scheduled-jobs.md`) warns 30 days before and drops the level to the configured fallback on expiry; the balance is never seized, only operations above the fallback limits stop.
 - Age is derived from the national ID birth date against the Cairo date; under the configured minimum age is rejected or routed to the owner's guardian flow.
@@ -45,17 +45,17 @@ A project that holds customer money uses Standard here whatever its overall leve
 
 | Case | Expected behaviour |
 |---|---|
-| Same national ID on a second account in the same tenant | `409 KYC_DUPLICATE_IDENTITY`; both profiles flagged for review; the other account is not named |
-| Same national ID in another tenant | Allowed: uniqueness is per tenant unless the platform owner shares identities across tenants |
+| Same national ID on a second account | Same tenant: `409 KYC_DUPLICATE_IDENTITY`, both profiles flagged for review, the other account not named. Another tenant: allowed, uniqueness is per tenant unless the owner shares identities across tenants |
 | Reviewer of tenant A opens a check or evidence id of tenant B | `404`; the signed URL is only issued after the tenant-filtered lookup |
 | Provider "pass" arrives after a reviewer rejected | Stored as a new check row; the level does not change without a new review |
 | Two reviewers approve and reject the same profile at once | Version guard: the first commits, the second gets `409 EDIT_CONFLICT` with the current state |
 | Level 1 customer receives a transfer that would pass `MaxBalanceMinor` | Credit rejected with `409 KYC_LIMIT_EXCEEDED` inside the transfer transaction; the sender is not debited |
 | Limits lowered by a new circular | New `KycLimits` row with `EffectiveFrom`; balances already above the new maximum are not seized, only further credits are blocked |
 | ID expires today | The job compares with today's Cairo date (`date`, no DST effect); the level drops once, the run is keyed by day |
-| 12 MB selfie, or a PDF renamed `.jpg` | `400` at the edge by size and magic bytes; nothing reaches the provider |
-| Data at 100×: 1M customers, 50k checks a day | Review queue paged by `(TenantId, Status, CreatedAt)`; limit checks touch one `CustomerDailyTotals` row, never a ledger sum |
-| Twice / parallel: customer taps "verify" twice | Partial unique `(TenantId, CustomerId, Kind) WHERE "Result" = 'Pending'`: one check, one provider call |
+| 12 MB selfie, or a PDF renamed `.jpg` | `400 FILE_NOT_ALLOWED` at the edge by size and magic bytes; nothing reaches the provider |
+| Reviewer approves to a level that has no `KycRequirements` rows (typo, or level 99) | `400 VALIDATION_FAILED` on `TargetLevel`; an empty requirement list never means "nothing required" |
+| Data at 100×: 1M customers, 50k checks a day | Review queue is keyset-paged 50 per page on index `(TenantId, Status, CreatedAt, Id)`; limit checks touch one `CustomerDailyTotals` row by its unique key, never a ledger sum |
+| Twice / parallel: customer taps "verify" twice | Partial unique `(TenantId, CustomerId, Kind) WHERE "Result" = 'Pending'`: the second insert conflicts and returns the pending check; one provider call, made after commit |
 | Old customers created before KYC existed | Migration sets the owner's grandfather level with a dated note; never auto-upgraded |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,6 +73,7 @@ export async function ApproveKyc(TenantId: string, Reviewer: AuthUser, ProfileId
       .where(and(eq(KycChecks.TenantId, TenantId), eq(KycChecks.CustomerId, Profile.CustomerId), eq(KycChecks.Result, "Pass"), or(isNull(KycChecks.ExpiresAt), gt(KycChecks.ExpiresAt, Now))))
     const Have = new Set(Passed.map((P) => P.Kind))
     const Missing = Required.filter((R) => !Have.has(R.Kind)).map((R) => R.Kind)
+    if (!Required.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "TargetLevel", Code: "unknown_level" }])
     if (Missing.length) throw new AppError("KYC_CHECKS_MISSING", 409, { Missing })
     await Tx.update(KycProfiles)
       .set({ Level: TargetLevel, Status: "Verified", Version: Version + 1 })

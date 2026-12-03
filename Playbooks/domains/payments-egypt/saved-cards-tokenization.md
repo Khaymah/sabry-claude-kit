@@ -17,12 +17,12 @@
 ### Minimum — always, never cut
 
 - Card numbers and CVV are entered only in the provider's hosted fields or page. We never receive, store or log a PAN, CVV or full token response; logs show last 4 at most.
-- `SavedCards (TenantId, CustomerId, Provider, MerchantAccountId, TokenEncrypted, Brand, Last4, ExpMonth, ExpYear, Fingerprint, ConsentVersion, ConsentAt, Status)`, with partial unique `(TenantId, CustomerId, Provider, Fingerprint) WHERE "Status" = 'Active'`.
+- `SavedCards (TenantId, CustomerId, Provider, MerchantAccountId, TokenEncrypted, Brand, Last4, ExpMonth, ExpYear, Fingerprint, ConsentVersion, ConsentAt, AgreementType, Status)`, with partial unique `(TenantId, CustomerId, Provider, Fingerprint) WHERE "Status" = 'Active'`.
 - Tokens are encrypted at rest (`security/secrets.md`) and bound to the merchant account that created them; a token is never used for another tenant or merchant account.
 - A card is chosen by `SavedCardId` loaded with `TenantId` and `CustomerId` in the `WHERE`; someone else's card id is `404 CARD_NOT_FOUND`.
 - Charges run on the server with the amount from our row and an idempotency key per `(InvoiceId or InstallmentId, AttemptNumber)`, unique `(TenantId, IdempotencyKey)` on `PaymentAttempts` and passed to the provider (`backend/reliability/idempotency.md`). The browser never sends an amount for a saved-card charge.
 - The result is applied by the same verified transition as checkout (`domains/payments-egypt/gateway-checkout.md`); a timeout leaves the attempt `Submitted` and an inquiry decides, never a new charge.
-- Consent records the wording version, time and agreement type (one-click only, fixed recurring, or unscheduled) shown when the card was saved; merchant-initiated charges are allowed only under a recurring consent.
+- Consent records the wording version, time and agreement type (one-click only, fixed recurring, or unscheduled) shown when the card was saved; merchant-initiated charges are allowed only under a recurring consent: a merchant-initiated charge on a one-click-only card is `409 CARD_NO_RECURRING_CONSENT` with no provider call.
 
 ### Standard — adds
 
@@ -46,23 +46,25 @@
 |---|---|
 | Customer sends a `SavedCardId` of another customer or tenant | `404 CARD_NOT_FOUND`; no provider call |
 | Recurring job runs twice for the same invoice | Same key `(InvoiceId, AttemptNumber)`: one provider charge, the second returns the first result |
-| Card `12/2026`, renewal due 1 January 2027 Cairo | Already `Expired`; no attempt; customer asked to update; dunning starts from the owner's rule |
+| Card `12/2026`, renewal due 1 January 2027 Cairo | The charge compares `ExpYear`/`ExpMonth` with the Cairo month itself (the expiry job may not have run yet): `409 CARD_EXPIRED`, no attempt; customer asked to update; dunning starts from the owner's rule |
 | Merchant-initiated charge times out | Attempt `Submitted`; inquiry by our reference resolves it; no second charge |
 | Bank answers "authentication required" on a recurring charge | Invoice `ActionRequired`; the customer gets a pay link; the card stays `Active` |
 | Customer removes the card while a charge is in flight | The result is still applied to its invoice; the card is removed afterwards |
 | Provider deleted the token on its side | Charge fails with invalid token: card `Invalid`, customer notified, no retries on it |
 | Legacy table with full card numbers | Purge them; ask customers to re-enter cards through hosted fields (or use the provider's import service) |
-| Data at 100×: 200k renewals on the 1st of the month | Due rows paged by index `(Status, NextBillingAt)`; charges spread over hours with concurrency at the provider's rate limit; no burst at 00:00 |
+| Data at 100×: 200k renewals on the 1st of the month | Due rows read 1,000 per page by partial index `(NextBillingAt) WHERE "Status" = 'Active'`; at most 20 provider calls in flight (or the provider's stated rate limit); runs spread over hours, no burst at 00:00 |
 | Twice / parallel: customer presses "save card" twice | Partial unique on the fingerprint: one active row; a provider that returns no fingerprint gets the save request's idempotency key instead, so the retry returns the first row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ChargeSavedCard(TenantId: string, CustomerId: string, SavedCardId: string, InvoiceId: string, AttemptNumber: number) {
+export async function ChargeSavedCard(TenantId: string, CustomerId: string, SavedCardId: string, InvoiceId: string, AttemptNumber: number, Now: Date) {
   const Attempt = await db.transaction(async (Tx) => {
     const [Card] = await Tx.select().from(SavedCards)
       .where(and(eq(SavedCards.Id, SavedCardId), eq(SavedCards.TenantId, TenantId), eq(SavedCards.CustomerId, CustomerId), eq(SavedCards.Status, "Active")))
     if (!Card) throw new AppError("CARD_NOT_FOUND", 404)
+    if (Card.AgreementType === "OneClick") throw new AppError("CARD_NO_RECURRING_CONSENT", 409)
+    if (Card.ExpYear * 12 + Card.ExpMonth < CairoMonthIndex(Now)) throw new AppError("CARD_EXPIRED", 409)
     const [Invoice] = await Tx.select().from(Invoices)
       .where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId), eq(Invoices.CustomerId, CustomerId))).for("update")
     if (!Invoice || Invoice.Status !== "Open") throw new AppError("INVOICE_NOT_PAYABLE", 409)
@@ -86,7 +88,7 @@ export async function ChargeSavedCard(TenantId: string, CustomerId: string, Save
 }
 ```
 
-The provider call happens after commit and carries the same key on every retry; only the worker whose `Requested → Submitted` update returned a row calls the provider, so two parallel runs make one call; `Unknown` (timeout, `5xx`) leaves `Submitted` for the inquiry job. The adapter decrypts the token itself, so it never passes through route code.
+The provider call happens after commit and carries the same key on every retry; only the worker whose `Requested → Submitted` update returned a row calls the provider, so two parallel runs make one call; `Unknown` (timeout, `5xx`) leaves `Submitted` for the inquiry job. The adapter decrypts the token itself, so it never passes through route code. `CairoMonthIndex` is `Year * 12 + Month` of the Africa/Cairo date.
 
 ## Verify
 

@@ -49,7 +49,7 @@
 | Image without dimensions in a list | CLS above 0.1 as rows jump; dimensions or an aspect-ratio box fix it |
 | Cross-tenant: tenant B guesses tenant A's image path | Public catalog images are public by design; private images (ID scans, invoices) go through signed URLs after a tenant-scoped `Files` lookup → `404` for others |
 | `w=99999` sent to the optimizer | Only configured widths are accepted → `400` |
-| Data at 100×: 100,000 products × 3 widths | 300,000 WebP files (~7.5 GB) built once by jobs; zero image CPU on requests; CDN serves them |
+| Data at 100×: 100,000 products × 3 widths | 300,000 WebP files (~15 + 40 + 120 KB per product ≈ 17 GB) built once by jobs at 1–2 images per worker; zero image CPU on requests; CDN serves them |
 | Twice / parallel: the same image re-uploaded or the variant job retried | Variant keys are deterministic per `FileId` and width; a retry overwrites identical files; the `Files` row marks `VariantsReadyAt` once |
 | 200 users open a new product before its variants exist | The page shows the placeholder and the 640 px variant once ready; the original is never served as a fallback in lists |
 
@@ -64,12 +64,12 @@ export async function BuildVariants(TenantId: string, FileId: string, Input: Buf
   if (typeof Meta === "string") return RejectVariants(TenantId, FileId, Meta)
   if (!Meta.width || !Meta.height || !["jpeg", "png", "webp"].includes(Meta.format ?? "")) return RejectVariants(TenantId, FileId, "UNSUPPORTED_TYPE")
   if (Meta.width * Meta.height > 50_000_000) return RejectVariants(TenantId, FileId, "IMAGE_TOO_LARGE")
-  const Variants = await Promise.all(WIDTHS.map(async (Width) => ({
-    Width,
-    Body: await Source.clone().resize({ width: Width, withoutEnlargement: true }).webp({ quality: 75 }).toBuffer(),
-  })))
-  await Promise.all(Variants.map((V) =>
-    Storage.Put(`tenants/${TenantId}/images/${FileId}/${V.Width}.webp`, V.Body, { ContentType: "image/webp", CacheControl: "public, max-age=31536000, immutable" })))
+  for (const Width of WIDTHS) {
+    // eslint-disable-next-line no-await-in-loop -- one decode at a time bounds worker memory
+    const Body = await Source.clone().resize({ width: Width, withoutEnlargement: true }).webp({ quality: 75 }).toBuffer()
+    // eslint-disable-next-line no-await-in-loop -- three fixed writes per image
+    await Storage.Put(`tenants/${TenantId}/images/${FileId}/${Width}.webp`, Body, { ContentType: "image/webp", CacheControl: "public, max-age=31536000, immutable" })
+  }
   await db.update(Files).set({ VariantsReadyAt: new Date(), Width: Meta.width, Height: Meta.height })
     .where(and(eq(Files.TenantId, TenantId), eq(Files.Id, FileId)))
 }
@@ -90,7 +90,7 @@ export function ProductCard({ Product }: { Product: { Name: string; ImageBase: s
 }
 ```
 
-`BuildVariants` runs in the `Files.ProcessImage` job that `backend/files/uploads.md` enqueues after `complete`, so its outcome is a column, not an HTTP status. `metadata()` reads only the header, so the explicit pixel check runs before any decode; depending on the sharp version `metadata()` may itself throw the pixel-limit error, which maps to the same reason, and `limitInputPixels` stops a pipeline whose header lied. `.rotate()` applies EXIF orientation; sharp drops metadata (including GPS) from the output by default. The six writes are a fixed small set, so `Promise.all` is bounded.
+`BuildVariants` runs in the `Files.ProcessImage` job that `backend/files/uploads.md` enqueues after `complete`, so its outcome is a column, not an HTTP status. `metadata()` reads only the header, so the explicit pixel check runs before any decode; depending on the sharp version `metadata()` may itself throw the pixel-limit error, which maps to the same reason, and `limitInputPixels` stops a pipeline whose header lied. `.rotate()` applies EXIF orientation; sharp drops metadata (including GPS) from the output by default. The three widths are built one after another: a 50 MP image decodes to ~150–200 MB, so three parallel pipelines would triple the peak; the image queue runs with a concurrency of 1–2 per worker.
 
 Other stacks: Laravel `intervention/image` in a queued job; Astro `<Image>` with `widths`; Cloudflare Images variants instead of the job.
 

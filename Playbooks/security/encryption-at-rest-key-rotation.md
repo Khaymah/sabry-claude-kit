@@ -27,7 +27,7 @@
 ### Standard — adds
 
 - `DataKeys(Id, TenantId, WrappedKey, Status, CreatedAt, RetiredAt)`: the data key is wrapped (AES-GCM or KMS `Encrypt`) by the master key; unwrapped keys are cached in memory for minutes, never written anywhere.
-- Rotation: create a new active data key; new writes use it; a job re-encrypts rows still on old key ids in batches of 1,000 by keyset on `Id`, each batch its own short transaction; the old key moves to `Retired` only when `count(*) WHERE KeyId = old` is zero in every encrypted column.
+- Rotation: create a new active data key; new writes use it; a job re-encrypts rows still on old key ids in batches of 1,000 by keyset on `Id`, each batch its own short transaction; the old key moves to `Retired` only when no value in any encrypted column still starts with its id (`LIKE '<old key id>.%'` returns zero rows).
 - Re-encryption is a conditional update (`WHERE "Id" = $1 AND "NationalIdEnc" = <old ciphertext>`), so a user's edit made during the job is never overwritten.
 - Master key rotation re-wraps data keys only (a few rows), not the data.
 - Retired keys are kept (wrapped) as long as backups that use them are retained (`devops/backups-restore.md`); a restore must still decrypt.

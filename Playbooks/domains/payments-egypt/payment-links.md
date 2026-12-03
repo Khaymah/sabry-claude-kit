@@ -18,7 +18,7 @@
 
 - Token: 32 random bytes, base64url, from a CSPRNG. Only `SHA-256(Token)` is stored (unique index); the page looks it up by hash. Never a sequential id in a public URL.
 - `PaymentLinks (TenantId, TokenHash, Kind, AmountMinor, Currency, InvoiceId, Description, ExpiresAt, MaxUses, UsedCount, Status, CreatedBy)`, `CHECK ("UsedCount" <= "MaxUses")`.
-- Creation needs `Payments.CreateLink` (`backend/auth/rbac.md`); the amount is validated as a positive integer in minor units under the tenant's maximum, else `400`; description at most 200 characters.
+- Creation needs `Payments.CreateLink` (`backend/auth/rbac.md`); the amount is validated as a positive integer in minor units under the tenant's maximum, else `400 VALIDATION_FAILED` with `Details`; description at most 200 characters.
 - The public page shows the merchant name, amount and description only. No customer phone, address or invoice lines: links get forwarded.
 - Unknown token is `404`; expired, cancelled or fully used is `410` with a friendly page (`LINK_EXPIRED`, `LINK_CLOSED`), checked at click time against the injected clock.
 - The amount of the attempt is never read from the query string or form.
@@ -52,8 +52,8 @@
 | Attacker iterates random tokens | `404` from a hash lookup with no timing difference; `429` after the rate limit |
 | Staff of tenant B fetches tenant A's link by id in the admin API | `404`; every admin query carries `TenantId` |
 | Link forwarded and paid by someone else | Accepted (bearer link); the payer details come from the provider |
-| Creating a link for `"0"`, `"-5"` or more than the tenant maximum | `400` at creation |
-| Data at 100×: 100k active links, 50 clicks a second | Unique index on `TokenHash` for clicks; staff list paged by `(TenantId, CreatedAt)`; expiry checked inline, no sweep job |
+| Creating a link for `"0"`, `"-5"` or more than the tenant maximum | `400 VALIDATION_FAILED` at creation, `Details` on `AmountMinor`; no row |
+| Data at 100×: 100k active links, 50 clicks a second | Unique index on `TokenHash` for clicks; the recent-attempt lookup uses index `(PaymentLinkId, Status, CreatedAt)`; staff list keyset-paged 50 per page on `(TenantId, CreatedAt, Id)`; expiry checked inline, no sweep job |
 | Twice / parallel: customer double-clicks "pay" | The link row is locked while choosing; the second click reuses the pending attempt |
 | Old links with sequential ids in their URLs | Re-issued with tokens; old URLs answer `404` after the date the owner announces |
 
@@ -93,7 +93,7 @@ export async function CloseLinkOnPaid(Tx: TTx, TenantId: string, LinkId: string)
 }
 ```
 
-`CloseLinkOnPaid` runs inside the checkout's paid transition; `false` marks the attempt `Duplicate`. `CreateGatewayIntention` calls the provider after commit and stores the client secret on the attempt.
+`CloseLinkOnPaid` runs inside the checkout's paid transition; `false` marks the attempt `Duplicate`. `CreateGatewayIntention` calls the provider after commit and stores the client secret with `WHERE "ClientSecret" IS NULL`; a click that loses that race returns the stored one, so the customer always pays the first gateway order.
 
 ## Verify
 

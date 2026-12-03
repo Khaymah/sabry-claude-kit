@@ -51,7 +51,7 @@
 | Customer replies "1" with two upcoming bookings | A choice list is sent; neither is confirmed |
 | Attacker guesses or alters a confirm token, or uses an expired one | Unknown hash → `404 CONFIRMATION_NOT_FOUND` (tokens are 256-bit, rate-limited per IP); past `StartsAt` → `410 CONFIRMATION_EXPIRED` |
 | WhatsApp provider down | The outbox retries; the reminder row stays claimed, so recovery never sends it twice |
-| Data at 100×: 200k bookings tomorrow | The scan uses index `(TenantId, Status, StartsAt)` over a 10-minute window, inserts claims in batches of 500, enqueues only |
+| Data at 100×: 200k bookings tomorrow | The scan uses index `(TenantId, Status, StartsAt)` over a 10-minute window, skips already-claimed rows by the unique key, claims 500 per statement and repeats until a batch is short; enqueues only, no sending in the transaction |
 | Twice / parallel: two job instances run the same minute | The unique key lets one claim each reminder; the other inserts nothing |
 | Bookings created before reminders existed | The forward-only window ignores them unless their instant is still ahead |
 
@@ -67,17 +67,17 @@ export async function ClaimDueReminders(TenantId: string, Kind: string, OffsetMs
       SELECT B."TenantId", B."Id", ${Kind}, B."StartsAt", 'Claimed'
       FROM "Bookings" B
       WHERE B."TenantId" = ${TenantId} AND B."Status" = 'Confirmed' AND B."StartsAt" > ${From} AND B."StartsAt" <= ${To} AND B."CreatedAt" <= B."StartsAt" - ${`${OffsetMs} milliseconds`}::interval
+        AND NOT EXISTS (SELECT 1 FROM "BookingReminders" R WHERE R."TenantId" = B."TenantId" AND R."BookingId" = B."Id" AND R."Kind" = ${Kind} AND R."ForStartsAt" = B."StartsAt")
       ORDER BY B."StartsAt" LIMIT ${Limit}
       ON CONFLICT ("TenantId", "BookingId", "Kind", "ForStartsAt") DO NOTHING
       RETURNING "BookingId", "TenantId"`)
-    if (Claimed.length) {
-      await Tx.insert(Outbox).values(Claimed.map((R) => ({ TenantId: R.TenantId, Topic: "BookingReminder", Payload: { BookingId: R.BookingId, Reminder: Kind } })))
-    }
+    await EnqueueMany(Tx, TenantId, Claimed.map((R) => ({ Name: "BookingReminder", Data: { BookingId: R.BookingId, Reminder: Kind } })))
     return Claimed.length
   })
 }
 
 export async function ConfirmByToken(Token: string, Now: Date) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(Token)) throw new AppError("CONFIRMATION_NOT_FOUND", 404)
   const Hash = new Bun.CryptoHasher("sha256").update(Token).digest("hex")
   const [Row] = await db.update(Bookings).set({ ConfirmationStatus: "Confirmed", ConfirmedAt: Now })
     .where(and(eq(Bookings.ConfirmTokenHash, Hash), eq(Bookings.Status, "Confirmed"), eq(Bookings.ConfirmationStatus, "Pending"), gt(Bookings.StartsAt, Now)))
@@ -90,7 +90,7 @@ export async function ConfirmByToken(Token: string, Now: Date) {
 }
 ```
 
-The claim and the outbox rows commit together; the channel job reads the booking again before rendering. `ConfirmByToken` is the `POST` handler; the token hash is unique per booking, so the token itself identifies the tenant. The job runs once a minute per tenant and reminder kind with that tenant's offset; the quiet-hours run calls the same query with the quiet period as its window.
+The claim and the outbox rows commit together (`EnqueueMany` of `backend/reliability/background-jobs.md`); the channel job reads the booking again before rendering. The `NOT EXISTS` skips reminders already claimed, so the `LIMIT` never fills with old claims and starves later bookings; the job repeats the call while it returns `Limit`. `ConfirmByToken` is the `POST` handler; `ConfirmTokenHash` has a unique index, so the token itself identifies the tenant. The job runs once a minute per tenant and reminder kind with that tenant's offset; the quiet-hours run calls the same query with the quiet period as its window.
 
 ## Verify
 

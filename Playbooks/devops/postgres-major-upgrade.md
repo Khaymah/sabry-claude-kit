@@ -49,7 +49,7 @@
 | Attacker scans during the window and finds the old cluster on 5433 | It listens on `localhost` like the new one (`pg_hba` copied); no port is opened for the upgrade |
 | Tenant data in the rehearsal copy shown to a contractor | Not allowed: the rehearsal box has production access rules; a contractor gets the anonymised staging copy (`devops/staging-environment.md`) |
 | Data at 100×: 300 GB database, 30-minute budget | Copy mode would take hours: link mode with a snapshot, or Advanced logical replication; `--jobs` equal to cores; analyze in stages makes the site usable within minutes |
-| Twice / parallel: the backup timer starts mid-upgrade | Timers stopped in the runbook's first step and restarted only after the new base backup succeeds |
+| Twice / parallel: the backup timer starts mid-upgrade | The backup timer and any running backup service are stopped right after the deploy lock and restarted only after the new base backup succeeds |
 | Glibc changed with the OS upgrade, unique index on `Email` | Duplicate emails can slip in; `REINDEX` on text indexes runs before reopening, and a duplicate-check query runs on unique text columns |
 | Queries slow for an hour after reopening | Statistics missing: `--analyze-in-stages` finished? `pg_stat_user_tables.last_analyze` checked before reopening |
 
@@ -62,7 +62,9 @@ New=17
 apt-get install -y "postgresql-$New" "postgresql-$New-pgvector"
 exec 9>/var/lock/app-deploy.lock
 flock -n 9 || { echo "deploy running"; exit 1; }
-systemctl stop 'app@*' app-worker app-backup.timer app-prune.timer
+systemctl stop 'app@*' app-worker app-backup.timer app-backup.service app-prune.timer
+Need=$(( $(du -sk "/var/lib/postgresql/$Old/main" | cut -f1) * 12 / 10 ))
+[ "$(df -k --output=avail /var/lib/postgresql | tail -1)" -gt "$Need" ] || { echo "disk below data x 1.2: use link mode with a snapshot"; exit 1; }
 Stamp=$(date -u +%Y%m%dT%H%MZ)
 sudo -u postgres pg_dumpall --globals-only -f "/var/backups/db/pre-upgrade-$Stamp-globals.sql"
 sudo -u postgres pg_dump -Fc --no-owner -d app -f "/var/backups/db/pre-upgrade-$Stamp.dump"

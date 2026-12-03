@@ -26,7 +26,8 @@
 
 - The doorbell is `PublishChange` from `backend/api/realtime-sse.md` inside the send transaction: `Type = 'chat.message'`, `EntityId = ConversationId`, `Version = Seq`, `Audience = 'conv:<ConversationId>'`; the stream hub adds `conv:<Id>` audiences from the user's active memberships at connect and recomputes them on a `chat.membership` event, so `pg_notify` wakes every instance and resume uses `Last-Event-ID`. Typing goes over the separate path in `domains/messaging/presence-typing.md`.
 - On connect and on every gap (`Seq` jumps by more than 1) the client fetches `GET /conversations/:Id/messages?AfterSeq=&Limit=100` until empty.
-- Read receipts: `UPDATE … SET "LastReadSeq" = GREATEST("LastReadSeq", $1)`; sending sets the sender's own `LastReadSeq` to the new `Seq`.
+- Read receipts: `UPDATE … SET "LastReadSeq" = GREATEST("LastReadSeq", LEAST($1, "Conversations"."LastSeq"))` (a client value above the conversation's `LastSeq` is clamped, so unread never goes negative or hides future messages); sending sets the sender's own `LastReadSeq` to the new `Seq`.
+- `AfterSeq` and `Limit` are validated integers (`AfterSeq ≥ 0`, `Limit` 1–100, default 100).
 - Members not connected get a push through `domains/messaging/notifications.md`, collapsed per conversation (one notification per conversation, latest text).
 - Edit within 15 minutes by the author (`403 EDIT_WINDOW_CLOSED` after); delete clears the body, sets `DeletedAt` and keeps the row so `Seq` has no hole.
 - Attachments go through `backend/files/uploads.md`; the message stores `FileId` only, downloads re-check membership (`backend/files/signed-urls-storage.md`).
@@ -48,9 +49,9 @@
 | Attacker: `GET` or send for a conversation id of another tenant or one the user left | `404 CONVERSATION_NOT_FOUND`; the user's stream has no `conv:<Id>` audience for it; no message, member list or title leaks |
 | User removed from a group while connected | Membership row gets `LeftAt` and a `chat.membership` event; the hub drops the `conv:<Id>` audience, so the next event is not delivered; their next `GET` is `404` |
 | Two users open a DM to each other at the same moment | Unique `(TenantId, DirectKey)`: the second insert conflicts and returns the existing conversation with `200` |
-| Empty body, only spaces, or 10,000 characters | `400 MESSAGE_EMPTY` / `400 MESSAGE_TOO_LONG`; nothing stored, no `Seq` consumed |
+| Empty body, only spaces, or 10,000 characters | `400 VALIDATION_FAILED` with `Details: [{ Field: "Body", Code: "too_small" }]` or `"too_big"`; nothing stored, no `Seq` consumed |
 | Edit after 15 minutes, or by someone other than the author | `403 EDIT_WINDOW_CLOSED` / `404` for a message the user cannot see; body unchanged |
-| Mark-as-read from phone (`Seq` 50) and laptop (`Seq` 40) arrive out of order | `GREATEST` keeps 50; unread never goes back up |
+| Mark-as-read from phone (`Seq` 50) and laptop (`Seq` 40) arrive out of order, or a script sends `Seq` 999999 | `GREATEST` keeps 50; 999999 is clamped to the conversation's `LastSeq`; unread never goes back up or below 0 |
 | User sends 100 messages in 10 seconds (script or stuck key) | After 30, `429 RATE_LIMITED` with `Retry-After`; the rest are not stored |
 | Data at 100×: 10M messages, a 5,000-member group | History is a range scan on unique `(TenantId, ConversationId, Seq)`, 100 rows per page; unread is one subtraction per conversation; one `Events` row per message, never 5,000 inserts |
 | Twice / parallel: the same `ClientMessageId` arrives on two instances at once | The conversation row lock serialises them; the second sees the stored row and returns it with `200` |
@@ -78,7 +79,7 @@ export async function SendMessage(Ctx: TCtx, ConversationId: string, Input: unkn
       .values({ TenantId: Ctx.TenantId, ConversationId, Seq: Next.Seq, SenderId: Ctx.UserId, ClientMessageId, Body }).returning()
     await Tx.update(ConversationMembers).set({ LastReadSeq: Next.Seq })
       .where(and(ForTenant(ConversationMembers), eq(ConversationMembers.ConversationId, ConversationId), eq(ConversationMembers.UserId, Ctx.UserId)))
-    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "chat.message", Key: `Message:${Message.Id}`, Payload: { MessageId: Message.Id } })
+    await Enqueue(Tx, Ctx.TenantId, "Chat.PushOffline", { MessageId: Message.Id })
     await PublishChange(Tx, { TenantId: Ctx.TenantId, Type: "chat.message", EntityId: ConversationId, Version: Next.Seq, Audience: `conv:${ConversationId}` })
     return { Message, Created: true }
   })
@@ -86,7 +87,7 @@ export async function SendMessage(Ctx: TCtx, ConversationId: string, Input: unkn
 }
 ```
 
-The route returns `201` when `Created`, else `200`. The `Events` row commits with the message, so a reconnecting stream resumes by `Last-Event-ID` and the client still catches up by `AfterSeq`; no event is ever pushed for a rolled-back send. Offline push is the outbox job's work, deduped by its key.
+The route returns `201` when `Created`, else `200`. The `Events` row commits with the message, so a reconnecting stream resumes by `Last-Event-ID` and the client still catches up by `AfterSeq`; no event is ever pushed for a rolled-back send. Offline push is a job enqueued through the outbox helper of `backend/reliability/background-jobs.md` in the same transaction, so it exists only if the message committed; its handler skips members connected at send time.
 
 Other stacks: a project already on Socket.IO or Ably changes only the doorbell (membership checked in the subscribe handler); `Seq`, `ClientMessageId` and catch-up stay the same.
 

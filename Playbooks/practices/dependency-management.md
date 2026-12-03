@@ -49,7 +49,7 @@
 | A package changes its licence to a non-open one in a new major | Stay on the last open version, record it, and plan a replacement; never upgrade past it without the owner |
 | Data at 100×: 1,500 transitive packages, install takes 4 minutes in CI | Cache keyed on the `bun.lock` hash brings installs under 30 s; the count itself is a signal to remove heavy dependencies |
 | Twice / parallel: two update PRs both change `bun.lock` | Merge one; the bot rebases the other; lockfile conflicts are resolved by re-running `bun install`, never by hand-editing |
-| Renovate opened 40 PRs and nobody merges them | Grouping and a weekly schedule cut them to 3–5; automerge for dev-dependency patches with a green gate |
+| Renovate opened 40 PRs and nobody merges them | Grouping and a weekly schedule cut them to 3–5; automerge for dev-dependency minor and patch updates with a green gate |
 | A major upgrade of the ORM changes query behaviour | Upgraded alone, with the integration tests on a real Postgres and a staging soak before production (`devops/staging-environment.md`) |
 
 ## Example — Standard, Renovate and CI
@@ -80,7 +80,7 @@
       - run: bunx knip --dependencies
 ```
 
-Security PRs skip the release-age delay. Other stacks: npm/pnpm use `npm ci` / `pnpm install --frozen-lockfile` and `npm audit --audit-level=high`; Python pins with `uv lock`; PHP with `composer.lock` and `composer audit`.
+Security PRs skip the release-age delay. Check that your Bun version supports each `bun audit` flag (`bun audit --help`). `knip` is a pinned dev dependency, so `bunx` runs the locked version instead of downloading the latest. Other stacks: npm/pnpm use `npm ci` / `pnpm install --frozen-lockfile` and `npm audit --audit-level=high`; Python pins with `uv lock`; PHP with `composer.lock` and `composer audit`.
 
 ## Verify
 

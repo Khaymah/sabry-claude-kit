@@ -74,25 +74,30 @@ function Refresh<T>(Key: string, FreshMs: number, StaleMs: number, Build: () => 
   const Existing = InFlight.get(Key)
   if (Existing) return Existing as Promise<T>
   const Work = (async () => {
-    const Token = crypto.randomUUID()
-    const Locked = await Redis.set(`lock:${Key}`, Token, "PX", 10_000, "NX")
-    if (!Locked && Stale !== undefined) return Stale
-    if (!Locked) {
-      const Ready = await WaitForKey<T>(Key)
-      if (Ready !== null) return Ready
-    }
-    try {
-      const Value = await Builders(Build)
-      const Fresh = Math.round(FreshMs * (0.9 + Math.random() * 0.2))
-      const Entry: TEntry<T> = { Value, FreshUntil: Date.now() + Fresh, StaleUntil: Date.now() + Fresh + StaleMs }
-      await Redis.set(Key, JSON.stringify(Entry), "PX", Fresh + StaleMs)
-      return Value
-    } finally {
-      if (Locked) await Redis.eval(RELEASE, 1, `lock:${Key}`, Token)
-    }
+    const Won = await Builders(async () => {
+      const Token = crypto.randomUUID()
+      if (!(await Redis.set(`lock:${Key}`, Token, "PX", 10_000, "NX"))) return null
+      try {
+        return { Value: await BuildAndStore(Key, FreshMs, StaleMs, Build) }
+      } finally {
+        await Redis.eval(RELEASE, 1, `lock:${Key}`, Token)
+      }
+    })
+    if (Won) return Won.Value
+    if (Stale !== undefined) return Stale
+    const Ready = await WaitForKey<T>(Key)
+    return Ready !== null ? Ready : Builders(() => BuildAndStore(Key, FreshMs, StaleMs, Build))
   })().finally(() => InFlight.delete(Key))
   InFlight.set(Key, Work)
   return Work
+}
+
+async function BuildAndStore<T>(Key: string, FreshMs: number, StaleMs: number, Build: () => Promise<T>) {
+  const Value = await Build()
+  const Fresh = Math.round(FreshMs * (0.9 + Math.random() * 0.2))
+  const Entry: TEntry<T> = { Value, FreshUntil: Date.now() + Fresh, StaleUntil: Date.now() + Fresh + StaleMs }
+  await Redis.set(Key, JSON.stringify(Entry), "PX", Fresh + StaleMs)
+  return Value
 }
 
 async function WaitForKey<T>(Key: string): Promise<T | null> {
@@ -105,7 +110,7 @@ async function WaitForKey<T>(Key: string): Promise<T | null> {
 }
 ```
 
-The stale path does not await the background build; when another instance holds the lock, the shared promise resolves to the stale value, so a caller in the same process that joins it never receives `undefined`. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`.
+The lock is taken only after a limiter slot is free, so 2,000 cold keys queued behind `pLimit(7)` never hold Redis locks while they wait (a lock that expired in the queue would let every instance build the same key). `Build` must finish well under the lock's 10 s (for example a 5 s `statement_timeout` on the dashboard query). The stale path does not await the background build; when another instance holds the lock, the shared promise resolves to the stale value, so a caller in the same process that joins it never receives `undefined`. `Build` returns amounts as strings, so `JSON.stringify` never meets a `bigint`. Use from a route: `Cached(\`v1:t:${TenantId}:dashboard:${Day}\`, 60_000, 600_000, () => LoadDashboard(TenantId, Day))`.
 
 Other stacks: Laravel `Cache::flexible()` (11.x) for stale-while-revalidate and `Cache::lock()`; Go `singleflight`; .NET `HybridCache` with stampede protection.
 

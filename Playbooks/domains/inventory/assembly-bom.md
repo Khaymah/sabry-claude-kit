@@ -48,7 +48,7 @@
 | Completing 100 units with components for 60 | `409 OUT_OF_STOCK`; at Advanced the planner completes 60 explicitly; never auto-reduced |
 | Planned 100, 97 good units produced | Output 97, components consumed for 100 plus planned scrap; yield variance 3 recorded; unit cost spread over 97 |
 | Production order id of another tenant, or component of another tenant in a BOM save | `404`; nothing saved |
-| `QuantityPerUnit` 0, negative, fractional, or a BOM of 5,000 lines | `400 BOM_INVALID` at the edge (default cap 500 lines) |
+| `QuantityPerUnit` 0, negative, fractional, or a BOM of 5,000 lines | `400 VALIDATION_FAILED` at the edge with `Details` per line (default cap 500 lines) |
 | Data at 100× (catalog page of 500 bundles with 4 components each) | One grouped query: `MIN(GREATEST(COALESCE("Quantity" - "Reserved", 0), 0) / "QuantityPerUnit")` per bundle (integer division floors), `BomLines` `LEFT JOIN` `StockLevels` so a component with no stock row gives 0, indexed `(TenantId, BomId)`, `inArray` over the page's bundle ids (max 100 per page) |
 | Twice / parallel: two orders for bundles that share the last units of component A | Guarded decrements in id order: one bundle sale succeeds, the other `409 OUT_OF_STOCK`; no deadlock |
 | Twice / parallel: "Complete" pressed twice on one production order | Guarded `Released → Completed`: the second gets `409 ORDER_NOT_RELEASED`, no second consumption |
@@ -57,7 +57,7 @@
 
 ```ts
 export async function CompleteProduction(Ctx: { TenantId: string; UserId: string }, OrderId: string, GoodUnits: number) {
-  if (!Number.isSafeInteger(GoodUnits) || GoodUnits < 0 || GoodUnits > 10_000_000) throw new AppError("PRODUCTION_INVALID", 400)
+  if (!Number.isSafeInteger(GoodUnits) || GoodUnits < 0 || GoodUnits > 10_000_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "GoodUnits", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
     const [Order] = await Tx.update(ProductionOrders).set({ Status: "Completed", GoodUnits })
       .where(and(eq(ProductionOrders.TenantId, Ctx.TenantId), eq(ProductionOrders.Id, OrderId), eq(ProductionOrders.Status, "Released")))
@@ -67,7 +67,7 @@ export async function CompleteProduction(Ctx: { TenantId: string; UserId: string
         .where(and(eq(ProductionOrders.TenantId, Ctx.TenantId), eq(ProductionOrders.Id, OrderId)))
       throw Exists ? new AppError("ORDER_NOT_RELEASED", 409) : new AppError("ORDER_NOT_FOUND", 404)
     }
-    if (GoodUnits > Order.PlannedQuantity) throw new AppError("PRODUCTION_INVALID", 400)
+    if (GoodUnits > Order.PlannedQuantity) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "GoodUnits", Code: "too_big", Params: { Max: Order.PlannedQuantity } }])
     const Lines = await Tx.select().from(ProductionOrderLines)
       .where(and(eq(ProductionOrderLines.TenantId, Ctx.TenantId), eq(ProductionOrderLines.ProductionOrderId, OrderId)))
       .orderBy(ProductionOrderLines.ComponentVariantId)

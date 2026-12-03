@@ -44,7 +44,7 @@
 | 5 wrong passwords, then the correct one within the lock | `429 AUTH_LOCKED` with `Retry-After`; the correct password is not checked and not revealed |
 | Unknown email, 6 attempts | Same counters, same `401` then `429` as a real account; nothing reveals that it does not exist |
 | `Ahmed@Gmail.com ` and `ahmed@gmail.com` | One counter after normalisation |
-| Attacker locks the CEO's account on purpose, every hour | Locks cap at 60 minutes; the owner is notified once a day; the device cookie (Advanced) or a reset link still gets them in |
+| Attacker locks the CEO's account on purpose, every hour, for weeks | Locks cap at 60 minutes and the exponent at 6, so the count never overflows into a `500`; the owner is notified once a day; the device cookie (Advanced) or a reset link still gets them in |
 | Twice / parallel: 50 wrong guesses sent at the same instant | Each attempt reserves a count atomically before verifying; at most 5 reach the password check before the lock, never 50 |
 | One IP tries 500 different emails, one password each | Per-IP limit (`429 RATE_LIMITED`) plus the distinct-identifier signal → CAPTCHA and an alert |
 | Data at 100×: a botnet at 5,000 attempts per second from 20,000 IPs | Global failure ratio triggers CAPTCHA for all; rate limits and CAPTCHA reject before hashing; counter upserts hit the primary key only |
@@ -69,7 +69,7 @@ async function ReserveAttempt(Key: string) {
     ON CONFLICT ("Key") DO UPDATE SET
       "Failures" = "SignInThrottle"."Failures" + 1,
       "LockedUntil" = CASE WHEN "SignInThrottle"."Failures" + 1 >= 5
-        THEN now() + make_interval(mins => LEAST(60, power(2, "SignInThrottle"."Failures" - 4)::int)) END,
+        THEN now() + make_interval(mins => LEAST(60, power(2, LEAST("SignInThrottle"."Failures" - 4, 6))::int)) END,
       "UpdatedAt" = now()
     WHERE "SignInThrottle"."LockedUntil" IS NULL OR "SignInThrottle"."LockedUntil" < now()
     RETURNING "Failures"`)
@@ -91,7 +91,7 @@ export async function SignInWithThrottle(TenantId: string, Email: string, Passwo
 }
 ```
 
-Every attempt counts as a failure until it succeeds, and the attempt that reaches 5 sets the lock in the same statement, so parallel guesses find the lock before they reach the password check. The 5th attempt still verifies: right → the row is deleted and the lock goes with it; wrong → locked 1 minute. After a lock expires one more attempt is allowed and re-locks for double the time (2, 4, 8 … 60 minutes). The daily cleanup job deletes rows untouched for 24 h, which resets the count. The route sets `Retry-After` from `LockedUntil` for `AUTH_LOCKED`. `NotifyLock` sends nothing when no account matches the key.
+Every attempt counts as a failure until it succeeds, and the attempt that reaches 5 sets the lock in the same statement, so parallel guesses find the lock before they reach the password check. The 5th attempt still verifies: right → the row is deleted and the lock goes with it; wrong → locked 1 minute. After a lock expires one more attempt is allowed and re-locks for double the time (2, 4, 8 … 60 minutes); the exponent is capped at 6, so a count past 35 never overflows `int` and turns every sign-in for that identifier into a `500`. The daily cleanup job deletes rows untouched for 24 h, which resets the count. The route sets `Retry-After` from `LockedUntil` for `AUTH_LOCKED`. `NotifyLock` sends nothing when no account matches the key.
 
 Other stacks: with Redis already in place (`backend/reliability/rate-limit.md`), the same reserve is a Lua script doing `GET` lock, `INCR`, `EXPIRE`; Laravel `RateLimiter::attempt` keyed by email plus the same progressive rule.
 

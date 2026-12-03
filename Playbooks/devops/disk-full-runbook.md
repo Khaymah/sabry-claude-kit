@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Never delete files in `/var/lib/postgresql/*/main/` (and never in `pg_wal`): it corrupts the database. WAL piles up for a reason (failing archive, abandoned replication slot, long transaction); fix the reason and Postgres removes WAL itself at the next checkpoint.
-- Never delete a release that a slot symlink points at (`readlink -f /srv/app/slots/*`), uploads, backups not yet confirmed off-server, or anything under `/etc`.
+- Never delete a release that a slot or the worker's `current` symlink points at (`readlink -f /srv/app/slots/* /srv/app/current`), uploads, backups not yet confirmed off-server, or anything under `/etc`.
 - Confirm first: `df -h` (bytes) and `df -i` (inodes). Inode exhaustion with free bytes is a different fix (millions of small files).
 - Safe order: `journalctl --vacuum-size=200M`, old releases beyond the last 5 (keeping the live and previous ones), `apt-get clean`, rotated and compressed logs (`*.gz`, `*.1`), app temp files older than a day.
 - Find big directories on one filesystem only: `du -xh --max-depth=1 / | sort -h` and descend; `-x` keeps it off other mounts.
@@ -71,7 +71,7 @@ sudo -u postgres psql -Atc "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_
 sudo -u postgres psql -Atc "SELECT failed_count, last_failed_time FROM pg_stat_archiver" 2>/dev/null || true
 echo "== releases"
 ls -1dt /srv/app/releases/* | head -10
-readlink -f /srv/app/slots/*
+readlink -f /srv/app/slots/* /srv/app/current
 echo "== ballast"
 ls -lh /var/ballast 2>/dev/null || echo "no ballast file"
 ```

@@ -50,7 +50,8 @@
 | Request body carries `SubMerchantId` or vendor amounts | Ignored; splits come from our rows |
 | Tenant A's vendor sub-account referenced in tenant B's order | Lookup by `TenantId` finds nothing: `409 VENDOR_NOT_PAYABLE`; nothing crosses tenants |
 | Commission rule edited between intention and callback | The stored splits apply; the callback compares with them |
-| Data at 100×: a cart with 40 vendors | Above the provider's split limit (config): `409 TOO_MANY_SPLITS` or platform collection; splits inserted with one multi-row insert |
+| A vendor order whose commission exceeds its total (bad data or a 100% promo) | `SPLIT_INVALID` before any provider call; a negative split is never sent |
+| Data at 100×: a cart with 40 vendors | Above the provider's split limit (config): `409 TOO_MANY_SPLITS` or platform collection; three queries whatever the vendor count (vendor orders on index `(TenantId, OrderId)`, accounts with one `inArray`, one multi-row insert) |
 | Twice / parallel: the paid callback arrives twice | Same conditional transition; vendor ledger entries unique per `(PaymentSplitId, Kind)`: one credit per vendor |
 | Orders paid before splits were enabled | `SettlementMode = 'Platform'`; they stay in the payout flow |
 
@@ -72,7 +73,7 @@ export async function BuildSplits(Tx: TTx, TenantId: string, AttemptId: string, 
   if (Missing.length) throw new AppError("VENDOR_NOT_PAYABLE", 409, { VendorIds: Missing })
   const Rows = Parts.map((P) => ({ TenantId, PaymentAttemptId: AttemptId, VendorOrderId: P.VendorOrderId, Recipient: "Vendor", SubMerchantId: SubOf.get(P.VendorId)!, AmountMinor: P.TotalMinor - P.CommissionMinor }))
   const VendorsTotal = Rows.reduce((S, R) => S + R.AmountMinor, 0n)
-  if (VendorsTotal < 0n || VendorsTotal > Attempt.AmountMinor) throw new AppError("SPLIT_INVALID", 500)
+  if (Rows.some((R) => R.AmountMinor < 0n) || VendorsTotal > Attempt.AmountMinor) throw new AppError("SPLIT_INVALID", 500)
   const All = [...Rows, { TenantId, PaymentAttemptId: AttemptId, VendorOrderId: null, Recipient: "Platform", SubMerchantId: null, AmountMinor: Attempt.AmountMinor - VendorsTotal }]
   await Tx.insert(PaymentSplits).values(All)
   return All

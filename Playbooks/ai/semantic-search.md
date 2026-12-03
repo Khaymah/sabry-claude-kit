@@ -20,7 +20,7 @@
 - Row shape: `TenantId`, `EntityType`, `EntityId`, `Model`, `ContentHash`, `SourceUpdatedAt` (the entity's `UpdatedAt` when its text was read), `Embedding vector(N)`; unique `("TenantId", "EntityType", "EntityId", "Model")`.
 - Every vector query has `"TenantId" = $1 AND "Model" = $current` in the `WHERE`; never top-k globally then filter in code (`backend/data/multi-tenancy.md`). Soft-deleted or unpublished entities are excluded in the same query.
 - Embed what the user searches by: title, category and key attributes as the original text with whitespace collapsed, not raw HTML or the whole record; the same rule as `ai/rag.md`. The Arabic fold of the project's one normalisation function (`domains/egypt/arabic-text-search.md`) applies to the keyword side only.
-- Query input is validated: 2–500 code points; shorter → keyword search only, longer → `400 QUERY_TOO_LONG`. `limit` is capped at 50.
+- Query input is validated at the route with Zod (`z.string().trim().min(1).max(500)`, `Limit` an integer 1–50): over the cap → `400 VALIDATION_FAILED` with `Details` naming `Query` (`backend/api/error-format.md`); under 2 code points after cleaning → keyword search only.
 - Re-embed only when `ContentHash` changes; deleting an entity deletes its vectors in the same transaction.
 
 ### Standard — adds
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Query `"ش"` (one letter) | Keyword prefix search only; no embedding call |
-| Query of 3,000 characters | `400 QUERY_TOO_LONG` before any provider call |
+| Query of 3,000 characters | `400 VALIDATION_FAILED`, `Details: [{ Field: "Query", Code: "too_big", Params: { Max: 500 } }]`, before any provider call |
 | Tenant A's product is the closest vector to tenant B's query | Never returned: `TenantId` is in the SQL `WHERE`; test with duplicated content across tenants |
 | Attacker passes `EntityType=Users` or another tenant's `EntityId` to "similar items" | `EntityType` validated against an allowlist; the seed entity is loaded with the tenant filter; missing → `404` |
 | Product edited while an older embed job is still running | Upsert `ON CONFLICT … DO UPDATE … WHERE EXCLUDED."SourceUpdatedAt" > "Embeddings"."SourceUpdatedAt"`; the slow job carrying the older text is a no-op, the newer vector stays |
@@ -59,7 +59,6 @@
 
 ```ts
 export async function SimilarProducts(TenantId: string, Query: string, Limit = 20) {
-  if ([...Query].length > 500) throw new AppError("QUERY_TOO_LONG", 400)
   const Clean = CleanInput(Query, 500)
   if ([...Clean].length < 2) return KeywordSearch(TenantId, Clean, Limit)
   const [Vector] = await Embedder.Embed([Clean])
@@ -92,7 +91,7 @@ export async function UpsertEmbedding(TenantId: string, EntityId: string, Source
 }
 ```
 
-Migration: `CREATE INDEX CONCURRENTLY "EmbeddingsHnswV3" ON "Embeddings" USING hnsw ("Embedding" vector_cosine_ops) WITH (m = 16, ef_construction = 64) WHERE "Model" = 'voyage-3'` (the literal is the model id from config at migration time; the query's `sql.raw` literal must equal it, which the startup check guarantees). The final select keeps the RRF order in code. `CleanInput` is the shared helper of `ai/arabic-text.md`; `KeywordSearch` folds the query with the project's normalisation function.
+Migration: `CREATE INDEX CONCURRENTLY "EmbeddingsHnswV3" ON "Embeddings" USING hnsw ("Embedding" vector_cosine_ops) WITH (m = 16, ef_construction = 64) WHERE "Model" = 'voyage-3'` (the literal is the model id from config at migration time; the query's `sql.raw` literal must equal it, which the startup check guarantees). `Query` and `Limit` arrive already checked by the route's Zod schema. The final select keeps the RRF order in code. `CleanInput` is the shared helper of `ai/arabic-text.md`; `KeywordSearch` folds the query with the project's normalisation function.
 
 Other stacks: Prisma needs `$queryRaw` for `<=>`; a hosted vector database only when Postgres measurably cannot serve it, and then the tenant id is a mandatory filter there too.
 

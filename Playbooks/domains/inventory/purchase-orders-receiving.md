@@ -2,7 +2,7 @@
 
 - **Situation:** ordering goods from suppliers ("امر شراء"), approving the PO, receiving a delivery at the warehouse ("استلام بضاعة", "اذن استلام"), partial deliveries, the supplier sent more or less than ordered, wrong item, cost per unit on receipt, returning goods to the supplier ("مرتجع مشتريات"), "the delivery was received twice".
 - **Skip when:** an ERP owns purchasing and we only read stock; the supplier bill, approval and payment are `domains/accounting/accounts-payable.md` (it matches bills to what this file records).
-- **Decision:** a PO is a document whose lines hold ordered quantity and unit cost snapshot; each delivery is its own goods receipt (GRN) whose lines raise the PO line's `ReceivedQuantity` by a guarded relative update (never above ordered × tolerance) and write `Receive` movements referencing the GRN line, all in one transaction; a supplier return is a separate document capped per PO line at received minus already returned, leaving stock at the receipt's cost. Statuses, tolerance and codes the owner or project already uses win over these defaults.
+- **Decision:** a PO is a document whose lines hold ordered quantity and unit cost snapshot; each delivery is its own goods receipt (GRN) whose lines raise the PO line's `ReceivedQuantity` by a guarded relative update (never above ordered × tolerance) and write `Receive` movements referencing the GRN line, all in one transaction; a supplier return is a separate document capped per PO line at received minus already returned, valued out as `domains/inventory/inventory-valuation.md` says (receipt cost under FIFO, current average plus a price variance under average). Statuses, tolerance and codes the owner or project already uses win over these defaults.
 
 ## Levels
 
@@ -19,7 +19,7 @@
 - PO status changes are guarded updates (`Draft → Approved → Sent → PartiallyReceived → Received`, plus `Closed`, `Cancelled`); receiving is allowed only in `Sent` or `PartiallyReceived` → else `409 PO_NOT_RECEIVABLE` (`backend/workflows/state-machines.md`).
 - Receiving a line: `UPDATE "PurchaseOrderLines" SET "ReceivedQuantity" = "ReceivedQuantity" + $q WHERE "TenantId" = $t AND "Id" = $l AND "ReceivedQuantity" + $q <= "OrderedQuantity" * (10000 + "OverReceiptBps") / 10000 RETURNING`; no row → `409 OVER_RECEIPT` with the remaining quantity.
 - The stock movement is `Reason = 'Receive'`, `ReferenceType = 'GoodsReceiptLine'`, `ReferenceId` = the GRN line id, in the same transaction (`domains/inventory/stock-ledger.md`); two partial receipts are two movements.
-- Quantities validated at the edge: integers > 0 and ≤ 1,000,000 per line, at most 1,000 lines per GRN → else `400 RECEIPT_INVALID`.
+- Quantities validated at the edge: integers > 0 and ≤ 1,000,000 per line, at most 1,000 lines per GRN, no repeated line id → else `400 VALIDATION_FAILED` with each failing line in `Details` (`backend/api/error-format.md`).
 - Supplier, PO and warehouse are loaded through the tenant filter and the user's allowed warehouses; any foreign id → `404`.
 - Posting a GRN takes an `Idempotency-Key` (or the client's GRN id); the same key returns the first GRN (`backend/reliability/idempotency.md`).
 
@@ -50,7 +50,7 @@
 | Return 30 of a line where 20 were received | `409 RETURN_EXCEEDS_RECEIVED` |
 | Return 10 received units already sold | Guarded stock decrement fails → `409 OUT_OF_STOCK`; nothing returned |
 | PO id, supplier id or warehouse id of another tenant or a warehouse the user cannot access | `404`, no existence leak |
-| Quantity `0`, `-5`, `2.5` cartons, 5,000 lines | `400 RECEIPT_INVALID` at the edge |
+| Quantity `0`, `-5`, `2.5` cartons, 5,000 lines | `400 VALIDATION_FAILED` at the edge (`Details` per line, cap 1,000 lines) |
 | Data at 100× (PO of 10,000 lines, 2M GRN lines a year) | GRN lines applied with one `UPDATE … FROM (VALUES …)` locked in line-id order plus one batched movement insert; PO screens page lines by `(PurchaseOrderId, Id)` |
 | Twice / parallel: buyer cancels the PO while a receiver posts a GRN | Both are guarded status updates on the PO row: one wins; the loser gets `409 PO_NOT_RECEIVABLE` or `409 PO_NOT_CANCELLABLE` |
 
@@ -59,7 +59,7 @@
 ```ts
 export async function PostReceipt(Ctx: { TenantId: string; UserId: string; WarehouseIds: string[] }, Input: { PurchaseOrderId: string; WarehouseId: string; GrnId: string; Lines: { LineId: string; Quantity: number }[] }) {
   if (Input.Lines.length === 0 || Input.Lines.length > 1_000 || new Set(Input.Lines.map((L) => L.LineId)).size !== Input.Lines.length
-    || Input.Lines.some((L) => !IsUuid(L.LineId) || !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("RECEIPT_INVALID", 400)
+    || Input.Lines.some((L) => !IsUuid(L.LineId) || !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "invalid", Params: { MaxLines: 1_000, MaxQuantity: 1_000_000 } }])
   if (!Ctx.WarehouseIds.includes(Input.WarehouseId)) throw new AppError("WAREHOUSE_NOT_FOUND", 404)
   return db.transaction(async (Tx) => {
     const [Po] = await Tx.select({ Id: PurchaseOrders.Id, Status: PurchaseOrders.Status }).from(PurchaseOrders)

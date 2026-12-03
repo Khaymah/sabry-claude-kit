@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `LedgerAccounts (Id, TenantId, Kind, Currency, OwnerId)` with `Kind` in `CustomerWallet`, `MerchantWallet`, `GatewayClearing`, `BankSafeguard`, `PayoutClearing`, `FeeRevenue`, `FeeExpense`, `Suspense`, `OpeningBalance`; unique `(TenantId, Kind, Currency, OwnerId) NULLS NOT DISTINCT`, so each system account (no owner) exists once.
-- `Journals (Id, TenantId, Kind, ReferenceType, ReferenceId, BusinessDate)` unique `(TenantId, ReferenceType, ReferenceId, Kind)`; `Postings (JournalId, AccountId, AmountMinor, Currency)`. A replayed event hits the unique key and posts nothing.
+- `Journals (Id, TenantId, Kind, ReferenceType, ReferenceId, BusinessDate)` unique `(TenantId, ReferenceType, ReferenceId, Kind)`; `Postings (Id, JournalId, AccountId, AmountMinor, Currency, CreatedAt)`. A replayed event hits the unique key and posts nothing.
 - Sign convention, written once: positive is debit, negative is credit. A liability's displayed balance is the negated sum, in one function.
 - Balance is enforced twice: the posting function rejects an unbalanced set before inserting, and a `DEFERRABLE INITIALLY DEFERRED` constraint trigger rejects the commit if any journal's postings do not sum to zero per currency.
 - The app's database role has no `UPDATE` or `DELETE` on `Journals` and `Postings`; corrections are reversing journals.
@@ -42,13 +42,13 @@
 | Case | Expected behaviour |
 |---|---|
 | Code builds a journal of +100.00 and −99.99 | The posting function throws `JOURNAL_UNBALANCED` before insert; the deferred trigger is the backstop at commit |
-| Fee 2.5% of 99.99 | Fee rounded once by the stated rule; the customer posting is amount plus that fee, so the journal balances by construction |
+| Fee 250 bp of 99.99 | Fee rounded once by the stated rule (half-up by default: 9,999 × 250 / 10,000 = 249.975 → 250 piasters = 2.50); the customer posting is 102.49, so the journal balances by construction |
 | Settlement net is 3.00 less than gross minus our expected fee | Difference posted to `Suspense` and alerted; never absorbed into `FeeExpense` silently |
 | Gateway reverses a top-up after the customer spent it | The reversal would push the wallet below zero: journal refused, case to `Review`; never a negative customer balance |
 | Bank transfer arrives with no matching customer | Dr `BankSafeguard` Cr `Suspense`; resolved later by a second journal referencing the first |
 | A posting references an account of another tenant | Account lookup by `TenantId` finds nothing: `404 LEDGER_ACCOUNT_NOT_FOUND`; the trigger rejects it if code bypasses the lookup |
 | Event at 23:58 Cairo on a DST change day | `BusinessDate` from the Cairo calendar date; the timestamp stays UTC |
-| Data at 100×: 50M postings | Balances from cached columns and daily snapshots; invariants on per-day aggregates; index `(AccountId, CreatedAt)`; monthly partitions |
+| Data at 100×: 50M postings, 2,000 journals a second | Balances from cached wallet columns and daily snapshots; system accounts have no cached balance row, so journals never queue on one hot row; statements keyset-paged 100 per page on index `(AccountId, CreatedAt, Id)`; invariants on per-day aggregates; monthly partitions |
 | Twice / parallel: the same top-up webhook processed twice at once | Unique `(TenantId, ReferenceType, ReferenceId, Kind)` on `Journals`: one journal, the second returns quietly |
 | Existing wallets with single-sided entries only | Migration posts one opening journal per wallet against `OpeningBalance` so totals tie from that date; history before it is not rebuilt |
 

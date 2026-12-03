@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Pre-checks before any model call, on text cleaned and normalised by `ai/arabic-text.md` and `domains/egypt/arabic-text-search.md`: length 1–5,000 code points (`413` above), links only to allowed hosts, repeat-post rate per user (`backend/reliability/rate-limit.md`), and a word list per tenant matched on the normalised form so `ك*س`-style and zero-width tricks fold to the same key.
+- Pre-checks before any model call, on text cleaned by `CleanInput` of `ai/arabic-text.md` and folded by `NameKeyV2` of `domains/egypt/arabic-text-search.md`: length 1–5,000 code points (`413 INPUT_TOO_LONG` above, as in `ai/arabic-text.md`), links only to allowed hosts, repeat-post rate per user (`backend/reliability/rate-limit.md`), and a word list per tenant matched on the normalised form so zero-width, diacritic, tatweel and hamza tricks fold to the same key; symbols inserted between letters (`ك*س`) are left to the classifier.
 - The classifier returns `{ Label, Confidence, Reason }` with `Label` from a closed enum (`Clean`, `Spam`, `Abuse`, `Hate`, `Sexual`, `SelfHarm`, `PersonalData`, `Other`) and `Confidence` 0–100; anything outside the schema is invalid output, handled like a classifier failure.
 - The content to classify is delimited data in the user turn; the classifier has no tools and its only effect is a label (`ai/prompt-injection.md`).
 - Decision rule in code from a `ModerationThresholds` table (per label: hold at ≥ X, block at ≥ Y); `SelfHarm` is never blocked silently, it is held and routed to the owner's defined response.
@@ -47,10 +47,10 @@
 | Classifier times out for a public review | Review saved as `PendingModeration` (`Hold`), invisible to others, retried by a job; the author sees "under review" |
 | User edits the comment while the first version is being classified | Result written with `WHERE "ContentVersion" = $classifiedVersion`; stale result discarded; the new version is classified |
 | Staff member opens a queue item id from another tenant | Loaded with the tenant filter → `404` |
-| Content of 20,000 characters | `413` at the edge before any model call |
+| Content of 20,000 characters | `413 INPUT_TOO_LONG` at the edge before any model call |
 | Threshold lowered by the owner | New items use it; existing items are not re-judged unless a backfill job is started deliberately |
 | Model returns `Label: "Toxic"` (not in the enum) | Invalid output → treated as failure → `Hold` and retry |
-| Data at 100×: 200 new comments per second at a live event | Pre-checks drop spam floods without model calls; the rest queue with a concurrency cap (default 10 per tenant, 50 global); results cached per `(TenantId, NormalisedTextHash, PolicyVersion)` so copy-paste floods cost one call |
+| Data at 100×: 200 new comments per second at a live event | Pre-checks drop spam floods without model calls; the rest queue with a concurrency cap (default 10 per tenant, 50 global); results cached per `(TenantId, hash of NameKeyV2(Body), PolicyVersion)` so copy-paste floods cost one call |
 | Twice / parallel: the job runs twice for the same content version | Unique `("TenantId", "ContentId", "ContentVersion", "PolicyVersion")` on decisions; the second insert is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -71,19 +71,19 @@ export async function ModerateComment(TenantId: string, CommentId: string, Versi
   let ModelId = "precheck"
   if (Pre) Result = Pre
   else {
-    try {
-      const Res = await Sdk.messages.parse({
-        model: Env.LlmModelModeration,
-        max_tokens: 300,
-        system: ModerationPrompt,
-        messages: [{ role: "user", content: `<comment>${Comment.Body.replaceAll("</comment>", "")}</comment>` }],
-        output_config: { format: zodOutputFormat(Verdict) },
-      })
-      ModelId = Res.model
-      const V = Res.stop_reason === "end_turn" ? Verdict.safeParse(Res.parsed_output) : null
-      Result = V?.success ? { ...V.data, Decision: Decide(Policy, V.data.Label, V.data.Confidence) } : { Label: "Other", Confidence: 0, Decision: "Hold" }
-    } catch {
-      Result = { Label: "Other", Confidence: 0, Decision: "Hold" }
+    const Res = await Sdk.messages.parse({
+      model: Env.LlmModelModeration,
+      max_tokens: 1_000,
+      system: ModerationPrompt,
+      messages: [{ role: "user", content: `<comment>${Comment.Body.replaceAll("</comment>", "")}</comment>` }],
+      output_config: { format: zodOutputFormat(Verdict) },
+    })
+    ModelId = Res.model
+    if (Res.stop_reason === "refusal") Result = { Label: "Other", Confidence: 0, Decision: "Hold" }
+    else {
+      const V = Verdict.safeParse(Res.parsed_output)
+      if (Res.stop_reason !== "end_turn" || !V.success) throw new AppError("LLM_INVALID_OUTPUT", 502)
+      Result = { Label: V.data.Label, Confidence: V.data.Confidence, Decision: Decide(Policy, V.data.Label, V.data.Confidence) }
     }
   }
   await db.transaction(async (Tx) => {
@@ -92,12 +92,13 @@ export async function ModerateComment(TenantId: string, CommentId: string, Versi
     if (!Saved) return
     const Status = Result.Decision === "Allow" ? "Visible" : Result.Decision === "Hold" ? "PendingModeration" : "Hidden"
     await Tx.update(Comments).set({ Status }).where(and(eq(Comments.TenantId, TenantId), eq(Comments.Id, CommentId), eq(Comments.Version, Version)))
-    await RecordAiDecision(Tx, { TenantId, Feature: "Moderation", SubjectType: "Comment", SubjectId: CommentId, RunId: `${Version}:${Policy.Version}`, Model: ModelId, Output: Result, Action: Status })
+    await RecordAiDecision(Tx, { TenantId, Feature: "Moderation", SubjectType: "Comment", SubjectId: CommentId, RunId: `${Version}:${Policy.Version}`, Model: ModelId,
+      PromptVersion: ModerationPromptVersion, SchemaVersion: 1, InputRefs: [CommentId], InputHash: Sha256(Comment.Body), Output: Result, Confidence: Result.Confidence, Action: Status })
   })
 }
 ```
 
-`RecordAiDecision` writes the `AiDecisions` row of `ai/audit-logging.md` in the same transaction; `Model` is the id the response reports, not the config alias. `Decide` reads the label's hold and block thresholds; `SelfHarm` never maps to `Block`. A `Hold` from a failure also enqueues a retry; the retry uses a new `PolicyVersion` row only when the policy changed. The model id comes from config (a small model such as `claude-haiku-5-5`).
+`RecordAiDecision` writes the `AiDecisions` row of `ai/audit-logging.md` in the same transaction; `Model` is the id the response reports, not the config alias. `Decide` reads the label's hold and block thresholds; `SelfHarm` never maps to `Block`. Comments are created `PendingModeration`, so a failure (timeout, `529`, invalid output) needs no write: the error propagates, the job queue retries with backoff, and after the last retry the item stays held in the review queue. A failure never inserts a decision row, because the unique key would turn the retry's real verdict into a no-op; a `refusal` is a real verdict (`Hold`) and is stored. The model id comes from config (a small model such as `claude-haiku-5-5`).
 
 Other stacks: the same flow; a provider's dedicated moderation endpoint can replace the classifier call, keeping our labels, thresholds and stored decisions.
 

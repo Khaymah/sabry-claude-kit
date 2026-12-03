@@ -26,9 +26,9 @@
 ### Standard — adds
 
 - `GiftCardEntries(Id, TenantId, GiftCardId, Kind, AmountMinor, ReferenceType, ReferenceId)` with `Kind` in `Issue`, `Hold`, `Capture`, `Release`, `Refund`, `Expire`, `Adjust`; unique `(TenantId, GiftCardId, Kind, ReferenceType, ReferenceId)` so a retried webhook or job writes once; a hold references the checkout attempt, not the order, so a re-hold after expiry is a new attempt. `Hold` is negative, `Release`/`Refund`/`Issue` positive, `Capture` zero (the hold already debited), so `SUM(AmountMinor)` always equals the cached balance (`backend/reliability/idempotency.md`).
-- Split tender: the gift card covers `min(Balance, OrderTotal)` as a `Hold`; the gateway charges the rest; gateway success writes `Capture`, failure or the hold's `ExpiresAt` (default 30 min, job) writes `Release` and adds the amount back.
+- Split tender: the gift card covers `min(Balance, OrderTotal)` as a `Hold`, recorded in `GiftCardHolds(TenantId, AttemptId, GiftCardId, AmountMinor, Status, ExpiresAt)` with unique `(TenantId, AttemptId)` and `Status` in `Open`, `Captured`, `Released`; the gateway charges the rest; gateway success writes `Capture`, failure or the hold's `ExpiresAt` (default 30 min, job) writes `Release` and adds the amount back.
 - A refund of an order paid partly by gift card returns that part to the same card (`Refund` entry) unless the owner's policy says otherwise; never to the gateway.
-- Issue amount validated at the edge: positive minor units in the tenant currency, between the tenant's min and max (default 50.00–20,000.00 EGP) → else `400 GIFT_CARD_AMOUNT_INVALID`.
+- Issue amount validated at the edge: positive minor units in the tenant currency, between the tenant's min and max (default 50.00–20,000.00 EGP) → else `400 VALIDATION_FAILED` with `Details: [{ Field: "AmountMinor", Code: "out_of_range", Params: { Min, Max } }]`.
 - Selling a card is a liability, not revenue; the accounting entry and VAT moment are configured by the accountant (`domains/accounting/journal-entries.md`), never hard-coded.
 
 ### Advanced — adds
@@ -50,8 +50,9 @@
 | Order cancelled after capture | `Refund` entry back to the card, keyed by the cancellation id; a second cancel event adds nothing |
 | Card used in EGP store, issued in USD | `409 GIFT_CARD_CURRENCY_MISMATCH`; never converted |
 | Expired card with balance at checkout | `409 GIFT_CARD_EXPIRED`; balance shown only to the logged-in owner |
-| Data at 100× (1M cards, 20M entries) | Lookup by unique `(TenantId, CodeHash)`; balance from the cached column; statements page by `(GiftCardId, CreatedAt)`; no `SUM` per request |
+| Data at 100× (1M cards, 20M entries) | Lookup by unique `(TenantId, CodeHash)`; balance from the cached column; statements keyset-paged 50 per page on `(TenantId, GiftCardId, CreatedAt, Id)`; the expiry job releases holds 500 at a time from a partial index `(ExpiresAt) WHERE "Status" = 'Open'`; no `SUM` per request |
 | Twice / parallel: the same card used in two tabs for 150 EGP each, balance 150 | Guarded decrement: one hold succeeds, the other gets `409 GIFT_CARD_INSUFFICIENT_BALANCE` |
+| Checkout retries the hold for the same attempt after a timeout | The card row lock serialises it; the existing `GiftCardHolds` row for that `AttemptId` is returned; the balance is debited once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -70,7 +71,7 @@ export function HashGiftCode(Code: string) {
 }
 
 export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, AttemptId: string, Currency: string, WantedMinor: bigint, Now: Date) {
-  if (WantedMinor <= 0n) throw new AppError("GIFT_CARD_AMOUNT_INVALID", 400)
+  if (WantedMinor <= 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "must_be_positive" }])
   const Hash = HashGiftCode(Code)
   const [Card] = await Tx.select({ Id: GiftCards.Id, BalanceMinor: GiftCards.BalanceMinor, Currency: GiftCards.Currency })
     .from(GiftCards)
@@ -78,6 +79,9 @@ export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, Attem
     .for("update")
   if (!Card) throw new AppError("GIFT_CARD_NOT_FOUND", 404)
   if (Card.Currency !== Currency) throw new AppError("GIFT_CARD_CURRENCY_MISMATCH", 409)
+  const [Prior] = await Tx.select({ AmountMinor: GiftCardHolds.AmountMinor }).from(GiftCardHolds)
+    .where(and(eq(GiftCardHolds.TenantId, TenantId), eq(GiftCardHolds.AttemptId, AttemptId), eq(GiftCardHolds.GiftCardId, Card.Id)))
+  if (Prior) return { GiftCardId: Card.Id, HeldMinor: Prior.AmountMinor, Currency: Card.Currency }
   const Amount = Card.BalanceMinor < WantedMinor ? Card.BalanceMinor : WantedMinor
   if (Amount === 0n) throw new AppError("GIFT_CARD_INSUFFICIENT_BALANCE", 409)
   const Updated = await Tx.update(GiftCards)
@@ -86,6 +90,7 @@ export async function HoldGiftCard(Tx: Tx, TenantId: string, Code: string, Attem
       or(isNull(GiftCards.ExpiresAt), gt(GiftCards.ExpiresAt, Now))))
     .returning({ BalanceMinor: GiftCards.BalanceMinor })
   if (Updated.length === 0) throw new AppError("GIFT_CARD_EXPIRED", 409)
+  await Tx.insert(GiftCardHolds).values({ TenantId, AttemptId, GiftCardId: Card.Id, AmountMinor: Amount, Status: "Open", ExpiresAt: new Date(Now.getTime() + 30 * 60_000) })
   await Tx.insert(GiftCardEntries).values({ TenantId, GiftCardId: Card.Id, Kind: "Hold", AmountMinor: -Amount, ReferenceType: "CheckoutAttempt", ReferenceId: AttemptId })
   return { GiftCardId: Card.Id, HeldMinor: Amount, Currency: Card.Currency }
 }

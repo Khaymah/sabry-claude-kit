@@ -65,6 +65,7 @@ OnFailure=notify-failure@%n.service
 Type=oneshot
 User=deploy
 TimeoutStartSec=30min
+LoadCredential=heartbeat:/etc/app/heartbeat-prune.url
 Nice=10
 IOSchedulingClass=idle
 ExecStart=/usr/local/sbin/app-prune
@@ -89,15 +90,15 @@ set -euo pipefail
 exec 9>/run/lock/app-prune.lock
 flock -n 9 || { echo "already running"; exit 0; }
 Root=/srv/app
-Live=$(readlink -f "$Root/slots/3000"; readlink -f "$Root/slots/3001")
+Live=$(readlink -e "$Root/slots/3000"; readlink -e "$Root/slots/3001"; readlink -e "$Root/current")
 ls -1dt "$Root"/releases/* | tail -n +6 | while read -r Dir; do
   case "$Dir" in "$Root"/releases/*) ;; *) exit 1 ;; esac
   grep -qxF "$Dir" <<<"$Live" || rm -rf -- "$Dir"
 done
-curl -fsS -m 10 --retry 3 "$(cat /etc/app/heartbeat-prune.url)" >/dev/null
+curl -fsS -m 10 --retry 3 "$(cat "$CREDENTIALS_DIRECTORY/heartbeat")" >/dev/null
 ```
 
-`/run/lock` must be writable by the job's user (it is on Ubuntu, mode `1777`). The prune skips whatever either slot points at, so it never deletes a live or rollback release. App temp files are owned by `app`, so `deploy` does not delete them: `/etc/tmpfiles.d/app.conf` with `d /srv/app/shared/tmp 0750 app app 1d` lets the built-in `systemd-tmpfiles-clean.timer` age them out. Enable with `systemctl enable --now app-prune.timer`.
+`/run/lock` must be writable by the job's user (it is on Ubuntu, mode `1777`). The prune skips whatever either slot or the worker's `current` link points at, so it never deletes a live, rollback or worker release; `readlink -e` fails on a missing link, so the script aborts instead of pruning with an empty skip list. The heartbeat URL is a secret: `LoadCredential` hands the root-owned file to `deploy` without making it readable on disk. App temp files are owned by `app`, so `deploy` does not delete them: `/etc/tmpfiles.d/app.conf` with `d /srv/app/shared/tmp 0750 app app 1d` lets the built-in `systemd-tmpfiles-clean.timer` age them out. Enable with `systemctl enable --now app-prune.timer`.
 
 ## Verify
 

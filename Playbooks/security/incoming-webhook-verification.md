@@ -20,13 +20,13 @@
 - Compare with `timingSafeEqual` on decoded bytes after checking equal length; a missing header, empty signature or wrong length is `401 WEBHOOK_SIGNATURE_INVALID`, never a thrown `RangeError` that becomes `500`.
 - Body size is limited before reading (`bodyLimit`, default 1 MB) → `413`.
 - Verification happens before any database write that depends on the payload; a failed check writes only a security event with the provider and connection id, never the body.
-- The handler does verify, insert into `ProcessedWebhooks(Provider, EventId)` unique, enqueue, answer `200`; no outbound call inside the request (`backend/reliability/idempotency.md`).
+- The handler does verify, insert into `ProcessedWebhooks` unique on `(Provider, ConnectionId, EventId)`, enqueue, answer `200`; no outbound call inside the request (`backend/reliability/idempotency.md`).
 - Webhook secrets live in the secret store or encrypted columns, never in code, URLs or logs (`security/secrets.md`); the URL may carry a connection id, never the secret.
 - Amounts, statuses and ids in the payload are validated with a schema after verification; a verified but malformed event is recorded and dead-lettered, not retried forever.
 
 ### Standard — adds
 
-- One endpoint per provider with the connection in the path (`/webhooks/paymob/:ConnectionId`); the secret is that connection's, and the event's merchant or account id must equal the connection's → mismatch is recorded as an anomaly.
+- One endpoint per provider with the connection in the path (`/webhooks/paymob/:ConnectionId`); the secret is that connection's, and the event's merchant or account id must equal the connection's → mismatch is recorded as an anomaly. The dedupe key includes `ConnectionId`, so a tenant who knows its own secret cannot pre-claim another tenant's event id.
 - Where the provider signs a timestamp, reject events older than 5 minutes or more than 1 minute in the future; the server clock is NTP-synced.
 - Two secrets valid per connection during rotation (`Current`, `Previous` with an end date).
 - Provider sends no signature (or a weak one): treat the payload as a hint; the job fetches the event or transaction from the provider's API with our credentials and acts only on that answer.
@@ -51,8 +51,9 @@
 | Unknown or invalid `ConnectionId` in the path | `404` before reading the body |
 | 10 MB body | `413` before the body is read fully |
 | Secret rotated while the provider still signs with the old one | `Previous` verifies until its end date, then `401` |
-| Data at 100×: 500 events per second after a provider outage | The handler does one HMAC, one insert on the `(Provider, EventId)` unique index and one enqueue: p95 under 50 ms; jobs drain at their own concurrency |
+| Data at 100×: 500 events per second after a provider outage | The handler does one HMAC, one insert on the `(Provider, ConnectionId, EventId)` unique index and one enqueue: p95 under 50 ms; jobs drain at their own concurrency |
 | Twice / parallel: the same event delivered twice at the same moment | `INSERT … ON CONFLICT DO NOTHING`: one row, one job; both get `200` |
+| Tenant B signs, with its own connection's secret, an event whose id equals one tenant A will receive | B's row is keyed by B's `ConnectionId`; A's real event still inserts and runs |
 | Old rows: connections created before secrets were encrypted | A migration encrypts them; the verifier reads only the encrypted column |
 
 ## Example — Standard, Bun + Hono + Drizzle (timestamp + HMAC-SHA256 scheme)
@@ -84,16 +85,22 @@ WebhookRoutes.post("/webhooks/:Provider/:ConnectionId", bodyLimit({ maxSize: 102
     await LogSecurityEvent(C, "Webhook.SignatureInvalid", { Provider, ConnectionId })
     throw new AppError("WEBHOOK_SIGNATURE_INVALID", 401)
   }
-  const Event = WebhookEnvelope.parse(JSON.parse(new TextDecoder().decode(Raw)))
+  let Json: unknown = null
+  try { Json = JSON.parse(new TextDecoder().decode(Raw)) } catch {}
+  const Event = WebhookEnvelope.safeParse(Json)
+  if (!Event.success) {
+    await RecordMalformedWebhook(Connection, Raw)
+    return C.body(null, 200)
+  }
   const [Inserted] = await db.insert(ProcessedWebhooks)
-    .values({ Provider, EventId: Event.Id, ConnectionId, TenantId: Connection.TenantId, Status: "Received" })
+    .values({ Provider, EventId: Event.data.Id, ConnectionId, TenantId: Connection.TenantId, Status: "Received" })
     .onConflictDoNothing().returning({ Id: ProcessedWebhooks.Id })
   if (Inserted) await Boss.send("Webhooks.Process", { WebhookId: Inserted.Id })
   return C.body(null, 200)
 })
 ```
 
-If the process dies between the insert and `Boss.send`, a sweeper re-enqueues rows still `Received` after a minute (`backend/reliability/outbound-calls.md`). `Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255) and the fields the job needs; a parse failure after a valid signature is recorded and answered `200` by the project's handler so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
+If the process dies between the insert and `Boss.send`, a sweeper re-enqueues rows still `Received` after a minute (`backend/reliability/outbound-calls.md`). `Connection.Secrets` holds the decrypted current and previous secrets still inside their validity window. `WebhookEnvelope` validates `Id` (string, max 255) and the fields the job needs; a parse failure after a valid signature goes to a dead-letter row (`RecordMalformedWebhook`, tenant and connection set) and is answered `200` so the provider stops retrying. Paymob signs a concatenation of chosen fields with HMAC-SHA512, not the raw body: build `Signed` from those fields in the documented order.
 
 Other stacks: Stripe's `stripe.webhooks.constructEvent(RawBody, Header, Secret)` does the same; Express needs `express.raw({ type: "application/json" })` on the webhook route only; Next.js route handlers read `await req.arrayBuffer()`.
 

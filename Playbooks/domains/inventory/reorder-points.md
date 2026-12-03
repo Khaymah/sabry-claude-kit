@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Compare reorder point with available + on order + in transit, never with on-hand alone, or the same item is reordered every night until it arrives.
-- Manual `MinQuantity`/`MaxQuantity` per `(TenantId, BranchId, VariantId)` override the computed values when set; inputs are integers 0–10,000,000 with `Min <= Max` → else `400 REORDER_INVALID`.
+- Manual `MinQuantity`/`MaxQuantity` per `(TenantId, BranchId, VariantId)` override the computed values when set; inputs are integers 0–10,000,000 with `Min <= Max` → else `400 VALIDATION_FAILED` with `Details` on `MinQuantity`/`MaxQuantity`.
 - Every read and write is scoped by `TenantId` and the job carries `TenantId` in its payload; a branch or supplier id of another tenant → `404` (`backend/data/multi-tenancy.md`).
 - Suggestions are unique per `(TenantId, BranchId, VariantId, RunDate)`; a rerun of the same day updates its own rows, never adds more.
 
@@ -48,7 +48,7 @@
 | Sale at 23:30 Cairo in summer (UTC+3) | Counted on that Cairo day by the zone rules, not on the next UTC day |
 | Job runs twice the same night (deploy, retry) | Unique `(TenantId, BranchId, VariantId, RunDate)` upsert: same rows, same numbers |
 | Buyer of tenant A opens suggestions with tenant B's branch id | `404`; the job's queries never mix tenants |
-| `MinQuantity` 50 with `MaxQuantity` 20, or −5 | `400 REORDER_INVALID` |
+| `MinQuantity` 50 with `MaxQuantity` 20, or −5 | `400 VALIDATION_FAILED` with `Details` on the failing field |
 | Data at 100× (200,000 variants × 40 branches = 8M pairs) | Set-based SQL over `DailySales` with index `(TenantId, BranchId, Day)` and one `INSERT … SELECT … ON CONFLICT` per branch batch; no per-SKU loop or per-SKU query; finishes inside the night window |
 | Twice / parallel: two buyers convert the same suggestion into POs | Conversion is a guarded update `WHERE "Status" = 'Open'`; the second gets `409 SUGGESTION_ALREADY_CONVERTED` |
 
@@ -56,7 +56,7 @@
 
 ```ts
 export async function ComputeSuggestions(Tx: Tx, TenantId: string, BranchId: string, RunDate: string, LookbackDays: number) {
-  if (!Number.isSafeInteger(LookbackDays) || LookbackDays < 14 || LookbackDays > 365) throw new AppError("REORDER_INVALID", 400)
+  if (!Number.isSafeInteger(LookbackDays) || LookbackDays < 14 || LookbackDays > 365) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "LookbackDays", Code: "out_of_range", Params: { Min: 14, Max: 365 } }])
   await Tx.execute(sql`
     INSERT INTO "ReorderSuggestions" ("TenantId", "BranchId", "VariantId", "SupplierId", "RunDate", "ReorderPoint", "SuggestedQuantity", "Status")
     SELECT ${TenantId}, ${BranchId}, D."VariantId", SI."SupplierId", ${RunDate}::date, R."Point",

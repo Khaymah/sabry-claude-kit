@@ -45,15 +45,15 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Chargeback webhook arrives before our payment callback was processed | The job retries "payment not found yet" with backoff; after the budget it is stored `Unmatched` and alerted, never dropped |
+| Chargeback webhook arrives before our payment callback was processed, or carries a transaction id of another merchant account | The job retries "payment not found yet" with backoff; after the budget it is stored `Unmatched` and alerted, never dropped |
 | Chargeback of 600.00 on a 1,000.00 payment already refunded 500.00 | Stored; flagged `OverRecovered` (1,100.00 returned); refund evidence submitted; no new refund |
 | Partial chargeback of 250.00 on 1,000.00 | While open, refunds are `409 PAYMENT_UNDER_DISPUTE`; once `Lost` or `Accepted`, refundable is 750.00 minus earlier refunds; once `Won`, 1,000.00 minus earlier refunds |
 | Staff requests a refund while the case is open | `409 PAYMENT_UNDER_DISPUTE`; no refund row |
 | Case won, then the bank escalates to a second stage | New row for the new stage; a new `ChargebackDebit` entry; the earlier reversal stays |
 | Staff of tenant B opens tenant A's chargeback id or evidence | `404`; the signed URL is issued only after the tenant-filtered lookup |
-| Evidence upload of 30 MB or an executable | `400` at the edge by size and magic bytes; provider limits come from config |
+| Evidence upload of 30 MB or an executable | `400 FILE_NOT_ALLOWED` at the edge by size and magic bytes; provider limits come from config |
 | `RespondBy` on a Friday or during Eid | The provider's instant is the deadline; alerts count back from it in calendar days, no shifting |
-| Data at 100×: 5,000 open cases, millions of payments | Deadline job reads by index `(Status, RespondBy)` in pages; the ratio comes from a monthly aggregate, not a scan |
+| Data at 100×: 5,000 open cases, millions of payments | Deadline job reads 500 cases per page on partial index `(RespondBy) WHERE "Status" IN ('Open', 'EvidenceSubmitted')`; the refundable sums read index `(TenantId, PaymentAttemptId)` on `Refunds` and `Chargebacks`; the ratio comes from a monthly aggregate, not a scan |
 | Twice / parallel: the same webhook delivered twice at once | Unique `(TenantId, Provider, ProviderCaseId, Stage)` and unique ledger `(TenantId, ReferenceType, ReferenceId, Kind)`: one row, one debit |
 | Legacy payment with no attempt row | Stored `Unmatched` with the provider reference for manual linking |
 
@@ -83,7 +83,7 @@ export async function ApplyChargebackEvent(Event: VerifiedChargebackEvent) {
       TenantId: Attempt.TenantId, AccountKind: "MerchantSettlement", Amount: -Event.AmountMinor,
       ReferenceType: "Chargeback", ReferenceId: Case.Id, Kind: "ChargebackDebit",
     }).onConflictDoNothing()
-    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, Topic: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, AggregateId: Case.Id, Type: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
     return "Opened"
   })
 }

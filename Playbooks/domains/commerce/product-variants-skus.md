@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Options are rows: `ProductOptions(Id, ProductId, Name, Position)`, `OptionValues(Id, OptionId, Label, Position)`, `VariantOptionValues(VariantId, OptionValueId)` with `PRIMARY KEY (VariantId, OptionValueId)` and an index `(OptionValueId, VariantId)` for filters.
+- Options are rows: `ProductOptions(Id, TenantId, ProductId, Name, Position)`, `OptionValues(Id, OptionId, Label, Position)`, `VariantOptionValues(VariantId, OptionValueId)` with `PRIMARY KEY (VariantId, OptionValueId)` and an index `(OptionValueId, VariantId)` for filters.
 - Barcodes are a separate table `VariantBarcodes(TenantId, Code, VariantId, PackSize)` with `UNIQUE (TenantId, Code)`; a case barcode carries its pack size (`domains/logistics/warehouse-picking.md`).
 - A variant used by any order, cart or stock row is soft-deleted only (`backend/data/soft-delete.md`); hard delete only when it has none.
 - The product listing shows `MinPriceMinor` and `MaxPriceMinor` cached on `Products`, recomputed in the same transaction as any variant price or active change.
@@ -33,7 +33,7 @@
 
 ### Advanced — adds
 
-- Matrix generation creates only the combinations the admin ticked, inserted with `ON CONFLICT DO NOTHING` on the `OptionKey` index; cap per product (default 250) → `400 TOO_MANY_VARIANTS`.
+- Matrix generation creates only the combinations the admin ticked, inserted with `ON CONFLICT DO NOTHING` on the `OptionKey` index; cap per product (default 250) → `400 VALIDATION_FAILED` with `Details: [{ Field: "Options", Code: "too_many_variants", Params: { Max: 250 } }]`.
 - Bulk edits of a variant matrix follow `backend/data/batch-edits.md` with the product's `Version` guard.
 - Channel-specific availability (`VariantChannels(VariantId, Channel, IsListed)`) instead of copying variants per channel.
 
@@ -47,10 +47,10 @@
 | Option value id from another tenant or another product in the request | `404 OPTION_VALUE_NOT_FOUND`; nothing created, the id's existence is not revealed |
 | Add-to-cart with a `VariantId` of another tenant or a deleted variant | `404`; the cart line is never created against a product id alone |
 | A new option (Material) added to a product that already has variants | Existing variants get the chosen default value in the same transaction; their `OptionKey` is rebuilt; a collision rolls back the whole change with `409 VARIANT_EXISTS` |
-| Variant price `"-5"`, `"0.001"`, or above the tenant's max (default 10,000,000.00 EGP) | `400` at the edge; zero price allowed only when the admin ticks "free" |
-| 5 options × 10 values (100,000 combinations) requested | `400 TOO_MANY_VARIANTS`; generation never starts |
+| Variant price `"-5"`, `"0.001"`, or above the tenant's max (default 10,000,000.00 EGP) | `400 VALIDATION_FAILED` with `Details` on `PriceMinor` at the edge; zero price allowed only when the admin ticks "free" |
+| 5 options × 10 values (100,000 combinations) requested | `400 VALIDATION_FAILED` (`too_many_variants`, max 250); generation never starts |
 | Legacy rows: stock and order lines keyed by `ProductId` only | Migration creates one default variant per product and backfills `VariantId` in batches; old order lines keep their snapshot and are never repriced |
-| Data at 100× (2M variants, filter "size M in stock") | `VariantOptionValues (OptionValueId, VariantId)` index joined to stock by `VariantId`, tenant first, keyset pagination; no per-product loop |
+| Data at 100× (2M variants, filter "size M in stock") | `VariantOptionValues (OptionValueId, VariantId)` index joined to stock by `VariantId`, tenant first, keyset pagination of 50 per page; no per-product loop |
 | Product page with 200 variants and stock in 10 branches | Two queries: variants with their option value ids, then stock grouped by `VariantId` with `inArray`; no N+1 |
 | Twice / parallel: two admins generate the same matrix at once | The unique `OptionKey` index lets each combination insert once; the second request reports 0 created |
 
@@ -77,14 +77,17 @@ const SkuPattern = /^[A-Z0-9._-]{1,64}$/
 export async function CreateVariant(TenantId: string, ProductId: string, Input: { Sku: string; ValueIds: string[]; PriceMinor: bigint }) {
   const Sku = Input.Sku.trim().toUpperCase()
   const ValueIds = [...new Set(Input.ValueIds)].sort()
-  if (!SkuPattern.test(Sku) || ValueIds.length > 5 || !ValueIds.every(IsUuid) || Input.PriceMinor < 0n) throw new AppError("VARIANT_INVALID", 400)
+  if (!SkuPattern.test(Sku) || ValueIds.length > 5 || !ValueIds.every(IsUuid) || Input.PriceMinor < 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Variant", Code: "invalid" }])
   return db.transaction(async (Tx) => {
+    const [Product] = await Tx.select({ Id: Products.Id }).from(Products)
+      .where(and(eq(Products.TenantId, TenantId), eq(Products.Id, ProductId), eq(Products.IsDeleted, false))).for("update")
+    if (!Product) throw new AppError("PRODUCT_NOT_FOUND", 404)
     const Found = ValueIds.length === 0 ? [] : await Tx.select({ Id: OptionValues.Id, OptionId: OptionValues.OptionId })
       .from(OptionValues)
       .innerJoin(ProductOptions, eq(ProductOptions.Id, OptionValues.OptionId))
       .where(and(inArray(OptionValues.Id, ValueIds), eq(ProductOptions.ProductId, ProductId), eq(ProductOptions.TenantId, TenantId)))
     if (Found.length !== ValueIds.length) throw new AppError("OPTION_VALUE_NOT_FOUND", 404)
-    if (new Set(Found.map((F) => F.OptionId)).size !== Found.length) throw new AppError("VARIANT_INVALID", 400)
+    if (new Set(Found.map((F) => F.OptionId)).size !== Found.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "ValueIds", Code: "same_option_twice" }])
     const Inserted = await Tx.insert(ProductVariants)
       .values({ TenantId, ProductId, Sku, OptionKey: ValueIds.join("|"), PriceMinor: Input.PriceMinor })
       .onConflictDoNothing()
@@ -101,7 +104,7 @@ export async function CreateVariant(TenantId: string, ProductId: string, Input: 
 }
 ```
 
-The product itself is loaded with the tenant filter before this call (404 when missing). Two values of the same option on one variant are rejected by the `OptionId` set check.
+The product row is locked with the tenant filter first (404 when missing), so parallel variant writes on one product serialise and `RefreshPriceRange` never computes `MinPriceMinor`/`MaxPriceMinor` from a stale view. Two values of the same option on one variant are rejected by the `OptionId` set check.
 
 Other stacks: Shopify-style `option1/option2/option3` columns work for up to three options; the unique index then covers the three columns with `NULLS NOT DISTINCT`.
 
@@ -111,7 +114,7 @@ Other stacks: Shopify-style `option1/option2/option3` columns work for up to thr
 - [ ] `[M]` Every cart, stock and order line row has a non-null `VariantId`.
 - [ ] `[S]` An option value id from tenant B returns 404 and creates nothing.
 - [ ] `[S]` Changing a variant price leaves past order lines and their snapshot labels unchanged.
-- [ ] `[A]` Asking for 100,000 combinations returns 400 before any insert.
+- [ ] `[A]` Asking for 100,000 combinations returns `400 VALIDATION_FAILED` before any insert.
 
 ## Pitfalls
 

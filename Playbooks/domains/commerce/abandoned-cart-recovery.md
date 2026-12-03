@@ -48,22 +48,24 @@
 | Cart idle since 02:00 Cairo, step 1 due at 03:00 | Sent at 09:00 Cairo |
 | Customer unsubscribes between selection and send | Send-time check skips it; no message |
 | All items now out of stock or deleted | `Skipped`, reason recorded; no "come back" for nothing |
-| Data at 100× (3M open carts, 200,000 due per hour) | Partial index plus keyset batches of 500; sends go through the outbox queue at the channel's rate limit; no `OFFSET` scans |
-| Twice / parallel: the job runs on two servers or is retried after a crash | Unique `(TenantId, CartId, Step)`: the second insert does nothing, so one message per step; the outbox dedupe key is `cart-reminder:<CartId>:<Step>` |
+| Data at 100× (3M open carts, 200,000 due per hour) | Selection bounded to carts idle between the step's delay and 7 days (the token's life), `NOT EXISTS` on the step's reminder row, partial index plus keyset batches of 500; sends go through the outbox queue at the channel's rate limit; no `OFFSET` scans |
+| Twice / parallel: the job runs on two servers or is retried after a crash | Unique `(TenantId, CartId, Step)`: the second insert does nothing and returns no row, so nothing is enqueued for it; a redelivered job finds the reminder no longer `Queued` and sends nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function QueueDueReminders(TenantId: string, Step: number, Delay: number, Now: Date, After: { At: Date; Id: string } | null) {
-  if (!Number.isSafeInteger(Step) || Step < 1 || Step > 3 || !Number.isSafeInteger(Delay) || Delay < 60_000) throw new AppError("REMINDER_STEP_INVALID", 400)
+  if (!Number.isSafeInteger(Step) || Step < 1 || Step > 3 || !Number.isSafeInteger(Delay) || Delay < 60_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Step", Code: "out_of_range" }])
   const Cutoff = new Date(Now.getTime() - Delay)
+  const Oldest = new Date(Now.getTime() - 7 * 86_400_000)
   return db.transaction(async (Tx) => {
     const Due = await Tx.select({ Id: Carts.Id, ContactId: Carts.ContactId, LastActivityAt: Carts.LastActivityAt })
       .from(Carts)
       .where(and(
-        eq(Carts.TenantId, TenantId), eq(Carts.Status, "Open"), isNotNull(Carts.ContactId), lte(Carts.LastActivityAt, Cutoff),
+        eq(Carts.TenantId, TenantId), eq(Carts.Status, "Open"), isNotNull(Carts.ContactId), lte(Carts.LastActivityAt, Cutoff), gt(Carts.LastActivityAt, Oldest),
         After ? or(gt(Carts.LastActivityAt, After.At), and(eq(Carts.LastActivityAt, After.At), gt(Carts.Id, After.Id))) : undefined,
         sql`EXISTS (SELECT 1 FROM "MarketingConsents" K WHERE K."TenantId" = ${TenantId} AND K."ContactId" = ${Carts.ContactId} AND K."Category" = 'CartReminder' AND K."Enabled")`,
+        sql`NOT EXISTS (SELECT 1 FROM "CartReminders" R WHERE R."TenantId" = ${TenantId} AND R."CartId" = ${Carts.Id} AND R."Step" = ${Step})`,
         Step > 1 ? sql`EXISTS (SELECT 1 FROM "CartReminders" R WHERE R."TenantId" = ${TenantId} AND R."CartId" = ${Carts.Id} AND R."Step" = ${Step - 1} AND R."Status" IN ('Sent', 'Skipped'))` : undefined))
       .orderBy(Carts.LastActivityAt, Carts.Id)
       .limit(500)
@@ -72,17 +74,14 @@ export async function QueueDueReminders(TenantId: string, Step: number, Delay: n
       .values(Due.map((C) => ({ TenantId, CartId: C.Id, Step, ContactId: C.ContactId!, Status: "Queued", ActivityAt: C.LastActivityAt })))
       .onConflictDoNothing()
       .returning({ Id: CartReminders.Id, CartId: CartReminders.CartId })
-    if (Inserted.length > 0) {
-      await Tx.insert(Outbox).values(Inserted.map((R) => ({ TenantId, Topic: "cart-reminder.send", DedupeKey: `cart-reminder:${R.CartId}:${Step}`, Payload: { ReminderId: R.Id } })))
-        .onConflictDoNothing()
-    }
+    await EnqueueMany(Tx, TenantId, Inserted.map((R) => ({ Name: "CartReminder.Send", Data: { ReminderId: R.Id }, SingletonKey: `cart-reminder:${R.CartId}:${Step}` })))
     const Last = Due[Due.length - 1]
     return { At: Last.LastActivityAt, Id: Last.Id }
   })
 }
 ```
 
-Consent is filtered at selection and checked again at send time (`MarketingConsents` of `backend/workflows/notification-preferences.md`, any channel at selection, the exact channel at send). The sender loads the reminder, runs the pre-send checks (cart open with lines, no newer order for the contact, consent for that channel, quiet hours) in one query, then calls the channel and marks the row `Sent` or `Skipped`. The returned cursor feeds the next batch.
+Consent is filtered at selection and checked again at send time (`MarketingConsents` of `backend/workflows/notification-preferences.md`, any channel at selection, the exact channel at send). The sender loads the reminder, runs the pre-send checks (cart open with lines, no newer order for the contact, consent for that channel, quiet hours) in one query, then calls the channel with the reminder id as the provider's idempotency key and marks the row `Sent` or `Skipped` with a guarded `UPDATE … WHERE "Status" = 'Queued'`. The returned cursor feeds the next batch. `EnqueueMany` (`backend/reliability/background-jobs.md`) writes the `Outbox` rows in the same transaction as the reminder rows; the 7-day lower bound and the `NOT EXISTS` keep each run from rescanning every cart already reminded.
 
 Other stacks: with pg-boss, a `singletonKey` per cart dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive`; the unique `(TenantId, CartId, Step)` row is the real guard.
 

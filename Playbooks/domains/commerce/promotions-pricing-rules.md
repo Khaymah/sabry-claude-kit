@@ -19,12 +19,12 @@
 - The client never sends a discount or a promotion id the server trusts; checkout evaluates promotions from the tenant's active rules only (`domains/commerce/cart-checkout.md`).
 - Rule windows are `StartsAt`/`EndsAt timestamptz`, converted from the admin's Cairo local date with the zone rules (`Africa/Cairo` has DST again), never a fixed `+02:00`; active means `StartsAt <= $Now < EndsAt` with `Now` injected.
 - Discount math is integer minor units and basis points; a discount is clamped to the line amount; a line or order total never goes below zero (`backend/data/money.md`).
-- Admin input validated at the edge: percent 1–10000 bps, fixed amount positive and ≤ the tenant max, `EndsAt > StartsAt`, buy/get quantities 1–100 → else `400 PROMOTION_INVALID`.
+- Admin input validated at the edge: percent 1–10000 bps, fixed amount positive and ≤ the tenant max, `EndsAt > StartsAt`, buy/get quantities 1–100 → else `400 VALIDATION_FAILED` with every failing field in `Details` (`backend/api/error-format.md`).
 - Every promotion query and update carries `TenantId`; a promotion id from another tenant → 404.
 
 ### Standard — adds
 
-- `Promotions(Id, TenantId, Kind, Priority, Stackable, Version, StartsAt, EndsAt, Conditions jsonb, Benefit jsonb)`; an edit inserts a new version row and closes the old one at `Now`, never mutates a rule an order already references.
+- `Promotions(Id, TenantId, Kind, Priority, Stackable, Version, StartsAt, EndsAt, Conditions jsonb, Benefit jsonb)` with `PRIMARY KEY (TenantId, Id, Version)`; an edit inserts version `n + 1` and closes version `n` at `Now` in one transaction, never mutates a rule an order already references; two admins editing version `n` at once collide on the key and the second gets `409 EDIT_CONFLICT`.
 - Order of evaluation is fixed and named in code; within a stage, non-stackable promotions compete per line (highest `Priority`, tie → larger discount, tie → lower id); `Stackable` ones apply after on the reduced price.
 - Order-level discounts (threshold, free shipping) are allocated to lines by net amount with the remainder on the last line, so partial returns refund the line's real share (`domains/commerce/returns.md`).
 - Each order line stores `ListPriceMinor`, `DiscountMinor` and `OrderLineDiscounts(OrderLineId, PromotionId, PromotionVersion, AmountMinor)`; VAT is computed per line on the discounted net (`domains/billing/vat-egypt.md`).
@@ -48,9 +48,9 @@
 | Customer returns one item of a buy-2-get-1 set | Refund = that line's paid amount from stored allocations, not list price minus today's offer |
 | Admin edits an offer while orders are in flight | New version; placed orders keep the old version id and amounts; carts see the new price at checkout |
 | Body sends `PromotionId`, `DiscountMinor` or a forged price | Ignored; server evaluation only. Promotion id of another tenant in an admin URL → 404 |
-| Percent `15000` bps, `EndsAt` before `StartsAt`, `Buy = 0` | `400 PROMOTION_INVALID` at the edge, nothing saved |
+| Percent `15000` bps, `EndsAt` before `StartsAt`, `Buy = 0` | `400 VALIDATION_FAILED` with three `Details` entries (`Bps`, `EndsAt`, `Buy`), nothing saved |
 | Old orders created before allocations existed | Kept as stored; returns on them use the order-level discount pro rata, flagged for review |
-| Data at 100× (500 active promotions, 200-line cart) | Active rules loaded once per request by index `(TenantId, EndsAt) WHERE "IsActive"`, evaluated in memory; p95 under 50 ms; no query per line |
+| Data at 100× (500 active promotions, 200-line cart) | Active rules loaded once per request (`WHERE "TenantId" = $t AND "StartsAt" <= $Now AND "EndsAt" > $Now`, index `(TenantId, EndsAt)`, cached 60 s per `RulesVersion`), evaluated in memory; p95 under 50 ms; no query per line |
 | Twice / parallel: 1,000 buyers on a promotion capped at 100 uses | Conditional increment `WHERE "UsedCount" < "MaxUses"`: exactly 100 orders get it, the rest get `409 PRICE_CHANGED` |
 
 ## Example — Standard, Bun + Hono + Drizzle

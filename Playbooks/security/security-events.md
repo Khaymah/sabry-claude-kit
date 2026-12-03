@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - `SecurityEvents` table, append-only for `app_rw` (`INSERT` only, no `UPDATE`/`DELETE` grant), partitioned by month, indexed `("TenantId", "At")`, `("ActorId", "At")` and `("Event", "At")`; retention from a dated setting recorded in the retention table (`backend/data/data-retention.md`), dropped by partition. 12 months is only a working default, not a legal figure: the owner confirms it (with their lawyer for regulated data).
-- Writes are batched: events go to an in-memory buffer flushed every second or 500 events with one multi-row insert; on shutdown the buffer is flushed (`quality/reliability/graceful-shutdown.md`).
+- Writes are batched: events go to an in-memory buffer (capped at 20,000; overflow is counted, the log line still written) flushed every second or at 500 events with one multi-row insert per 500; on shutdown the buffer is flushed (`quality/reliability/graceful-shutdown.md`).
 - Alert rules run every minute in a job on counters, not on full scans: failure ratio of sign-ins over 5 minutes, one IP trying many identifiers, many `Access.ReferenceNotFound` from one user (IDOR probing), any `Data.DecryptFailed`, any `Webhook.SignatureInvalid` burst, a new platform admin, MFA disabled for an admin.
 - Alerts deduplicate per rule and key for 15 minutes and carry the count, the top keys and a link to the query; they go to a named person or channel (`quality/observability/alerting.md`).
 - Tenant admins see their own tenant's sign-in and permission events (paginated, 90 days), never another tenant's.
@@ -48,9 +48,9 @@
 | Cross-tenant: tenant A's admin opens `GET /security-events?TenantId=B` | The parameter is ignored; the query uses the session tenant; B's events never appear (`404` for a B event id) |
 | Daily security summary at 08:00 Cairo time | Scheduled in `Africa/Cairo` (DST-aware), covering the previous Cairo day computed from UTC timestamps |
 | Old rows: events stored with clear-text emails before the hashing rule | A one-time job replaces them with the keyed hash; then the column is constrained by format |
-| Data at 100×: 10M events a month | Monthly partitions, inserts batched (one statement per 500 events), queries always bounded by `At` and `TenantId`; retention drops whole partitions |
+| Data at 100×: 10M events a month, or a 5,000/s stuffing burst | Monthly partitions, inserts batched (one statement per 500 events, the flush drains the whole buffer), buffer capped at 20,000 rows with a dropped counter (the log line is still written), queries always bounded by `At` and `TenantId`; retention drops whole partitions |
 | Twice / parallel: a retried request logs the same `Auth.SignInFailed` twice | Both rows stay; alert counts use distinct `RequestId`, so a retry does not double the score |
-| `Details` from a client of 50 KB | Truncated to 2 KB per record before writing |
+| `Details` from a client of 50 KB | At most 8 keys of 256 characters each (about 2 KB) are written; the rest is dropped |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -58,25 +58,29 @@
 export type TSecurityEvent = "Auth.SignInFailed" | "Auth.SignInSucceeded" | "Auth.Locked" | "Access.ReferenceNotFound" | "Role.Changed" | "Webhook.SignatureInvalid" | "Data.DecryptFailed" | "Link.SignatureInvalid"
 
 const Pending: (typeof SecurityEvents.$inferInsert)[] = []
+let Dropped = 0
 const Forbidden = /password|token|secret|authorization|cookie|otp/i
 
 export function LogSecurityEvent(C: Context, Event: TSecurityEvent, Details: Record<string, string | number | boolean | null> = {}) {
   const User = C.get("User")
-  const Clean = Object.fromEntries(Object.entries(Details).filter(([K]) => !Forbidden.test(K)).map(([K, V]) => [K, typeof V === "string" ? V.slice(0, 256) : V]))
+  const Clean = Object.fromEntries(Object.entries(Details).filter(([K]) => !Forbidden.test(K)).slice(0, 8).map(([K, V]) => [K.slice(0, 64), typeof V === "string" ? V.slice(0, 256) : V]))
   const Row = {
     Event, At: new Date(), ActorId: User?.Id ?? null, TenantId: User?.TenantId ?? null,
     Ip: C.get("ClientIp"), UserAgent: (C.req.header("User-Agent") ?? "").slice(0, 256),
     RequestId: C.get("RequestId"), Details: Clean,
   }
   Logger.warn({ SecurityEvent: Row })
+  if (Pending.length >= 20_000) { Dropped++; return }
   Pending.push(Row)
-  if (Pending.length >= 500) void Flush()
+  if (Pending.length === 500) void Flush()
 }
 
 export async function Flush() {
-  const Batch = Pending.splice(0, 500)
-  if (Batch.length === 0) return
-  await db.insert(SecurityEvents).values(Batch).catch((E) => Logger.error({ Err: E, Lost: Batch.length }, "SecurityEvents flush failed"))
+  while (Pending.length > 0) {
+    const Batch = Pending.splice(0, 500)
+    await db.insert(SecurityEvents).values(Batch).catch((E) => Logger.error({ Err: E, Lost: Batch.length }, "SecurityEvents flush failed"))
+  }
+  if (Dropped > 0) { Logger.error({ Dropped }, "SecurityEvents buffer full"); Dropped = 0 }
 }
 
 setInterval(Flush, 1000)

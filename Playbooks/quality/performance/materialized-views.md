@@ -48,7 +48,7 @@
 | Base tables use `FORCE ROW LEVEL SECURITY`, refresh runs as the app role without `app.tenant_id` | The view fills with no rows or errors; refresh runs as the `BYPASSRLS` refresh role |
 | Cross-tenant: tenant A asks for tenant B's `BranchId` | Branch looked up with tenant A's id → `404`; the view is never queried without `TenantId` |
 | Date range `From > To` or longer than 24 months | `400 VALIDATION_FAILED` (default code when the project has none) |
-| Data at 100×: base table of 2B rows | Refresh no longer fits the interval; recompute only dirty months into a summary table |
+| Data at 100×: base table of 2B rows | A full refresh (~70 min at 100× of the 40 s case) no longer fits the interval; recompute only dirty `(TenantId, Month)` pairs into a summary table; reads stay on the `(TenantId, Month)` index, under 10 ms |
 | Twice / parallel: two app instances fire the refresh job at the same minute | The second `pg_try_advisory_xact_lock` returns false; one refresh runs |
 
 ## Example — Standard, Bun + Hono + Drizzle

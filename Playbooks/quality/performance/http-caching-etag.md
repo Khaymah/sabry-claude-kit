@@ -18,7 +18,7 @@
 
 - Authorization and the tenant filter run before any ETag comparison; a resource the caller can't see is `404`, never `304`.
 - Responses with user or tenant data: `Cache-Control: private, no-cache` plus `ETag`. Never `public` on a response that depends on `Authorization` or a cookie.
-- The ETag covers every input that changes the body: the collection version, language and `View` (the field set the caller may see: `full`, `basic`); the tenant comes from the session, so the tag never needs it.
+- The ETag covers every input that changes the body: the collection version, language and `View` (the field set the caller may see: `full`, `basic`); the tenant comes from the session, so the tag never needs it. `Lang` is a supported locale (`ar`, `en`) picked by middleware from `Accept-Language`, never the raw header, so request text never reaches the `ETag` header.
 - `Vary: Accept-Language, Authorization, Cookie` (each request header that changes the body); Nginx adds `Accept-Encoding` with `gzip_vary on`.
 - `304` carries the same `ETag` and `Cache-Control` and no body.
 - `If-None-Match` longer than 1 KB is ignored (full `200`); it is never parsed into a query.
@@ -46,6 +46,7 @@
 | User's role changed so cost prices are hidden | `View` goes from `full` to `basic`, the tag differs; the old tag gets `200` with the restricted body |
 | Attacker: tenant A's token, tenant B's current tag in `If-None-Match`, or B's product id | The catalog and version are always the session tenant's, so B's tag never matches; a B product id → `404`, never `304` |
 | `If-None-Match` header of 10 KB or garbage | Ignored, full `200`; the request is not rejected and nothing is logged verbatim |
+| Attacker sends an `Accept-Language` with quotes or CRLF, or an unknown locale | Middleware maps it to a supported locale (the project default when unknown); the tag stays like `"42-ar-full"`, no request text reaches any header |
 | Nginx gzips the JSON | Client sends `W/"42-ar-full"`; weak comparison matches and returns `304` |
 | Twice / parallel: catalog updated while a GET builds its body | Version read first: the client may get the new body with the old tag and simply refetch once; the reverse order would hide the update until the next change |
 | Data at 100×: catalog of 50,000 products | The tag stays O(1) from the counter row; `max`/`count` over 50,000 rows per poll is never used |
@@ -65,7 +66,7 @@ app.get("/v1/catalog", RequireAuth, async (c) => {
   const Lang = c.get("Lang")
   const View = HasPermission(c, "Products.ViewCost") ? "full" : "basic"
   const [Row] = await db.select({ Version: Tenants.CatalogVersion }).from(Tenants).where(eq(Tenants.Id, TenantId))
-  if (!Row) throw new AppError("NOT_FOUND", 404)
+  if (!Row) throw new AppError("TENANT_NOT_FOUND", 404)
   const Tag = `"${Row.Version}-${Lang}-${View}"`
   c.header("ETag", Tag)
   c.header("Cache-Control", "private, no-cache")
@@ -79,7 +80,7 @@ export async function UpdateProductPrice(TenantId: string, ProductId: string, Pr
     const [Row] = await Tx.update(Products).set({ PriceMinor, Version: sql`${Products.Version} + 1` })
       .where(and(eq(Products.TenantId, TenantId), eq(Products.Id, ProductId)))
       .returning({ Id: Products.Id })
-    if (!Row) throw new AppError("NOT_FOUND", 404)
+    if (!Row) throw new AppError("PRODUCT_NOT_FOUND", 404)
     await Tx.update(Tenants).set({ CatalogVersion: sql`${Tenants.CatalogVersion} + 1` }).where(eq(Tenants.Id, TenantId))
   })
 }

@@ -16,18 +16,18 @@
 
 ### Minimum — always, never cut
 
-- `CreditLines (TenantId, CustomerId, Product, Currency, LimitMinor, UsedMinor, HeldMinor, Status, Version)` unique `(TenantId, CustomerId, Product, Currency)`, `CHECK ("UsedMinor" >= 0 AND "HeldMinor" >= 0 AND "LimitMinor" >= 0)`. No `CHECK` of used against the limit: a lowered limit can sit below what is already used.
+- `CreditLines (TenantId, CustomerId, Product, Currency, LimitMinor, UsedMinor, HeldMinor, Status, FrozenReason, Version)` unique `(TenantId, CustomerId, Product, Currency)`, `CHECK ("UsedMinor" >= 0 AND "HeldMinor" >= 0 AND "LimitMinor" >= 0)`. No `CHECK` of used against the limit: a lowered limit can sit below what is already used.
 - Available is `GREATEST("LimitMinor" - "UsedMinor" - "HeldMinor", 0)`, computed in one function, shown and enforced the same way.
 - Drawdown: `UPDATE … SET "UsedMinor" = "UsedMinor" + $a WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Active' AND "UsedMinor" + "HeldMinor" + $a <= "LimitMinor" RETURNING`; no row is `409 CREDIT_LIMIT_EXCEEDED` (default code). Same transaction as the `Plans`/`Loans` insert.
-- Every draw is a `CreditDraws` row with unique `(TenantId, CreditLineId, IdempotencyKey)`; a replay returns the first draw and changes nothing (`backend/reliability/idempotency.md`).
-- Repayment restores `UsedMinor` by the principal allocated to it (the allocation rows of `domains/fintech/installments.md`), never by interest, fees or late charges, with a relative decrement in the payment's transaction.
-- Amounts are validated at the edge: positive integer minor units, at most the product's maximum draw → otherwise `400`.
+- Every draw is a `CreditDraws` row with unique `(TenantId, CreditLineId, IdempotencyKey)`; a replay with the same amount returns the first draw and changes nothing; the same key with a different amount is `422 IDEMPOTENCY_KEY_REUSED` (`backend/reliability/idempotency.md`).
+- Repayment restores `UsedMinor` by the principal allocated to it, never by interest, fees or late charges, with a relative decrement in the payment's transaction. The allocation rows of `domains/fintech/installments.md` carry the principal part (`PrincipalMinor` per installment, stored when the schedule is built; for an interest-free plan it equals the installment amount). This file owns the limit columns; installments only calls the draw and restore.
+- Amounts are validated at the edge: positive integer minor units, at most the product's maximum draw → otherwise `400 VALIDATION_FAILED` with `Details` on `Amount`.
 - Limit changes are `CreditLimitChanges (CreditLineId, OldMinor, NewMinor, Reason, ActorId, ScoreSnapshotId)` rows written with the update, behind `Credit.ChangeLimit` (`backend/auth/rbac.md`), audited.
 
 ### Standard — adds
 
 - Checkout authorisation is a hold: `HeldMinor` rises by the same conditional update, a `CreditHolds` row has `ExpiresAt`; capture moves the amount from held to used once (`WHERE "Status" = 'Open'`), release returns it. An expired hold captured late is `409 CREDIT_HOLD_EXPIRED`.
-- Freeze: a daily job sets `Status = 'Frozen'` for lines with an installment overdue past the owner's days, conditioned in the `UPDATE` on that overdue still existing; the payment that clears it unfreezes in its own transaction. Frozen blocks new draws only.
+- Freeze: a daily job sets `Status = 'Frozen', "FrozenReason" = 'Overdue'` for lines with an installment overdue past the owner's days, conditioned in the `UPDATE` on that overdue still existing; the payment that clears it unfreezes in its own transaction, only when `FrozenReason = 'Overdue'` (a fraud or manual freeze is lifted by staff only). Frozen blocks new draws only: a draw on it is `409 CREDIT_LINE_FROZEN`.
 - A lowered limit never claws back: the customer keeps paying the schedule; available stays 0 until used falls below the new limit.
 - A refunded purchase reduces the plan's unpaid principal by reschedule (`domains/fintech/installments.md`) and restores exactly that principal, never more than is outstanding.
 - Every approval or limit change stores the scoring inputs, model or rule version and the score that decided it, so the decision can be explained later.
@@ -44,31 +44,35 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Draw exactly equal to available | Succeeds; available is 0 |
 | Limit lowered from 20,000 to 10,000 with 15,000 used | Nothing clawed back; available 0; repaying 3,000 principal leaves available 0 (12,000 used) |
 | Repayment of 1,200 = 1,000 principal + 150 interest + 50 late fee | `UsedMinor` falls by 1,000 only |
 | Capture arrives after the hold expired | `409 CREDIT_HOLD_EXPIRED`; the merchant must authorise again |
 | Freeze job and the clearing payment run at the same moment | The freeze's `WHERE EXISTS (overdue)` re-checks in the same statement; a cleared line is not frozen |
-| Amount `0`, negative, fractional piasters or above the product maximum | `400` at the edge; nothing touches the line |
+| Amount `0`, negative, fractional piasters or above the product maximum | `400 VALIDATION_FAILED` at the edge; nothing touches the line |
+| Staff froze the line for suspected fraud; the customer then pays an installment | Principal is restored but the line stays `Frozen`: only `FrozenReason = 'Overdue'` is lifted by a payment |
 | Customer posts a `CreditLineId` of another customer or tenant | `404 CREDIT_LINE_NOT_FOUND`: the line is loaded with `TenantId` and `CustomerId` in the `WHERE` |
 | Partial refund after two installments were paid | Outstanding principal drops by the refunded principal; restoration never exceeds what was still owed |
-| Data at 100×: 2M lines, 200 draws a second | Each draw is a single-row update by primary key; the nightly check pages by line id with one grouped query per page on an index `(CreditLineId)` of draws |
+| Data at 100×: 2M lines, 200 draws a second | Each draw is a single-row update by primary key; the nightly check pages 1,000 lines at a time by line id with one grouped query per page on an index `(CreditLineId)` of draws |
 | Twice / parallel: two purchases at once that together exceed available | The conditional update admits one; the other gets `409 CREDIT_LIMIT_EXCEEDED` |
-| Twice / parallel: same checkout retried with the same key | Unique idempotency key returns the first draw; used rises once |
+| Twice / parallel: same checkout retried with the same key | The line lock makes the retry wait, then it finds and returns the first draw; used rises once. Same key with another amount: `422 IDEMPOTENCY_KEY_REUSED` |
 | Old loans from before limits existed | Migration sets `UsedMinor` from outstanding principal; lines with used above limit are listed for the owner, not silently frozen |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function DrawCredit(TenantId: string, CustomerId: string, LineId: string, Amount: bigint, Key: string) {
-  if (Amount <= 0n || Amount > MaxDrawMinor) throw new AppError("CREDIT_AMOUNT_INVALID", 400)
+  if (Amount <= 0n || Amount > MaxDrawMinor) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Amount", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
-    const [Line] = await Tx.select({ Id: CreditLines.Id }).from(CreditLines)
+    const [Line] = await Tx.select({ Id: CreditLines.Id, Status: CreditLines.Status }).from(CreditLines)
       .where(and(eq(CreditLines.Id, LineId), eq(CreditLines.TenantId, TenantId), eq(CreditLines.CustomerId, CustomerId))).for("update")
     if (!Line) throw new AppError("CREDIT_LINE_NOT_FOUND", 404)
     const [Existing] = await Tx.select().from(CreditDraws)
       .where(and(eq(CreditDraws.TenantId, TenantId), eq(CreditDraws.CreditLineId, LineId), eq(CreditDraws.IdempotencyKey, Key)))
-    if (Existing) return Existing
+    if (Existing) {
+      if (Existing.AmountMinor !== Amount) throw new AppError("IDEMPOTENCY_KEY_REUSED", 422)
+      return Existing
+    }
+    if (Line.Status === "Frozen") throw new AppError("CREDIT_LINE_FROZEN", 409)
     const Updated = await Tx.update(CreditLines)
       .set({ UsedMinor: sql`${CreditLines.UsedMinor} + ${Amount}` })
       .where(and(eq(CreditLines.Id, LineId), eq(CreditLines.TenantId, TenantId), eq(CreditLines.Status, "Active"),
@@ -83,7 +87,7 @@ export async function DrawCredit(TenantId: string, CustomerId: string, LineId: s
 export async function RestorePrincipal(Tx: TTx, TenantId: string, LineId: string, PrincipalMinor: bigint) {
   if (PrincipalMinor <= 0n) return
   await Tx.update(CreditLines)
-    .set({ UsedMinor: sql`${CreditLines.UsedMinor} - ${PrincipalMinor}`, Status: sql`CASE WHEN ${CreditLines.Status} = 'Frozen' AND NOT EXISTS (SELECT 1 FROM "Installments" I JOIN "Plans" P ON P."Id" = I."PlanId" WHERE P."CreditLineId" = ${LineId} AND P."TenantId" = ${TenantId} AND I."PaidMinor" < I."AmountMinor" AND I."DueDate" < (now() AT TIME ZONE 'Africa/Cairo')::date) THEN 'Active' ELSE ${CreditLines.Status} END` })
+    .set({ UsedMinor: sql`${CreditLines.UsedMinor} - ${PrincipalMinor}`, Status: sql`CASE WHEN ${CreditLines.Status} = 'Frozen' AND ${CreditLines.FrozenReason} = 'Overdue' AND NOT EXISTS (SELECT 1 FROM "Installments" I JOIN "Plans" P ON P."Id" = I."PlanId" WHERE P."CreditLineId" = ${LineId} AND P."TenantId" = ${TenantId} AND I."TenantId" = ${TenantId} AND I."PaidMinor" < I."AmountMinor" AND I."DueDate" < (now() AT TIME ZONE 'Africa/Cairo')::date) THEN 'Active' ELSE ${CreditLines.Status} END` })
     .where(and(eq(CreditLines.Id, LineId), eq(CreditLines.TenantId, TenantId)))
 }
 ```

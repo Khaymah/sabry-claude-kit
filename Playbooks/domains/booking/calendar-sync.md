@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `CalendarSyncs(TenantId, BookingId, ConnectionId, ExternalEventId, DesiredVersion, SyncedVersion, LastError)` unique `(TenantId, ConnectionId, BookingId)`; every booking change bumps `DesiredVersion` in its own transaction and enqueues a job; the job reads the current booking, upserts it and sets `SyncedVersion` with `WHERE "SyncedVersion" < $v`.
+- `CalendarSyncs(TenantId, BookingId, ConnectionId, ExternalEventId, DesiredVersion, SyncedVersion, LastError)` unique `(TenantId, ConnectionId, BookingId)`; every booking change bumps `DesiredVersion` in its own transaction and enqueues a job with `Enqueue(Tx, TenantId, "Calendar.Push", …, SingletonKey = ConnectionId:BookingId)` on a queue created with `policy: "stately"` (`backend/reliability/background-jobs.md`), so at most one push per booking and connection runs at a time and one more waits; the job reads the current booking, upserts it and sets `SyncedVersion` with `WHERE "SyncedVersion" < $v`. Without that policy a slow job holding version 1 can overwrite the calendar after version 2 was pushed.
 - Outlook create sends `transactionId` = booking id so a retried POST returns the same event; the returned id is stored before any further step.
 - Cancelled booking → `DELETE` the event; `404`/`410` from the provider counts as done.
 - Busy times: `freeBusy` (Google) or `getSchedule` (Graph) for the visible range, cached 5 minutes per connection, merged into `domains/booking/availability.md` as blocking intervals; the booking transaction still enforces `domains/booking/double-booking.md`.
@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Google created the event but our request timed out; the job retries | The retry uses the same event id: Google answers `409` on insert, the job switches to update and succeeds; one event exists |
-| Booking moved twice within a second | Two jobs; each reads the current booking; the stale one finds `SyncedVersion >= DesiredVersion` and does nothing; the calendar shows the final time |
+| Booking moved twice within a second | The `stately` queue keeps one push active and one queued per booking; the queued one reads the current booking after the first finishes; the calendar shows the final time, never an older one |
 | Booking at 00:30 on the night Cairo changes clock | Sent as an instant with `timeZone: "Africa/Cairo"`; the calendar shows the correct local time |
 | Staff member revokes our access in their Google account | Next call → `invalid_grant`; connection `Disconnected`; no retry storm; one reconnect notification |
 | Staff deletes the synced event in Outlook | Recorded as externally deleted; the booking stays; not recreated unless the booking changes |
@@ -51,7 +51,7 @@
 | Provider returns `429 rateLimitExceeded` | Job retries with jittered backoff; other connections keep syncing |
 | Data at 100×: 5,000 staff calendars, availability page for a branch of 40 | One free/busy request for up to 50 calendars, cached 5 minutes; no per-staff call per slot |
 | Data at 100×: a bulk reschedule of 2,000 bookings | 2,000 jobs throttled per connection (e.g. 5 at a time) and below the provider's per-user quota; the request returns at once |
-| Twice / parallel: two workers pick jobs for the same booking | Both upsert the same event id with the same data; `SyncedVersion` guard lets one record success; the result is one event |
+| Twice / parallel: two workers pick jobs for the same booking | The `stately` singleton key lets only one run; a duplicate delivery upserts the same event id and the `SyncedVersion` guard records it once; one event, never an older version written last |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

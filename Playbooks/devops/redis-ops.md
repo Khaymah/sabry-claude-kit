@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Redis restarts | Cache instance comes back empty and warms from the database; durable instance reloads its AOF; the app reconnects with backoff, no crash |
-| Durable instance hits `maxmemory` with `noeviction` | Writes fail with `OOM command not allowed`; the endpoint that enqueues returns `503` and the 80% alert fired earlier |
+| Durable instance hits `maxmemory` with `noeviction` | Writes fail with `OOM command not allowed`; the endpoint that enqueues returns `503 OVERLOADED` with `Retry-After` and the 80% alert fired earlier |
 | Attacker scans the server for 6379 | Nothing listens publicly; even locally, `default` is off and `CONFIG` is denied to the app user |
 | Tenant B requests a report id that tenant A cached | Key includes `TenantId` from the session and the ownership check runs first: `404`, never A's cached body |
 | Cache key built from user input (`report:${Query}`) | Input is validated at the edge (length ≤ 200, allowed characters) and hashed into the key; a huge or crafted string cannot create unbounded keys |
@@ -74,7 +74,7 @@ user app on #<sha256-of-password> ~app:* -@all +@read +@write +@keyspace +@strin
 ```ts
 import { RedisClient } from "bun"
 
-const Redis = new RedisClient(Config.RedisUrl)
+const Redis = new RedisClient(Config.RedisUrl, { enableOfflineQueue: false, connectionTimeout: 1000 })
 
 export async function Cached<T>(TenantId: string, Kind: string, Id: string, TtlSeconds: number, Load: () => Promise<T>): Promise<T> {
   const Key = `app:${Config.Env}:${TenantId}:${Kind}:${Id}`
@@ -91,7 +91,7 @@ export async function Cached<T>(TenantId: string, Kind: string, Id: string, TtlS
 }
 ```
 
-`Load` is the tenant-scoped query that already checked ownership; `Cached` never decides access. Generate the ACL hash with `echo -n "$Pass" | sha256sum`. Other stacks: `ioredis` takes the same commands; BullMQ requires the `noeviction` instance.
+`Load` is the tenant-scoped query that already checked ownership; `Cached` never decides access. The offline queue is off and the connect timeout is 1 s, so a Redis outage becomes a fast cache miss instead of requests queued until reconnect. For O(1) tenant invalidation pass the version in `Kind` (`report:v7`). Check your Bun version's `RedisClient` options. Generate the ACL hash with `printf %s "$Pass" | sha256sum`. Other stacks: `ioredis` takes the same commands; BullMQ requires the `noeviction` instance.
 
 ## Verify
 

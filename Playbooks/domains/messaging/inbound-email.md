@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Webhook stays under 100 ms: raw to storage, one insert, one job (`backend/reliability/background-jobs.md`); parsing, routing and attachment work happen in the job.
+- Webhook stays under 100 ms: raw to storage, one insert, one job (`backend/reliability/background-jobs.md`); parsing, routing and attachment work happen in the job. A sweeper re-enqueues `InboundEmails` still `Received` after 10 minutes, so a crash between insert and send loses nothing. At most 20 webhook bodies are buffered per instance; more → `503 OVERLOADED` with `Retry-After` and the provider retries (`quality/reliability/backpressure.md`).
 - Dedupe on `(TenantId, MessageIdHeader)`; a mail without `Message-ID` uses `sha256` of the raw MIME.
 - Auto-replies are detected by `Auto-Submitted` not `no`, `X-Autoreply`, `Precedence: bulk|auto_reply|list` or an empty `Return-Path`: stored, never reopen a thread, never answered.
 - Every outgoing mail carries our `Message-ID` and an `X-Loop` header; inbound mail carrying our `X-Loop` is dropped, so we never answer ourselves.
@@ -46,21 +46,20 @@
 | Out-of-office reply to our notification | Stored with `IsAutoReply = true`; thread not reopened, no acknowledgement sent, no loop |
 | Our own notification bounces back into the inbound address | `X-Loop` or our `Message-ID` domain detected → dropped and logged once |
 | Webhook with a bad signature | `401`; no row, no storage write, nothing logged except the provider id and reason |
-| 32 MB message, or 45 attachments, or one 15 MB attachment | `413 PAYLOAD_TOO_LARGE` from the webhook before the body is read; under the cap but over 20 attachments or over 10 MB each → those dropped and listed on the message |
+| 32 MB message | `413 PAYLOAD_TOO_LARGE` from `bodyLimit` before the body is buffered; nothing stored |
+| 25 MB message with 45 attachments, one of them 15 MB | Stored and parsed; the 15 MB file and every attachment after the first 20 accepted are dropped, their names listed on the message as "not received" |
 | Arabic subject `=?windows-1256?B?…?=` and body in `windows-1256` | Decoded to UTF-8; no mojibake; search finds the Arabic words (`domains/egypt/arabic-text-search.md`) |
 | HTML body with `<script>` and a 1×1 tracking pixel | Script removed by the sanitiser, pixel not fetched; display shows text and safe tags only |
 | Customer replies from a different address than the thread's | Attached to the thread by token but flagged "different sender"; no privileged action |
-| Data at 100×: 50k emails/day with a burst of 200/s | Webhook does storage put + insert + enqueue only; parse workers at concurrency 10 drain the queue; lookups hit unique `(TenantId, MessageIdHeader)` and `ReplyTokens(Token)` |
-| Twice / parallel: two parse jobs for the same raw email | Both may parse; the insert into `ThreadMessages` with `onConflictDoNothing` on `(TenantId, MessageIdHeader)` lets one win; attachments are linked to that row only |
+| Data at 100×: 50k emails/day with a burst of 200/s | Webhook does storage put + insert + enqueue only, at most 20 bodies in memory per instance (else `503` and the provider retries); parse workers at concurrency 10 drain the queue; lookups hit unique `(TenantId, MessageIdHeader)` and `ReplyTokens(Token)` |
+| Twice / parallel: two parse jobs for the same raw email, or a job retried after a crash mid-attachments | A new thread is keyed unique `(TenantId, OriginMessageIdHeader)`, so both jobs land on one thread; the `ThreadMessages` insert with `onConflictDoNothing` lets one win and the loser reads that row back; attachments are keyed `(MessageId, PartIndex)`, so a retry finishes the missing ones and duplicates none |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const TooLarge = (C: Context) => C.json({ Code: "PAYLOAD_TOO_LARGE" }, 413)
-
-App.post("/webhooks/inbound-email", bodyLimit({ maxSize: 30 * 1024 * 1024, onError: TooLarge }), async (C) => {
+App.post("/webhooks/inbound-email", InboundGate, bodyLimit({ maxSize: 30 * 1024 * 1024, onError: () => { throw new AppError("PAYLOAD_TOO_LARGE", 413) } }), async (C) => {
   const Raw = new Uint8Array(await C.req.arrayBuffer())
-  if (!VerifyInboundSignature(Raw, C.req.header())) return C.json({ Code: "INVALID_SIGNATURE" }, 401)
+  if (!VerifyInboundSignature(Raw, C.req.header())) throw new AppError("INVALID_SIGNATURE", 401)
   const Id = crypto.randomUUID()
   const StorageKey = `inbound/${new Date().toISOString().slice(0, 10)}/${Id}.eml`
   await Storage.put(StorageKey, Raw)
@@ -82,12 +81,16 @@ export async function ParseInbound(InboundEmailId: string) {
     FromAddress: Mail.from?.address ?? "", Body: StripQuoted(Mail.text ?? HtmlToText(Mail.html ?? "")),
     Html: SanitizeHtml(Mail.html ?? ""), IsAutoReply: IsAutoReply(Mail.headers), Verified: Route.SenderIsParticipant,
   }).onConflictDoNothing({ target: [ThreadMessages.TenantId, ThreadMessages.MessageIdHeader] }).returning({ Id: ThreadMessages.Id })
-  if (Saved) await SaveAttachments(Route.TenantId, Saved.Id, Mail.attachments.slice(0, 20).filter((A) => A.content.byteLength <= 10 * 1024 * 1024))
+  const MessageId = Saved?.Id ?? (await FindMessageByHeader(Route.TenantId, MessageIdHeader))
+  const Indexed = Mail.attachments.map((A, PartIndex) => ({ ...A, PartIndex }))
+  const Kept = Indexed.filter((A) => A.content.byteLength <= 10 * 1024 * 1024).slice(0, 20)
+  const Dropped = Indexed.filter((A) => !Kept.includes(A)).map((A) => A.filename ?? `part-${A.PartIndex}`)
+  await SaveAttachments(Route.TenantId, MessageId, Kept, Dropped)
   await MarkInbound(InboundEmailId, "Processed", Route.TenantId)
 }
 ```
 
-`bodyLimit` comes from `hono/body-limit`. `SaveAttachments` sends each file through the upload pipeline (type by bytes, scan job, `Pending` until clean). `InboundEmails` is a platform intake table: the tenant is unknown until routing, so its `TenantId` is set by `MarkInbound` and every later row is tenant-scoped. `ResolveRoute` looks up `ReplyTokens` by token and recipient domain, then our `Message-ID`s, and creates a new thread when neither matches; it never reads the subject.
+`bodyLimit` comes from `hono/body-limit`. `InboundGate` counts in-flight webhook bodies per instance and returns `503 OVERLOADED` with `Retry-After: 30` above 20. `SaveAttachments` sends each file through the upload pipeline (type by bytes, scan job, `Pending` until clean) under the deterministic key `inbound/<MessageId>/<PartIndex>` with unique `(TenantId, MessageId, PartIndex)`, and records the dropped names on the message. `InboundEmails` is a platform intake table: the tenant is unknown until routing, so its `TenantId` is set by `MarkInbound` and every later row is tenant-scoped. `ResolveRoute` looks up `ReplyTokens` by token and recipient domain, then our `Message-ID`s, and otherwise creates a thread with `onConflictDoNothing` on unique `(TenantId, OriginMessageIdHeader)` and reads it back, so parallel jobs for one email make one thread; it never reads the subject. `PostalMime.parse` (from `postal-mime`) decodes charsets; check your version's attachment `content` type (ArrayBuffer or Uint8Array) before relying on `byteLength`.
 
 Other stacks: `mailparser` (Node) or Python `email` parse the same MIME; SES writes raw mail to S3 and sends SNS, which maps to the same storage-then-job flow.
 

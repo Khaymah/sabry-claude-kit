@@ -52,7 +52,7 @@
 | `GET /exports/:Id/download` with another tenant's export id | `404`; no signed URL is generated |
 | Old rows: children created before the composite key point to another tenant's parent | Found by a join on `child.TenantId <> parent.TenantId` before the migration; the key is added `NOT VALID`, rows fixed, then `VALIDATE CONSTRAINT` |
 | Data at 100×: a request referencing 100 products in a 5M-row table | One `inArray` query on the unique `("TenantId", "Id")` index; never 100 lookups |
-| Twice / parallel: the parent is deleted while a child insert that resolved it commits | Hard delete: the foreign key rejects the insert (`23503`) → `404 REFERENCE_NOT_FOUND`. Soft delete: the resolve holds `FOR SHARE`, so the delete waits for the insert's commit and then sees the child; no orphan either way |
+| Twice / parallel: the parent is deleted while a child insert that resolved it commits | Hard delete: the foreign key rejects the insert (`23503`) → `404 REFERENCE_NOT_FOUND`. Soft delete: the resolve holds `FOR SHARE`; the delete locks the parent `FOR UPDATE` before checking for children, so it waits for the insert's commit, then sees the child and refuses or cascades; no orphan either way |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -102,7 +102,7 @@ ProductRoutes.post("/products", Require("Products.Create"), zValidator("json", C
 })
 ```
 
-`TTenantTable` is the project's type for a table with `Id`, `TenantId` and `IsDeleted`. `FOR SHARE` makes a concurrent soft delete (an `UPDATE`) wait for this transaction; a hard delete that slips in makes the insert fail with `23503`, which the project's error mapper turns into `404 REFERENCE_NOT_FOUND`.
+`TTenantTable` is the project's type for a table with `Id`, `TenantId` and `IsDeleted`. `FOR SHARE` makes a concurrent soft delete wait for this transaction, provided the delete takes `FOR UPDATE` on the parent before it counts children; a hard delete that slips in makes the insert fail with `23503`, which the project's error mapper turns into `404 REFERENCE_NOT_FOUND`.
 
 Other stacks: Prisma `connect` does not check the tenant: resolve first with `findFirst({ where: { id, tenantId } })`; Laravel `exists:categories,id` rules need `->where('tenant_id', $TenantId)`.
 

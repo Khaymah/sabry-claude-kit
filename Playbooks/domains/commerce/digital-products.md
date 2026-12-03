@@ -66,7 +66,7 @@ export async function GrantEntitlement(Tx: Tx, TenantId: string, Line: { Id: str
   const [Key] = await Tx.select({ Id: LicenseKeys.Id }).from(LicenseKeys)
     .where(and(eq(LicenseKeys.TenantId, TenantId), eq(LicenseKeys.VariantId, Line.VariantId), eq(LicenseKeys.Status, "Available")))
     .orderBy(LicenseKeys.Id).limit(1).for("update", { skipLocked: true })
-  if (!Key) return EnqueueAlert(Tx, TenantId, "KEY_POOL_EMPTY", Line.VariantId)
+  if (!Key) return Enqueue(Tx, TenantId, "Alerts.KeyPoolEmpty", { VariantId: Line.VariantId, EntitlementId: Ent.Id }, `key-pool-empty:${Line.VariantId}`)
   await Tx.update(LicenseKeys).set({ Status: "Assigned", EntitlementId: Ent.Id })
     .where(and(eq(LicenseKeys.TenantId, TenantId), eq(LicenseKeys.Id, Key.Id), eq(LicenseKeys.Status, "Available")))
   await Tx.update(Entitlements).set({ Status: "Active" }).where(and(eq(Entitlements.TenantId, TenantId), eq(Entitlements.Id, Ent.Id)))
@@ -94,7 +94,7 @@ app.get("/downloads/:Id", RequireAuth, async (C) => {
 })
 ```
 
-`GrantEntitlement` runs inside the payment-confirmation transaction. A `PendingKey` entitlement fails the `Active` guard and gets its own `409 ENTITLEMENT_PENDING`, so the buyer sees "your key is coming", not "limit reached".
+`GrantEntitlement` runs inside the payment-confirmation transaction; `Enqueue` is the outbox helper of `backend/reliability/background-jobs.md`, so the staff alert commits with the entitlement and no network call happens inside the transaction. A `PendingKey` entitlement fails the `Active` guard and gets its own `409 ENTITLEMENT_PENDING`, so the buyer sees "your key is coming", not "limit reached".
 
 Other stacks: S3 `getSignedUrl` or R2 presigned URLs with a 300-second expiry; never a bucket made public "for downloads".
 

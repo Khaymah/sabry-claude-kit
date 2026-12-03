@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - General admission: `TicketTiers (TenantId, EventId, Quota, Sold, Held)` with `CHECK ("Sold" + "Held" <= "Quota")`; take with `UPDATE … SET "Held" = "Held" + $n WHERE "Id" = $1 AND "TenantId" = $2 AND "Sold" + "Held" + $n <= "Quota" RETURNING`; no row is `409 TIER_SOLD_OUT` (default code).
-- Reserved: `EventSeats (TenantId, EventId, SeatId, Status, HoldId, HoldExpiresAt, TicketId)` primary key `(TenantId, EventId, SeatId)`. One `UPDATE` holds every requested seat where `Status = 'Available'` or `(Status = 'Held' AND HoldExpiresAt <= now)`; fewer rows back than requested rolls back and answers `409 SEATS_UNAVAILABLE` with the taken seat ids. Seat ids are passed with `inArray`.
-- Seats per request: at least 1, at most the owner's limit (default 10); duplicates removed; anything else is `400`.
+- Reserved: `EventSeats (TenantId, EventId, SeatId, Status, HoldId, HoldBuyerId, HoldExpiresAt, TicketId)` primary key `(TenantId, EventId, SeatId)`. One `UPDATE` holds every requested seat where `Status = 'Available'` or `(Status = 'Held' AND HoldExpiresAt <= now)`; fewer rows back than requested rolls back and answers `409 SEATS_UNAVAILABLE` with the taken seat ids. Seat ids are passed with `inArray`, and the rows are locked in `SeatId` order first so two overlapping selections never deadlock.
+- Seats per request: at least 1, at most the owner's limit (default 10), each id a bounded string; duplicates removed; anything else is `400 VALIDATION_FAILED` with `Details` on `SeatIds`.
 - The price, fees and tier are copied onto each ticket at sale; the event's later price edits never change sold tickets.
 - Ticket code: 128 random bits; the QR carries the code plus an HMAC so scanners reject forgeries offline; the code is stored hashed (unique `(TenantId, EventId, CodeHash)`) and never appears in URLs other than the ticket page's own token.
 - Check-in: `UPDATE "Tickets" SET "CheckedInAt" = $now, "Gate" = $g WHERE "CodeHash" = $h AND "EventId" = $e AND "TenantId" = $t AND "Status" = 'Valid' AND "CheckedInAt" IS NULL RETURNING`; no row means used, cancelled or foreign, and the scanner shows which (`409 TICKET_ALREADY_USED` with time and gate, or `404 TICKET_NOT_FOUND`).
@@ -44,12 +44,12 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two buyers pick A1+A2 and A2+A3 at the same moment | One holds both of its seats; the other gets `409 SEATS_UNAVAILABLE` listing A2; no buyer ends with half a selection |
+| Two buyers pick A1+A2 and A2+A3 (or A2+A1) at the same moment | Rows are locked in `SeatId` order, so no deadlock; one holds both of its seats; the other gets `409 SEATS_UNAVAILABLE` listing A2; no buyer ends with half a selection |
 | Hold expired and the clean-up job has not run | The hold `UPDATE` treats it as available; the job only tidies |
 | Payment succeeds after the hold expired and the seats were resold | The seats stay with the new buyer; the late payment is refunded |
 | Screenshot of one QR shown at two gates | The first scan admits; the second gets `409 TICKET_ALREADY_USED` with the first time and gate |
 | QR with an edited code | HMAC fails on the scanner; online lookup returns `404 TICKET_NOT_FOUND` |
-| Request for 50 seats or the same seat twice | `400`; duplicates are removed before counting |
+| Request for 50 seats, or the same seat twice | 50 seats: `400 VALIDATION_FAILED` on `SeatIds`. Duplicates are removed before counting, so `[A1, A1]` holds one seat |
 | Tenant B's staff scans a ticket of tenant A's event | `404 TICKET_NOT_FOUND`; `TenantId` and `EventId` are in the `WHERE` |
 | Organiser removes a sold seat from the layout | `409 SEAT_HAS_TICKET` |
 | Data at 100×: 50k-seat stadium on-sale, 5,000 requests a second | Holds are single `UPDATE`s on the `(TenantId, EventId, SeatId)` key; seat status from a 2-second cache; a virtual queue meters entry; no table locks |
@@ -60,10 +60,13 @@
 
 ```ts
 export async function HoldSeats(TenantId: string, EventId: string, SeatIds: string[], BuyerId: string, Now: Date, MaxSeats = 10) {
-  const Wanted = [...new Set(SeatIds)]
-  if (Wanted.length === 0 || Wanted.length > MaxSeats) throw new AppError("SEAT_COUNT_INVALID", 400)
+  const Wanted = [...new Set(SeatIds)].sort()
+  if (Wanted.length === 0 || Wanted.length > MaxSeats || Wanted.some((S) => S.length > 32)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "SeatIds", Code: "invalid_count" }])
   const HoldId = crypto.randomUUID()
   return db.transaction(async (Tx) => {
+    await Tx.select({ SeatId: EventSeats.SeatId }).from(EventSeats)
+      .where(and(eq(EventSeats.TenantId, TenantId), eq(EventSeats.EventId, EventId), inArray(EventSeats.SeatId, Wanted)))
+      .orderBy(EventSeats.SeatId).for("update")
     const Held = await Tx.update(EventSeats)
       .set({ Status: "Held", HoldId, HoldBuyerId: BuyerId, HoldExpiresAt: new Date(Now.getTime() + 10 * 60_000) })
       .where(and(eq(EventSeats.TenantId, TenantId), eq(EventSeats.EventId, EventId), inArray(EventSeats.SeatId, Wanted),
@@ -89,7 +92,7 @@ export async function CheckIn(TenantId: string, EventId: string, CodeHash: strin
 }
 ```
 
-Throwing inside the transaction rolls back the seats that were held, so a selection is all or nothing. Two overlapping holds serialise on the seat rows they share; the second re-evaluates the `WHERE` after the first commits and gets fewer rows. A cancelled or transferred ticket also lands in `TICKET_ALREADY_USED`'s branch; the scanner shows the stored status in that case.
+Throwing inside the transaction rolls back the seats that were held, so a selection is all or nothing. Two overlapping holds serialise on the seat rows they share, always locked in `SeatId` order; the second re-evaluates the `WHERE` after the first commits and gets fewer rows. A cancelled or transferred ticket also lands in `TICKET_ALREADY_USED`'s branch; the scanner shows the stored status in that case.
 
 ## Verify
 

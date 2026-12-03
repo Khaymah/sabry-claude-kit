@@ -18,7 +18,7 @@
 
 - The order is changed only by `UPDATE "Orders" … WHERE "TenantId" = $t AND "Id" = $id AND "Version" = $v AND "Status" IN (<editable>)` (Drizzle: `inArray`), with the editable list as a constant in code (default `Pending`, `Paid`: before the warehouse moves it to `Processing`, statuses of `domains/commerce/order-state-machine.md`); no row → re-read: wrong status → `409 ORDER_NOT_EDITABLE`, else `409 EDIT_CONFLICT` (`backend/data/concurrency.md`).
 - Customers load their order with `CustomerId` from the session in the query; another customer's or tenant's order → `404`.
-- Edit input validated at the edge: line ids belong to this order, quantities integers 0–per-line cap, at most 100 changed lines, address fields bounded → else `400 EDIT_INVALID`.
+- Edit input validated at the edge: line ids belong to this order, quantities integers 0–per-line cap, at most 100 changed lines, address fields bounded → else `400 VALIDATION_FAILED` with each failing field in `Details` (`backend/api/error-format.md`).
 - Stock moves by the difference only, through the ledger, in the same transaction (`domains/inventory/stock-ledger.md`); an increase without stock → `409 OUT_OF_STOCK` and nothing changes.
 - Existing lines keep their stored `UnitPriceMinor` and discount allocations; never reprice the whole order from today's catalog.
 
@@ -46,7 +46,7 @@
 | Customer adds an item to an order paid by card | `BalanceDueMinor` = the difference, fulfilment held; payment link created after commit; unpaid after the hold expiry → compensating edit restores lines and stock |
 | Customer removes one of two items of a paid order | Refund of that line's paid share from stored allocations, keyed `edit:<EditId>`; stock returned |
 | Removing an item drops the order below the free-shipping threshold | Shipping fee added back by the stored rule; the refund is net of it, shown before confirmation |
-| Quantity `-1`, `1.5`, a line id of another order, 1,000 changed lines | `400 EDIT_INVALID`, nothing changed |
+| Quantity `-1`, `1.5`, a line id of another order, 1,000 changed lines | `400 VALIDATION_FAILED` with `Details` per field (e.g. `Changes.0.Quantity`), nothing changed |
 | Customer edits another customer's order id or another tenant's | `404` |
 | Price of an untouched line changed in the catalog since placement | Untouched line keeps its placement price; only added lines use today's price |
 | Order placed before `Version` existed (null) | Migration sets `Version = 0`; the guard treats it like any other value |
@@ -59,7 +59,7 @@
 const EditableStatuses = ["Pending", "Paid"] as const
 
 export async function ApplyEdit(Ctx: { TenantId: string; UserId: string; Now: Date }, OrderId: string, Version: number, Changes: TLineChange[]) {
-  if (Changes.length === 0 || Changes.length > 100) throw new AppError("EDIT_INVALID", 400)
+  if (Changes.length === 0 || Changes.length > 100) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Changes", Code: "out_of_range", Params: { Min: 1, Max: 100 } }])
   const Edit = await db.transaction(async (Tx) => {
     const [Order] = await Tx.update(Orders)
       .set({ Version: sql`${Orders.Version} + 1` })
@@ -79,14 +79,14 @@ export async function ApplyEdit(Ctx: { TenantId: string; UserId: string; Now: Da
       .where(and(eq(Orders.TenantId, Ctx.TenantId), eq(Orders.Id, OrderId)))
     const [Row] = await Tx.insert(OrderEdits).values({ TenantId: Ctx.TenantId, OrderId, FromVersion: Version, Changes, OldTotalMinor: Order.TotalMinor, NewTotalMinor: Plan.Totals.TotalMinor, DeltaMinor: Plan.DeltaMinor, CreatedBy: Ctx.UserId }).returning()
     if (Plan.DeltaMinor < 0n && Order.PaidMinor > 0n) await CreateRefund(Tx, Ctx.TenantId, OrderId, -Plan.DeltaMinor, `edit:${Row.Id}`)
-    await Tx.insert(Outbox).values({ TenantId: Ctx.TenantId, Topic: "order-edit.settle", DedupeKey: `edit:${Row.Id}`, Payload: { EditId: Row.Id } })
+    await Enqueue(Tx, Ctx.TenantId, "OrderEdit.Settle", { EditId: Row.Id }, `edit:${Row.Id}`)
     return Row
   })
   return Edit
 }
 ```
 
-`PlanEdit` is pure: it throws `400 EDIT_INVALID` for line ids not on the order and keeps stored prices for untouched lines. `CreateRefund` is the one from `domains/billing/refunds.md` (payment locked, `409 REFUND_EXCEEDS_PAID` above what is left). The outbox row commits with the edit; its job creates the gateway refund or payment link after commit, so a crash cannot lose it. The route sits behind the idempotency middleware; a retry that bypasses it hits the `Version` guard and gets `409 EDIT_CONFLICT`, never a second edit. Customer routes add `CustomerId` from the session to both `WHERE` clauses.
+`PlanEdit` is pure: it throws `400 VALIDATION_FAILED` for line ids not on the order and keeps stored prices for untouched lines. `CreateRefund` is the one from `domains/billing/refunds.md` (payment locked, `409 REFUND_EXCEEDS_PAID` above what is left). `Enqueue` (`backend/reliability/background-jobs.md`) writes the `Outbox` row in the edit's transaction; its job creates the gateway refund or payment link after commit, so a crash cannot lose it. The route sits behind the idempotency middleware; a retry that bypasses it hits the `Version` guard and gets `409 EDIT_CONFLICT`, never a second edit. Customer routes add `CustomerId` from the session to both `WHERE` clauses.
 
 Other stacks: same shape; the essentials are the version-and-status guard in one `UPDATE` and the settlement after commit.
 

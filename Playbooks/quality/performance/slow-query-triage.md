@@ -48,7 +48,7 @@
 | Slow only at month end | `auto_explain` captured the plan at the time; the cause is a wider date range, capped at the edge (366 days default) |
 | `EXPLAIN ANALYZE` needed for a `DELETE` | Run inside `BEGIN; … ROLLBACK;` on a copy; nothing is deleted |
 | Logs show `parameters: $1 = 'ahmed@example.com'` | `log_parameter_max_length = 0` (and the `auto_explain` one); logs hold placeholders only |
-| Attacker sends `?search=a` on 5M customers to force scans | Minimum 3 characters → 400; trigram index; `statement_timeout` cancels anything that slips through |
+| Attacker sends `?search=a` on 5M customers to force scans | Minimum 3 characters → `400 VALIDATION_FAILED`; trigram index; `statement_timeout` cancels anything that slips through |
 | Data at 100×: plan flips from index scan to seq scan as a filter matches > ~5–10% of rows | Expected; the 100× generated copy shows it before production; partial index, covering index or a summary table |
 | Twice / parallel: 50 identical dashboard queries running at once in `pg_stat_activity` | Fixed by coalescing or caching the result (`quality/performance/cache-stampede.md`), not by a bigger server |
 | Two people "fix" the same query with overlapping indexes | `pg_indexes` checked before adding; one index per query shape (`quality/performance/indexing-strategy.md`) |

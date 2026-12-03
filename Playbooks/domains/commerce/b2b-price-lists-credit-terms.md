@@ -20,7 +20,7 @@
 - Prices are resolved at checkout from the database, like retail; the client's price is display only (`domains/commerce/cart-checkout.md`).
 - An account has one active price list at a time (`PriceListId` on the account); no "best of several lists" logic.
 - Order lines store `UnitPriceMinor`, `PriceSource` (`Contract`, `PriceList`, `Base`), `PriceListId`, `PriceListVersion`.
-- Quantities validated at the edge: integer, ≥ the variant's minimum order quantity, a multiple of its pack size, ≤ the per-line cap → else `400 QUANTITY_INVALID` with the allowed values.
+- Quantities validated at the edge: integer, ≥ the variant's minimum order quantity, a multiple of its pack size, ≤ the per-line cap, at most 200 lines with no repeated variant → else `400 VALIDATION_FAILED` with `Details: [{ Field: "Lines.0.Quantity", Code: "not_pack_multiple", Params: { PackSize: 12, Min: 24 } }]`.
 
 ### Standard — adds
 
@@ -43,7 +43,7 @@
 | Breaks at 1, 10 and 50; quantity 50 | The 50 row applies (inclusive lower bound) |
 | Contract price and a price-list break both exist for the variant | Contract price wins, `PriceSource = 'Contract'` |
 | Variant missing from the account's price list | Base price, `PriceSource = 'Base'`; never "not for sale" unless the list is marked exclusive |
-| Quantity 13 with pack size 12, or below the minimum of 24 | `400 QUANTITY_INVALID` with pack size and minimum |
+| Quantity 13 with pack size 12, or below the minimum of 24 | `400 VALIDATION_FAILED`; `Details` names the line with `Params: { PackSize: 12, Min: 24 }` |
 | Limit 100,000 EGP, open invoices 80,000, order of 25,000 on terms | `409 CREDIT_LIMIT_EXCEEDED`, available 20,000 |
 | Credit limit lowered below current exposure | Existing orders and invoices untouched; available shown as 0, never negative; new on-account orders refused until exposure falls |
 | Buyer of company A requests company B's price list or order by id | `404`; the lookup is scoped by the session's account |
@@ -55,7 +55,7 @@
 
 ```ts
 export async function ResolvePrices(Tx: Tx, TenantId: string, Account: { Id: string; PriceListId: string | null; PriceListVersion: number | null }, Lines: { VariantId: string; Quantity: number }[]) {
-  if (Lines.length > 200 || new Set(Lines.map((L) => L.VariantId)).size !== Lines.length) throw new AppError("QUANTITY_INVALID", 400)
+  if (Lines.length > 200 || new Set(Lines.map((L) => L.VariantId)).size !== Lines.length || !Lines.every((L) => IsUuid(L.VariantId) && Number.isSafeInteger(L.Quantity) && L.Quantity > 0)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "too_many_or_repeated", Params: { Max: 200 } }])
   const Ids = Lines.map((L) => L.VariantId)
   if (Ids.length === 0) return []
   const Base = await Tx.select({ VariantId: ProductVariants.Id, PriceMinor: ProductVariants.PriceMinor }).from(ProductVariants)

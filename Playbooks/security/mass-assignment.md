@@ -52,7 +52,7 @@
 | Old rows: users who became admins through the hole before the fix | Query users whose role is admin with no matching role-grant row in the audit log; the owner reviews them |
 | Data at 100×: bulk edit of 1,000 products in one request | The same per-item schema, max 1,000 items, one set-based `UPDATE` per batch (`backend/workflows/bulk-operations.md`) |
 | Twice / parallel: two PATCHes change different fields of one record | Each sets only its own fields, so neither erases the other; when the form sends `Version`, the second gets `409 EDIT_CONFLICT` |
-| Member calls the admin role route with `Role: "Admin"` while holding only `Users.ChangeRole` | `403 FORBIDDEN`: the target role has permissions the actor lacks; no row changes |
+| Member calls the admin role route with `Role: "Admin"` while holding only `Users.ChangeRole`, or demotes a user whose current role is above theirs | `403 FORBIDDEN`: the new or the current role has permissions the actor lacks; no row changes |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -60,7 +60,7 @@
 const UpdateProfileBody = z.object({
   DisplayName: z.string().trim().min(1).max(80).optional(),
   Locale: z.enum(["ar", "en"]).optional(),
-  TimeZone: z.string().max(64).optional(),
+  TimeZone: z.string().max(64).refine((Tz) => { try { new Intl.DateTimeFormat("en", { timeZone: Tz }); return true } catch { return false } }).optional(),
 }).refine((B) => Object.values(B).some((V) => V !== undefined), { message: "NOTHING_TO_UPDATE" })
 
 const ProfileColumns = { Id: Users.Id, DisplayName: Users.DisplayName, Locale: Users.Locale, TimeZone: Users.TimeZone }
@@ -90,6 +90,7 @@ AdminRoutes.patch("/users/:Id/role", Require("Users.ChangeRole"), zValidator("js
     const [Before] = await Tx.select({ Role: Users.Role }).from(Users)
       .where(and(eq(Users.Id, Id), eq(Users.TenantId, Actor.TenantId))).for("update")
     if (!Before) throw new AppError("NOT_FOUND", 404)
+    if (!(await CanGrantRole(Actor, Before.Role))) throw new AppError("FORBIDDEN", 403)
     const [After] = await Tx.update(Users)
       .set({ Role: Body.Role, PermissionsVersion: sql`${Users.PermissionsVersion} + 1` })
       .where(and(eq(Users.Id, Id), eq(Users.TenantId, Actor.TenantId)))
@@ -101,7 +102,7 @@ AdminRoutes.patch("/users/:Id/role", Require("Users.ChangeRole"), zValidator("js
 })
 ```
 
-Undefined keys in `.set()` are skipped by Drizzle, so only the fields the client sent change. A `z.uuid().parse` failure maps to `400` through the project's error handler. `Require` only checks that the actor may change roles; `CanGrantRole` checks that every permission of the target role is in the actor's own set, so nobody grants more than they hold (`backend/auth/rbac.md`).
+Undefined keys in `.set()` are skipped by Drizzle, so only the fields the client sent change. A `z.uuid().parse` failure maps to `400` through the project's error handler. `Require` only checks that the actor may change roles; `CanGrantRole` checks that every permission of a role is in the actor's own set; it runs on the new role and on the target's current role (read under the row lock), so nobody grants more than they hold or demotes someone above them (`backend/auth/rbac.md`).
 
 Other stacks: Prisma nested writes (`lines: { create: Body.Lines }`) are mass assignment one level down: map each nested item through its own schema; Laravel uses `$fillable` per model plus `$request->validated()`, never `$request->all()`.
 

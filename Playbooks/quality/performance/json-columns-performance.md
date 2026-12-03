@@ -43,7 +43,7 @@
 | Filter `"Attributes"->>'Color' = 'red'` on 2M products, no index | `Seq Scan` ~1–2 s; promoted `Color` column with `(TenantId, Color)` index → `Index Scan` under 5 ms |
 | Arbitrary attribute filters from a storefront facet panel | `@>` with a `jsonb_path_ops` GIN index plus `TenantId = $1`; `Bitmap Index Scan` in the plan |
 | Query uses `?` (key exists) on a `jsonb_path_ops` index | Index unusable → rewritten as `@>` with the expected value, or a `jsonb_ops` index if key-exists is really needed |
-| 2 MB JSON body for `Attributes` | Rejected by the body limit or the 16 KB schema cap → 400; nothing is parsed into the database |
+| 2 MB JSON body for `Attributes`, or repeated calls each adding 30 new keys | Body limit or the 16 KB schema cap → `400 VALIDATION_FAILED`; the merged-document check in the `UPDATE` (≤ 30 keys, ≤ 16 KB) rejects the call that would pass either cap |
 | Filter key `__proto__` or `Color') OR 1=1 --` | Not in the allow-list → 400; values are always bound parameters |
 | Amount `12345678901234567` stored as a JSON number | Rejected by the schema (strings only for money and ids); never round-tripped through a float |
 | Two admins edit different keys of the same product's attributes at once | Each runs `"Attributes" || $1::jsonb` in one `UPDATE`; both keys survive |
@@ -81,18 +81,19 @@ export const FindByAttribute = (TenantId: string, Key: (typeof FILTER_KEYS)[numb
 
 export async function SetAttributes(TenantId: string, ProductId: string, Changes: Record<string, string>) {
   const Valid = AttributesSchema.parse(Changes)
+  const Merged = sql`(${Products.Attributes} || ${JSON.stringify(Valid)}::jsonb)`
   const [Row] = await db.update(Products)
-    .set({
-      Attributes: sql`${Products.Attributes} || ${JSON.stringify(Valid)}::jsonb`,
-      ...("Color" in Valid ? { Color: Valid.Color } : {}),
-    })
-    .where(and(eq(Products.TenantId, TenantId), eq(Products.Id, ProductId)))
+    .set({ Attributes: Merged, ...("Color" in Valid ? { Color: Valid.Color } : {}) })
+    .where(and(eq(Products.TenantId, TenantId), eq(Products.Id, ProductId),
+      sql`(SELECT count(*) FROM jsonb_object_keys(${Merged})) <= 30 AND octet_length(${Merged}::text) <= 16384`))
     .returning({ Id: Products.Id })
-  if (!Row) throw new AppError("NOT_FOUND", 404)
+  if (Row) return
+  const Exists = await db.select({ Id: Products.Id }).from(Products).where(and(eq(Products.TenantId, TenantId), eq(Products.Id, ProductId))).limit(1)
+  throw Exists.length ? new AppError("VALIDATION_FAILED", 400, [{ Field: "Attributes", Code: "too_big", Params: { MaxKeys: 30, MaxBytes: 16384 } }]) : new AppError("PRODUCT_NOT_FOUND", 404)
 }
 ```
 
-The merged document is not re-checked against the 30-key cap here; when that cap matters, add a `CHECK (jsonb_typeof("Attributes") = 'object' AND pg_column_size("Attributes") <= 16384)` constraint. `Color` is written next to the JSON so the indexed column never drifts. `SafeKey` is the key schema from `backend/data/jsonb-columns.md`; with tenant-defined attributes, `FILTER_KEYS` becomes that tenant's `IsFilterable` definitions.
+The caps are checked on the merged document inside the same `UPDATE`, so repeated calls of 30 new keys each can't grow a document past 30 keys or 16 KB, and two parallel calls can't both pass a check made on the old value. `Color` is written next to the JSON so the indexed column never drifts. `SafeKey` is the key schema from `backend/data/jsonb-columns.md`; with tenant-defined attributes, `FILTER_KEYS` becomes that tenant's `IsFilterable` definitions.
 
 Other stacks: Prisma `Json` with `path`/`equals` filters and raw SQL for GIN; Laravel `whereJsonContains` (uses `@>` on Postgres); EF Core `ToJson()` owned types with promoted columns for filters.
 

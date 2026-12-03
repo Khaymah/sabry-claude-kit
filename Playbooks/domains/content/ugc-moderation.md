@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - A report is accepted only for content the reporter can see; another tenant's or invisible content → `404`.
-- Report reason is an enum plus optional text of at most 1,000 characters; anything else → `400`.
+- Report reason is an enum plus optional text of at most 1,000 characters; anything else → `400 VALIDATION_FAILED`.
 - Hiding sets `HiddenAt` and `HiddenReason`; the row and its history stay for audit and appeals (`backend/data/audit-log.md`).
 - Every moderation decision writes `ModerationActions(CaseId, ModeratorId, Action, Reason, CreatedAt)`; no decision without a reason code.
 - Public reads exclude hidden content and content whose author is banned, by a filter in the query, not by rewriting rows.
@@ -47,7 +47,7 @@
 | Attacker: 20 accounts created today report a legitimate post | `NewWeight` stops at 5 < 15: the post stays visible and the case is queued; once a moderator clears it, no number of reports auto-hides it again |
 | Author reports their own post | Ignored with `200`; no weight added |
 | User reports a comment from another tenant or a hidden post | `404`; nothing reveals the post exists |
-| Report reason text of 10,000 characters | `400 REASON_TOO_LONG`; no row |
+| Report note of 10,000 characters, or a reason outside the enum | `400 VALIDATION_FAILED` with `Details: [{ Field: "Note", Code: "too_big" }]`; no report, no weight |
 | Banned user has 3,000 comments | All hidden at read time by the author-status filter; nothing rewritten; unbanning restores them |
 | New account posts a WhatsApp number in its first hour | Held for review; visible to the author only; released or rejected by a moderator |
 | Author edits a post that was auto-hidden | Stays hidden; the new text is attached to the open case |

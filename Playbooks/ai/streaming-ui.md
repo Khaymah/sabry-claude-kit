@@ -22,7 +22,7 @@
 - Client disconnect aborts the upstream model call (`AbortSignal`); tokens already used are still metered (`ai/cost-limits.md`).
 - A stream that ends without `done` is never shown or stored as a complete answer: the row becomes `Interrupted` with the partial text, and the UI says so with a retry button.
 - Streamed text is rendered as text or through the safe markdown renderer of `ai/prompt-injection.md`; never `innerHTML` of raw deltas.
-- Send `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and in Nginx `proxy_buffering off` plus `proxy_read_timeout` ≥ 120 s for the stream location; send a comment heartbeat every 15 s, and raise Bun's `idleTimeout` (default 10 s, max 255) above it, or Bun closes the stream while the model is still thinking (`backend/api/realtime-sse.md`).
+- Send `Cache-Control: no-cache`, `X-Accel-Buffering: no`, and in Nginx `proxy_buffering off` plus `proxy_read_timeout` ≥ 120 s for the stream location; send a comment heartbeat every 20 s, as `backend/api/realtime-sse.md` does, and raise Bun's `idleTimeout` (default 10 s, max 255; 60 is fine) above it, or Bun closes the stream while the model is still thinking (`backend/api/realtime-sse.md`).
 
 ### Standard — adds
 
@@ -37,7 +37,7 @@
 ### Advanced — adds
 
 - Event ids on every `delta` and a short in-memory or Redis replay buffer (60 s) so a reconnect with `Last-Event-ID` continues without a gap.
-- Per-user cap on concurrent streams (default 2) → `429 STREAM_LIMIT`; per-instance cap with a clear "busy" error.
+- Per-user cap on concurrent streams (default 2) → `429 TOO_MANY_STREAMS`; per-instance cap → `503 OVERLOADED` with `Retry-After` (`quality/reliability/backpressure.md`); both slots are taken synchronously before the stream opens, so parallel requests cannot pass the count together.
 - Metrics: time to first token, stream duration, interrupted rate per model (`quality/observability/metrics.md`).
 
 ## Edge cases
@@ -49,11 +49,11 @@
 | Twice / parallel: user hits Enter twice, or sends from two tabs | Second request hits the partial unique index → `409 STREAM_ACTIVE`; one model call |
 | Attacker requests the stream or `GET /messages/:id` with another tenant's id | Tenant and user filter in the query → `404`, same as a missing id |
 | Behind Nginx or a CDN the answer arrives all at once at the end | Fixed by `X-Accel-Buffering: no` and `proxy_buffering off`; checked by a test that times the first byte |
-| Corporate proxy drops idle connections after 30 s while the model thinks | Heartbeat comment every 15 s keeps it open |
+| Corporate proxy drops idle connections after 30 s while the model thinks | Heartbeat comment every 20 s keeps it open |
 | Model stops with `refusal` | `error` event `LLM_REFUSED`; row `Failed`; partial text not presented as an answer |
 | Provider errors or the connection drops mid-stream | `error` event `STREAM_INTERRUPTED`; row `Interrupted` with the partial text and a retry button |
 | Partial markdown `` ```ts `` without a closing fence | Rendered as plain text until the fence closes; no broken layout |
-| Data at 100×: 2,000 concurrent streams on one instance | Each stream holds only its buffer (no DB connection while streaming; one write at the end); per-user cap 2; beyond the instance cap new streams get `429 STREAM_LIMIT` |
+| Data at 100×: 2,000 concurrent streams on one instance | Each stream holds only its buffer (no DB connection while streaming; one write at the end); per-user cap 2 (`429 TOO_MANY_STREAMS`); beyond the instance cap new streams get `503 OVERLOADED` with `Retry-After` |
 | Message text grows to 30,000 characters | Client appends to a text node per frame instead of re-parsing the whole markdown each delta; full parse at `done` |
 | Network drops for 5 s on mobile | Standard: the client reads the row by id; Advanced: reconnect with `Last-Event-ID` and continue |
 
@@ -85,7 +85,7 @@ App.post("/conversations/:Id/reply", RequireAuth, async (C) => {
     let Text = ""
     const Upstream = Sdk.messages.stream({ model: Env.LlmModelChat, max_tokens: 4_000, system: ChatSystemPrompt, messages: History })
     Stream.onAbort(() => Upstream.abort())
-    const Beat = setInterval(() => Stream.write(": ping\n\n"), 15_000)
+    const Beat = setInterval(() => void Stream.write(": ping\n\n").catch(() => {}), 20_000)
     await Stream.writeSSE({ event: "start", data: JSON.stringify({ MessageId: Msg.Id }) })
     try {
       Upstream.on("text", (Delta) => { Text += Delta; void Stream.writeSSE({ event: "delta", data: JSON.stringify({ T: Delta }) }) })

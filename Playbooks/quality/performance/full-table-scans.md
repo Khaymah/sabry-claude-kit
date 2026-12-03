@@ -50,7 +50,7 @@
 | `NOT IN (SELECT "OrderId" FROM "Refunds")` where one `OrderId` is `NULL` | Returns no rows and scans; `NOT EXISTS` returns the right rows with an anti-join |
 | Cross-tenant: tenant A passes tenant B's `BranchId` | Branch lookup with tenant A's id finds nothing → `404`; the report never runs |
 | Query passes the 15 s timeout | Cancelled by Postgres (`57014`) → `503 REPORT_TIMEOUT`; the screen suggests a narrower range |
-| Data at 100×: 300M stock movements, report by month | BRIN on `CreatedAt` (a few MB) with the tenant filter, or monthly partitions; plan checked on a 100× seed |
+| Data at 100×: 300M stock movements, report by month | B-tree `(TenantId, CreatedAt)` reads only that tenant's month; monthly partitions prune the other months; BRIN on `CreatedAt` (a few MB) only for cross-tenant scans; plan checked on a 100× seed |
 | Twice / parallel: the owner clicks "Run" five times | The same key is cached for 60 s and coalesced in flight; one query runs |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -64,7 +64,7 @@ export const SalesReportQuery = z.object({ From: Day, To: Day, BranchId: z.strin
 export async function SalesByDay(TenantId: string, Zone: string, Q: z.infer<typeof SalesReportQuery>) {
   if (Q.BranchId) {
     const Branch = await db.query.Branches.findFirst({ columns: { Id: true }, where: and(eq(Branches.TenantId, TenantId), eq(Branches.Id, Q.BranchId)) })
-    if (!Branch) throw new AppError("NOT_FOUND", 404)
+    if (!Branch) throw new AppError("BRANCH_NOT_FOUND", 404)
   }
   const { Start } = DayBounds(Q.From, Zone)
   const { End } = DayBounds(Q.To, Zone)
@@ -87,7 +87,7 @@ export async function SalesByDay(TenantId: string, Zone: string, Q: z.infer<type
 }
 ```
 
-Functions in `SELECT` and `GROUP BY` are fine; only the `WHERE` must leave `PaidAt` bare. An index `(TenantId, Status, PaidAt)` serves it. `PgCode` reads `code` from the driver error or its `cause` (Drizzle wraps driver errors). `Zone` comes from the tenant row, not the request. `DayBounds` is the helper from `backend/data/time-zones.md`: Postgres turns each local midnight into an instant with the time zone database, so DST days are 23 or 25 hours.
+Functions in `SELECT` and `GROUP BY` are fine; only the `WHERE` must leave `PaidAt` bare. An index `(TenantId, Status, PaidAt)` serves it. `PgCode` reads `code` from the driver error or its `cause` (Drizzle wraps driver errors). `Zone` comes from the tenant row, not the request. The route wraps the call in `Cached` from `quality/performance/cache-stampede.md` with the key `v1:t:<TenantId>:sales:<From>:<To>:<BranchId>` and a 60 s fresh time, so repeated clicks share one query. `DayBounds` is the helper from `backend/data/time-zones.md`: Postgres turns each local midnight into an instant with the time zone database, so DST days are 23 or 25 hours.
 
 Other stacks: Prisma `gte`/`lt` on the column with the range computed by a time zone library (`date-fns-tz` `fromZonedTime`); Laravel `whereBetween` with Carbon local midnights converted to UTC (never `whereDate`, which wraps the column).
 
