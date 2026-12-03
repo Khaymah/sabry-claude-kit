@@ -42,6 +42,8 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 | Stock, seats, coupons, anything two users can grab at once | `data/concurrency.md` | ✅ |
 | Who changed what, history, audit log | `data/audit-log.md` | ✅ |
 | One request changes many rows: order or invoice lines, stocktake, bulk edits | `data/batch-edits.md` | ✅ |
+| Product or category names in Arabic and English, fallback, search and sort per language | `data/i18n-content.md` | ✅ |
+| Category trees or org charts: move a subtree, prevent loops, depth limits | `data/hierarchies-trees.md` | ✅ |
 
 ## Reliability
 
@@ -52,6 +54,9 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 | Calling a third-party API | `reliability/outbound-calls.md` | ✅ |
 | Abuse limits, brute force, quotas | `reliability/rate-limit.md` | ✅ |
 | Caching reads, Redis, invalidation | `reliability/caching.md` | ✅ |
+| We send webhooks to customers' systems: signing, retries, a customer endpoint that keeps failing | `reliability/webhooks-outgoing.md` | ✅ |
+| Warn the tenant at 80% of their plan, allow a little burst, storage quota during uploads | `reliability/quotas-soft-limits.md` | ✅ |
+| Jobs that keep failing: dead letters, poison messages, replay after a fix | `reliability/retries-dead-letters.md` | ✅ |
 
 ## Files
 
@@ -59,3 +64,30 @@ Read first for any schema or query work: `Stacks/Database.md`. Default stack con
 |---|---|---|
 | User uploads: images, documents, avatars | `files/uploads.md` | ✅ |
 | CSV / Excel import and export | `files/import-export.md` | ✅ |
+| Serving private files and download links: short-lived URLs, tenant paths, links in emails | `files/signed-urls-storage.md` | ✅ |
+| Same import file uploaded twice, import crashed halfway, keep the valid rows or none, revert | `files/idempotent-imports.md` | ✅ |
+| Invoices or reports as PDF with Arabic RTL text, fonts, generated in the background | `files/pdf-generation.md` | ✅ |
+
+## Workflows
+
+| Situation | File | Status |
+|---|---|---|
+| An action needs manager approval above an amount, several levels, an approver on leave delegates | `workflows/approvals.md` | ✅ |
+| Statuses on tickets, requests or contracts: allowed transitions, history, auto-expiry | `workflows/state-machines.md` | ✅ |
+| Select many rows and archive, delete or assign them; some fail; "select all 12,000" | `workflows/bulk-operations.md` | ✅ |
+| Daily or monthly job at a Cairo time, missed while the server was down, ran twice, overlaps itself | `workflows/scheduled-jobs.md` | ✅ |
+| Comments with @mentions, notifying mentioned users, edits, deleted users | `workflows/comments-mentions.md` | ✅ |
+| Multi-step form saved as a draft, autosave, the same draft open in two tabs | `workflows/drafts-autosave.md` | ✅ |
+| Notification settings screen: per type and channel, mandatory messages, unsubscribe link | `workflows/notification-preferences.md` | ✅ |
+
+## Reporting
+
+| Situation | File | Status |
+|---|---|---|
+| A report or KPI shows a different number than another screen, or the total doesn't match the rows | `reporting/report-definitions.md` | ✅ |
+| Send yesterday's sales report every morning; daily, weekly or monthly report emails | `reporting/scheduled-reports.md` | ✅ |
+| Dashboard tiles are slow or stale; sales today and this month; "vs last week" | `reporting/dashboards-kpis.md` | ✅ |
+| Export hundreds of thousands of rows to Excel or CSV; export timeouts; who can download | `reporting/large-exports.md` | ✅ |
+| Retention by month, cohorts, churn, LTV, numbers changing after late orders | `reporting/cohorts-metrics.md` | ✅ |
+| Branch managers see only their numbers; hide cost or salary; totals that reveal hidden values | `reporting/report-permissions.md` | ✅ |
+| Move reports to a replica or warehouse; replica lag; sync for BI tools | `reporting/read-replicas-warehouse.md` | ✅ |

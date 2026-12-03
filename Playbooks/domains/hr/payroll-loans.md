@@ -1,0 +1,94 @@
+# Payroll loans and salary advances
+
+- **Situation:** سلفة, salary advance, employee loan repaid by monthly deduction from salary, installment deducted on the payslip, early settlement, skip a month, employee leaves with a loan outstanding, "القسط اتخصم مرتين".
+- **Skip when:** the loan is a consumer installment plan for customers (`domains/fintech/installments.md`), or advances are paid and recovered entirely outside payroll.
+- **Decision:** an advance or loan is a `PayrollLoans` row with a schedule of `LoanInstallments` generated once at approval (the scheduling rules of `domains/fintech/installments.md` apply); each payroll run deducts the due installments as payslip lines linked to the installment, capped by a maximum share of the month's pay from policy, and an installment counts as recovered only when its run is locked. Early settlement, skips and postponements are new rows, never edits. The deduction cap reflects a legal limit on wage deductions in Egyptian labour law; it is a configurable value with an effective date, not a constant.
+
+## Levels
+
+| Level | Pick when |
+|---|---|
+| Minimum | One-off salary advances recovered in the same or next month |
+| Standard | Multi-month loans, deduction cap, skips, early settlement, recovery at termination |
+| Advanced | Several concurrent loans with priority, interest or fees, loan limits by grade or salary multiple |
+
+## Rules
+
+### Minimum — always, never cut
+
+- `PayrollLoans (TenantId, EmployeeId, PrincipalMinor, Currency, Status, ApprovedBy, DisbursedAt)` and `LoanInstallments (LoanId, Number, DuePeriod, AmountMinor, RecoveredMinor, Status)`, unique `(LoanId, Number)`, `CHECK ("RecoveredMinor" BETWEEN 0 AND "AmountMinor")`. Schedule sums exactly to the principal (`backend/data/money.md`).
+- Approval by a role other than the requester, recorded in the audit log; the employee cannot approve their own loan.
+- A payslip deduction line references `LoanInstallmentId`; the installment's `RecoveredMinor` moves only in the transaction that locks the run (`domains/hr/payroll-runs.md`). In a `Draft` or `Calculated` run the deduction is tentative and recalculation recreates it identically.
+- Disbursement is recorded once (`DisbursedAt`, method, reference); a disbursement through payroll is a non-taxable earning line by default, or a payment outside payroll; the owner states which.
+- Every query is tenant-filtered; employees see only their own loans.
+
+### Standard — adds
+
+- Deduction cap: the total of loan deductions in a month is at most `MaxDeductionBps` of the base the policy names (net or gross); the excess of the due installment becomes a `Postponed` remainder row due next period, never dropped.
+- A skip approved for a month moves that installment to the end of the schedule as a new row; the original is marked `Skipped` with the approval reference.
+- Early settlement: a payment (cash, transfer or a payroll line) is allocated to the remaining installments oldest first under a lock on the loan's installments; the loan becomes `Settled` when all are recovered.
+- A new loan while one is active is either blocked (partial unique index on `(EmployeeId) WHERE "Status" = 'Active'`) or allowed by policy with recovery oldest loan first.
+- At termination the remaining balance is a deduction in the final settlement (`domains/hr/end-of-service.md`); whatever the settlement cannot cover becomes an employee receivable record, not a negative payslip.
+- Limits (maximum principal as a salary multiple, maximum term) are policy rows with effective dates.
+
+### Advanced — adds
+
+- Interest or admin fees follow `domains/fintech/installments.md` Advanced; check with the owner whether charging interest to employees is allowed for them before building it.
+- Priority between loan types (advance before loan) is a policy order, applied identically in every run.
+
+## Edge cases
+
+| Case | Expected behaviour |
+|---|---|
+| 10,000 EGP over 3 months | 3,333.33, 3,333.33, 3,333.34 (remainder on the named installment) |
+| Installment 3,000 due, cap allows 2,000 this month | Deduct 2,000; a postponed row of 1,000 due next period |
+| Employee on unpaid leave all month, net zero | Nothing deducted; the installment postponed by rule, not deducted into a negative net |
+| Run recalculated three times before approval | One tentative deduction per installment each time; `RecoveredMinor` unchanged until lock |
+| Early settlement requested while the month's run is `Approved` with an installment on it | `409` until the run is locked, or settle only the installments not on that run |
+| Employee resigns with 5,000 outstanding, final settlement nets 3,000 | Settlement deducts 3,000; a receivable of 2,000 is recorded; no negative payslip |
+| Loan approved after the month's run was calculated | Run becomes stale; the first installment appears after recalculation, or next month per the due period |
+| Loan of another tenant's employee by id | `404` |
+| Data at 100×: thousands of active loans | Payroll loads due installments for the run's employees in one query on `(TenantId, DuePeriod, Status)` |
+| Twice / parallel: the lock transaction retried after a timeout | Recovery is stamped with the run id; an installment already recovered by that run is skipped |
+| Twice / parallel: two clicks on "settle loan" | Idempotency key on the request (`backend/reliability/idempotency.md`) plus conditional update `WHERE "Status" = 'Active'`: one settlement |
+
+## Example — Standard, Bun + Hono + Drizzle
+
+```ts
+export function PlanDeductions(Due: { InstallmentId: string; OpenMinor: bigint }[], CapMinor: bigint) {
+  let Left = CapMinor
+  return Due.map((D) => {
+    const Take = D.OpenMinor < Left ? D.OpenMinor : Left
+    Left -= Take
+    return { InstallmentId: D.InstallmentId, DeductMinor: Take, PostponeMinor: D.OpenMinor - Take }
+  })
+}
+
+export async function RecoverOnLock(Tx: TTx, RunId: string, Lines: { InstallmentId: string; AmountMinor: bigint }[]) {
+  for (const L of Lines) {
+    await Tx.update(LoanInstallments)
+      .set({ RecoveredMinor: sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor}`, RecoveredByRunId: RunId })
+      .where(and(eq(LoanInstallments.Id, L.InstallmentId), isNull(LoanInstallments.RecoveredByRunId),
+        sql`${LoanInstallments.RecoveredMinor} + ${L.AmountMinor} <= ${LoanInstallments.AmountMinor}`))
+  }
+}
+```
+
+`RecoverOnLock` runs inside the run's lock transaction; `RecoveredByRunId` makes a retry a no-op. Postponed remainders are inserted as new installment rows by the same transaction.
+
+## Verify
+
+- [ ] `[M]` Recalculating a draft run twice never changes `RecoveredMinor`.
+- [ ] `[M]` A schedule always sums to the principal.
+- [ ] `[S]` With a cap below the due installment, the remainder appears as a new row due next period.
+- [ ] `[S]` A termination with a loan outstanding produces a deduction and, if short, a receivable.
+
+## Pitfalls
+
+- **Marking installments paid at calculation time** → recalculation deducts twice → recover only on lock.
+- **Deducting the full installment regardless of pay** → negative or illegal net → cap from policy, postpone the rest.
+- **Editing the schedule to skip a month** → history lost → new rows with approval references.
+
+## Related
+
+`domains/fintech/installments.md` · `domains/hr/payroll-runs.md` · `domains/hr/payslips.md` · `domains/hr/end-of-service.md` · `backend/data/money.md` · `backend/reliability/idempotency.md`

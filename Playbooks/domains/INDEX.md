@@ -70,3 +70,157 @@ Pick 1–3 files whose situation matches the task. Paths in this table are relat
 | SMS to Egyptian numbers, E.164, cost and segments, sender name, rate limits | `messaging/sms.md` |
 | WhatsApp Business API, approved templates, 24-hour window, inbound webhook and media | `messaging/whatsapp.md` |
 | Mobile push (FCM/APNs), device tokens, invalid-token cleanup, deep links, silent push | `messaging/push.md` |
+
+## Accounting
+
+| Situation | File |
+|---|---|
+| Account tree, header vs posting accounts, rename or deactivate an account that has postings | `accounting/chart-of-accounts.md` |
+| Manual or generated journal entries, unbalanced entry, fix a posted entry by reversal, a piastre of rounding | `accounting/journal-entries.md` |
+| Invoices, payments and bills must post to the books once, account statement, balance per month | `accounting/general-ledger.md` |
+| Close or lock a month, reopen it with an audit trail, a late document dated in a closed month | `accounting/period-close.md` |
+| Trial balance, P&L, balance sheet that must stay right after reversals and reopened months | `accounting/trial-balance-reports.md` |
+| Invoices or bills in USD/EUR with EGP books, rate per document, FX gain on payment | `accounting/multi-currency.md` |
+| Month-end revaluation of foreign balances, unrealised FX, reversal next month | `accounting/fx-revaluation.md` |
+| Submitting invoices to the Egyptian Tax Authority, signing, invalid or rejected documents, resubmission, timeouts | `accounting/e-invoice-egypt.md` |
+| POS e-receipts for walk-in customers, offline cashier, receipt numbering per device | `accounting/e-receipt-egypt.md` |
+| Credit note against an invoice, partial credit, never more than the invoice, VAT and report effect | `accounting/credit-notes.md` |
+| Customer open invoices, partial payments, allocating payments and credits, aging report | `accounting/accounts-receivable.md` |
+| Supplier bills, approval, payment runs, the same bill entered or paid twice | `accounting/accounts-payable.md` |
+| Import a bank statement, match it to the books, unmatched lines, a line matched twice | `accounting/bank-reconciliation.md` |
+| Asset register, monthly depreciation, asset bought mid-month, sale or scrap of an asset | `accounting/fixed-assets.md` |
+| Withholding tax on supplier payments, rates and thresholds, exemptions, certificates | `accounting/withholding-tax-egypt.md` |
+
+## HR and payroll
+
+| Situation | File |
+|---|---|
+| Fingerprint or mobile check-in, night shifts crossing midnight, missing punches, late and early rules | `hr/attendance-shifts.md` |
+| Leave requests and balances, accrual, carry-over, half days, overlapping requests, retroactive policy changes | `hr/leave-balances.md` |
+| Overtime hours, rates and caps, approval, work on rest days or holidays | `hr/overtime.md` |
+| Monthly payroll: calculate, approve, lock, recalculate, corrections after lock | `hr/payroll-runs.md` |
+| Payslip lines, rounding, totals that add up, Arabic PDF, re-issue | `hr/payslips.md` |
+| Egyptian social insurance shares and insurable-wage limits that change every year | `hr/social-insurance-egypt.md` |
+| Egyptian salary income tax brackets, exemption, mid-year table change, bonus month | `hr/income-tax-egypt.md` |
+| Salary advances and employee loans deducted from pay, early settlement | `hr/payroll-loans.md` |
+| Resignation or termination: final settlement, unused leave, pro-rata last month | `hr/end-of-service.md` |
+| Job applicants, pipeline stages, duplicate candidates, offer approvals, hiring | `hr/recruitment-pipeline.md` |
+| Employee documents with expiry reminders and restricted access | `hr/employee-documents.md` |
+
+## Egypt essentials (national ID, phones, addresses, Arabic text)
+
+| Situation | File |
+|---|---|
+| 14-digit Egyptian national ID: validate, get birth date, gender and governorate, store and mask | `egypt/national-id.md` |
+| Egyptian phone numbers: one format, duplicates, landlines, OTP target, changing the number | `egypt/phone-numbers.md` |
+| Governorate and city pickers, Arabic and English names, landmarks, importing free-text addresses | `egypt/addresses-governorates.md` |
+| "أحمد" vs "احمد" duplicates: full Arabic normalisation for search and unique names | `egypt/arabic-text-search.md` |
+
+## Clinics and healthcare
+
+| Situation | File |
+|---|---|
+| Doctor slots, walk-ins, queue numbers, extra patients beyond the slots, no-shows | `healthcare/clinic-appointments.md` |
+| Doctor weekly hours, several branches, rooms, vacations with booked patients, hours changing from a date | `healthcare/doctor-schedules.md` |
+| Who can read a patient file, logging every open, correcting a signed note, deletion requests on medical records | `healthcare/patient-records.md` |
+| Prescription drug lines, dose and unit, changing after printing, reprints | `healthcare/prescriptions.md` |
+| Bill for a visit: services, session packages, discounts with limits, partial payment, cancel after paying | `healthcare/visit-billing.md` |
+| Insurance coverage %, caps, pre-approval, rejected claim and resubmission, patient share | `healthcare/insurance-claims.md` |
+| Lab orders, results with units and normal ranges, high/low flags, amended results | `healthcare/lab-results.md` |
+| Clinic pharmacy dispensing against a prescription, boxes vs tablets, procedure consumables, controlled drugs | `healthcare/medical-inventory.md` |
+| Signed consent forms, form versions, guardian signing, withdrawal of consent | `healthcare/consent-forms.md` |
+
+## Education
+
+| Situation | File |
+|---|---|
+| Course or class enrollment, seat limit, waitlist, two students for the last seat | `education/enrollment.md` |
+| School fees, installments, sibling discount, late fees, refund on withdrawal | `education/fees-installments.md` |
+| Grade weights, rounding, letter grades, draft vs published, re-grading | `education/grading.md` |
+| Attendance per session, late, excused, parent absence alerts, term percentage | `education/attendance.md` |
+| School timetable, teacher or room clash, mid-term changes, substitutes, holidays | `education/timetables.md` |
+| Timed online exam, server timer, auto-save, disconnects, attempts, auto-submit | `education/exams-online.md` |
+| Parents with several children, access only to their own child, custody restrictions | `education/parent-portal.md` |
+| Issuing certificates, public verification code, reissue, revocation | `education/certificates.md` |
+
+## Real estate
+
+| Situation | File |
+|---|---|
+| Two agents held the same unit, unit status hold/reserved/sold, price lists per phase, availability grid | `real-estate/units-inventory.md` |
+| Off-plan payment plan: down payment, quarterly installments over years, post-dated cheques, rescheduling, late penalties | `real-estate/payment-plans.md` |
+| Sale contract versions, signed contract locked, addendum, ownership transfer, cancellation and refund | `real-estate/contracts.md` |
+| Leases, monthly rent, partial payments, advance payments, renewals with increase, security deposit | `real-estate/rent-collection.md` |
+| Broker or agent commission, split between parties, paid as the buyer pays, clawback on cancellation | `real-estate/broker-commissions.md` |
+| Residents' maintenance tickets, technician assignment, SLA timers, who pays (warranty, owner, renter) | `real-estate/maintenance-requests.md` |
+| Property portal listings: moderation, edits after publishing, price history, duplicate listings, expiry | `real-estate/property-listings.md` |
+| Unit handover inspection, snag list, contractor fixes, buyer sign-off, warranty start | `real-estate/handover-snagging.md` |
+
+## Restaurants and POS
+
+| Situation | File |
+|---|---|
+| Restaurant POS open checks per table, edit, split the bill, merge or move tables, close with mixed tenders | `restaurants/pos-orders.md` |
+| Menu modifiers and add-ons, required choices, combos, branch or happy-hour prices, price at order time | `restaurants/menu-modifiers.md` |
+| Sending items to kitchen stations, kitchen printers or KDS, re-fire, item voided after it was sent | `restaurants/kitchen-tickets.md` |
+| Cashier shifts, opening float, pay-ins and pay-outs, blind close, over/short, Z report | `restaurants/cash-drawer-shifts.md` |
+| POS voids and refunds, manager approval, refunds after the shift closed, effect on reports | `restaurants/voids-refunds.md` |
+| POS must work without internet, sync later, duplicate orders after sync, offline conflicts | `restaurants/offline-pos.md` |
+| Restaurant table booking, party size and table fit, joined tables, no-shows, Ramadan slots | `restaurants/table-reservations.md` |
+| Recipe ingredient consumption per sale, modifiers' ingredients, waste, food cost, stock per branch | `restaurants/recipes-stock.md` |
+| Receipt numbering per branch, reprints, Arabic on thermal ESC/POS printers, e-receipt | `restaurants/receipts.md` |
+
+## Logistics and delivery
+
+| Situation | File |
+|---|---|
+| Assigning orders or deliveries to our own drivers, dispatcher board, "two dispatchers assigned the same order", reassign to another driver, auto-assign the nearest driver, driver accepts or rejects a job | `logistics/delivery-assignment.md` |
+| Delivery status history, driver app sends status updates (picked up, arrived, delivered, failed), events arrive late or out of order, offline driver app syncing later, "the order went back to in transit", final states, customer tracking page | `logistics/tracking-status.md` |
+| Proving a parcel was delivered: OTP code the customer tells the driver, photo of the parcel at the door, signature on the phone, delivered to someone else (guard, neighbour), failed delivery attempts, "customer says he never received it" | `logistics/proof-of-delivery.md` |
+| Delivery price by area or district (not only governorate), distance tiers ("first 5 km 30 EGP, then 5 per km"), weight and size surcharges, express, night or Friday surcharge, COD fee, price quoted when the customer books, "the price changed after I ordered" | `logistics/zones-pricing.md` |
+| Our own drivers collect cash on delivery, cash in the driver's hand, end-of-day handover to the hub cashier, driver short or over, partial collection, cash limit per driver, "السواق معاه كام", driver deposits to the bank or a wallet | `logistics/cod-settlement.md` |
+| Pick lists for orders, pickers scanning barcodes, picked less than ordered (short pick), wrong item scanned, bin locations, wave or batch picking, packing station, "the system says it is in bin A3 but it is empty" | `logistics/warehouse-picking.md` |
+| Driver profiles and documents (national ID, driving licence, vehicle licence, criminal record certificate), expiry dates, shifts, driver goes online or offline, availability for jobs, vehicles assigned to drivers, "a driver with an expired licence is still taking orders" | `logistics/fleet-drivers.md` |
+| Picking up returns from the customer, failed-delivery parcels coming back to the hub, inspection at the warehouse, grading (resellable, refurbish, damaged), restock or write-off, return to the vendor, "the return arrived but stock didn't change" | `logistics/reverse-logistics.md` |
+| Creating shipments and printing labels (AWB) with third-party carriers (Bosta, Aramex, Mylerz, J&T, DHL), label creation failed or timed out, retrying without creating two shipments, cancelling a label, several carriers behind one interface, tracking webhooks or polling per carrier | `logistics/carrier-labels.md` |
+
+## Marketplaces
+
+| Situation | File |
+|---|---|
+| A marketplace where one cart holds products from several vendors, one payment for the whole cart, a sub-order per vendor that each vendor ships on its own, a vendor cancels its part, partial cancellation and refunds, shipping fee per vendor, "the vendor sees other vendors' items" | `marketplace/multi-vendor-orders.md` |
+| The platform takes a percentage or a fixed fee from each sale: rate per category, special rate per vendor, promotional rates for a period, commission on discounted prices, on shipping or not, what happens to commission on refunds and cancellations, VAT on the commission, "the vendor statement doesn't match" | `marketplace/commissions.md` |
+| Paying marketplace vendors their earnings: when a sale becomes payable (after delivery plus a holding period), weekly payout runs, commission and fees deducted, refunds after payout making the vendor balance negative, payout holds during disputes, vendor statement | `marketplace/vendor-payouts.md` |
+| Sellers sign up to the marketplace, submit commercial register, tax card, national ID, bank details, store info; admins review, request changes, approve or reject; documents expire; "a vendor sold before being approved", vendor changes legal details after approval | `marketplace/vendor-onboarding.md` |
+| Vendors submit products or listings that need review before going live, a moderation queue, banned items and words, rejection reasons, the vendor edits an approved listing (price, title, photos), reports from customers, "the vendor changed the photos after approval" | `marketplace/listing-moderation.md` |
+| Customers rate and review products or vendors, "verified purchase" badge, one review per order item, edit or delete a review, average rating and count on the product page, fake reviews, vendor replies, rating recalculated after removal, "the average is wrong" | `marketplace/reviews-ratings.md` |
+| A buyer opens a dispute against a vendor (item not received, not as described, damaged, wrong item), both sides upload evidence, deadlines to respond, platform decides, refund full or partial, vendor payout held meanwhile, escalation, card chargebacks from the bank | `marketplace/disputes.md` |
+| Ordering marketplace search results: text relevance plus business rules (in stock first, vendor quality, rating, sales), sponsored or promoted listings, Arabic and Franco-Arabic queries ("ايفون", "iphone", "موبايل" vs "تليفون"), "why is this product first", "out-of-stock products at the top", "ads look like normal results" | `marketplace/search-ranking.md` |
+
+## CRM and sales
+
+| Situation | File |
+|---|---|
+| Leads moving through stages, round-robin to reps, reassignment, "how long in each stage" | `crm/leads-pipeline.md` |
+| The same customer twice, matching by phone or email, merging contacts without losing history | `crm/contacts-dedup.md` |
+| Calls, notes, meetings and messages in a contact's timeline, ordering, editing notes | `crm/activities-timeline.md` |
+| Price quotes with versions, discount above a limit needs approval, expiry, convert to order | `crm/quotes-approvals.md` |
+| Follow-up reminders, overdue tasks, daily agenda, reps in different time zones | `crm/follow-ups.md` |
+| Monthly targets per rep or team, who gets credit, refunds after close, target changed mid-month | `crm/sales-targets.md` |
+| Customer segments by rules, recalculation, segments with hundreds of thousands of members | `crm/customer-segments.md` |
+| Marketing email campaigns to a segment, unsubscribe, sending in batches, a send that crashed half-way | `crm/email-campaigns.md` |
+
+## SaaS
+
+| Situation | File |
+|---|---|
+| Limits per plan, blocking creates at the limit, downgrade while over the limit | `saas/plans-limits.md` |
+| Usage-based billing, metered events, late or duplicate events, monthly totals | `saas/usage-metering.md` |
+| Turn a feature on for some tenants, gradual rollout, kill switch, cleaning up old flags | `saas/feature-flags.md` |
+| Free trial start and end, conversion to paid, extending a trial, repeat-trial abuse | `saas/trials.md` |
+| Seats per plan, invite when seats are full, buying or removing seats, free roles | `saas/seats-licensing.md` |
+| New company signup, default data, setup wizard, half-finished setup, subdomain choice | `saas/tenant-onboarding.md` |
+| A client wants all their data exported, large tenants, private download | `saas/tenant-data-export.md` |
+| Internal back office for our staff, audited actions, approvals, safe "login as" | `saas/admin-console.md` |
+| Each client's logo, colours and own domain, subdomains, branded emails | `saas/white-label.md` |
+| Client cancels, grace period, reactivation, deleting the tenant's data for good | `saas/tenant-offboarding.md` |

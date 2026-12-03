@@ -72,6 +72,8 @@ Design-time questions for each quality stay in `Quality-Gate.md`; these files ar
 | End-to-end and browser tests | `testability/e2e.md` | ✅ |
 | Races, double spending, parallel requests | `testability/concurrency-tests.md` | ✅ |
 | Fixtures, factories, seeds | `testability/test-data.md` | ✅ |
+| Will this API change break the app or partners; OpenAPI drift; provider payload formats | `testability/contract-tests.md` | ✅ |
+| Can the server handle launch or sale traffic; k6; performance budgets | `testability/load-tests.md` | ✅ |
 
 ## Cost
 

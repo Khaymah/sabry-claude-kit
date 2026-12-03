@@ -1,0 +1,117 @@
+# Offline sync for mobile apps
+
+- **Situation:** the app must work without internet (field sales, delivery drivers, POS in a shop with weak signal), "save now, sync later", local queue of changes, two devices editing the same record, "the order was sent twice after the connection came back".
+- **Skip when:** the app only reads cached data offline (TanStack Query persistence, `frontend/data-fetching.md`) or queues a few web edits (`frontend/optimistic-ui.md` Advanced).
+- **Decision:** the app writes to a local database and an outbox of mutations, each carrying a device-generated record id (UUIDv7) and a `MutationId` used as the idempotency key; the server applies each mutation once, decides conflicts by data type (version check for human-edited records, server-authoritative for stock and money, append-only for events), and devices pull changes after a server sequence cursor, never by device clock.
+
+## Levels
+
+| Level | Pick when |
+|---|---|
+| Minimum | Create-only offline (new orders, visits, notes), pull of reference data |
+| Standard | Offline edits, multi-device users, deletes, conflicts, production |
+| Advanced | Long offline periods, background sync, collaborative editing, encrypted local store |
+
+## Rules
+
+### Minimum — always, never cut
+
+- New records get a UUIDv7 on the device; the server validates the format and inserts with `ON CONFLICT ("Id") DO NOTHING`, then checks the existing row belongs to the same tenant and user, otherwise `409` (never overwrite).
+- Every queued mutation has a `MutationId` (UUID) generated once when queued and reused on every retry; the server claims it in `ProcessedMutations` unique on `(TenantId, MutationId)` and replays the stored result (`backend/reliability/idempotency.md`).
+- Mutations are sent in queue order; a permanent `4xx` marks that mutation and its dependents failed and visible to the user; network errors and `5xx` retry with backoff; the queue never drops silently.
+- Tenant, user and device come from the session, never from the payload; every handler runs the same validation and tenant filter as the online API.
+- Client timestamps are stored as `ClientCreatedAt` for display only; ordering, windows and business time use the server's `ReceivedAt`.
+- Stock, prices and totals are recomputed and checked by the server at sync; an offline sale can be rejected (`409 OUT_OF_STOCK`) and the app shows it as rejected.
+- The local database belongs to one user: on logout, unsent mutations are shown and must be synced or discarded explicitly; they are never sent under the next user's session.
+
+### Standard — adds
+
+- Pull: `GET /sync?Cursor=` returns changes ordered by a server `ChangeSeq` (`bigint` from a sequence, set on every insert, update and soft delete), including tombstones; pages of 500; the cursor is opaque.
+- Human-edited records carry `Version`; a push includes the base version; mismatch → `409 EDIT_CONFLICT` with the server copy, and the app shows the conflict (`backend/data/concurrency.md`). Last-write-wins only for fields declared so, ordered by server receive time.
+- Dependent mutations reference parents by client id; a rejected parent rejects its children with `DEPENDENCY_REJECTED`.
+- Push in batches (default up to 100 mutations), with a per-mutation result array; partial success is normal.
+- Tombstones kept at least the maximum offline window (default 30 days); an older cursor gets `410 RESYNC_REQUIRED` and the app does a full resync after pushing its queue.
+- Each mutation carries its payload schema version; the server accepts every version still inside the app's compatibility window (`mobile/force-update.md`).
+- The app shows pending count, failed items with reason, and a retry action; one sync runs at a time per device (single-flight).
+
+### Advanced — adds
+
+- Background sync with WorkManager (Android) and BGTaskScheduler (iOS); best-effort, never the only trigger.
+- Local store encrypted (SQLCipher) when it holds personal or financial data.
+- CRDTs only for collaborative free text; never for stock or money.
+
+## Edge cases
+
+| Case | Expected behaviour |
+|---|---|
+| Request reached the server, response lost in a tunnel | Retry with the same `MutationId` returns the stored result; one order exists |
+| Two devices edit the same customer offline | First push applies; second gets `409 EDIT_CONFLICT` with the server copy |
+| Last unit sold offline on two devices | First sync wins; the second sale is rejected `OUT_OF_STOCK` (or backordered if the owner chose that) and shown to the seller |
+| Device clock set to 2030 | Ordering and windows unaffected; `ClientCreatedAt` stored and flagged as out of range |
+| User logs out with 12 unsynced mutations | Warned; must sync or discard; nothing sent under the next user |
+| Record deleted on the server while edited offline | Push returns `404`; the app shows "deleted on the server" and keeps the local edit viewable until dismissed |
+| Device offline 45 days, retention 30 | Pull returns `410 RESYNC_REQUIRED`; queue pushed first, then full resync |
+| App updated with queued mutations in an old payload schema | Server accepts the old version inside the window, or the new build migrates the queue before sending |
+| Client UUID matches another tenant's row | `409`; nothing overwritten; the app regenerates the id for a create |
+| Old rows: server rows from before `ChangeSeq` existed | Backfilled from a sequence in id order; devices start with a full sync |
+| Data at 100×: 5,000 queued mutations on one device | Batches of 100 in order, resumable after each batch; pull pages by `ChangeSeq` |
+| Twice / parallel: foreground and background sync flush the same queue | Device single-flight lock; server claim on `MutationId` makes the second a replay |
+
+## Example — Standard, Bun + Hono + Drizzle
+
+```ts
+App.post("/sync/push", RequireAuth, async (C) => {
+  const User = C.get("User")
+  const Body = SyncPushSchema.parse(await C.req.json())
+  const Results = []
+  for (const M of Body.Mutations) Results.push(await ApplyMutation(User, Body.DeviceId, M))
+  return C.json({ Data: Results })
+})
+
+async function ApplyMutation(User: TUser, DeviceId: string, M: TMutation) {
+  return db.transaction(async (Tx) => {
+    const [Claim] = await Tx.insert(ProcessedMutations)
+      .values({ TenantId: User.TenantId, MutationId: M.MutationId, DeviceId, UserId: User.Id })
+      .onConflictDoNothing()
+      .returning()
+    if (!Claim) {
+      const [Prev] = await Tx.select().from(ProcessedMutations)
+        .where(and(eq(ProcessedMutations.TenantId, User.TenantId), eq(ProcessedMutations.MutationId, M.MutationId)))
+      return { MutationId: M.MutationId, ...Prev.Result, Replayed: true }
+    }
+    const Result = await Tx.transaction((Inner) => MUTATION_HANDLERS[M.Type](Inner, User, M.Payload)).then(
+      (Data) => ({ Status: "Applied", Data }),
+      (Err) => {
+        if (Err instanceof AppError && Err.Status < 500) return { Status: "Rejected", Code: Err.Code }
+        throw Err
+      },
+    )
+    await Tx.update(ProcessedMutations).set({ Result }).where(eq(ProcessedMutations.Id, Claim.Id))
+    return { MutationId: M.MutationId, ...Result }
+  })
+}
+```
+
+The inner transaction is a savepoint: a rejected mutation rolls back its own writes but keeps the claim and its stored rejection. A concurrent duplicate blocks on the unique index until the first commits, then replays. A `5xx` rolls back the claim, so the device retries. `SyncPushSchema` caps the batch size and validates every payload by `Type`.
+
+Other stacks: WatermelonDB or PowerSync on the device with the same push contract; Laravel with the same `ProcessedMutations` table.
+
+## Verify
+
+- [ ] `[M]` Sending the same batch twice creates each record once and returns `Replayed: true` the second time.
+- [ ] `[M]` A mutation with another tenant's record id returns `409` and changes nothing.
+- [ ] `[M]` Logging out with pending items never sends them under the next account.
+- [ ] `[S]` Two devices editing one record: the second push gets `409` with the server copy.
+- [ ] `[S]` A cursor older than tombstone retention gets `410`.
+- [ ] `[A]` Background sync and a manual sync started together apply each mutation once.
+
+## Pitfalls
+
+- **New `MutationId` per HTTP attempt** → duplicates after timeouts → generate once at queue time.
+- **Server ids assigned on sync** → children can't reference parents created offline → device UUIDs.
+- **Pull by `UpdatedAt > lastSync` using the device clock** → missed changes → server `ChangeSeq` cursor.
+- **Trusting offline totals** → wrong prices and negative stock → server recomputes and may reject.
+
+## Related
+
+`backend/reliability/idempotency.md` · `backend/data/concurrency.md` · `backend/data/soft-delete.md` · `frontend/optimistic-ui.md` · `mobile/force-update.md` · `backend/api/versioning.md`

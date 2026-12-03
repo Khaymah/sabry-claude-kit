@@ -1,0 +1,101 @@
+# Recruitment pipeline
+
+- **Situation:** job openings, applicants and CVs, pipeline stages (screening, interview, offer), moving candidates on a board, the same person applying twice, offer letters needing approval, hiring the candidate as an employee, "المتقدم متكرر", "العرض محتاج موافقة المدير".
+- **Skip when:** an applicant tracking system (Workable, LinkedIn Talent and similar) is the source of truth; then store only what we receive by webhook and the hire event.
+- **Decision:** a candidate is one person per tenant, deduplicated by normalised email and E.164 phone; an application is a unique candidate × job row that moves through the job's configured stages with every move stored as an event; an offer is a versioned record that must be approved under amount-based rules before it can be sent, and acceptance creates the employee exactly once. Stage names, approval bands and codes are defaults when the project has none; the owner's rules win.
+
+## Levels
+
+| Level | Pick when |
+|---|---|
+| Minimum | A few openings a month: public apply form, stages, notes, manual hire |
+| Standard | Several recruiters, duplicate handling, offer approvals, retention of rejected candidates' data |
+| Advanced | Mass hiring, scorecards, job-board integrations, offer e-signature, headcount control |
+
+## Rules
+
+### Minimum — always, never cut
+
+- `Candidates (TenantId, FullName, EmailNormalized, Phone)` with partial unique indexes `(TenantId, EmailNormalized)` and `(TenantId, Phone)` where not null and not deleted; email is lowercased and trimmed, phone is E.164 (`domains/egypt/phone-numbers.md`).
+- `Applications (TenantId, CandidateId, JobId, StageId, Status, Version)` unique `(CandidateId, JobId)`: applying twice to one job returns the existing application.
+- A stage move is a conditional update on `Version` plus an append-only `ApplicationEvents` row (from, to, actor, reason, time). Terminal statuses (`Rejected`, `Withdrawn`, `Hired`) need an explicit reopen event.
+- The public apply form is rate limited (`backend/reliability/rate-limit.md`), CV files go through `backend/files/uploads.md` into private storage, and are served by short signed URLs.
+- Candidate data is personal data (`security/personal-data.md`): recruiters see candidates of their tenant and their jobs only.
+
+### Standard — adds
+
+- Soft duplicates (same normalised name, different contacts) are suggestions shown to the recruiter, never merged automatically. A merge moves applications and events to the surviving row in one transaction, locking both candidates ordered by `Id`.
+- Offers: `Offers (ApplicationId, Version, SalaryMinor, Currency, StartDate, ExpiresAt, Status)`; approvers are chosen by policy bands on salary and grade; the requester cannot approve; any edit to an approved offer creates version n+1 and resets approvals.
+- An offer is sent only when `Approved` and not expired; acceptance is a single-use signed token checked against `ExpiresAt` in Africa/Cairo.
+- Acceptance, the application's move to `Hired` and the employee row are one transaction; unique `Employees.CandidateId` makes a replay return the same employee.
+- Rejected candidates' data is kept for the retention period the owner states, then anonymised by a job (`backend/data/data-retention.md`); consent to keep a CV for future roles is recorded with a date.
+
+### Advanced — adds
+
+- Headcount: `Jobs.Openings` and `Jobs.Filled`; acceptance increments `Filled` with `WHERE "Filled" < "Openings"`; a full job needs an approver's override to accept another.
+- Scorecards per stage with required fields; a move past a stage requires its scorecards submitted.
+- Job-board applications arrive by webhook with the board's id stored unique, so redelivery adds nothing (`backend/reliability/idempotency.md`).
+
+## Edge cases
+
+| Case | Expected behaviour |
+|---|---|
+| Applies twice to one job with `Ahmed@Mail.com` then `ahmed@mail.com ` | Same candidate, same application; the second CV is attached as a new version |
+| Applies with `01012345678`, later with `+201012345678` | Same candidate after E.164 normalisation |
+| Same person applies to two jobs | One candidate, two applications |
+| Two candidates share a phone (family member) | Partial unique on phone blocks it only if the owner chose phone uniqueness; otherwise email is the key and the phone match is a suggestion |
+| Offer approved, recruiter raises the salary | Version 2, status `PendingApproval`; version 1 cannot be sent |
+| Candidate opens the acceptance link after `ExpiresAt` | `410` (or the project's code); the offer stays unaccepted |
+| Candidate asks for their data to be deleted | Personal fields anonymised, CV files deleted; counts and stage history kept without identity |
+| Two recruiters merge the same pair in opposite directions at once | Both lock in `Id` order; the second sees one candidate already merged and gets `409` |
+| Data at 100×: 100,000 applicants for a mass hiring | Board and lists paginated, search on a normalised column (`backend/data/search.md`), CV parsing in a job |
+| Twice / parallel: candidate double-clicks "accept" | One employee row (unique `CandidateId`), the second request returns it |
+| Twice / parallel: two offers accepted for a job with one opening (Advanced) | Conditional increment: one fills it, the other `409` pending an override |
+
+## Example — Standard, Bun + Hono + Drizzle
+
+```ts
+export async function MoveStage(TenantId: string, ApplicationId: string, Version: number, ToStageId: string, ActorId: string, Reason?: string) {
+  return db.transaction(async (Tx) => {
+    const [App] = await Tx.update(Applications).set({ StageId: ToStageId, Version: sql`${Applications.Version} + 1` })
+      .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, TenantId), eq(Applications.Version, Version), eq(Applications.Status, "Active")))
+      .returning()
+    if (!App) throw new AppError("APPLICATION_EDIT_CONFLICT", 409)
+    await Tx.insert(ApplicationEvents).values({ TenantId, ApplicationId, ToStageId, ActorId, Reason })
+    return App
+  })
+}
+
+export async function AcceptOffer(TenantId: string, OfferId: string) {
+  return db.transaction(async (Tx) => {
+    const [Offer] = await Tx.update(Offers).set({ Status: "Accepted" })
+      .where(and(eq(Offers.Id, OfferId), eq(Offers.TenantId, TenantId), eq(Offers.Status, "Sent"), gt(Offers.ExpiresAt, sql`now()`)))
+      .returning()
+    if (!Offer) return ExistingEmployeeOrThrow(Tx, TenantId, OfferId)
+    const [Employee] = await Tx.insert(Employees).values(EmployeeFromOffer(Offer)).onConflictDoNothing({ target: Employees.CandidateId }).returning()
+    await Tx.update(Applications).set({ Status: "Hired" }).where(eq(Applications.Id, Offer.ApplicationId))
+    return Employee
+  })
+}
+```
+
+`ExistingEmployeeOrThrow` returns the employee for an already-accepted offer and throws the expired or not-sent error otherwise.
+
+## Verify
+
+- [ ] `[M]` Applying twice to one job with different email casing yields one application.
+- [ ] `[M]` Moving a stage with an old `Version` returns 409 and writes no event.
+- [ ] `[S]` Editing an approved offer resets approvals; sending version 1 fails.
+- [ ] `[S]` Parallel accepts create one employee.
+- [ ] `[A]` A job's `Filled` never exceeds `Openings` without an override record.
+
+## Pitfalls
+
+- **Raw email and phone as duplicate keys** → the same person three times → normalise first.
+- **Auto-merging by name** → two different "Mohamed Ahmed" become one → suggestions only.
+- **Offer edited in place after approval** → unapproved salary sent → versions with reset approvals.
+- **CVs in a public bucket** → personal data leak → private storage with signed URLs.
+
+## Related
+
+`domains/egypt/phone-numbers.md` · `backend/files/uploads.md` · `security/personal-data.md` · `backend/data/data-retention.md` · `backend/data/concurrency.md` · `backend/auth/rbac.md`
