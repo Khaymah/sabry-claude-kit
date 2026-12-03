@@ -1,0 +1,278 @@
+{
+ "files": [
+  {
+   "path": "domains/inventory/barcode-labels.md",
+   "lines": 108,
+   "keywords": [
+    "barcode scan",
+    "carton barcode",
+    "scale barcode",
+    "weighed item barcode",
+    "unknown barcode",
+    "label printing",
+    "shelf labels",
+    "باركود الميزان",
+    "الباركود مش بيقرا",
+    "طباعه استيكرات",
+    "باركود الكرتونه",
+    "ليبل الرف"
+   ],
+   "situation": "Scanning barcodes at the till, receiving or counts: carton codes, scale (weight) barcodes, unknown codes, printing labels for a delivery or after a price change"
+  },
+  {
+   "path": "domains/inventory/pack-unit-conversions.md",
+   "lines": 103,
+   "keywords": [
+    "break carton",
+    "repack",
+    "carton and piece stock",
+    "sack into bags",
+    "auto break at till",
+    "فك كرتونه",
+    "تعبئه",
+    "كرتونه وقطعه",
+    "تحويل الوحدات في المخزن",
+    "بيع بالقطعه من الكرتونه"
+   ],
+   "situation": "Carton and piece stocked separately: breaking cartons, repacking a sack into bags, cost carried over, automatic break at the till"
+  },
+  {
+   "path": "domains/inventory/consignment-stock.md",
+   "lines": 100,
+   "keywords": [
+    "consignment stock",
+    "goods on consignment",
+    "consignor statement",
+    "sale or return",
+    "dealer consignment",
+    "بضاعه امانه",
+    "بيع بالعموله",
+    "كشف حساب المورد امانه",
+    "بضاعه مش بتاعتنا"
+   ],
+   "situation": "Supplier's goods held on consignment and paid when sold, monthly consignor statements, our goods placed at a dealer"
+  },
+  {
+   "path": "domains/inventory/scrap-write-offs.md",
+   "lines": 108,
+   "keywords": [
+    "write-off",
+    "damaged goods",
+    "expired stock destruction",
+    "scrap",
+    "theft write-off",
+    "destruction committee",
+    "تالف",
+    "هالك",
+    "اعدام بضاعه",
+    "شطب مخزون"
+   ],
+   "situation": "Writing off damaged, expired, stolen or obsolete stock with approval, holding it from sale, and the accounting entry"
+  },
+  {
+   "path": "domains/inventory/stock-adjustment-approvals.md",
+   "lines": 111,
+   "keywords": [
+    "stock adjustment",
+    "adjustment approval",
+    "found stock",
+    "adjustment limit",
+    "maker checker stock",
+    "تسويه مخزنيه",
+    "تسويه مخزن",
+    "موافقه التسويه",
+    "تعديل كميه المخزن"
+   ],
+   "situation": "Manual stock adjustments outside a count: reason codes, who may adjust up to what value, approval above limits, stopping split adjustments"
+  },
+  {
+   "path": "domains/inventory/negative-stock-policy.md",
+   "lines": 107,
+   "keywords": [
+    "negative stock",
+    "allow negative stock",
+    "sell before receiving",
+    "stock below zero",
+    "negative inventory cost",
+    "رصيد بالسالب",
+    "المخزون سالب",
+    "البيع بالسالب",
+    "الكاشير مش عارف يبيع"
+   ],
+   "situation": "Whether to allow selling below zero, per branch with a floor, and fixing cost when the receipt finally arrives"
+  },
+  {
+   "path": "domains/inventory/supplier-returns.md",
+   "lines": 111,
+   "keywords": [
+    "return to vendor",
+    "supplier return",
+    "rma",
+    "debit note supplier",
+    "goods returned not credited",
+    "replacement from supplier",
+    "مرتجع مشتريات",
+    "مرتجع للمورد",
+    "المورد رفض المرتجع",
+    "اشعار مدين للمورد"
+   ],
+   "situation": "Returning stocked goods to a supplier: approval and hold, dispatch, waiting for the credit note or replacement, supplier refuses"
+  },
+  {
+   "path": "domains/inventory/demand-forecast-simple.md",
+   "lines": 106,
+   "keywords": [
+    "demand forecast",
+    "sales forecast per item",
+    "moving average forecast",
+    "forecast accuracy",
+    "outlier bulk order",
+    "ramadan demand",
+    "توقع المبيعات",
+    "هنبيع كام",
+    "توقع الطلب",
+    "موسم رمضان مبيعات"
+   ],
+   "situation": "Forecasting daily demand per item and branch: bulk-order outliers, Ramadan and Eid factors, slow movers, overrides, measuring accuracy"
+  },
+  {
+   "path": "domains/inventory/bin-locations.md",
+   "lines": 109,
+   "keywords": [
+    "bin locations",
+    "putaway",
+    "bin to bin move",
+    "warehouse shelf location",
+    "quarantine bin",
+    "bin capacity",
+    "مكان الصنف في المخزن",
+    "الرفوف",
+    "لوكيشن المخزن",
+    "نقل بين الرفوف"
+   ],
+   "situation": "Stock per shelf or bin in a warehouse: putaway, moving between bins, quarantine area, keeping bins equal to branch stock"
+  },
+  {
+   "path": "domains/inventory/dead-stock-aging.md",
+   "lines": 101,
+   "keywords": [
+    "dead stock",
+    "slow moving stock",
+    "stock aging",
+    "inventory aging report",
+    "obsolescence provision",
+    "days since last sale",
+    "بضاعه راكده",
+    "عمر المخزون",
+    "اصناف راكده",
+    "مخصص تقادم المخزون"
+   ],
+   "situation": "Finding dead and slow-moving stock, aging what is on the shelf, value tied up, obsolescence provision"
+  },
+  {
+   "path": "domains/inventory/branch-replenishment.md",
+   "lines": 108,
+   "keywords": [
+    "branch replenishment",
+    "store replenishment from warehouse",
+    "distribution center allocation",
+    "fair share allocation",
+    "store orders",
+    "تمويل الفروع",
+    "طلبيات الفروع",
+    "توزيع البضاعه علي الفروع",
+    "المخزن الرئيسي للفروع"
+   ],
+   "situation": "Refilling stores from a central warehouse: nightly suggestions, in-transit netting, full cartons, fair share when the warehouse is short"
+  },
+  {
+   "path": "domains/inventory/receiving-quality-inspection.md",
+   "lines": 110,
+   "keywords": [
+    "quality inspection receiving",
+    "qc on receipt",
+    "reject delivery",
+    "short shelf life on arrival",
+    "aql sampling",
+    "supplier quality score",
+    "فحص البضاعه",
+    "مراقبه الجوده",
+    "رفض البضاعه عند الاستلام",
+    "الصلاحيه قربت"
+   ],
+   "situation": "Inspecting goods before they become sellable: accept and reject quantities, shelf-life minimum, rejections back to the supplier"
+  },
+  {
+   "path": "domains/inventory/dropshipping.md",
+   "lines": 99,
+   "keywords": [
+    "dropshipping",
+    "drop ship",
+    "supplier ships to customer",
+    "supplier stock feed",
+    "drop ship cost of sales",
+    "المورد بيشحن للعميل",
+    "دروب شيبنج",
+    "بيع من غير مخزون"
+   ],
+   "situation": "Selling items the supplier ships directly to the customer: stale stock feeds, supplier rejection, tracking, cost of sales without stock"
+  },
+  {
+   "path": "domains/inventory/stock-card-reports.md",
+   "lines": 106,
+   "keywords": [
+    "stock card",
+    "item ledger card",
+    "running balance stock",
+    "stock movement history report",
+    "opening closing stock",
+    "كارت الصنف",
+    "حركه الصنف",
+    "رصيد اول واخر المده",
+    "تقرير حركه المخزون"
+   ],
+   "situation": "Stock card for an item: opening balance, every movement with its document, running balance and value for a date range"
+  },
+  {
+   "path": "domains/inventory/supplier-price-lists.md",
+   "lines": 107,
+   "keywords": [
+    "supplier price list",
+    "vendor price list import",
+    "price breaks quantity",
+    "purchase price history",
+    "cheapest supplier",
+    "قايمه اسعار المورد",
+    "اسعار الموردين",
+    "مقارنه اسعار الموردين",
+    "استيراد اسعار المورد"
+   ],
+   "situation": "Supplier price lists with dates and quantity breaks, importing the supplier's Excel, the price a PO takes, comparing suppliers"
+  },
+  {
+   "path": "domains/inventory/landed-stock-in-transit.md",
+   "lines": 108,
+   "keywords": [
+    "goods in transit import",
+    "import shipment",
+    "container receiving",
+    "shipment shortage",
+    "title passes incoterm",
+    "goods at port",
+    "بضاعه في الطريق",
+    "بضاعه بالجمرك",
+    "الشحنه في الميناء",
+    "استلام الكونتينر"
+   ],
+   "situation": "Imported goods on the sea or at the port: shipment lines against POs, partial container arrival, shortages, receiving at the booked cost"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Normal-loss absorption in repacks, VAT/tax deductibility of write-offs and destroyed goods, VAT on consignment commission and supplier returns, provision tax treatment, title passage per Incoterm: all written as 'confirm with the owner's accountant'.",
+  "New account roles introduced for AccountMappings: InventoryWriteOff, InventoryShrinkage, InventoryAdjustment, ConsignmentPayable, GoodsReturnedNotCredited, PurchasePriceVariance, GoodsReceivedNotBilled, InventoryProvision(Expense); chart-of-accounts.md lists none of these yet.",
+  "New domain movement reasons: RepackOut/RepackIn, ConsignmentIn/ConsignmentReturn, SupplierReturn, CostAdjustment (zero-quantity, as inventory-valuation.md already uses; MoveStock itself rejects Delta 0, so these go through direct inserts).",
+  "receiving-quality-inspection changes the PO over-receipt guard to count ReceivedQuantity - RejectedQuantity when inspection is on; purchase-orders-receiving.md still shows the plain guard.",
+  "landed-stock-in-transit narrowed to in-transit/receiving because domains/accounting/landed-cost.md (written concurrently) owns allocation; demand-forecast-simple narrowed to the forecast itself because reorder-points.md owns reorder math; barcode-labels narrowed because backend/files/barcode-qr-generation.md owns rendering/numbering."
+ ]
+}
