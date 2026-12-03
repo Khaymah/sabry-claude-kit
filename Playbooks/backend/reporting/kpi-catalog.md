@@ -19,7 +19,7 @@
 - One catalog module (`Reports/KpiCatalog.ts`); every tile, report, alert and export takes a KPI by key from it. Definitions are code (they are SQL), never rows a tenant edits.
 - Each entry references a metric from the metric module, never its own query.
 - `Unit` is one of `MoneyMinor`, `Count`, `Bps` (percent as basis points), `Seconds`; the frontend formats by unit, so no screen divides by 100 on its own.
-- `Direction` is `HigherIsBetter`, `LowerIsBetter` or `Neutral`; status and arrow colours come from it, never from the sign of the change alone.
+- `Direction` is `HigherIsBetter`, `LowerIsBetter` or `Neutral`; status and arrow colours come from it, never from the sign of the change alone. A `Neutral` KPI gets no on-track colour.
 - `Additivity` is `Additive` (sales, orders) or `NonAdditive` (conversion %, unique customers, average order value): a non-additive KPI is never summed across branches or days; the company figure is its own query (ratio of sums, own distinct count).
 - Targets: `KpiTargets (TenantId, KpiKey, BranchId NULL, PeriodGrain, PeriodStart date, TargetValue bigint, Version)` unique on `(TenantId, KpiKey, BranchId, PeriodGrain, PeriodStart)` `NULLS NOT DISTINCT` (PG15+), where `BranchId NULL` is the company target.
 - No target → status `NoTarget`; a missing target is never 0.
@@ -66,6 +66,7 @@ export const KpiCatalog = {
 
 export function KpiStatus(Def: TKpiDef, Actual: bigint, Target: bigint | null, ElapsedRatioPpm: bigint) {
   if (Target === null) return { Status: "NoTarget" as const }
+  if (Def.Direction === "Neutral") return { Status: "Neutral" as const }
   const Due = Def.Additivity === "Additive" ? (Target * ElapsedRatioPpm + 500_000n) / 1_000_000n : Target
   if (Due === 0n) return { Status: (Def.Direction === "LowerIsBetter" ? Actual <= 0n : Actual >= 0n) ? "OnTrack" as const : "OffTrack" as const, Due }
   const AchievedBps = Def.Direction === "LowerIsBetter" ? (Due * 10_000n) / (Actual === 0n ? 1n : Actual) : (Actual * 10_000n) / Due

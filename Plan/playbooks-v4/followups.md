@@ -119,3 +119,7 @@
 - (rv:test) OWNER: Tax point for a rate change (invoice tax date vs issue date) - confirm with the accountant (money-rounding-tests.md row).
 - (proj-misc) HIGH, existing file: `domains/booking/double-booking.md` checks `Err.code === "23P01"` directly; under Drizzle 0.45 the code is on `cause` (with Bun SQL: `cause.errno`), so the overlap error is missed. One shared `PgCode` helper must read `cause.code ?? cause.errno ?? code`. TRAPS candidate: with Bun SQL, `Tx.execute<T>()` rows are `Record<string, any>[]`, the type argument does nothing.
 - (proj-misc) Columns added to existing tables, list in the owning files: `ApprovalRequests` (`ExcludedUserIds`, `SplitSuspected`, `RelatedSubjectIds`), `PurchaseOrderLines` (`AcceptedQuantity`, `BilledQuantity`), `Documents` (`EffectiveVersionNo`). Lawyer: Law 182/2018 (public tenders), Law 15/2004 (e-signature), Law 151/2020 (visitor ID retention).
+- (rv:report) quality/performance/write-heavy-ingest.md: RateLimit('Pings', 0.2, 10) does not match RateLimit(Name, KeyOf, FailClosed) in backend/reliability/rate-limit.md
+- (rv:report) quality/TRAPS.md: add 'parameterised expression repeated in SELECT and GROUP BY' (pivot-tables uses a subquery)
+- (rv:report) backend/reporting/dashboards-kpis.md: DailySales has RefundsMinor but RecomputeDailySales never fills it (fiscal-calendars sums SalesMinor - RefundsMinor)
+- (rv:report) OWNER: fiscal-calendars: each tenant's fiscal year end and default week start (Saturday vs Sunday) to confirm with the accountant/owner

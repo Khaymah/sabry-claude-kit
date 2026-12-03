@@ -61,7 +61,7 @@ export async function RequestSnapshot(TenantId: string, UserId: string, Report: 
   return db.transaction(async (Tx) => {
     const [Header] = await Tx.insert(ReportSnapshots).values({
       TenantId, ReportKey: Report.Key, MetricVersion: Report.MetricVersion, Params, ParamsHash,
-      ScopeKind: Scope.AllBranches ? "All" : "Branches", ScopeBranchIds: Scope.AllBranches ? [] : Scope.BranchIds,
+      ScopeKind: Scope.All ? "All" : "Branches", ScopeBranchIds: Scope.All ? [] : [...Scope.BranchIds].sort(),
       PeriodStart: Params.From, PeriodEnd: Params.To, Status: "Building", CreatedBy: UserId,
     }).onConflictDoNothing({ target: [ReportSnapshots.TenantId, ReportSnapshots.ReportKey, ReportSnapshots.ParamsHash], where: sql`"Status" = 'Building'` })
       .returning({ Id: ReportSnapshots.Id })
@@ -89,7 +89,7 @@ export async function RunSnapshotBuild(TenantId: string, SnapshotId: string) {
 }
 ```
 
-The header and its job are written in one transaction through the outbox (`Enqueue`), so a build exists if and only if its header does. The job payload holds only the id; the scope is rebuilt from the stored header (`ScopeOf`), never from the payload. `Report.Query` is the report's metric query returning `Dimensions jsonb`, `Values jsonb` (money as text minor units) and a `SortKey`, with the tenant and scope inside it. `md5` here detects change, not tampering; the Advanced chain uses `sha256`. Publishing a revision, setting the old one's `SupersededAt` and the audit row run in one transaction.
+The header and its job are written in one transaction through the outbox (`Enqueue`), so a build exists if and only if its header does. `TScope` is the one from `backend/auth/scoped-access.md`. The job payload holds only the id; the scope is rebuilt from the stored header (`ScopeOf`), never from the payload. `Report.Query` is the report's metric query returning `Dimensions jsonb`, `Values jsonb` (money as text minor units) and a `SortKey`, with the tenant and scope inside it. `md5` here detects change, not tampering; the Advanced chain uses `sha256`. Publishing a revision, setting the old one's `SupersededAt` and the audit row run in one transaction.
 
 Other stacks: the same two tables in any SQL database; in a warehouse, snapshot tables written only by the build job's role.
 

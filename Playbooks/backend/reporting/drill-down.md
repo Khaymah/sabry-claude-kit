@@ -41,13 +41,13 @@
 | Case | Expected behaviour |
 |---|---|
 | Clicked "(no branch)" row | `Branch=none` → only rows with `BranchId IS NULL`; total equals that row |
-| Clicked "Other" slice after top 5 | `NOT IN` the 5 ids sent by the client, inside the caller's scope; total equals the slice |
+| Clicked "Other" slice after top 5 | `NOT IN` the 5 ids sent by the client, inside the caller's scope; rows with no branch are not in it (they are the "(no branch)" slice); total equals the slice |
 | Tile from the summary shows 1,250.00; a refund posted after its `AsOf` | Drill total 1,240.00 with both `AsOf` values and `SourceNewerThanSummary: true`; never silently different |
 | "Unique customers = 17" cell | 17 customer rows, not the orders behind them |
 | Manager edits the URL to another branch or another tenant's branch id | `404 BRANCH_NOT_FOUND`, the same response for both |
 | Drill into "March" during the month the clocks change in Cairo | Bounds from `DayBounds` of 1 March and 1 April in the tenant zone; rows match the cell exactly |
-| `Limit=10000` or a malformed cursor | `400 VALIDATION_FAILED` |
-| Old rows: orders without `PaidAt` counted by the metric's documented fallback | The drill uses the same fallback expression from the metric module, so they appear |
+| `Limit=10000`; a malformed or tampered cursor | `400 VALIDATION_FAILED`; `400 INVALID_CURSOR` (`backend/api/pagination.md`) |
+| Old orders with `PaidAt` NULL | Excluded by the metric's `Where` and so by the drill; a metric that needs them backfills `PaidAt` in a migration, so the keyset column is never NULL and drill and cell still agree |
 | Data at 100×: a cell with 2M orders | Pages of 100 by keyset on index `(TenantId, PaidAt, Id)`; the total is one aggregate on the same filter, run once on page 1 |
 | Twice / parallel: orders inserted between page 1 and page 2 | Keyset never repeats or skips rows already shown; the total stays the page-1 value with its `AsOf` |
 
@@ -85,7 +85,7 @@ export async function DrillPaidSales(Actor: TActor, Q: z.infer<typeof DrillQuery
 }
 ```
 
-`BranchInScope` reads the branch through the tenant filter and the caller's scope, so a foreign id and an out-of-scope id give the same `404`. `BuildReportFilter` is the parent report's own builder: tenant, scope, statuses and range come from it, never from the drill request. A day drill must sit inside the parent range; `ReportFilterSchema` refuses one outside it. `notInArray` with an empty list is skipped by the `length` check.
+`BranchInScope` reads the branch through the tenant filter and the caller's scope, so a foreign id and an out-of-scope id give the same `404`. `BuildReportFilter` is the parent report's own builder: tenant, scope, statuses and range come from it, never from the drill request. A day drill must sit inside the parent range; `ReportFilterSchema` refuses one outside it. `notInArray` with an empty list is skipped by the `length` check; `NULL NOT IN (…)` is never true, which keeps no-branch rows out of "Other". `DecodeCursor` follows `backend/api/pagination.md` (`400 INVALID_CURSOR`), and `PaidAt` is `timestamptz(3)` so the cursor's JS `Date` round-trips exactly; with microsecond columns, carry the value as text and compare with `::timestamptz`, or rows inside the last millisecond repeat.
 
 Other stacks: the same pattern in Prisma (`where` object reused from the report) or Laravel query scopes shared by the report and its drill.
 

@@ -81,12 +81,12 @@ export async function RunCheck(Check: TCheck, Day: string) {
         .returning({ Id: DataQualityIncidents.Id })
       if (Opened) await Enqueue(Tx, Failed.TenantId, "NotifyDataQuality", { IncidentId: Opened.Id })
     }
-    await Tx.insert(DataQualityResults).values(Rows.map((R) => ({ CheckKey: Check.Key, TenantId: R.TenantId, PeriodKey: Day, Subject: R.Subject, Value: R.Value, Expected: R.Expected, Status: Check.Pass(R) ? "Pass" : "Fail" })))
+    if (Rows.length) await Tx.insert(DataQualityResults).values(Rows.map((R) => ({ CheckKey: Check.Key, TenantId: R.TenantId, PeriodKey: Day, Subject: R.Subject, Value: R.Value, Expected: R.Expected, Status: Check.Pass(R) ? "Pass" : "Fail" })))
   })
 }
 ```
 
-The source side repeats the `PaidSales` filter for readability; in code both sides import it from the metric module so a definition change cannot break the check. The `FULL JOIN` catches both a missing summary and a summary row with no source. Day bounds use each tenant's own zone inside SQL, so one query serves every tenant. Scheduled reports and snapshot builds read the open `Block` incidents for their tenant and period before running. The insert of results is one multi-row statement; for thousands of tenants it is chunked by 1,000. Auto-resolve runs in the same job after two passing runs.
+The source side repeats the `PaidSales` filter for readability; in code both sides import it from the metric module so a definition change cannot break the check. The `FULL JOIN` catches both a missing summary and a summary row with no source. Day bounds use each tenant's own zone inside SQL, so one query serves every tenant. Scheduled reports and snapshot builds read the open `Block` incidents for their tenant and period before running. The insert of results is one multi-row statement (skipped when no tenant has rows, since an empty `values([])` throws); for thousands of tenants it is chunked by 1,000. Each tenant's bounds become an index range on `(TenantId, PaidAt)` through a nested loop over `Tenants` (checked with `EXPLAIN` on PG16). Auto-resolve runs in the same job after two passing runs.
 
 Other stacks: dbt tests, Soda or Great Expectations in a warehouse; the hold-and-incident flow stays in the app.
 

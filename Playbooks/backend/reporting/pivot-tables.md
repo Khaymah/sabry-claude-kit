@@ -45,7 +45,7 @@
 | Case | Expected behaviour |
 |---|---|
 | `Rows=Cost`, `Rows=Customers.Phone` or `Rows=1;DROP TABLE` | `400 VALIDATION_FAILED`: not an allowed dimension |
-| Old orders with no `BranchId` | A "(no branch)" row with `IsSubtotal=false`, separate from the branch subtotal row |
+| Old orders with no `BranchId` | A "(no branch)" row with `BranchTotal=false`, separate from the all-branches row (`BranchTotal=true`) |
 | Distinct customers by branch with a customer in two branches | Grand total from its own grouping set: 17, not 10 + 8 |
 | Margin % per category with a subtotal | Subtotal is `sum(Profit) / sum(Revenue)` of that group |
 | Product × day over a year (12,000 products × 366 days) | Fetching stops at 10,001 rows: `400 PIVOT_TOO_LARGE` |
@@ -54,7 +54,7 @@
 | Staff without the cost permission requests `Measures=Margin` | `400 VALIDATION_FAILED`: the measure is not in that user's allow-list |
 | Saved view id of another tenant | `404 PIVOT_VIEW_NOT_FOUND` |
 | Data at 100×: 20M order lines, branch × month for a year | Index `(TenantId, PaidAt)` limits the scan to the range; the result is a few hundred rows; ranges past 92 days read the monthly summary |
-| Twice / parallel: 30 managers open the same saved pivot at 9:00 | Same scope → one computation per cache key for 60 s; different scopes never share an entry |
+| Twice / parallel: 30 managers open the same saved pivot at 9:00 | Same scope, permissions and request → one in-flight computation shared, then the cached cells for 60 s; different scopes never share an entry |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -87,6 +87,7 @@ export const PivotQuery = z.object({
   From: z.string().date(),
   To: z.string().date(),
 }).refine((Q) => !Q.Column || !Q.Rows.includes(Q.Column), { path: ["Column"] })
+  .refine((Q) => Q.From <= Q.To && Date.parse(Q.To) - Date.parse(Q.From) < 366 * 86_400_000, { path: ["To"] })
 type TPivotQuery = z.infer<typeof PivotQuery>
 
 export async function RunPivot(Actor: TActor, Q: TPivotQuery, Zone: string) {
@@ -103,9 +104,18 @@ export async function RunPivot(Actor: TActor, Q: TPivotQuery, Zone: string) {
   if (Cells.length > Cap) throw new AppError("PIVOT_TOO_LARGE", 400)
   return { Cells, AsOf: new Date() }
 }
+
+const PivotCache = new LRUCache<string, ReturnType<typeof RunPivot>>({ max: 500, ttl: 60_000 })
+
+export function CachedPivot(Actor: TActor, Q: TPivotQuery, Zone: string) {
+  const Key = JSON.stringify([Actor.TenantId, Actor.Scope, [...Actor.Permissions].sort(), Q, Zone])
+  let Hit = PivotCache.get(Key)
+  if (!Hit) { Hit = RunPivot(Actor, Q, Zone); PivotCache.set(Key, Hit); Hit.catch(() => PivotCache.delete(Key)) }
+  return Hit
+}
 ```
 
-The month is computed once in the subquery `B`, so the grouped expressions are plain columns (a parameterised expression repeated in `SELECT` and `GROUP BY` would carry two different parameters and Postgres would reject it). `ROLLUP` over the row dimensions crossed with `CUBE` of the column dimension gives every cell, row subtotal, column total and grand total in one statement, so every total is computed by the database with the same filter. `PivotQuery` also checks `From <= To` and a range of at most 366 days (as in `backend/api/filters-sorting.md`). `OrderLines` here is the report's fact table, with `NetMinor` and `ProfitMinor` stored per line (`backend/data/money.md`).
+The month is computed once in the subquery `B`, so the grouped expressions are plain columns (a parameterised expression repeated in `SELECT` and `GROUP BY` would carry two different parameters and Postgres would reject it). `ROLLUP` over the row dimensions crossed with `CUBE` of the column dimension gives every cell, row subtotal, column total and grand total in one statement, so every total is computed by the database with the same filter. `PivotQuery` checks `From <= To` and a range of at most 366 days (as in `backend/api/filters-sorting.md`). `CachedPivot` caches the promise, so 30 identical requests share one query per instance and a failed run is never cached. `OrderLines` here is the report's fact table, with `NetMinor` and `ProfitMinor` stored per line (`backend/data/money.md`).
 
 Other stacks: the same `GROUPING SETS` SQL from Prisma `$queryRaw` or Laravel `DB::select`; client pivot widgets (AG Grid, PivotTable.js) only render server cells and have their client aggregation turned off.
 

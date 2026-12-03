@@ -53,7 +53,7 @@
 | Entry day yesterday, window 7 days | `Partial` until the window ends; its rate is not compared with complete days |
 | Zero entrants on a day | Units 0 at every step, rates `null` |
 | `FunnelKey` of another tenant or a `Steps` list of 30 | `404 FUNNEL_NOT_FOUND`; `400 VALIDATION_FAILED` |
-| Data at 100×: 50M events a month | The job reads one entry day plus its window through `Events (TenantId, Name, EventTime)` for the funnel's step names only; the screen reads at most 92 × 8 result rows |
+| Data at 100×: 50M events a month | The job reads one entry day plus its window through `Events (TenantId, Name, EventTime)` for the funnel's step names only and `Orders (TenantId, PaidAt)`; the screen reads at most 92 × 8 result rows |
 | Twice / parallel: two recompute jobs for one funnel and entry day | Advisory lock in the transaction, then delete and insert: both produce the same rows |
 
 ## Example — Standard, Bun + Hono + Drizzle

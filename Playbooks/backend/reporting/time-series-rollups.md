@@ -50,21 +50,22 @@
 | `Grain=Hour` for a 2-year range | `400 VALIDATION_FAILED` with the allowed grains for that range |
 | `SeriesId` of another tenant | `404 SERIES_NOT_FOUND` |
 | Old rows: years of raw points before rollups existed | A backfill job recomputes month by month in chunks before charts switch to rollups |
-| Data at 100×: 5,000 points/s, about 430M rows a day | Daily raw partitions, multi-row inserts per batch, hourly recompute reads one hour of one partition through `(TenantId, SeriesId, At)`; a year chart reads 366 daily rows |
+| Data at 100×: 500 points/s, about 43M rows a day | Daily raw partitions, one multi-row insert per batch of up to 500 points, hourly recompute reads one hour of one partition through `(TenantId, SeriesId, At)`; a year chart reads 366 daily rows; past a few thousand points/s sustained, the Advanced path (TimescaleDB or ClickHouse) |
 | Twice / parallel: two workers recompute the same hour | Advisory lock per bucket, then delete and insert: identical rows either way |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function RecomputeHour(TenantId: string, SeriesId: string, BucketStart: Date) {
+  const At = BucketStart.toISOString()
   await db.transaction(async (Tx) => {
-    await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`Hour:${TenantId}:${SeriesId}:${BucketStart.toISOString()}`}))`)
+    await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`Hour:${TenantId}:${SeriesId}:${At}`}))`)
     await Tx.delete(HourlyRollups).where(and(eq(HourlyRollups.TenantId, TenantId), eq(HourlyRollups.SeriesId, SeriesId), eq(HourlyRollups.BucketStart, BucketStart)))
     await Tx.execute(sql`
       INSERT INTO "HourlyRollups" ("TenantId", "SeriesId", "BucketStart", "Count", "Sum", "Min", "Max", "ComputedAt")
-      SELECT "TenantId", "SeriesId", ${BucketStart}::timestamptz, count(*), sum("Value"), min("Value"), max("Value"), now()
+      SELECT "TenantId", "SeriesId", ${At}::timestamptz, count(*), sum("Value"), min("Value"), max("Value"), now()
       FROM "Points"
-      WHERE "TenantId" = ${TenantId} AND "SeriesId" = ${SeriesId} AND "At" >= ${BucketStart}::timestamptz AND "At" < ${BucketStart}::timestamptz + interval '1 hour'
+      WHERE "TenantId" = ${TenantId} AND "SeriesId" = ${SeriesId} AND "At" >= ${At}::timestamptz AND "At" < ${At}::timestamptz + interval '1 hour'
       GROUP BY "TenantId", "SeriesId"`)
   })
 }
@@ -79,7 +80,7 @@ export async function DailySeries(TenantId: string, SeriesId: string, From: stri
 }
 ```
 
-`DailyRollups` is rebuilt per dirty local day from the hourly rows whose `BucketStart` falls in `DayBounds(Day, Zone)`. `DailySeries` runs after the series is loaded through the tenant filter (unknown or foreign → `404`) and after `From`/`To` are validated as dates at most 366 days apart. `Value` here is a measured quantity (`numeric` or `double precision` for sensor readings); money series use `bigint` minor units and never an average (`backend/data/money.md`).
+A JS `Date` interpolated into a raw `sql` template makes the postgres driver throw, so the bucket travels as `toISOString()` with `::timestamptz`. `DailyRollups` is rebuilt per dirty local day from the hourly rows whose `BucketStart` falls in `DayBounds(Day, Zone)`. `DailySeries` runs after the series is loaded through the tenant filter (unknown or foreign → `404`) and after `From`/`To` are validated as dates at most 366 days apart. `Value` here is a measured quantity (`numeric` or `double precision` for sensor readings); money series use `bigint` minor units and never an average (`backend/data/money.md`).
 
 Other stacks: TimescaleDB `time_bucket` plus continuous aggregates; ClickHouse materialized views into `AggregatingMergeTree`; InfluxDB and Prometheus only for ops metrics, not tenant data.
 

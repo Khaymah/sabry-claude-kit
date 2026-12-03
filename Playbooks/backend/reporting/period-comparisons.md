@@ -42,7 +42,7 @@
 | Case | Expected behaviour |
 |---|---|
 | 10 December 10:00 Cairo, month-to-date vs previous month | 1 Nov 00:00 – 10 Nov 10:00 local against 1 Dec 00:00 – 10 Dec 10:00 local |
-| 31 March, month-to-date vs previous month | Base is 1–28 February (or 29), labelled "February (whole month)" |
+| 31 March 10:00, month-to-date vs previous month | Base end clamps to the last day: 1 February 00:00 – 28 February (or 29) 10:00 local; the response names both ranges |
 | Base 0 EGP, current 5,000 EGP | Absolute +5,000 EGP; percent `null`, label "new" |
 | Base −2,000 EGP loss, current +1,000 EGP profit | Absolute +3,000 EGP; percent `null` |
 | Base −2,000, current −1,000 | +50% (the loss halved), by dividing by \|Base\| |
@@ -82,8 +82,9 @@ export function ChangeBps(Current: bigint, Base: bigint): bigint | null {
 
 export async function CompareSales(F: TReportFilter, Mode: TCompareMode, From: string, To: string, Today: string, Zone: string, Now: Date) {
   const B = BaseRange(Mode, From, To)
-  const CurEnd = To === Today ? sql`${Now}::timestamptz` : DayBounds(To, Zone).End
-  const BaseEnd = To === Today ? sql`((${B.To}::date)::timestamp + ((${Now}::timestamptz AT TIME ZONE ${Zone}) - (${Today}::date)::timestamp)) AT TIME ZONE ${Zone}` : DayBounds(B.To, Zone).End
+  const NowIso = Now.toISOString()
+  const CurEnd = To === Today ? sql`${NowIso}::timestamptz` : DayBounds(To, Zone).End
+  const BaseEnd = To === Today ? sql`((${B.To}::date)::timestamp + ((${NowIso}::timestamptz AT TIME ZONE ${Zone}) - (${Today}::date)::timestamp)) AT TIME ZONE ${Zone}` : DayBounds(B.To, Zone).End
   const InCur = and(gte(Orders.PaidAt, DayBounds(From, Zone).Start), lt(Orders.PaidAt, CurEnd))
   const InBase = and(gte(Orders.PaidAt, DayBounds(B.From, Zone).Start), lt(Orders.PaidAt, BaseEnd))
   const [Row] = await ReportDb.select({
@@ -95,7 +96,7 @@ export async function CompareSales(F: TReportFilter, Mode: TCompareMode, From: s
 }
 ```
 
-The base range's end for a partial day is last period's same local wall-clock time (`To` day + the elapsed local time of today), so a DST change between the two dates does not shift it by an hour. `PaidSalesWhereWithoutDates` is the metric's `Where` with tenant, scope and statuses but no range; `F` holds one currency (the caller groups by currency for several). `From` and `To` are validated dates, `From <= To`, at most 366 days apart, and `To` not after `Today`.
+The base range's end for a partial day is last period's same local wall-clock time (`To` day + the elapsed local time of today), so a DST change between the two dates does not shift it by an hour (checked on PG16 for 24 April 2026, the Cairo DST start). `Now` travels as `toISOString()` with `::timestamptz`: a JS `Date` inside a raw `sql` template makes the postgres driver throw. `PaidSalesWhereWithoutDates` is the metric's `Where` with tenant, scope and statuses but no range; `F` holds one currency (the caller groups by currency for several). `From` and `To` are validated dates, `From <= To`, at most 366 days apart, and `To` not after `Today`.
 
 Other stacks: the same two-`FILTER` statement in any SQL; BI tools' "previous period" functions must be checked for the partial-period and clamping rules before use.
 

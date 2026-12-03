@@ -28,7 +28,7 @@
 ### Standard — adds
 
 - `PipelineRuns (Id, TenantId, ConnectionId, Entity, Kind, Status, WindowFrom, WindowTo, Extracted, Loaded, Failed, Stale, StartedAt, FinishedAt, Error)`; one running per `(ConnectionId, Entity)` through a partial unique index `WHERE "Status" IN ('Extracting','Loading')`.
-- `PipelineState (ConnectionId, Entity, Watermark, Cursor)`: incremental runs start at `Watermark − Overlap` (default 10 minutes), because source timestamps are not commit-ordered; the watermark moves in the transaction that commits the last chunk.
+- `PipelineState (TenantId, ConnectionId, Entity, Watermark, Cursor)`: incremental runs start at `Watermark − Overlap` (default 10 minutes), because source timestamps are not commit-ordered; the watermark moves only after the last chunk has committed, and only forward.
 - A run whose failed rows exceed 5% (default) ends `Failed` and does not move the watermark; below it, failed rows stay in staging for replay after the mapping is fixed.
 - Backfills are their own `Kind`, over explicit date windows of one day, oldest first, and never move the incremental watermark.
 - Source rate limits are respected: `429` and `Retry-After` honoured, a per-connection concurrency of 1, a global cap below the provider's limit.
@@ -81,13 +81,13 @@ export async function LoadChunk(TenantId: string, ConnectionId: string, RunId: s
 export async function FinishIncremental(TenantId: string, ConnectionId: string, Entity: string, RunId: string, NewWatermark: Date) {
   await db.transaction(async (Tx) => {
     await Tx.update(PipelineState).set({ Watermark: NewWatermark })
-      .where(and(eq(PipelineState.TenantId, TenantId), eq(PipelineState.ConnectionId, ConnectionId), eq(PipelineState.Entity, Entity), lt(PipelineState.Watermark, NewWatermark)))
+      .where(and(eq(PipelineState.TenantId, TenantId), eq(PipelineState.ConnectionId, ConnectionId), eq(PipelineState.Entity, Entity), or(isNull(PipelineState.Watermark), lt(PipelineState.Watermark, NewWatermark))))
     await Tx.update(PipelineRuns).set({ Status: "Loaded", FinishedAt: new Date() }).where(and(eq(PipelineRuns.TenantId, TenantId), eq(PipelineRuns.Id, RunId)))
   })
 }
 ```
 
-`Rows` are already mapped and validated from staging (amounts through `ToMinor`, times through the connection zone); the rows that failed mapping stay in staging with their error. `DISTINCT ON` keeps the newest version when one chunk holds the same source id twice, which `ON CONFLICT DO UPDATE` would otherwise reject ("cannot affect row a second time"). The conditional `DO UPDATE … WHERE` returns no row for a stale or unchanged record, so `Stale` counts them. `NewWatermark` is the largest `SourceUpdatedAt` loaded in the run; the next run starts at it minus the overlap.
+`Rows` are already mapped and validated from staging (amounts through `ToMinor` and sent as strings, since `JSON.stringify` throws on `bigint`; times through the connection zone); the rows that failed mapping stay in staging with their error. `DISTINCT ON` keeps the newest version when one chunk holds the same source id twice, which `ON CONFLICT DO UPDATE` would otherwise reject ("cannot affect row a second time"). The conditional `DO UPDATE … WHERE` returns no row for a stale or unchanged record, so `Stale` counts them. `NewWatermark` is the largest `SourceUpdatedAt` loaded in the run; the next run starts at it minus the overlap. A crash between the last chunk and `FinishIncremental` only repeats the window, which the guarded upsert absorbs. Upsert and version guard checked on PG16.
 
 Other stacks: Airbyte or Meltano for standard connectors, loading into staging tables that the same upsert consumes; dbt for the transform step in a warehouse.
 

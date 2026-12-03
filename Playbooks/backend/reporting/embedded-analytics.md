@@ -66,7 +66,7 @@ const EMBEDDED: Record<string, { BiDashboardId: number; Permission: string }> = 
   Stock: { BiDashboardId: 15, Permission: "Reports.Stock.View" },
 }
 
-EmbedRoutes.get("/embed/:Key", Auth, RateLimit("EmbedMint", 30), async (c) => {
+EmbedRoutes.get("/embed/:Key", Auth, RateLimit("EmbedMint", (c) => c.get("Actor").UserId), async (c) => {
   const Actor = c.get("Actor")
   const Dash = Object.hasOwn(EMBEDDED, c.req.param("Key")) ? EMBEDDED[c.req.param("Key")] : undefined
   if (!Dash || !Actor.Permissions.includes(Dash.Permission)) throw new AppError("DASHBOARD_NOT_FOUND", 404)
@@ -83,7 +83,7 @@ EmbedRoutes.get("/embed/:Key", Auth, RateLimit("EmbedMint", 30), async (c) => {
 })
 ```
 
-`BranchIdsInScope` returns every branch of the tenant for all-branch users and the assigned ones otherwise, read through the tenant filter, so the token never relies on an empty list meaning "all". `Object.hasOwn` stops keys like `__proto__` from resolving. The view behind each card joins on `tenant_id` and `branch_id = ANY({{branch_ids}})` in the BI tool's own query editor, not in our code.
+`BranchIdsInScope` returns every branch of the tenant for all-branch users and the assigned ones otherwise, read through the tenant filter, so the token never relies on an empty list meaning "all". `Object.hasOwn` stops keys like `__proto__` from resolving. Each card filters on `tenant_id` and `branch_ids` (field filters wired to the view's tenant and branch columns, so a list value becomes `IN (…)`) in the BI tool's own editor, not in our code. Payload shape, locked parameters with list values and the URL fragment options are from Metabase's static-embedding docs: check them against your Metabase version.
 
 Other stacks: Superset `POST /api/v1/security/guest_token/` with `resources` and an `rls` clause from a validated uuid; Power BI Embedded "embed for your customers" with row-level security roles and an effective identity per tenant.
 

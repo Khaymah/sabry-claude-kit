@@ -21,7 +21,7 @@
 - `CREATE PUBLICATION … FOR TABLE` lists tables explicitly, never `FOR ALL TABLES`; on PG15+ a column list leaves out personal data and secrets (`security/personal-data.md`). Before PG15 every column flows, so the consumer drops the non-allowed columns before storing or logging anything.
 - `max_slot_wal_keep_size` is set within the disk budget (for example 20 GB): a consumer down for too long invalidates its slot (`wal_status = 'lost'`) instead of filling the disk; the documented recovery is a fresh slot and snapshot.
 - Alert on slot lag `pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)` above 1 GB and on a slot inactive for 15 minutes (`devops/monitoring-logs.md`); a retired consumer's slot is dropped the same day.
-- The apply is idempotent: upsert by primary key only when the event's LSN is newer than the stored `SourceLsn`; a delete removes the row (or writes a tombstone) only when its LSN is newer.
+- The apply is idempotent: upsert by primary key only when the event's LSN is newer than the stored `SourceLsn`; a delete turns the row into a tombstone (`DeletedAtSource = true`, its LSN stored) only when its LSN is newer, so a replayed older insert cannot bring it back. Tombstones are purged after 7 days, longer than any connector replay.
 - Every operation has a handler: snapshot read (`r`), create (`c`), update (`u`), delete (`d`), truncate (`t`); an unknown op fails loudly.
 - An update can omit unchanged TOASTed values (large text or jsonb): Debezium marks them with a placeholder (default `__debezium_unavailable_value`), and the consumer keeps the stored value for those columns.
 - With the default replica identity, delete events carry only the primary key columns; destination rows are keyed by that key (a uuid `Id`), and every destination row stores `TenantId` from the insert or update it came from.
@@ -38,7 +38,7 @@
 ### Advanced — adds
 
 - Kafka between Debezium and several consumers, keyed by primary key so each key's changes stay ordered.
-- PG17+ failover slots (`failover` on the slot and `sync_replication_slots` on the standby) so a failover does not force a re-snapshot; before PG17, plan for one.
+- PG17+ failover slots (`failover` on the slot, `sync_replication_slots` on the standby, `synchronized_standby_slots` on the primary; check the PG17 docs for the full setup) so a failover does not force a re-snapshot; before PG17, plan for one.
 
 ## Edge cases
 
@@ -47,9 +47,9 @@
 | Consumer down 6 hours | WAL is retained; lag alert fires at 1 GB; the consumer resumes from its confirmed LSN with no gap |
 | Consumer down long enough to pass `max_slot_wal_keep_size` | Slot `lost`; the disk did not fill; runbook: new slot, snapshot, LSN-guarded upserts make the overlap harmless |
 | Primary fails over on PG16 | The logical slot is not on the new primary; the connector stops; re-create slot and snapshot |
-| Connector restarts and re-sends the last 500 changes | Each change's LSN is not newer than `SourceLsn`; nothing changes |
+| Connector restarts and re-sends the last 500 changes, including a create whose row was since deleted | Each change's LSN is not newer than `SourceLsn`; nothing changes, and the deleted row stays a tombstone |
 | An update arrives whose large `Notes` column was not changed | The placeholder is detected; `Notes` keeps its stored value |
-| `TRUNCATE "OrderLines"` on the source | `t` event: the consumer clears its copy of that table and triggers a re-snapshot of it; never ignored |
+| `TRUNCATE "OrderLines"` on the source | `t` event: the batch stops with `CdcResnapshotRequired`; the runbook clears that table's copy and re-snapshots it; never ignored |
 | `NationalId` column added to `Customers` | Not in the PG15+ column list, so it never leaves the database |
 | A request to the ingest endpoint without the shared secret, or from outside the private network | `401`; nothing applied |
 | Data at 100×: 3,000 row changes/s | Consumer applies batches of 1,000 in one `INSERT … ON CONFLICT` from `jsonb_to_recordset`; slot lag stays under 60 s; WAL volume measured before enabling |
@@ -78,16 +78,18 @@ export async function ApplyOrderChanges(Changes: TChange[]) {
         AS R("Id" uuid, "TenantId" uuid, "BranchId" uuid, "Status" text, "Currency" text, "TotalMinor" bigint, "TaxMinor" bigint, "PaidAt" timestamptz, "SourceLsn" bigint)
         ORDER BY "Id", "SourceLsn" DESC) U
       ON CONFLICT ("Id") DO UPDATE SET "TenantId" = EXCLUDED."TenantId", "BranchId" = EXCLUDED."BranchId", "Status" = EXCLUDED."Status",
-        "Currency" = EXCLUDED."Currency", "TotalMinor" = EXCLUDED."TotalMinor", "TaxMinor" = EXCLUDED."TaxMinor", "PaidAt" = EXCLUDED."PaidAt", "SourceLsn" = EXCLUDED."SourceLsn"
+        "Currency" = EXCLUDED."Currency", "TotalMinor" = EXCLUDED."TotalMinor", "TaxMinor" = EXCLUDED."TaxMinor", "PaidAt" = EXCLUDED."PaidAt",
+        "SourceLsn" = EXCLUDED."SourceLsn", "DeletedAtSource" = false
       WHERE "OrdersCopy"."SourceLsn" < EXCLUDED."SourceLsn"`)
     if (Deletes.length) await Tx.execute(sql`
-      DELETE FROM "OrdersCopy" C USING jsonb_to_recordset(${JSON.stringify(Deletes)}::jsonb) AS D("Id" uuid, "SourceLsn" bigint)
+      UPDATE "OrdersCopy" C SET "DeletedAtSource" = true, "SourceLsn" = D."SourceLsn"
+      FROM (SELECT "Id", max("SourceLsn") AS "SourceLsn" FROM jsonb_to_recordset(${JSON.stringify(Deletes)}::jsonb) AS X("Id" uuid, "SourceLsn" bigint) GROUP BY "Id") D
       WHERE C."Id" = D."Id" AND C."SourceLsn" < D."SourceLsn"`)
   })
 }
 ```
 
-The HTTP handler that receives Debezium's events checks the shared secret, maps `op`, `source.lsn`, `before` and `after` into `TChange`, and replaces placeholder values by omitting those columns from the upsert (a separate statement per column set, or `COALESCE` with the stored value). Upserts and deletes in one batch are applied in LSN order when a key appears in both; the example assumes the batch was split at such a key. A delete followed by a late re-insert of the same id is guarded the same way, by LSN. Every report on `OrdersCopy` filters by `TenantId` like the source.
+The HTTP handler that receives Debezium's events checks the shared secret, maps `op`, `source.lsn`, `before` and `after` into `TChange`, and replaces placeholder values by omitting those columns from the upsert (a separate statement per column set, or `COALESCE` with the stored value). Upserts and deletes in one batch are applied in LSN order when a key appears in both; the example assumes the batch was split at such a key. A delete is a tombstone, so a connector that re-sends the create after the delete leaves the row deleted (checked on PG16: create 100, delete 200, create 100 again → still deleted at 200). Every report on `OrdersCopy` filters by `TenantId` and `DeletedAtSource = false`. Debezium option names (`unavailable.value.placeholder`, heartbeats, `source.lsn`) are from its Postgres connector docs: check them against your deployed version.
 
 Other stacks: PeerDB or the warehouse's managed Postgres connector (BigQuery Datastream, Snowflake) replace Debezium with the same slot, publication and lag rules.
 

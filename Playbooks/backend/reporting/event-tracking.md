@@ -22,7 +22,7 @@
 - Properties hold ids, enums and bounded numbers only: no phone, email, name, national id, address or free text (`security/personal-data.md`); URL properties are stored without the query string (reset tokens and coupon codes live there).
 - Store `ClientOccurredAt` as sent, `ReceivedAt = now()`, and `EventTime` = client time corrected by the batch's clock skew (`ReceivedAt − SentAt`) and capped at `ReceivedAt`. Analysis uses `EventTime`.
 - Batches: at most 50 events and 64 KB per request; a raw body over the limit → `413`; a malformed batch → `400 VALIDATION_FAILED`; a bad event inside a valid batch is listed in `Rejected` and the rest are stored.
-- Rate limit per anonymous id and per tenant (`backend/reliability/rate-limit.md`) → `429` with `Retry-After`.
+- Rate limit per client IP and per tenant (`backend/reliability/rate-limit.md`) → `429` with `Retry-After`.
 - Revenue, orders and paid counts never come from client events; a "purchase" event is display data at most.
 
 ### Standard — adds
@@ -55,7 +55,7 @@
 | `Path` property `/reset?token=abc` | Stored as `/reset` |
 | Raw body of 2 MB | `413 PAYLOAD_TOO_LARGE` before parsing |
 | Unknown event name `Hack` | Rejected `EVENT_UNKNOWN`; counted so a client release with a new name is noticed |
-| Data at 100×: 2,000 events/s, about 170M rows a day | One `INSERT … SELECT` per batch from `jsonb_to_recordset`, daily or monthly partitions (daily at this volume) with `(TenantId, Name, EventTime)` per partition, dedupe table purged daily in batches; charts read hourly rollups; past ~1,000 events/s sustained the Advanced path (warehouse or ClickHouse with its own dedupe) replaces the Postgres store |
+| Data at 100×: 200 events/s average, 2,000/s peaks, about 17M rows a day | One `INSERT … SELECT` per batch of 50 from `jsonb_to_recordset` (one round trip), daily partitions with an index `(TenantId, Name, EventTime)` each, `EventDedupe` purged daily in batches of 10,000; charts read hourly rollups; past ~1,000 events/s sustained, the Advanced path (warehouse or ClickHouse with its own dedupe) replaces the Postgres store |
 | Twice / parallel: two retries of one batch arrive together | The dedupe insert lets one statement win per `EventId`; the other inserts nothing for it |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,8 +73,8 @@ const IngestBody = z.object({
   Events: z.array(z.object({ EventId: z.string().uuid(), Name: z.string().max(64), OccurredAt: z.string().datetime(), Properties: z.record(z.string(), z.unknown()).default({}) })).min(1).max(50),
 })
 
-EventsRoutes.post("/events", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json(ErrorBody("PAYLOAD_TOO_LARGE"), 413) }), RateLimit("Events", 20), zValidator("json", IngestBody, ValidationHook), async (c) => {
-  const { TenantId, UserId } = c.get("Actor")
+EventsRoutes.post("/events", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json(ErrorBody("PAYLOAD_TOO_LARGE"), 413) }), RateLimit("EventsIp", (c) => c.get("ClientIp")), RateLimit("EventsTenant", (c) => c.get("Actor").TenantId), zValidator("json", IngestBody, ValidationHook), async (c) => {
+  const { TenantId, UserId, IsInternal } = c.get("Actor")
   const Body = c.req.valid("json")
   const ReceivedAt = Date.now()
   const Skew = ReceivedAt - Date.parse(Body.SentAt)
@@ -89,11 +89,11 @@ EventsRoutes.post("/events", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.j
     else if (!Props?.success) Rejected.push({ Index, Code: "VALIDATION_FAILED" })
     else Rows.push({ EventId: E.EventId, Name: E.Name, ClientOccurredAt: E.OccurredAt, EventTime: new Date(EventTime).toISOString(), Properties: StripQueryStrings(Props.data) })
   })
-  if (Rows.length) await InsertEvents(TenantId, UserId, Body.AnonymousId, Rows)
+  if (Rows.length) await InsertEvents(TenantId, UserId, IsInternal, Body.AnonymousId, Rows)
   return c.json({ Accepted: Rows.length, Rejected })
 })
 
-async function InsertEvents(TenantId: string, UserId: string | null, AnonymousId: string, Rows: TEventRow[]) {
+async function InsertEvents(TenantId: string, UserId: string | null, IsInternal: boolean, AnonymousId: string, Rows: TEventRow[]) {
   await db.execute(sql`
     WITH Incoming AS (
       SELECT DISTINCT ON ("EventId") * FROM jsonb_to_recordset(${JSON.stringify(Rows)}::jsonb)
@@ -104,13 +104,13 @@ async function InsertEvents(TenantId: string, UserId: string | null, AnonymousId
       ON CONFLICT DO NOTHING
       RETURNING "EventId"
     )
-    INSERT INTO "Events" ("TenantId", "EventId", "Name", "UserId", "AnonymousId", "ClientOccurredAt", "EventTime", "ReceivedAt", "Properties")
-    SELECT ${TenantId}::uuid, I."EventId", I."Name", ${UserId}::uuid, ${AnonymousId}::uuid, I."ClientOccurredAt", I."EventTime", now(), I."Properties"
+    INSERT INTO "Events" ("TenantId", "EventId", "Name", "UserId", "AnonymousId", "IsInternal", "ClientOccurredAt", "EventTime", "ReceivedAt", "Properties")
+    SELECT ${TenantId}::uuid, I."EventId", I."Name", ${UserId}::uuid, ${AnonymousId}::uuid, ${IsInternal}::boolean, I."ClientOccurredAt", I."EventTime", now(), I."Properties"
     FROM Incoming I JOIN Fresh F ON F."EventId" = I."EventId"`)
 }
 ```
 
-The whole batch travels as one `jsonb` parameter, so there is no array expansion and no per-event round trip. The `::uuid` casts are needed because parameters in an `INSERT … SELECT` list are otherwise typed `text`. `Actor` is set by the auth middleware from the session or the publishable key; `StripQueryStrings` drops `?…` from properties named `Path` or `Url`.
+The whole batch travels as one `jsonb` parameter, so there is no array expansion and no per-event round trip. The `::uuid` casts keep parameter types explicit (they become required as soon as the select gains a `DISTINCT` or `UNION`). `Actor` (with `IsInternal` for staff and test tenants) is set by the auth middleware from the session or the publishable key; `StripQueryStrings` drops `?…` from properties named `Path` or `Url`.
 
 Other stacks: the same ingest shape fronts PostHog or Segment when they own storage; mobile SDKs keep the queue and `EventId` on the device.
 

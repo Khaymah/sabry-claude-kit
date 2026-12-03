@@ -56,18 +56,19 @@
 
 ```ts
 export async function EvaluateHourlyRule(Rule: TAnomalyRule, Bucket: Date) {
+  const At = Bucket.toISOString()
   const Rows = await ReportDb.execute<{ TenantId: string; Value: number; Median: number; Mad: number }>(sql`
-    WITH Tenants AS (
+    WITH Active AS (
       SELECT T."Id", T."TimeZone", S."Id" AS "SeriesId" FROM "Tenants" T
       JOIN "Series" S ON S."TenantId" = T."Id" AND S."Key" = ${Rule.SeriesKey}
-      WHERE T."IsActive" = true AND T."CreatedAt" <= ${Bucket}::timestamptz - interval '21 days'
+      WHERE T."IsActive" = true AND T."CreatedAt" <= ${At}::timestamptz - interval '21 days'
         AND NOT EXISTS (SELECT 1 FROM "HolidayPeriods" H WHERE H."TenantId" = T."Id" AND H."Mutes" = true
-          AND (${Bucket}::timestamptz AT TIME ZONE T."TimeZone")::date BETWEEN H."StartDay" AND H."EndDay")
+          AND (${At}::timestamptz AT TIME ZONE T."TimeZone")::date BETWEEN H."StartDay" AND H."EndDay")
     ), Hist AS (
       SELECT T."Id" AS "TenantId", coalesce(R."Count", 0)::float8 AS "Value"
-      FROM Tenants T CROSS JOIN generate_series(1, 4) AS W("N")
+      FROM Active T CROSS JOIN generate_series(1, 4) AS W("N")
       LEFT JOIN "HourlyRollups" R ON R."TenantId" = T."Id" AND R."SeriesId" = T."SeriesId"
-        AND R."BucketStart" = ((${Bucket}::timestamptz AT TIME ZONE T."TimeZone") - W."N" * interval '7 days') AT TIME ZONE T."TimeZone"
+        AND R."BucketStart" = ((${At}::timestamptz AT TIME ZONE T."TimeZone") - W."N" * interval '7 days') AT TIME ZONE T."TimeZone"
     ), Med AS (
       SELECT "TenantId", percentile_cont(0.5) WITHIN GROUP (ORDER BY "Value") AS "Median" FROM Hist GROUP BY "TenantId"
     ), Mad AS (
@@ -75,9 +76,9 @@ export async function EvaluateHourlyRule(Rule: TAnomalyRule, Bucket: Date) {
       FROM Hist H JOIN Med M ON M."TenantId" = H."TenantId" GROUP BY H."TenantId"
     )
     SELECT T."Id" AS "TenantId", coalesce(R."Count", 0)::float8 AS "Value", M."Median", D."Mad"
-    FROM Tenants T
+    FROM Active T
     JOIN Med M ON M."TenantId" = T."Id" JOIN Mad D ON D."TenantId" = T."Id"
-    LEFT JOIN "HourlyRollups" R ON R."TenantId" = T."Id" AND R."SeriesId" = T."SeriesId" AND R."BucketStart" = ${Bucket}::timestamptz
+    LEFT JOIN "HourlyRollups" R ON R."TenantId" = T."Id" AND R."SeriesId" = T."SeriesId" AND R."BucketStart" = ${At}::timestamptz
     WHERE M."Median" >= ${Rule.MinVolume}`)
   for (const R of Rows) {
     const Deviation = Math.abs(R.Value - R.Median)
@@ -95,7 +96,7 @@ export async function EvaluateHourlyRule(Rule: TAnomalyRule, Bucket: Date) {
 }
 ```
 
-The caller runs the freshness gate first (the rollup's newest `ComputedAt` must be after the bucket end plus the allowed lag) and skips the whole rule when it fails. Missing rollup rows count as zero, because rollups store only buckets with data; new tenants are excluded by `CreatedAt`. Each tenant has one `Series` row per metric key (`PaidOrders`, `CheckoutsStarted`), so the rule names a key and the query finds each tenant's series. Counts are cast to `float8` because `bigint` arrives as a string in the driver. Holiday re-basing (last year's Eid) is a second rule variant; this example shows muting. Updating `LastSeenAt` and auto-resolve run in the same job.
+The caller runs the freshness gate first (the rollup's newest `ComputedAt` must be after the bucket end plus the allowed lag) and skips the whole rule when it fails. Missing rollup rows count as zero, because rollups store only buckets with data; new tenants are excluded by `CreatedAt`. Each tenant has one `Series` row per metric key (`PaidOrders`, `CheckoutsStarted`), so the rule names a key and the query finds each tenant's series. Counts are cast to `float8` because `bigint` arrives as a string in the driver; the bucket travels as `toISOString()` with `::timestamptz`, since a JS `Date` inside a raw `sql` template makes the postgres driver throw. Query checked on PG16, including the Cairo DST start. Holiday re-basing (last year's Eid) is a second rule variant; this example shows muting. Updating `LastSeenAt` and auto-resolve run in the same job.
 
 Other stacks: Grafana alerting on a business dashboard can run the same median rule; keep the freshness gate and the incident table in the app.
 
