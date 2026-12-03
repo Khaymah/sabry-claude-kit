@@ -49,7 +49,7 @@
 | Webhook arrives before our own order row is committed | The job fails with "not found yet" and retries with backoff; it is not dropped |
 | Webhooks out of order (refund before payment succeeded) | The handler checks the order's state machine and requeues or ignores transitions that don't apply yet |
 | Response is a file or a stream | Not cached: such endpoints use a natural key instead of the replay table |
-| 100×: Millions of stored keys | The unique `(Scope, Key)` index keeps lookups constant; expired rows are deleted daily in batches of 10k |
+| 100×: Millions of stored keys | The unique `(Scope, Key)` index (`Scope` = tenant and user, so one user in two tenants never collides) keeps lookups constant; expired rows are deleted daily in batches of 10k |
 | Twice / parallel: The same key from two devices at once | The unique constraint lets one claim it; the other gets `409` and retries into a replay |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -70,7 +70,7 @@ export const IdempotencyKeys = pgTable("IdempotencyKeys", {
 export const Idempotent = createMiddleware<AppEnv>(async (c, Next) => {
   const Key = c.req.header("Idempotency-Key")
   if (!Key || Key.length > 255) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400)
-  const Scope = c.get("User").Id
+  const Scope = `${c.get("TenantId")}:${c.get("User").Id}`
   const Body = await c.req.raw.clone().text()
   const RequestHash = await Sha256Hex(`${c.req.method} ${c.req.path} ${CanonicalJson(Body)}`)
   c.set("IdempotencyKey", Key)

@@ -69,7 +69,7 @@ export const CheckoutSaga: TStep[] = [
 ]
 
 export async function AdvanceSaga(Job: { SagaId: string; TenantId: string }) {
-  const Saga = await WithTenant(Job.TenantId, async (Tx) => {
+  const Saga = await InTenant(Job.TenantId, async (Tx) => {
     const [Row] = await Tx.select().from(Sagas).where(and(eq(Sagas.TenantId, Job.TenantId), eq(Sagas.Id, Job.SagaId)))
     return Row
   })
@@ -80,7 +80,7 @@ export async function AdvanceSaga(Job: { SagaId: string; TenantId: string }) {
   const Result = Forward ? await Step.Run(Saga, Key) : await (Step.Compensate?.(Saga, Key) ?? Promise.resolve<TOutcome>({ Kind: "Done" }))
   if (Result.Kind === "Retry") throw new RetryableError(Result.Code)
   const Next = NextState(Saga, Forward, Result, CheckoutSaga.length)
-  await WithTenant(Saga.TenantId, async (Tx) => {
+  await InTenant(Saga.TenantId, async (Tx) => {
     const [Row] = await Tx.update(Sagas)
       .set({ Status: Next.Status, StepIndex: Next.StepIndex, LastErrorCode: Next.ErrorCode, NextRunAt: sql`now() + interval '5 minutes'`, UpdatedAt: sql`now()` })
       .where(and(eq(Sagas.TenantId, Saga.TenantId), eq(Sagas.Id, Saga.Id), eq(Sagas.StepIndex, Saga.StepIndex), eq(Sagas.Status, Saga.Status)))
@@ -91,7 +91,7 @@ export async function AdvanceSaga(Job: { SagaId: string; TenantId: string }) {
 }
 ```
 
-`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. A forward run that reads `CancelRequested` before the pivot step skips `Run` and moves to `Compensating` at the previous step with the same conditional update. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. The provider call runs between two short `WithTenant` transactions (read, then conditional update plus the `SagaSteps` row), never inside one; the job payload carries `SagaId` and `TenantId`, never card data or provider tokens. The next step is enqueued with `Enqueue(Tx, TenantId, …)` (`backend/reliability/background-jobs.md`, an `Outbox` row) in the same transaction as the step's outcome, so it exists if and only if the outcome committed; the sweeper re-enqueues sagas whose `NextRunAt` has passed (a job lost to a crash, or a deadline).
+`NextState` moves forward on `Done`, switches to `Compensating` at the previous step on `Permanent`, walks the index down while compensating, and ends in `Completed`, `Failed` (all compensations done) or `CompensationFailed`. A forward run that reads `CancelRequested` before the pivot step skips `Run` and moves to `Compensating` at the previous step with the same conditional update. Retries and backoff come from the queue (`import { PgBoss } from "pg-boss"`, `retryLimit`, `retryBackoff`); when a compensation exhausts them, the failed-job handler sets `CompensationFailed` and alerts. The provider call runs between two short `InTenant` transactions (`backend/data/multi-tenancy.md`; read, then conditional update plus the `SagaSteps` row), never inside one; the job payload carries `SagaId` and `TenantId`, never card data or provider tokens. The next step is enqueued with `Enqueue(Tx, TenantId, …)` (`backend/reliability/background-jobs.md`, an `Outbox` row) in the same transaction as the step's outcome, so it exists if and only if the outcome committed; the sweeper re-enqueues sagas whose `NextRunAt` has passed (a job lost to a crash, or a deadline).
 
 ## Verify
 

@@ -20,8 +20,8 @@
 
 ### Standard — adds
 
-- Table (`Id` type follows the project: uuid, bigint or ulid): `Id`, `TenantId` (if multi-tenant), `ActorId` (nullable for system), `ActorType` (`User`, `Admin`, `System`, `ApiKey`), `Action` (`Order.Refunded`), `EntityType`, `EntityId`, `Changes jsonb` (`{ Field: [Before, After] }`), `RequestId`, `Ip`, `CreatedAt`.
-- Written by the service in the same transaction as the change, through one `WriteAudit(Tx, …)` helper.
+- Table (`Id` type follows the project: uuid, bigint or ulid): `Id`, `TenantId` (if multi-tenant), `ActorId` (nullable for system), `ActorType` (`User`, `Admin` for platform staff, `Service` for service accounts, `ApiKey`, `System`), `OnBehalfOf` (the user an admin acts as, nullable), `Action` (`Order.Refunded`), `EntityType`, `EntityId` (null only for a bulk row), `Changes jsonb` (`{ Field: [Before, After] }`), `Reason` (free text the actor typed, nullable), `RequestId`, `Ip`, `CreatedAt`.
+- Written by the service in the same transaction as the change, through one `WriteAudit(Tx, Entry)` helper with the `TAuditEntry` shape below; `RequestId` and `Ip` come from the request context, never from the caller.
 - Audited actions at least: sign-in from a new device, password and email changes, role and permission changes, `SystemSettings` changes (key only for secrets), refunds and manual balance changes, deletions and restores, data exports, impersonation.
 - Secrets, passwords, tokens and full card data never appear in `Changes`; secret settings record `"[changed]"`.
 - The app database role has `INSERT` and `SELECT` on `AuditLogs`, no `UPDATE` or `DELETE`.
@@ -57,10 +57,12 @@ export const AuditLogs = pgTable("AuditLogs", {
   TenantId: uuid("TenantId").notNull(),
   ActorId: uuid("ActorId"),
   ActorType: text("ActorType").notNull(),
+  OnBehalfOf: uuid("OnBehalfOf"),
   Action: text("Action").notNull(),
   EntityType: text("EntityType").notNull(),
-  EntityId: uuid("EntityId").notNull(),
+  EntityId: uuid("EntityId"),
   Changes: jsonb("Changes"),
+  Reason: text("Reason"),
   RequestId: text("RequestId"),
   Ip: text("Ip"),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
@@ -77,7 +79,21 @@ export function Diff<T extends Record<string, unknown>>(Before: T, After: Partia
   return Out
 }
 
-export const WriteAudit = (Tx: TTx, Entry: Omit<typeof AuditLogs.$inferInsert, "RequestId" | "Ip" | "ActorType"> & { ActorType?: string }) =>
+export type TActorType = "User" | "Admin" | "Service" | "ApiKey" | "System"
+
+export type TAuditEntry = {
+  TenantId: string
+  ActorId: string | null
+  ActorType?: TActorType
+  OnBehalfOf?: string | null
+  Action: string
+  EntityType: string
+  EntityId: string | null
+  Changes?: Record<string, unknown>
+  Reason?: string | null
+}
+
+export const WriteAudit = (Tx: TTx, Entry: TAuditEntry) =>
   Tx.insert(AuditLogs).values({ ActorType: "User", ...Entry, RequestId: CurrentRequestId(), Ip: CurrentIp() })
 ```
 
@@ -85,7 +101,7 @@ export const WriteAudit = (Tx: TTx, Entry: Omit<typeof AuditLogs.$inferInsert, "
 REVOKE UPDATE, DELETE ON "AuditLogs" FROM app_user;
 ```
 
-`WriteAudit` callers pass `TenantId` from the request context, never from input. `Diff` compares primitives; for `Date` and `bigint` fields, normalise to strings first so the JSON is stable.
+`WriteAudit` callers pass `TenantId` from the request context, never from input; `ActorType` defaults to `User`, a job passes `System` with `ActorId: null`. `Reason` is capped at the edge (default 500 chars). `Diff` compares primitives; for `Date` and `bigint` fields, normalise to strings first so the JSON is stable.
 
 ## Verify
 

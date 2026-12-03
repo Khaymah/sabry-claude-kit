@@ -84,7 +84,7 @@ export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20,
 }
 ```
 
-`TryNormalizePhone` returns `NormalizePhone(Raw).Phone` (`domains/egypt/phone-numbers.md`) or `null` when it throws; the name and the phone are searched separately and an exact phone match ranks first. Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration. Folding `ة` to `ه` trades a few false matches for finding what users type.
+`TryNormalizePhone` returns `NormalizePhone(Raw).Phone` (`domains/egypt/phone-numbers.md`) or `null` when it throws; the name and the phone are searched separately and an exact phone match ranks first. Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration; on a table that already has rows, the two indexes are built with `CREATE INDEX CONCURRENTLY` in the post-migrate script instead (`backend/data/migrations.md`). Folding `ة` to `ه` trades a few false matches for finding what users type.
 
 Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('"SearchText" ILIKE ?', …)`.
 

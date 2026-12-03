@@ -2,7 +2,7 @@
 
 - **Situation:** "send the owner yesterday's sales every morning", daily, weekly or monthly report emails, end-of-day summary per branch, report sent to WhatsApp or email, "the daily report came twice", "the report shows the wrong day".
 - **Skip when:** reports are only viewed on screen; nothing is generated on a schedule.
-- **Decision:** a dispatcher job computes each due schedule's period once, in the tenant's zone, and inserts a `ReportRuns` row unique on `(ScheduleId, PeriodLabel)`; the run is generated once into a stored file by an idempotent job, then delivered per recipient with its own status and retries, so a retry never changes the period and never resends to someone who already got it.
+- **Decision:** a dispatcher job computes each due schedule's period once, in the tenant's zone, and inserts a `ReportRuns` row unique on `(TenantId, ScheduleId, PeriodLabel)`; the run is generated once into a stored file by an idempotent job, then delivered per recipient with its own status and retries, so a retry never changes the period and never resends to someone who already got it.
 
 ## Levels
 
@@ -18,7 +18,7 @@
 
 - The period (`PeriodStart`, `PeriodEnd`, `PeriodLabel` like `2026-12-02`) is computed when the run is created and stored on it; the handler never recomputes "yesterday" from the clock, so a retry after midnight still reports the same day.
 - "Yesterday" is the previous calendar day in the tenant's IANA zone (default `Africa/Cairo`), bounds from `DayBounds` (`backend/data/time-zones.md`), never `now() - interval '24 hours'`.
-- `UNIQUE (ScheduleId, PeriodLabel)` on `ReportRuns`: a second dispatcher, a double cron fire or a manual "run now" for the same period is a no-op.
+- `UNIQUE (TenantId, ScheduleId, PeriodLabel)` on `ReportRuns`: a second dispatcher, a double cron fire or a manual "run now" for the same period is a no-op.
 - Runs go through the queue (`backend/reliability/background-jobs.md`) with ids only in the payload; the daily cron fires after the day closes plus a settle delay (default 01:00 local), never at 00:00.
 - The numbers come from the same metric definitions as the screens (`backend/reporting/report-definitions.md`).
 - Recipients are re-checked at send time: active user, still holds the report permission and scope (`backend/reporting/report-permissions.md`); a removed employee gets nothing.
@@ -56,7 +56,7 @@
 | Old rows: schedules created before `TimeZone` existed | Use the tenant's zone; a migration fills the column |
 | Tenant admin adds a recipient id from another tenant, or 10,000 recipients | Recipients are user ids checked against the schedule's tenant (foreign id → `404`) and capped at 50 per schedule (`400` beyond); free-text emails are not accepted |
 | Data at 100×: 5,000 tenants with daily schedules | Dispatcher takes 500 due schedules per tick by the partial `NextRunAt` index and enqueues one job per run with jitter; generation concurrency below the DB pool; reports read daily summaries |
-| Twice / parallel: two app instances run the dispatcher at the same minute | The unique `(ScheduleId, PeriodLabel)` lets one insert win; the other enqueues nothing |
+| Twice / parallel: two app instances run the dispatcher at the same minute | The unique `(TenantId, ScheduleId, PeriodLabel)` lets one insert win; the other enqueues nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle + pg-boss
 

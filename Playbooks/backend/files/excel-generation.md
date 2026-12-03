@@ -65,7 +65,7 @@ export function ExcelLocal(At: Date, Zone: string) {
 }
 
 export function MinorToCell(Minor: bigint, Currency: string): number | string {
-  if (Minor >= 10n ** 15n || Minor <= -(10n ** 15n)) return FormatMinor(Minor, Currency)
+  if (Minor >= 10n ** 15n || Minor <= -(10n ** 15n)) return MinorToDecimalString(Minor, Currency)
   return Number(Minor) / 10 ** CURRENCY_EXPONENT[Currency]
 }
 
@@ -102,7 +102,7 @@ export async function BuildStatement(S: TStatement, Zone: string, Arabic: boolea
 }
 ```
 
-The header text uses the tenant's zone name; the Arabic label here assumes Cairo. `CURRENCY_EXPONENT` and `FormatMinor` are the money helpers (`backend/data/money.md`). The total is a plain value, not a formula, when there are no lines (`SUM(D2:D2)` would point at the total cell itself, a circular reference) or when any amount had to be written as text (`SUM` skips text, so a recalculation would be wrong). Run with exceljs 4.4.0: a value starting with `=` is stored as a shared string, and a re-read file returns the formula with its cached result. The route sends it with `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and the file name rules of `backend/api/file-downloads.md`.
+The header text uses the tenant's zone name; the Arabic label here assumes Cairo. `CURRENCY_EXPONENT` and `MinorToDecimalString` are the money helpers (`backend/data/money.md`). The total is a plain value, not a formula, when there are no lines (`SUM(D2:D2)` would point at the total cell itself, a circular reference) or when any amount had to be written as text (`SUM` skips text, so a recalculation would be wrong). Run with exceljs 4.4.0: a value starting with `=` is stored as a shared string, and a re-read file returns the formula with its cached result. The route sends it with `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and the file name rules of `backend/api/file-downloads.md`.
 
 Other stacks: Python `openpyxl` (`write_only=True` for size), .NET `ClosedXML`; same rules on types, dates and sheet names.
 

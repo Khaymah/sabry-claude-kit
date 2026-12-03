@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- The row keeps `Payload` (validated JSON, at most 1 MB; columns this file adds to `ProcessedWebhooks`), `Attempts`, `LastError`, `ReceivedAt`, `ProcessedAt`, `Outcome`; a sweeper re-enqueues rows still `Received` after 1 minute.
+- The row keeps `Type` (the provider's event type) and `ObjectId` (the provider object the event is about, used to re-fetch it, as in `integrations/stripe.md`), `Payload` (validated JSON, at most 1 MB; columns this file adds to `ProcessedWebhooks`), `Attempts`, `LastError`, `ReceivedAt`, `ProcessedAt`, `Outcome`; a sweeper re-enqueues rows still `Received` after 1 minute.
 - Out-of-order events: each effect is a state transition guarded in its `WHERE` (`"Status" IN ('Pending','Authorized')` for "paid") or by the provider's sequence or event time (`"LastEventAt" < $1`); an event that does not apply is recorded as `Done` with `Outcome = 'Stale'`, never re-applied over newer state.
 - An event for a record not committed yet (`order not found`) is retried with backoff up to 10 attempts, then `Dead` and alerted; never silently dropped.
 - Retries and dead letters follow `backend/reliability/retries-dead-letters.md`; replay is for `Dead` rows only.

@@ -27,7 +27,7 @@
 
 ### Standard — adds
 
-- `Exports (Id, TenantId, RequestedBy, Type, Filters jsonb, FiltersHash, Status, RowCount, FileKey, SnapshotAt, ExpiresAt, Error)`; a partial unique index on `(RequestedBy, Type, FiltersHash) WHERE Status IN ('Pending','Running')` returns the running export instead of a second one.
+- `Exports (Id, TenantId, RequestedBy, Type, Filters jsonb, FiltersHash, Status, RowCount, FileKey, SnapshotAt, ExpiresAt, Error)`; a partial unique index on `(TenantId, RequestedBy, Type, FiltersHash) WHERE Status IN ('Pending','Running')` returns the running export instead of a second one.
 - Read in one `REPEATABLE READ READ ONLY` transaction with keyset batches of 5,000 on `(CreatedAt, Id)`; the file footer or name carries `SnapshotAt`.
 - Progress: `RowCount` updated per batch; the job checks for `Cancelled` between batches and deletes its partial file.
 - `Status = 'Ready'` only after the upload completes; a partial file is never served.
@@ -71,10 +71,10 @@ export async function RunOrdersExport(ExportId: string) {
   let Count = 0
   let Cancelled = false
   await db.transaction(async (Tx) => {
-    let After: { CreatedAt: Date; Id: string } | undefined
+    let After: { CursorAt: string; Id: string } | undefined
     for (;;) {
-      const Rows = await Tx.select(OrderExportColumns).from(Orders)
-        .where(and(OrdersWhere(Filter, Scope), After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${After.CreatedAt}, ${After.Id})` : undefined))
+      const Rows = await Tx.select({ ...OrderExportColumns, CursorAt: sql<string>`${Orders.CreatedAt}::text` }).from(Orders)
+        .where(and(OrdersWhere(Filter, Scope), After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${After.CursorAt}::timestamptz, ${After.Id})` : undefined))
         .orderBy(Orders.CreatedAt, Orders.Id)
         .limit(5_000)
       if (!Rows.length) break
@@ -95,11 +95,11 @@ export async function RunOrdersExport(ExportId: string) {
 }
 
 const OrderCsvLine = (R: TOrderExportRow, Zone: string) =>
-  [R.Number, R.CustomerPhone, FormatMinor(R.TotalMinor, R.Currency), R.Currency, FormatLocal(R.CreatedAt, Zone), R.CustomerName]
+  [R.Number, R.CustomerPhone, MinorToDecimalString(R.TotalMinor, R.Currency), R.Currency, FormatLocal(R.CreatedAt, Zone), R.CustomerName]
     .map(CsvCell).join(",") + "\r\n"
 ```
 
-`IsCancelled` and the progress update use `db` (another connection), not `Tx`. A cancelled run stops at the next batch, aborts the upload and deletes its own partial file, so no handler races the writer; the `Ready` update is guarded on `Running`, so a cancel that lands after the last batch still never yields `Ready`. `FormatMinor` splits the `bigint` with the currency exponent; `CsvCell` quotes and applies `SafeCell`.
+The cursor keeps `CreatedAt` as Postgres text: a JS `Date` cannot be bound in a raw `sql` template, and it would drop the microseconds, so the next page would repeat rows. `IsCancelled` and the progress update use `db` (another connection), not `Tx`. A cancelled run stops at the next batch, aborts the upload and deletes its own partial file, so no handler races the writer; the `Ready` update is guarded on `Running`, so a cancel that lands after the last batch still never yields `Ready`. `MinorToDecimalString` (`backend/data/money.md`) splits the `bigint` with the currency exponent; `CsvCell` quotes and applies `SafeCell`.
 
 Other stacks: Laravel `LazyCollection` with `cursor()` inside a read-only transaction; Python `server-side cursor` with `itersize`.
 

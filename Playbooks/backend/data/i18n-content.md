@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- `<Entity>Translations(EntityId, Locale, Field, Value, Status)` unique `(EntityId, Locale, Field)` once a third language is planned; the resolver keeps the same fallback chain.
+- `<Entity>Translations(TenantId, EntityId, Locale, Field, Value, Status)` unique `(TenantId, EntityId, Locale, Field)` once a third language is planned; the resolver keeps the same fallback chain.
 - Machine-translated values are stored with `Status = 'Machine'` and shown with a marker until reviewed.
 
 ## Edge cases
@@ -58,13 +58,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export const SUPPORTED = ["ar", "en"] as const
-export type TLocale = (typeof SUPPORTED)[number]
-
-export function ResolveLocale(UserPref: string | null, AcceptLanguage: string | undefined, TenantDefault: TLocale): TLocale {
-  const Candidates = [UserPref, ...(AcceptLanguage ?? "").split(",").map((P) => P.split(";")[0].trim().slice(0, 2).toLowerCase())]
-  return (Candidates.find((C): C is TLocale => SUPPORTED.includes(C as TLocale)) ?? TenantDefault)
-}
+import { type TLocale } from "@app/i18n/Locale"
 
 export function Localised(Locale: TLocale, Primary: TLocale, Ar: string | null, En: string | null) {
   const Value = { ar: Ar, en: En }
@@ -85,7 +79,7 @@ export function ProductNameOrder(Locale: TLocale) {
 }
 ```
 
-The create handler then checks the tenant's primary field is non-null (`400` otherwise) and writes `SearchText = Normalise(NameAr + " " + NameEn)`. ICU collations need a Postgres built with ICU (`SELECT * FROM pg_collation WHERE collname = 'ar-x-icu'`).
+`TLocale` and the request locale (`c.get("Locale")`, set by the `ResolveLocale` middleware with q-value ranking) come from `backend/api/locale-content-negotiation.md`; never take the first `Accept-Language` entry. The create handler then checks the tenant's primary field is non-null (`400` otherwise) and writes `SearchText = Normalise(NameAr + " " + NameEn)`. ICU collations need a Postgres built with ICU (`SELECT * FROM pg_collation WHERE collname = 'ar-x-icu'`).
 
 Other stacks: Laravel `spatie/laravel-translatable` stores a JSON map; keep the same fallback chain and a generated search column.
 

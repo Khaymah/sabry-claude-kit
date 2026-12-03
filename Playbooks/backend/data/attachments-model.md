@@ -46,7 +46,7 @@
 | Download of an attachment whose ticket moved to a branch the user cannot see | Parent loader fails → `404`; old signed URLs expire within minutes |
 | 19 attachments exist, two uploads complete at the same moment | Both lock the parent; the first inserts the 20th; the second counts 20 → `409 ATTACHMENT_LIMIT` |
 | Remove an attachment from an issued invoice | `409 PARENT_LOCKED`; the file stays |
-| Same `FileId` sent twice for the same parent | Unique `(FileId) WHERE "IsDeleted" = false` makes the second a no-op returning the existing link (`200`) |
+| Same `FileId` sent twice for the same parent | Unique `("TenantId", "FileId") WHERE "IsDeleted" = false` makes the second a no-op returning the existing link (`200`) |
 | Parent soft-deleted, then restored | Attachments hidden with it and shown again on restore; objects untouched |
 | Upload never completed (`Pending`) and attach is called | `404 FILE_NOT_FOUND` until it is `Ready`; the cleanup job removes abandoned uploads |
 | Data at 100×: ticket list of 50 rows, 5M attachments | One `GROUP BY` over the 50 ticket ids on index `(TenantId, TicketId) WHERE "IsDeleted" = false`; the attachment list per ticket is keyset-paginated |
@@ -77,7 +77,7 @@ export async function AttachToTicket(Ctx: TCtx, TicketId: string, FileId: string
       throw new AppError("ATTACHMENT_LIMIT", 409, { MaxFiles: 20, MaxBytes: 104857600, Current: Usage.Count })
     const [Row] = await Tx.insert(Attachments)
       .values({ TenantId: Ctx.TenantId, TicketId, FileId, DocumentType, Caption, AttachedBy: Ctx.UserId })
-      .onConflictDoNothing({ target: Attachments.FileId, where: sql`"IsDeleted" = false` })
+      .onConflictDoNothing({ target: [Attachments.TenantId, Attachments.FileId], where: sql`"IsDeleted" = false` })
       .returning({ Id: Attachments.Id, TicketId: Attachments.TicketId })
     if (!Row) throw new AppError("FILE_NOT_FOUND", 404)
     return Row
@@ -85,7 +85,7 @@ export async function AttachToTicket(Ctx: TCtx, TicketId: string, FileId: string
 }
 ```
 
-`LockTicketForUser` is the ticket screen's loader with `.for("update")`, so the count and insert are serialised per ticket and the scope check is the same one the screen uses. The unique index `(FileId) WHERE "IsDeleted" = false` backs the "one live link per upload" rule, and `onConflictDoNothing` on it turns a parallel attach of the same file to another ticket (a different parent lock) into `404`, not a `23505` → `500`; a file shared on purpose is copied to a new `Files` row pointing at the same object. `Caption` and `DocumentType` were validated by the route schema.
+`LockTicketForUser` is the ticket screen's loader with `.for("update")`, so the count and insert are serialised per ticket and the scope check is the same one the screen uses. The unique index `("TenantId", "FileId") WHERE "IsDeleted" = false` backs the "one live link per upload" rule, and `onConflictDoNothing` on it turns a parallel attach of the same file to another ticket (a different parent lock) into `404`, not a `23505` → `500`; a file shared on purpose is copied to a new `Files` row pointing at the same object. `Caption` and `DocumentType` were validated by the route schema.
 
 Other stacks: Laravel Media Library and Rails Active Storage provide the link table; keep the tenant column, the uploader check and the parent-based download check on top of them.
 

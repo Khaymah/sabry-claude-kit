@@ -78,16 +78,16 @@ const CheckFields: Record<string, { Field: string; Code: string }> = {
 }
 
 export function MapCheckViolation(E: unknown): never {
-  const Pg = ((E as { cause?: unknown })?.cause ?? E) as { code?: string; constraint_name?: string; constraint?: string }
+  const Pg = ((E as { cause?: unknown })?.cause ?? E) as { constraint_name?: string; constraint?: string }
   const Name = Pg.constraint_name ?? Pg.constraint
-  const Known = Pg.code === "23514" && Name ? CheckFields[Name] : undefined
+  const Known = PgCode(E) === "23514" && Name ? CheckFields[Name] : undefined
   if (Known) throw new AppError("VALIDATION_FAILED", 400, [Known])
-  if (Name) Logger.error({ Constraint: Name, Code: Pg.code }, "constraint violation")
+  if (Name) Logger.error({ Constraint: Name, Code: PgCode(E) }, "constraint violation")
   throw E
 }
 ```
 
-`OrderLinesPriceNonNegative` is not in `CheckFields`: the price is server-computed, so its violation stays a `500`. The Zod line schema uses `Quantity: z.number().int().min(1).max(100000)`, `DiscountBps: z.number().int().min(0).max(10000)` and `Note: z.string().trim().max(500).nullable()`, matching the checks. The rethrown error goes to the global handler, which logs only its code and constraint (the Drizzle message carries the SQL and every parameter).
+`PgCode` is the SQLSTATE reader of `backend/data/advisory-locks.md` (`cause.errno`, then `cause.code`, then `code`). `OrderLinesPriceNonNegative` is not in `CheckFields`: the price is server-computed, so its violation stays a `500`. The Zod line schema uses `Quantity: z.number().int().min(1).max(100000)`, `DiscountBps: z.number().int().min(0).max(10000)` and `Note: z.string().trim().max(500).nullable()`, matching the checks. The rethrown error goes to the global handler, which logs only its code and constraint (the Drizzle message carries the SQL and every parameter).
 
 Other stacks: Prisma has no `check` in its schema, so add checks in raw migration SQL; Laravel `$table->check(...)` exists only in recent versions, otherwise `DB::statement`.
 

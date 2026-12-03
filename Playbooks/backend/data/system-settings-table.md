@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Writes end with `SELECT pg_notify('SystemSettings', <Key>)` inside the transaction; Postgres delivers it only after commit. The payload is the key, never the value (secrets, and the 8,000-byte payload limit).
+- Writes end with `SELECT pg_notify('system_settings', <Key>)` inside the transaction (one channel name kit-wide, as `backend/reliability/kill-switches.md`); Postgres delivers it only after commit. The payload is the key, never the value (secrets, and the 8,000-byte payload limit).
 - A notification triggers a full reload (one query), not a single-key patch, so ordering of notifications never matters.
 - The listener's (re)connect callback also triggers a full reload: notifications sent while it was disconnected are lost, and the reload catches them. A 60-second timer reloads as the last safety net.
 - A reload that fails validation keeps the previous snapshot, logs the key and alerts; a bad value never replaces a good one in a running process.
@@ -80,7 +80,7 @@ const ScheduleReload = () => {
 
 export async function StartSettings() {
   await ReloadSettings()
-  await Sql.listen("SystemSettings", ScheduleReload, ScheduleReload)
+  await Sql.listen("system_settings", ScheduleReload, ScheduleReload)
   setInterval(ScheduleReload, 60_000)
 }
 

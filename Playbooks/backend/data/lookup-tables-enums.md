@@ -93,7 +93,7 @@ test("Orders status CHECK matches OrderStatuses", async () => {
 })
 ```
 
-The `CHECK` lists the values literally because a DDL statement cannot take bind parameters; the test above keeps it and the array identical. `ON DELETE RESTRICT` raises `23503`, which the delete service maps to `409 LOOKUP_IN_USE`, and the unique key's `23505` maps to `409 LOOKUP_CODE_TAKEN`; Drizzle 0.44+ wraps driver errors, so both codes are read from `err.cause.code`, and the raw error (its message holds the SQL and parameters) is never logged or returned. The order's response carries `Status` and a `StatusLabel` from the translation files.
+The `CHECK` lists the values literally because a DDL statement cannot take bind parameters; the test above keeps it and the array identical. `ON DELETE RESTRICT` raises `23503`, which the delete service maps to `409 LOOKUP_IN_USE`, and the unique key's `23505` maps to `409 LOOKUP_CODE_TAKEN`; Drizzle 0.44+ wraps driver errors, so both codes are read with `PgCode` (`backend/data/advisory-locks.md`), and the raw error (its message holds the SQL and parameters) is never logged or returned. The order's response carries `Status` and a `StatusLabel` from the translation files.
 
 Other stacks: Prisma `enum` maps to a Postgres `ENUM`; prefer a `String` field with a `CHECK` in a SQL migration. Laravel: a backed PHP enum plus the same `CHECK`.
 

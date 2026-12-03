@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Read-your-writes: after a user's write, that user's next reads go to the primary for a short window (default 30 s, stored in the session) or the screen shows `AsOf` with a refresh.
+- Read-your-writes: after a user's write, that user's next reads go to the primary for a short window (default 30 s, stored in the session) or the screen shows `AsOf` with a refresh. The Advanced refinement is the session `LastWriteLsn` token of `backend/data/read-your-writes.md`: the replica serves the user once it has replayed that LSN, instead of a fixed window.
 - Lag is `now() - pg_last_xact_replay_timestamp()` only while `pg_last_wal_receive_lsn() <> pg_last_wal_replay_lsn()`, else 0, so a quiet primary is not reported as lag. Alert at 60 s (default); when lag exceeds 5 min, heavy reports and exports wait or show a stale banner, and are never redirected wholesale to the primary.
 - Long replica queries: `hot_standby_feedback = on` to avoid "canceling statement due to conflict with recovery", with primary bloat monitored; a cancelled report retries once.
 - Replica down → report endpoints answer `503` with `Retry-After`, or fall back to the primary only for queries under a cost budget.
@@ -74,21 +74,22 @@ export const ReadDbFor = (Session: TSession, Now: Date) =>
 
 export async function SyncOrders() {
   const Saved = await LoadWatermark("Orders")
-  let After = { UpdatedAt: new Date(Saved.UpdatedAt.getTime() - 5 * 60_000), Id: "00000000-0000-0000-0000-000000000000" }
+  let After = { At: new Date(Saved.UpdatedAt.getTime() - 5 * 60_000).toISOString(), Id: "00000000-0000-0000-0000-000000000000" }
   for (;;) {
-    const Rows = await ReportDb.select(OrderSyncColumns).from(Orders)
-      .where(sql`(${Orders.UpdatedAt}, ${Orders.Id}) > (${After.UpdatedAt}, ${After.Id})`)
+    const Rows = await ReportDb.select({ ...OrderSyncColumns, CursorAt: sql<string>`${Orders.UpdatedAt}::text` }).from(Orders)
+      .where(sql`(${Orders.UpdatedAt}, ${Orders.Id}) > (${After.At}::timestamptz, ${After.Id})`)
       .orderBy(Orders.UpdatedAt, Orders.Id)
       .limit(10_000)
     if (!Rows.length) return
     await Warehouse.UpsertOrders(Rows)
-    After = { UpdatedAt: Rows[Rows.length - 1].UpdatedAt, Id: Rows[Rows.length - 1].Id }
-    await SaveWatermark("Orders", After)
+    const Last = Rows[Rows.length - 1]
+    After = { At: Last.CursorAt, Id: Last.Id }
+    await SaveWatermark("Orders", { UpdatedAt: Last.UpdatedAt, Id: Last.Id })
   }
 }
 ```
 
-The LSN functions and `pg_last_xact_replay_timestamp()` return `null` on the primary, hence the fallback; a caught-up replica on a quiet primary reports `now()`, not the time of the last write. The overlap is applied once per run, then batches page on the exact `(UpdatedAt, Id)`. The sync reads the replica, so the overlap must exceed the replica lag: the job skips its run while lag is above the overlap.
+The LSN functions and `pg_last_xact_replay_timestamp()` return `null` on the primary, hence the fallback; a caught-up replica on a quiet primary reports `now()`, not the time of the last write. The page cursor keeps `UpdatedAt` as Postgres text (a JS `Date` cannot be bound in a raw `sql` template and drops microseconds); the overlap is applied once per run, then batches page on the exact `(UpdatedAt, Id)`. The sync reads the replica, so the overlap must exceed the replica lag: the job skips its run while lag is above the overlap.
 
 Other stacks: Laravel `read`/`write` connections with `sticky => true` (read-your-writes); Prisma `readReplicas` extension with `$primary()` for the exceptions.
 

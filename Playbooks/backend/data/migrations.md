@@ -28,7 +28,7 @@
   2. **Migrate:** backfill in batches; deploy code that reads the new.
   3. **Contract:** stop writing the old; drop it in a later deploy.
 - Each migration starts with `SET lock_timeout = '5s'; SET statement_timeout = '60s';`.
-- Indexes on existing tables: `CREATE INDEX CONCURRENTLY` in its own migration, outside a transaction.
+- Indexes on existing tables: `CREATE INDEX CONCURRENTLY`, never in a normal migration file: `drizzle-kit migrate` runs all pending files in one transaction, where `CONCURRENTLY` fails. It goes in a separate post-migrate script (one statement per file, `IF NOT EXISTS`), which then checks `pg_index.indisvalid` and drops and rebuilds an `INVALID` leftover (`devops/migrations-in-deploy.md`).
 - `NOT NULL` on an existing column: add `CHECK (… IS NOT NULL) NOT VALID`, `VALIDATE CONSTRAINT`, then `SET NOT NULL`, then drop the check.
 - Backfills of more than ~10k rows run in batches (1,000–5,000 rows per transaction). When the project's migrations are the agreed way to change data (or the owner asks for it), the batched backfill lives in a migration; otherwise in a job or script.
 - Legacy data is never assumed clean: before a `UNIQUE` index or a `NOT NULL`, query for duplicates, nulls, blanks and values the new rule rejects, and decide in the migration what happens to each (normalise, null out, keep the oldest and report the rest, or a partial unique index). A unique index that fails halfway through a deploy is the usual outage.
@@ -48,7 +48,7 @@
 | Rename a column | Three deploys: add new + dual-write, backfill + read new, drop old. Never `RENAME COLUMN` while old code runs |
 | Change `integer` money to `bigint` minor units | New column, backfill with conversion, switch reads, drop old |
 | Add an enum value (text + `CHECK`) | Drop the old `CHECK` and add the new list as `NOT VALID` in one migration, then `VALIDATE CONSTRAINT` in the next (a plain `ADD CHECK` scans the whole table under an exclusive lock); the code that writes the new value deploys after |
-| Migration fails half-way | It ran in a transaction and rolled back (except `CONCURRENTLY` steps, which are separate and idempotent with `IF NOT EXISTS`) |
+| Migration fails half-way | It ran in a transaction and rolled back (except `CONCURRENTLY` steps, which run in the separate post-migrate script, with `IF NOT EXISTS` and an `indisvalid` check) |
 | `lock_timeout` hit during deploy | The deploy stops, the old version keeps serving; retry off-peak |
 | 100×: a table of 50M rows | Every step concurrent or batched; no `ALTER` that rewrites the table (type changes, volatile defaults); the backfill walks the primary key 2,000 rows per statement (about 25k statements, each short), sleeping between batches when replicas lag |
 | Twice / parallel: two instances start and both try to migrate | Migrations run once from the deploy script, not on app boot; the migrator takes an advisory lock |
@@ -87,7 +87,7 @@ Deploy 1 ships the first migration plus code that writes both columns; deploy 2 
 - [ ] `[M]` The migration SQL is in the diff and was read; no `push` in scripts or CI.
 - [ ] `[M]` Destructive steps are separate migrations, after a backup.
 - [ ] `[S]` Every migration starts with `lock_timeout` and `statement_timeout`.
-- [ ] `[S]` Index creation on existing tables uses `CONCURRENTLY`.
+- [ ] `[S]` Index creation on existing tables uses `CONCURRENTLY` in the post-migrate script; `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid` returns nothing after deploy.
 - [ ] `[S]` The deployed code works with both the pre- and post-migration schema (run old code against the new schema in staging).
 - [ ] `[A]` `squawk` passes in CI.
 

@@ -80,7 +80,7 @@ export async function RecordDeadLetter(Queue: string, Job: Job<unknown>, Err: un
   const E = Err instanceof Error ? Err : new Error(String(Err))
   await Db.insert(DeadLetters).values({
     MessageId: Job.id, Queue, Kind, Payload: Job.data, TenantId: (Job.data as { TenantId?: string }).TenantId ?? null,
-    ErrorCode: (E as { Code?: string }).Code ?? E.name, ErrorMessage: Redact(E.message).slice(0, 2000),
+    ErrorCode: PgCode(E) ?? (E as { Code?: string }).Code ?? E.name, ErrorMessage: PgCode(E) ? null : Redact(E.message).slice(0, 2000),
     Fingerprint: Fingerprint(Queue, E),
   }).onConflictDoUpdate({ target: DeadLetters.MessageId, set: { LastFailedAt: sql`now()`, ErrorMessage: sql`excluded."ErrorMessage"`, ReplayCount: sql`${DeadLetters.ReplayCount} + 1` } })
 }
@@ -92,7 +92,7 @@ await Boss.work("Sms.Send.Dead", { includeMetadata: true }, async ([Dead]) => {
 })
 ```
 
-The dead-letter queue receives a copy of the payload of every job that exhausted its retries (expiry counts as a failed attempt); with `includeMetadata` the copy carries `sourceId` (the failed job's id) and `sourceOutput` (its last error), so the source job need not still exist. Its worker moves them into `DeadLetters` under the original job id, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Written for pg-boss 12 (`import { PgBoss, type Job } from "pg-boss"`); on an older major, check the option names.
+A database error is stored as its SQLSTATE only (`PgCode`, `backend/data/advisory-locks.md`): a Drizzle error's message carries the SQL and every bound value. The dead-letter queue receives a copy of the payload of every job that exhausted its retries (expiry counts as a failed attempt); with `includeMetadata` the copy carries `sourceId` (the failed job's id) and `sourceOutput` (its last error), so the source job need not still exist. Its worker moves them into `DeadLetters` under the original job id, which the admin screen reads. `Fingerprint` hashes the queue, the error code and the first stack frame inside `Src/`. Written for pg-boss 12 (`import { PgBoss, type Job } from "pg-boss"`); on an older major, check the option names.
 
 Other stacks: BullMQ `failed` event plus a DLQ table; SQS and RabbitMQ have native DLQs, but keep the fingerprint grouping and audited replay.
 

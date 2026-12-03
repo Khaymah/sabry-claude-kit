@@ -20,7 +20,7 @@
 - Type checked from the file's bytes (`file-type`), not from the extension or the client's `Content-Type`.
 - Stored under a generated name (`<id>.<ext from detected type>`, the id in the project's id type; `uuidv7` for new tables with no convention), never the user's filename in a path; the original name kept only in the metadata row, sanitised for display.
 - Upload directory outside the web root; Nginx never executes or interprets anything from it; served with `Content-Disposition` and `X-Content-Type-Options: nosniff`.
-- A `Files` row per upload: `Id`, `OwnerId`, `TenantId`, `Purpose`, `StorageKey`, `MimeType`, `SizeBytes`, `OriginalName`, `Status`.
+- A `Files` row per upload: `Id`, `OwnerId`, `TenantId`, `Purpose`, `StorageKey`, `MimeType`, `SizeBytes`, `OriginalName`, `Status`; unique `("TenantId", "StorageKey")` (the key also starts with `tenants/<TenantId>/`), which the orphan sweep of `devops/object-storage-s3.md` reads per tenant prefix.
 
 ### Standard — adds
 

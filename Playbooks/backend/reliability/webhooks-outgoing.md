@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Retry schedule with jitter: 30 s, 2 min, 10 min, 1 h, 6 h, 24 h, 24 h, 24 h (about three days); `Retry-After` from `429`/`503` is honoured within the schedule; `410 Gone` disables the endpoint at once.
-- `WebhookDeliveries(Id, EndpointId, EventId, Attempt, Status, ResponseCode, ResponseBodySnippet, DurationMs, NextAttemptAt)`, unique `(EndpointId, EventId)`; the tenant sees the last 30 days and can resend one delivery.
+- `WebhookDeliveries(Id, TenantId, EndpointId, EventId, Attempt, Status, ResponseCode, ResponseBodySnippet, DurationMs, NextAttemptAt)`, unique `(TenantId, EndpointId, EventId)`; the tenant sees the last 30 days and can resend one delivery.
 - An endpoint failing every delivery for 5 days (or 100 consecutive failures) becomes `Disabled` and the tenant admin is emailed; re-enabling offers to resend the failed events of the last 3 days.
 - Secret rotation: a new secret is added, both are used to sign (two `v1,` values in the header) for 24 hours, then the old one is dropped.
 - Ordering is not guaranteed; the payload carries `CreatedAt` and the resource `Version` so receivers drop stale updates. Document that receivers must dedupe by `webhook-id`.

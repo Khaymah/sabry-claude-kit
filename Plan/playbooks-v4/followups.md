@@ -502,3 +502,27 @@
 - (cp:sec-fe-mob-ai:outside) backend/money.md: MinorToDecimalString (now in integrations/meta-conversions-api.md) could move there
 - (cp:sec-fe-mob-ai:outside) domains/messaging/whatsapp.md: messaging limit per business portfolio
 - (cp:sec-fe-mob-ai:outside) quality/TRAPS.md: react-native-webview originWhitelist/Linking.openURL; next.config env inlined; TipTap 3 useEditor; libphonenumber-js/min old Egyptian mobiles
+
+## Consistency pass: backend-data-rel
+- (cp:backend-data-rel:left) OWNER fu 95, 96, 178, 179, 180: owner/lawyer questions, not ours
+- (cp:backend-data-rel:left) working-days Holidays/ExtraWorkingDays/WorkingHours unique (CalendarId, Day) without TenantId (d7): child tables of a tenant-checked calendar shared with sla-timers; adding TenantId changes sla-timers schema too, needs the workflows owner
+- (cp:backend-data-rel:left) retries-dead-letters unique MessageId and ProcessedWebhooks (Provider, ConnectionId, EventId) without TenantId: global provider/job ids by the cross-kit decision (TenantId nullable on DeadLetters)
+- (cp:backend-data-rel:left) Users email partial unique in soft-delete has no TenantId: Users is platform-wide in that example (multi-tenancy covers per-tenant email as its own edge row)
+- (cp:backend-data-rel:left) money.md MONEY_CURRENCY_UNSUPPORTED kept: server-side currency config error, also copied in billing and integrations
+- (cp:backend-data-rel:left) dashboards-kpis: SalesMinor is net of tax while RefundsMinor is gross refunded amount (stated in prose); a net refund needs refund tax shares from billing/refunds.md
+- (cp:backend-data-rel:left) ownership-transfer TRANSFER_TARGET_INVALID 400 kept: deliberate same-as-unknown masking response, not a field-format error
+- (cp:backend-data-rel:outside) quality/testability/property-based-tests.md lines 44/85 and money-rounding-tests.md line 21: ToMinor now throws VALIDATION_FAILED (Details Code invalid_amount), not MONEY_INVALID_AMOUNT
+- (cp:backend-data-rel:outside) integrations/meta-conversions-api.md: import MinorToDecimalString from backend/data/money.md and drop its copy; ga4/tiktok/corporate-bank-payment-files point to money.md
+- (cp:backend-data-rel:outside) domains/commerce/product-feeds-seo.md, integrations/kashier-paytabs-tap.md, apple-google-pay.md FormatMajor and quality/performance hydration-cost/react-render FormatMinor: use MinorToDecimalString (or keep display formatter distinct)
+- (cp:backend-data-rel:outside) domains/saas/admin-console.md: ActorType 'staff' -> 'Admin'; customer-facing-audit-log.md drop the Staff alias
+- (cp:backend-data-rel:outside) domains/crm/contacts-dedup.md: self-merge 422 INVALID_MERGE -> 400 VALIDATION_FAILED as record-merge-dedup
+- (cp:backend-data-rel:outside) domains/inventory/barcode-labels.md, domains/retail/weighted-barcode-items.md: BARCODE_INVALID -> 400 VALIDATION_FAILED; domains/saas/usage-alerts-overages.md QUOTA_AMOUNT_INVALID likewise
+- (cp:backend-data-rel:outside) backend/api/graphql-api.md maskError reads (Original.cause).code: use PgCode
+- (cp:backend-data-rel:outside) backend/workflows/sla-timers.md: name WorkCalendars (Zone) and ExtraWorkingDays from working-days-holidays-calendar.md; pass ProvisionalAs where deadlines are statutory
+- (cp:backend-data-rel:outside) security/secrets.md: settings edit check is UpdatedAt (no Version column), as Stacks/Database.md now states
+- (cp:backend-data-rel:outside) devops/object-storage-s3.md line 51: unique index is (TenantId, StorageKey)
+- (cp:backend-data-rel:outside) Stacks-dependent: frontend drag-and-drop uses /api/list-items/{ItemId}/move; manual-ordering-positions example says /cards/{CardId}/move (same shape, entity-named path)
+- (cp:backend-data-rel:outside) WithTenant in quality/performance/connection-pooling.md and security/row-level-security-postgres.md -> InTenant (fu 175)
+- (cp:backend-data-rel:outside) security/security-events.md (fu 170), security/incoming-webhook-verification.md (fu 171, 251 shared definition), backend/api/long-running-operations.md Cursor column (fu 172), mobile/offline-sync.md (fu 176), quality/performance/write-heavy-ingest.md RateLimit signature (fu 122), quality/performance/mobile-app-performance.md links (fu 50, 212), domains/egypt/arabic-text-search.md NAME_INVALID (fu 358), devops/migrations-in-deploy.md PgCode order (fu 93)
+- (cp:backend-data-rel:outside) routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' to backend/data/advisory-locks.md (fu 177)
+- (cp:backend-data-rel:outside) quality/TRAPS.md candidate: pg-boss worker throughput = workers / poll seconds; EnqueueMany MAX_PARAMETERS_EXCEEDED above ~13,000 rows; JS Date in a keyset cursor drops microseconds and repeats rows

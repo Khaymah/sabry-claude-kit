@@ -44,7 +44,7 @@
 | Order cancelled after payment | Stock returned with a relative increment in the same transaction as the status change |
 | Two admins edit the same product | The second save gets `409 EDIT_CONFLICT` and sees the first one's values |
 | Deadlock detected (`40P01`) | Fixed by consistent lock order; if it still happens rarely, retried once by the transaction helper |
-| Coupon with a total usage limit and a per-user limit | Total: conditional increment of `UsedCount` with `< "MaxUses"`; per user: unique `(CouponId, UserId)` on redemptions |
+| Coupon with a total usage limit and a per-user limit | Total: conditional increment of `UsedCount` with `< "MaxUses"`; per user: unique `(TenantId, CouponId, UserId)` on redemptions |
 | 100×: 1,000 buyers/s for one product | The atomic update holds; each checkout holds the row lock for one statement, so throughput is about one commit per lock hold; if p95 passes the budget, Advanced reservations, stock buckets or a queue |
 | Twice / parallel: the same user clicks "buy" twice | Idempotency key on the request (`backend/reliability/idempotency.md`) plus the stock rule |
 

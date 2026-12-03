@@ -85,9 +85,10 @@ Transactional enqueue, the one `EnqueueMany` / `Enqueue` helper other playbooks 
 export type TJob = { Name: string; Data: Record<string, unknown>; SingletonKey?: string; StartAfterSeconds?: number; DedupeKey?: string }
 
 export async function EnqueueMany(Tx: TTx, TenantId: string, Jobs: TJob[]) {
-  if (Jobs.length === 0) return
-  await Tx.insert(Outbox).values(Jobs.map((J) => ({ TenantId, AggregateId: crypto.randomUUID(), Topic: "Job", DedupeKey: J.DedupeKey ?? null, Payload: { ...J, Data: { ...J.Data, TenantId } } })))
-    .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
+  for (let I = 0; I < Jobs.length; I += 1_000) {
+    await Tx.insert(Outbox).values(Jobs.slice(I, I + 1_000).map((J) => ({ TenantId, AggregateId: crypto.randomUUID(), Topic: "Job", DedupeKey: J.DedupeKey ?? null, Payload: { ...J, Data: { ...J.Data, TenantId } } })))
+      .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
+  }
 }
 
 export const Enqueue = (Tx: TTx, TenantId: string, Name: string, Data: Record<string, unknown>, SingletonKey?: string) =>
@@ -99,7 +100,7 @@ Handlers.Job = [{ Name: "SendToQueue", Run: async (_Tx: TTx, Row: TOutboxRow) =>
 } }]
 ```
 
-One multi-row insert per call, rolled back with the business write; every job's data carries `TenantId`. The outbox delivers at least once, so a job can be sent twice: the `singletonKey` (on a queue with a policy) and the idempotent handler absorb it.
+One multi-row insert per 1,000 jobs (a single insert of ~13,000 rows passes the driver's 65,535-parameter limit and throws `MAX_PARAMETERS_EXCEEDED`), all rolled back with the business write; `Enqueue` has no `DedupeKey` parameter: its fifth argument is `SingletonKey`, and a job that needs a `DedupeKey` goes through `EnqueueMany`. A `DedupeKey` is permanent, so it is only for a one-time effect; a job that must repeat uses `singletonKey` on a `stately` queue or a dated key (`Report:<Id>:<Date>`); every job's data carries `TenantId`. The outbox delivers at least once, so a job can be sent twice: the `singletonKey` (on a queue with a policy) and the idempotent handler absorb it.
 
 `batchSize: 5` bounds the `Promise.all`. The `stately` policy keeps at most one queued and one active `Reservations.Expire` job, so a slow run never piles up minute crons; `singletonKey` dedupes only because `Email.OrderConfirmation` was created with a policy, and `ConfirmationSentAt` stays the real guard. `ConfirmationSentAt` plus the provider idempotency key make a retry after a crash safe. Check the `pg-boss` major version's API when installing; queue options moved between majors.
 

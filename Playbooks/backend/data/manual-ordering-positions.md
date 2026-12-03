@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Column `SortOrder integer NOT NULL`; index `(TenantId, ListId, SortOrder, Id)`. Every read: `ORDER BY "SortOrder", "Id"`, so equal values still give a stable order.
-- The move request carries ids only: `{ ListId, AfterId | null }`. A posted position number or a full ordering array is not accepted for lists that can be long.
+- The move request carries ids only: `POST /cards/{CardId}/move` with `{ ListId, AfterId | null }` (validated as uuids at the edge, `400 VALIDATION_FAILED` otherwise). A posted position number or a full ordering array is not accepted for lists that can be long.
 - The moved item, the target list and `AfterId` are loaded with `TenantId`; `AfterId` must be in the target list and not deleted. Any of them missing → `404` for that entity (`CARD_NOT_FOUND`, `LIST_NOT_FOUND`).
 - New items go to the end: `max(SortOrder) + 1024` read under the same list lock.
 - Moves on one list lock the list row (`SELECT … FROM "Lists" … FOR UPDATE`) before reading neighbours, so two moves cannot compute the same midpoint from stale neighbours.

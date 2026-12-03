@@ -30,7 +30,7 @@
 - Month bounds are UTC midnights; a report for a Cairo month touches two partitions at the edges, which pruning still handles.
 - Size the interval so one partition holds roughly 1–50 GB; keep the total under ~500 partitions (planning time grows with the count). Daily partitions only when one month passes ~50 GB.
 - Retention reads its months from `SystemSettings`; the job detaches with `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` (outside a transaction), archives if the policy says so (`backend/data/archiving-cold-data.md`), then `DROP TABLE`.
-- Indexes are declared on the parent so new partitions inherit them; a new index on an existing partitioned table is `CREATE INDEX … ON ONLY` the parent, then `CREATE INDEX CONCURRENTLY` on each partition, then `ALTER INDEX … ATTACH PARTITION` for each.
+- Indexes are declared on the parent so new partitions inherit them; a new index on an existing partitioned table is `CREATE INDEX … ON ONLY` the parent, then `CREATE INDEX CONCURRENTLY` on each partition, then `ALTER INDEX … ATTACH PARTITION` for each, all in the post-migrate script (`backend/data/migrations.md`), never a migration file.
 - Drizzle Kit does not generate `PARTITION BY`: the table is a hand-written SQL migration (`drizzle-kit generate --custom`), and the Drizzle table definition is kept only for typed queries.
 
 ### Advanced — adds

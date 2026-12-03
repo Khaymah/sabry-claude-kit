@@ -65,11 +65,21 @@ export async function RecomputeDailySales(TenantId: string, Day: string, Zone: s
     await Tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`DailySales:${TenantId}:${Day}`}))`)
     await Tx.delete(DailySales).where(and(eq(DailySales.TenantId, TenantId), eq(DailySales.Day, Day)))
     await Tx.execute(sql`
-      INSERT INTO "DailySales" ("TenantId", "BranchId", "Day", "Currency", "OrdersCount", "SalesMinor", "ComputedAt")
-      SELECT "TenantId", "BranchId", ${Day}::date, "Currency", count(*), sum("TotalMinor" - "TaxMinor"), now()
-      FROM "Orders"
-      WHERE "TenantId" = ${TenantId} AND "PaidAt" >= ${Start} AND "PaidAt" < ${End}
-        AND "Status" IN ('Paid', 'Shipped', 'Delivered') AND "IsDeleted" = false
+      INSERT INTO "DailySales" ("TenantId", "BranchId", "Day", "Currency", "OrdersCount", "SalesMinor", "RefundsMinor", "ComputedAt")
+      SELECT "TenantId", "BranchId", ${Day}::date, "Currency", sum("N"), sum("Sales"), sum("Refunds"), now()
+      FROM (
+        SELECT "TenantId", "BranchId", "Currency", count(*) AS "N", sum("TotalMinor" - "TaxMinor") AS "Sales", 0::numeric AS "Refunds"
+        FROM "Orders"
+        WHERE "TenantId" = ${TenantId} AND "PaidAt" >= ${Start} AND "PaidAt" < ${End}
+          AND "Status" IN ('Paid', 'Shipped', 'Delivered') AND "IsDeleted" = false
+        GROUP BY 1, 2, 3
+        UNION ALL
+        SELECT "TenantId", "BranchId", "Currency", 0, 0, sum("AmountMinor")
+        FROM "Refunds"
+        WHERE "TenantId" = ${TenantId} AND "Status" = 'Succeeded' AND "BranchId" IS NOT NULL
+          AND "CreatedAt" >= ${Start} AND "CreatedAt" < ${End}
+        GROUP BY 1, 2, 3
+      ) AS S
       GROUP BY "TenantId", "BranchId", "Currency"`)
   })
 }
@@ -85,7 +95,7 @@ export async function SalesTile(F: TReportFilter, Today: string, Zone: string) {
 }
 ```
 
-The status list mirrors `PaidSales` from the metric module; keep one source for it. `RefundsMinor` (default `0`) is filled by the same job from the `Refunds` rows dated that day (`NetSales` counts refunds on the refund date, `backend/reporting/report-definitions.md`), so a refund marks its own day dirty, not the order's. `TReportFilter` is parsed at the edge: `FromDay` a real date, not after `Today`, at most 366 days back; `Scope` and `BranchIds` come from the session (`backend/auth/scoped-access.md`), never the query string. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
+The status list mirrors `PaidSales` from the metric module; keep one source for it. `RefundsMinor` (default `0`) is filled by the same statement from the `Succeeded` `Refunds` rows (`domains/billing/refunds.md`) created that day, as the refunded amount including tax; a refund that succeeds later re-queues its creation day. Refunds with no branch belong to non-branch sales and stay out, like those sales. Counting them that day (`NetSales` counts refunds on the refund date, `backend/reporting/report-definitions.md`), so a refund marks its own day dirty, not the order's. `TReportFilter` is parsed at the edge: `FromDay` a real date, not after `Today`, at most 366 days back; `Scope` and `BranchIds` come from the session (`backend/auth/scoped-access.md`), never the query string. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
 
 Other stacks: the same summary table works with Prisma `$executeRaw`; Laravel jobs with `DB::transaction` and `pg_advisory_xact_lock`.
 

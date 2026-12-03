@@ -18,7 +18,7 @@
 
 - Parse and validate the whole payload before the first write: ids are integers in range (a 20-digit id is a `400`, never a `500`), quantities and prices within bounds, no duplicate line ids, every referenced row exists and belongs to the same tenant and document.
 - One transaction for all writes of the request (`db.transaction(async (Tx) => …)`); any line that fails throws, and nothing is committed. No write happens before the last check.
-- Errors name the line: `{ Code: "LINE_INVALID", Details: [{ Line: 3, Field: "Quantity", Code: "OUT_OF_RANGE" }] }`, all invalid lines at once, not only the first.
+- Errors name the line: `400 VALIDATION_FAILED` with `Details: [{ Field: "Lines.2.Quantity", Code: "too_big" }]` (zero-based path into the request body), all invalid lines at once, not only the first.
 - Totals, stock and other derived values are recomputed inside the same transaction from the final lines, never adjusted line by line from values read before it started.
 
 ### Standard — adds
@@ -48,22 +48,22 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function SaveOrderLines(CompanyId: number, OrderId: number, Input: TSaveLines) {
+export async function SaveOrderLines(TenantId: number, OrderId: number, Input: TSaveLines) {
   const Lines = SaveLinesSchema.parse(Input).Lines
   if (new Set(Lines.map((L) => L.ProductId)).size !== Lines.length) throw new AppError("DUPLICATE_LINE", 400)
   return Db.transaction(async (Tx) => {
     const [Order] = await Tx.select({ Id: Orders.Id }).from(Orders)
-      .where(and(eq(Orders.Id, OrderId), eq(Orders.CompanyId, CompanyId))).for("update")
+      .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     const Found = await Tx.select({ Id: Products.Id, Price: Products.Price }).from(Products)
-      .where(and(eq(Products.CompanyId, CompanyId), inArray(Products.Id, Lines.map((L) => L.ProductId))))
+      .where(and(eq(Products.TenantId, TenantId), inArray(Products.Id, Lines.map((L) => L.ProductId))))
     const PriceOf = new Map(Found.map((P) => [P.Id, P.Price]))
-    const Bad = Lines.flatMap((L, I) => (PriceOf.has(L.ProductId) ? [] : [{ Line: I + 1, Code: "PRODUCT_NOT_FOUND" }]))
-    if (Bad.length) throw new AppError("LINE_INVALID", 400, Bad)
-    await Tx.delete(OrderLines).where(and(eq(OrderLines.CompanyId, CompanyId), eq(OrderLines.OrderId, OrderId)))
-    await Tx.insert(OrderLines).values(Lines.map((L) => ({ CompanyId, OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
+    const Bad = Lines.flatMap((L, I) => (PriceOf.has(L.ProductId) ? [] : [{ Field: `Lines.${I}.ProductId`, Code: "not_found" }]))
+    if (Bad.length) throw new AppError("VALIDATION_FAILED", 400, Bad)
+    await Tx.delete(OrderLines).where(and(eq(OrderLines.TenantId, TenantId), eq(OrderLines.OrderId, OrderId)))
+    await Tx.insert(OrderLines).values(Lines.map((L) => ({ TenantId, OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
       UnitPriceMinor: PriceOf.get(L.ProductId)! })))
-    return RecalculateTotals(Tx, CompanyId, OrderId)
+    return RecalculateTotals(Tx, TenantId, OrderId)
   })
 }
 ```

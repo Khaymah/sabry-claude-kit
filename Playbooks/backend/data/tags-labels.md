@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - No tags as a `text[]` or comma-separated column on the entity: they cannot be renamed in one place, constrained or counted cheaply.
-- `Tags`: `Id`, `TenantId`, `Scope` (`Customer`, `Order`, … from a `CHECK` list), `Name` as typed, `NameKey` = `NameKeyV2(Name)` (`domains/egypt/arabic-text-search.md`), `Color`. Unique `(TenantId, Scope, NameKey)`; unique `(TenantId, Id)` as the target of the composite foreign keys.
-- Link table per entity: primary key `(TagId, CustomerId)`, foreign keys `(TenantId, TagId) → Tags(TenantId, Id)` and `(TenantId, CustomerId) → Customers(TenantId, Id)`, both `ON DELETE CASCADE`; index `(TenantId, CustomerId)`.
+- `Tags`: `Id`, `TenantId`, `Scope` (`Customer`, `Order`, … from a `CHECK` list), `Name` as typed, `NameKey` = `NameKeyV2(Name)` (`domains/egypt/arabic-text-search.md`), `Color`, and for AI tagging (`ai/classification-tagging.md`) nullable `Description` and `AutoApplyAt` (confidence 0–100; NULL = suggestions only). Unique `(TenantId, Scope, NameKey)`; unique `(TenantId, Id)` as the target of the composite foreign keys.
+- Link table per entity: primary key `(TagId, CustomerId)`, foreign keys `(TenantId, TagId) → Tags(TenantId, Id)` and `(TenantId, CustomerId) → Customers(TenantId, Id)`, both `ON DELETE CASCADE`; index `(TenantId, CustomerId)`; `AppliedBy` (`User` default, or `AI`) records who added the link.
 - Validation at the edge: name 1–50 characters with a non-empty key, color `^#[0-9A-Fa-f]{6}$`, at most 20 tag ids or names per request and 50 tags per entity, 500 tags per scope per tenant; violations → `400 VALIDATION_FAILED` (`409 TAG_LIMIT` for the count caps).
 - Every tag id in a request is loaded with `TenantId` and `Scope`; one that does not resolve → `404 TAG_NOT_FOUND`, never a silent skip.
 - Tag names render as text, never HTML.
@@ -64,12 +64,15 @@ export const Tags = pgTable("Tags", {
   Name: text("Name").notNull(),
   NameKey: text("NameKey").notNull(),
   Color: text("Color").notNull().default("#64748B"),
+  Description: text("Description"),
+  AutoApplyAt: integer("AutoApplyAt"),
 }, (T) => [unique("TagsKey").on(T.TenantId, T.Scope, T.NameKey), unique("TagsTenantId").on(T.TenantId, T.Id)])
 
 export const CustomerTags = pgTable("CustomerTags", {
   TenantId: uuid("TenantId").notNull(),
   TagId: uuid("TagId").notNull(),
   CustomerId: uuid("CustomerId").notNull(),
+  AppliedBy: text("AppliedBy", { enum: ["User", "AI"] }).notNull().default("User"),
 }, (T) => [
   primaryKey({ columns: [T.TagId, T.CustomerId] }),
   index("CustomerTagsCustomer").on(T.TenantId, T.CustomerId),

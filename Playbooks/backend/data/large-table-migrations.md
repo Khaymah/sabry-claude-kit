@@ -94,7 +94,7 @@ export async function RunWithLockRetry(Statement: SQL, Attempts = 5) {
 }
 ```
 
-The second file runs as a later migration, after the first deployed; `VALIDATE` scans with a weak lock, so the open `statement_timeout` is safe there and only there. `PgCode` reads `cause.code` first because Drizzle 0.44+ wraps driver errors; `55P03` is `lock_not_available`. `db` here is the migrator's own `max: 1` connection; `CONCURRENTLY` statements cannot run inside `db.transaction`, so they go one per file outside it (`devops/migrations-in-deploy.md`). The composite FK needs a unique key on `Customers (TenantId, Id)`.
+The second file runs as a later migration, after the first deployed; `VALIDATE` scans with a weak lock, so the open `statement_timeout` is safe there and only there. `PgCode` reads `cause.errno`, then `cause.code`, then `code`, because Drizzle 0.44+ wraps driver errors (Bun SQL puts the SQLSTATE in `errno`); `55P03` is `lock_not_available`. `db` here is the migrator's own `max: 1` connection; `CONCURRENTLY` statements cannot run inside a transaction and `drizzle-kit migrate` runs all pending files in one, so they go in the separate post-migrate script, one per file, with the `indisvalid` check (`devops/migrations-in-deploy.md`). The composite FK needs a unique key on `Customers (TenantId, Id)`.
 
 Other stacks: Laravel and Rails migrations need the same raw SQL for `NOT VALID` and `CONCURRENTLY` (Rails: `disable_ddl_transaction!`); `strong_migrations` / `squawk` flag the rewriting forms.
 

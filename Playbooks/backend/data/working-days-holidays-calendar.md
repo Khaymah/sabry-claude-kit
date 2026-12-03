@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - Egyptian context (values as known in 2026, never constants: the tenant admin confirms them yearly and the owner's lawyer or HR adviser confirms the official list): private businesses usually rest on Friday, many offices and banks on Friday and Saturday; official holidays include fixed dates (7 January, 25 January, 25 April, 1 May, 30 June, 23 July, 6 October), lunar Islamic holidays (Eid al-Fitr, Eid al-Adha with Arafat day, Islamic New Year, the Prophet's Birthday) and Sham El-Nessim; the government often moves a fixed holiday to Thursday or Sunday by decree, sometimes days ahead, and banks follow Central Bank announcements that can differ.
-- Lunar holidays are entered with `IsProvisional = true` from the expected dates and confirmed when announced; deadlines computed over a provisional day say so (`CalendarProvisional: true`).
+- Lunar holidays are entered with `IsProvisional = true` from the expected dates and confirmed when announced; deadlines computed over a provisional day say so (`CalendarProvisional: true`). Provisional days count as days off by default; legal and statutory deadlines count them as working days (the earlier, safe date).
 - A job in November reminds tenant admins to confirm next year's holidays; computing into a year with no confirmed holidays still works from the weekly rule and returns `CalendarIncomplete: true`.
 - Calendar edits never silently move stored deadlines. The admin sees the records affected (deadlines inside the edited range) and may run an audited recompute that, by default, only extends deadlines (a newly added holiday) and never shortens a deadline already communicated.
 - Calendars are cached per tenant in memory with `NOTIFY` invalidation (`architecture/configuration-strategy.md`); a request never queries holidays day by day.
@@ -46,6 +46,7 @@
 | A holiday falls inside the range | Skipped; due date moves one working day later |
 | Government moves the 6 October holiday (a Tuesday in 2026) to Thursday 8 October | Admin moves the `Holidays` row; stored deadlines unchanged; the affected-records list shows what an extend-only recompute would move |
 | Eid al-Adha entered for 26–29 May (provisional), announced as 27–30 May | Rows updated and confirmed; deadlines created meanwhile carried `CalendarProvisional: true`; extend-only recompute offered |
+| Statutory deadline with a provisional Eid day inside the range | Computed with `ProvisionalAs: "WorkingDay"`: the earlier date, `Provisional: true`; confirmed holiday later → extend-only recompute offered |
 | Saturday declared a working day to compensate a bridge holiday | `ExtraWorkingDays` row; that Saturday counts |
 | Calendar saved with every weekday off | `400 VALIDATION_FAILED`, `Details: [{ Field: "WorkingHours", Code: "no_working_day" }]`; the math never loops |
 | `AddWorkingDays` with N = 10,000 or a negative N | `400 VALIDATION_FAILED` (`N` 0–366) at the edge |
@@ -57,18 +58,19 @@
 ## Example — Standard, Bun + Drizzle
 
 ```ts
-type TDayCalendar = { Zone: string; WorkingWeekdays: Set<number>; Holidays: Map<string, boolean>; Extra: Set<string> }
+export type TDayCalendar = { Zone: string; WorkingWeekdays: Set<number>; Holidays: Map<string, boolean>; Extra: Set<string> }
+export type TProvisionalAs = "DayOff" | "WorkingDay"
 
 const NextDay = (Day: string) => new Date(Date.parse(`${Day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
-export const LocalToday = (Zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: Zone }).format(new Date())
 
-export function IsWorkingDay(Cal: TDayCalendar, Day: string) {
-  if (Cal.Holidays.has(Day)) return false
+export function IsWorkingDay(Cal: TDayCalendar, Day: string, ProvisionalAs: TProvisionalAs = "DayOff") {
+  const Holiday = Cal.Holidays.get(Day)
+  if (Holiday === false || (Holiday === true && ProvisionalAs === "DayOff")) return false
   if (Cal.Extra.has(Day)) return true
   return Cal.WorkingWeekdays.has(new Date(`${Day}T00:00:00Z`).getUTCDay())
 }
 
-export function AddWorkingDays(Cal: TDayCalendar, Start: string, N: number) {
+export function AddWorkingDays(Cal: TDayCalendar, Start: string, N: number, ProvisionalAs: TProvisionalAs = "DayOff") {
   if (!Number.isInteger(N) || N < 0 || N > 366) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Days", Code: "out_of_range", Params: { Min: 0, Max: 366 } }])
   let Day = Start
   let Left = N
@@ -77,7 +79,7 @@ export function AddWorkingDays(Cal: TDayCalendar, Start: string, N: number) {
     if (Scanned > 3_660) throw new AppError("CALENDAR_HAS_NO_WORKING_DAYS", 409)
     Day = NextDay(Day)
     if (Cal.Holidays.get(Day) === true) Provisional = true
-    if (IsWorkingDay(Cal, Day)) Left--
+    if (IsWorkingDay(Cal, Day, ProvisionalAs)) Left--
   }
   return { DueOn: Day, Provisional }
 }
@@ -97,7 +99,7 @@ export async function LoadDayCalendar(TenantId: string, CalendarId: string, From
 }
 ```
 
-The calendar row is checked with `TenantId` first, so the child queries by `CalendarId` only ever read the caller's calendar; in production `LoadDayCalendar` sits behind the per-tenant cache. `From`–`To` spans the start plus N working days with margin (default start + 2 × N + 30 days, at most 3,660). `Holidays.Day` is a `date` column in string mode, so `YYYY-MM-DD` comparisons follow date order. `DueOn` is stored on the record with the `CalendarId` used.
+The calendar row is checked with `TenantId` first, so the child queries by `CalendarId` only ever read the caller's calendar; in production `LoadDayCalendar` sits behind the per-tenant cache. `From`–`To` spans the start plus N working days with margin (default start + 2 × N + 30 days, at most 3,660). `Holidays.Day` is a `date` column in string mode, so `YYYY-MM-DD` comparisons follow date order. `DueOn` is stored on the record with the `CalendarId` used. `LocalToday` comes from `backend/data/time-zones.md`. `ProvisionalAs` defaults to `"DayOff"` (the later date, safe for a promise to a customer); statutory and legal deadlines pass `"WorkingDay"`, so an unconfirmed holiday never pushes a filing past the real deadline.
 
 Other stacks: `date-holidays` style libraries ship Egyptian holidays but the lunar and decreed dates still need the owner's yearly confirmation; use them only to pre-fill the provisional rows.
 

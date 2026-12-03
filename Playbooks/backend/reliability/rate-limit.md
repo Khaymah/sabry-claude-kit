@@ -26,7 +26,7 @@
 - Redis-backed counters (fixed window with `INCR` + `EXPIRE`, or sliding window) so limits hold across instances and restarts.
 - Limits per route class in `SystemSettings` (`RateLimit.Auth`, `RateLimit.Write`, `RateLimit.Expensive`), tunable without a deploy.
 - Responses: `429 RATE_LIMITED` with `Retry-After` and `RateLimit-Limit` / `RateLimit-Remaining` / `RateLimit-Reset` headers.
-- Authenticated users are limited by user id (not IP, which offices and mobile carriers share).
+- Authenticated users are limited by user id (not IP, which offices and mobile carriers share), and, in a multi-tenant app, by tenant too: a second `RateLimit("ApiTenant", (c) => c.get("TenantId"))` bucket (default 20 requests/s sustained, burst 100; same `429 RATE_LIMITED`), so one client's many users cannot take the whole server (`backend/reliability/tenant-fairness-noisy-neighbour.md`). The tenant id comes from the session, never a header.
 - Expensive endpoints (AI generation, exports) have per-user concurrency limits too, not only per-minute counts.
 
 ### Advanced — adds
@@ -73,6 +73,8 @@ AuthRoutes.post("/sign-in",
   zValidator("json", SignInBody),
   RateLimit("SignInEmail", (c) => c.req.valid("json").Email.trim().toLowerCase(), true),
   AuthController.SignIn)
+
+Api.use("*", Auth, RateLimit("ApiUser", (c) => c.get("UserId")), RateLimit("ApiTenant", (c) => c.get("TenantId")))
 ```
 
 ```nginx

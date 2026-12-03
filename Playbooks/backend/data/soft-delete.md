@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Cascade is decided per relation and written in the service: deleting a project soft-deletes its tasks in the same transaction, or is refused while it has active children (`409 HAS_DEPENDENTS`).
-- Restore checks uniqueness again: restoring a user whose email is now taken returns `409` and asks for a new value.
+- Restore checks uniqueness again: restoring a user whose email is now taken returns `409` and asks for a new value. Restore is idempotent: restoring a row that is already active returns `200` with the row (a repeated Undo is not an error); only a row that does not exist for the tenant is `404`.
 - Indexes used by lists are partial `WHERE "IsDeleted" = false`, so deleted rows don't slow queries.
 - A purge job hard-deletes or anonymises rows deleted longer than the retention period (from `SystemSettings`), in batches.
 - Admin views can include deleted rows explicitly (`IncludeDeleted: true`), behind a permission.

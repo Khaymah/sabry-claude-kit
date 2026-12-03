@@ -55,23 +55,23 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```sql
-ALTER TABLE "Articles" ADD COLUMN "SearchVector" tsvector GENERATED ALWAYS AS (
+ALTER TABLE "Posts" ADD COLUMN "SearchVector" tsvector GENERATED ALWAYS AS (
   setweight(to_tsvector('simple', "NameKeyV2"(coalesce("Title", ''))), 'A') ||
   setweight(to_tsvector('simple', "NameKeyV2"(coalesce("Summary", ''))), 'B') ||
   setweight(to_tsvector('simple', "NameKeyV2"(left(coalesce("Body", ''), 100000))), 'C')) STORED;
-CREATE INDEX CONCURRENTLY "ArticlesSearch" ON "Articles" USING gin ("SearchVector");
+CREATE INDEX CONCURRENTLY "PostsSearch" ON "Posts" USING gin ("SearchVector");
 ```
 
 ```ts
 const SearchInput = z.object({ Q: z.string().trim().min(1).max(200), Limit: z.coerce.number().int().min(1).max(50).default(20) })
 
-export async function SearchArticles(TenantId: string, Input: z.infer<typeof SearchInput>) {
+export async function SearchPosts(TenantId: string, Input: z.infer<typeof SearchInput>) {
   const Folded = NameKeyV2(Input.Q)
   return db.execute<{ Id: string; Title: string; Rank: number }>(sql`
     SELECT C."Id", C."Title", ts_rank_cd(C."SearchVector", Q.Q, 32) AS "Rank"
     FROM websearch_to_tsquery('simple', ${Folded}) AS Q(Q),
-    LATERAL (SELECT A."Id", A."Title", A."SearchVector" FROM "Articles" AS A
-      WHERE A."TenantId" = ${TenantId} AND A."IsDeleted" = false AND A."SearchVector" @@ Q.Q
+    LATERAL (SELECT P."Id", P."Title", P."SearchVector" FROM "Posts" AS P
+      WHERE P."TenantId" = ${TenantId} AND P."IsDeleted" = false AND P."SearchVector" @@ Q.Q
       LIMIT 1000) AS C
     ORDER BY "Rank" DESC, C."Id"
     LIMIT ${Input.Limit}`)
@@ -88,13 +88,13 @@ export function Snippet(Raw: string, Query: string) {
 }
 ```
 
-`NameKeyV2` (SQL and TS, with the shared fixture list) comes from `domains/egypt/arabic-text-search.md`; it is `IMMUTABLE`, so the generated column is allowed. Adding a stored generated column rewrites the table under an exclusive lock: on a large existing table add a plain `SearchVector` column, fill it in batches (`backend/data/data-backfills.md`) and keep it current from the write path. `Snippet` runs only on the page's rows, splits on anything that is not a letter, digit or diacritic (so `أحمد،` and `<b>أحمد</b>` mark the word only; the tokens alternate word and separator, so 120 tokens is about 60 words), and cuts by tokens, never through a tag or an entity; its output is the only HTML the client renders.
+`NameKeyV2` (SQL and TS, with the shared fixture list) comes from `domains/egypt/arabic-text-search.md`; it is `IMMUTABLE`, so the generated column is allowed. The `CONCURRENTLY` index runs in the post-migrate script, not a migration file (`backend/data/migrations.md`). Adding a stored generated column rewrites the table under an exclusive lock: on a large existing table add a plain `SearchVector` column, fill it in batches (`backend/data/data-backfills.md`) and keep it current from the write path. `Snippet` runs only on the page's rows, splits on anything that is not a letter, digit or diacritic (so `أحمد،` and `<b>أحمد</b>` mark the word only; the tokens alternate word and separator, so 120 tokens is about 60 words), and cuts by tokens, never through a tag or an entity; its output is the only HTML the client renders.
 
 Other stacks: Prisma `$queryRaw` with the same SQL; Laravel `whereRaw('"SearchVector" @@ websearch_to_tsquery(?, ?)', ['simple', $q])`.
 
 ## Verify
 
-- [ ] `[M]` `EXPLAIN ANALYZE` on 1M rows shows a bitmap scan on `ArticlesSearch`, not a sequential scan.
+- [ ] `[M]` `EXPLAIN ANALYZE` on 1M rows shows a bitmap scan on `PostsSearch`, not a sequential scan.
 - [ ] `[M]` Searching `<script>` text returns escaped snippets; `&&&` returns an empty page with `200`.
 - [ ] `[M]` A tenant-B search never returns tenant-A documents with identical text.
 - [ ] `[S]` A new comment's words are found after the reindex job; 50 comments enqueue one pending job.

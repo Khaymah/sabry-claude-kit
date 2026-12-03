@@ -63,7 +63,7 @@ CREATE INDEX "ProductPricesAsOf" ON "ProductPrices" ("TenantId", "ProductId", "V
 ```
 
 ```ts
-export const LocalToday = (Zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: Zone }).format(new Date())
+import { LocalToday } from "@app/time/TimeZones"
 
 export async function SchedulePrice(TenantId: string, Zone: string, ProductId: string, NewFrom: string, PriceMinor: bigint, CanBackdate: boolean) {
   if (NewFrom < LocalToday(Zone) && !CanBackdate) throw new AppError("PERIOD_IN_PAST", 403)

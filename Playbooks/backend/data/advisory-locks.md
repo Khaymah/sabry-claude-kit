@@ -1,7 +1,7 @@
 # Postgres advisory locks
 
 - **Situation:** "only one of these may run at a time" where there is no single row to lock: one recompute per tenant and day, one sync per feed, one structure change per tree, a per-user cap checked by counting, a migration runner, a leader among several servers; "the lock never got released", advisory locks behind PgBouncer.
-- **Skip when:** a row exists that every writer touches (lock it with `FOR UPDATE` or a conditional `UPDATE`, `backend/data/concurrency.md`), or a unique constraint can say "only one" (`backend/data/unique-business-keys.md`). Long work that outlives a transaction: a lease row (`backend/data/queue-tables-skip-locked.md`).
+- **Skip when:** a row exists that every writer touches (lock it with `FOR UPDATE` or a conditional `UPDATE`, `backend/data/concurrency.md`), or a unique constraint can say "only one" (`backend/data/unique-business-keys.md`). Long work that outlives a transaction: a lease row (`backend/data/queue-tables-skip-locked.md`, `backend/reliability/distributed-locks.md` Leases).
 - **Decision:** advisory locks are transaction-scoped (`pg_advisory_xact_lock` to wait, `pg_try_advisory_xact_lock` to skip), taken before the read that decides the write, keyed by a two-part key (a registered namespace number plus a hash of the tenant and resource), and released by commit or rollback; session locks are used only for leader election on a dedicated direct connection. Namespace numbers, timeouts and codes are defaults when the project has its own; locking before the deciding read and the tenant in the key are absolute.
 
 ## Levels
@@ -33,7 +33,7 @@
 
 ### Advanced — adds
 
-- Leader election (one scheduler among N servers): a session `pg_try_advisory_lock` on a connection reserved for it (postgres.js `sql.reserve()`), directly to Postgres, not through PgBouncer; the leader checks the connection every few seconds and stops leading the moment it drops.
+- Leader election (one scheduler among N servers): a session `pg_try_advisory_lock` on a connection reserved for it (postgres.js `sql.reserve()`), directly to Postgres, not through PgBouncer; the leader checks the connection every few seconds and stops leading the moment it drops. A leader whose writes must never overlap a successor's needs fencing tokens: `backend/reliability/single-runner-leader.md`.
 - Monitoring: `SELECT objid, pid, granted FROM pg_locks WHERE locktype = 'advisory'` on the admin page; alert when a waiter has waited over a minute.
 
 ## Edge cases
@@ -87,7 +87,7 @@ export const RecalcSegment = (TenantId: string, SegmentId: string) =>
   })
 ```
 
-`PgCode` reads `cause.code` first (Drizzle 0.44+ wraps driver errors). Ran on PostgreSQL 16 + Bun: 10 parallel `RecalcSegment`-style calls ran the work once; a second `Lock` on a held key failed after 2 s with `55P03` → `409`. Resetting `lock_timeout` to the role's default after the lock keeps the 2 s limit from cancelling later row-lock waits in the same transaction; drop that line if the project wants the limit for the whole transaction. A `lock_timeout` error aborts the transaction, so nothing after it runs.
+`PgCode` is the kit's one SQLSTATE reader (other files copy this line or import it from here): Drizzle 0.44+ wraps driver errors, and under Bun SQL the code is on `cause.errno` while `cause.code` is `ERR_POSTGRES_SERVER_ERROR`, so it reads `cause.errno`, then `cause.code`, then `code`. Ran on PostgreSQL 16 + Bun: 10 parallel `RecalcSegment`-style calls ran the work once; a second `Lock` on a held key failed after 2 s with `55P03` → `409`. Resetting `lock_timeout` to the role's default after the lock keeps the 2 s limit from cancelling later row-lock waits in the same transaction; drop that line if the project wants the limit for the whole transaction. A `lock_timeout` error aborts the transaction, so nothing after it runs.
 
 Other stacks: Laravel `DB::select('select pg_try_advisory_xact_lock(?, hashtext(?))', …)` inside `DB::transaction`; Rails `with_advisory_lock` gem with `transaction: true`.
 

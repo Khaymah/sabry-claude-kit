@@ -47,7 +47,7 @@
 | A request body containing `Priority: "Critical"` for an export | Ignored: the class comes from the job type; the field fails validation if the schema is strict (`400 VALIDATION_FAILED`) |
 | Tenant A's export and tenant B's export both Interactive | Same class, same FIFO; per-tenant open-operation caps keep one tenant from filling it (`429 OPERATIONS_LIMIT`) |
 | Clock on the worker 3 minutes slow | The handler compares `NotAfter` with the database's `now()`, so stale OTPs still expire on time |
-| Data at 100×: 2M Bulk jobs pending, 200 Critical jobs/min | Critical fetches read only their own queue; Bulk depth does not slow them; Bulk drains at its fixed concurrency |
+| Data at 100×: 2M Bulk jobs pending, 200 Critical jobs/min | Critical fetches read only their own queue; Bulk depth does not slow them (4 workers / 1 s = 4 jobs/s ≥ 3.3 needed); Bulk drains at most `Workers / PollSeconds` per process (0.2 jobs/s with the defaults), so a backlog this size gets more Bulk workers or processes (or a shorter Bulk poll), sized from that formula |
 | Twice / parallel: the same Critical job delivered to two workers | The queue's locking gives it to one; the handler is idempotent (`backend/reliability/background-jobs.md`) |
 
 ## Example — Standard, Bun + pg-boss
@@ -80,7 +80,7 @@ await Register("Bulk", "Campaign.Send", SendCampaignMessage)
 await Enqueue(Tx, TenantId, "Critical.Sms.Otp", { OtpId, NotAfter: ExpiresAt.toISOString() })
 ```
 
-`localConcurrency` runs that many independent polling workers for the queue on each process, so with `batchSize: 1` the class gets exactly that concurrency per process. `NotAfter` is checked against the database clock, not the worker's. `localConcurrency`, `batchSize`, `pollingIntervalSeconds` (minimum 0.5) and the queue options `retryLimit` / `retryBackoff` were checked against the pg-boss 12.40.1 type declarations; older majors named them differently, so check your version.
+`localConcurrency` runs that many independent polling workers for the queue on each process, so with `batchSize: 1` the class runs at most that many jobs at once per process. Throughput is capped by the poll interval too: in pg-boss 12.40.1 a worker waits max(handler time, `pollingIntervalSeconds`) between fetches (measured: 7 workers, 0.3 s handler, 1 s poll = 7 jobs/s), so a class drains at most `Workers / PollSeconds` jobs per second per process; size both for the rate the class needs, and check your version for a fetch-again-when-busy option. `NotAfter` is checked against the database clock, not the worker's. `localConcurrency`, `batchSize`, `pollingIntervalSeconds` (minimum 0.5) and the queue options `retryLimit` / `retryBackoff` were checked against the pg-boss 12.40.1 type declarations; older majors named them differently, so check your version.
 
 Other stacks: BullMQ separate queues with separate `Worker` concurrency (its `priority` option is ordering inside one queue, not reserved capacity); Laravel `queue:work --queue=critical` workers per class.
 

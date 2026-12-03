@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `Imports(Id, TenantId, Type, FileHash, Policy, Status, Total, Created, Updated, Unchanged, Failed, LastRow, ErrorReportFileId)`, unique `(TenantId, Type, FileHash)` where `Status NOT IN ('Reverted', 'Superseded')`.
+- `Imports(Id, TenantId, Type, FileHash, Policy, Status, Total, Created, Updated, Unchanged, Failed, LastRow, ErrorReportFileId)`, unique `(TenantId, Type, FileHash)` where `Status NOT IN ('Reverted', 'Superseded')`. `Status` moves `Validating` → `Previewed` (or `NeedsFix` under `AllOrNothing`) → `Applying` → `Applied` (every chunk done; `Failed` counts row errors) or `Failed` (the job gave up; `LastRow` says where); later `Reverted` or `Superseded`. The UI (`frontend/import-export-ui.md`) shows `Applied` and `Failed` as the final states.
 - Apply runs in chunks of 1,000 rows; each chunk is one transaction that upserts the rows, writes `ImportChanges` and sets `LastRow` and the counters. A retried job resumes from `LastRow + 1`.
 - `AllOrNothing` above what one transaction can hold (default 50k rows) stages rows into `ImportRows` first and applies with one set-based statement inside one transaction, with a statement timeout; otherwise the type must use `ValidRowsOnly`.
 - `ImportChanges(ImportId, EntityId, Action, Before jsonb)` lets a revert restore updated rows and delete created ones; revert is refused for rows changed after the import (`409 CHANGED_SINCE_IMPORT` per row in the report).

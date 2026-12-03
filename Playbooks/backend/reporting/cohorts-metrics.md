@@ -60,7 +60,8 @@
 
 ```ts
 export async function MarkFirstPaid(Tx: TTx, TenantId: string, CustomerId: string, PaidAt: Date, Zone: string) {
-  const First = sql`LEAST(COALESCE(${Customers.FirstPaidAt}, ${PaidAt}), ${PaidAt})`
+  const At = sql`${PaidAt.toISOString()}::timestamptz`
+  const First = sql`LEAST(COALESCE(${Customers.FirstPaidAt}, ${At}), ${At})`
   await Tx.update(Customers)
     .set({ FirstPaidAt: First, CohortMonth: sql`date_trunc('month', ${First} AT TIME ZONE ${Zone})::date` })
     .where(and(eq(Customers.TenantId, TenantId), eq(Customers.Id, CustomerId)))

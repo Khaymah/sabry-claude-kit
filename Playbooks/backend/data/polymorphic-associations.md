@@ -26,7 +26,7 @@
 
 - Children of several parents in one screen (activity feed): read the page of children, group parent ids by type, load each type's parents with one `inArray` query (query count = number of types, not rows), join in memory with a `Map` (`quality/performance/n-plus-one-orm.md`).
 - Parents the caller cannot see are dropped from the feed by those same loaders (scope filter in the SQL), and the page is filled by keyset over the children, so hidden rows never leak titles.
-- Adding a parent type: a migration adds the column, its foreign key `NOT VALID` then `VALIDATE`, its partial index `CONCURRENTLY`, and replaces the `CHECK` (`NOT VALID`, then `VALIDATE`); existing rows already satisfy it.
+- Adding a parent type: a migration adds the column, its foreign key `NOT VALID` then `VALIDATE`, its partial index `CONCURRENTLY` (in the post-migrate script, `backend/data/migrations.md`), and replaces the `CHECK` (`NOT VALID`, then `VALIDATE`); existing rows already satisfy it.
 - Generic `(EntityType, EntityId)` tables index `(TenantId, EntityType, EntityId, CreatedAt DESC)`; a cleanup job removes children whose parent was purged, in batches, since no foreign key does it.
 - Moving a child to another parent (a note moved from a lead to the customer) is one `UPDATE` that clears one column and sets another, with both parents checked through the tenant and scope loaders.
 
@@ -86,7 +86,7 @@ export async function AddComment(Ctx: TCtx, Input: z.infer<typeof CommentInput>)
   const [Row] = await db.insert(Comments)
     .values({ TenantId: Ctx.TenantId, AuthorId: Ctx.UserId, Body: Input.Body, [Parent.Column]: Input.EntityId })
     .returning({ Id: Comments.Id })
-    .catch((E) => { throw E?.cause?.code === "23503" ? NotFound : E })
+    .catch((E) => { throw PgCode(E) === "23503" ? NotFound : E })
   return Row
 }
 
@@ -101,7 +101,7 @@ export async function ParentTitles(Ctx: TCtx, Items: { OrderId: string | null; T
 }
 ```
 
-`LoadOrderForUser` and `LoadOrdersForUser` are the same tenant and scope filtered loaders the order screens use; a comment whose parent is missing from the map is dropped from the response. The foreign-key error `23503` from a parent deleted between the check and the insert is mapped to the same `404`; Drizzle 0.44+ wraps driver errors, so the code is on `E.cause.code`, and the raw error (its message holds the SQL and parameters) is never returned.
+`PgCode` is the SQLSTATE reader of `backend/data/advisory-locks.md`. `LoadOrderForUser` and `LoadOrdersForUser` are the same tenant and scope filtered loaders the order screens use; a comment whose parent is missing from the map is dropped from the response. The foreign-key error `23503` from a parent deleted between the check and the insert is mapped to the same `404`; Drizzle 0.44+ wraps driver errors, so the code is on `E.cause.code`, and the raw error (its message holds the SQL and parameters) is never returned.
 
 Other stacks: Rails/Laravel "morph" relations are the generic pair; add the `CHECK` on the type column, the tenant column and the parent loader, or prefer explicit columns.
 

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Validate the value for its symbology before rendering: EAN-13 is 12 digits plus a computed check digit (13 given → the check must match); Code 128 values we generate use `[A-Z0-9-./]` up to 48 characters; a QR payload is at most 512 characters (denser codes fail on phone cameras) → otherwise `400 BARCODE_INVALID`.
+- Validate the value for its symbology before rendering: EAN-13 is 12 digits plus a computed check digit (13 given → the check must match); Code 128 values we generate use `[A-Z0-9-./]` up to 48 characters; a QR payload is at most 512 characters (denser codes fail on phone cameras) → otherwise `400 VALIDATION_FAILED` (`Details: [{ Field: "Value", Code: "invalid_format" }]`).
 - A QR that opens anything (ticket, order tracking, invoice view, asset page) encodes `https://<our domain>/t/<random token>` from `backend/data/ids-and-numbers.md`; the token resolves through a tenant-scoped lookup. Never a sequential number, a national id, a phone or customer name.
 - Render SVG (vector, sharp at any print size); PNG only for channels that need it, at the printer's DPI.
 - Keep the quiet zone: QR margin 4 modules, linear codes the library's default margins; never crop or place them against other ink.
@@ -41,9 +41,9 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `6221234567890` entered (the correct check digit for `622123456789` is `1`) | `400 BARCODE_INVALID`; the check digit is never silently corrected |
-| Code 128 value `صنف-١٢` | `400 BARCODE_INVALID`: Code 128 encodes ASCII only; internal codes are generated from the allowed set |
-| QR payload of 3,000 characters (a whole invoice as JSON) | `400 BARCODE_INVALID`; the QR carries a short token URL and the page shows the invoice |
+| `6221234567890` entered (the correct check digit for `622123456789` is `1`) | `400 VALIDATION_FAILED`; the check digit is never silently corrected |
+| Code 128 value `صنف-١٢` | `400 VALIDATION_FAILED`: Code 128 encodes ASCII only; internal codes are generated from the allowed set |
+| QR payload of 3,000 characters (a whole invoice as JSON) | `400 VALIDATION_FAILED`; the QR carries a short token URL and the page shows the invoice |
 | Delivery note QR printed as `/orders/1047` | Never: anyone could try `/orders/1048`; it encodes `/t/<token>` resolved per tenant |
 | Attacker: `GET /tickets/<another tenant's Id>/qr.svg` | Ticket loaded with the tenant filter → `404 TICKET_NOT_FOUND`; no image rendered |
 | Scanner in front of a PC with the Arabic keyboard layout sends `٦٢٢١٢٣…` or Arabic letters, plus a trailing Enter | Input trimmed, Arabic-Indic digits mapped to ASCII; Arabic letters in a code field → `422 UNKNOWN_BARCODE` with a hint to set the scanner to send key codes for US layout |
@@ -64,15 +64,17 @@ export function Ean13CheckDigit(Twelve: string) {
   return String((10 - (Sum % 10)) % 10)
 }
 
+const Bad = [{ Field: "Value", Code: "invalid_format" }]
+
 export function ValidCodeValue(Kind: "qr" | "code128" | "ean13", Value: string) {
   if (Kind === "ean13") {
-    if (!/^\d{12,13}$/.test(Value)) throw new AppError("BARCODE_INVALID", 400)
+    if (!/^\d{12,13}$/.test(Value)) throw new AppError("VALIDATION_FAILED", 400, Bad)
     const Check = Ean13CheckDigit(Value.slice(0, 12))
-    if (Value.length === 13 && Value[12] !== Check) throw new AppError("BARCODE_INVALID", 400)
+    if (Value.length === 13 && Value[12] !== Check) throw new AppError("VALIDATION_FAILED", 400, Bad)
     return Value.slice(0, 12) + Check
   }
-  if (Kind === "code128" && !/^[A-Z0-9\-./]{1,48}$/.test(Value)) throw new AppError("BARCODE_INVALID", 400)
-  if (Kind === "qr" && (Value.length > 512 || !Value.startsWith("https://"))) throw new AppError("BARCODE_INVALID", 400)
+  if (Kind === "code128" && !/^[A-Z0-9\-./]{1,48}$/.test(Value)) throw new AppError("VALIDATION_FAILED", 400, Bad)
+  if (Kind === "qr" && (Value.length > 512 || !Value.startsWith("https://"))) throw new AppError("VALIDATION_FAILED", 400, Bad)
   return Value
 }
 

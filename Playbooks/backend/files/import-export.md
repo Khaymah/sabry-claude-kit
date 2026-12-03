@@ -52,7 +52,7 @@
 ## Example — Standard, Bun
 
 ```ts
-const FORMULA_START = /^[=+\-@\t\r]/
+const FORMULA_START = /^'*\s*[=+\-@\t\r\n＝＋－＠]/
 export const SafeCell = (Value: string) => (FORMULA_START.test(Value) ? `'${Value}` : Value)
 export const CsvCell = (Value: string) => `"${SafeCell(Value).replaceAll('"', '""')}"`
 
@@ -74,7 +74,7 @@ export async function ValidateProductImport(TenantId: string, ImportId: string, 
 }
 ```
 
-`parse` is `csv-parse`'s streaming parser; `max_record_size` stops a single giant cell. Valid rows go to `ImportRows` in multi-row inserts of 1,000, so memory stays flat whatever the file size; the preview keeps the counts and the first 1,000 errors (the full report is a CSV written by the job). `ApplyImport` later upserts the staged rows in chunks.
+`parse` is `csv-parse`'s streaming parser; `max_record_size` stops a single giant cell. `FORMULA_START` is the trigger set of `security/csv-formula-injection.md` (leading spaces, apostrophes, line feed and full-width signs included). Valid rows go to `ImportRows` in multi-row inserts of 1,000, so memory stays flat whatever the file size; the preview keeps the counts and the first 1,000 errors (the full report is a CSV written by the job). `ApplyImport` later upserts the staged rows in chunks.
 
 ## Verify
 
