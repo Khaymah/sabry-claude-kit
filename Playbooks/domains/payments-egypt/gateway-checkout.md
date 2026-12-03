@@ -24,13 +24,14 @@ A project taking real card payments uses Standard.
 - The redirect back to our site is a hint, never proof. The success page shows "processing" and reads our order status.
 - Callback endpoint: verify the HMAC over the documented fields (order of fields matters for Paymob; Stripe signs the raw body) with a constant-time compare, before any state change. Where the provider signs a timestamp (Stripe), reject one older than 5 minutes. Mismatch: `401`, log only the provider transaction id.
 - Mark paid only when `success` is true, not pending, not voided, not refunded, and provider amount, currency and our order id equal our row. Anything else is stored and flagged, never silently accepted.
-- The paid transition is one conditional update (`WHERE Status IN ('PendingPayment') RETURNING`), so a duplicate callback changes nothing (`backend/data/concurrency.md`).
+- The paid transition is one conditional update on the order (`ChangeStatus` to `Paid`, guarded `WHERE "Status" = 'Pending'`, the pre-payment status of `domains/commerce/order-state-machine.md`), so a duplicate callback changes nothing (`backend/data/concurrency.md`).
 
 ### Standard — adds
 
 - Record every callback in `ProcessedWebhooks` unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`), enqueue a job, answer `200` fast (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`). The job does verification-dependent state changes.
 - Starting payment reuses a live attempt: in one transaction take `SELECT … FOR UPDATE` on the order row (tenant-filtered), return the `Pending` attempt of the same method and amount if one exists, else insert a new one; commit, then call the gateway outside the transaction. A changed total gets a new attempt. Two tabs or a double click therefore get one attempt (`frontend/payment-return-ui.md` relies on this).
-- Our own `PaymentAttempts` row per checkout try: `OrderId`, `MerchantOrderId` (unique, ours), `ProviderOrderId`, `ProviderTransactionId`, `Status`, `AmountMinor`, `Currency`. One order may have several attempts; only one may be `Paid`.
+- Our own `PaymentAttempts` row per checkout try: `TenantId`, `OrderId`, `MerchantOrderId` (unique, ours), `Provider` (closed set: `Paymob`, `Kashier`, `Geidea`, `Stripe`, …), `Mode` (`Test` or `Live`, checked against the connection), `ProviderOrderId`, `ProviderTransactionId`, `Status`, `FailureCategory` (nullable, `domains/payments-egypt/three-ds-failures-retries.md`), `AmountMinor`, `Currency`, `PaidAt`. One order may have several attempts; only one may be `Paid`.
+- Attempt statuses: `Pending`; `Submitted` (a merchant-initiated or wallet-token call went out, outcome unknown until callback or inquiry); `CreateFailed` (the provider refused to create, `domains/payments-egypt/multi-gateway-routing.md`); `Failed`; `Expired`; `Mismatch`; `Paid`; `PaidOnClosedOrder`; `Duplicate`. A verified success moves to `Paid` from `Pending`, `Submitted`, `Failed`, `Expired` or `CreateFailed`; `Paid` never moves back (ladder: `domains/payments-egypt/webhook-ordering-races.md`).
 - All outbound calls through the shared adapter with timeouts and the provider's idempotency key or our unique `MerchantOrderId` (`backend/reliability/outbound-calls.md`).
 - Reconciliation job: attempts `Pending` older than 15 minutes are checked by a server-side status inquiry (by `MerchantOrderId`), and resolved with the same transition code as the callback.
 - Order status changes follow the order state machine (`domains/commerce/order-state-machine.md`); late success on a cancelled order goes to the exception path below, not to `Paid`.
@@ -80,12 +81,12 @@ export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Dat
     const Matches = Result.AmountMinor === Order.TotalMinor && Result.Currency === Order.Currency
     if (!Result.Success || !Matches) {
       await Tx.update(PaymentAttempts)
-        .set({ Status: Result.Success ? "Mismatch" : "Failed", ProviderTransactionId: Result.TransactionId })
+        .set({ Status: Result.Success ? "Mismatch" : "Failed", FailureCategory: Result.Success ? null : Result.FailureCategory, ProviderTransactionId: Result.TransactionId })
         .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId), ne(PaymentAttempts.Status, "Paid")))
       return Result.Success ? "Mismatch" : "Failed"
     }
     const ThisAttempt = and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId))
-    if (Order.Status !== "PendingPayment") {
+    if (Order.Status !== "Pending") {
       await Tx.update(PaymentAttempts).set({ Status: "PaidOnClosedOrder", ProviderTransactionId: Result.TransactionId }).where(ThisAttempt)
       return "ClosedOrder"
     }

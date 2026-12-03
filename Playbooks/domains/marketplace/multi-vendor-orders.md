@@ -73,7 +73,7 @@ export function AllocateProportional(Amount: bigint, Weights: bigint[]): bigint[
 }
 
 export async function CancelVendorOrder(Tx: TTx, TenantId: string, VendorId: string, VendorOrderId: string, Reason: string) {
-  if (Reason.length < 3 || Reason.length > 500) throw new AppError("REASON_INVALID", 400)
+  if (Reason.length < 3 || Reason.length > 500) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Reason", Code: "out_of_range" }])
   const [Vo] = await Tx.update(VendorOrders).set({ Status: "Cancelled", CancelReason: Reason })
     .where(and(eq(VendorOrders.Id, VendorOrderId), eq(VendorOrders.TenantId, TenantId), eq(VendorOrders.VendorId, VendorId), inArray(VendorOrders.Status, ["Pending", "Accepted"])))
     .returning()

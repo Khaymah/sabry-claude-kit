@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - Discount and tax are allocated with the same remainder rule per component, so each child's subtotal, discount, tax and total add up, and the sums across children equal the parent's.
-- Children do not copy `SubscriptionId` or `PeriodStart` (they would hit the unique `(SubscriptionId, PeriodStart)` guard); the voided parent keeps both and keeps holding that key, so the billing run's insert for the period conflicts and nothing is reissued. Children reach the subscription through `ParentInvoiceId`.
+- Children do not copy `SubscriptionId` or `PeriodStart` (they would hit the unique `(TenantId, SubscriptionId, PeriodStart)` guard); the voided parent keeps both and keeps holding that key, so the billing run's insert for the period conflicts and nothing is reissued. Children reach the subscription through `ParentInvoiceId`.
 - Void is not delete. Voided invoices stay readable, keep their number, and are excluded from revenue and from refundable amounts.
 - Splitting requests are idempotent by a client key (`backend/reliability/idempotency.md`); audit entry records who split what (`backend/data/audit-log.md`).
 - VAT invoices: a split of an issued tax invoice is a credit note for the original plus new invoices (`domains/billing/vat-egypt.md`).
@@ -72,7 +72,7 @@ export async function SplitInvoice(Tx: TTx, TenantId: string, InvoiceId: string,
       .where(and(eq(Invoices.Id, InvoiceId), eq(Invoices.TenantId, TenantId)))
     throw Exists ? new AppError("INVOICE_NOT_SPLITTABLE", 409) : new AppError("INVOICE_NOT_FOUND", 404)
   }
-  if (BigInt(Parts) > Original.TotalMinor) throw new AppError("SPLIT_TOO_FINE", 400)
+  if (BigInt(Parts) > Original.TotalMinor) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Parts", Code: "too_big" }])
   const Amounts = SplitAmounts(Original.TotalMinor, Parts)
   await Tx.insert(Invoices).values(Amounts.map((TotalMinor, I) => ({
     TenantId, ParentInvoiceId: Original.Id, PartNumber: I + 1, PartCount: Parts,

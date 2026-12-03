@@ -79,12 +79,12 @@ export async function SubmitEdit(TenantId: string, VendorId: string, ListingId: 
     .where(and(eq(Listings.Id, ListingId), eq(Listings.TenantId, TenantId), eq(Listings.VendorId, VendorId)))
   if (!Owned) throw new AppError("NOT_FOUND", 404)
   return db.insert(ListingRevisions).values({ TenantId, ListingId, VendorId, Data, Status: "Pending", SubmittedAt: sql`now()` })
-    .onConflictDoUpdate({ target: ListingRevisions.ListingId, targetWhere: sql`"Status" = 'Pending'`, set: { Data, SubmittedAt: sql`now()`, ClaimedBy: null } })
+    .onConflictDoUpdate({ target: [ListingRevisions.TenantId, ListingRevisions.ListingId], targetWhere: sql`"Status" = 'Pending'`, set: { Data, SubmittedAt: sql`now()`, ClaimedBy: null } })
     .returning()
 }
 ```
 
-The outbox event updates the search index (`domains/marketplace/search-ranking.md`). `SubmitEdit` checks ownership first (`VendorId` from the session) and relies on the partial unique index `(ListingId) WHERE "Status" = 'Pending'`; a replaced revision clears `ClaimedBy`, so a reviewer looking at the old data cannot approve it.
+The outbox event updates the search index (`domains/marketplace/search-ranking.md`). `SubmitEdit` checks ownership first (`VendorId` from the session) and relies on the partial unique index `(TenantId, ListingId) WHERE "Status" = 'Pending'`; a replaced revision clears `ClaimedBy`, so a reviewer looking at the old data cannot approve it.
 
 Other stacks: the same partial unique index and guarded status update.
 

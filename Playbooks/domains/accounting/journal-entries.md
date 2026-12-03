@@ -25,8 +25,8 @@
 
 ### Standard — adds
 
-- Statuses: `Draft` (editable, invisible to reports) → `Posted`. A draft can be deleted; a posted entry cannot.
-- Reversal: a new posted entry with every line's sides swapped, `ReversesEntryId` set, dated on the date the user chooses (default: today, or the first day of the next open period if the original's period is closed, `domains/accounting/period-close.md`). The original stays posted.
+- Statuses: `Draft` (editable, invisible to reports) → `Posted`. A draft can be deleted; a posted entry cannot. A document that needs review first creates its entry with `CreateDraftEntry` below: header and lines as `Draft` under the same unique source key as `PostDocument`, no number, no period lock; `PostEntry` posts it later.
+- Reversal: a new posted entry with every line's sides swapped, `ReversesEntryId` set, dated on the date the user chooses (default: today, or the first day of the next open period if the original's period is closed, `domains/accounting/period-close.md`). The original stays posted. One exception: the reversal of a `YearClose` entry is dated the closed year's last day, inside the reopened period (`domains/accounting/year-end-closing.md`).
 - One reversal per entry: unique partial index on `ReversesEntryId`; a second reversal → 409 `ENTRY_ALREADY_REVERSED`. Reversing a reversal is a new correction, not an undo.
 - Numbering: gapless per tenant and fiscal year from a counter row updated in the posting transaction, assigned at post, not at draft (same pattern as `domains/billing/vat-egypt.md`).
 - Rounding: when a computed entry (FX, allocation, VAT split) is off by a few minor units, add one explicit line to the `Rounding` mapped account; reject when the difference exceeds the stated tolerance (default 1 minor unit per line in the source document). Never adjust another line silently.
@@ -75,6 +75,15 @@ export async function PostEntry(Tx: TTx, TenantId: string, EntryId: string, User
   await Tx.update(JournalEntries)
     .set({ Status: "Posted", Number: EntryNumber, PostedAt: new Date(), PostedBy: UserId })
     .where(and(eq(JournalEntries.TenantId, TenantId), eq(JournalEntries.Id, EntryId)))
+}
+
+export async function CreateDraftEntry(Tx: TTx, TenantId: string, Source: { Type: string; Id: string; Purpose: string; Date: string }, Lines: TLine[]) {
+  const [Entry] = await Tx.insert(JournalEntries).values({ TenantId, SourceType: Source.Type, SourceId: Source.Id, Purpose: Source.Purpose, EntryDate: Source.Date, Status: "Draft" })
+    .onConflictDoNothing({ target: [JournalEntries.TenantId, JournalEntries.SourceType, JournalEntries.SourceId, JournalEntries.Purpose] })
+    .returning({ Id: JournalEntries.Id })
+  if (!Entry) return { AlreadyExists: true, EntryId: await ExistingEntryId(Tx, TenantId, Source) }
+  await Tx.insert(JournalLines).values(Lines.map((L) => ({ ...L, TenantId, EntryId: Entry.Id })))
+  return { AlreadyExists: false, EntryId: Entry.Id }
 }
 
 export const ReverseLines = (Lines: TLine[]): TLine[] =>

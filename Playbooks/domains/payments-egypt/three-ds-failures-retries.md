@@ -73,14 +73,14 @@ export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, 
   const Attempt = await db.transaction(async (Tx) => {
     const [Order] = await Tx.select().from(Orders).where(OrderScope).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
-    if (Order.Status !== "PendingPayment") throw new AppError("ORDER_NOT_PAYABLE", 409)
+    if (Order.Status !== "Pending") throw new AppError("ORDER_NOT_PAYABLE", 409)
     const [Live] = await Tx.select().from(PaymentAttempts)
       .where(and(eq(PaymentAttempts.TenantId, Ctx.TenantId), eq(PaymentAttempts.OrderId, OrderId), eq(PaymentAttempts.Status, "Pending"),
         eq(PaymentAttempts.Method, Method), eq(PaymentAttempts.AmountMinor, Order.TotalMinor)))
     if (Live) return Live
     const [Recent] = await Tx.select({ Count: sql<number>`count(*)::int` }).from(PaymentAttempts)
       .where(and(eq(PaymentAttempts.TenantId, Ctx.TenantId), eq(PaymentAttempts.OrderId, OrderId), gt(PaymentAttempts.CreatedAt, new Date(Now.getTime() - 3_600_000))))
-    if (Recent.Count >= 5) throw new AppError("PAYMENT_ATTEMPTS_EXCEEDED", 429, { RetryAfterSeconds: 600 })
+    if (Recent.Count >= 5) throw new AppError("PAYMENT_ATTEMPTS_EXCEEDED", 429, { RetryAfter: 600 })
     const [Route] = OrderConnections(RouteCandidates(Ctx.TenantId), Method, Order.Currency, Order.TotalMinor)
     if (!Route) throw new AppError("NO_ROUTE_FOR_METHOD", 409)
     const [Row] = await Tx.insert(PaymentAttempts).values({
@@ -93,7 +93,7 @@ export async function StartRetry(Ctx: { TenantId: string; CustomerId: string }, 
 }
 ```
 
-Ownership is checked before the inquiry, so another customer's order id never triggers a provider call. The inquiry runs before the transaction, so no lock is held on network time. The caller creates the gateway intention for a new row after commit and returns its redirect; for a reused row it returns the stored redirect. The route handler turns `RetryAfterSeconds` into the `Retry-After` header. `OrderConnections` and `RouteCandidates` are the routing of `multi-gateway-routing.md` (a `CreateFailed` there moves the order to the next connection); card and IP limits run in the fraud evaluation before this function.
+Ownership is checked before the inquiry, so another customer's order id never triggers a provider call. The inquiry runs before the transaction, so no lock is held on network time. The caller creates the gateway intention for a new row after commit and returns its redirect; for a reused row it returns the stored redirect. The error middleware turns `Details.RetryAfter` (seconds) into the `Retry-After` header. `OrderConnections` and `RouteCandidates` are the routing of `multi-gateway-routing.md` (a `CreateFailed` there moves the order to the next connection); card and IP limits run in the fraud evaluation before this function.
 
 ## Verify
 

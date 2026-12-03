@@ -23,7 +23,7 @@
 ### Standard — adds
 
 - Defaults: attempts at +1, +3, +7 days after the first failure (Cairo local date plus N days, never `+ N * 86_400_000` ms); grace period of 7 days from the first failure; suspension after the last failed attempt or the grace end, whichever is later.
-- `DunningAttempts (TenantId, InvoiceId, AttemptNumber, ScheduledAt, Status, ClaimedAt, DeclineCode)` with unique `(InvoiceId, AttemptNumber)` and a partial index `(ScheduledAt) WHERE "Status" = 'scheduled'`. The retry job claims a batch in one statement (`UPDATE … SET Status = 'processing' WHERE Id IN (SELECT … FOR UPDATE SKIP LOCKED LIMIT 100) RETURNING`), then charges each attempt outside any transaction and records the result with `WHERE "Status" = 'processing'`. A `processing` row older than 15 minutes goes back to `scheduled`; the idempotency key makes that retry safe (`backend/reliability/background-jobs.md`).
+- `DunningAttempts (TenantId, InvoiceId, AttemptNumber, ScheduledAt, Status, ClaimedAt, DeclineCode)` with unique `(TenantId, InvoiceId, AttemptNumber)` and a partial index `(ScheduledAt) WHERE "Status" = 'scheduled'`. The retry job claims a batch in one statement (`UPDATE … SET Status = 'processing' WHERE Id IN (SELECT … FOR UPDATE SKIP LOCKED LIMIT 100) RETURNING`), then charges each attempt outside any transaction and records the result with `WHERE "Status" = 'processing'`. A `processing` row older than 15 minutes goes back to `scheduled`; the idempotency key makes that retry safe (`backend/reliability/background-jobs.md`).
 - Hard declines (stolen card, closed account) skip the schedule and notify immediately; soft declines (insufficient funds) follow it.
 - Notifications are sent once per attempt, tracked by a `NotifiedAt` column; a retried job does not resend.
 - Suspended means read-only or blocked per the product, never deleted; data stays for the owner's retention period.
@@ -41,7 +41,7 @@
 |---|---|
 | Customer pays manually between two retries | The next retry finds the invoice paid and does nothing; attempt row marked `skipped` |
 | Provider webhook "paid" arrives after we suspended | Reactivation path runs; no double charge, no second invoice |
-| Two retries due at once for the same invoice (job rerun) | Unique `(InvoiceId, AttemptNumber)` and idempotency key: one charge |
+| Two retries due at once for the same invoice (job rerun) | Unique `(TenantId, InvoiceId, AttemptNumber)` and idempotency key: one charge |
 | Retry lands on Friday night or a holiday | Schedule is in calendar days; the owner may shift to a business day; default is no shift |
 | Subscription canceled during grace period | Pending attempts cancelled; the invoice stays open for collection or is voided per the owner |
 | Plan with cancel-at-period-end that fails its last renewal | No renewal was due, so no dunning; the status goes to `canceled` |
@@ -57,7 +57,7 @@ export const RetryDays = [1, 3, 7]
 
 export async function CairoPlusDays(Tx: TTx, From: Date, Days: number) {
   const Rows = await Tx.execute<{ At: Date }>(sql`
-    SELECT ((${From}::timestamptz AT TIME ZONE 'Africa/Cairo') + make_interval(days => ${Days})) AT TIME ZONE 'Africa/Cairo' AS "At"`)
+    SELECT ((${From.toISOString()}::timestamptz AT TIME ZONE 'Africa/Cairo') + make_interval(days => ${Days})) AT TIME ZONE 'Africa/Cairo' AS "At"`)
   return Rows[0].At
 }
 
@@ -72,8 +72,8 @@ export async function ScheduleDunning(Tx: TTx, Invoice: TInvoice, FirstFailureAt
 
 export async function RunDueAttempts(Db: TDb, Now: Date) {
   const Claimed = await Db.execute<{ Id: string; TenantId: string; InvoiceId: string; AttemptNumber: number }>(sql`
-    UPDATE "DunningAttempts" SET "Status" = 'processing', "ClaimedAt" = ${Now}
-    WHERE "Id" IN (SELECT "Id" FROM "DunningAttempts" WHERE "Status" = 'scheduled' AND "ScheduledAt" <= ${Now}
+    UPDATE "DunningAttempts" SET "Status" = 'processing', "ClaimedAt" = ${Now.toISOString()}::timestamptz
+    WHERE "Id" IN (SELECT "Id" FROM "DunningAttempts" WHERE "Status" = 'scheduled' AND "ScheduledAt" <= ${Now.toISOString()}::timestamptz
       ORDER BY "ScheduledAt" LIMIT 100 FOR UPDATE SKIP LOCKED)
     RETURNING "Id", "TenantId", "InvoiceId", "AttemptNumber"`)
   for (const Attempt of Claimed) await ProcessAttempt(Db, Attempt)

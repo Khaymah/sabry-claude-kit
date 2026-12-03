@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Plans (TenantId, PrincipalMinor, Currency, Count, StartDate, Status, CreditLineId)` (`CreditLineId` null when no credit limit applies) and `Installments (PlanId, Number, DueDate, AmountMinor, PrincipalMinor, PaidMinor, Status)` (`PrincipalMinor` stored when the schedule is built; equal to `AmountMinor` on an interest-free plan), unique `(PlanId, Number)`, `CHECK ("PaidMinor" BETWEEN 0 AND "AmountMinor")`.
+- `Plans (TenantId, PrincipalMinor, Currency, Count, StartDate, Status, CreditLineId)` (`CreditLineId` null when no credit limit applies) and `Installments (PlanId, Number, DueDate, AmountMinor, PrincipalMinor, PaidMinor, Status)` (`PrincipalMinor` stored when the schedule is built; equal to `AmountMinor` on an interest-free plan), unique `(TenantId, PlanId, Number)`, `CHECK ("PaidMinor" BETWEEN 0 AND "AmountMinor")`.
 - Generate the schedule once, in one transaction, with `SUM(AmountMinor) = Total` exactly. The remainder goes on the installment the owner named, else the last (`backend/data/money.md`).
 - `DueDate` is a calendar date (`date`), not a timestamp. Month-end rule is stated: a plan starting on the 31st uses the last day of shorter months.
 - Never regenerate or edit a schedule in place. A change is a reschedule: the old rows close, new rows are written, both reference each other.
@@ -25,9 +25,9 @@
 
 ### Standard — adds
 
-- A payment allocates oldest-first across open installments in one transaction, locking the plan's installments `ORDER BY "DueDate", "Number"` `FOR UPDATE`. The allocation is stored as rows `(PaymentId, InstallmentId, AmountMinor, PrincipalMinor)` with unique `(PaymentId, InstallmentId)`, never inferred later (within an installment, interest is paid before principal); a payment that already has allocation rows is returned as processed, so a replay never applies twice. The plan is loaded with its `TenantId` first.
+- A payment allocates oldest-first across open installments in one transaction, locking the plan's installments `ORDER BY "DueDate", "Number"` `FOR UPDATE`. The allocation is stored as rows `(PaymentId, InstallmentId, AmountMinor, PrincipalMinor)` with unique `(TenantId, PaymentId, InstallmentId)`, never inferred later (within an installment, interest is paid before principal); a payment that already has allocation rows is returned as processed, so a replay never applies twice. The plan is loaded with its `TenantId` first.
 - Overpayment beyond the plan's remaining total is `409`, or credited to the customer's wallet if the project has one; never silently dropped.
-- Late fee: computed by a daily job from the installment's `DueDate`, the owner's grace days and a flat or capped amount; written once per installment per rule as a `Fees` row with a unique key `(InstallmentId, FeeType)`. Fees are paid after the installment they belong to is cleared, unless the owner says otherwise. Total late fees are capped by the owner's limit.
+- Late fee: computed by a daily job from the installment's `DueDate`, the owner's grace days and a flat or capped amount; written once per installment per rule as a `Fees` row with a unique key `(TenantId, InstallmentId, FeeType)`. Fees are paid after the installment they belong to is cleared, unless the owner says otherwise. Total late fees are capped by the owner's limit.
 - "Overdue" is `DueDate < today in Africa/Cairo` and `PaidMinor < AmountMinor`; the status is derived or set by the job, never typed by hand.
 - Early payoff = sum of unpaid principal, plus fees already incurred, minus the unearned interest only if the contract says so. The quote has an expiry date; the payoff transaction re-checks it.
 - Plan status moves `Active → Completed` only when every installment is fully paid, in the transaction of the last payment.
@@ -49,7 +49,7 @@
 | Payment covers two and a half installments | Two closed, the third partially paid, in one transaction |
 | Due date falls on Friday or an official holiday | The owner's rule applies (collect next business day, or not); stated once, not guessed |
 | Payoff quote issued, then a payment lands | Payoff re-quoted inside the transaction; stale quote is `409` |
-| Fee job runs twice | Unique `(InstallmentId, FeeType)`: one fee |
+| Fee job runs twice | Unique `(TenantId, InstallmentId, FeeType)`: one fee |
 | Data at 100×: 10M installments | Due-today and overdue scans use a partial index `(DueDate) WHERE "PaidMinor" < "AmountMinor"`, 1,000 rows per page by keyset on `Id`; a payment locks only its plan's open installments (at most 60 rows) |
 | Customer pays into or reads another customer's or tenant's plan id | `404 PLAN_NOT_FOUND`; the plan is loaded with `TenantId` (and the customer for customer routes) before any lock or allocation |
 | Twice / parallel: Payment webhook and manual payment for the same installment at once | Both lock the plan's installments in the same order; allocations add up and never exceed `AmountMinor` |

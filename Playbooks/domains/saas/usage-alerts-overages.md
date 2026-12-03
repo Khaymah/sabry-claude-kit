@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Prices: `MeterPrices(PlanVersionId, Meter, IncludedUnits, UnitPriceMinor, PerUnits, Currency, EffectiveFrom)`; sub-piaster prices are expressed per 1,000 units (`2500` piasters per 1,000 API calls), never as fractions.
+- Prices: `MeterPrices(PlanVersionId, Meter, IncludedUnits, UnitPriceMinor, PerUnits, Currency, EffectiveFrom, TierMode, Tiers)`, one model shared with `domains/billing/usage-invoices.md` (`TierMode`/`Tiers` null = the flat `UnitPriceMinor`; with tiers, estimates call its `RateUsage`); sub-piaster prices are expressed per 1,000 units (`2500` piasters per 1,000 API calls), never as fractions.
 - Overage amount per line: `(Units × UnitPriceMinor + PerUnits / 2) / PerUnits` in `bigint`, rounded once per invoice line (`backend/data/money.md`); the price version in force at period start applies unless the owner says otherwise.
 - Admission uses the conditional increment on `TenantUsage` (`domains/saas/plans-limits.md`); the refusal at the cap is `402 SPEND_CAP_REACHED { Meter, CapMinor }`, while reads, edits and exports keep working.
 - Alerts are decided from the returned `Used`: a mark is crossed when `Used - Amount < Mark <= Used`; each alert is one outbox row with `DedupeKey Overage:<Meter>:<PeriodKey>:<Mark>`, so parallel requests send one email.
@@ -34,7 +34,7 @@
 
 ### Advanced — adds
 
-- Threshold billing: when unbilled overage passes `ThresholdMinor` (default 500,000 piasters, set by the owner), an interim invoice is issued, unique on `(SubscriptionId, PeriodKey, InterimSeq)`; the period's final invoice subtracts units already invoiced.
+- Threshold billing: when unbilled overage passes `ThresholdMinor` (default 500,000 piasters, set by the owner), an interim invoice is issued, unique on `(TenantId, SubscriptionId, PeriodKey, InterimSeq)`; the period's final invoice subtracts units already invoiced.
 - A failed interim charge sets the meter's `Limit = Used` until paid (dunning, `domains/billing/dunning.md`), so credit exposure stops growing.
 - Committed spend: a prepaid commitment draws down before overage pricing applies.
 

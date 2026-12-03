@@ -64,8 +64,6 @@ const HasToken = async (Host: string, Token: string) => {
   return Records.some((Parts) => Parts.join("") === `ourapp-verify=${Token}`)
 }
 
-const IsUniqueViolation = (E: unknown) => ((E as { cause?: { code?: string } })?.cause?.code ?? (E as { code?: string })?.code) === "23505"
-
 export async function VerifyClaim(TenantId: string, DomainId: string) {
   const Mine = and(eq(TenantDomains.Id, DomainId), eq(TenantDomains.TenantId, TenantId), eq(TenantDomains.Status, "pending"))
   const [Claim] = await db.select({ Id: TenantDomains.Id, Host: TenantDomains.Host, Token: TenantDomains.VerificationToken }).from(TenantDomains).where(Mine)
@@ -78,7 +76,7 @@ export async function VerifyClaim(TenantId: string, DomainId: string) {
       return Won.length > 0
     })
   } catch (E) {
-    if (!IsUniqueViolation(E)) throw E
+    if (PgCode(E) !== "23505") throw E
     await db.update(TenantDomains).set({ Status: "failed", FailureReason: "DOMAIN_TAKEN" }).where(Mine)
     return false
   }
@@ -103,7 +101,7 @@ export async function RecheckBatch() {
 }
 ```
 
-`resolveTxt` is from `node:dns/promises` (works in Bun); every DNS call happens before its transaction. The status update and its Outbox row commit together, so a crash never leaves a verified claim without its activation job; `Domain.Remove` deletes the certificate from the TLS store and invalidates the host cache. drizzle-orm 0.44+ puts SQLSTATE `23505` on `err.cause.code`; never log the raw error (its message holds the SQL and parameters). Both DedupeKeys name one claim row, and a re-added host is a new row, so they never block a later run. The ownership index is the one deliberately global unique key: a host belongs to one tenant platform-wide.
+`resolveTxt` is from `node:dns/promises` (works in Bun); every DNS call happens before its transaction. The status update and its Outbox row commit together, so a crash never leaves a verified claim without its activation job; `Domain.Remove` deletes the certificate from the TLS store and invalidates the host cache. `PgCode` (`backend/data/advisory-locks.md`) reads the SQLSTATE from `cause` first (drizzle-orm 0.44+ wraps driver errors); never log the raw error (its message holds the SQL and parameters). Both DedupeKeys name one claim row, and a re-added host is a new row, so they never block a later run. The ownership index is the one deliberately global unique key: a host belongs to one tenant platform-wide.
 
 ## Verify
 

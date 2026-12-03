@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Redemption: `UPDATE "Coupons" SET "RedeemedCount" = "RedeemedCount" + 1 WHERE "Id" = $1 AND ("MaxRedemptions" IS NULL OR "RedeemedCount" < "MaxRedemptions") AND ("ExpiresAt" IS NULL OR "ExpiresAt" > $Now) RETURNING`. No row back means exhausted or expired.
-- Redemption row `CouponRedemptions (CouponId, InvoiceId)` with unique `InvoiceId`: one coupon per invoice. Per-customer limit: unique `(CouponId, CustomerId)`.
+- One schema with `security/promo-coupon-abuse.md`: `Coupons` adds `Status`, `BudgetMinor`, `DiscountUsedMinor`, `PerIdentity`; `CouponRedemptions (TenantId, CouponId, InvoiceId | OrderId, IdentityKey, PerIdentity, DiscountMinor)` with unique `(TenantId, InvoiceId)` (one coupon per invoice) and partial unique `(TenantId, CouponId, IdentityKey) WHERE "PerIdentity"` (per-customer limit; for invoices `IdentityKey` is the customer id). A budgeted coupon consumes `BudgetMinor` in the same conditional update, as that playbook shows.
 - The counter increment and the redemption insert happen in one transaction with the invoice change; if the invoice save fails, the count rolls back.
 - Only draft/open invoices accept a coupon. A paid, void or credited invoice returns 409 (project's code for a state conflict).
 - Applying a coupon recomputes discount, tax and total together: the discount is allocated across lines (largest remainder), each line's VAT is recomputed on its discounted net (`domains/billing/vat-egypt.md`), and `Total = Subtotal - Discount + Tax` must still hold (the `CHECK` passes).
@@ -42,7 +42,7 @@
 |---|---|
 | 100 users redeem the last 1 of a coupon at once | Exactly one conditional update returns a row; 99 get 409 `COUPON_UNAVAILABLE` |
 | Attacker guesses codes, or passes another customer's id to dodge the per-customer limit | Apply-coupon is rate limited per user and per IP (`backend/reliability/rate-limit.md`); unknown codes are 404 `COUPON_NOT_FOUND`; the customer is read from the invoice |
-| Same user submits twice | Unique `(CouponId, CustomerId)` or invoice key: second call returns the first result, count moves once |
+| Same user submits twice | Unique `(TenantId, CouponId, CustomerId)` or invoice key: second call returns the first result, count moves once |
 | `"save10"`, `"SAVE10 "`, Arabic keyboard input | Trimmed and case-folded at the edge; compared by the lowercase unique index |
 | Fixed coupon 500 EGP on a 300 EGP invoice | Discount clamped to 300; total zero; zero total is marked paid without calling the provider |
 | 100% coupon | Same: no provider charge for zero |
@@ -67,7 +67,7 @@ export async function RedeemCoupon(Tx: TTx, TenantId: string, Code: string, Invo
   const Bumped = await Tx.update(Coupons)
     .set({ RedeemedCount: sql`${Coupons.RedeemedCount} + 1` })
     .where(and(
-      eq(Coupons.TenantId, TenantId),
+      eq(Coupons.TenantId, TenantId), eq(Coupons.Status, "Active"),
       sql`lower(${Coupons.Code}) = lower(${Code.trim()})`,
       or(isNull(Coupons.MaxRedemptions), lt(Coupons.RedeemedCount, Coupons.MaxRedemptions)),
       or(isNull(Coupons.ExpiresAt), gt(Coupons.ExpiresAt, Now)),
@@ -75,9 +75,9 @@ export async function RedeemCoupon(Tx: TTx, TenantId: string, Code: string, Invo
     .returning()
   const Coupon = Bumped[0]
   if (!Coupon) throw (await CouponExists(Tx, TenantId, Code)) ? new AppError("COUPON_UNAVAILABLE", 409) : new AppError("COUPON_NOT_FOUND", 404)
-  await Tx.insert(CouponRedemptions).values({ CouponId: Coupon.Id, InvoiceId, CustomerId: Invoice.CustomerId })
   const Raw = Coupon.Kind === "percent" ? ApplyBasisPoints(Invoice.SubtotalMinor, Coupon.Value) : Coupon.Value
   const Discount = Raw > Invoice.SubtotalMinor ? Invoice.SubtotalMinor : Raw
+  await Tx.insert(CouponRedemptions).values({ TenantId, CouponId: Coupon.Id, InvoiceId, IdentityKey: Invoice.CustomerId, PerIdentity: Coupon.PerIdentity, DiscountMinor: Discount })
   const Lines = await Tx.select({ Id: InvoiceLines.Id, NetMinor: InvoiceLines.NetMinor, VatRateBps: InvoiceLines.VatRateBps }).from(InvoiceLines)
     .where(and(eq(InvoiceLines.TenantId, TenantId), eq(InvoiceLines.InvoiceId, InvoiceId))).orderBy(InvoiceLines.Id)
   const Shares = AllocateDiscount(Lines.map((L) => L.NetMinor), Discount, Invoice.SubtotalMinor)

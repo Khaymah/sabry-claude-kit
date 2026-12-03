@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Earnings sit in the recipient's wallet ledger (`domains/fintech/wallets.md`). A payout is a debit entry plus a `Payouts` row in one transaction; the balance never goes negative.
-- `Payouts` carries `RecipientId`, `AmountMinor`, `Currency`, `BankDetailsSnapshot` (copied at creation), `Status`, `PeriodKey`, with unique `(TenantId, RecipientId, Currency, PeriodKey)` (without `TenantId`, a recipient paid by two tenants gets only the first tenant's payout). A second run for the same period hits the constraint and does nothing.
+- `Payouts` carries `RecipientId`, `AmountMinor`, `Currency`, `DestinationSnapshot` (the encrypted `PayoutDestinations.Address` with its `Kind` and `Provider`, copied at creation), `Status`, `PeriodKey`, with unique `(TenantId, RecipientId, Currency, PeriodKey)` (without `TenantId`, a recipient paid by two tenants gets only the first tenant's payout). A second run for the same period hits the constraint and does nothing.
 - Statuses only move forward: `Pending → Submitted → Paid`, `Pending|Submitted → Failed`, and `Paid → Returned` for money the bank sends back later. Each transition is a conditional `UPDATE … WHERE "Status" = <expected>`.
 - The call to the bank or provider carries the payout `Id` as its idempotency key (`backend/reliability/outbound-calls.md`). A timeout leaves the payout `Submitted`; it is never resent as new.
 - Bank account numbers and IBANs are encrypted at rest and masked in every response and log; only the last 4 digits are shown.
@@ -28,7 +28,8 @@
 - Only amounts older than the holding period are payable: `Payable = Balance − SUM(credit entries with CreatedAt > $Cutoff)`, where `Cutoff = $Now - HoldingDays`, read on index `LedgerEntries (WalletId, CreatedAt)`, so the sum covers only the holding window, never the wallet's whole history. Refund and chargeback windows are the reason; the owner sets the days.
 - Below the threshold the balance carries over; it is never rounded up, and never paid as a tiny transfer that costs more in fees.
 - Failure (`Failed` before payment, `Returned` by the bank days later, closed account): write a credit entry referencing the payout and mark it `Failed` (from `Pending`/`Submitted`) or `Returned` (from `Paid`) in one transaction, tenant-filtered. Funds return to `Available` once, even if the failure callback repeats. The recipient is flagged and notified; the payout is not auto-retried to the same details.
-- Bank details change: the new details are `Pending` until verified (OTP to the owner, or the owner's own approval step) and cannot receive a payout for the cooling period (default 72 hours, or the owner's value). Any payout created in that window uses the old verified details, or waits. Change events go to the audit log and to the old contact point (`backend/data/audit-log.md`).
+- Where money goes is `PayoutDestinations` of `domains/egypt/mobile-wallet-numbers.md` (bank account or wallet number, one table): a change is `Pending` until approved (OTP to the owner, or an approver other than the requester) and gets `ActiveFrom` = approval + the cooling period (default 72 hours, or the owner's value). Any payout created in that window uses the old active destination, or waits. Change events go to the audit log and to the old contact point (`backend/data/audit-log.md`).
+- Recipients netted daily against cash in hand (`domains/logistics/driver-cash-wallets.md`) are skipped until that Cairo day's `DriverNettings` row exists, so a payout never sends money the netting is about to offset.
 - Payout amount minus provider fee is computed by one function; the fee is its own ledger entry, not a hidden subtraction.
 - Roles: creating batches and approving them are separate permissions (`backend/auth/rbac.md`).
 
@@ -49,7 +50,7 @@
 | Refund lands after the payout was created | Recipient balance can go negative only if the project allows debt; otherwise the refund is netted from the next payout, never reversed on the bank |
 | Bank returns the transfer 3 days later | Funds credited back once; status `Failed`, `Paid` rows are never edited, a `Returned` entry is added |
 | Provider call times out | Payout stays `Submitted`; a status check job resolves it by the idempotency key |
-| Details changed 1 hour before the batch | Payout uses the verified old details or waits out the cooling period; never the unverified new ones |
+| Details changed 1 hour before the batch | Payout uses the old active destination or waits out the cooling period; never the new one before its `ActiveFrom` |
 | Recipient with zero verified bank details | Skipped with a reason row; balance stays |
 | Data at 100×: 200k recipients in one batch, 500M ledger entries | Process in pages of 500 by keyset on `RecipientId`, one short transaction each; the held amount reads only the holding window on `(WalletId, CreatedAt)`; the run is resumable and reports counts, not one giant transaction |
 | Forged "failed" or "returned" callback, or an admin of tenant A failing tenant B's payout | Callback signature and timestamp verified first (`401` otherwise) and matched by our payout id and the provider reference; the status update carries `TenantId`, so a foreign id changes nothing and the admin route returns `404` |
@@ -59,25 +60,25 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const BankDetailsCoolingMs = 72 * 3_600_000
-
 export async function CreatePayout(TenantId: string, RecipientId: string, Currency: string, PeriodKey: string, Cutoff: Date, Minimum: bigint, Now: Date) {
   return db.transaction(async (Tx) => {
     const [Wallet] = await Tx.select().from(Wallets)
       .where(and(eq(Wallets.TenantId, TenantId), eq(Wallets.OwnerId, RecipientId), eq(Wallets.Currency, Currency))).for("update")
-    const Details = await Tx.select().from(BankDetails)
-      .where(and(eq(BankDetails.TenantId, TenantId), eq(BankDetails.OwnerId, RecipientId), eq(BankDetails.Status, "Verified"), lte(BankDetails.VerifiedAt, new Date(Now.getTime() - BankDetailsCoolingMs))))
-      .orderBy(desc(BankDetails.VerifiedAt)).limit(1)
-    if (!Wallet || !Details.length) return null
+    const [Destination] = await Tx.select().from(PayoutDestinations)
+      .where(and(eq(PayoutDestinations.TenantId, TenantId), eq(PayoutDestinations.PartyId, RecipientId), eq(PayoutDestinations.Status, "Active"), lte(PayoutDestinations.ActiveFrom, Now)))
+      .orderBy(desc(PayoutDestinations.ActiveFrom)).limit(1)
+    if (!Wallet || !Destination) return null
     const Held = await CreditsSince(Tx, Wallet.Id, Cutoff)
     const Amount = Wallet.Balance - Held
     if (Amount < Minimum) return null
     const [Row] = await Tx.insert(Payouts)
-      .values({ TenantId, RecipientId, AmountMinor: Amount, Currency, PeriodKey, Status: "Pending", BankDetailsSnapshot: Details[0].Encrypted })
+      .values({ TenantId, RecipientId, AmountMinor: Amount, Currency, PeriodKey, Status: "Pending",
+        DestinationSnapshot: { Kind: Destination.Kind, Provider: Destination.Provider, Address: Destination.Address } })
       .onConflictDoNothing().returning()
     if (!Row) return null
     await Tx.update(Wallets).set({ Balance: sql`${Wallets.Balance} - ${Amount}` }).where(and(eq(Wallets.Id, Wallet.Id), eq(Wallets.TenantId, TenantId)))
-    await Tx.insert(LedgerEntries).values({ TenantId, WalletId: Wallet.Id, Amount: -Amount, ReferenceType: "Payout", ReferenceId: Row.Id, BalanceAfter: Wallet.Balance - Amount })
+    await Tx.insert(LedgerEntries).values({ TenantId, WalletId: Wallet.Id, Kind: "Movement", Amount: -Amount, ReferenceType: "Payout", ReferenceId: Row.Id,
+      IdempotencyKey: `Payout:${Row.Id}:out`, BalanceAfter: Wallet.Balance - Amount })
     return Row
   })
 }
@@ -100,7 +101,7 @@ Other stacks: the unique `(TenantId, RecipientId, Currency, PeriodKey)` and the 
 - [ ] `[M]` Logs and API responses for a recipient show only the last 4 digits of the account.
 - [ ] `[S]` Two instances running the job at once pay each recipient once.
 - [ ] `[S]` A failure callback delivered three times credits the wallet once.
-- [ ] `[S]` Bank details changed now are not used by a payout created within the cooling period.
+- [ ] `[S]` A destination changed now is not used by a payout created within the cooling period.
 - [ ] `[A]` A bulk response file with one missing line leaves exactly that payout `Submitted` and raises a reconciliation item.
 
 ## Pitfalls

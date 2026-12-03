@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Cart of 450.00 EGP, provider minimum 500.00 | Method hidden; a direct call gets `409 BNPL_NOT_ELIGIBLE` |
-| Provider approves 6,000.00 of a 7,500.00 order | Attempt `PartiallyApproved`; order stays `PendingPayment`; nothing shipped |
+| Provider approves 6,000.00 of a 7,500.00 order | Attempt `PartiallyApproved`; order stays `Pending`; nothing shipped |
 | Down payment card paid, BNPL declined | Order stays unpaid; the card attempt is voided inside the void window or refunded; one compensation per attempt |
 | Confirmation arrives after the reservation expired and stock was sold | `PaidOnClosedOrder`; refund through the provider; never shipped |
 | Customer returns one of three items | Provider partial refund when supported (reduces the customer's plan at the provider); otherwise `NeedsReview`; never cash to the customer |
@@ -63,7 +63,7 @@ export async function StartBnplAttempt(TenantId: string, CustomerId: string, Ord
     const [Order] = await Tx.select().from(Orders)
       .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId), eq(Orders.CustomerId, CustomerId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
-    if (Order.Status !== "PendingPayment") throw new AppError("ORDER_NOT_PAYABLE", 409)
+    if (Order.Status !== "Pending") throw new AppError("ORDER_NOT_PAYABLE", 409)
     const [Config] = await Tx.select().from(BnplProviderConfigs)
       .where(and(eq(BnplProviderConfigs.TenantId, TenantId), eq(BnplProviderConfigs.Provider, Provider), lte(BnplProviderConfigs.EffectiveFrom, Now)))
       .orderBy(desc(BnplProviderConfigs.EffectiveFrom)).limit(1)

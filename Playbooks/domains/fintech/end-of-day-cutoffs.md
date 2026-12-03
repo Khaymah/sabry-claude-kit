@@ -47,7 +47,7 @@
 |---|---|
 | Transfer starts at 23:59:59.9, commits at 00:00:00.3 after the cut-over | Stamped with the date it read (the closing date); the drain window covers it; the trigger accepts `Closing` |
 | A journal for a `Closed` date inserted by a bug or a manual script | Trigger raises; transaction rolls back; the correction is a new journal on the open date with `ValueDate` |
-| EOD crashes during `AccrueInterest` at loan 600,000 of 2M | Re-run resumes from `Cursor`; unique `(LoanId, BusinessDate, Kind)` ignores the ones already posted |
+| EOD crashes during `AccrueInterest` at loan 600,000 of 2M | Re-run resumes from `Cursor`; unique `(TenantId, LoanId, BusinessDate, Kind)` ignores the ones already posted |
 | Cut-over triggered by the scheduler and by an operator at once, or the operator retries a minute later | Conditional `UPDATE … WHERE "BusinessDate" = <date to close> AND "Status" = 'Open'`: one wins, the other gets no row and returns `null`; the new open date is never closed by the retry; the partial unique index stops a second open date |
 | DST change day in Cairo, cutoff 23:59 local | The cutoff instant is computed from the zone for that day; the business day is 23 or 25 hours long, and accrual counts it as one day |
 | Product with a 15:00 cutoff: customer sends the daily maximum at 14:58 (business date D) and again at 15:05 (business date D+1) | The second is refused: limits key on the Cairo calendar day of the request, so a cutoff inside the day never grants a second allowance |

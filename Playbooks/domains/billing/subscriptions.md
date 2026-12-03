@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Subscriptions` carries `TenantId`, `PlanId`, `Status`, `CurrentPeriodStart`, `CurrentPeriodEnd`, `CancelAtPeriodEnd boolean`. Every query filters by tenant (`backend/data/multi-tenancy.md`).
+- `Subscriptions` carries `TenantId`, `PlanId`, `Status`, `CurrentPeriodStart`, `CurrentPeriodEnd`, `CancelAtPeriodEnd boolean`, `Version integer` (bumped by every change, the guard of `domains/saas/billing-portal.md` quotes); with versioned plans also `PlanVersionId`, `PendingPlanVersionId` (a downgrade or change waiting for period end) and `PriceLockedUntil` (`domains/saas/plan-region-migration.md`). Every query filters by tenant (`backend/data/multi-tenancy.md`).
 - Plan price is copied onto the subscription (`PriceMinor`, `Currency`) at subscribe time; changing the plan later never changes existing subscriptions silently.
 - Status changes only through one function that checks the allowed transition and writes it with `UPDATE … WHERE "Status" = $from RETURNING`, never read-then-write.
 - Unique index `Invoices (SubscriptionId, PeriodStart)` where the invoice is a subscription invoice. This is the guard, not an `if`.
@@ -35,7 +35,7 @@
 ### Advanced — adds
 
 - Run is sharded by `Id` hash across workers; a Postgres advisory lock per shard prevents two runs overlapping.
-- Price changes are versioned (`PlanPrices` with `EffectiveFrom`); the invoice records the price version it used.
+- Price changes are versioned: `PlanPrices (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom)` unique `(TenantId, PlanId, Currency, EffectiveFrom)` (`domains/billing/multi-currency-billing.md`); the invoice records the price version it used.
 
 ## Edge cases
 
@@ -50,7 +50,7 @@
 | Plan archived while subscribers exist | Existing subscriptions keep renewing at their stored price; new subscribes are refused |
 | Old subscriptions without `AnchorDay` | Migration backfills it from `CurrentPeriodStart`; the run never crashes on null |
 | Data at 100×: 500k subscriptions due in one night | Batches of a few hundred with `SKIP LOCKED` on index `(Status, NextBillingAt)`; run is resumable, memory flat |
-| Twice / parallel: two workers (or a rerun) hit the same period | The second insert fails on the unique `(SubscriptionId, PeriodStart)`; it logs and moves on, no second invoice, no second charge |
+| Twice / parallel: two workers (or a rerun) hit the same period | The second insert fails on the unique `(TenantId, SubscriptionId, PeriodStart)`; it logs and moves on, no second invoice, no second charge |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,7 +62,7 @@ export const Invoices = pgTable("Invoices", {
   PeriodStart: timestamp("PeriodStart", { withTimezone: true }),
   TotalMinor: bigint("TotalMinor", { mode: "bigint" }).notNull(),
 }, (T) => [
-  uniqueIndex("InvoicesSubscriptionPeriod").on(T.SubscriptionId, T.PeriodStart).where(sql`${T.SubscriptionId} IS NOT NULL`),
+  uniqueIndex("InvoicesSubscriptionPeriod").on(T.TenantId, T.SubscriptionId, T.PeriodStart).where(sql`${T.SubscriptionId} IS NOT NULL`),
 ])
 
 export async function BillDue(Db: TDb, Now: Date) {

@@ -55,7 +55,7 @@
 | Old lines created before commissions were stored | Backfilled once from the rule valid at their placement time, recorded as a migration with a report; never computed on the fly |
 | Vendor A requests `/statements/:id` belonging to vendor B | `404`; the lookup carries `TenantId` and the session's `VendorId` |
 | Data at 100×: 50M order lines, 20k vendors | Commission read from the stored column; statements aggregate the ledger on index `(TenantId, VendorId, CreatedAt)` for one month's range, closed months read from a monthly summary row; rules read by `(TenantId, VendorId, CategoryId, ValidFrom)`; never re-resolve rules |
-| Twice / parallel: a refund webhook arrives twice for the same line | Reversal entry has unique `(RefundAllocationId, Kind)`; the second is a no-op |
+| Twice / parallel: a refund webhook arrives twice for the same line | Reversal entry has unique `(TenantId, RefundAllocationId, Kind)`; the second is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

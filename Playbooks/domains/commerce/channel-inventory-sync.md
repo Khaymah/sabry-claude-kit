@@ -18,7 +18,7 @@
 
 - Push absolute quantities read at send time, never deltas and never the value captured when the job was queued; a lost or repeated push is then harmless.
 - Pushed quantity = `max(0, Σ max(0, Quantity − Reserved − OnlineBuffer) over the channel's warehouses − BufferUnits)`, computed in SQL; each warehouse is floored at 0 first, so one over-reserved warehouse never hides another's stock (`domains/inventory/reservations.md`).
-- `ChannelListings(TenantId, ConnectionId, VariantId, ExternalSku)` unique on `(ConnectionId, VariantId)` and on `(ConnectionId, ExternalSku)`; an imported line with an unmapped SKU makes the order `NeedsAttention`, never guessed by name.
+- `ChannelListings(TenantId, ConnectionId, VariantId, ExternalSku)` unique on `(TenantId, ConnectionId, VariantId)` and on `(ConnectionId, ExternalSku)`; an imported line with an unmapped SKU makes the order `NeedsAttention`, never guessed by name.
 - Imported orders: `ChannelOrders` unique `(TenantId, ConnectionId, ExternalOrderId)`; a re-delivered order is a no-op. Order lines keep the channel's price and fees as received (in minor units), not our catalog price, because the marketplace charged the buyer.
 - Channel credentials are per connection, encrypted at rest, never in logs, URLs or error bodies; the tenant comes from the connection, never from the payload.
 - No channel API call inside a database transaction: commit, then call (`backend/reliability/outbound-calls.md`).
@@ -63,7 +63,7 @@ export const ChannelSyncState = pgTable("ChannelSyncState", {
   VariantId: uuid("VariantId").notNull(),
   Version: bigint("Version", { mode: "bigint" }).notNull().default(1n),
   PushedVersion: bigint("PushedVersion", { mode: "bigint" }).notNull().default(0n),
-}, (T) => [primaryKey({ columns: [T.ConnectionId, T.VariantId] }), index("ChannelSyncDirty").on(T.ConnectionId).where(sql`"Version" > "PushedVersion"`)])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.ConnectionId, T.VariantId] }), index("ChannelSyncDirty").on(T.ConnectionId).where(sql`"Version" > "PushedVersion"`)])
 
 export async function MarkChannelsDirty(Tx: TTx, TenantId: string, VariantIds: string[]) {
   if (VariantIds.length === 0) return
@@ -71,7 +71,7 @@ export async function MarkChannelsDirty(Tx: TTx, TenantId: string, VariantIds: s
     INSERT INTO "ChannelSyncState" ("TenantId", "ConnectionId", "VariantId")
     SELECT L."TenantId", L."ConnectionId", L."VariantId" FROM "ChannelListings" L
     WHERE L."TenantId" = ${TenantId} AND ${inArray(sql`L."VariantId"`, VariantIds)}
-    ON CONFLICT ("ConnectionId", "VariantId") DO UPDATE SET "Version" = "ChannelSyncState"."Version" + 1`)
+    ON CONFLICT ("TenantId", "ConnectionId", "VariantId") DO UPDATE SET "Version" = "ChannelSyncState"."Version" + 1`)
 }
 
 type TPush = { ExternalSku: string; Quantity: number }

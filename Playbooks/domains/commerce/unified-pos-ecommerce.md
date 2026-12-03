@@ -57,7 +57,7 @@
 
 ```ts
 export async function CompletePickup(Ctx: TPosCtx, PickupCode: string, PickupKey: string) {
-  if (!/^[A-Z0-9]{8}$/.test(PickupCode)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "PickupCode", Code: "invalid_string" }])
+  if (!/^[A-Z0-9]{8}$/.test(PickupCode)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "PickupCode", Code: "invalid_format" }])
   const CodeHash = new Bun.CryptoHasher("sha256", PickupKey).update(`${Ctx.TenantId}:${PickupCode}`).digest("hex")
   return db.transaction(async (Tx) => {
     const [Order] = await Tx.select().from(Orders)

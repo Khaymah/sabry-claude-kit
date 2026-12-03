@@ -56,11 +56,12 @@
 
 ```ts
 export const Backorders = pgTable("Backorders", {
-  Id: uuid("Id").primaryKey().defaultRandom(), TenantId: uuid("TenantId").notNull(), OrderLineId: uuid("OrderLineId").notNull().unique(),
+  Id: uuid("Id").primaryKey().defaultRandom(), TenantId: uuid("TenantId").notNull(), OrderLineId: uuid("OrderLineId").notNull(),
   VariantId: uuid("VariantId").notNull(), Quantity: integer("Quantity").notNull(), AllocatedQuantity: integer("AllocatedQuantity").notNull().default(0),
   Status: text("Status").$type<"Waiting" | "Allocated" | "Cancelled">().notNull().default("Waiting"),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull(),
 }, (T) => [
+  uniqueIndex("BackordersOrderLine").on(T.TenantId, T.OrderLineId),
   check("BackorderAllocated", sql`${T.AllocatedQuantity} >= 0 AND ${T.AllocatedQuantity} <= ${T.Quantity}`),
   index("BackordersQueue").on(T.TenantId, T.VariantId, T.CreatedAt, T.Id).where(sql`"Status" = 'Waiting'`),
 ])

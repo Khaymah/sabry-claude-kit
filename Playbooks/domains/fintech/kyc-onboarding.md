@@ -23,7 +23,7 @@ A project that holds customer money uses Standard here whatever its overall leve
 - ID and selfie images: JPEG or PNG by magic bytes, at most 5 MB, stored private, shown to reviewers only through short-lived signed URLs (`backend/files/uploads.md`, `backend/files/signed-urls-storage.md`). Never in logs, URLs or error messages.
 - Level changes are one conditional `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Version" = $3`, by an actor holding `Kyc.Review` (`backend/auth/rbac.md`), written to the audit log with the checks relied on (`backend/data/audit-log.md`).
 - Approval to a level requires every check that level lists in `KycRequirements` to be `Pass` and unexpired, read after the profile row is locked.
-- Limits per level (`PerTxnMinor`, `DailyMinor`, `MonthlyMinor`, `MaxBalanceMinor`, `EffectiveFrom`) are checked in the debit or credit transaction by a conditional upsert on a per-customer daily total; over the limit is `409 KYC_LIMIT_EXCEEDED` with the level that would allow it.
+- Limits per level (`PerTxnMinor`, `DailyMinor`, `MonthlyMinor`, `MaxBalanceMinor`, `EffectiveFrom`) are checked in the debit or credit transaction: `PerTxnMinor` and `MaxBalanceMinor` directly, the day and month caps through `ConsumeLimits` of `domains/fintech/p2p-transfer-limits.md` (one `TLimitCheck` per period from `PeriodKeys`, keyed by the customer's identity), so there is one limit helper and one totals table; over the limit is `409 KYC_LIMIT_EXCEEDED` with the level that would allow it.
 - Provider webhooks are signature-verified and deduped by `ProviderRef`; a provider result is evidence. Auto-approval happens only under a rule the owner wrote down (for example liveness pass, ID match and clear screening).
 - Rejection reasons shown to the customer are generic categories; a screening hit is never revealed to the customer.
 
@@ -54,7 +54,7 @@ A project that holds customer money uses Standard here whatever its overall leve
 | ID expires today | The job compares with today's Cairo date (`date`, no DST effect); the level drops once, the run is keyed by day |
 | 12 MB selfie, or a PDF renamed `.jpg` | `400 FILE_NOT_ALLOWED` at the edge by size and magic bytes; nothing reaches the provider |
 | Reviewer approves to a level that has no `KycRequirements` rows (typo, or level 99) | `400 VALIDATION_FAILED` on `TargetLevel`; an empty requirement list never means "nothing required" |
-| Data at 100×: 1M customers, 50k checks a day | Review queue is keyset-paged 50 per page on index `(TenantId, Status, CreatedAt, Id)`; limit checks touch one `CustomerDailyTotals` row by its unique key, never a ledger sum |
+| Data at 100×: 1M customers, 50k checks a day | Review queue is keyset-paged 50 per page on index `(TenantId, Status, CreatedAt, Id)`; limit checks touch one `IdentityPeriodTotals` row per period by its unique key, never a ledger sum |
 | Twice / parallel: customer taps "verify" twice | Partial unique `(TenantId, CustomerId, Kind) WHERE "Result" = 'Pending'`: the second insert conflicts and returns the pending check; one provider call, made after commit |
 | Old customers created before KYC existed | Migration sets the owner's grandfather level with a dated note; never auto-upgraded |
 
@@ -81,22 +81,9 @@ export async function ApproveKyc(TenantId: string, Reviewer: AuthUser, ProfileId
     await WriteAudit(Tx, { TenantId, ActorId: Reviewer.Id, Action: "KycApproved", EntityId: ProfileId, Data: { TargetLevel } })
   })
 }
-
-export async function ConsumeDailyLimit(Tx: TTx, TenantId: string, CustomerId: string, Kind: string, CairoDay: string, Amount: bigint, Limit: TKycLimit) {
-  if (Amount <= 0n || Amount > Limit.PerTxnMinor || Amount > Limit.DailyMinor) throw new AppError("KYC_LIMIT_EXCEEDED", 409)
-  const Rows = await Tx.insert(CustomerDailyTotals)
-    .values({ TenantId, CustomerId, Kind, Day: CairoDay, TotalMinor: Amount })
-    .onConflictDoUpdate({
-      target: [CustomerDailyTotals.TenantId, CustomerDailyTotals.CustomerId, CustomerDailyTotals.Kind, CustomerDailyTotals.Day],
-      set: { TotalMinor: sql`${CustomerDailyTotals.TotalMinor} + ${Amount}` },
-      setWhere: sql`${CustomerDailyTotals.TotalMinor} + ${Amount} <= ${Limit.DailyMinor}`,
-    })
-    .returning({ TotalMinor: CustomerDailyTotals.TotalMinor })
-  if (!Rows.length) throw new AppError("KYC_LIMIT_EXCEEDED", 409)
-}
 ```
 
-`ConsumeDailyLimit` runs in the same transaction as the wallet debit, so a rollback returns the limit too. Monthly totals use the same upsert keyed by the Cairo month.
+The limit check (`ConsumeLimits`) runs in the same transaction as the wallet debit, so a rollback returns the limit too.
 
 Other stacks: the conditional upsert is `INSERT … ON CONFLICT … DO UPDATE … WHERE` in any driver.
 

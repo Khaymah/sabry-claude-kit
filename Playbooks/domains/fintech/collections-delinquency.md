@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- DPD = business date − the `DueDate` of the oldest installment with `PaidMinor < AmountMinor`, 0 when none; computed by the end-of-day `AgeDelinquency` step (`domains/fintech/end-of-day-cutoffs.md`) into `LoanDelinquency (TenantId, LoanId, AsOfDate, Dpd, Bucket, OverdueMinor)`, unique `(LoanId, AsOfDate)`. Nobody edits DPD by hand.
+- DPD = business date − the `DueDate` of the oldest installment with `PaidMinor < AmountMinor`, 0 when none; computed by the end-of-day `AgeDelinquency` step (`domains/fintech/end-of-day-cutoffs.md`) into `LoanDelinquency (TenantId, LoanId, AsOfDate, Dpd, Bucket, OverdueMinor)`, unique `(TenantId, LoanId, AsOfDate)`. Nobody edits DPD by hand.
 - A payment changes DPD from the next snapshot; screens show "as of" the snapshot date plus payments since.
 - Allocation of a payment follows `domains/fintech/installments.md` (oldest installment first, interest before principal inside it, fees after the installment is cleared) unless the contract states another order; collectors cannot choose it per payment.
 - A fee waiver or interest waiver is a journal (Dr `FeeRevenue` or `InterestIncome`, Cr the receivable) referencing the case, needing `Collections.Waive` up to the collector's authority amount; above it is `403 WAIVER_ABOVE_AUTHORITY`. Fees are never deleted.
@@ -56,7 +56,7 @@
 | Replayed payment webhook, or a collector rounding a partial waiver to leave a piaster | `ProcessedWebhooks` dedupe: one allocation; waivers are exact amounts validated as positive integers up to the open fee |
 | Collector of team A opens a case of team B or of another tenant | `404 CASE_NOT_FOUND`; scope from the session, `TenantId` in every query |
 | Data at 100×: 2M active loans, 150,000 in arrears | Ageing is one set-based `INSERT … SELECT` per batch of 1,000 loans (the EOD batch size) using the partial index `(PlanId, DueDate) WHERE "PaidMinor" < "AmountMinor"` on `Installments`; queues keyset-paged on `(TenantId, AssignedTo, NextActionAt, Id)` |
-| Twice / parallel: EOD ageing re-run for the same date, or two collectors logging a promise at once | Unique `(LoanId, AsOfDate)` makes ageing an upsert of the same values; partial unique on open promises admits one, the other gets `409 PROMISE_ALREADY_OPEN` |
+| Twice / parallel: EOD ageing re-run for the same date, or two collectors logging a promise at once | Unique `(TenantId, LoanId, AsOfDate)` makes ageing an upsert of the same values; partial unique on open promises admits one, the other gets `409 PROMISE_ALREADY_OPEN` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -83,7 +83,7 @@ export async function AgeLoans(Tx: TTx, TenantId: string, AsOfDate: string, Afte
       WHERE "TenantId" = ${TenantId} AND A."Dpd" BETWEEN "FromDays" AND "ToDays"
         AND "EffectiveFrom" = (SELECT MAX("EffectiveFrom") FROM "DelinquencyBuckets" WHERE "TenantId" = ${TenantId} AND "EffectiveFrom" <= ${AsOfDate}::date)
     ) K ON true
-    ON CONFLICT ("LoanId", "AsOfDate") DO UPDATE SET "Dpd" = EXCLUDED."Dpd", "Bucket" = EXCLUDED."Bucket", "OverdueMinor" = EXCLUDED."OverdueMinor"
+    ON CONFLICT ("TenantId", "LoanId", "AsOfDate") DO UPDATE SET "Dpd" = EXCLUDED."Dpd", "Bucket" = EXCLUDED."Bucket", "OverdueMinor" = EXCLUDED."OverdueMinor"
     RETURNING "LoanId"`)
 }
 

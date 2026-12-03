@@ -102,7 +102,7 @@ export async function DisburseGroup(TenantId: string, BranchId: string, GroupId:
 }
 ```
 
-`PostJournal` is `domains/fintech/wallet-double-entry.md`; `AccountOf` and `CreditWallet` are defined once in `domains/fintech/agent-cash-in-out.md`; `BusinessDate` comes from `domains/fintech/end-of-day-cutoffs.md`. Zero fee or insurance lines are dropped before posting. Disbursing to a bank account instead credits `PayoutClearing` and enqueues the transfer.
+`PostJournal` is `domains/fintech/wallet-double-entry.md`; `AccountOf` and `CreditWallet` are defined once in `domains/fintech/wallet-double-entry.md`; `BusinessDate` comes from `domains/fintech/end-of-day-cutoffs.md`. Zero fee or insurance lines are dropped before posting. Disbursing to a bank account instead credits `PayoutClearing` and enqueues the transfer.
 
 Other stacks: lock the group in id order, one journal per member, one transaction for the group.
 

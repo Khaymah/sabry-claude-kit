@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Budgets (Id, TenantId, FiscalYear, Scenario, Version, Status, PreparedBy, ApprovedBy, ApprovedAt, SupersedesId)` and `BudgetLines (Id, TenantId, BudgetId, AccountId, PeriodId, CostCentreId, AmountMinor bigint)` unique `("BudgetId", "AccountId", "PeriodId", "CostCentreId") NULLS NOT DISTINCT`.
+- `Budgets (Id, TenantId, FiscalYear, Scenario, Version, Status, PreparedBy, ApprovedBy, ApprovedAt, SupersedesId)` and `BudgetLines (Id, TenantId, BudgetId, AccountId, PeriodId, CostCentreId, AmountMinor bigint)` unique `("TenantId", "BudgetId", "AccountId", "PeriodId", "CostCentreId") NULLS NOT DISTINCT`.
 - Lines reference `FiscalPeriods` (`domains/accounting/period-close.md`), so a fiscal year starting in July works without month arithmetic.
 - Lines only on posting accounts (`IsPosting`, `domains/accounting/chart-of-accounts.md`); a header account → 422 `BUDGET_ACCOUNT_NOT_POSTING`. Header totals are summed from leaves.
 - `AmountMinor` is the expected movement in the account's normal direction (expense = debit, income = credit), validated at the edge as an integer string within 15 digits; negative only where the owner enables it.
@@ -78,7 +78,7 @@ export async function ApproveBudget(Tx: TTx, TenantId: string, BudgetId: string,
     await Tx.update(Budgets).set({ Status: "Approved", ApprovedBy: UserId, ApprovedAt: new Date() })
       .where(and(eq(Budgets.TenantId, TenantId), eq(Budgets.Id, BudgetId)))
   } catch (E) {
-    if ((E as { cause?: { code?: string } }).cause?.code === "23505") throw new AppError("BUDGET_ALREADY_APPROVED", 409)
+    if (PgCode(E) === "23505") throw new AppError("BUDGET_ALREADY_APPROVED", 409)
     throw E
   }
   await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "BudgetApprove", EntityType: "Budget", EntityId: BudgetId, Changes: null })
@@ -105,7 +105,7 @@ LEFT JOIN "AccountPeriodBalances" P ON P."TenantId" = $1 AND P."AccountId" = B."
 LEFT JOIN Closing C ON C."AccountId" = B."AccountId" AND C."PeriodId" = B."PeriodId";
 ```
 
-The report also lists accounts with actuals and no budget line by a `UNION` over `AccountPeriodBalances` for the same periods. `PreparedBy` is set when the draft is created and never from the approve request. The second approver of a parallel pair waits on the old version's row lock, then hits the partial unique index; drizzle-orm 0.44+ puts the PostgreSQL code on `cause`, and the raw error (SQL and parameters) is never logged. The query was run on PostgreSQL 16: a December with a closing entry reports its real movement.
+`PgCode` is the SQLSTATE helper of `backend/data/advisory-locks.md` (reads `cause` first). The report also lists accounts with actuals and no budget line by a `UNION` over `AccountPeriodBalances` for the same periods. `PreparedBy` is set when the draft is created and never from the approve request. The second approver of a parallel pair waits on the old version's row lock, then hits the partial unique index; drizzle-orm 0.44+ puts the PostgreSQL code on `cause`, and the raw error (SQL and parameters) is never logged. The query was run on PostgreSQL 16: a December with a closing entry reports its real movement.
 
 ## Verify
 

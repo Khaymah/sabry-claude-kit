@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Invoice lines carry `ServiceStart` and `ServiceEnd`; a line with a service period longer than one period posts its net to `DeferredRevenue`, not revenue (VAT output and the receivable post as usual, `domains/billing/vat-egypt.md`).
-- `RevenueSchedules (Id, TenantId, InvoiceLineId, RevenueAccountId, CostCentreId, TotalMinor, RecognisedMinor, Start, End, Method, Status, Version)` unique per invoice line, and `RevenueScheduleLines (Id, TenantId, ScheduleId, PeriodId, PeriodEnd, AmountMinor, Status, RunId)` unique `(ScheduleId, PeriodId)`; created in the invoice's issue transaction.
+- `RevenueSchedules (Id, TenantId, InvoiceLineId, RevenueAccountId, CostCentreId, TotalMinor, RecognisedMinor, Start, End, Method, Status, Version)` unique per invoice line, and `RevenueScheduleLines (Id, TenantId, ScheduleId, PeriodId, PeriodEnd, AmountMinor, Status, RunId)` unique `(TenantId, ScheduleId, PeriodId)`; created in the invoice's issue transaction.
 - Lines are generated once and sum exactly to `TotalMinor` (floor each, remainder on the last; `backend/data/money.md`); never recomputed from today's price.
 - Recognition runs claim due lines (`SET "RunId" = $run, "Status" = 'Recognised' WHERE "Status" = 'Due' AND "RunId" IS NULL`) and post one entry per batch, debit `DeferredRevenue`, credit revenue per account and cost centre, dated the period's last day, `SourceType = 'RevenueRun'` (same claim pattern as `domains/accounting/prepayments-accruals.md`); a line can be claimed once.
 - Only issued invoices create schedules; drafts and pro-forma invoices never do.

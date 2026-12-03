@@ -66,7 +66,7 @@ export function AdminAction<S extends z.ZodTypeAny>(Name: string, Permission: TS
     const Result = await InTenant(Body.TenantId, async (Tx) => {
       const Change = await Run(Tx, Body, Staff)
       await Tx.insert(AuditLogs).values({
-        TenantId: Body.TenantId, ActorType: "staff", ActorId: Staff.Id, Action: Name,
+        TenantId: Body.TenantId, ActorType: "Admin", ActorId: Staff.Id, Action: Name,
         Before: Change.Before, After: Change.After, Reason: Body.Reason, RequestId: C.get("RequestId"),
       })
       return Change.After

@@ -58,8 +58,8 @@
 export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId: string, StmtIds: string[], JournalIds: string[]) {
   const StatementLineIds = [...new Set(StmtIds)]
   const JournalLineIds = [...new Set(JournalIds)]
-  if (StatementLineIds.length === 0 || JournalLineIds.length === 0) throw new AppError("MATCH_EMPTY_SIDE", 400)
-  if (StatementLineIds.length + JournalLineIds.length > 500) throw new AppError("MATCH_TOO_LARGE", 400)
+  if (StatementLineIds.length === 0 || JournalLineIds.length === 0) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "empty_side" }])
+  if (StatementLineIds.length + JournalLineIds.length > 500) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "too_big" }])
   const [Stmt] = await Tx.execute<{ Total: string; Count: number }>(sql`
     SELECT COALESCE(SUM("AmountMinor"), 0) AS "Total", COUNT(*)::int AS "Count" FROM "BankStatementLines"
     WHERE "TenantId" = ${TenantId} AND "BankAccountId" = ${BankAccountId} AND "Id" IN ${StatementLineIds}`)
@@ -83,8 +83,8 @@ export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId:
 Ids are deduplicated and capped (500 per group) before any query, and both sides are counted with the tenant and bank account filter, so an id of another tenant or account is `404 MATCH_LINE_NOT_FOUND`, never matched. The arrays expand to `IN ($1, $2, …)` and are never empty there. `MapUniqueViolation` is `backend/data/unique-business-keys.md`, with `BankMatchesStatementOnce` and `BankMatchesJournalOnce` registered as `{ Code: "ALREADY_MATCHED", Field: "StatementLineIds" }` and `{ Code: "ALREADY_MATCHED", Field: "JournalLineIds" }`, so a second match is `409 ALREADY_MATCHED`.
 
 ```sql
-CREATE UNIQUE INDEX "BankMatchesStatementOnce" ON "BankMatches" ("StatementLineId") WHERE "StatementLineId" IS NOT NULL AND "IsActive";
-CREATE UNIQUE INDEX "BankMatchesJournalOnce" ON "BankMatches" ("JournalLineId") WHERE "JournalLineId" IS NOT NULL AND "IsActive";
+CREATE UNIQUE INDEX "BankMatchesStatementOnce" ON "BankMatches" ("TenantId", "StatementLineId") WHERE "StatementLineId" IS NOT NULL AND "IsActive";
+CREATE UNIQUE INDEX "BankMatchesJournalOnce" ON "BankMatches" ("TenantId", "JournalLineId") WHERE "JournalLineId" IS NOT NULL AND "IsActive";
 ```
 
 ## Verify

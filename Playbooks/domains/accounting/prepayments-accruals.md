@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `AmortisationSchedules (Id, TenantId, SourceType, SourceId, PrepaidAccountId, ExpenseAccountId, CostCentreId, TotalMinor, StartDate, EndDate, Method, Status, Version)` and `AmortisationLines (Id, TenantId, ScheduleId, PeriodId, PeriodEnd date, AmountMinor, Status, RunId)` unique `(ScheduleId, PeriodId)`.
+- `AmortisationSchedules (Id, TenantId, SourceType, SourceId, PrepaidAccountId, ExpenseAccountId, CostCentreId, TotalMinor, StartDate, EndDate, Method, Status, Version)` and `AmortisationLines (Id, TenantId, ScheduleId, PeriodId, PeriodEnd date, AmountMinor, Status, RunId)` unique `(TenantId, ScheduleId, PeriodId)`.
 - Lines are generated once when the schedule is created and sum exactly to `TotalMinor`; each is floored and the last takes the remainder (`backend/data/money.md`).
 - Due lines are claimed by an `AmortisationRuns` row (`SET "RunId" = $run, "Status" = 'Posted' WHERE "Status" = 'Due' AND "RunId" IS NULL`) and posted as one entry per run (debit expense, credit prepaid, dated `PeriodEnd`, `SourceType = 'AmortisationRun'`) in the same transaction, so a line can be posted only once and a batch of 1,000 lines costs one entry (`domains/accounting/general-ledger.md`).
 - An accrual posts debit expense, credit `AccruedExpenses` dated the period's last day, with `AutoReverseOn` = first day of the next period (`domains/accounting/journal-entries.md`); creating it fails with 422 `PERIOD_MISSING` or `PERIOD_CLOSED` if that day has no open period.

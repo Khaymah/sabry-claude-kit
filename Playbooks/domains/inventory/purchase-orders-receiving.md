@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - PO status changes are guarded updates (`Draft → Approved → Sent → PartiallyReceived → Received`, plus `Closed`, `Cancelled`); receiving is allowed only in `Sent` or `PartiallyReceived` → else `409 PO_NOT_RECEIVABLE` (`backend/workflows/state-machines.md`).
-- Receiving a line: `UPDATE "PurchaseOrderLines" SET "ReceivedQuantity" = "ReceivedQuantity" + $q WHERE "TenantId" = $t AND "Id" = $l AND "ReceivedQuantity" + $q <= "OrderedQuantity" * (10000 + "OverReceiptBps") / 10000 RETURNING`; no row → `409 OVER_RECEIPT` with the remaining quantity.
+- Receiving a line: `UPDATE "PurchaseOrderLines" SET "ReceivedQuantity" = "ReceivedQuantity" + $q WHERE "TenantId" = $t AND "Id" = $l AND "ReceivedQuantity" - "RejectedQuantity" + $q <= "OrderedQuantity" * (10000 + "OverReceiptBps") / 10000 RETURNING`; no row → `409 OVER_RECEIPT` with the remaining quantity. `RejectedQuantity` stays `0` without inspection; with it, units rejected at inspection can be resent on the same line (`domains/inventory/receiving-quality-inspection.md`).
 - The stock movement is `Reason = 'Receive'`, `ReferenceType = 'GoodsReceiptLine'`, `ReferenceId` = the GRN line id, in the same transaction (`domains/inventory/stock-ledger.md`); two partial receipts are two movements.
 - Quantities validated at the edge: integers > 0 and ≤ 1,000,000 per line, at most 1,000 lines per GRN, no repeated line id → else `400 VALIDATION_FAILED` with each failing line in `Details` (`backend/api/error-format.md`).
 - Supplier, PO and warehouse are loaded through the tenant filter and the user's allowed warehouses; any foreign id → `404`.
@@ -25,12 +25,13 @@
 
 ### Standard — adds
 
+- Columns other playbooks rely on: `PurchaseOrders(…, SupplierId, Currency, TotalMinor, BaseTotalMinor, RequisitionerIds uuid[], Version)` (`domains/procurement/approval-limits.md`); `PurchaseOrderLines(…, OrderedQuantity, ReceivedQuantity, RejectedQuantity, AcceptedQuantity, ReturnedQuantity, BilledQuantity, UnitCostMinor, OverReceiptBps)`, where `AcceptedQuantity` rises with a receipt without inspection or with the inspection decision and `BilledQuantity` is consumed by `domains/procurement/three-way-match.md`.
 - The GRN line stores `UnitCostMinor` copied from the PO line (or the price entered on receipt, if the owner allows it) and feeds valuation (`domains/inventory/inventory-valuation.md`).
 - Items not on the PO are a separate "unplanned receipt" by a permitted role, never silently added to a PO line.
 - PO edits after `Sent` create a revision; a line cannot go below its `ReceivedQuantity` → `409 PO_LINE_BELOW_RECEIVED`.
 - When every line is received (or closed short by a buyer with a reason), the PO moves to `Received`/`Closed` in the same transaction as the last GRN.
-- Supplier return: `UPDATE "PurchaseOrderLines" SET "ReturnedQuantity" = "ReturnedQuantity" + $q WHERE … AND "ReturnedQuantity" + $q <= "ReceivedQuantity" RETURNING` → else `409 RETURN_EXCEEDS_RECEIVED`; then a guarded stock decrement (`409 OUT_OF_STOCK` when the goods are no longer on hand); the debit note or supplier credit goes to accounts payable.
-- Batch-tracked and serialised items capture batch/expiry or serials on the GRN line (`domains/inventory/batches-expiry.md`, `domains/inventory/serial-numbers-warranty.md`).
+- Supplier returns are `domains/inventory/supplier-returns.md`: the cap is taken per receipt line (`GoodsReceiptLines.ReturnedQuantity`) at approval, the goods are held until dispatch, and the dispatch moves stock and value; the debit note or supplier credit goes to accounts payable.
+- Batch-tracked and serialised items capture batch/expiry or serials on the GRN line (`domains/inventory/batches-expiry.md`, `domains/inventory/serial-numbers-warranty.md`): one `GoodsReceiptLines` row per batch with its `BatchId`, so a returned or recalled batch traces to one line. `GoodsReceipts` carries `SupplierId` and `WarehouseId` (the branch), so both are one join from any receipt line.
 
 ### Advanced — adds
 
@@ -47,8 +48,7 @@
 | Same GRN posted twice (double tap, retry after timeout) | Same idempotency key returns the first GRN; stock rises once |
 | Two receivers post GRNs for the same PO line at once | Guarded relative updates: the sum never passes the tolerance; the late one gets `409 OVER_RECEIPT` and its transaction rolls back |
 | Receiving against a `Cancelled` or `Draft` PO | `409 PO_NOT_RECEIVABLE` |
-| Return 30 of a line where 20 were received | `409 RETURN_EXCEEDS_RECEIVED` |
-| Return 10 received units already sold | Guarded stock decrement fails → `409 OUT_OF_STOCK`; nothing returned |
+| Return 30 of a line where 20 were received | `409 RETURN_EXCEEDS_RECEIVED` (`domains/inventory/supplier-returns.md`) |
 | PO id, supplier id or warehouse id of another tenant or a warehouse the user cannot access | `404`, no existence leak |
 | Quantity `0`, `-5`, `2.5` cartons, 5,000 lines | `400 VALIDATION_FAILED` at the edge (`Details` per line, cap 1,000 lines) |
 | Data at 100× (PO of 10,000 lines, 2M GRN lines a year) | GRN lines applied with one `UPDATE … FROM (VALUES …)` locked in line-id order plus one batched movement insert; PO screens page lines by `(PurchaseOrderId, Id)` |
@@ -62,7 +62,7 @@ export async function PostReceipt(Ctx: { TenantId: string; UserId: string; Wareh
     || Input.Lines.some((L) => !IsUuid(L.LineId) || !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "invalid", Params: { MaxLines: 1_000, MaxQuantity: 1_000_000 } }])
   if (!Ctx.WarehouseIds.includes(Input.WarehouseId)) throw new AppError("WAREHOUSE_NOT_FOUND", 404)
   return db.transaction(async (Tx) => {
-    const [Po] = await Tx.select({ Id: PurchaseOrders.Id, Status: PurchaseOrders.Status }).from(PurchaseOrders)
+    const [Po] = await Tx.select({ Id: PurchaseOrders.Id, SupplierId: PurchaseOrders.SupplierId, Status: PurchaseOrders.Status }).from(PurchaseOrders)
       .where(and(eq(PurchaseOrders.TenantId, Ctx.TenantId), eq(PurchaseOrders.Id, Input.PurchaseOrderId))).for("update")
     if (!Po) throw new AppError("PO_NOT_FOUND", 404)
     if (Po.Status !== "Sent" && Po.Status !== "PartiallyReceived") throw new AppError("PO_NOT_RECEIVABLE", 409)
@@ -72,10 +72,10 @@ export async function PostReceipt(Ctx: { TenantId: string; UserId: string; Wareh
       UPDATE "PurchaseOrderLines" AS L SET "ReceivedQuantity" = L."ReceivedQuantity" + V."Quantity"
       FROM (VALUES ${Values}) AS V("Id", "Quantity")
       WHERE L."Id" = V."Id" AND L."TenantId" = ${Ctx.TenantId} AND L."PurchaseOrderId" = ${Po.Id}
-        AND L."ReceivedQuantity" + V."Quantity" <= L."OrderedQuantity" * (10000 + L."OverReceiptBps") / 10000
+        AND L."ReceivedQuantity" - L."RejectedQuantity" + V."Quantity" <= L."OrderedQuantity" * (10000 + L."OverReceiptBps") / 10000
       RETURNING L."Id", L."VariantId", L."UnitCostMinor", V."Quantity"`)
     if (Updated.length !== Sorted.length) throw new AppError("OVER_RECEIPT", 409, { LineIds: Sorted.map((L) => L.LineId).filter((Id) => !Updated.some((U) => U.Id === Id)) })
-    await Tx.insert(GoodsReceipts).values({ Id: Input.GrnId, TenantId: Ctx.TenantId, PurchaseOrderId: Po.Id, WarehouseId: Input.WarehouseId, CreatedBy: Ctx.UserId })
+    await Tx.insert(GoodsReceipts).values({ Id: Input.GrnId, TenantId: Ctx.TenantId, PurchaseOrderId: Po.Id, SupplierId: Po.SupplierId, WarehouseId: Input.WarehouseId, CreatedBy: Ctx.UserId })
     const GrnLines = await Tx.insert(GoodsReceiptLines).values(Updated.map((U) => ({
       TenantId: Ctx.TenantId, GoodsReceiptId: Input.GrnId, PurchaseOrderLineId: U.Id, VariantId: U.VariantId, Quantity: U.Quantity,
       UnitCostMinor: BigInt(U.UnitCostMinor), TotalCostMinor: BigInt(U.UnitCostMinor) * BigInt(U.Quantity),
@@ -116,7 +116,7 @@ Other stacks: same pattern; the guard must be in the `UPDATE`, not a prior `SELE
 
 - **Receive by editing `ReceivedQuantity` to a typed total** → lost receipts under concurrency → relative guarded increment.
 - **One movement per PO line, keyed by the PO** → the second partial receipt is swallowed as a duplicate → key by GRN line.
-- **Supplier return without the received cap** → returns more than was ever bought → `ReturnedQuantity` guard.
+- **Supplier return without the received cap** → returns more than was ever bought → the `ReturnedQuantity` guard of `domains/inventory/supplier-returns.md`.
 - **Cost taken from today's product cost** → wrong valuation → cost from the PO line snapshot.
 
 ## Related

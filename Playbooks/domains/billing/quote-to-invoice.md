@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Schedule rows `(QuoteId, StepNo, Kind, ShareBps, Trigger, Status, InvoiceId)` unique `(QuoteId, StepNo)`; shares are integers summing to exactly 10,000, validated on save → `400 VALIDATION_FAILED`. Triggers: `OnAcceptance`, `OnMilestone` (staff marks done), `OnDate` (Cairo date).
+- Schedule rows `(QuoteId, StepNo, Kind, ShareBps, Trigger, Status, InvoiceId)` unique `(TenantId, QuoteId, StepNo)`; shares are integers summing to exactly 10,000, validated on save → `400 VALIDATION_FAILED`. Triggers: `OnAcceptance`, `OnMilestone` (staff marks done), `OnDate` (Cairo date).
 - Step net = `AcceptedNet × ShareBps / 10,000` floored; the last pending step takes `AcceptedNet − InvoicedNet`, so the parts add up exactly (`backend/data/money.md`).
 - Default invoice shape: one line per VAT rate group of the version, labelled with the step and quote number; a customer or e-invoice that needs item-level lines gets each line's share by the same allocation. Confirm the item codes for milestone lines with the accountant (`domains/accounting/e-invoice-egypt.md`).
 - Advance (deposit) treatment is one tenant setting the accountant confirms: either each step is its own share (default), or the deposit is invoiced and the final invoice shows the full value with a "less advance" line referencing the deposit invoice at the deposit's VAT rate.

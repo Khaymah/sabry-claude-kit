@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Money and ledger rules from `backend/data/money.md` (Advanced) and `domains/fintech/wallets.md`: signed append-only `VendorLedgerEntries`, `bigint` minor units, cached balances changed in the same transaction. One deliberate difference: `AvailableMinor` has no `>= 0` `CHECK`, because a refund after payout may push it negative (Standard); a payout itself still never takes more than the positive payable amount (`domains/fintech/payouts.md`).
-- Earnings are recorded per vendor order line at delivery: `Sale` (+ the line's `CommissionBaseMinor`: price after vendor-funded discounts only, excluding VAT) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(TenantId, ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once.
+- Earnings are recorded per vendor order line at delivery: `Sale` (+ the line's `CommissionBaseMinor`: price after vendor-funded discounts only, excluding VAT) and `Commission` (−) entries (`domains/marketplace/commissions.md`), with unique `(TenantId, VendorId, ReferenceType, ReferenceId, Kind)` so a replayed delivery event writes once and co-sellers of one line (`domains/education/instructor-payouts-course-marketplace.md`) each get their entry.
 - Vendors read only their own ledger, statements and payouts (`VendorId` from the session, with `TenantId`, in every `WHERE`); another vendor's id → 404. Statement date ranges are bounded (at most 12 months per request) and the entry list is keyset-paginated.
 - Nothing is payable before the customer could no longer cancel: entries become available only after the vendor order is `Delivered` (not `Paid`).
 - The payout itself, its states, bank details and failures follow `domains/fintech/payouts.md`.
@@ -47,7 +47,7 @@
 | Refund 5 days after the payout was sent | Negative entry on `AvailableBalance`; balance −250.00; next week's releases cover it first; no bank reversal |
 | Vendor with −250.00 available and 400.00 released this week | Payout run pays 150.00 if ≥ minimum; else carries 150.00 over |
 | Open dispute of 300.00 on a vendor with 1,000.00 available | Payout run pays 700.00; the hold stays until the dispute closes |
-| Delivery event replayed by the courier | Unique `(TenantId, ReferenceType, ReferenceId, Kind)`: one `Sale` entry |
+| Delivery event replayed by the courier | Unique `(TenantId, VendorId, ReferenceType, ReferenceId, Kind)`: one `Sale` entry |
 | Vendor order cancelled after delivery was wrongly marked | Reversing entries for sale and commission; the release job skips reversed entries |
 | Holding days changed from 14 to 7 | New deliveries only; existing entries keep their stored `ReleaseOn` |
 | Vendor A calls `/statements?vendorId=B` | Query parameter ignored; `VendorId` comes from the session; a statement id of B → `404` |

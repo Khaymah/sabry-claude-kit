@@ -52,7 +52,7 @@
 | Aggregation job crashes mid-run | The transaction rolls back; events still have `BilledPeriodStart IS NULL` and the next run picks them up; totals are recomputed sums, not increments |
 | Meter price changes mid-month | Invoice uses the price version effective per the owner's rule (default: price at period start), recorded on the line |
 | Old usage counted in a counter column with no events | Migration creates one opening event per tenant and meter with key `opening:<Period>`; history before it is not reconstructed |
-| Data at 100×: 50M events a month | Partitioned by month, index `(TenantId, Meter, OccurredAt)`; aggregation picks unassigned events through a partial index `WHERE "BilledPeriodStart" IS NULL`, in batches; dashboards read totals only |
+| Data at 100×: 50M events a month | Partitioned by month with the unique key widened to `(TenantId, Meter, EventKey, OccurredAt)` (PostgreSQL requires the partition column in it; Advanced), index `(TenantId, Meter, OccurredAt)`; aggregation picks unassigned events through a partial index `WHERE "BilledPeriodStart" IS NULL`, in batches; dashboards read totals only |
 | Twice / parallel: two aggregation jobs run at once | `pg_try_advisory_xact_lock` on the job name: the second run gets no lock and exits; totals are written with `INSERT … ON CONFLICT … DO UPDATE SET "Quantity" = EXCLUDED."Quantity"` from a full recompute of the touched keys, so double runs cannot double-add |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,12 +73,12 @@ export const UsageEvents = pgTable("UsageEvents", {
   index("UsageEventsPeriod").on(T.TenantId, T.Meter, T.BilledPeriodStart),
 ])
 
-export const RecordUsage = (Tx: TTx, TenantId: string, Meter: TMeter, Quantity: bigint, OccurredAt: Date, EventKey: string) =>
+export const RecordMeterUsage = (Tx: TTx, TenantId: string, Meter: TMeter, Quantity: bigint, OccurredAt: Date, EventKey: string) =>
   Tx.insert(UsageEvents).values({ TenantId, Meter, Quantity, OccurredAt, EventKey }).onConflictDoNothing()
 
 export async function RecomputeTotals(Tx: TTx, Keys: { TenantId: string; Meter: string; PeriodStart: Date }[]) {
   if (Keys.length === 0) return
-  const Values = sql.join(Keys.map((K) => sql`(${K.TenantId}::uuid, ${K.Meter}::text, ${K.PeriodStart}::timestamptz)`), sql`, `)
+  const Values = sql.join(Keys.map((K) => sql`(${K.TenantId}::uuid, ${K.Meter}::text, ${K.PeriodStart.toISOString()}::timestamptz)`), sql`, `)
   await Tx.execute(sql`
     INSERT INTO "UsageTotals" ("TenantId", "Meter", "PeriodStart", "Quantity")
     SELECT K."TenantId", K."Meter", K."PeriodStart", COALESCE(SUM(E."Quantity"), 0)
@@ -89,7 +89,7 @@ export async function RecomputeTotals(Tx: TTx, Keys: { TenantId: string; Meter: 
 }
 ```
 
-Under `pg_try_advisory_xact_lock`, the job sets `BilledPeriodStart` on a batch of unassigned events (late ones to the current open period, with `LateFromPeriod`), then recomputes only the keys it touched in one set-based statement over index `UsageEventsPeriod`, never one query per key.
+Under `pg_try_advisory_xact_lock`, the job sets `BilledPeriodStart` on a batch of unassigned events (late ones to the current open period, with `LateFromPeriod`), then recomputes only the keys it touched in one set-based statement over index `UsageEventsPeriod`, never one query per key. `RecordMeterUsage` is named apart from `RecordUsage` of `ai/cost-limits.md`, which records model tokens.
 
 ## Verify
 

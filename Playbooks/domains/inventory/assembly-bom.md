@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - `Boms(Id, TenantId, ProductVariantId, Version, Status)`; one `Active` version per product (partial unique index `WHERE "Status" = 'Active'`); editing creates a new version.
-- Production order: `Draft → Released → Completed` (plus `Cancelled`) by guarded updates; release copies the BOM lines into `ProductionOrderLines`, so later BOM edits never change an open order.
+- Production order: `Draft → Released → Completed` (plus `Cancelled`) by guarded updates; with shop-floor receipts and costing, `domains/manufacturing/production-orders.md` adds `InProgress` (after the first partial receipt) and `Closed` (after settlement) on the same table; release copies the BOM lines into `ProductionOrderLines`, so later BOM edits never change an open order.
 - Completing `n` units: `Consumption` movements for each component (`QuantityPerUnit × n` plus planned scrap) each with `ReferenceType = 'ProductionOrderLine'` (its own line id, so the unique movement key never collides), and one `Production` movement of `n` for the output with `ReferenceType = 'ProductionOrder'`, in one transaction; any component short → `409 OUT_OF_STOCK`, whole completion rolled back.
 - The output's unit cost = consumed components' cost (from valuation, `domains/inventory/inventory-valuation.md`) + configured labour/overhead per unit, divided by good units produced; stored on the production movement.
 - Actual output below planned (yield loss) is entered as a number; the variance is recorded, never hidden by inflating component consumption.

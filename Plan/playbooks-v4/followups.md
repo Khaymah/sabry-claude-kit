@@ -526,3 +526,22 @@
 - (cp:backend-data-rel:outside) security/security-events.md (fu 170), security/incoming-webhook-verification.md (fu 171, 251 shared definition), backend/api/long-running-operations.md Cursor column (fu 172), mobile/offline-sync.md (fu 176), quality/performance/write-heavy-ingest.md RateLimit signature (fu 122), quality/performance/mobile-app-performance.md links (fu 50, 212), domains/egypt/arabic-text-search.md NAME_INVALID (fu 358), devops/migrations-in-deploy.md PgCode order (fu 93)
 - (cp:backend-data-rel:outside) routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' to backend/data/advisory-locks.md (fu 177)
 - (cp:backend-data-rel:outside) quality/TRAPS.md candidate: pg-boss worker throughput = workers / poll seconds; EnqueueMany MAX_PARAMETERS_EXCEEDED above ~13,000 rows; JS Date in a keyset cursor drops microseconds and repeats rows
+
+## Consistency pass: domains-money
+- (cp:domains-money:left) commerce/returns.md foreign line stays 409: kept by sec1 review, order already tenant-filtered
+- (cp:domains-money:left) billing/usage-invoices.md USAGE_RATING_INVALID 400: internal config guard, not request validation
+- (cp:domains-money:left) shared kit codes MONEY_CURRENCY_UNSUPPORTED, FILE_NOT_ALLOWED, TREE_TOO_DEEP, CONNECTION_MODE_MISMATCH, REASON_REQUIRED, BARCODE_INVALID, QUOTA_AMOUNT_INVALID, WEBHOOK_URL_INVALID kept: defined outside scope
+- (cp:domains-money:left) commerce/order-notifications.md unique (UserId, DedupeKey, Channel) is messaging/notifications.md key
+- (cp:domains-money:left) payments-egypt ProcessedWebhooks (Provider, EventId): global webhook dedupe allowed by brief
+- (cp:domains-money:left) saas/signup-fraud-abuse.md PK and Tenants.Slug: platform-level, not tenant data
+- (cp:domains-money:left) billing-portal.md PendingPayment: plan-change quote status, not order status
+- (cp:domains-money:left) accounting LockVatPeriod tenant-wide: per-company VAT not modelled
+- (cp:domains-money:left) OWNER / accountant / lawyer / sharia items not mine
+- (cp:domains-money:outside) backend/api/error-format.md: register CONFIRMATION_REQUIRED, RESERVATION_MISMATCH, PERIOD_VAT_FILED, ACCOUNT_MAPPING_MISSING, WALLET_CLOSED and Details codes same_wallet, currency_mismatch, empty_side, duplicate, check_digit
+- (cp:domains-money:outside) BARCODE_INVALID is 400 in backend/files/barcode-qr-generation.md but 422 in integrations/scales-barcode-scanners.md
+- (cp:domains-money:outside) messaging/notifications.md unique key needs TenantId
+- (cp:domains-money:outside) domains/egypt/mobile-wallet-numbers.md should be the single PayoutDestinations source used by fintech/payouts.md
+- (cp:domains-money:outside) quality/TRAPS.md partition row (decision 6)
+- (cp:domains-money:outside) healthcare/doctor-revenue-share.md ALLOCATION_INVALID -> VALIDATION_FAILED
+- (cp:domains-money:outside) domains/education/student-wallet-canteen.md and domains/legal: point wallet helper links to fintech/wallet-double-entry.md
+- (cp:domains-money:outside) deviation: private PG16 ran in /dev/shm/cp4-domains-money (disk full), socket-only port 55873

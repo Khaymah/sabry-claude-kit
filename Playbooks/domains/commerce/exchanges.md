@@ -68,7 +68,7 @@ export async function CreateExchange(TenantId: string, CustomerId: string, Order
       const Item = Items.find((I) => I.OrderLineId === Line.OrderLineId)!
       const SameProduct = await IsSameParentProduct(Tx, TenantId, Line.ProductId, Item.ReplacementProductId)
       const Price = SameProduct ? Line.RefundMinor : (await ResolveOnlinePrice(Tx, TenantId, Item.ReplacementProductId, Now)) * BigInt(Item.Quantity)
-      await Reserve(Tx, { TenantId, BranchId: Ret.WarehouseId, ProductId: Item.ReplacementProductId, Quantity: Item.Quantity, OwnerId: Order.Id, Ttl: 7 * 86_400_000, Now })
+      await Reserve(Tx, { TenantId, BranchId: Ret.WarehouseId, ProductId: Item.ReplacementProductId, Quantity: Item.Quantity, OwnerType: "Exchange", OwnerId: Order.Id, Ttl: 7 * 86_400_000, Now })
       await AddReplacementLine(Tx, TenantId, Order.Id, Item.ReplacementProductId, Item.Quantity, Price)
       Replacement += Price
     }

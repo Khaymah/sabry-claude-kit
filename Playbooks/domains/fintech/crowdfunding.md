@@ -86,7 +86,7 @@ export async function Pledge(TenantId: string, Backer: TBacker, CampaignId: stri
 export const PlatformFee = (Raised: bigint, FeeBps: bigint) => (2n * Raised * FeeBps + 10_000n) / 20_000n
 ```
 
-The campaign row is updated last, so its lock is held only from that statement to commit; a refusal there rolls back the pledge, debit, journal and limit use together. The backer's identity limits (`ConsumeLimits` of `domains/fintech/p2p-transfer-limits.md`, `Direction: "Invest"`) run in the same transaction. `DebitWallet` and `AccountOf` are defined once in `domains/fintech/agent-cash-in-out.md`. The update excludes the owner's identity (the "refuse" variant of the rule), so the same message covers full, closed and owner pledges; the route reads the campaign afterwards to report the room left. `PlatformFee(12_345_678n, 500n)` returns `617_284n`, checked by running it.
+The campaign row is updated last, so its lock is held only from that statement to commit; a refusal there rolls back the pledge, debit, journal and limit use together. The backer's identity limits (`ConsumeLimits` of `domains/fintech/p2p-transfer-limits.md`, `Direction: "Invest"`) run in the same transaction. `DebitWallet` and `AccountOf` are defined once in `domains/fintech/wallet-double-entry.md`. The update excludes the owner's identity (the "refuse" variant of the rule), so the same message covers full, closed and owner pledges; the route reads the campaign afterwards to report the room left. `PlatformFee(12_345_678n, 500n)` returns `617_284n`, checked by running it.
 
 Other stacks: the same conditional update on the campaign row, escrow postings per pledge, guarded close, release and refund.
 

@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Insert the `Refunds` row (`Status = 'Requested'`, `IdempotencyKey` unique, amount in minor units, `PaymentAttemptId`) in a transaction that first looks up an existing row by `IdempotencyKey` (found → return it, no amount check), and only for a new key checks the refundable amount under lock (`domains/billing/refunds.md`, `backend/data/money.md`). Only then call the provider.
+- Insert the `Refunds` row (`Status = 'Requested'`, `IdempotencyKey` unique per tenant `(TenantId, IdempotencyKey)`, amount in minor units, `PaymentAttemptId`) in a transaction that first looks up an existing row by `IdempotencyKey` (found → return it, no amount check), and only for a new key checks the refundable amount under lock (`domains/billing/refunds.md`, `backend/data/money.md`). Only then call the provider.
 - Never call the provider inside the database transaction; commit, then call, then update the row.
 - The provider call carries our refund id as its idempotency key or merchant reference where the provider supports it (`backend/reliability/idempotency.md`). A retry without one is forbidden.
 - Void and refund are different calls: void cancels an authorised or same-day captured transaction before settlement; refund returns money after settlement. Choose by the provider's rule and the transaction's state, not by our guess.
@@ -55,7 +55,7 @@
 | Customer disputes (chargeback) after we refunded | Dispute and refund both recorded; total returned never exceeds paid; staff resolve |
 | 100×: 50k refunds after a cancelled event | Queue with bounded concurrency and a provider rate limit; each refund keeps its own row and key; the cap sum reads index `("TenantId", "PaymentAttemptId")`, a handful of rows per payment |
 | Staff of tenant B sends tenant A's payment id | The tenant-filtered lookup finds nothing: `404 PAYMENT_NOT_FOUND`, no row, no provider call |
-| Twice / parallel: Staff clicks refund twice | Unique `IdempotencyKey` on the row (derived from payment id plus a per-action token): one row, one provider call |
+| Twice / parallel: Staff clicks refund twice | Unique `(TenantId, IdempotencyKey)` on the row (derived from payment id plus a per-action token): one row, one provider call |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

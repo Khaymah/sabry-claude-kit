@@ -58,7 +58,7 @@
 
 ```ts
 export async function Allocate(Tx: TTx, TenantId: string, PaymentId: string, InvoiceId: string, AmountMinor: bigint, AllocationDate: string) {
-  if (AmountMinor <= 0n) throw new AppError("ALLOCATION_INVALID", 400)
+  if (AmountMinor <= 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "too_small" }])
   const [Pay] = await Tx.update(Payments).set({ UnallocatedMinor: sql`${Payments.UnallocatedMinor} - ${AmountMinor}` })
     .where(and(eq(Payments.TenantId, TenantId), eq(Payments.Id, PaymentId), gte(Payments.UnallocatedMinor, AmountMinor)))
     .returning({ CustomerId: Payments.CustomerId, Currency: Payments.Currency })

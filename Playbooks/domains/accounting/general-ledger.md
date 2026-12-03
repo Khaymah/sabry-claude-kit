@@ -28,6 +28,7 @@
 - `AccountPeriodBalances (TenantId, AccountId, PeriodId, DebitMinor, CreditMinor)` updated by relative increments (`SET "DebitMinor" = "DebitMinor" + $1`) in the posting transaction, upserted with `ON CONFLICT`. Lines locked in `(AccountId)` order to avoid deadlocks (`backend/data/concurrency.md`).
 - Balance at a date = sum of closed periods' summary rows + lines of the current period up to that date. Opening balance of an account statement = the same up to the day before.
 - Party sub-ledger: receivable and payable lines carry `PartyType` + `PartyId`, so customer and supplier balances come from the ledger, not from a separate mutable column.
+- `AccountPeriodBalances` includes the `YearClose` entry's lines (and their reversal) in the last period; P&L and movement figures read from it subtract those lines (`domains/accounting/trial-balance-reports.md`, `domains/accounting/year-end-closing.md`).
 - A nightly check compares `AccountPeriodBalances` with `SUM` of lines per account and period and alerts on any difference; it never auto-fixes.
 - Posting rule changes apply to documents posted after the change; past entries are not regenerated.
 
@@ -35,6 +36,7 @@
 
 - When the document lives in another service, an `Outbox` row in the document transaction feeds a posting job (`backend/reliability/background-jobs.md`); the unique source key makes retries harmless; failures are visible as "documents not posted" on an admin page.
 - Control accounts (Receivables, Payables, Inventory) are reconciled daily to their sub-ledgers; a difference is an alert.
+- Several legal companies in one tenant: `CompanyId` on `Accounts`, `FiscalPeriods`, `JournalEntries`, `AccountMappings` and the counter kind; every entry balances within its company (`domains/accounting/intercompany.md`, `domains/accounting/consolidation.md`). `PostCompanyDocument` and `LockOpenCompanyPeriod` below are the company-scoped forms; single-company tenants keep `PostDocument`.
 - Balance queries for dashboards read the summary table only; drill-down reads lines with keyset pagination (`backend/api/pagination.md`).
 
 ## Edge cases
@@ -55,10 +57,10 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: string; Id: string; Purpose: string; Date: string }, Lines: TLine[]) {
-  const PeriodId = await LockOpenPeriod(Tx, TenantId, Source.Date)
+export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: string; Id: string; Purpose: string; Date: string; CompanyId?: string }, Lines: TLine[]) {
+  const PeriodId = Source.CompanyId ? await LockOpenCompanyPeriod(Tx, TenantId, Source.CompanyId, Source.Date) : await LockOpenPeriod(Tx, TenantId, Source.Date)
   const Inserted = await Tx.insert(JournalEntries).values({
-    TenantId, SourceType: Source.Type, SourceId: Source.Id, Purpose: Source.Purpose,
+    TenantId, CompanyId: Source.CompanyId, SourceType: Source.Type, SourceId: Source.Id, Purpose: Source.Purpose,
     EntryDate: Source.Date, Status: "Draft",
   }).onConflictDoNothing({ target: [JournalEntries.TenantId, JournalEntries.SourceType, JournalEntries.SourceId, JournalEntries.Purpose] })
     .returning({ Id: JournalEntries.Id })
@@ -77,6 +79,19 @@ export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: st
     set: { DebitMinor: sql`${AccountPeriodBalances.DebitMinor} + excluded."DebitMinor"`, CreditMinor: sql`${AccountPeriodBalances.CreditMinor} + excluded."CreditMinor"` },
   })
   return { AlreadyPosted: false, EntryId }
+}
+
+export const PostCompanyDocument = (Tx: TTx, TenantId: string, CompanyId: string, Source: { Type: string; Id: string; Purpose: string; Date: string }, Lines: TLine[]) =>
+  PostDocument(Tx, TenantId, { ...Source, CompanyId }, Lines)
+
+export async function LockOpenCompanyPeriod(Tx: TTx, TenantId: string, CompanyId: string, EntryDate: string) {
+  const [Period] = await Tx.execute<{ Id: string; Status: string }>(sql`
+    SELECT "Id", "Status" FROM "FiscalPeriods"
+    WHERE "TenantId" = ${TenantId} AND "CompanyId" = ${CompanyId} AND ${EntryDate}::date BETWEEN "StartDate" AND "EndDate"
+    FOR SHARE`)
+  if (!Period) throw new AppError("PERIOD_MISSING", 422, { CompanyId })
+  if (Period.Status !== "Open") throw new AppError("PERIOD_CLOSED", 422, { CompanyId, PeriodId: Period.Id })
+  return Period.Id
 }
 ```
 

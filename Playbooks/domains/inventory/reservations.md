@@ -24,7 +24,8 @@
 
 ### Standard — adds
 
-- `Reservations(Id, TenantId, BranchId, ProductId, Quantity, Status, ExpiresAt, OwnerType, OwnerId)` with `Status` `Active` → `Converted` | `Released` | `Expired`. Transitions are `UPDATE … WHERE "Status" = 'Active' RETURNING`, so release and convert cannot both win.
+- `StockLevels.ProductId` and `Reservations.ProductId` hold the sellable variant id (`domains/commerce/product-variants-skus.md`), never the parent product. `Reserved` = active holds + `Backorders.AllocatedQuantity` (`domains/commerce/pre-orders-backorders.md`); any job that recomputes `Reserved` sums both.
+- `Reservations(Id, TenantId, BranchId, ProductId, Quantity, Status, ExpiresAt, OwnerType, OwnerId)` with `OwnerType` in `Cart`, `Order`, `Layaway`, `Exchange`, `SupplierReturn`, `Quote` and `Status` `Active` → `Converted` | `Released` | `Expired`. Transitions are `UPDATE … WHERE "Status" = 'Active' RETURNING`, so release and convert cannot both win.
 - Release job (`backend/reliability/background-jobs.md`) every minute: `UPDATE Reservations SET Status = 'Expired' WHERE Status = 'Active' AND ExpiresAt < $Now RETURNING` (`Now` injected, not SQL `now()`), then subtract the returned quantities from `Reserved` in the same transaction, in batches of 500, under an advisory lock.
 - Every reader treats `ExpiresAt < $Now` as not held, even before the job runs, and `Reserve` first releases that product's expired holds inside its own transaction so a stale hold never blocks a buyer; the job only reconciles the rest.
 - Convert on payment success: writes the `Sale` movement (`stock-ledger.md`), lowers `Quantity` and `Reserved` in one `UPDATE` (the `CHECK` is evaluated per statement, so two separate updates would violate it), marks `Converted`. Payment arriving after expiry re-reserves with the same guard; if that fails the order goes to a refund path, never oversold.
@@ -57,8 +58,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function Reserve(Tx: Tx, R: { TenantId: string; BranchId: string; ProductId: string; Quantity: number; OwnerId: string; Ttl: number; Now: Date }) {
-  if (!Number.isSafeInteger(R.Quantity) || R.Quantity <= 0 || R.Quantity > 100) throw new AppError("INVALID_QUANTITY", 400)
+export async function Reserve(Tx: Tx, R: { TenantId: string; BranchId: string; ProductId: string; Quantity: number; OwnerType: TOwnerType; OwnerId: string; Ttl: number; Now: Date }) {
+  if (!Number.isSafeInteger(R.Quantity) || R.Quantity <= 0 || R.Quantity > 100) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "out_of_range" }])
   await ReleaseExpiredFor(Tx, R)
   const Held = await Tx.execute(sql`
     UPDATE "StockLevels" SET "Reserved" = "Reserved" + ${R.Quantity}
@@ -68,7 +69,7 @@ export async function Reserve(Tx: Tx, R: { TenantId: string; BranchId: string; P
   if (Held.length === 0) throw new AppError("OUT_OF_STOCK", 409)
   const [Row] = await Tx.insert(Reservations).values({
     TenantId: R.TenantId, BranchId: R.BranchId, ProductId: R.ProductId, Quantity: R.Quantity,
-    OwnerId: R.OwnerId, Status: "Active", ExpiresAt: new Date(R.Now.getTime() + R.Ttl),
+    OwnerType: R.OwnerType, OwnerId: R.OwnerId, Status: "Active", ExpiresAt: new Date(R.Now.getTime() + R.Ttl),
   }).returning()
   return Row
 }
@@ -77,7 +78,7 @@ export async function ReleaseExpiredFor(Tx: Tx, R: { TenantId: string; BranchId:
   const Rows = await Tx.execute(sql`
     UPDATE "Reservations" SET "Status" = 'Expired'
     WHERE "TenantId" = ${R.TenantId} AND "BranchId" = ${R.BranchId} AND "ProductId" = ${R.ProductId}
-      AND "Status" = 'Active' AND "ExpiresAt" < ${R.Now}
+      AND "Status" = 'Active' AND "ExpiresAt" < ${R.Now.toISOString()}::timestamptz
     RETURNING "Quantity"`)
   const Total = Rows.reduce((Sum, Row) => Sum + Number(Row.Quantity), 0)
   if (Total === 0) return
@@ -89,7 +90,7 @@ export async function ExpireHolds(Db: Db, Now: Date) {
   const Rows = await Db.execute(sql`
     WITH E AS (
       UPDATE "Reservations" SET "Status" = 'Expired'
-      WHERE "Id" IN (SELECT "Id" FROM "Reservations" WHERE "Status" = 'Active' AND "ExpiresAt" < ${Now} ORDER BY "ExpiresAt" LIMIT 500 FOR UPDATE SKIP LOCKED)
+      WHERE "Id" IN (SELECT "Id" FROM "Reservations" WHERE "Status" = 'Active' AND "ExpiresAt" < ${Now.toISOString()}::timestamptz ORDER BY "ExpiresAt" LIMIT 500 FOR UPDATE SKIP LOCKED)
       RETURNING "TenantId", "BranchId", "ProductId", "Quantity"
     ), G AS (
       SELECT "TenantId", "BranchId", "ProductId", SUM("Quantity") AS "Q" FROM E GROUP BY 1, 2, 3
@@ -99,7 +100,27 @@ export async function ExpireHolds(Db: Db, Now: Date) {
     RETURNING L."ProductId"`)
   return Rows.length
 }
+
+export async function ConvertReservation(Tx: Tx, C: { TenantId: string; BranchId: string; ProductId: string; OwnerId: string; Quantity: number; ReferenceType: string; UserId: string }) {
+  const Held = await Tx.execute<{ Quantity: string }>(sql`
+    UPDATE "Reservations" SET "Status" = 'Converted'
+    WHERE "TenantId" = ${C.TenantId} AND "BranchId" = ${C.BranchId} AND "ProductId" = ${C.ProductId} AND "OwnerId" = ${C.OwnerId} AND "Status" = 'Active'
+    RETURNING "Quantity"`)
+  const FromHold = Held.reduce((S, R) => S + Number(R.Quantity), 0)
+  if (FromHold > C.Quantity) throw new AppError("RESERVATION_MISMATCH", 409)
+  const Moved = await Tx.insert(StockMovements).values({ TenantId: C.TenantId, BranchId: C.BranchId, ProductId: C.ProductId, Delta: -C.Quantity, Reason: "Sale",
+    ReferenceType: C.ReferenceType, ReferenceId: C.OwnerId, CreatedBy: C.UserId }).onConflictDoNothing().returning({ Id: StockMovements.Id })
+  if (Moved.length === 0) return
+  const Done = await Tx.execute(sql`
+    UPDATE "StockLevels" SET "Quantity" = "Quantity" - ${C.Quantity}, "Reserved" = "Reserved" - ${FromHold}
+    WHERE "TenantId" = ${C.TenantId} AND "BranchId" = ${C.BranchId} AND "ProductId" = ${C.ProductId}
+      AND "Quantity" - "Reserved" >= ${C.Quantity - FromHold}
+    RETURNING "Quantity"`)
+  if (Done.length === 0) throw new AppError("OUT_OF_STOCK", 409)
+}
 ```
+
+`ConvertReservation` takes the part still held from the hold and the rest (a hold that expired before payment) from free stock under the same guard, in one `UPDATE` of `Quantity` and `Reserved`; `OUT_OF_STOCK` sends the order to the refund path. A retried conversion finds the hold already `Converted` and the `Sale` movement present, and changes nothing.
 
 One statement expires up to 500 holds and subtracts their per-product sums, so a batch is one round trip and one short transaction. `SKIP LOCKED` lets two job instances run without blocking each other.
 

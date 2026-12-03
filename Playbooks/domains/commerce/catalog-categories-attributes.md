@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `ProductCategories(TenantId, ProductId, CategoryId, IsPrimary)` with `PRIMARY KEY (ProductId, CategoryId)` and a partial unique index `(ProductId) WHERE "IsPrimary"`, so a product can never have two primaries.
+- `ProductCategories(TenantId, ProductId, CategoryId, IsPrimary)` with `PRIMARY KEY (TenantId, ProductId, CategoryId)` and a partial unique index `(TenantId, ProductId) WHERE "IsPrimary"`, so a product can never have two primaries.
 - Every category, attribute and option id sent by an admin is loaded with the tenant filter in one query (`inArray`); a missing or foreign id → `404` for a path id, `400 VALIDATION_FAILED` with the field for a body id, never a silent skip.
 - Enumerated values are rows: `AttributeOptions(Id, TenantId, AttributeId, ValueAr, ValueEn, Position, IsActive)`, plus a server-filled `ValueKey = NameKeyV2(ValueAr)` with unique `(TenantId, AttributeId, ValueKey)`, so "أحمر" and "احمر" cannot both exist (`domains/egypt/arabic-text-search.md`).
 - Attribute values are validated by type at the edge: enum takes exactly one option id, multi-enum 1–20, number an integer within the definition's `MinValue`/`MaxValue` (stored in a base unit: grams, millimetres, never a float), text 1–500 characters.
@@ -25,7 +25,7 @@
 ### Standard — adds
 
 - `Attributes(Id, TenantId, Code, NameAr, NameEn, Type, Unit, IsFilterable, MinValue, MaxValue)`; `CategoryAttributes(TenantId, CategoryId, AttributeId, IsRequired, Position)`. A product's allowed set = attributes of its primary category and all its ancestors (prefix match on the category `Path`); a product with no primary category → `409 PRIMARY_CATEGORY_REQUIRED`.
-- `ProductAttributeValues(TenantId, ProductId, AttributeId, OptionId, NumberValue, TextValue)` with exactly one value column set (`CHECK num_nonnulls(...) = 1`) and unique `(ProductId, AttributeId, OptionId) NULLS NOT DISTINCT`; index `(TenantId, AttributeId, OptionId, ProductId)` for filters and facets (`domains/commerce/product-search-facets.md`).
+- `ProductAttributeValues(TenantId, ProductId, AttributeId, OptionId, NumberValue, TextValue)` with exactly one value column set (`CHECK num_nonnulls(...) = 1`) and unique `(TenantId, ProductId, AttributeId, OptionId) NULLS NOT DISTINCT`; index `(TenantId, AttributeId, OptionId, ProductId)` for filters and facets (`domains/commerce/product-search-facets.md`).
 - Saving attributes replaces the product's set in one transaction under the product's `Version` guard (`backend/data/concurrency.md`); a stale version → `409 EDIT_CONFLICT`.
 - Required attributes are checked when the product is activated, not on every draft save: activating with any missing → `409 PRODUCT_INCOMPLETE` with the missing attribute ids.
 - Renaming an option changes one row and every product shows the new label; merging two options, in one transaction, first deletes the `$from` rows of products that already have `$to` (a multi-enum product with both would break the unique key), then `UPDATE … SET "OptionId" = $to WHERE "TenantId" = $t AND "OptionId" = $from`, then deactivates the old option.
@@ -66,7 +66,7 @@ export const ProductAttributeValues = pgTable("ProductAttributeValues", {
   NumberValue: bigint("NumberValue", { mode: "bigint" }),
   TextValue: text("TextValue"),
 }, (T) => [
-  unique("PavUq").on(T.ProductId, T.AttributeId, T.OptionId).nullsNotDistinct(),
+  unique("PavUq").on(T.TenantId, T.ProductId, T.AttributeId, T.OptionId).nullsNotDistinct(),
   check("PavOneValue", sql`num_nonnulls(${T.OptionId}, ${T.NumberValue}, ${T.TextValue}) = 1`),
 ])
 

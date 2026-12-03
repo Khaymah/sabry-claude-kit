@@ -24,7 +24,7 @@
 ### Standard — adds
 
 - Approval reserves every line (`domains/inventory/reservations.md`, `OwnerType = 'SupplierReturn'`, `ExpiresAt` = the supplier's pickup deadline, extendable); the reserved goods cannot be sold or transferred while waiting for the driver. The supplier's RMA number (1–50 characters) is stored when the supplier requires one.
-- Dispatch, one transaction: issue each line `FromReserved`; claimed amount = `UnitCostMinor × q` from the receipt line; post through `PostDocument` (`SourceType = 'SupplierReturn'`, `Purpose = 'Dispatch'`): debit `GoodsReturnedNotCredited` (party = supplier) with the claim, credit `Inventory` with the issue cost, and the difference to `PurchasePriceVariance` (`domains/accounting/general-ledger.md`, `domains/accounting/journal-entries.md`). Under FIFO the issue cost is the receipt layer's cost and there is no variance.
+- Dispatch, one transaction: issue each line `FromReserved`; claimed amount = `UnitCostMinor × q` from the receipt line; post through `PostDocument` (`SourceType = 'SupplierReturn'`, `Purpose = 'Dispatch'`): debit `GoodsReturnedNotCredited` (party = supplier) with the claim, credit `Inventory` with the issue cost, and the difference to `PurchasePriceVariance` (`domains/accounting/general-ledger.md`, `domains/accounting/journal-entries.md`); a return with `Kind = 'Expiry'` (`SupplierReturns.Kind` is `Standard` by default, `domains/pharmacy/expiry-returns-to-supplier.md`) posts that difference to `ExpiryLoss` instead. Under FIFO the issue cost is the receipt layer's cost and there is no variance.
 - Credit: the supplier's credit note is entered in payables and matched to the return; it debits `Payables` and credits `GoodsReturnedNotCredited` (`domains/accounting/accounts-payable.md`). A credit below the claim leaves the difference open for follow-up; writing it off is a separate approved entry. Its VAT effect follows the supplier's tax document; confirm the treatment with the owner's accountant (`domains/accounting/e-invoice-egypt.md`).
 - Replacement: the replacement is received against the return (not a new PO) with `ReceiveAtCost` at the claimed amount, which clears `GoodsReturnedNotCredited`; a partial replacement leaves the rest to be credited.
 - Refused after dispatch: the goods come back with `ReceiveAtCost` at the dispatch's issue cost and the dispatch entry is reversed (`Purpose = 'Reverse'`); the receipt line's `ReturnedQuantity` goes back down by a guarded decrement.
@@ -60,7 +60,7 @@ export async function DispatchSupplierReturn(Db: Db, Ctx: Ctx, ReturnId: string,
   return Db.transaction(async (Tx) => {
     const [Doc] = await Tx.update(SupplierReturns).set({ Status: "Dispatched", DispatchedAt: new Date(), DispatchedBy: Ctx.UserId })
       .where(and(eq(SupplierReturns.TenantId, Ctx.TenantId), eq(SupplierReturns.Id, ReturnId), eq(SupplierReturns.Status, "Approved"), inArray(SupplierReturns.BranchId, Ctx.BranchIds)))
-      .returning({ BranchId: SupplierReturns.BranchId, SupplierId: SupplierReturns.SupplierId })
+      .returning({ BranchId: SupplierReturns.BranchId, SupplierId: SupplierReturns.SupplierId, Kind: SupplierReturns.Kind })
     if (!Doc) throw new AppError("INVALID_STATE", 409)
     const Lines = await Tx.select({ Id: SupplierReturnLines.Id, VariantId: SupplierReturnLines.VariantId, Quantity: SupplierReturnLines.Quantity, ClaimMinor: SupplierReturnLines.ClaimMinor })
       .from(SupplierReturnLines).where(and(eq(SupplierReturnLines.TenantId, Ctx.TenantId), eq(SupplierReturnLines.ReturnId, ReturnId))).orderBy(asc(SupplierReturnLines.VariantId))
@@ -75,13 +75,14 @@ export async function DispatchSupplierReturn(Db: Db, Ctx: Ctx, ReturnId: string,
       Claim += L.ClaimMinor
       Cost += Issued.TotalCostMinor
     }
-    const M = await MappedAccounts(Tx, Ctx.TenantId, ["GoodsReturnedNotCredited", "Inventory", "PurchasePriceVariance"])
+    const VarianceRole = Doc.Kind === "Expiry" ? "ExpiryLoss" : "PurchasePriceVariance"
+    const M = await MappedAccounts(Tx, Ctx.TenantId, ["GoodsReturnedNotCredited", "Inventory", VarianceRole])
     const Diff = Claim - Cost
     const Entry: TLine[] = [
       { AccountId: M.GoodsReturnedNotCredited, DebitMinor: Claim, CreditMinor: 0n, PartyType: "Supplier", PartyId: Doc.SupplierId },
       { AccountId: M.Inventory, DebitMinor: 0n, CreditMinor: Cost },
     ]
-    if (Diff !== 0n) Entry.push(Diff > 0n ? { AccountId: M.PurchasePriceVariance, DebitMinor: 0n, CreditMinor: Diff } : { AccountId: M.PurchasePriceVariance, DebitMinor: -Diff, CreditMinor: 0n })
+    if (Diff !== 0n) Entry.push(Diff > 0n ? { AccountId: M[VarianceRole], DebitMinor: 0n, CreditMinor: Diff } : { AccountId: M[VarianceRole], DebitMinor: -Diff, CreditMinor: 0n })
     await PostDocument(Tx, Ctx.TenantId, { Type: "SupplierReturn", Id: ReturnId, Purpose: "Dispatch", Date: Today }, Entry.filter((L) => L.DebitMinor > 0n || L.CreditMinor > 0n))
     return { ClaimMinor: String(Claim), CostMinor: String(Cost) }
   })

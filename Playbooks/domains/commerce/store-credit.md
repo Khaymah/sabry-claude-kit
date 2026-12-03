@@ -72,7 +72,7 @@ export const StoreCreditUsages = pgTable("StoreCreditUsages", {
   GrantId: uuid("GrantId").notNull(),
   OrderId: uuid("OrderId").notNull(),
   AmountMinor: bigint("AmountMinor", { mode: "bigint" }).notNull(),
-}, (T) => [primaryKey({ columns: [T.OrderId, T.GrantId] })])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.OrderId, T.GrantId] })])
 
 export async function SpendStoreCredit(Tx: TTx, TenantId: string, CustomerId: string, Currency: string, OrderId: string, WantedMinor: bigint, Now: Date) {
   if (WantedMinor <= 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "StoreCreditMinor", Code: "too_small" }])

@@ -48,7 +48,7 @@
 | Two receivers press receive together | The status guard and the remainder check let one win; the second sees the new remainder |
 | Destination branch deactivated mid-transit | Receive still allowed for its manager; new sends to it are blocked |
 | User with branch A only sends from B | 404, no leak |
-| Same product twice on one transfer | Rejected or merged at the edge; unique `(TransferId, ProductId)` |
+| Same product twice on one transfer | Rejected or merged at the edge; unique `(TenantId, TransferId, ProductId)` |
 | Transfer sent at 23:59 Cairo, received next day | Out movement dated the first day, in movement the second; the gap shows as in-transit in the end-of-day report |
 | Data at 100× (200k open transfer lines, 5M closed) | In-transit report uses a partial index `Transfers (TenantId, DestinationBranchId) WHERE "Status" IN ('Sent', 'PartiallyReceived')` joined to `TransferLines (TransferId)`, aggregated in one `GROUP BY`; closed transfers are never scanned |
 | Receive request retried with the same `ReceiveKey` after a timeout | `TransferReceipts` unique `(TenantId, TransferId, ReceiveKey)` conflicts: no line or movement changes, 200 with the current transfer |
@@ -59,8 +59,8 @@
 
 ```ts
 export async function ReceiveTransfer(Db: Db, Ctx: Ctx, TransferId: string, Lines: { ProductId: string; Quantity: number }[], ReceiveKey: string) {
-  if (Lines.length === 0 || Lines.length > 500 || new Set(Lines.map((L) => L.ProductId)).size !== Lines.length) throw new AppError("INVALID_LINES", 400)
-  if (Lines.some((L) => !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("INVALID_QUANTITY", 400)
+  if (Lines.length === 0 || Lines.length > 500 || new Set(Lines.map((L) => L.ProductId)).size !== Lines.length) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "invalid" }])
+  if (Lines.some((L) => !Number.isSafeInteger(L.Quantity) || L.Quantity <= 0 || L.Quantity > 1_000_000)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Lines", Code: "out_of_range" }])
   return Db.transaction(async (Tx) => {
     const [Transfer] = await Tx.select().from(Transfers)
       .where(and(eq(Transfers.TenantId, Ctx.TenantId), eq(Transfers.Id, TransferId), inArray(Transfers.DestinationBranchId, Ctx.BranchIds)))

@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Fees are entries in `VendorLedgerEntries` (`domains/marketplace/vendor-payouts.md`) with `Kind` in `SubscriptionFee`, `ListingFee`, `Commission`, `ShippingLabel`, `Penalty`, `FeeVat`, unique `(TenantId, ReferenceType, ReferenceId, Kind)` on their cause (subscription period id, listing id, shipment id, vendor order id, invoice id); amounts in `bigint` minor units, VAT-exclusive.
-- A plan period is billed once: the vendor subscription follows `domains/billing/subscriptions.md` (unique `(SubscriptionId, PeriodStart)`), and the period's charge is the `SubscriptionFee` entry referencing that period.
+- A plan period is billed once: the vendor subscription follows `domains/billing/subscriptions.md` (unique `(TenantId, SubscriptionId, PeriodStart)`), and the period's charge is the `SubscriptionFee` entry referencing that period.
 - Plan prices, perks and limits are effective-dated rows (`backend/data/effective-dating.md`); the price and perks in force at the period start are stored on the period; a later price change never rewrites a billed period.
 - `VendorFeeInvoices` unique `(TenantId, VendorId, Month)`; lines per fee kind with `NetMinor`, `VatRateBps`, `VatMinor`, `GrossMinor`; VAT per line rounded half-up once, totals are sums (`domains/billing/vat-egypt.md`); an issued invoice is never edited.
 - Vendors read only their own fees and invoices (`VendorId` from the session, with `TenantId`); another vendor's invoice id → `404 INVOICE_NOT_FOUND`. Plan and price edits need a server-checked finance permission and are audited.

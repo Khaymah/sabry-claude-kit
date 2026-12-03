@@ -63,7 +63,7 @@ export async function IssueAtAverage(Tx: Tx, M: { TenantId: string; BranchId: st
     .from(StockLevels)
     .where(and(eq(StockLevels.TenantId, M.TenantId), eq(StockLevels.BranchId, M.BranchId), eq(StockLevels.ProductId, M.VariantId)))
     .for("update")
-  if (!Level || Level.Reserved < Held || Level.Quantity - Level.Reserved + Held < M.Quantity) throw new AppError("OUT_OF_STOCK", 409)
+  if (!Level || Level.Reserved < Held || Level.Quantity - Level.Reserved + Held < M.Quantity) throw new AppError("OUT_OF_STOCK", 409, { VariantId: M.VariantId })
   const Qty = BigInt(Level.Quantity)
   const Q = BigInt(M.Quantity)
   const Cost = Q === Qty ? Level.ValueMinor : (Level.ValueMinor * Q + Qty / 2n) / Qty
@@ -93,7 +93,7 @@ export async function ReceiveAtCost(Tx: Tx, M: { TenantId: string; BranchId: str
 }
 ```
 
-`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost. A sale that converts its own reservation passes `FromReserved`, so its held units count as available to it and `Reserved` falls in the same `UPDATE` as `Quantity`, which keeps the `Reserved <= Quantity` check true (`domains/inventory/reservations.md`); without it a reserved order could never be issued. The movement is inserted before the level changes, so the unique movement index from `stock-ledger.md` stops a retried document from moving stock or value twice; the caller's idempotency layer turns that `409 MOVEMENT_CONFLICT` into the first result.
+`ValueMinor` is `bigint` in `mode: "bigint"`; the row lock comes before the read that decides the cost. A sale that converts its own reservation passes `FromReserved`, so its held units count as available to it and `Reserved` falls in the same `UPDATE` as `Quantity`, which keeps the `Reserved <= Quantity` check true (`domains/inventory/reservations.md`); without it a reserved order could never be issued. The caller converts the holds first (marks its `Reservations` rows `Converted` under the `Status = 'Active'` guard, as `domains/inventory/supplier-returns.md` dispatch does) and only then calls `IssueAtAverage` with the converted quantity as `FromReserved`, so a hold the expiry job already released is never subtracted from `Reserved` twice. `OUT_OF_STOCK` carries the `VariantId`, so a production or multi-line caller can show which item is short. The movement is inserted before the level changes, so the unique movement index from `stock-ledger.md` stops a retried document from moving stock or value twice; the caller's idempotency layer turns that `409 MOVEMENT_CONFLICT` into the first result.
 
 Other stacks: the same two-column (quantity, value) approach works in any SQL database; avoid ERP-style stored unit cost with four decimals unless the accountant requires it.
 

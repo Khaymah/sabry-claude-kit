@@ -16,8 +16,8 @@
 
 ### Minimum — always, never cut
 
-- Store resolution: normalised host (lower-case, port and trailing dot stripped, 1–253 chars of `[a-z0-9.-]`) looked up with a unique host index; unknown or inactive host → `404 STORE_NOT_FOUND`, cached negatively like `domains/saas/white-label.md`. `TenantId` comes from the store row, never from a header or query parameter. When the project already resolves hosts through white-label's `TenantDomains`, the store is a `StoreId` on that row, not a second host table.
-- Prices: `PriceListItems(TenantId, PriceListId, VariantId, PriceMinor)` with `PRIMARY KEY (PriceListId, VariantId)`; the store's currency defines the unit; exponents from the table in `backend/data/money.md` (`KWD` has 3 decimals, `JPY` 0).
+- Store resolution: the request host goes through `NormaliseHost` and the cached active-host lookup of `domains/saas/white-label.md`; the matched `TenantDomains` row's `StoreId` names the store (one host table for tenants and stores, ownership enforced there). Unknown host, a host with no `StoreId`, or an inactive store → `404 STORE_NOT_FOUND`, cached negatively. `TenantId` comes from the store row, never from a header or query parameter. When the project already resolves hosts through white-label's `TenantDomains`, the store is a `StoreId` on that row, not a second host table.
+- Prices: `PriceListItems(TenantId, PriceListId, VariantId, PriceMinor)` with `PRIMARY KEY (TenantId, PriceListId, VariantId)`; the store's currency defines the unit; exponents from the table in `backend/data/money.md` (`KWD` has 3 decimals, `JPY` 0).
 - A cart line is priced from the current store's list at checkout; a variant missing from it → `409 CART_INVALID` with `Reason: "NOT_SOLD_IN_STORE"`, never a fallback conversion of the EGP price.
 - Orders store `StoreId` and `Currency`; every amount on the order, its lines, refunds and invoices is in that currency, and different currencies are never added together (`backend/data/money.md`).
 - The payment is created in the order's currency and the callback is checked for amount and currency (`domains/payments-egypt/gateway-checkout.md`); a gateway that cannot charge that currency is not offered in that store.
@@ -58,24 +58,23 @@
 export const Stores = pgTable("Stores", {
   Id: uuid("Id").primaryKey().defaultRandom(),
   TenantId: uuid("TenantId").notNull(),
-  Host: text("Host").notNull(),
   Currency: text("Currency").notNull(),
   PriceListId: uuid("PriceListId").notNull(),
   PricesIncludeVat: boolean("PricesIncludeVat").notNull(),
   IsActive: boolean("IsActive").notNull().default(true),
-}, (T) => [uniqueIndex("StoresHostUq").on(T.Host)])
+}, (T) => [index("StoresTenant").on(T.TenantId)])
 
 export const PriceListItems = pgTable("PriceListItems", {
   TenantId: uuid("TenantId").notNull(),
   PriceListId: uuid("PriceListId").notNull(),
   VariantId: uuid("VariantId").notNull(),
   PriceMinor: bigint("PriceMinor", { mode: "bigint" }).notNull(),
-}, (T) => [primaryKey({ columns: [T.PriceListId, T.VariantId] })])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.PriceListId, T.VariantId] })])
 
 export async function ResolveStore(Host: string) {
-  const Clean = Host.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
-  if (!/^[a-z0-9.-]{1,253}$/.test(Clean)) throw new AppError("STORE_NOT_FOUND", 404)
-  const [Store] = await db.select().from(Stores).where(and(eq(Stores.Host, Clean), eq(Stores.IsActive, true)))
+  const Domain = await CachedActiveDomain(NormaliseHost(Host))
+  if (!Domain?.StoreId) throw new AppError("STORE_NOT_FOUND", 404)
+  const [Store] = await db.select().from(Stores).where(and(eq(Stores.TenantId, Domain.TenantId), eq(Stores.Id, Domain.StoreId), eq(Stores.IsActive, true)))
   if (!Store) throw new AppError("STORE_NOT_FOUND", 404)
   return Store
 }

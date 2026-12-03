@@ -33,7 +33,7 @@
 ### Advanced — adds
 
 - Module-level locks (`SalesLockedUntil`, `PurchasesLockedUntil`, `GlLockedUntil`) for soft close while accountants post adjustments.
-- Filed tax periods (VAT return submitted) are a stronger lock that a reopen cannot cross without an admin override and a second approver.
+- Filed tax periods (VAT return submitted) are a stronger lock: `FiscalPeriods.VatLocked boolean NOT NULL DEFAULT false`, set by `LockVatPeriod` below in the filing transaction (`domains/accounting/vat-return-filing-egypt.md`). A VAT-bearing document dated in a `VatLocked` period → 422 `PERIOD_VAT_FILED` (the fix is an amended return or a document in an open period); a reopen cannot cross it without an admin override and a second approver.
 
 ## Edge cases
 
@@ -78,6 +78,14 @@ export async function ClosePeriod(Tx: TTx, TenantId: string, PeriodId: string, V
     .returning({ Id: FiscalPeriods.Id })
   if (!Row) throw new AppError("PERIOD_CLOSE_CONFLICT", 409)
   await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "PeriodClose", EntityType: "FiscalPeriod", EntityId: PeriodId, Changes: null })
+}
+```
+
+```ts
+export async function LockVatPeriod(Tx: TTx, TenantId: string, PeriodStart: string, PeriodEnd: string) {
+  await Tx.execute(sql`
+    UPDATE "FiscalPeriods" SET "VatLocked" = true, "Version" = "Version" + 1
+    WHERE "TenantId" = ${TenantId} AND "StartDate" <= ${PeriodEnd}::date AND "EndDate" >= ${PeriodStart}::date AND NOT "VatLocked"`)
 }
 ```
 

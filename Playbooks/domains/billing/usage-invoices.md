@@ -89,7 +89,7 @@ export type TUsageItem = { InvoiceId: string; Meter: string; PeriodStart: string
 export async function AddUsageLines(Tx: TTx, TenantId: string, Items: TUsageItem[]) {
   if (Items.length === 0) return
   await Tx.insert(UsageInvoiceLines).values(Items.map(({ InvoiceId, Meter, PeriodStart, PeriodEnd, Quantity, Version }) => {
-    const Rated = RateUsage(Quantity, Version.IncludedUnits, Version.Tiers, Version.Mode, Version.PerUnits)
+    const Rated = RateUsage(Quantity, Version.IncludedUnits, Version.Tiers, Version.TierMode, Version.PerUnits)
     return {
       TenantId, InvoiceId, Meter, PeriodStart, PeriodEnd, Quantity, IncludedQuantity: Version.IncludedUnits, BillableQuantity: Rated.BillableQuantity,
       PriceVersionId: Version.Id, Breakdown: Rated.Breakdown.map((B) => ({ Units: String(B.Units), UnitPriceMinor: String(B.UnitPriceMinor) })),
@@ -99,7 +99,7 @@ export async function AddUsageLines(Tx: TTx, TenantId: string, Items: TUsageItem
 }
 ```
 
-`TPriceVersion` is the `MeterPrices` row (`IncludedUnits`, `PerUnits`) plus `Mode` and `Tiers`. Tiers are sorted by `UpTo` with `null` last, validated when the price version is saved. JS `bigint` cannot overflow, so the range check runs before the value reaches a Postgres `bigint` column. `Breakdown` is `jsonb` with amounts as strings.
+`TPriceVersion` is the `MeterPrices` row of `domains/saas/usage-alerts-overages.md` (`IncludedUnits`, `UnitPriceMinor`, `PerUnits`, `TierMode`, `Tiers`); a flat price is one open tier (`UpTo` null) at `UnitPriceMinor`. Tiers are sorted by `UpTo` with `null` last, validated when the price version is saved. JS `bigint` cannot overflow, so the range check runs before the value reaches a Postgres `bigint` column. `Breakdown` is `jsonb` with amounts as strings.
 
 ## Verify
 

@@ -10,7 +10,7 @@
 |---|---|
 | Minimum | One branch, a few products, quantity column with a guarded update |
 | Standard | Several branches or a real shop: movements table, reason and reference on every change, reconcile job |
-| Advanced | High volume or several servers: partitioned movements, per-branch locks on hot rows, snapshot table for fast history |
+| Advanced | High volume or several servers: per-branch locks on hot rows, snapshot table for fast history |
 
 ## Rules
 
@@ -25,8 +25,9 @@
 
 ### Standard — adds
 
-- Each change inserts a `StockMovements` row in the same transaction: `Delta` (signed), `Reason` (enum: `Sale`, `Return`, `Receive`, `TransferOut`, `TransferIn`, `Adjustment`, `Damage`, `Count`, plus domain reasons such as `Consumption`, `Waste`, `Production`, `Reversal` where a domain playbook adds them), `ReferenceType`, `ReferenceId`, `CreatedBy`, `CreatedAt`. No movement, no change.
+- Each change inserts a `StockMovements` row in the same transaction: `Delta` (signed), `Reason` (enum: `Sale`, `Return`, `Receive`, `TransferOut`, `TransferIn`, `Adjustment`, `Damage`, `Count`, `SupplierReturn`, `RepackOut`, `RepackIn`, `ConsignmentIn`, `ConsignmentReturn`, `MaterialReturn`, `CostAdjustment`, plus domain reasons such as `Consumption`, `Waste`, `Production`, `Distribution`, `Reversal` where a domain playbook adds them), `ReferenceType`, `ReferenceId`, `CreatedBy`, `CreatedAt`. No movement, no change.
 - Unique index on `(TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason)` makes a retried order or webhook insert once (`backend/reliability/idempotency.md`). `ReferenceId` identifies the action, not the parent document: a receive id or request key per receive, a refund id per return, so two partial receives of one purchase order are two rows. A duplicate with the same `Delta` is success; a duplicate with a different `Delta` is `409 MOVEMENT_CONFLICT`, never swallowed.
+- `CostAdjustment` is the one zero-quantity movement: `Delta = 0` with a signed `TotalCostMinor` (landed cost, production cost roll-up, `domains/accounting/landed-cost.md`, `domains/manufacturing/production-costing.md`). It is inserted directly by the valuation helper under the same unique key, never through `MoveStock` (which rejects `Delta = 0`), and it never touches `StockLevels.Quantity`.
 - Movements are never updated or deleted. A mistake is a compensating movement with `Reason = Adjustment` and a `ReferenceId` pointing at the wrong one (`backend/data/audit-log.md`).
 - Lock rows in `(BranchId, ProductId)` order when one request touches several, so two multi-line orders cannot deadlock.
 - A nightly job compares `Quantity` with `SUM("Delta")` per pair and alerts on any difference; it never auto-fixes.
@@ -34,7 +35,7 @@
 
 ### Advanced — adds
 
-- Partition `StockMovements` by month; `StockLevels` stays small and hot.
+- `StockMovements` is not partitioned: PostgreSQL requires the partition column in every unique index on a partitioned table, and the dedupe key above has no date (checked on PostgreSQL 16). At volume, keep one table, read history by the `(TenantId, BranchId, ProductId, CreatedAt)` index and snapshots; `StockLevels` stays small and hot.
 - Periodic `StockSnapshots(BranchId, ProductId, AsOf, Quantity)` so "stock on date X" sums only movements after the nearest snapshot.
 - Hot products: split into buckets or queue the decrements per product.
 
@@ -71,7 +72,7 @@ export const StockLevels = pgTable("StockLevels", {
 ])
 
 export async function MoveStock(Tx: Tx, M: { TenantId: string; BranchId: string; ProductId: string; Delta: number; Reason: string; ReferenceType: string; ReferenceId: string; UserId: string }) {
-  if (!Number.isSafeInteger(M.Delta) || M.Delta === 0 || Math.abs(M.Delta) > 1_000_000_000) throw new AppError("STOCK_INVALID_DELTA", 400)
+  if (!Number.isSafeInteger(M.Delta) || M.Delta === 0 || Math.abs(M.Delta) > 1_000_000_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Delta", Code: "out_of_range" }])
   const Inserted = await Tx.insert(StockMovements).values(M).onConflictDoNothing().returning({ Id: StockMovements.Id })
   if (Inserted.length === 0) {
     const [Existing] = await Tx.select({ Delta: StockMovements.Delta }).from(StockMovements).where(and(

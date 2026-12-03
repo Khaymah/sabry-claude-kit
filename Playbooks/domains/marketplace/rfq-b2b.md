@@ -51,7 +51,7 @@
 | Two companies with the same owner both quote | The second gets `409 LINKED_VENDOR_ALREADY_QUOTED` |
 | Buyer awards a quote whose `ValidUntil` passed yesterday (Cairo) | `409 QUOTE_EXPIRED`; the buyer can ask the vendor to resubmit if the RFQ is reopened |
 | Quote line with a `RfqLineId` from another RFQ, or the same line twice | `400 VALIDATION_FAILED` naming the line |
-| Data at 100×: 20k open RFQs, 30k vendors browsing matches | Vendor feed reads `(TenantId, CategoryId, Status, ClosesAt)` with keyset pages of 30, invites via `(TenantId, VendorId, RfqId)`; quote comparison loads one RFQ's quotes and lines in two queries, not per vendor |
+| Data at 100×: 20k open RFQs, 30k vendors browsing matches | Vendor feed reads `(TenantId, CategoryId, Status, ClosesAt)` with keyset pages of 30, invites via `(TenantId, VendorId, RfqId)`; quote comparison loads one RFQ's quotes, then their lines by index `(TenantId, QuoteId)` with `QuoteId = ANY(<those ids>)` (`QuoteLines` has no `RfqId`): two queries, not one per vendor |
 | Twice / parallel: buyer double-clicks award on line 3 | Unique `(TenantId, RfqLineId)` on `RfqAwards`: one award, one order; the second gets `409 ALREADY_AWARDED` |
 | Twice / parallel: vendor double-submits the same quote | The RFQ row lock serialises them; the second supersedes the first with identical lines; one live quote |
 

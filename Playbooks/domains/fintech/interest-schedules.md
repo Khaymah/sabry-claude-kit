@@ -54,7 +54,7 @@
 | Rate table changes the day after approval | The loan keeps the rate and `RateTableVersion` it was approved with; only new loans use the new row |
 | Attacker: borrows 1.00 EGP many times so per-installment interest rounds to zero, or splits one loan across several accounts | Product minimum principal and minimum interest per loan; one active loan per product per identity (keyed national ID hash, across accounts); a quote request replayed returns the stored schedule, never a new rate |
 | Data at 100×: 50,000 schedules generated in a morning disbursement run | Pure function, under 1 ms each for 60 rows; rows inserted in one multi-row insert per loan inside its own transaction; no rate lookup per row |
-| Twice / parallel: approval retried with the same idempotency key while the first is generating | Unique `(PlanId, Number)` on `Installments` and the loan's guarded `Approved → Scheduled` update: one schedule; the retry returns it |
+| Twice / parallel: approval retried with the same idempotency key while the first is generating | Unique `(TenantId, PlanId, Number)` on `Installments` and the loan's guarded `Approved → Scheduled` update: one schedule; the retry returns it |
 | Old loans computed with floats before this rule | Stored rows stay as issued; a report lists loans whose rows do not sum to the principal for the owner to correct by an adjustment, never by regeneration |
 
 ## Example — Standard, Bun + Hono + Drizzle

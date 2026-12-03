@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Edit while the warehouse already moved the order to `Processing` | Guarded update finds no editable row → `409 ORDER_NOT_EDITABLE` |
+| Edit while the warehouse already moved the order to `Processing` | Guarded update finds no editable row → `409 ORDER_NOT_EDITABLE`; cancelling the unshipped units from then on is the guarded `CancelledQuantity` flow of `domains/commerce/split-shipments-fulfilment.md`, not an edit |
 | Two support agents edit the same order with `Version` 4 | First commits and makes it 5; second → `409 EDIT_CONFLICT` with the current order |
 | Customer adds an item to an order paid by card | `BalanceDueMinor` = the difference, fulfilment held; payment link created after commit; unpaid after the hold expiry → compensating edit restores lines and stock |
 | Customer removes one of two items of a paid order | Refund of that line's paid share from stored allocations, keyed `edit:<EditId>`; stock returned |

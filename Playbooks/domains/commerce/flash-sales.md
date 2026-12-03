@@ -74,7 +74,7 @@ export const FlashSaleClaims = pgTable("FlashSaleClaims", {
   SaleItemId: uuid("SaleItemId").notNull(),
   BuyerKey: uuid("BuyerKey").notNull(),
   Units: integer("Units").notNull(),
-}, (T) => [primaryKey({ columns: [T.SaleItemId, T.BuyerKey] }), check("FlashClaimPositive", sql`${T.Units} >= 0`)])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.SaleItemId, T.BuyerKey] }), check("FlashClaimPositive", sql`${T.Units} >= 0`)])
 
 export async function ClaimFlashUnits(Tx: TTx, TenantId: string, VariantId: string, BuyerKey: string, Units: number, Now: Date) {
   if (!Number.isSafeInteger(Units) || Units < 1 || Units > 10) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Quantity", Code: "out_of_range", Params: { Max: 10 } }])
@@ -91,7 +91,7 @@ export async function ClaimFlashUnits(Tx: TTx, TenantId: string, VariantId: stri
   if (Units > Item.PerCustomerLimit) throw new AppError("FLASH_SALE_LIMIT_REACHED", 409, { Limit: Item.PerCustomerLimit })
   const Claimed = await Tx.insert(FlashSaleClaims).values({ TenantId, SaleItemId: Item.Id, BuyerKey, Units })
     .onConflictDoUpdate({
-      target: [FlashSaleClaims.SaleItemId, FlashSaleClaims.BuyerKey],
+      target: [FlashSaleClaims.TenantId, FlashSaleClaims.SaleItemId, FlashSaleClaims.BuyerKey],
       set: { Units: sql`${FlashSaleClaims.Units} + ${Units}` },
       setWhere: sql`${FlashSaleClaims.Units} + ${Units} <= ${Item.PerCustomerLimit}`,
     })

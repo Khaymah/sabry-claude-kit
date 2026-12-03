@@ -2,7 +2,7 @@
 
 - **Situation:** "each client wants their own logo and colours", the app on the client's domain (`portal.clinic.com`), branded emails and PDFs, a subdomain per tenant (`acme.ourapp.com`), "the custom domain shows the wrong company".
 - **Skip when:** one brand for everyone; or a separate deployment per client.
-- **Decision:** the tenant is resolved from the request host through a verified `TenantDomains` table (exact match, lower-cased, unique), never from a header or path the client controls alone; a custom domain is used only after DNS ownership is verified and a certificate is issued; branding is validated data (`TenantBranding`) rendered through escaped tokens, never raw CSS or HTML from the tenant. Names, statuses and codes below are defaults when the project has none; the owner's rules and existing code win. Host-to-tenant isolation, session scoping per host and validation at the edge stay absolute.
+- **Decision:** the tenant is resolved from the request host through a verified `TenantDomains` table (exact match, lower-cased, one owner per verified host), never from a header or path the client controls alone; a custom domain is used only after DNS ownership is verified and a certificate is issued; branding is validated data (`TenantBranding`) rendered through escaped tokens, never raw CSS or HTML from the tenant. Names, statuses and codes below are defaults when the project has none; the owner's rules and existing code win. Host-to-tenant isolation, session scoping per host and validation at the edge stay absolute.
 
 ## Levels
 
@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- `TenantDomains(Host, TenantId, Kind = subdomain|custom, Status = pending|verified|active|failed, VerificationToken)` with unique `Host`; hosts are lower-cased, punycode-normalised, without port or trailing dot.
+- `TenantDomains(Id, Host, TenantId, StoreId, Kind = subdomain|custom, Status = pending|verified|active|failed, VerificationToken)` with partial unique `Host WHERE "Status" IN ('verified', 'active')` plus unique `(TenantId, Host)` (`domains/saas/custom-domains-ssl.md`), so a pending claim never blocks the real owner; nullable `StoreId` points a host at one store of a multi-store tenant (`domains/commerce/multi-store-multi-currency.md`), so stores need no host table of their own; hosts are lower-cased, punycode-normalised, without port or trailing dot.
 - Tenant resolution per request: exact `Host` lookup among `active` rows (cached with short TTL and invalidated on change, `backend/reliability/caching.md`); unknown hosts are cached negatively too, so random `Host` headers cannot turn every request into a database read; unknown host → `404` page with no tenant data, never a default tenant.
 - Custom domain flow: tenant adds host → we show a CNAME target and a TXT token → a job verifies DNS (retries for up to 72 h) → certificate issued on demand (Caddy on-demand TLS with an `ask` endpoint that only approves `verified` hosts, or the edge provider's API) → `active`.
 - Cookies are host-only (no `Domain=` attribute shared across tenant subdomains), so a session on one tenant's host is not sent to another's (`backend/auth/sessions.md`, `security/headers-cors-csrf.md`). CORS and OAuth redirect URIs are checked against the tenant's active hosts.
@@ -52,7 +52,7 @@
 | Primary colour `#FFFFFF` with white text | `422` contrast failure, or an auto-chosen text colour if the owner prefers |
 | Old tenants with a slug but no `TenantDomains` row | Migration creates the subdomain row as `active`; resolution has one path |
 | Data at 100×: 50k custom domains | Host lookup is a cached unique-index read; certificates issued on demand, renewed by the TLS layer, not one cron per domain |
-| Twice / parallel: two tenants claim the same host at the same moment | Unique `Host` lets one insert win; the other gets `409 DOMAIN_TAKEN` |
+| Twice / parallel: two tenants claim the same host at the same moment | Both pending claims insert; the partial unique index on verified/active hosts lets one verification win; the other ends `failed` with `DOMAIN_TAKEN` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

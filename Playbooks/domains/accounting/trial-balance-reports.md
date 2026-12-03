@@ -25,6 +25,7 @@
 ### Standard — adds
 
 - P&L = Income and Expense accounts over the range; balance sheet = Asset, Liability, Equity balances at the end date plus a computed "current year profit" line (Income − Expense from fiscal-year start to the end date) until the year-end closing entry exists, then that line is zero.
+- Movement and P&L figures exclude `SourceType = 'YearClose'` entries (and their reversals) and treat `SourceType = 'Opening'` entries as opening, not movement (`domains/accounting/year-end-closing.md`, `domains/accounting/opening-balances-migration.md`). A range that contains the year end therefore shows pre-closing balances; the closing entry appears in the next year's opening. Figures read from `AccountPeriodBalances` subtract the `YearClose` lines the same way.
 - Display signs from `Type`: credit-normal accounts shown positive when in credit. The stored data never changes sign for display.
 - Header accounts show the sum of their descendants; inactive accounts with a balance or movement still appear.
 - Each report response includes `AsOf`, `GeneratedAt` and, for each closed period it covers, its `CloseVersion`. A report saved or exported before a reopen shows as superseded when its versions no longer match.
@@ -60,11 +61,12 @@ export async function TrialBalance(TenantId: string, From: string, To: string) {
   return db.transaction(async (Tx) => {
     const Rows = await Tx.execute<{ AccountId: string; OpeningMinor: string; DebitMinor: string; CreditMinor: string }>(sql`
       SELECT L."AccountId",
-        COALESCE(SUM(L."DebitMinor" - L."CreditMinor") FILTER (WHERE E."EntryDate" < ${From}::date), 0) AS "OpeningMinor",
-        COALESCE(SUM(L."DebitMinor") FILTER (WHERE E."EntryDate" BETWEEN ${From}::date AND ${To}::date), 0) AS "DebitMinor",
-        COALESCE(SUM(L."CreditMinor") FILTER (WHERE E."EntryDate" BETWEEN ${From}::date AND ${To}::date), 0) AS "CreditMinor"
+        COALESCE(SUM(L."DebitMinor" - L."CreditMinor") FILTER (WHERE E."EntryDate" < ${From}::date OR E."SourceType" = 'Opening'), 0) AS "OpeningMinor",
+        COALESCE(SUM(L."DebitMinor") FILTER (WHERE E."EntryDate" >= ${From}::date AND E."SourceType" <> 'Opening'), 0) AS "DebitMinor",
+        COALESCE(SUM(L."CreditMinor") FILTER (WHERE E."EntryDate" >= ${From}::date AND E."SourceType" <> 'Opening'), 0) AS "CreditMinor"
       FROM "JournalLines" L JOIN "JournalEntries" E ON E."Id" = L."EntryId" AND E."TenantId" = L."TenantId"
       WHERE L."TenantId" = ${TenantId} AND E."Status" = 'Posted' AND E."EntryDate" <= ${To}::date
+        AND NOT (E."SourceType" = 'YearClose' AND E."EntryDate" >= ${From}::date)
       GROUP BY L."AccountId"`)
     const Debit = Rows.reduce((S, R) => S + BigInt(R.DebitMinor), 0n)
     const Credit = Rows.reduce((S, R) => S + BigInt(R.CreditMinor), 0n)

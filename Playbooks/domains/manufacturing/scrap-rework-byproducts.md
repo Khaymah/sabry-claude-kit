@@ -51,7 +51,7 @@
 | Reworked units confirmed as good, then counted again at the final receipt | Good count at the operation rose once per unit; the receipt cap (`OVER_COMPLETION`) blocks double counting |
 | Scrap reason code or by-product variant of another tenant | `404`; nothing saved |
 | Data at 100× (2 million scrap confirmations a year, scrap Pareto by reason and machine) | Nightly rollup into `(TenantId, WorkCentreId, ReasonCode, ShiftDate)` totals; the report reads the rollup, never raw confirmations |
-| Twice / parallel: by-product receipt retried after a timeout | The receipt's `(TenantId, IdempotencyKey)` returns the stored receipt before any movement; a movement re-sent anyway hits the unique key `(ProductionReceipt, ReceiptId, Variant, Branch, Production)` → `409 MOVEMENT_CONFLICT`, rolled back; one NRV credit |
+| Twice / parallel: by-product receipt retried after a timeout | The receipt's `(TenantId, IdempotencyKey)` returns the stored receipt before any movement; a movement re-sent anyway hits the movement unique key `(TenantId, 'ProductionReceipt', ReceiptId, Variant, Branch, 'Production')` → `409 MOVEMENT_CONFLICT`, rolled back; one NRV credit |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

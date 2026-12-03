@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- Webhook endpoint caps the body (default 64 KB), verifies the courier's signature or secret first, on the raw body, with a constant-time compare (`timingSafeEqual` after checking both buffers have the same byte length), rejects a signed timestamp older than 5 minutes when the courier sends one, then stores the event in `ShipmentEvents(Provider, ExternalEventId, ShipmentId, RawStatus, OccurredAt, Payload)` with unique `(Provider, ExternalEventId)`; duplicate → 200, no effect.
+- Webhook endpoint caps the body (default 64 KB), verifies the courier's signature or secret first, on the raw body, with a constant-time compare (`timingSafeEqual` after checking both buffers have the same byte length), rejects a signed timestamp older than 5 minutes when the courier sends one, then stores the event in `ShipmentEvents(Provider, ExternalEventId, ShipmentId, RawStatus, OccurredAt, Payload)` with unique `(TenantId, Provider, ExternalEventId)`; duplicate → 200, no effect.
 - Map each courier status to an internal status in one table per provider; an unknown raw status is stored and logged, never an error to the courier.
 - Apply events by status rank, not arrival: `Delivered` (rank 5) is never overwritten by a late `OutForDelivery` (rank 4). Application goes through `ChangeStatus` (`domains/commerce/order-state-machine.md`), and the order status is reconciled from the stored shipment status, so a failed `ChangeStatus` is repaired by the job retry.
 - Respond 200 within the courier's timeout; heavy work goes to a job (`backend/reliability/background-jobs.md`). Outbound calls to the courier use timeouts and retries (`backend/reliability/outbound-calls.md`).
@@ -50,7 +50,7 @@
 | COD customer refuses delivery | `Delivered` never fires; courier status maps to `ReturnToSender`; stock returns when the parcel is received back |
 | Courier collected 500.00, order says 499.50 | Reconciliation flags the difference; neither side is auto-corrected |
 | Event timestamps in the courier's local time without zone | Parsed as `Africa/Cairo` explicitly, stored as `timestamptz` |
-| Data at 100×: 10M shipment events, 300 webhooks/s at peak | The request does one unique insert and one enqueue (under 50 ms); shipments found by unique `(Provider, TrackingId)`; timeline by `(ShipmentId, OccurredAt)`, keyset-paginated; raw payloads older than 90 days archived |
+| Data at 100×: 10M shipment events, 300 webhooks/s at peak | The request does one unique insert and one enqueue (under 50 ms); shipments found by unique `(TenantId, Provider, TrackingId)`; timeline by `(ShipmentId, OccurredAt)`, keyset-paginated; raw payloads older than 90 days archived |
 | Attacker posts a forged "Delivered" for a COD order, or replays an old signed event | Bad signature → `401 INVALID_SIGNATURE`, no row; a stale timestamp → `401`; a replayed event id → duplicate, 200, no effect |
 | Twice / parallel: courier retries a webhook while the first is still processing | The unique insert serialises them; the second gets the conflict and returns 200 |
 

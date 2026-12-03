@@ -28,7 +28,13 @@
 - A header (`IsPosting = false`) has no lines; turning a posting account with lines into a header → 409. Turning an empty header into posting is allowed only if it has no children.
 - Renaming (`Name`, `NameAr`) is always allowed and audited (`backend/data/audit-log.md`); changing `Code` on a used account is allowed only if the owner enabled it, and audited with old and new code.
 - Deactivation blocks new postings and hides the account from pickers; reports still show it while it has a balance or activity in the period. Deactivating an account with a non-zero balance → 409 unless the owner allows it (then warn).
-- System roles are a mapping table `AccountMappings (TenantId, Role, AccountId)` (Role: `Receivables`, `Payables`, `SalesRevenue`, `VatOutput`, `VatInput`, `Cash`, `FxGainLoss`, `RetainedEarnings`, `Rounding`); posting code looks up the role, never a hard-coded code.
+- System roles are a mapping table `AccountMappings (TenantId, Role, AccountId)`, unique `(TenantId, Role)` (`(TenantId, CompanyId, Role)` with several companies, `domains/accounting/general-ledger.md`); posting code looks up roles through `MappedAccounts(Tx, TenantId, Roles)` below, never a hard-coded code. A role with no mapping → `422 ACCOUNT_MAPPING_MISSING` listing the roles, and nothing posts. The closed role list (one place; a playbook that needs a new role adds it here):
+  - Sales and receivables: `Receivables`, `SalesRevenue`, `DeferredRevenue`, `ChequesReceivable`, `ChequesUnderCollection`.
+  - Payables and purchases: `Payables`, `ChequesPayable`, `SupplierAdvances`, `AccruedExpenses`, `GoodsReceivedNotBilled`, `GoodsReturnedNotCredited`, `ConsignmentPayable`, `PurchasePriceVariance`.
+  - Tax, cash and staff: `VatOutput`, `VatInput`, `VatPayable`, `VatCredit`, `Cash`, `BankCharges`, `EmployeeAdvances`, `EmployeeReimbursements`.
+  - Inventory: `Inventory`, `CostOfSales`, `CogsVariance`, `InventoryWriteOff`, `InventoryShrinkage`, `InventoryAdjustment`, `InventoryProvision`, `InventoryProvisionExpense`, `ExpiryLoss`.
+  - Manufacturing: `RawMaterials`, `WorkInProgress`, `FinishedGoods`, `AbsorbedLabour`, `AbsorbedOverhead`, `ProductionVariance`, `ScrapLoss`.
+  - Equity and system: `RetainedEarnings`, `FxGainLoss`, `Rounding`, `SmallDifferences`, `HistoricalClearing`, `OpeningSuspense`.
 - A new tenant gets a seeded default tree and mappings in the signup transaction (`backend/data/seeding.md`); the seed is a versioned template, not copied from another tenant.
 - Edits use `Version` (`backend/data/concurrency.md`): a stale save → 409 `EDIT_CONFLICT`.
 
@@ -85,7 +91,18 @@ export async function DeactivateAccount(Tx: TTx, TenantId: string, Id: string, V
     .returning({ Id: Accounts.Id })
   if (!Row) throw new AppError("ACCOUNT_DEACTIVATE_CONFLICT", 409)
 }
+
+export async function MappedAccounts<R extends TAccountRole>(Tx: TTx, TenantId: string, Roles: readonly R[]) {
+  const Rows = await Tx.select({ Role: AccountMappings.Role, AccountId: AccountMappings.AccountId }).from(AccountMappings)
+    .where(and(eq(AccountMappings.TenantId, TenantId), inArray(AccountMappings.Role, [...Roles])))
+  const ByRole = Object.fromEntries(Rows.map((M) => [M.Role, M.AccountId])) as Record<R, string>
+  const Missing = Roles.filter((Role) => !ByRole[Role])
+  if (Missing.length > 0) throw new AppError("ACCOUNT_MAPPING_MISSING", 422, { Roles: Missing })
+  return ByRole
+}
 ```
+
+`MappedAccounts` is the one lookup every posting playbook calls; one query per document, whatever the number of roles. `TAccountRole` is the closed list above.
 
 Other stacks: the same constraints in SQL; ORMs only change syntax.
 

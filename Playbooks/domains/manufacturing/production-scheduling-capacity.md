@@ -83,8 +83,7 @@ export async function MoveSlot(Tx: TTx, TenantId: string, SlotId: string, Versio
       RETURNING "Version"`)
     if (Rows.length > 0) return Rows[0]
   } catch (E) {
-    const Pg = E as { code?: string; cause?: { code?: string } }
-    if ((Pg.cause?.code ?? Pg.code) === "23P01") throw new AppError("SLOT_TAKEN", 409)
+    if (PgCode(E) === "23P01") throw new AppError("SLOT_TAKEN", 409)
     throw E
   }
   const Current = await Tx.execute(sql`SELECT "Slot", "Version", "IsFrozen" FROM "ScheduledOperations" WHERE "TenantId" = ${TenantId} AND "Id" = ${SlotId}`)
@@ -93,7 +92,7 @@ export async function MoveSlot(Tx: TTx, TenantId: string, SlotId: string, Versio
 }
 ```
 
-`From`–`To` is validated to at most 366 days and `Zone` comes from the tenant row, not the request. drizzle-orm 0.44+ wraps driver errors, so the PostgreSQL code is read from `cause` first; dates are passed as ISO strings with `::timestamptz` because the postgres driver rejects a raw `Date` in a `sql` template. A failed statement aborts the transaction in Postgres, so `MoveSlot` runs in its own transaction (or a savepoint) when the caller wants to continue after `SLOT_TAKEN`. Downtime is subtracted from these minutes in the load report by a second grouped query on the downtime table.
+`From`–`To` is validated to at most 366 days and `Zone` comes from the tenant row, not the request. drizzle-orm 0.44+ wraps driver errors, so `PgCode` (`backend/data/advisory-locks.md`) reads the PostgreSQL code from `cause` first; dates are passed as ISO strings with `::timestamptz` because the postgres driver rejects a raw `Date` in a `sql` template. A failed statement aborts the transaction in Postgres, so `MoveSlot` runs in its own transaction (or a savepoint) when the caller wants to continue after `SLOT_TAKEN`. Downtime is subtracted from these minutes in the load report by a second grouped query on the downtime table.
 
 Other stacks: APS tools do finite scheduling better at scale; keep the exclusion constraint as the last guard even when an external solver proposes the plan.
 

@@ -63,7 +63,7 @@ export const SubscriptionCycles = pgTable("SubscriptionCycles", {
   Outcome: text("Outcome").$type<"Pending" | "Ordered" | "Skipped" | "Failed">().notNull(),
   Reason: text("Reason").$type<"Customer" | "Missed">(),
   OrderId: uuid("OrderId"),
-}, (T) => [primaryKey({ columns: [T.SubscriptionId, T.CycleDate] })])
+}, (T) => [primaryKey({ columns: [T.TenantId, T.SubscriptionId, T.CycleDate] })])
 
 type TDue = { Id: string; TenantId: string; NextShipDate: string }
 type TCreateOrder = (Tx: TTx, Sub: TDue) => Promise<{ OrderId: string } | { Failed: string }>

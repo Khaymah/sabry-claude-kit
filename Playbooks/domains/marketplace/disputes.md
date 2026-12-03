@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- One open dispute per vendor order: partial unique index `(VendorOrderId) WHERE "Status" NOT IN ('Resolved', 'Withdrawn')`.
+- A dispute's subject is a vendor order or a service booking: nullable `VendorOrderId` and `BookingId` with `CHECK (num_nonnulls("VendorOrderId", "BookingId") = 1)` (`domains/marketplace/service-bookings-marketplace.md`). One open dispute per subject: partial unique indexes `(TenantId, VendorOrderId)` and `(TenantId, BookingId)`, each `WHERE "Status" NOT IN ('Resolved', 'Withdrawn')`.
 - Only the buyer of that order opens it, within the dispute window (default 30 Cairo days after delivery or after the promised date for non-delivery); the vendor and staff see it through tenant and role filters (`backend/auth/rbac.md`).
 - The disputed amount is validated: positive integer minor units, not more than what is still refundable on that vendor order (`backend/data/money.md`); a malformed or non-positive amount is `400`, more than refundable is `409 AMOUNT_EXCEEDS_REFUNDABLE` (default codes; keep the project's).
 - Every query and UPDATE carries `TenantId`; a buyer sees only disputes on his orders, a vendor only those on his vendor orders (ids from the session); anyone else's dispute id → 404. Resolving needs a server-checked staff permission. Notes ≤ 2,000 chars, at most 10 evidence files of ≤ 10 MB each.
@@ -67,7 +67,7 @@ export async function ResolveDispute(Ctx: TCtx, DisputeId: string, Outcome: TOut
       .returning()
     if (!D) throw new AppError("DISPUTE_STATE_CHANGED", 409)
     const Amount = Outcome.Kind === "RefundFull" ? D.AmountMinor : Outcome.Kind === "RefundPartial" ? Outcome.AmountMinor : 0n
-    if (Amount < 0n || Amount > D.AmountMinor) throw new AppError("INVALID_AMOUNT", 400)
+    if (Amount < 0n || Amount > D.AmountMinor) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "out_of_range" }])
     if (Amount > 0n) {
       const [Order] = await Tx.select({ PaymentId: Orders.PaymentId }).from(Orders).where(and(eq(Orders.TenantId, TenantId), eq(Orders.Id, D.OrderId)))
       const Refund = await CreateRefund(Tx, TenantId, Order.PaymentId, Amount, { Type: "Dispute", Id: D.Id })

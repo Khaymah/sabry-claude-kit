@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - The server decides; a flag hidden in the UI must also be checked on every route and job that the feature uses. A disabled feature's endpoint returns `404` (or `403 FEATURE_DISABLED`, per the project).
-- `FeatureFlags(Key, Description, Owner, DefaultOn, RolloutBps, KillSwitch, RemoveBy date)` and `TenantFlagOverrides(TenantId, Key, Enabled)`; keys are constants in code, an unknown key evaluates to off and is logged.
+- `FeatureFlags(Key, Description, Owner, DefaultOn, RolloutBps, KillSwitch, RemoveBy date, UpdatedAt)` (`UpdatedAt` set on every rollout change; `quality/maintainability/flag-cleanup.md` reads it) and `TenantFlagOverrides(TenantId, Key, Enabled)` unique `(TenantId, Key)` plus an index on `(Key)` for the per-flag override count; keys are constants in code, an unknown key evaluates to off and is logged.
 - Overrides are scoped by tenant; one tenant's override never affects another; the tenant id comes from the session, never from a header the client sets.
 - Only staff with `Flags.Manage` change flags, through the admin console (`domains/saas/admin-console.md`), with an audit row (`backend/data/audit-log.md`).
 
@@ -51,7 +51,7 @@
 | Unknown flag key in code (typo or removed flag) | Evaluates to off and logs a warning; tests catch keys missing from the constants |
 | Tenant downgrades from a plan that includes the feature | Off on next evaluation; data kept; re-upgrade shows it again |
 | Old flags at 100% for months with both code paths | Listed in the cleanup report; the old branch is deleted, then the row |
-| Data at 100×: 50k tenants, 200 flags, checked on every request | One cached lookup per tenant per TTL; overrides indexed by `(TenantId, Key)`; no per-request query per flag |
+| Data at 100×: 50k tenants, 200 flags, checked on every request | One cached lookup per tenant per TTL; overrides indexed by `(TenantId, Key)` and `(Key)`; no per-request query per flag |
 | Client sends `X-Tenant-Id` of a beta tenant to reach a feature it does not have | Ignored: evaluation uses the session's tenant; the route returns `404` |
 | Twice / parallel: two staff change the same flag at once | `Version` on the flag row; the second save gets `409 EDIT_CONFLICT`; both attempts audited |
 

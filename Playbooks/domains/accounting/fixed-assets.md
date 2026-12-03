@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `FixedAssets (Id, TenantId, CategoryId, Name, CostMinor, SalvageMinor, UsefulLifeMonths, Method, InServiceDate date, Convention, Status, DisposedOn, Version)` with `CHECK ("CostMinor" > 0 AND "SalvageMinor" >= 0 AND "SalvageMinor" <= "CostMinor" AND "UsefulLifeMonths" > 0)`.
-- `DepreciationLines (Id, TenantId, AssetId, PeriodId, AmountMinor, EntryId)` unique `(AssetId, PeriodId)`; posting a period twice is a no-op.
+- `DepreciationLines (Id, TenantId, AssetId, PeriodId, AmountMinor, EntryId)` unique `(TenantId, AssetId, PeriodId)`; posting a period twice is a no-op.
 - Straight-line monthly amount = `(Cost − Salvage) / Life` in integers; earlier months take the floor, the last month takes the remainder, so the total equals cost − salvage exactly (`backend/data/money.md` allocation).
 - Accumulated depreciation never exceeds cost − salvage; a run for a fully depreciated asset posts nothing.
 - Depreciation posts debit `DepreciationExpense`, credit `AccumulatedDepreciation` (the category's mapped accounts), dated the last day of the period in the tenant zone (`domains/accounting/general-ledger.md`).
@@ -53,7 +53,7 @@
 | Old rows: assets imported with accumulated depreciation and no schedule | Opening `DepreciationLines` row at go-live for the imported accumulated amount; schedule continues from there |
 | Data at 100×: 50k assets, monthly run | One set-based insert of lines for all active assets with `ON CONFLICT DO NOTHING`, one summarised journal entry per category and account |
 | Disposal request for another tenant's asset id, or proceeds of `-5` or `1e20` | Asset looked up with the tenant filter → `404`; proceeds validated as a non-negative integer below `Number.MAX_SAFE_INTEGER` → `400` |
-| Twice / parallel: the monthly job runs twice or a person clicks "run depreciation" during it | Unique `(AssetId, PeriodId)` with `ON CONFLICT DO NOTHING`, plus a `singletonKey` per tenant and period on a queue created with a `singleton` or `exclusive` policy; the second inserts nothing |
+| Twice / parallel: the monthly job runs twice or a person clicks "run depreciation" during it | Unique `(TenantId, AssetId, PeriodId)` with `ON CONFLICT DO NOTHING`, plus a `singletonKey` per tenant and period on a queue created with a `singleton` or `exclusive` policy; the second inserts nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

@@ -62,7 +62,7 @@ export async function ClaimWave(EventId: string, TenantId: string, VariantId: st
     const First = await Tx.insert(ProcessedEvents).values({ EventId, Handler: "StockAlert.ClaimWave" }).onConflictDoNothing().returning({ EventId: ProcessedEvents.EventId })
     if (First.length === 0) return 0
     const Claimed = await Tx.execute<{ Id: string; ContactId: string; Channel: string }>(sql`
-      UPDATE "StockAlerts" SET "Status" = 'Notified', "NotifiedAt" = ${Now}
+      UPDATE "StockAlerts" SET "Status" = 'Notified', "NotifiedAt" = ${Now.toISOString()}::timestamptz
       WHERE "TenantId" = ${TenantId} AND "Id" IN (
         SELECT "Id" FROM "StockAlerts"
         WHERE "TenantId" = ${TenantId} AND "VariantId" = ${VariantId} AND "Status" = 'Waiting'

@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Eligibility on the server: an order line that is not the caller's in this tenant is `404` (`backend/auth/rbac.md`); the caller's own line whose vendor order is not `Delivered` (only paid or shipped) is `403 REVIEW_NOT_ALLOWED` (default code; keep the project's).
-- Unique `(OrderLineId)` on reviews: one review per purchased line; buying the same product twice allows two reviews, each tied to its line.
+- Unique `(TenantId, OrderLineId)` on reviews: one review per purchased line; buying the same product twice allows two reviews, each tied to its line.
 - `Rating` is an integer 1–5 with a `CHECK`; text 0–2,000 chars and title ≤ 120 validated at the edge; rendered as text, never HTML. Review creation is rate limited per user.
 - `Products.RatingSum` and `RatingCount` change only by relative updates in the review's transaction: insert `+r, +1`; edit `+(new−old), 0`; hide or delete `−r, −1`. Never recompute and overwrite from the app.
 - Display average = `RatingSum / RatingCount` rounded once for display (one decimal); stored values stay integers.
@@ -36,29 +36,29 @@
 
 - Ranking score uses a Bayesian average `(C × M + Sum) / (C + Count)` with platform mean `M` and weight `C`, so one 5-star review does not outrank 500 reviews at 4.8; display still shows the true average.
 - Fraud signals: many reviews from new accounts, same device or address, burst after a coupon; flagged reviews are excluded from the counters pending review.
-- Helpful votes: unique `(ReviewId, UserId)`, counter by relative update.
+- Helpful votes: unique `(TenantId, ReviewId, UserId)`, counter by relative update.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
 | Customer reviews a product whose order is `Shipped`, not `Delivered` | `403 REVIEW_NOT_ALLOWED`; allowed after delivery |
-| Same customer, same order line, second review | Unique `(OrderLineId)` → `409 ALREADY_REVIEWED` with the existing review id |
+| Same customer, same order line, second review | Unique `(TenantId, OrderLineId)` → `409 ALREADY_REVIEWED` with the existing review id |
 | Customer edits 5 stars to 2 | Counters: `RatingSum` −3, `RatingCount` unchanged; average updated in the same transaction |
 | Moderator hides a 1-star review | Counters −1 and −1; un-hiding adds them back once (guarded status update) |
 | Order refunded after the review | Review stays visible but loses "verified purchase" if the owner says so; counters unchanged unless it is hidden |
-| Customer deletes a review, then tries to review the same line again | Delete is a soft delete that keeps the row, so unique `(OrderLineId)` still holds: `409 ALREADY_REVIEWED`; if the owner allows re-review, the old row is restored and edited, never duplicated |
+| Customer deletes a review, then tries to review the same line again | Delete is a soft delete that keeps the row, so unique `(TenantId, OrderLineId)` still holds: `409 ALREADY_REVIEWED`; if the owner allows re-review, the old row is restored and edited, never duplicated |
 | Last review deleted, count reaches 0 | Average shown as "no ratings yet", never a division by zero or `NaN` |
 | Review text with an Egyptian phone number to move the sale off-platform | Held `Pending` by the pre-check; not counted until approved |
 | Old products whose counters were computed by a buggy job | One-off backfill from the rows, then the nightly check; mismatches alert, never silent overwrite in production |
 | Data at 100×: 1M reviews on a popular product, 2k product-page reads/s | Product page reads two counter columns; review list is keyset-paginated 20 at a time on partial index `(TenantId, ProductId, CreatedAt DESC, Id) WHERE "Status" = 'Published'`; never `COUNT(*)` or `AVG` per request |
-| Twice / parallel: double submit of the same review, or two moderators hide it at once | Unique `(OrderLineId)` stops the second insert; guarded `WHERE "Status" = 'Published'` makes the second hide a no-op, so counters move once |
+| Twice / parallel: double submit of the same review, or two moderators hide it at once | Unique `(TenantId, OrderLineId)` stops the second insert; guarded `WHERE "Status" = 'Published'` makes the second hide a no-op, so counters move once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function CreateReview(TenantId: string, UserId: string, OrderLineId: string, Rating: number, Text: string) {
-  if (!Number.isInteger(Rating) || Rating < 1 || Rating > 5) throw new AppError("INVALID_RATING", 400)
+  if (!Number.isInteger(Rating) || Rating < 1 || Rating > 5) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Rating", Code: "out_of_range" }])
   return db.transaction(async (Tx) => {
     const [Line] = await Tx.select({ ProductId: OrderLines.ProductId, Status: VendorOrders.Status })
       .from(OrderLines).innerJoin(VendorOrders, eq(VendorOrders.Id, OrderLines.VendorOrderId)).innerJoin(Orders, eq(Orders.Id, VendorOrders.OrderId))
@@ -67,7 +67,7 @@ export async function CreateReview(TenantId: string, UserId: string, OrderLineId
     if (Line.Status !== "Delivered") throw new AppError("REVIEW_NOT_ALLOWED", 403)
     const Status = NeedsModeration(Text) ? "Pending" : "Published"
     const [Review] = await Tx.insert(Reviews).values({ TenantId, UserId, OrderLineId, ProductId: Line.ProductId, Rating, Text, Status })
-      .onConflictDoNothing({ target: Reviews.OrderLineId }).returning()
+      .onConflictDoNothing({ target: [Reviews.TenantId, Reviews.OrderLineId] }).returning()
     if (!Review) throw new AppError("ALREADY_REVIEWED", 409)
     if (Status === "Published") await AdjustRating(Tx, TenantId, Line.ProductId, Rating, 1)
     return Review

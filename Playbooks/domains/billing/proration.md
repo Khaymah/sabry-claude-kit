@@ -45,7 +45,7 @@
 | Change while an invoice is unpaid | Refused or applied to the next invoice; never edits the open invoice |
 | Old subscription with no stored `PriceMinor` | Backfilled from the plan at its subscribe date before it can be prorated |
 | Remainder after rounding is one piastre | Stays on the charge line; credit and charge are rounded separately, not netted first |
-| Data at 100×: mass plan migration of 100k subscriptions | Batch job of 500 ids per page by keyset on `Id`, one short transaction per subscription, same formula; unique `(SubscriptionId, ChangeId)` makes a rerun insert nothing |
+| Data at 100×: mass plan migration of 100k subscriptions | Batch job of 500 ids per page by keyset on `Id`, one short transaction per subscription, same formula; unique `(TenantId, SubscriptionId, ChangeId)` makes a rerun insert nothing |
 | User posts another tenant's private plan id, or `Seats: 1e9` | `404 PLAN_NOT_FOUND` / `400` before the lock; no proration row |
 | Twice / parallel: user double-clicks "Upgrade" | Row lock plus idempotency key; the second call sees the new plan and returns the first result |
 
@@ -75,7 +75,7 @@ export async function ChangePlan(Tx: TTx, Sub: TSubscription, NewPlan: TPlan, At
 }
 ```
 
-The caller loads the subscription with `FOR UPDATE` filtered by `Id` and `TenantId`, loads `NewPlan` from the tenant's purchasable plans, and rejects a change whose `At` is outside the period. `ProrationLines` has a unique `(SubscriptionId, ChangeId)`, `ChangeId` being the request's idempotency key.
+The caller loads the subscription with `FOR UPDATE` filtered by `Id` and `TenantId`, loads `NewPlan` from the tenant's purchasable plans, and rejects a change whose `At` is outside the period. `ProrationLines` has a unique `(TenantId, SubscriptionId, ChangeId)`, `ChangeId` being the request's idempotency key.
 
 ## Verify
 

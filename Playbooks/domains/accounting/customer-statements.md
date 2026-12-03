@@ -29,7 +29,7 @@
 - Aging section as of `To` uses the receivables aging rules (`domains/accounting/accounts-receivable.md`); unallocated credit is its own column.
 - Cheques not yet cleared are listed in a separate section: under `OnClearance` they have not reduced the balance yet, under `OnReceipt` they already have and a bounce will raise it again.
 - Foreign-currency customers get one statement per currency from `TxnAmountMinor`; currencies are never added together.
-- Monthly run: `StatementRuns (Id, TenantId, PeriodKey)` unique per tenant and month, `Statements (Id, TenantId, RunId, CustomerId, Version, From, To, OpeningMinor, ClosingMinor, Currency, FileId, ContentHash, SentAt)` unique `(RunId, CustomerId, Currency, Version)`; customers with zero balance and no activity are skipped.
+- Monthly run: `StatementRuns (Id, TenantId, PeriodKey)` unique per tenant and month, `Statements (Id, TenantId, RunId, CustomerId, Version, From, To, OpeningMinor, ClosingMinor, Currency, FileId, ContentHash, SentAt)` unique `(TenantId, RunId, CustomerId, Currency, Version)`; customers with zero balance and no activity are skipped.
 - The PDF (Arabic RTL, `backend/files/pdf-generation.md`) is generated once and stored; resending sends the stored file through a signed, expiring link (`backend/files/signed-urls-storage.md`).
 - When a reopened period changes a sent statement's figures, the next view shows "superseded by version 2"; version 1 is kept.
 

@@ -30,7 +30,7 @@
 - A claim expires: no confirmation within the agreed window (default 48 h) moves the order to `Cancelled` through the state machine, and the customer is told; a later confirmation reopens only by an explicit staff action.
 - Customer sees the claim state (`Submitted`, `NeedsReview`, `Rejected`, `Confirmed`) without seeing other claims.
 - Gateway wallet payments: wallet number and the prompt on the customer's phone are the gateway's job; we never store the PIN or OTP. The result arrives as a callback and is applied by the same transition code as cards (`gateway-checkout.md`).
-- Amount mismatch outcomes are explicit per case. Manual transfer claims: any difference is `NeedsReview`, never paid. Gateway wallet callbacks: underpaid keeps the order `PendingPayment` with a visible remainder; overpaid confirms the order and records `ExcessMinor` for refund (`gateway-refunds-voids.md`).
+- Amount mismatch outcomes are explicit per case. Manual transfer claims: any difference is `NeedsReview`, never paid. Gateway wallet callbacks: underpaid keeps the order `Pending` with a visible remainder; overpaid confirms the order and records `ExcessMinor` for refund (`gateway-refunds-voids.md`).
 
 ### Advanced — adds
 
@@ -86,11 +86,11 @@ export async function ConfirmClaim(ClaimId: string, Staff: AuthUser, Input: Conf
 }
 ```
 
-`ChangeStatus` throws `INVALID_TRANSITION` when the order is no longer `PendingPayment` (for example cancelled); the transaction rolls back, the claim keeps its previous status for staff to move to refund, and money on a closed order is never confirmed silently. A duplicate `BankReference` raises the unique violation inside the transaction; map it to `409 DUPLICATE_BANK_REFERENCE`.
+`ChangeStatus` throws `INVALID_TRANSITION` when the order is no longer `Pending` (for example cancelled); the transaction rolls back, the claim keeps its previous status for staff to move to refund, and money on a closed order is never confirmed silently. A duplicate `BankReference` raises the unique violation inside the transaction; map it to `409 DUPLICATE_BANK_REFERENCE`.
 
 ## Verify
 
-- [ ] `[M]` Uploading a receipt leaves the order `PendingPayment`.
+- [ ] `[M]` Uploading a receipt leaves the order `Pending`.
 - [ ] `[M]` A user without the confirm permission gets `403`; with it, `ConfirmedBy` and `ConfirmedAt` are stored.
 - [ ] `[M]` Confirming with an amount that differs from the order does not mark it paid.
 - [ ] `[S]` The same file on another order is flagged; the same `BankReference` twice is `409`.

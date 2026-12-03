@@ -17,6 +17,7 @@
 ### Minimum — always, never cut
 
 - `LedgerAccounts (Id, TenantId, Kind, Currency, OwnerId)` with `Kind` in `CustomerWallet`, `MerchantWallet`, `GatewayClearing`, `BankSafeguard`, `PayoutClearing`, `FeeRevenue`, `FeeExpense`, `Suspense`, `OpeningBalance`; unique `(TenantId, Kind, Currency, OwnerId) NULLS NOT DISTINCT`, so each system account (no owner) exists once.
+- Domain playbooks add kinds; this is the one list (a new kind is added here first): escrow and marketplaces `Escrow`, `CampaignEscrow`, `CircleEscrow`, `CircleBonusExpense`, `GuaranteeFund`, `MemberReceivable`, `PartnerPrefund`; agents and billers `AgentWallet`, `OfficerCash`, `BranchCash`, `CommissionIncome`, `CommissionExpense`, `BillerClearing`, `AggregatorReceivable`; lending and insurance `LoanReceivable`, `InterestIncome`, `LoanLossAllowance`, `Recoveries`, `InsurancePayable`, `InsuranceReceivable`; cards and merchants `CardSettlement`, `CardholderReceivable`, `MerchantPending`, `MerchantReserve`, `MerchantCashbackReceivable`, `CashbackPending`, `CashbackExpense`; tax and FX `VatPayable`, `FxPosition`, `FxGainLoss`; client trust money (`domains/legal/client-trust-accounts.md`) `TrustBank`, `ClientTrust`, `TrustUnallocated`, `FirmOperatingBank`, `AccountsReceivable`.
 - `Journals (Id, TenantId, Kind, ReferenceType, ReferenceId, BusinessDate)` unique `(TenantId, ReferenceType, ReferenceId, Kind)`; `Postings (Id, JournalId, AccountId, AmountMinor, Currency, CreatedAt)`. A replayed event hits the unique key and posts nothing.
 - Sign convention, written once: positive is debit, negative is credit. A liability's displayed balance is the negated sum, in one function.
 - Balance is enforced twice: the posting function rejects an unbalanced set before inserting, and a `DEFERRABLE INITIALLY DEFERRED` constraint trigger rejects the commit if any journal's postings do not sum to zero per currency.
@@ -89,6 +90,39 @@ REVOKE UPDATE, DELETE ON "Journals", "Postings" FROM app_role;
 ```
 
 A `null` return means the journal already exists (replay); the caller skips the cached balance update too.
+
+The shared wallet helpers, defined once here and called by the other fintech playbooks (`agent-cash-in-out.md`, `bill-payments.md`, `microfinance-loans.md`, `crowdfunding.md`, `savings-groups-gameya.md`, `payouts.md`):
+
+```ts
+export async function AccountOf(Tx: TTx, TenantId: string, Kind: string, Currency: string, OwnerId: string | null = null) {
+  const [Row] = await Tx.select({ Id: LedgerAccounts.Id }).from(LedgerAccounts).where(and(eq(LedgerAccounts.TenantId, TenantId), eq(LedgerAccounts.Kind, Kind),
+    eq(LedgerAccounts.Currency, Currency), OwnerId === null ? isNull(LedgerAccounts.OwnerId) : eq(LedgerAccounts.OwnerId, OwnerId)))
+  if (!Row) throw new AppError("LEDGER_ACCOUNT_NOT_FOUND", 404)
+  return Row.Id
+}
+
+async function MoveWallet(Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Delta: bigint, ReferenceType: string, ReferenceId: string) {
+  if (Delta === 0n) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Amount", Code: "out_of_range" }])
+  const Mine = and(eq(Wallets.TenantId, TenantId), eq(Wallets.OwnerId, OwnerId), eq(Wallets.Currency, Currency))
+  const [Row] = await Tx.update(Wallets).set({ Balance: sql`${Wallets.Balance} + ${Delta}` })
+    .where(and(Mine, Delta < 0n ? and(eq(Wallets.Status, "Active"), sql`${Wallets.Balance} - ${Wallets.Held} >= ${-Delta}`) : ne(Wallets.Status, "Closed")))
+    .returning({ Id: Wallets.Id, Balance: Wallets.Balance })
+  if (!Row) {
+    const [Exists] = await Tx.select({ Id: Wallets.Id }).from(Wallets).where(Mine)
+    throw Exists ? new AppError(Delta < 0n ? "INSUFFICIENT_FUNDS" : "WALLET_CLOSED", 409) : new AppError("WALLET_NOT_FOUND", 404)
+  }
+  await Tx.insert(LedgerEntries).values({ TenantId, WalletId: Row.Id, Kind: "Movement", Amount: Delta, BalanceAfter: Row.Balance,
+    IdempotencyKey: `${ReferenceType}:${ReferenceId}:${Delta < 0n ? "out" : "in"}`, ReferenceType, ReferenceId })
+  return Row
+}
+
+export const DebitWallet = (Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Amount: bigint, ReferenceType: string, ReferenceId: string) =>
+  MoveWallet(Tx, TenantId, OwnerId, Currency, Amount > 0n ? -Amount : 0n, ReferenceType, ReferenceId)
+export const CreditWallet = (Tx: TTx, TenantId: string, OwnerId: string, Currency: string, Amount: bigint, ReferenceType: string, ReferenceId: string) =>
+  MoveWallet(Tx, TenantId, OwnerId, Currency, Amount > 0n ? Amount : 0n, ReferenceType, ReferenceId)
+```
+
+Wallets are found by owner (`domains/fintech/wallets.md`: one per `(TenantId, OwnerId, Currency)`), so a caller can never debit a wallet id it does not own; an agent's float wallet is owned by its `Agents.Id`. The entry key `<ReferenceType>:<ReferenceId>:out|in` is unique per wallet, so a replayed reference cannot move money twice.
 
 ## Verify
 

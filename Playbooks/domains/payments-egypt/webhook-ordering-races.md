@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Transitions are a table in code, one entry per target state with its allowed source states; every write is `UPDATE … WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" IN (<sources>) RETURNING`. No read-then-write.
-- Ladder for `PaymentAttempts`: `Pending` → `Paid`; `Pending` → `Failed` or `Expired`; `Failed`/`Expired`/`CreateFailed` → `Paid` (a verified success always wins, including a late one on an attempt given up after a failover, `multi-gateway-routing.md`); `Paid` never goes back. Refund, void and dispute effects live in their own rows (`Refunds`, `Chargebacks`), never as a status that hides `Paid`.
+- Ladder for `PaymentAttempts` (statuses: `domains/payments-egypt/gateway-checkout.md`): `Pending`/`Submitted` → `Paid`; `Pending`/`Submitted` → `Failed`; `Pending` → `Expired`; `Failed`/`Expired`/`CreateFailed` → `Paid` (a verified success always wins, including a late one on an attempt given up after a failover, `multi-gateway-routing.md`); `Paid` never goes back. Refund, void and dispute effects live in their own rows (`Refunds`, `Chargebacks`), never as a status that hides `Paid`.
 - Events for one attempt are applied one at a time: the job locks the attempt row (`FOR UPDATE`) before deciding (`domains/payments-egypt/gateway-checkout.md` `ApplyPaymentResult`).
 - An event for a record we do not have yet (callback before our commit, refund before the payment event) is retried with backoff, never dropped and never applied to "something close".
 - Amounts and currency are compared with our row before any money state changes; a mismatch is flagged, not applied (`backend/data/money.md`).
@@ -58,8 +58,8 @@
 
 ```ts
 const AllowedFrom: Record<string, string[]> = {
-  Paid: ["Pending", "Failed", "Expired", "CreateFailed"],
-  Failed: ["Pending"],
+  Paid: ["Pending", "Submitted", "Failed", "Expired", "CreateFailed"],
+  Failed: ["Pending", "Submitted"],
   Expired: ["Pending"],
 }
 
