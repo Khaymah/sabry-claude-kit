@@ -85,7 +85,7 @@ export async function GenerateClassCards(Ctx: TCtx, TermId: string, ClassId: str
 }
 ```
 
-The insert was run on PostgreSQL 16: a student with a released version 1 gets draft version 2 holding course version 2 (the latest), and `TotalPct` stays the published `numeric`, never a float. Rank, names and comments are added to `Data` by the release step in the same pattern. Typechecked against drizzle-orm 0.45.
+The insert was run on PostgreSQL 16: a student with a released version 1 gets draft version 2 holding course version 2 (the latest), and `TotalPct` stays the published `numeric`, never a float. `TermAttendance` is a view over `Attendance` and held `Sessions` per student and term, using the term formula of `domains/education/attendance.md` (no second formula). Rank, names and comments are added to `Data` by the release step in the same pattern. Typechecked against drizzle-orm 0.45.
 
 Other stacks: the same snapshot in one set-based statement; never assemble cards by querying per student and per course.
 

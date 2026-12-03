@@ -28,7 +28,7 @@
 - Drip: a lesson opens on `ReleaseOn` or on the Cairo date of `EnrolledAt` + `ReleaseAfterDays`, compared with today's Cairo date (`backend/data/time-zones.md`). A locked lesson returns `409 LESSON_LOCKED` with `UnlocksOn`; its media URL is never signed.
 - Watched time is credited by the server: each heartbeat adds `LEAST(DeltaSeconds, 2 × seconds since LastBeatAt)` (2 = the highest playback speed allowed), capped at the duration; seeking to the end moves `MaxPositionSeconds` but credits nothing.
 - A video lesson completes when `WatchedSeconds ≥ 90%` of `DurationSeconds` (default); text and file lessons complete on an explicit "done" call; quiz lessons when the attempt passes (`domains/education/exams-online.md`). `CompletedAt` is set once with `COALESCE` and never cleared.
-- Course completion: when a lesson completes, one conditional `UPDATE "Enrollments" SET "CompletedAt" = now() WHERE "CompletedAt" IS NULL AND NOT EXISTS (required published lesson without completed progress)`; a row back enqueues the certificate job with `DedupeKey` `Cert:<EnrollmentId>` (`domains/education/certificates.md`).
+- Course completion: when a lesson completes, lock the enrollment row (`FOR UPDATE`), then one conditional `UPDATE "Enrollments" SET "CompletedAt" = now() WHERE "CompletedAt" IS NULL AND NOT EXISTS (required published lesson without completed progress)`; a row back enqueues the certificate job with `DedupeKey` `Cert:<EnrollmentId>` (`domains/education/certificates.md`).
 - Content edits after launch: replacing a lesson's video keeps its `LessonId` and progress; removing a lesson sets `Archived`, never deletes rows with progress. Adding a required lesson does not revoke anyone's course `CompletedAt`; the percentage shown uses current required lessons, capped at 100.
 - Preview lessons (`IsPreview`) are readable without enrollment, rate-limited per IP, and still served through signed URLs.
 
@@ -44,7 +44,7 @@
 |---|---|
 | Student drags the player to the last second of a 40-minute lesson | `MaxPositionSeconds` = 2,400, `WatchedSeconds` unchanged, lesson not complete |
 | Student watches at 2× speed | Credited up to twice the real elapsed time, so a 40-minute lesson completes after about 18 real minutes (90%) |
-| Lesson with `ReleaseAfterDays = 7`, enrolled 2026-10-01 23:30 Cairo (21:30 UTC) | Opens on 2026-10-08 Cairo date; on 2026-10-07 the lesson returns `409 LESSON_LOCKED` with `UnlocksOn: "2026-10-08"` |
+| Lesson with `ReleaseAfterDays = 7`, enrolled 2026-10-01 23:30 Cairo (20:30 UTC, summer time) | Opens on 2026-10-08 Cairo date; on 2026-10-07 the lesson returns `409 LESSON_LOCKED` with `UnlocksOn: "2026-10-08"` |
 | Teacher adds a required lesson after 200 students completed the course | Their `CompletedAt` and certificates stay; their percentage shows 100%; the new lesson shows as new |
 | Teacher replaces a 20-minute video with a 30-minute one | `DurationSeconds` on progress rows updates on the next heartbeat; lessons already completed stay completed |
 | Enrollment dropped or refunded mid-course | Next lesson read and heartbeat return `404`; progress rows are kept for reports and for re-enrollment |
@@ -52,7 +52,7 @@
 | Old completions imported from a previous platform | Inserted with `CompletedAt` from the import and `WatchedSeconds = DurationSeconds`; never recomputed by the heartbeat rule |
 | Data at 100×: 20,000 students watching at 20:00, heartbeat every 30 s (about 700 writes/s) | One upsert per beat by the unique `(EnrollmentId, LessonId)`, no reads first; course percentage read from progress counts only on page load; completion check runs only when a lesson's `CompletedAt` was just set |
 | Twice / parallel: the same lesson open in two tabs, both sending heartbeats | Each beat is credited at most twice the time since the previous beat of either tab, so the total never exceeds two times real time; one row |
-| Twice / parallel: the last required lesson completes in two requests at once | Both run the conditional completion update; one gets a row and enqueues the certificate job; the other gets none |
+| Twice / parallel: the last two required lessons complete in two requests at once | Each locks the enrollment row before the completion check, so the second check sees the first lesson committed: exactly one request stamps `CompletedAt` and enqueues the certificate. Without the lock both checks miss the other's lesson and the course never completes (reproduced on PostgreSQL 16) |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -81,6 +81,7 @@ export async function LessonHeartbeat(Ctx: TCtx, LessonId: string, PositionSecon
     if (!Rows.length) throw await NoLessonAccess(Ctx, LessonId)
     const [P] = Rows
     if (!P.JustCompleted) return { Completed: false }
+    await Tx.execute(sql`SELECT 1 FROM "Enrollments" WHERE "TenantId" = ${Ctx.TenantId} AND "Id" = ${P.EnrollmentId} FOR UPDATE`)
     const Done = await Tx.execute<{ Id: string }>(sql`
       UPDATE "Enrollments" E SET "CompletedAt" = now()
       WHERE E."TenantId" = ${Ctx.TenantId} AND E."Id" = ${P.EnrollmentId} AND E."CompletedAt" IS NULL
@@ -95,7 +96,7 @@ export async function LessonHeartbeat(Ctx: TCtx, LessonId: string, PositionSecon
 }
 ```
 
-`NoLessonAccess` re-reads with the same joins minus the release condition and returns `409 LESSON_LOCKED` with `UnlocksOn` when only the date blocks it, else `404 NOT_FOUND`. `now()` is the transaction start, so `"CompletedAt" = now()` is true only for the row this statement just completed. Typechecked against drizzle-orm 0.45 (postgres-js driver); both statements were run on PostgreSQL 16 (a 20 s gap with `Delta = 60` credits 40 s).
+`NoLessonAccess` re-reads with the same joins minus the release condition and returns `409 LESSON_LOCKED` with `UnlocksOn` when only the date blocks it, else `404 NOT_FOUND`. `now()` is the transaction start, so `"CompletedAt" = now()` is true only for the row this statement just completed. Typechecked against drizzle-orm 0.45 (postgres-js driver); both statements were run on PostgreSQL 16 (a 20 s gap with `Delta = 60` credits 40 s; two last lessons completing at once give one course completion only with the `FOR UPDATE`).
 
 Other stacks: the same single upsert with the credit cap in SQL; never trust a "completed" flag or a watched total sent by the client.
 
@@ -105,7 +106,7 @@ Other stacks: the same single upsert with the credit cap in SQL; never trust a "
 - [ ] `[S]` Seeking to the end without watching leaves the lesson incomplete.
 - [ ] `[S]` Two tabs sending heartbeats for 10 real minutes credit at most 20 minutes.
 - [ ] `[S]` A drip lesson's media URL is not signed before its Cairo release date.
-- [ ] `[S]` Completing the last required lesson twice in parallel enqueues one certificate job.
+- [ ] `[S]` Completing the last two required lessons in parallel stamps the course once and enqueues one certificate job.
 - [ ] `[A]` An offline download licence is refused after the enrollment is dropped.
 
 ## Pitfalls

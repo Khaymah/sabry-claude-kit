@@ -19,7 +19,7 @@
 - An instructor reads only their own ledger, statements, payouts and course sales (`VendorId` from the session, with `TenantId`); another instructor's id or another platform tenant's is `404`.
 - Instructors never receive buyer identities from sales: a sale row shows course, date, amount, channel and coupon, not the student's name, email or phone (buyers are often minors). Their student list for teaching shows display names only, and contact goes through platform messaging.
 - Money in integer piasters (`backend/data/money.md`); the split is computed once at purchase and stored on the order line (`CommissionBaseMinor`, `InstructorShareBps`, `ShareRuleId`, `Channel`); later rule or price changes never touch it (`domains/marketplace/commissions.md`).
-- Ledger entries are unique on `(TenantId, VendorId, ReferenceType, ReferenceId, Kind)`: `VendorId` is in the key because co-instructors each get an entry for the same line. A replayed payment event writes nothing new.
+- Ledger entries are unique on `(TenantId, VendorId, ReferenceType, ReferenceId, Kind)`: `VendorId` is in the key because co-instructors each get an entry for the same line, so this replaces the narrower `(TenantId, ReferenceType, ReferenceId, Kind)` index of `domains/marketplace/vendor-payouts.md` in a migration (with the old index the second co-instructor's row conflicts, and `ON CONFLICT` on the new target fails until the index exists). A replayed payment event writes nothing new.
 - Before the first payout the instructor passes KYC (`domains/fintech/kyc-onboarding.md`) and the payout account is in their own name.
 
 ### Standard — adds
@@ -77,7 +77,7 @@ export async function RecordCourseSale(Tx: TTx, TenantId: string, Line: { Id: st
 }
 ```
 
-The pending balance cache is updated from the rows actually inserted, in the same transaction, as in `domains/marketplace/vendor-payouts.md`. Shares come from `CourseShares` valid on the sale date, ordered by `Position`. Typechecked against drizzle-orm 0.45, and `SplitCourseLine` was run under Bun on the rows above (48,403 / 1,497; 6,001 / 4,000).
+Entries here are net (`Sale` = the instructor's part); a project that already writes `Sale` (+ base) and `Commission` (−) pairs per `domains/marketplace/vendor-payouts.md` keeps that pair per part instead. The pending balance cache is updated from the rows actually inserted, in the same transaction, as in `domains/marketplace/vendor-payouts.md`. Shares come from `CourseShares` valid on the sale date, ordered by `Position`. Typechecked against drizzle-orm 0.45, and `SplitCourseLine` was run under Bun on the rows above (48,403 / 1,497; 6,001 / 4,000).
 
 Other stacks: the same integer split and unique ledger key; never store only a percentage and recompute earnings at payout time.
 

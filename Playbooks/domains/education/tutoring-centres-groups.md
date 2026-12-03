@@ -51,7 +51,7 @@
 | Teacher cancels Saturday's session after 12 students paid at the desk | Paid charges become credit lines; open ones `Void`; attendance rows kept, excluded from rates |
 | Teacher A requests the roster of teacher B's group, or a student id from another centre | `404 NOT_FOUND`; group lookups carry `TenantId` and `TeacherId = self` for teachers |
 | Students imported from a notebook with only a phone | Created with codes; duplicates by phone and `NameKeyV2` listed for the desk to merge (`backend/data/record-merge-dedup.md`), never merged automatically |
-| Data at 100×: 1,500 students entering a lecture hall in 15 minutes through 4 desks (about 2 scans/s) | Each scan: one indexed lookup by `(TenantId, Code)`, a row lock on that student, one insert and one upsert; the hall counter is a conditional increment on the session row; no roster scan per request |
+| Data at 100×: 1,500 students entering a lecture hall in 15 minutes through 4 desks (about 2 scans/s) | Each scan: one indexed lookup by `(TenantId, Code)`, a row lock on that student, one charge insert, one subscription update and one attendance upsert; the group's seat limit was enforced at enrollment, so the door takes no group-wide lock; no roster scan per request |
 | Twice / parallel: the desk retries a check-in after a timeout with cash collected | The charge unique key returns the existing row; the payment carries an idempotency key from the desk, so the cash is recorded once |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -85,7 +85,7 @@ export async function CheckIn(Ctx: TCtx, SessionId: string, Code: string, PaidNo
         .where(and(eq(SessionCharges.TenantId, Ctx.TenantId), eq(SessionCharges.StudentId, St.Id), eq(SessionCharges.Status, "Open")))
       if (BigInt(Owed.Minor) > MaxDebtMinor) throw new AppError("PAYMENT_REQUIRED", 402, { OwedMinor: Owed.Minor })
     }
-    await Tx.insert(Attendance).values({ TenantId: Ctx.TenantId, SessionId, StudentId: St.Id, Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now, SessionDate: S.SessionDate })
+    await Tx.insert(Attendance).values({ TenantId: Ctx.TenantId, SessionId, StudentId: St.Id, Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now })
       .onConflictDoUpdate({ target: [Attendance.SessionId, Attendance.StudentId], set: { Status: "Present", MarkedBy: Ctx.UserId, MarkedAt: Ctx.Now } })
     return { Duplicate: false, ChargeId: Charge.Id, Covered: Boolean(Covered) }
   })

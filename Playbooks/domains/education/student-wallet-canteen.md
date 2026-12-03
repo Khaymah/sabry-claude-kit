@@ -79,9 +79,9 @@ export async function CanteenSale(Ctx: TCtx, Sale: { Id: string; CardToken: stri
     if (Blocked) throw new AppError("ITEM_BLOCKED", 409)
     const Price = new Map(Items.map((I) => [I.Id, I.PriceMinor]))
     const TotalMinor = Sale.Lines.reduce((Sum, L) => Sum + Price.get(L.ItemId)! * BigInt(L.Quantity), 0n)
-    const { Start, End } = DayBounds(LocalDate(Ctx.Now, Ctx.Zone), Ctx.Zone)
+    const { Start, End } = DayBounds(LocalToday(Ctx.Zone), Ctx.Zone)
     const [Today] = await Tx.select({ Minor: sql<string>`coalesce(-sum(${LedgerEntries.Amount}), 0)` }).from(LedgerEntries)
-      .where(and(eq(LedgerEntries.TenantId, Ctx.TenantId), eq(LedgerEntries.WalletId, W.Id), eq(LedgerEntries.Kind, "CanteenSale"), gte(LedgerEntries.CreatedAt, Start), lt(LedgerEntries.CreatedAt, End)))
+      .where(and(eq(LedgerEntries.TenantId, Ctx.TenantId), eq(LedgerEntries.WalletId, W.Id), inArray(LedgerEntries.Kind, ["CanteenSale", "CanteenVoid"]), gte(LedgerEntries.CreatedAt, Start), lt(LedgerEntries.CreatedAt, End)))
     if (BigInt(Today.Minor) + TotalMinor > W.DailyLimitMinor) throw new AppError("DAILY_LIMIT_REACHED", 409)
     const [Debited] = await Tx.update(Wallets).set({ Balance: sql`${Wallets.Balance} - ${TotalMinor}` })
       .where(and(eq(Wallets.TenantId, Ctx.TenantId), eq(Wallets.Id, W.Id), sql`${Wallets.Balance} - ${Wallets.Held} >= ${TotalMinor}`))
@@ -95,7 +95,7 @@ export async function CanteenSale(Ctx: TCtx, Sale: { Id: string; CardToken: stri
 }
 ```
 
-The wallet lock comes before the "already done" check, so a retried sale waits for the first and then returns it. The day total sums sale entries only; a void is a separate `CanteenVoid` credit referencing the sale, subtracted from the day total in the same query in production code. `inArray` handles the empty category list. Typechecked against drizzle-orm 0.45.
+The wallet lock comes before the "already done" check, so a retried sale waits for the first and then returns it. The day total nets sale debits against `CanteenVoid` credits (a void is a separate credit entry referencing the sale), so a voided sale frees its share of the limit while top-ups never raise it. `DayBounds` is from `backend/data/time-zones.md`, `LocalToday` from `backend/data/working-days-holidays-calendar.md`; `Kind` on `LedgerEntries` is this file's addition to the `domains/fintech/wallets.md` table. `inArray` handles the empty category list. Typechecked against drizzle-orm 0.45.
 
 Other stacks: the same lock order (card, wallet, sale id) and conditional debit; never compute "can afford" in the POS.
 

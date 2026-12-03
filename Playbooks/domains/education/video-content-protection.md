@@ -26,7 +26,7 @@
 
 - `PlaybackSessions(UserId, VideoId, DeviceId, Status: Active | Revoked | Ended, StartedAt, LastSeenAt)` with partial unique `(TenantId, UserId) WHERE "Status" = 'Active'`; starting playback revokes the user's other active session in the same transaction (default: newest wins; the owner may choose "refuse the second" → `409 TOO_MANY_STREAMS`). The old player gets 409 on its next key request or heartbeat and shows "playing on another device".
 - Devices: `UserDevices(UserId, DeviceId, Name, Status)` at most 2 active per student (default); a third → `409 DEVICE_LIMIT_REACHED`. Support resets devices with a reason, audited, at most a few times a year per student.
-- Heartbeat every 60 seconds updates `LastSeenAt`; a session silent for 3 minutes is `Ended` by the key endpoint's check, not by a job.
+- Heartbeat every 60 seconds updates `LastSeenAt` of an `Active` session and returns a fresh playback token (the token lives 5 minutes); a session silent for 3 minutes is `Ended` by the key endpoint's check, not by a job.
 - Sharing signals: many distinct devices, networks or cities per account per day are flagged for review; never an automatic ban, which hits families sharing one home connection.
 - Leak handling: a leaked copy's watermark code maps to the account; playback sessions for that video are the evidence; suspension follows the platform's terms, by a person.
 - Rate limit the key endpoint per playback session (`backend/reliability/rate-limit.md`); a download tool that replays requests runs out of tokens and sessions.
@@ -83,7 +83,7 @@ App.get("/media/keys/:VideoId/:KeyNo", async (C) => {
 })
 ```
 
-`StartPlayback` runs inside the transaction that has already checked the enrollment through the lesson (`domains/education/lms-courses-lessons.md`); a `23505` from the partial unique index is retried once. The playlist is generated per session with key URIs pointing at this route, and the player (hls.js `xhrSetup`, or the native app's loader) adds the token header; for Safari's native HLS, which cannot add headers, use DRM or the session cookie on a key subdomain. Typechecked against drizzle-orm 0.45 and hono 4.
+`StartPlayback` runs inside the transaction that has already checked the enrollment through the lesson (`domains/education/lms-courses-lessons.md`); a `23505` from the partial unique index (on `err.cause.code` with drizzle-orm 0.44+) retries that whole transaction once, which then revokes the winner's session. The playlist is generated per session with key URIs pointing at this route, and the player (hls.js `xhrSetup`, or the native app's loader) adds the token header; for Safari's native HLS, which cannot add headers, use DRM or the session cookie on a key subdomain. Typechecked against drizzle-orm 0.45 and hono 4.
 
 Other stacks: a hosted video platform with signed playback and DRM can replace all of this; keep the enrollment check and the one-active-session rule on our side.
 

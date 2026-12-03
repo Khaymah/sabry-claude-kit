@@ -47,7 +47,7 @@
 | Same student joins on phone and laptop at once | Overlapping intervals are merged, not added |
 | Join and leave webhook delivered twice, or after the job ran | Second copy ignored by `ProcessedWebhooks`; a late event re-runs the job, which updates only `Auto` attendance rows |
 | Teacher marked a student present who joined by phone audio under another name | The manual mark stays; the job never overwrites `Source = 'Manual'` |
-| A leave event earlier than `StartsAt` (joined at 15:45, left at 15:55) | Filtered out before building ranges, so no inverted range error and no minutes credited |
+| A leave event earlier than `StartsAt` (joined 15:45, left 15:55), or a leave timestamped before its join (clock skew, reordered events) | Filtered out before building ranges, so no minutes credited and no `range lower bound must be less than or equal to range upper bound` error failing the whole session's attendance |
 | Student requests the join route or a recording for another class's session, or another school's session id | `404 NOT_FOUND`; nothing about the session is revealed |
 | Data at 100×: 3,000 students in one session, most clicking join in the first 2 minutes | Registrant links were created by the job in advance; each join is one indexed read on `(SessionId, StudentId)` plus a redirect; no provider call on the click path |
 | Twice / parallel: the registration job retried while it was half done | Unique `(SessionId, StudentId)` on registrants; already registered students are skipped, so no duplicate registrant at the provider |
@@ -83,13 +83,13 @@ export function AttendedMinutes(Tx: TTx, TenantId: string, SessionId: string) {
       SELECT P."StudentId", unnest(range_agg(tstzrange(GREATEST(P."JoinedAt", S."StartsAt"), LEAST(coalesce(P."LeftAt", S."EndsAt"), S."EndsAt")))) AS R
       FROM "MeetingParticipation" P JOIN "Sessions" S ON S."TenantId" = P."TenantId" AND S."Id" = P."SessionId"
       WHERE P."TenantId" = ${TenantId} AND P."SessionId" = ${SessionId}
-        AND P."JoinedAt" < S."EndsAt" AND coalesce(P."LeftAt", S."EndsAt") > S."StartsAt"
+        AND P."JoinedAt" < S."EndsAt" AND coalesce(P."LeftAt", S."EndsAt") > S."StartsAt" AND (P."LeftAt" IS NULL OR P."LeftAt" > P."JoinedAt")
       GROUP BY P."StudentId") M
     GROUP BY M."StudentId"`)
 }
 ```
 
-`range_agg` (PostgreSQL 14+) merges overlapping intervals, so two devices or a reconnect overlap count once; the query was run on PostgreSQL 16 (16:00–16:30 plus 16:10–16:30 plus 16:50–open gives 40 minutes). The job then upserts `Attendance` with `WHERE "Attendance"."Source" = 'Auto'` in the conflict clause. Typechecked against drizzle-orm 0.45 and hono 4.
+`range_agg` (PostgreSQL 14+) merges overlapping intervals, so two devices or a reconnect overlap count once; the query was run on PostgreSQL 16 (16:00–16:30 plus 16:10–16:30 plus 16:50–open gives 40 minutes; the three-drop row gives 53; without the `LeftAt > JoinedAt` filter one inverted row fails the whole query). Enrolled students missing from the result are `Absent`. The job then upserts `Attendance` with `WHERE "Attendance"."Source" = 'Auto'` in the conflict clause. Typechecked against drizzle-orm 0.45 and hono 4.
 
 Other stacks: the same union of intervals in SQL, or merge sorted intervals in code; never sum raw join durations.
 

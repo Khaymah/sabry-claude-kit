@@ -24,9 +24,9 @@
 
 ### Standard — adds
 
-- Age eligibility from `AgeRules(AcademicYearId, GradeId, CutoffDate, MinAgeMonths, MaxAgeMonths)` as dated rows (example only, confirm with the owner: KG1 = at least 4 years on 1 October of the school year, Primary 1 = 6 years); age is whole calendar months between `BirthDate` and `CutoffDate`. Ineligible → `409 AGE_NOT_ELIGIBLE` with the cutoff; an override needs `Admissions.Override` and a reason, audited.
+- Age eligibility from `AgeRules(AcademicYearId, GradeId, CutoffDate, MinAgeMonths, MaxAgeMonths)` as dated rows per academic year (example values only, never constants: KG1 = at least 4 years on 1 October of the school year, Primary 1 = 6 years; the owner confirms each year's values against the current Ministry of Education decree with their lawyer); age is whole calendar months between `BirthDate` and `CutoffDate`. Ineligible → `409 AGE_NOT_ELIGIBLE` with the cutoff; an override needs `Admissions.Override` and a reason, audited.
 - Application number `APP-<year>-<seq>` from `NextNumber`, taken last in the submit transaction (`backend/data/ids-and-numbers.md`); the form itself is a draft (`backend/workflows/drafts-autosave.md`).
-- Documents (birth certificate, guardians' IDs, photo, vaccination card) are private uploads with signed URLs; applications ending `Rejected`, `Withdrawn`, `Declined` or `OfferExpired` have their documents deleted after the retention period (default 12 months, confirm with the owner).
+- Documents (birth certificate, guardians' IDs, photo, vaccination card) are private uploads with signed URLs; applications ending `Rejected`, `Withdrawn`, `Declined` or `OfferExpired` have their documents deleted after the retention period (default 12 months; minors' personal data, so the period is confirmed with the owner's lawyer, `security/personal-data.md`).
 - Seats: `AdmissionSeats(AcademicYearId, GradeId, Capacity, Taken)`; an offer is `UPDATE … SET "Taken" = "Taken" + 1 WHERE "Taken" < "Capacity"` in the transaction that sets `Offered`; no row → `409 NO_SEATS` and the application may be `Waitlisted`. Decline, expiry and withdrawal before enrollment decrement in the same transaction and offer the seat to the next waitlisted applicant, as in `domains/education/enrollment.md`.
 - Offer expiry (default 7 days, `OfferExpiresAt`) is enforced in the accept condition (`Offered → Accepted`), and the deposit's payment reference expires at the same instant; the expiry job moves unpaid `Offered` and `Accepted` rows to `OfferExpired` with a conditional update and frees the seat. A deposit that arrives after expiry takes a seat again if one is free, else it is refunded (`domains/billing/refunds.md`).
 - Conversion on a confirmed deposit: one transaction moves `Accepted → Enrolled` conditionally, creates `Students`, an `Active` `GuardianLinks` row verified by the reviewing staff member (`domains/education/parent-portal.md`), points the deposit payment at the new student, and enqueues fee schedule generation with `DedupeKey`.
@@ -68,7 +68,7 @@ export async function EnrollApplicant(TenantId: string, ApplicationId: string, P
       throw new AppError("INVALID_TRANSITION", 409, { Status: Cur.Status })
     }
     const [S] = await Tx.insert(Students).values({ TenantId, Code: await StudentCode(Tx, TenantId), FullName: A.ChildNameAr, FamilyId: A.FamilyId, Status: "Active", GradeId: A.GradeId }).returning({ Id: Students.Id })
-    await Tx.insert(GuardianLinks).values({ TenantId, GuardianUserId: A.GuardianUserId, StudentId: S.Id, Status: "Active", CanViewGrades: true, CanViewAttendance: true, CanPayFees: true, CanReceiveNotifications: true })
+    await Tx.insert(GuardianLinks).values({ TenantId, GuardianUserId: A.GuardianUserId, StudentId: S.Id, Relation: A.GuardianRelation, Status: "Active", VerifiedBy: A.ReviewedBy, CanViewGrades: true, CanViewAttendance: true, CanPayFees: true, CanReceiveNotifications: true })
     await Tx.update(Applications).set({ StudentId: S.Id }).where(and(eq(Applications.TenantId, TenantId), eq(Applications.Id, A.Id)))
     const Moved = await Tx.update(Payments).set({ StudentId: S.Id })
       .where(and(eq(Payments.TenantId, TenantId), eq(Payments.Id, PaymentId), eq(Payments.ApplicationId, A.Id), isNull(Payments.StudentId)))
@@ -80,7 +80,7 @@ export async function EnrollApplicant(TenantId: string, ApplicationId: string, P
 }
 ```
 
-The caller already compared the provider's amount and currency with the deposit due (`backend/data/money.md`) before calling this. `Applications.StudentId` is unique, so even a bypassed status check cannot attach two students. Typechecked against drizzle-orm 0.45.
+The caller already compared the provider's amount and currency with the deposit due (`backend/data/money.md`) before calling this. `Applications.StudentId` is unique and `Payments.ApplicationId` links the deposit before a student exists, so even a bypassed status check cannot attach two students. Typechecked against drizzle-orm 0.45.
 
 Other stacks: the same conditional transition and single transaction; never "if status is Accepted then create" in two steps.
 

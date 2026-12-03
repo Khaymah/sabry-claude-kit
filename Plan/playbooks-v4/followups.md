@@ -293,3 +293,16 @@
 - (rv:inv) OWNER: Supplier return credit notes VAT treatment
 - (rv:inv) OWNER: Title passage per Incoterm per shipment
 - (rv:inv) OWNER: Shelf-price vs till-price display rule (consumer protection) and GS1 Egypt GTIN reuse rule
+- (rv:edu) backend/reliability/background-jobs.md: EnqueueMany is one multi-row INSERT; above ~13,000 jobs postgres.js throws MAX_PARAMETERS_EXCEEDED: chunk inside the helper (TRAPS.md candidate)
+- (rv:edu) domains/education/enrollment.md:69 and domains/education/timetables.md:76 read err.code for 23505/23P01: use cause.code (drizzle 0.44+)
+- (rv:edu) domains/education/attendance.md: Attendance needs Source (Manual | Auto) used by live-classes.md; manual upserts set Manual; optionally define the TermAttendance view used by report-cards.md
+- (rv:edu) domains/marketplace/vendor-payouts.md: ledger unique key should include VendorId (co-instructors in instructor-payouts-course-marketplace.md)
+- (rv:edu) domains/fintech/wallets.md: LedgerEntries.Kind (CanteenSale/CanteenVoid) used by student-wallet-canteen.md is not in its table
+- (rv:edu) domains/education/fees-installments.md: Payments.ApplicationId used by admissions-applications.md for deposits before a student exists
+- (rv:edu) domains/education/grading.md: PublishedGrades schema has Letter but its publish INSERT does not write it
+- (rv:edu) backend/data/time-zones.md: no 'local today' helper; education files use LocalToday from working-days-holidays-calendar.md
+- (rv:edu) OWNER: KG1 / Primary 1 age cutoffs per year (example 4 and 6 years on 1 October) against the current ministry decree (lawyer)
+- (rv:edu) OWNER: Withholding report cards for unpaid fees: lawful? (flag default off)
+- (rv:edu) OWNER: Closed-loop student wallet vs Central Bank e-money rules; dormant balances (lawyer)
+- (rv:edu) OWNER: Consent process for recording students in live classes (lawyer)
+- (rv:edu) OWNER: Retention of rejected applicants' documents (default 12 months) and of behaviour records (lawyer)

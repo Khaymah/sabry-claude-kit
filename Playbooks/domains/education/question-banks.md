@@ -25,7 +25,7 @@
 
 - Status per version: `Draft → InReview → Approved → Retired`, by guarded transitions (`backend/workflows/state-machines.md`); the author cannot approve their own version; edits to an `Approved` version create `VersionNo + 1` in `Draft`.
 - Tags: subject, grade, unit, learning outcome, cognitive level, as rows in `QuestionTags(QuestionVersionId, TagId)`; a question without unit and difficulty cannot be submitted for review.
-- Duplicates: `StemHash` of the stem folded with `NameKeyV2` rules (`domains/egypt/arabic-text-search.md`: diacritics, alef and ya forms, Arabic-Indic digits, spaces) is unique per bank among non-retired versions; a match → `409 QUESTION_DUPLICATE` with the existing question id in that bank only.
+- Duplicates: `StemHash` of the stem folded with `NameKeyV2` rules (`domains/egypt/arabic-text-search.md`: diacritics, alef and ya forms, Arabic-Indic digits, spaces) is copied onto the `Questions` row from its latest version, with partial unique `(TenantId, BankId, StemHash) WHERE "Status" <> 'Retired'`; a new version of the same question updates its own row, so a key-only fix never collides with itself; a match with another question → `409 QUESTION_DUPLICATE` with that question's id in that bank only.
 - Options marked `PinnedLast` ("all of the above", "جميع ما سبق") are never shuffled.
 - Blueprints: `ExamBlueprintRules(ExamId, Position, TagFilter, Difficulty, Count, PointsEach)`, specific rules listed first. Publishing builds the candidates once: each `Approved` version that matches belongs to the first rule by `Position` that matches it, so rules never share a question and every draw is feasible; a rule left with fewer candidates than `Count` → `409 BLUEPRINT_SHORT` (rule, needed, available).
 - Draw per attempt with a stored seed: a seeded shuffle inside each rule's candidates, results stored in `AttemptQuestions` (`domains/education/exams-online.md`); the same seed and candidate lists always give the same draw.
@@ -46,7 +46,7 @@
 | Answer key of version 1 was wrong; 1,200 attempts graded | Version 2 with the right key; the regrade action recomputes those 1,200 attempts from stored answers; grades re-published with version N+1 and only changed students notified |
 | Blueprint asks for 10 hard algebra questions; the bank has 7 approved | Publish refused: `409 BLUEPRINT_SHORT` with `{ RuleId, Needed: 10, Available: 7 }` |
 | Rules "hard algebra × 3" (position 1) and "any algebra × 5" (position 2) overlap | Hard algebra questions belong to rule 1 only; rule 2 draws from the rest; no question appears twice, and a short rule 2 is reported at publish |
-| Same stem typed with diacritics and Arabic-Indic digits | Same `StemHash`: `409 QUESTION_DUPLICATE` with the existing question id |
+| Same stem typed with diacritics and Arabic-Indic digits as another question in the bank | Same `StemHash`: `409 QUESTION_DUPLICATE` with the existing question id; a new version of the same question with an unchanged stem is not a duplicate |
 | Student calls a bank endpoint | `403` from the permission middleware; nothing loaded |
 | Teacher of another subject, or of another school, opens a question id | `404 NOT_FOUND` |
 | Old questions imported without unit or difficulty | Kept as `Draft`, excluded from blueprints, listed for tagging |

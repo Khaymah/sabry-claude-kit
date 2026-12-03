@@ -59,6 +59,8 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export async function Submit(Ctx: TCtx, AssignmentId: string, FileIds: string[], Text: string | null, IdemKey: string) {
   const StudentId = Ctx.StudentId
   if (!StudentId) throw new AppError("NOT_FOUND", 404)
@@ -92,14 +94,14 @@ export async function Submit(Ctx: TCtx, AssignmentId: string, FileIds: string[],
       return Row
     })
   } catch (Err) {
-    if ((Err as { code?: string }).code !== "23505") throw Err
+    if (PgCode(Err) !== "23505") throw Err
     const [Current] = await db.select().from(Submissions).where(and(eq(Submissions.TenantId, Ctx.TenantId), eq(Submissions.AssignmentId, AssignmentId), eq(Submissions.StudentId, StudentId), eq(Submissions.IsCurrent, true)))
     return Current
   }
 }
 ```
 
-`FileIds` is de-duplicated by the edge schema (`z.array(z.uuid()).max(10)` plus a uniqueness refine), so the length comparison is exact. `IsOpen` falls back from the extension's late window to its due time, then the assignment's. Typechecked against drizzle-orm 0.45.
+`FileIds` is de-duplicated by the edge schema (`z.array(z.uuid()).max(10)` plus a uniqueness refine), so the length comparison is exact. drizzle-orm 0.44+ wraps driver errors, so the PostgreSQL code is on `cause.code` (checked on 0.45.4). `IsOpen` falls back from the extension's late window to its due time, then the assignment's. Typechecked against drizzle-orm 0.45.
 
 Other stacks: the same rule; the deadline comparison happens in SQL with the database clock, never in the browser.
 
