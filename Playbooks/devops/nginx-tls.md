@@ -27,7 +27,8 @@
 ### Standard — adds
 
 - `gzip on` for text types (`application/json`, `text/css`, `application/javascript`, `image/svg+xml`), `gzip_min_length 1024`, level 5. Never compress images or already compressed files.
-- Websockets: `proxy_http_version 1.1`, `Upgrade` and `Connection` headers through a `map`, `proxy_read_timeout 3600s` on that location only.
+- Websockets: `proxy_http_version 1.1`, `Upgrade` and `Connection` headers through a `map` whose non-upgrade value is the empty string (the header is then not sent, so upstream keepalive works; mapping it to `close` closes every upstream connection), `proxy_read_timeout 3600s` on that location only.
+- Every `location` that proxies to the app carries a `limit_req`; a more specific location (uploads, login) does not inherit the `/api/` one, so it names its own zone.
 - Rate limit at Nginx for coarse abuse: `limit_req_zone $binary_remote_addr` on `/api/` and a tighter zone for login; `limit_req_status 429`. Fine per-user and per-key limits stay in the app (`backend/reliability/rate-limit.md`).
 - `proxy_read_timeout 60s`; long reports go to a background job, not a 5-minute timeout.
 - Headers: `Strict-Transport-Security` (start at `max-age=300`, raise after a week), `X-Content-Type-Options nosniff`.
@@ -46,6 +47,7 @@
 | Upload of 8 MB returns `413` before reaching the app | `client_max_body_size` is the limit; the app validates its own limit too and returns the real error shape |
 | Client sends a forged `X-Forwarded-For: 1.2.3.4` | Nginx overwrites it with `$remote_addr`; logs and limits see the real IP |
 | Data at 100×: 100× requests per second | Rate-limit zone memory sized (`10m` holds about 160k addresses); excess gets `429` with `Retry-After`, Bun never sees it |
+| Attacker floods `/api/uploads` with 20 MB bodies | The upload location has its own `limit_req`; without it, the longer prefix would bypass the `/api/` zone |
 | Twice / parallel: certbot renewals run from two timers | One lock wins; stop duplicates by keeping a single mechanism (snap timer or apt timer, not both) |
 | Renewal succeeds but Nginx still serves the old certificate | Deploy hook `systemctl reload nginx` in `/etc/letsencrypt/renewal-hooks/deploy/` |
 | Mobile users behind carrier NAT share one IP | The per-IP zone is generous (`10r/s`, `burst 40 nodelay`) or it blocks a whole district |
@@ -61,7 +63,7 @@ limit_req_zone $binary_remote_addr zone=Login:10m rate=5r/m;
 
 map $http_upgrade $ConnectionUpgrade {
     default upgrade;
-    ""      close;
+    ""      "";
 }
 
 upstream App {
@@ -118,6 +120,7 @@ server {
     }
 
     location /api/uploads {
+        limit_req zone=Api burst=10 nodelay;
         client_max_body_size 20m;
         proxy_request_buffering off;
         proxy_pass http://App;

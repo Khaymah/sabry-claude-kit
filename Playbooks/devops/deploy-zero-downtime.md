@@ -44,7 +44,8 @@
 | Case | Expected behaviour |
 |---|---|
 | New release crashes at boot | `systemctl` shows failed on the idle port, health check never passes, the script aborts, Nginx never moved |
-| Health passes but the first real request fails (missing env var used lazily) | Error rate watched for 10 s after the switch; above 1% the script switches back automatically |
+| Health passes but the first real request fails (missing env var used lazily) | The script re-checks the new instance 10 s after the switch and points Nginx back at the old one if it fails; the old instance is stopped only after that check (an error-rate check over those 10 s is the Advanced version) |
+| Release name with `../` or shell characters | `deploy-entry` accepts only a 40-character hex SHA (`devops/ci-cd.md`); anything else exits before the script runs |
 | Migration adds `NOT NULL` column while old release still inserts | Old release's insert fails; so the column is nullable or has a default until release N+1 has fully replaced N |
 | Migration locks a big table | `SET lock_timeout = '3s'`; the deploy fails fast and retries instead of freezing all queries; index with `CONCURRENTLY` |
 | Data at 100×: 100× rows in the migrated table | Backfill in batches of 5,000 outside the deploy as a job; the deploy only adds the empty column |
@@ -101,16 +102,22 @@ if [ "${Healthy:-0}" != "1" ]; then
   exit 1
 fi
 
-echo "server 127.0.0.1:$Idle;" > /etc/nginx/app-live/live.inc.tmp
-mv -f /etc/nginx/app-live/live.inc.tmp /etc/nginx/app-live/live.inc
-sudo nginx -t && sudo nginx -s reload
-echo "$Idle" > $Root/live-port
+Point() {
+  echo "server 127.0.0.1:$1;" > /etc/nginx/app-live/live.inc.tmp
+  mv -f /etc/nginx/app-live/live.inc.tmp /etc/nginx/app-live/live.inc
+  sudo nginx -t && sudo nginx -s reload
+}
+Point "$Idle" || { Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1; }
 sleep 10
+if ! curl -fsS "http://127.0.0.1:$Idle/health" >/dev/null; then
+  Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1
+fi
+echo "$Idle" > $Root/live-port
 sudo systemctl stop "app@$Live"
 ls -1dt $Root/releases/* | tail -n +6 | xargs -r rm -rf
 ```
 
-The Nginx upstream block in `nginx-tls.md` does `include /etc/nginx/app-live/live.inc;`; the directory and file are created once at provisioning, owned by `deploy`, so no `sudo tee` is needed. `deploy` has passwordless sudo only for `systemctl restart|stop app@*` and `nginx` (a `sudoers.d` file), not for everything, once the server goes past Minimum.
+`Point` is called in an `if`/`||` context, so a failed `nginx -t` does not stop the script before it points Nginx back at the live port; `live-port` is written and the old instance stopped only after the new one is still healthy 10 s after the switch. The Nginx upstream block in `nginx-tls.md` does `include /etc/nginx/app-live/live.inc;`; the directory and file are created once at provisioning, owned by `deploy`, so no `sudo tee` is needed. `deploy` has passwordless sudo only for `systemctl restart|stop app@*` and `nginx` (a `sudoers.d` file), not for everything, once the server goes past Minimum.
 
 Rollback is the same script with the previous release name. Other stacks: PM2 cluster `reload` gives similar results for Node; Docker setups use the same two-port pattern with two containers.
 

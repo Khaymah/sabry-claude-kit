@@ -51,6 +51,7 @@
 | Credit note 200.00 issued before the payment arrives | Allocated to the invoice; payment of 800.00 closes it |
 | Old rows: invoices with a `PaidAmount` column and no allocations | Migrated to one allocation per invoice dated at its last payment date; the column is then derived |
 | Data at 100×: aging for 200k open invoices | One grouped query with `FILTER` per bucket; aging as of today reads a partial index `(TenantId, CustomerId, DueDate) WHERE "OpenMinor" > 0`; aging as of a past date D also includes invoices issued on or before D that have allocations dated after D, never excludes them by today's payment state |
+| Allocation of customer A's payment to customer B's invoice (same tenant, forged id) | The invoice update matches no row; rolled back; nothing allocated |
 | Twice / parallel: two cashiers allocate the same payment to different invoices | Payment row locked first, then invoices by id; the second waits, sees the reduced unallocated amount and gets 409 `ALLOCATION_EXCEEDS_UNALLOCATED` if its amount no longer fits |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,17 +61,18 @@ export async function Allocate(Tx: TTx, TenantId: string, PaymentId: string, Inv
   if (AmountMinor <= 0n) throw new AppError("ALLOCATION_INVALID", 400)
   const [Pay] = await Tx.update(Payments).set({ UnallocatedMinor: sql`${Payments.UnallocatedMinor} - ${AmountMinor}` })
     .where(and(eq(Payments.TenantId, TenantId), eq(Payments.Id, PaymentId), gte(Payments.UnallocatedMinor, AmountMinor)))
-    .returning({ Id: Payments.Id })
+    .returning({ CustomerId: Payments.CustomerId, Currency: Payments.Currency })
   if (!Pay) throw new AppError("ALLOCATION_EXCEEDS_UNALLOCATED", 409)
   const [Inv] = await Tx.update(Invoices).set({ OpenMinor: sql`${Invoices.OpenMinor} - ${AmountMinor}` })
-    .where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId), gte(Invoices.OpenMinor, AmountMinor)))
+    .where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId), eq(Invoices.CustomerId, Pay.CustomerId),
+      eq(Invoices.Currency, Pay.Currency), gte(Invoices.OpenMinor, AmountMinor)))
     .returning({ Id: Invoices.Id })
   if (!Inv) throw new AppError("ALLOCATION_EXCEEDS_OPEN", 409)
   await Tx.insert(Allocations).values({ TenantId, SourceType: "Payment", SourceId: PaymentId, InvoiceId, AmountMinor, AllocationDate })
 }
 ```
 
-The two conditional updates are the guards and take the row locks, always payment first, then invoice, so parallel allocations cannot deadlock; a throw rolls back both. Allocating one payment to several invoices sorts the invoices by id first.
+The invoice update also requires the payment's customer and currency, so one customer's money can never settle another customer's invoice; a missing, foreign or mismatched invoice and an over-allocation both end in `409 ALLOCATION_EXCEEDS_OPEN` with nothing written (a separate lookup may return `404` first when the screen needs it). The two conditional updates are the guards and take the row locks, always payment first, then invoice, so parallel allocations cannot deadlock; a throw rolls back both. Allocating one payment to several invoices sorts the invoices by id first.
 
 ## Verify
 

@@ -46,13 +46,14 @@
 | Registered URL `https://hooks.example.com` later resolves to `10.0.0.5` | Delivery refused as `BLOCKED_ADDRESS`; logged in the delivery row; no request sent |
 | URL `http://…`, `https://user:pass@…`, or `https://localhost` at registration | `400 WEBHOOK_URL_INVALID` |
 | Endpoint answers `301` to another host | Treated as failure; redirects are not followed |
+| Endpoint answers `200` with a 2 GB body | Only the first 1 KB is read for the snippet; the stream is cancelled |
 | Endpoint answers `200` after 15 s | Timed out at 10 s → failure → retried; receivers dedupe by `webhook-id` |
 | Endpoint returns `410 Gone` | Endpoint disabled immediately; tenant notified |
 | Endpoint down for 6 days | Retries stop after the schedule; endpoint `Disabled` after 5 days; events kept 30 days for resend |
 | "Order updated" then "Order cancelled" delivered in reverse order after a retry | Both carry `CreatedAt` and `Version`; the receiver keeps the newest |
 | Tenant rotates the secret while retries are pending | Retries are signed with every active secret; the receiver verifies with either during the overlap |
 | Event of tenant A with an endpoint id of tenant B (bug or forged admin call) | Fan-out joins on `TenantId`; no delivery; endpoint lookup by id is tenant-scoped (`404`) |
-| Data at 100×: 1M events per day, 5k endpoints | Fan-out in chunks, deliveries claimed with `FOR UPDATE SKIP LOCKED` by `NextAttemptAt`, per-endpoint concurrency cap; delivery rows partitioned or purged after 30 days |
+| Data at 100×: 1M events per day, 5k endpoints | Fan-out as one `INSERT … SELECT` per event over the tenant's active endpoints, deliveries claimed with `FOR UPDATE SKIP LOCKED` by `NextAttemptAt` through a partial index `(NextAttemptAt) WHERE Status = 'Pending'`, per-endpoint concurrency cap; delivery rows partitioned or purged after 30 days |
 | Twice / parallel: the same delivery claimed by two workers, or retried after a crash post-send | `SKIP LOCKED` stops the double claim; a crash after send resends with the same `webhook-id`, which receivers dedupe |
 
 ## Example — Standard, Bun + Drizzle
@@ -75,6 +76,7 @@ export async function DeliverWebhook(DeliveryId: string) {
     const Res = await fetch(D.Endpoint.Url, {
       method: "POST",
       redirect: "manual",
+      proxy: Env.WebhookEgressProxy,
       signal: AbortSignal.timeout(10_000),
       headers: {
         "content-type": "application/json",
@@ -84,7 +86,7 @@ export async function DeliverWebhook(DeliveryId: string) {
       },
       body: Body,
     })
-    const Snippet = (await Res.text()).slice(0, 1024)
+    const Snippet = await ReadCapped(Res, 1024)
     await RecordAttempt(D, { Ok: Res.status >= 200 && Res.status < 300, Status: Res.status, Snippet, Gone: Res.status === 410, RetryAfter: Res.headers.get("retry-after"), Ms: performance.now() - Started })
   } catch (Err) {
     await RecordAttempt(D, { Ok: false, Code: "NETWORK_ERROR", Ms: performance.now() - Started })
@@ -92,7 +94,7 @@ export async function DeliverWebhook(DeliveryId: string) {
 }
 ```
 
-`ResolvePublicAddress` resolves the host and rejects private ranges; connect to that resolved address (custom `lookup` or an egress proxy that enforces the same rule), otherwise a second lookup can differ. `RecordAttempt` sets `NextAttemptAt` from the schedule, increments the endpoint's failure streak and disables it at the threshold, all in one transaction.
+`ResolvePublicAddress` resolves the host and rejects private ranges as an early, logged refusal; the request itself goes through an egress proxy that enforces the same public-only rule on the address it connects to, because a second lookup by `fetch` can differ (on Node, an undici `Agent` with a `connect.lookup` pinned to `Address` does the same). `ReadCapped` reads at most 1 KB of the response and cancels the rest, so a receiver streaming gigabytes cannot exhaust worker memory. `RecordAttempt` sets `NextAttemptAt` from the schedule, increments the endpoint's failure streak and disables it at the threshold, all in one transaction.
 
 Other stacks: Svix or Hookdeck as a managed sender when webhooks are a product feature; the same headers keep the receiver code identical.
 

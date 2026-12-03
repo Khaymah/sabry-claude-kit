@@ -44,10 +44,11 @@
 |---|---|
 | Dump runs while data changes | `pg_dump` is a consistent snapshot; parallel `-j` dumps use `--snapshot` from a single export, never separate connections without it |
 | Restore says success but a table is empty | The drill compares counts; mismatch above tolerance fails the drill and alerts |
-| Data at 100×: the dump takes 6 hours and locks nothing but slows queries | Switch to base backup plus WAL, run on a replica or off-peak, `nice` and `ionice` |
+| Data at 100×: 500 GB database, the dump takes 6 hours and slows queries | Switch to base backup plus WAL, run on a replica or off-peak, `nice` and `ionice` |
 | Twice / parallel: two backup jobs overlap | `flock` on the script; the second exits quietly and logs |
 | "Undo the delete we made at 3 pm" | PITR to 14:59 UTC-converted time into a new instance, export the rows, apply to production; never overwrite production in place |
 | Disk full from WAL because the bucket is unreachable | `archive_command` fails and WAL piles up; alert on `pg_wal` size and on `pg_stat_archiver.failed_count` rising |
+| Drill machine shared with other users | `umask 077` and a private `mktemp -d` keep the decrypted dump unreadable to them; it is removed on exit, even on failure |
 | Bucket key is leaked | Backup user cannot delete or read; rotate and keep the age private key elsewhere |
 | User asks to delete their data (GDPR-style) | Live data deleted now; backups expire by retention, documented in the privacy answer |
 | Cairo midnight vs UTC | Cron runs in UTC; the file name carries the UTC timestamp, the drill logs both |
@@ -56,6 +57,7 @@
 
 ```bash
 set -euo pipefail
+umask 077
 exec 9>/var/lock/pg-backup.lock
 flock -n 9 || exit 0
 
@@ -82,17 +84,19 @@ curl -fsS -m 10 --retry 3 "$(cat /etc/app/heartbeat.url)" >/dev/null
 
 ```bash
 set -euo pipefail
+umask 077
+Dir=$(mktemp -d)
+trap 'rm -rf "$Dir"' EXIT
 Latest=$(rclone lsf backup:app-backups/daily/ | sort | tail -1)
-rclone copyto "backup:app-backups/daily/$Latest" /tmp/drill.dump.age
-age -d -i /root/restore.key /tmp/drill.dump.age > /tmp/drill.dump
+rclone copyto "backup:app-backups/daily/$Latest" "$Dir/drill.dump.age"
+age -d -i /root/restore.key "$Dir/drill.dump.age" > "$Dir/drill.dump"
 dropdb --if-exists app_drill
 createdb app_drill
-pg_restore --no-owner -d app_drill /tmp/drill.dump
+pg_restore --no-owner -j 4 -d app_drill "$Dir/drill.dump"
 for T in "Users" "Orders" "Invoices"; do
   psql -At -d app_drill -c "select '$T', count(*) from \"$T\""
 done
 dropdb app_drill
-rm -f /tmp/drill.dump /tmp/drill.dump.age
 ```
 
 ```

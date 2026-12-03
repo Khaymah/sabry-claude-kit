@@ -48,6 +48,7 @@
 | Period rows overlap after a manual fix | Exclusion constraint rejects the insert |
 | Old rows: entries already dated in periods being closed for the first time | Close runs its checks over them; drafts block, posted entries are accepted as they are |
 | Data at 100×: close for a tenant with 5M lines in the month | Checks are set-based `EXISTS` queries on `(TenantId, Status, EntryDate)`; the close itself only flips a row |
+| Admin of tenant A closes or reopens a period id of tenant B | Period locked with the tenant filter finds nothing → `404 PERIOD_NOT_FOUND`; no checks run, nothing changes |
 | Twice / parallel: a posting into March commits while an admin closes March | Share lock vs update lock: either the posting commits first and the close sees it, or the close commits first and the posting gets 422 |
 | Twice / parallel: two admins click "close" | `UPDATE … WHERE "Status" = 'Open' AND "Version" = $v`; the second gets 409 |
 
@@ -66,7 +67,8 @@ export async function LockOpenPeriod(Tx: TTx, TenantId: string, EntryDate: strin
 }
 
 export async function ClosePeriod(Tx: TTx, TenantId: string, PeriodId: string, Version: number, UserId: string) {
-  await Tx.select({ Id: FiscalPeriods.Id }).from(FiscalPeriods).where(and(eq(FiscalPeriods.TenantId, TenantId), eq(FiscalPeriods.Id, PeriodId))).for("update")
+  const [Locked] = await Tx.select({ Id: FiscalPeriods.Id }).from(FiscalPeriods).where(and(eq(FiscalPeriods.TenantId, TenantId), eq(FiscalPeriods.Id, PeriodId))).for("update")
+  if (!Locked) throw new AppError("PERIOD_NOT_FOUND", 404)
   const Blocking = await CloseChecks(Tx, TenantId, PeriodId)
   if (Blocking.length) throw new AppError("PERIOD_CLOSE_BLOCKED", 409, { Blocking })
   const [Row] = await Tx.update(FiscalPeriods)
@@ -75,7 +77,7 @@ export async function ClosePeriod(Tx: TTx, TenantId: string, PeriodId: string, V
       sql`NOT EXISTS (SELECT 1 FROM "FiscalPeriods" P WHERE P."TenantId" = ${TenantId} AND P."Status" = 'Open' AND P."EndDate" < "FiscalPeriods"."StartDate")`))
     .returning({ Id: FiscalPeriods.Id })
   if (!Row) throw new AppError("PERIOD_CLOSE_CONFLICT", 409)
-  await WriteAudit(Tx, { ActorId: UserId, Action: "PeriodClose", EntityType: "FiscalPeriod", EntityId: PeriodId, Changes: null })
+  await WriteAudit(Tx, { TenantId, ActorId: UserId, Action: "PeriodClose", EntityType: "FiscalPeriod", EntityId: PeriodId, Changes: null })
 }
 ```
 

@@ -53,7 +53,8 @@
 | New tenant with no orders | Zeros and an empty state, not an error |
 | Old rows: years of history before summaries existed | A backfill job fills summaries month by month in chunks before tiles switch to them |
 | Data at 100×: 10M orders per tenant | A year tile reads at most 366 rows per branch and currency; today's live query is an index range on `(TenantId, PaidAt)` |
-| Twice / parallel: two recompute jobs for the same `(TenantId, Day)` | `singletonKey` plus an advisory lock in the transaction; delete and insert produce the same rows either way |
+| Tile request with `FromDay` 20 years back, in the future, or not a date | `400 VALIDATION_FAILED`; `FromDay` must be a valid date within 366 days before today (longer ranges go to the monthly rollup endpoint) |
+| Twice / parallel: two recompute jobs for the same `(TenantId, Day)` | Advisory lock in the transaction (pg-boss `singletonKey` dedupes only on a queue with policy `singleton` or `stately`); delete and insert produce the same rows either way |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -84,7 +85,7 @@ export async function SalesTile(F: TReportFilter, Today: string, Zone: string) {
 }
 ```
 
-The status list mirrors `PaidSales` from the metric module; keep one source for it. `RefundsMinor` (default `0`) is filled by the same job from the `Refunds` rows dated that day (`NetSales` counts refunds on the refund date, `backend/reporting/report-definitions.md`), so a refund marks its own day dirty, not the order's. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
+The status list mirrors `PaidSales` from the metric module; keep one source for it. `RefundsMinor` (default `0`) is filled by the same job from the `Refunds` rows dated that day (`NetSales` counts refunds on the refund date, `backend/reporting/report-definitions.md`), so a refund marks its own day dirty, not the order's. `TReportFilter` is parsed at the edge: `FromDay` a real date, not after `Today`, at most 366 days back; `Scope` and `BranchIds` come from the session (`backend/auth/scoped-access.md`), never the query string. `MergeByCurrency` adds the two `bigint` sums per currency and returns `AsOf` as the older of the two.
 
 Other stacks: the same summary table works with Prisma `$executeRaw`; Laravel jobs with `DB::transaction` and `pg_advisory_xact_lock`.
 

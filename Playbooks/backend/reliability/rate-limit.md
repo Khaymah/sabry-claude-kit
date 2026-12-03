@@ -43,18 +43,19 @@
 | Attacker rotates IPs against one account | Per-email / per-phone limit stops it; account-level backoff (`backend/auth/sessions.md`) |
 | Legitimate burst (page loads 15 API calls) | Burst allowance in Nginx; per-route limits only on sensitive routes |
 | Webhooks from providers | Exempt from user limits; own bulkhead (`quality/reliability/backpressure.md`) |
-| 100×: traffic 100× (launch day) | Limits reviewed before launch; Nginx keeps the app from overload |
+| Data at 100×: 2,000 req/s, 1M distinct identities a day | One `MULTI` round trip per request (well under 1 ms); every key carries its window as TTL, so memory stays at live keys only (about 100 B each); Nginx sheds the excess before the app |
+| Attacker sends random emails to fill Redis | Per-IP limit runs first, so one IP creates at most `Limit` email keys per window; keys expire with the window |
 | Twice / parallel: parallel requests racing the counter | `INCR` is atomic; the count is exact across instances |
 
 ## Example — Standard, Bun + Hono + Redis
 
 ```ts
-export const RateLimit = (Name: string, KeyOf: (c: Context<AppEnv>) => string) => createMiddleware<AppEnv>(async (c, Next) => {
+export const RateLimit = (Name: string, KeyOf: (c: Context<AppEnv>) => string, FailClosed = false) => createMiddleware<AppEnv>(async (c, Next) => {
   const { Limit, WindowSeconds } = GetSetting(`RateLimit.${Name}`)
   const Window = Math.floor(Date.now() / 1000 / WindowSeconds)
   const Key = `rl:${Name}:${KeyOf(c)}:${Window}`
-  const Result = await Redis.multi().incr(Key).expire(Key, WindowSeconds, "NX").exec()
-  const Count = Number(Result?.[0]?.[1] ?? 0)
+  const Result = await Redis.multi().incr(Key).expire(Key, WindowSeconds, "NX").exec().catch(() => null)
+  const Count = !Result || Result[0][0] ? (FailClosed ? LocalCount(Key, WindowSeconds) : 0) : Number(Result[0][1])
   const Reset = (Window + 1) * WindowSeconds - Math.floor(Date.now() / 1000)
   c.header("RateLimit-Limit", String(Limit))
   c.header("RateLimit-Remaining", String(Math.max(0, Limit - Count)))
@@ -67,9 +68,9 @@ export const RateLimit = (Name: string, KeyOf: (c: Context<AppEnv>) => string) =
 })
 
 AuthRoutes.post("/sign-in",
-  RateLimit("SignInIp", (c) => c.get("ClientIp")),
+  RateLimit("SignInIp", (c) => c.get("ClientIp"), true),
   zValidator("json", SignInBody),
-  RateLimit("SignInEmail", (c) => c.req.valid("json").Email.toLowerCase()),
+  RateLimit("SignInEmail", (c) => c.req.valid("json").Email.trim().toLowerCase(), true),
   AuthController.SignIn)
 ```
 
@@ -80,7 +81,7 @@ location /api/v1/auth/ { limit_req zone=auth burst=5 nodelay; limit_req_status 4
 location /api/ { limit_req zone=api burst=40 nodelay; limit_req_status 429; proxy_pass http://api; }
 ```
 
-`INCR` and `EXPIRE … NX` run in one `MULTI`, so a crash between them can't leave a counter without an expiry (Redis 7+). Single instance without Redis: the same middleware over an `LRUCache` counter, marked `// shortcut: in-memory rate limit, move to Redis at 2 instances`.
+`INCR` and `EXPIRE … NX` run in one `MULTI`, so a crash between them can't leave a counter without an expiry (Redis 7+). `LocalCount` is the in-process fallback counter, so auth routes stay limited (per instance) while Redis is down; set a Redis command timeout so a dead Redis fails fast. Single instance without Redis: the same middleware over an `LRUCache` counter, marked `// shortcut: in-memory rate limit, move to Redis at 2 instances`.
 
 ## Verify
 

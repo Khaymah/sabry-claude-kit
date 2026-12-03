@@ -51,7 +51,7 @@
 | Operator replays the same group twice by accident | Replay job sent with `singletonKey = Replay:<Fingerprint>` on a queue created with `policy: "exclusive"`, so a second request while one is queued or running is refused; even if both run, handlers are idempotent: one effect |
 | Payment capture job dead-lettered | Immediate alert; replay only after checking the provider (`domains/fintech/reconciliation.md`), never blind |
 | Tenant admin opens the failure screen | Sees only their tenant's dead letters; another tenant's id → `404` |
-| Data at 100×: 1M dead letters after an outage | Index `(Queue, Fingerprint, CreatedAt)`; the screen shows grouped counts, keyset paging; replay streams by keyset, never loads all ids |
+| Data at 100×: 1M dead letters after an outage | Indexes `(Queue, Fingerprint, CreatedAt)` and `(TenantId, Queue, CreatedAt)` for the tenant screen, unique `MessageId`; the screen shows grouped counts, keyset paging; replay streams by keyset, never loads all ids |
 | Twice / parallel: two workers claim the same retry | The queue's lock prevents it; the handler's idempotency makes it harmless if it happens |
 
 ## Example — Standard, Bun + pg-boss + Drizzle
@@ -82,7 +82,7 @@ export async function RecordDeadLetter(Queue: string, Job: Job<unknown>, Err: un
     MessageId: Job.id, Queue, Kind, Payload: Job.data, TenantId: (Job.data as { TenantId?: string }).TenantId ?? null,
     ErrorCode: (E as { Code?: string }).Code ?? E.name, ErrorMessage: Redact(E.message).slice(0, 2000),
     Fingerprint: Fingerprint(Queue, E),
-  }).onConflictDoUpdate({ target: DeadLetters.MessageId, set: { LastFailedAt: sql`now()`, ErrorMessage: sql`excluded."ErrorMessage"` } })
+  }).onConflictDoUpdate({ target: DeadLetters.MessageId, set: { LastFailedAt: sql`now()`, ErrorMessage: sql`excluded."ErrorMessage"`, ReplayCount: sql`${DeadLetters.ReplayCount} + 1` } })
 }
 
 await Boss.createQueue("Sms.Send", { retryLimit: 8, retryBackoff: true, retryDelay: 30, retryDelayMax: 3600, expireInSeconds: 300, deadLetter: "Sms.Send.Dead" })

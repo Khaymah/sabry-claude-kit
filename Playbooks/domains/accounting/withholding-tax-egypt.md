@@ -52,6 +52,7 @@
 | Payment at 23:40 Cairo on 30 June | Belongs to Q2 and the rate in force on 30 June |
 | Old rows: payments made before WHT tracking | Not recomputed; the accountant enters an opening `WhtPayable` balance |
 | Data at 100×: quarterly totals over 500k payments | One grouped query on `(TenantId, PaymentDate, WhtCategoryId)`; certificates generated as a background job per supplier |
+| Payment request with another tenant's supplier or bill id, or a tenant user editing the global rate table | Supplier and bill looked up with the tenant filter → `404`; rate rows change only through the platform role → `403`; the rate is never taken from the request |
 | Twice / parallel: the same payment submitted twice | Payment idempotency key (`backend/reliability/idempotency.md`); one payment, one WHT row, one certificate line |
 
 ## Example — Standard, Bun + Hono + Drizzle

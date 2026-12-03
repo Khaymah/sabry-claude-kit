@@ -51,20 +51,21 @@
 | Sale at 23:58 Cairo, synced 00:20 next day | Belongs to the day of `IssuedAt` in `Africa/Cairo`, not the sync day |
 | Return of an item from a receipt still `Pending` at the authority | Return receipt queued with `OriginalNotAccepted`; submitted after the original |
 | Old rows: sales from before e-receipts went live | Marked `NotRequired`; never submitted retroactively without the owner's choice |
-| Data at 100×: 300 devices, 1M receipts a day | Uploads batched per device; the server inserts with `ON CONFLICT DO NOTHING`; submission jobs partitioned by tenant and branch |
+| Data at 100×: 300 devices, 1M receipts a day (about 12/s, peaks of 200/s) | Uploads batched up to 500 per request; one multi-row insert with `ON CONFLICT DO NOTHING` and one hash comparison query per batch; submission claims through a partial index `(TenantId, ReceivedAt) WHERE "Status" = 'Queued'`; submission jobs partitioned by tenant and branch |
+| Upload signed with a revoked device's credential, or a body of 50 MB | `403` for the revoked device; `413` from the body limit before any JSON is parsed |
 | Twice / parallel: two submission workers pick the same receipts | Conditional `UPDATE … WHERE "Status" = 'Queued'` claims each once; the other gets none |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 const ReceiptUpload = z.object({
-  ReceiptNumber: z.number().int().positive(),
+  ReceiptNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   IssuedAt: z.string().datetime(),
-  PayloadHash: z.string().length(64),
+  PayloadHash: z.string().regex(/^[0-9a-f]{64}$/),
   Payload: z.record(z.string(), z.unknown()),
-})
+}).refine((R) => Sha256Hex(CanonicalJson(R.Payload)) === R.PayloadHash, { message: "PAYLOAD_HASH_MISMATCH" })
 
-App.post("/pos/receipts", RequireDevice, zValidator("json", z.array(ReceiptUpload).max(500)), async (C) => {
+App.post("/pos/receipts", bodyLimit({ maxSize: 2 * 1024 * 1024 }), RequireDevice, zValidator("json", z.array(ReceiptUpload).min(1).max(500)), async (C) => {
   const { TenantId, DeviceId } = C.get("Device")
   const Rows = C.req.valid("json")
   const Inserted = await db.insert(EReceipts).values(Rows.map((R) => ({ ...R, TenantId, DeviceId, IssuedAt: new Date(R.IssuedAt), Status: "Queued" })))
@@ -78,7 +79,7 @@ App.post("/pos/receipts", RequireDevice, zValidator("json", z.array(ReceiptUploa
 })
 ```
 
-The device treats a number as synced only when it appears in `Accepted`; conflicts stay in its queue for support.
+The server recomputes the hash from the canonical payload, so a device cannot store one payload under another's hash and slip past the conflict check; the body is capped at 2 MB before parsing. `RequireDevice` authenticates the device credential, loads its tenant from the device row (never from the body) and rejects a revoked device or closed series with `403`. The device treats a number as synced only when it appears in `Accepted`; conflicts stay in its queue for support.
 
 ## Verify
 

@@ -53,8 +53,9 @@
 | Customer erasure request | Warehouse rows anonymised by the same job, within the same deadline |
 | Column `Phone` dropped in a migration | Sync fails with a mapping error and alerts; no silent nulls |
 | Old rows: tables without `UpdatedAt` | Column added with a backfill, then an initial full load before incremental sync starts |
-| Data at 100×: 500M rows | Incremental sync only; never a nightly full reload; warehouse queries prune by date partition |
-| Twice / parallel: two sync runs overlap | `singletonKey` per table plus an advisory lock; upserts by `Id` make a replayed batch a no-op |
+| Data at 100×: 500M rows | Incremental sync only, 10,000-row batches through an index on `(UpdatedAt, Id)` on each synced table; never a nightly full reload; warehouse queries prune by date partition |
+| BI user or tenant report on the replica asks for another tenant's rows | Same tenant filter and RLS as the primary; warehouse row-access policy per tenant returns nothing; a foreign report id → `404` |
+| Twice / parallel: two sync runs overlap | An advisory lock per table (pg-boss `singletonKey` only dedupes on a queue with policy `singleton` or `stately`); upserts by `Id` make a replayed batch a no-op |
 
 ## Example — Standard, Bun + Drizzle
 

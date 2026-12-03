@@ -52,8 +52,9 @@
 | Cohort of 4 customers | Counts shown, percentages hidden (noise threshold 20 by default) |
 | Tenant changes time zone | Cohorts are not silently shifted; a full recompute runs only when an admin requests it |
 | Old rows: customers created before `FirstPaidAt` existed | Backfilled from `min(PaidAt)` in chunks by a migration job, then all cohorts recomputed |
-| Data at 100×: 1M customers × 36 months | Only dirty cohorts recomputed; queries use `(TenantId, CustomerId, PaidAt)`; the screen reads `CohortActivity` |
-| Twice / parallel: two recompute jobs for one tenant | `singletonKey` per tenant and an advisory lock; delete-and-insert per cohort gives the same rows |
+| Data at 100×: 1M customers × 36 months | Only dirty cohorts recomputed; a recompute reads one cohort (about 30k customers) through `Customers (TenantId, CohortMonth)` and their orders through `Orders (TenantId, CustomerId, PaidAt)`; the screen reads at most 36 × 36 rows of `CohortActivity` |
+| Branch-scoped user requests cohorts with another tenant's or an out-of-scope `BranchId` | Branch ids are checked against the session's scope; an unknown or foreign id → `404`; the range is capped at 60 cohort months (`400` beyond) |
+| Twice / parallel: two recompute jobs for one tenant | Advisory lock per cohort in the transaction (pg-boss `singletonKey` dedupes only on a queue created with policy `singleton` or `stately`); delete-and-insert per cohort gives the same rows |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

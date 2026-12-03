@@ -74,7 +74,7 @@ set -euo pipefail
 State=/var/lib/app-monitor
 RepeatSeconds=14400
 mkdir -p "$State"
-Notify() { curl -fsS -m 10 --data-urlencode "text=$1" "https://api.telegram.org/bot$(cat /etc/app/tg.token)/sendMessage?chat_id=$(cat /etc/app/tg.chat)" >/dev/null; }
+Notify() { printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$(cat /etc/app/tg.token)" | curl -fsS -m 10 -K - --data-urlencode "chat_id=$(cat /etc/app/tg.chat)" --data-urlencode "text=$1" >/dev/null; }
 Check() {
   local Name="$1" Failing="$2" Message="$3" Flag="$State/$1" Now
   Now=$(date +%s)
@@ -95,10 +95,10 @@ systemctl is-active --quiet postgresql && Down=0 || Down=1
 Check postgresql "$Down" "$(hostname): postgresql is not active"
 [ -f /var/run/reboot-required ] && Reboot=1 || Reboot=0
 Check reboot "$Reboot" "$(hostname): reboot needed"
-curl -fsS -m 10 "$(cat /etc/app/heartbeat-monitor.url)" >/dev/null
+printf 'url = "%s"\n' "$(cat /etc/app/heartbeat-monitor.url)" | curl -fsS -m 10 -K - >/dev/null
 ```
 
-Run with a systemd timer every 5 minutes; `Check` notifies when a condition starts, repeats after 4 hours, and says "resolved" once, so a stuck disk does not message every 5 minutes. Log rotation for Nginx is already in `/etc/logrotate.d/nginx` (installed with the package): edit that file's `rotate` and `weekly` lines instead of adding a second stanza for the same logs, because two stanzas make `logrotate` fail with a duplicate-log error. The final heartbeat means the external service alerts when the monitor script itself stops running. Other stacks: Netdata or Uptime Kuma (self-hosted) work, but host Kuma on a different server than the app.
+Run with a systemd timer every 5 minutes; `Check` notifies when a condition starts, repeats after 4 hours, and says "resolved" once, so a stuck disk does not message every 5 minutes. Log rotation for Nginx is already in `/etc/logrotate.d/nginx` (installed with the package): edit that file's `rotate` and `weekly` lines instead of adding a second stanza for the same logs, because two stanzas make `logrotate` fail with a duplicate-log error. The bot token and heartbeat URL reach `curl` through `-K -` (stdin), never its arguments, so they do not show in `ps` or the process list of other users. The final heartbeat means the external service alerts when the monitor script itself stops running. Other stacks: Netdata or Uptime Kuma (self-hosted) work, but host Kuma on a different server than the app.
 
 ## Verify
 

@@ -51,7 +51,7 @@
 | 5 MB base64 image pasted into `Data` | `413 DRAFT_TOO_LARGE`; images go through uploads |
 | Draft expired while the tab was open | Save → `404 DRAFT_NOT_FOUND`; the client offers a new draft from its local copy |
 | User starts on mobile, continues on laptop | `GET /drafts?Kind=` returns the draft and `CurrentStep` |
-| Data at 100×: 1M abandoned drafts | Index `("Status", "UpdatedAt")`; the expiry job deletes in chunks of 1,000; business queries never touch the table |
+| Data at 100×: 1M abandoned drafts | Index `("Status", "UpdatedAt")` for expiry and `("TenantId", "OwnerId", "Kind") WHERE "Status" = 'Draft'` for "continue where I left off"; the expiry job deletes in chunks of 1,000; business queries never touch the table |
 | Twice / parallel: Submit clicked twice | The first flips the status and creates the record; the second finds `Submitted` and returns `200` with the same `SubmittedRecordId` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,7 +60,7 @@
 export async function SaveDraftStep(Ctx: TCtx, DraftId: string, Input: TSaveStep) {
   const { Version, Step, Values } = SaveStepSchema.parse(Input)
   const Clean = StepSchemas[Step].partial().parse(Values)
-  if (JSON.stringify(Clean).length > 262_144) throw new AppError("DRAFT_TOO_LARGE", 413)
+  if (Buffer.byteLength(JSON.stringify(Clean)) > 262_144) throw new AppError("DRAFT_TOO_LARGE", 413)
   const [Row] = await Db.update(Drafts)
     .set({ Data: sql`jsonb_set(${Drafts.Data}, ${`{${Step}}`}::text[], ${JSON.stringify(Clean)}::jsonb)`, CurrentStep: Step, Version: sql`${Drafts.Version} + 1` })
     .where(and(eq(Drafts.Id, DraftId), eq(Drafts.TenantId, Ctx.TenantId), eq(Drafts.OwnerId, Ctx.UserId),
@@ -88,7 +88,7 @@ export async function SubmitDraft(Ctx: TCtx, DraftId: string) {
 }
 ```
 
-A `ZodError` from the full schema is mapped to `{ Step, Field, Code }` by the error handler using the step that owns each field.
+`SaveStepSchema` restricts `Step` to the keys of `StepSchemas` (`z.enum`), so it is safe as a `jsonb_set` path, and `Version` to a positive integer; the cap counts bytes, not characters, since Arabic text is two bytes per letter. A `ZodError` from the full schema is mapped to `{ Step, Field, Code }` by the error handler using the step that owns each field.
 
 Other stacks: the same `Version` guard with any ORM's conditional update; never `findOne` then `save()`.
 

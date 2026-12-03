@@ -21,6 +21,7 @@
 - A bill posts debit Expense or Inventory and `VatInput`, credit Payables with the supplier as party (`domains/accounting/general-ledger.md`); an issued bill is immutable, corrected by a supplier credit note or a reversal.
 - Paying a bill uses `Allocations` exactly like receivables (`domains/accounting/accounts-receivable.md`): conditional decrement of `OpenMinor`, never above it → 409.
 - Every money-moving call to a bank or payment provider carries an idempotency key per payment (`backend/reliability/idempotency.md`).
+- Amounts validated at the edge as positive integer minor units below `Number.MAX_SAFE_INTEGER` (sent as strings when the project does), with `CHECK ("GrossMinor" = "NetMinor" + "VatMinor")` and `CHECK ("OpenMinor" BETWEEN 0 AND "GrossMinor")`; `SupplierInvoiceNo` 1–50 characters.
 - Tenant filter on every query; a supplier id from another tenant → 404.
 
 ### Standard — adds
@@ -52,7 +53,7 @@
 | Bank call times out | Payment `Unknown`; next attempt reuses the same idempotency key and queries the bank first |
 | Supplier credit note larger than open bills | Remainder stays as a debit balance with the supplier |
 | Old rows: bills imported without supplier numbers | `NormalisedNo` = `LEGACY-<Id>`; duplicates among them listed for review, not blocked |
-| Data at 100×: payment run over 20k due bills | Bills claimed with one `UPDATE … WHERE "TenantId" = $1 AND "Status" IN ('Approved', 'PartiallyPaid') AND "DueDate" <= $2 RETURNING`; payments grouped per supplier in SQL |
+| Data at 100×: payment run over 20k due bills | Index `(TenantId, Status, DueDate)` serves the claim; bills claimed with one `UPDATE … WHERE "TenantId" = $1 AND "Status" IN ('Approved', 'PartiallyPaid') AND "DueDate" <= $2 RETURNING`; payments grouped per supplier in SQL |
 | Twice / parallel: double-click on "save bill" or the same import twice | Unique `(TenantId, SupplierId, NormalisedNo)`; second insert → 409 (import: row error) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -76,7 +77,7 @@ export async function CreateRun(TenantId: string, RunId: string, DueBy: string) 
 }
 ```
 
-`CreateRun` claims every eligible bill in one statement; a bill another run claimed a moment earlier is `InRun` and no longer matches.
+`CreateRun` runs after the `PaymentRuns` row was inserted for this tenant, and `DueBy` is validated as a date; it claims every eligible bill in one statement; a bill another run claimed a moment earlier is `InRun` and no longer matches.
 
 ## Verify
 

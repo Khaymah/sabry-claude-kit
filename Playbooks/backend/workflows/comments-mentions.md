@@ -28,7 +28,7 @@
 - Edits by the author only, with `Version` (`409 EDIT_CONFLICT`), `EditedAt` set and the previous body kept in `CommentRevisions`. Added mentions notify; removed mentions delete the user's still-unread in-app notification; sent emails stay sent.
 - Deletes are soft (`backend/data/soft-delete.md`); a deleted comment with replies shows a "deleted" placeholder, its body is not returned; moderators may delete others' comments, recorded in the audit log.
 - Followers: the author and mentioned users follow the parent; new comments notify followers once per comment, with a mute option per record.
-- Autocomplete `GET /records/:Id/mentionable?Q=` returns at most 10 users who can read that record, tenant-scoped, prefix match on normalised names (`backend/data/search.md`).
+- Autocomplete `GET /records/:Id/mentionable?Q=` returns at most 10 users who can read that record, tenant-scoped, prefix match on normalised names with `Q` at 1–50 characters (`backend/data/search.md`).
 - Mentions per comment capped (default 20); `@all` only for roles the owner allows, fanned out in chunks.
 - A deactivated or deleted user's comments stay; author and mention render as "Deleted user" / "مستخدم محذوف"; after a personal-data purge the name is gone from every render (`backend/data/data-retention.md`).
 - A client `RequestId` per post, unique per author, makes a resubmit return the first comment.
@@ -61,16 +61,16 @@
 const MENTION = /<@([0-9a-f-]{36})>/g
 
 export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
-  const Body = CreateCommentSchema.parse(Input).Body
+  const { Body, EntityType, EntityId, RequestId } = CreateCommentSchema.parse(Input)
   return Db.transaction(async (Tx) => {
-    await AssertCanReadRecord(Tx, Ctx, Input.EntityType, Input.EntityId)
+    await AssertCanReadRecord(Tx, Ctx, EntityType, EntityId)
     const [Comment] = await Tx.insert(Comments)
-      .values({ TenantId: Ctx.TenantId, EntityType: Input.EntityType, EntityId: Input.EntityId, AuthorId: Ctx.UserId, Body, RequestId: Input.RequestId })
+      .values({ TenantId: Ctx.TenantId, EntityType, EntityId, AuthorId: Ctx.UserId, Body, RequestId })
       .onConflictDoNothing({ target: [Comments.AuthorId, Comments.RequestId] })
       .returning()
-    if (!Comment) return GetCommentByRequest(Tx, Ctx, Input.RequestId)
+    if (!Comment) return GetCommentByRequest(Tx, Ctx, RequestId)
     const Wanted = [...new Set([...Body.matchAll(MENTION)].map((M) => M[1]))].filter((Id) => Id !== Ctx.UserId).slice(0, 20)
-    const Allowed = await UsersWhoCanRead(Tx, Ctx.TenantId, Input.EntityType, Input.EntityId, Wanted)
+    const Allowed = await UsersWhoCanRead(Tx, Ctx.TenantId, EntityType, EntityId, Wanted)
     if (Allowed.length) {
       await Tx.insert(CommentMentions).values(Allowed.map((UserId) => ({ CommentId: Comment.Id, UserId }))).onConflictDoNothing()
       await Tx.insert(Outbox).values(Allowed.map((UserId) => ({
@@ -83,7 +83,7 @@ export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
 }
 ```
 
-`UsersWhoCanRead` filters by tenant, active status and the record's access rule in one query. The renderer replaces each `<@id>` with the current name for ids in `CommentMentions` and leaves any other token as text.
+`CreateCommentSchema` checks `EntityType` against an allow-list (`z.enum`) that maps to known tables, `EntityId` and `RequestId` as UUIDs and `Body` at 1–10,000 characters, so no raw input reaches the parent lookup. `UsersWhoCanRead` filters by tenant, active status and the record's access rule in one query. The renderer replaces each `<@id>` with the current name for ids in `CommentMentions` and leaves any other token as text.
 
 Other stacks: the same token format works with any editor (Tiptap, Lexical) if the client serialises mentions to `<@id>`.
 

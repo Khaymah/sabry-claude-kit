@@ -66,19 +66,21 @@ export async function PostDocument(Tx: TTx, TenantId: string, Source: { Type: st
   const EntryId = Inserted[0].Id
   await Tx.insert(JournalLines).values(Lines.map((L) => ({ ...L, TenantId, EntryId })))
   await PostEntry(Tx, TenantId, EntryId, SYSTEM_USER_ID, FiscalYearOf(Source.Date))
-  const Sorted = [...Lines].sort((A, B) => A.AccountId.localeCompare(B.AccountId))
-  for (const L of Sorted) {
-    await Tx.insert(AccountPeriodBalances).values({ TenantId, AccountId: L.AccountId, PeriodId, DebitMinor: L.DebitMinor, CreditMinor: L.CreditMinor })
-      .onConflictDoUpdate({
-        target: [AccountPeriodBalances.TenantId, AccountPeriodBalances.AccountId, AccountPeriodBalances.PeriodId],
-        set: { DebitMinor: sql`${AccountPeriodBalances.DebitMinor} + ${L.DebitMinor}`, CreditMinor: sql`${AccountPeriodBalances.CreditMinor} + ${L.CreditMinor}` },
-      })
+  const PerAccount = new Map<string, { DebitMinor: bigint; CreditMinor: bigint }>()
+  for (const L of Lines) {
+    const T = PerAccount.get(L.AccountId) ?? { DebitMinor: 0n, CreditMinor: 0n }
+    PerAccount.set(L.AccountId, { DebitMinor: T.DebitMinor + L.DebitMinor, CreditMinor: T.CreditMinor + L.CreditMinor })
   }
+  const Rows = [...PerAccount].sort(([A], [B]) => A.localeCompare(B)).map(([AccountId, T]) => ({ TenantId, AccountId, PeriodId, ...T }))
+  await Tx.insert(AccountPeriodBalances).values(Rows).onConflictDoUpdate({
+    target: [AccountPeriodBalances.TenantId, AccountPeriodBalances.AccountId, AccountPeriodBalances.PeriodId],
+    set: { DebitMinor: sql`${AccountPeriodBalances.DebitMinor} + excluded."DebitMinor"`, CreditMinor: sql`${AccountPeriodBalances.CreditMinor} + excluded."CreditMinor"` },
+  })
   return { AlreadyPosted: false, EntryId }
 }
 ```
 
-`LockOpenPeriod` (`domains/accounting/period-close.md`) takes the period's share lock first and throws 422 `PERIOD_CLOSED` or `PERIOD_MISSING`. Lines on the same account should be merged before the loop at volume.
+`LockOpenPeriod` (`domains/accounting/period-close.md`) takes the period's share lock first and throws 422 `PERIOD_CLOSED` or `PERIOD_MISSING`. Lines are merged per account and written as one multi-row upsert in account order, so an entry of any size costs one statement and concurrent postings lock summary rows in the same order.
 
 ## Verify
 

@@ -52,6 +52,7 @@
 | Entry posted at 00:30 Cairo on 1 Jan (22:30 UTC on 31 Dec) | `EntryDate` is 1 Jan and belongs to the new year's counter |
 | Old rows: imported entries that do not balance | Migration lists them; fixed by a correcting entry, never by editing lines |
 | Data at 100×: 10M lines | Lines indexed `(TenantId, AccountId, EntryDate)`; reports read period balances, not raw lines (`domains/accounting/general-ledger.md`) |
+| Manual entry with 50,000 lines, a 2,000-character memo, an amount above `Number.MAX_SAFE_INTEGER` or a line on another tenant's account | `400` at the edge (at most 500 lines, memo at most 500 characters, amounts positive integer strings within range); a foreign account fails `AssertPostable` with `422 ACCOUNT_NOT_POSTABLE`, the same as an unknown id |
 | Twice / parallel: two users reverse the same entry, or post the same draft | Unique on `ReversesEntryId` lets one win, the other gets 409; posting locks the draft row (`SELECT … WHERE "Status" = 'Draft' FOR UPDATE`), so the second waits, then finds it posted and gets 409; the draft gets one number |
 
 ## Example — Standard, Bun + Hono + Drizzle

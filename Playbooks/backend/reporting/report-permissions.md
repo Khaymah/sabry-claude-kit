@@ -54,6 +54,7 @@
 | Report permission revoked while a schedule exists | Next run skips that recipient with reason `Forbidden` |
 | User's scope changed while a long report is running | That run uses the scope at its start; the next request uses the new scope (scope version bump) |
 | Old rows: reports cached before column permissions existed | Cache key version bumped on deploy so old entries are never served |
+| Data at 100×: 50M sale lines, 100k products | Keyset pages of at most 500 products on `ProductId`; index `Sales (TenantId, SoldAt, BranchId)` keeps the scan to the date range; ranges past 366 days → `400` or the daily summary |
 | Data at 100×: user with 300 of 500 branches | Scope applied by a join on `UserScopes`, not a 300-item `IN` list; suppression runs on the grouped result, not per row |
 | Twice / parallel: two requests whose groups differ by one person (differencing) | Not possible through the API: people reports have no person-level filter; each fixed group is checked against k on its own |
 
@@ -86,13 +87,15 @@ app.get("/reports/products", Require("Reports.Products.View"), async (c) => {
   const Filter = ProductReportFilterSchema.parse(c.req.query())
   const Rows = await db.select(ProductReportColumns(c.get("Can")))
     .from(Sales)
-    .where(and(InScope(Sales, c.get("Scope"), Filter.BranchIds), gte(Sales.SoldAt, Filter.Start), lt(Sales.SoldAt, Filter.End)))
+    .where(and(InScope(Sales, c.get("Scope"), Filter.BranchIds), gte(Sales.SoldAt, Filter.Start), lt(Sales.SoldAt, Filter.End), Filter.After ? gt(Sales.ProductId, Filter.After) : undefined))
     .groupBy(Sales.ProductId)
-  return c.json({ Data: Rows })
+    .orderBy(Sales.ProductId)
+    .limit(Filter.PageSize)
+  return c.json({ Data: Rows, NextCursor: Rows.length === Filter.PageSize ? Rows[Rows.length - 1].ProductId : null })
 })
 ```
 
-The response shaper for suppressed groups returns only the group key and `"<k"` (`"<5"` by default), never the value. Other stacks: a Laravel API Resource with `$this->when($user->can('Reports.ViewCost'), …)`; a BI tool's row-level security plus column-level permissions.
+`ProductReportFilterSchema` caps the range (366 days), `PageSize` (1 to 500, default 100) and the number of `BranchIds` (200); a bad value is `400`, never a full scan. The response shaper for suppressed groups returns only the group key and `"<k"` (`"<5"` by default), never the value. Other stacks: a Laravel API Resource with `$this->when($user->can('Reports.ViewCost'), …)`; a BI tool's row-level security plus column-level permissions.
 
 ## Verify
 

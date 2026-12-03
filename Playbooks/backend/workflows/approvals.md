@@ -63,16 +63,15 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     const [Request] = await Tx.select().from(ApprovalRequests)
       .where(and(eq(ApprovalRequests.Id, RequestId), eq(ApprovalRequests.TenantId, TenantId))).for("update")
     if (!Request) throw new AppError("APPROVAL_NOT_FOUND", 404)
-    if (Request.Status !== "Pending") throw new AppError("ALREADY_DECIDED", 409, { Status: Request.Status })
-    if (Request.SubjectVersion !== SeenVersion) throw new AppError("SUBJECT_CHANGED", 409, { Current: Request })
     if (Request.RequesterId === ActorId) throw new AppError("SELF_APPROVAL_FORBIDDEN", 403)
     const Steps = await Tx.select().from(ApprovalSteps)
       .where(and(eq(ApprovalSteps.TenantId, TenantId), eq(ApprovalSteps.RequestId, RequestId), eq(ApprovalSteps.Round, Request.Round))).orderBy(ApprovalSteps.Level)
     const Step = Steps.find((S) => S.Status === "Pending")
-    if (!Step) throw new AppError("ALREADY_DECIDED", 409)
+    if (Request.Status !== "Pending" || !Step) throw new AppError("ALREADY_DECIDED", 409)
     if (Steps.some((S) => S.DecidedBy === ActorId)) throw new AppError("ALREADY_APPROVED_IN_ROUND", 403)
     const Eligible = await ResolveApprover(Tx, TenantId, ActorId, Step.ApproverRole, Request.Type)
     if (!Eligible || Eligible.OnBehalfOf === Request.RequesterId) throw new AppError("NOT_AN_APPROVER", 403)
+    if (Request.SubjectVersion !== SeenVersion) throw new AppError("SUBJECT_CHANGED", 409, { Current: await ApprovalView(Tx, Request) })
     await Tx.update(ApprovalSteps)
       .set({ Status: Approve ? "Approved" : "Rejected", DecidedBy: ActorId, OnBehalfOf: Eligible.OnBehalfOf, DecidedAt: sql`now()`, Reason })
       .where(and(eq(ApprovalSteps.TenantId, TenantId), eq(ApprovalSteps.Id, Step.Id), eq(ApprovalSteps.Status, "Pending")))
@@ -86,7 +85,7 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
 }
 ```
 
-`ResolveApprover` returns `{ OnBehalfOf: null }` when the actor holds the role, `{ OnBehalfOf: FromUserId }` for an active delegation of that type at `now()`, or `null`. `ApprovalSteps` has a unique index on `(RequestId, Round, Level)`.
+`ResolveApprover` returns `{ OnBehalfOf: null }` when the actor holds the role, `{ OnBehalfOf: FromUserId }` for an active delegation of that type at `now()`, or `null`. `ApprovalSteps` has a unique index on `(RequestId, Round, Level)`. Eligibility is checked before the version, so `SUBJECT_CHANGED` returns the current data (shaped by `ApprovalView`, the same fields the approver screen shows) only to someone allowed to decide; `Reason` is validated at the edge (required on reject, at most 1,000 characters).
 
 Other stacks: the same lock-then-guarded-update in any ORM; workflow engines (Camunda, Temporal) only when processes are long and many, not for two levels.
 

@@ -50,7 +50,7 @@
 | Admin presses "run now" during the scheduled run | Same `singletonKey` and period claim: `409 JOB_RUNNING` or a no-op, never a second report |
 | Monthly invoices on a 31-day month and February | Run on the 1st at 03:00 for `PeriodKey` of the previous month; no `28-31` cron tricks |
 | Tenant changes their zone from Cairo to Riyadh | Periods already `Done` stay; the next period uses the new zone; no day is processed twice (key is the local date) |
-| Data at 100×: 10k tenants, nightly | Dispatcher enqueues per-tenant jobs in chunks, concurrency below the DB pool, jitter over 60 minutes; each tenant job is small and idempotent |
+| Data at 100×: 10k tenants, nightly | Dispatcher reads missing periods and enqueues per-tenant jobs one chunk of 1,000 at a time (one query and one batch insert per chunk), concurrency below the DB pool, jitter over 60 minutes; each tenant job is small and idempotent |
 | Twice / parallel: the same period delivered to two workers | The unique `(Name, TenantId, PeriodKey)` claim lets one insert win; the other returns without work |
 
 ## Example — Standard, Bun + pg-boss + Drizzle
@@ -66,14 +66,13 @@ export async function StartSchedules() {
 
 export async function DispatchDailyReport(Now: Date) {
   for await (const Chunk of ActiveTenantChunks(1000)) {
-    for (const Tenant of Chunk) {
-      for (const PeriodKey of MissingDays("DailyReport", Tenant, Now, 7)) {
-        await Boss.send("DailyReport.Tenant", { TenantId: Tenant.Id, PeriodKey }, {
-          singletonKey: `DailyReport:${Tenant.Id}:${PeriodKey}`,
-          startAfter: Math.floor(Math.random() * 3600),
-        })
-      }
-    }
+    const Missing = await MissingDays("DailyReport", Chunk, Now, 7)
+    if (!Missing.length) continue
+    await Boss.insert("DailyReport.Tenant", Missing.map(({ TenantId, PeriodKey }) => ({
+      data: { TenantId, PeriodKey },
+      singletonKey: `DailyReport:${TenantId}:${PeriodKey}`,
+      startAfter: new Date(Now.getTime() + Math.floor(Math.random() * 3_600_000)),
+    })))
   }
 }
 
@@ -83,11 +82,11 @@ export async function RunDailyReport(TenantId: string, PeriodKey: string) {
   if (!Claimed) return
   const Zone = await TenantZone(TenantId)
   await BuildAndSendReport(TenantId, DayBounds(PeriodKey, Zone))
-  await Db.update(JobRuns).set({ Status: "Done", FinishedAt: sql`now()` }).where(eq(JobRuns.Id, Claimed.Id))
+  await Db.update(JobRuns).set({ Status: "Done", FinishedAt: sql`now()` }).where(and(eq(JobRuns.Id, Claimed.Id), eq(JobRuns.TenantId, TenantId)))
 }
 ```
 
-`MissingDays` returns the local dates (`YYYY-MM-DD` in the tenant zone) from the last `Done` period up to yesterday, at most 7. A run that crashes leaves `Running`; a sweeper resets `Running` rows older than the run's timeout so the next dispatch retries them, and the report step itself is idempotent per period. Written for pg-boss 12 (`import { PgBoss } from "pg-boss"`); `tz` on `schedule`, `policy` and `deadLetter` on `createQueue` exist since 10. On an older major, check the option names.
+`MissingDays` is one query per chunk of 1,000 tenants (each tenant's local dates from the last `Done` period up to yesterday, at most 7, joined against `JobRuns` with `inArray`), and `Boss.insert` enqueues the chunk in one round trip, so 10k tenants cost 10 queries and 10 inserts, not 10k of each. A run that crashes leaves `Running`; a sweeper resets `Running` rows older than the run's timeout so the next dispatch retries them, and the report step itself is idempotent per period. Written for pg-boss 12 (`import { PgBoss } from "pg-boss"`); `tz` on `schedule`, `policy` and `deadLetter` on `createQueue` exist since 10. On an older major, check the option names.
 
 Other stacks: `graphile-worker` crontab with `?fill=` for catch-up; Laravel scheduler with `->timezone('Africa/Cairo')->withoutOverlapping()->onOneServer()`.
 

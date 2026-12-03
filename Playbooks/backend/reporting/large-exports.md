@@ -55,7 +55,7 @@
 | Worker restarts mid-export | Job retried from the start, overwriting its own `FileKey`; status never `Ready` for a partial file |
 | User cancels | Job stops at the next batch, deletes the partial file, status `Cancelled` |
 | Old rows: orders with no `BranchId` | Included only for all-scopes users, like on screen |
-| Data at 100×: 10M-row tenant | Keyset batches, memory flat, export from a replica; the long snapshot never runs on the primary for hours |
+| Data at 100×: 10M-row tenant | Keyset batches of 5,000 through an index on `Orders (TenantId, CreatedAt, Id)` (each batch is an index range, never a sort of the tenant), memory flat, export from a replica; the long snapshot never runs on the primary for hours |
 | Twice / parallel: export clicked twice | The partial unique index returns the running export's id; one file is built |
 
 ## Example — Standard, Bun + Drizzle

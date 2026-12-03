@@ -47,7 +47,8 @@
 | March reopened, a USD bill added, re-run | Old pair reversed by new entries, new pair posted; March's closing `CloseVersion` increments |
 | Inventory bought in USD | Not revalued |
 | Old rows: foreign balances posted without `TxnAmountMinor` | Listed by the job as "cannot revalue"; the accountant fixes them by an entry; job does not guess |
-| Data at 100×: 50k foreign customer balances | One grouped query `(AccountId, PartyId, Currency)`; lines inserted in batches; one entry per period |
+| Data at 100×: 50k foreign customer balances over 5 years of lines | One grouped query `(AccountId, PartyId, Currency)` that reads closed periods from a per-currency period summary (`AccountPeriodBalances` plus `TxnMinor` and `Currency` in its key) and only the open period's lines through `JournalLines (TenantId, AccountId, Currency)`, never a scan of all history; lines inserted in batches; one entry per period |
+| Run triggered for another tenant's period id, or by a user without the close role | Period looked up with the tenant filter → `404`; role checked on the server → `403`; rates come from the stored rate table, never the request |
 | Twice / parallel: revaluation job and a foreign posting into March run at the same time | The job reads one snapshot and stores its `AsOf`; the close check sees a foreign posting in March after `AsOf` and blocks the close (409) until the run is repeated |
 
 ## Example — Standard, Bun + Hono + Drizzle

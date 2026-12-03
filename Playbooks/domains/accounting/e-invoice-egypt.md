@@ -52,7 +52,7 @@
 | Signing token unplugged or PIN locked | Job fails retryably with `SIGNER_UNAVAILABLE`; alert; documents stay `Pending` |
 | Invoice issued 23:50 Cairo, submitted 00:10 | Issue date-time in the payload is the stored issue instant, never the submit time |
 | Old rows: invoices issued before e-invoicing went live | Not submitted unless the owner selects them; flagged `NotRequired` |
-| Data at 100×: 200k documents at month end | Queue drains with configured concurrency and batch size; polling uses one job per batch, not per document |
+| Data at 100×: 200k documents at month end | Workers pick work through a partial index `(TenantId, Status) WHERE "Status" IN ('Pending', 'Signed', 'SubmitUnknown', 'Submitted')`; the queue drains with configured concurrency and batch size; polling uses one job per batch, not per document |
 | Twice / parallel: two workers pick the same document, or user clicks "resend" during a running job | Conditional state update claims it (`WHERE "Status" IN ('Signed', 'SubmitUnknown')` → `Submitting`); the second matches no row and does nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -77,13 +77,13 @@ export async function SubmitDocument(TenantId: string, DocId: string) {
   } catch (Err) {
     const Status = IsTimeout(Err) ? "SubmitUnknown" : "Signed"
     await db.update(EInvoiceDocuments).set({ Status, LastError: SerializeError(Err) })
-      .where(and(eq(EInvoiceDocuments.TenantId, TenantId), eq(EInvoiceDocuments.Id, DocId)))
+      .where(and(eq(EInvoiceDocuments.TenantId, TenantId), eq(EInvoiceDocuments.Id, DocId), eq(EInvoiceDocuments.Status, "Submitting")))
     throw Err
   }
 }
 ```
 
-`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; `Lookup` stands for the search the current ETA API supports, verified against its documentation, and answers `Found`, `NotFound` or `Unknown`; only `NotFound` lets the stored bytes go out again; nothing ETA-specific is a literal in the job. `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
+`EtaConfigFor` returns a client built from the tenant's configured URLs, version and secrets; `Lookup` stands for the search the current ETA API supports, verified against its documentation, and answers `Found`, `NotFound` or `Unknown`; only `NotFound` lets the stored bytes go out again; nothing ETA-specific is a literal in the job. The failure update is guarded on `Submitting`, so it never overwrites a result `RecordResult` already stored; `SerializeError` keeps the status, code and body, never request headers (the bearer token). `Submitting` is a short claim state; a job that finds a stale one (worker crashed) treats it as `SubmitUnknown`.
 
 ## Verify
 

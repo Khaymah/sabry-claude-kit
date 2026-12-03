@@ -49,6 +49,7 @@
 | Issued invoice, user changes the rate | 409: issued documents are immutable; credit note and reissue |
 | Old rows: foreign invoices stored only with an EGP total | Migrated with `Currency = EGP` and a note; never back-filled with a guessed rate |
 | Data at 100×: foreign-currency balances for 10k customers | Sum of `TxnAmountMinor` grouped by `(TenantId, PartyId, Currency)` on an index; or the per-period summary carries a currency column |
+| Rate `"1e400"`, `"-48"` or 40 decimal places sent by a client, or a payment against another tenant's invoice | Rate parsed from a decimal string with at most 10 decimals and a positive bound → `400`; the invoice is looked up with the tenant filter → `404` |
 | Twice / parallel: two cashiers record the same USD payment | Idempotency on the payment (`backend/reliability/idempotency.md`); one FX line, not two |
 
 ## Example — Standard, Bun + Hono + Drizzle

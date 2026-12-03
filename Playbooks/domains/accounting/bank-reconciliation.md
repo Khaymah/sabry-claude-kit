@@ -55,8 +55,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId: string, StatementLineIds: string[], JournalLineIds: string[]) {
+export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId: string, StmtIds: string[], JournalIds: string[]) {
+  const StatementLineIds = [...new Set(StmtIds)]
+  const JournalLineIds = [...new Set(JournalIds)]
   if (StatementLineIds.length === 0 || JournalLineIds.length === 0) throw new AppError("MATCH_EMPTY_SIDE", 400)
+  if (StatementLineIds.length + JournalLineIds.length > 500) throw new AppError("MATCH_TOO_LARGE", 400)
   const [Stmt] = await Tx.execute<{ Total: string; Count: number }>(sql`
     SELECT COALESCE(SUM("AmountMinor"), 0) AS "Total", COUNT(*)::int AS "Count" FROM "BankStatementLines"
     WHERE "TenantId" = ${TenantId} AND "BankAccountId" = ${BankAccountId} AND "Id" IN ${StatementLineIds}`)
@@ -79,6 +82,8 @@ export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId:
   return GroupId
 }
 ```
+
+Ids are deduplicated and capped (500 per group) before any query, and both sides are counted with the tenant and bank account filter, so an id of another tenant or account is `404 MATCH_LINE_NOT_FOUND`, never matched. The arrays expand to `IN ($1, $2, …)` and are never empty there.
 
 ```sql
 CREATE UNIQUE INDEX "BankMatchesStatementOnce" ON "BankMatches" ("StatementLineId") WHERE "StatementLineId" IS NOT NULL AND "IsActive";

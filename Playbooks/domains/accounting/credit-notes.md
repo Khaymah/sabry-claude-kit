@@ -51,6 +51,7 @@
 | Credit against an invoice of another customer or tenant | 404 for another tenant; 422 for another customer |
 | Old rows: invoices without line ids | Credit allowed only as a `Price` credit on the whole invoice up to its remaining gross |
 | Data at 100×: invoice with 5k lines and many credits | Remaining per line from one grouped query over `CreditNoteLines` indexed by `InvoiceLineId` |
+| One request lists the same invoice line twice (600.00 + 600.00 on a 1,000.00 line) | `400 CREDIT_DUPLICATE_LINE`; each line is checked against its remainder once, so duplicates are refused before any check |
 | Twice / parallel: two clerks credit the last 500.00 at once | The invoice row lock serialises them; one issues, the other gets 409 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -60,8 +61,9 @@ export async function IssueCredit(Tx: TTx, TenantId: string, InvoiceId: string, 
   const [Invoice] = await Tx.select().from(Invoices)
     .where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId), eq(Invoices.Status, "issued"))).for("update")
   if (!Invoice) throw new AppError("INVOICE_NOT_FOUND", 404)
-  if (Lines.length === 0) throw new AppError("CREDIT_NO_LINES", 400)
+  if (Lines.length === 0 || Lines.length > 1000) throw new AppError("CREDIT_LINES_INVALID", 400)
   const Ids = Lines.map((L) => L.InvoiceLineId)
+  if (new Set(Ids).size !== Ids.length) throw new AppError("CREDIT_DUPLICATE_LINE", 400)
   const Remaining = await Tx.execute<{ Id: string; NetLeft: string; VatLeft: string; VatRateBps: string }>(sql`
     SELECT IL."Id", IL."NetMinor" - COALESCE(SUM(CL."NetMinor"), 0) AS "NetLeft",
       IL."VatMinor" - COALESCE(SUM(CL."VatMinor"), 0) AS "VatLeft", IL."VatRateBps"

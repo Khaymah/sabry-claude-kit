@@ -50,6 +50,7 @@
 | Account deactivated in June with movement in May | Appears in May's reports |
 | Old rows: documents with totals that differ from their posted entries | Reports follow the ledger; a separate reconciliation lists the documents that disagree |
 | Data at 100×: trial balance over 3 years, 20M lines | Built from `AccountPeriodBalances` for whole periods plus lines only for partial periods at the edges; one grouped query, no per-account loop |
+| `From` after `To`, a malformed date, a 30-year range, or a `TenantId` in the query string | `400` at the edge (valid dates, `From <= To`, range within the configured maximum, default 5 years); the tenant comes from the session only |
 | Twice / parallel: report generated while postings commit | Runs in one `REPEATABLE READ` read-only transaction, so totals come from one snapshot and still balance |
 
 ## Example — Standard, Bun + Hono + Drizzle

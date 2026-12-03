@@ -45,6 +45,7 @@
 | Your home IP changes (Egyptian ISPs rotate) | Key auth still works from anywhere; never IP-allowlist SSH on a dynamic IP, ban lists are the control |
 | `ufw enable` run over SSH without allowing 22 | Session dies; recover from the provider's web console, so know where it is before starting |
 | Data at 100×: disk and logs | journald capped (`SystemMaxUse=500M`), so a log flood cannot fill the root disk and stop Postgres (`devops/monitoring-logs.md`) |
+| CI deploy key leaked, attacker gets a shell as `deploy` | `authorized_keys` forces `deploy-entry` (`devops/ci-cd.md`) and sudo without a password covers only the deploy commands; no root |
 | Twice / parallel: setup script run twice | Idempotent: `id deploy` guard, `ufw allow` and `sed` are repeatable, `authorized_keys` is not appended twice |
 | Unattended upgrade restarts a service mid-deploy | Needrestart in automatic mode `a`; deploys use the release switch, so a restart is just a normal one |
 | Server in Cairo but `date` shows UTC | Correct. Cron times are written in UTC; Cairo shifts with DST, so never compute "9 am Cairo" by hand |
@@ -57,8 +58,11 @@ id deploy >/dev/null 2>&1 || adduser --disabled-password --gecos "" deploy
 usermod -aG sudo deploy
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 install -m 600 -o deploy -g deploy /root/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
-echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-deploy
+cat > /etc/sudoers.d/90-deploy <<'CONF'
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart app@*, /usr/bin/systemctl stop app@*, /usr/sbin/nginx -t, /usr/sbin/nginx -s reload
+CONF
 chmod 440 /etc/sudoers.d/90-deploy
+visudo -cf /etc/sudoers.d/90-deploy
 
 cat > /etc/ssh/sshd_config.d/10-hardening.conf <<'CONF'
 PasswordAuthentication no
@@ -67,7 +71,8 @@ PermitRootLogin no
 AllowUsers deploy
 MaxAuthTries 3
 CONF
-sshd -t && systemctl reload ssh
+sshd -t
+systemctl reload ssh
 
 apt-get update
 apt-get install -y ufw fail2ban unattended-upgrades
@@ -93,7 +98,7 @@ timedatectl set-ntp true
 useradd --system --home /srv/app --shell /usr/sbin/nologin app || true
 ```
 
-Other hosts: managed VPS panels (Hetzner, DigitalOcean) offer a cloud firewall; apply it as well, never instead of ufw.
+`deploy` gets passwordless sudo only for the commands the deploy script runs (`devops/deploy-zero-downtime.md`); anything else asks for its password, set once by hand with `passwd deploy` and kept in the password manager, so a leaked CI key or a shell as `deploy` is not root. `sshd -t` on its own line stops the script under `set -e` when the config is invalid. Other hosts: managed VPS panels (Hetzner, DigitalOcean) offer a cloud firewall; apply it as well, never instead of ufw.
 
 ## Verify
 
@@ -102,6 +107,7 @@ Other hosts: managed VPS panels (Hetzner, DigitalOcean) offer a cloud firewall; 
 - [ ] `[M]` `timedatectl` shows `Time zone: UTC` and `System clock synchronized: yes`.
 - [ ] `[S]` `fail2ban-client status sshd` lists the jail; `unattended-upgrade --dry-run` succeeds.
 - [ ] `[S]` `ps -o user= -C bun` shows `app`, not `root` or `deploy`.
+- [ ] `[S]` `sudo -l -U deploy` lists only the deploy commands as `NOPASSWD`.
 - [ ] `[A]` Port 22 is unreachable from a non-VPN address.
 
 ## Pitfalls

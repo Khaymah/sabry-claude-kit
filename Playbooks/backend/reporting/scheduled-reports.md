@@ -54,7 +54,8 @@
 | Worker down for 3 days | On recovery, 3 runs generated in period order, each with its own label |
 | No orders yesterday | Report sent with zero totals and "no activity" text |
 | Old rows: schedules created before `TimeZone` existed | Use the tenant's zone; a migration fills the column |
-| Data at 100×: 5,000 tenants with daily schedules | Dispatcher enqueues one job per run with jitter; generation concurrency below the DB pool; reports read daily summaries |
+| Tenant admin adds a recipient id from another tenant, or 10,000 recipients | Recipients are user ids checked against the schedule's tenant (foreign id → `404`) and capped at 50 per schedule (`400` beyond); free-text emails are not accepted |
+| Data at 100×: 5,000 tenants with daily schedules | Dispatcher takes 500 due schedules per tick by the partial `NextRunAt` index and enqueues one job per run with jitter; generation concurrency below the DB pool; reports read daily summaries |
 | Twice / parallel: two app instances run the dispatcher at the same minute | The unique `(ScheduleId, PeriodLabel)` lets one insert win; the other enqueues nothing |
 
 ## Example — Standard, Bun + Hono + Drizzle + pg-boss
@@ -72,8 +73,11 @@ export function YesterdayLabel(Now: Date, Zone: string) {
 await Boss.createQueue("GenerateReport", { policy: "exclusive", retryLimit: 5, retryBackoff: true })
 
 export async function DispatchDueReports(Now: Date) {
-  const Due = await db.select().from(ReportSchedules)
+  const Due = await db.select({ Id: ReportSchedules.Id, TenantId: ReportSchedules.TenantId, TimeZone: ReportSchedules.TimeZone, Frequency: ReportSchedules.Frequency })
+    .from(ReportSchedules)
     .where(and(eq(ReportSchedules.IsActive, true), lte(ReportSchedules.NextRunAt, Now)))
+    .orderBy(ReportSchedules.NextRunAt)
+    .limit(500)
   for (const S of Due) {
     const Label = YesterdayLabel(Now, S.TimeZone)
     const { Start, End } = DayBounds(Label, S.TimeZone)
@@ -89,7 +93,7 @@ export async function DispatchDueReports(Now: Date) {
 await Boss.schedule("DispatchReports", "*/5 * * * *")
 ```
 
-`GenerateReport` loads the run and reads `PeriodStart` and `PeriodEnd` from it (never from the clock or the current zone) and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. The `singletonKey` dedupes only because the queue is created with a policy (`backend/reliability/background-jobs.md`). A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
+`GenerateReport` loads the run and reads `PeriodStart` and `PeriodEnd` from it (never from the clock or the current zone) and writes the file; `NextLocalRun` returns the next 01:00 in the schedule's zone. Each tick takes at most 500 due schedules through a partial index `(NextRunAt) WHERE "IsActive"`; the rest wait for the next tick five minutes later, so a backlog never becomes one unbounded loop. The `singletonKey` dedupes only because the queue is created with a policy (`backend/reliability/background-jobs.md`). A crash between the insert and `Boss.send` leaves a `Pending` run that the sweeper re-enqueues.
 
 Other stacks: BullMQ repeatable jobs with `tz`; Laravel scheduler `->timezone('Africa/Cairo')` plus the same unique run table.
 

@@ -20,7 +20,7 @@
 - Connection budget: `max_connections = 100` default is fine. App pool size × app instances (two during blue/green, `devops/deploy-zero-downtime.md`) + 10 for admin and migrations must stay under it. Pool size is 10–20, not 100.
 - Memory for a VPS with RAM `R` shared with the app: `shared_buffers = R/4`, `effective_cache_size = R/2`, `work_mem = 16MB` (not 256MB: it is per sort per connection), `maintenance_work_mem = 256MB`.
 - SSD settings: `random_page_cost = 1.1`, `effective_io_concurrency = 200`.
-- `log_min_duration_statement = 500` (ms) so slow queries are written to the log; `log_lock_waits = on`; `idle_in_transaction_session_timeout = '60s'`.
+- `log_min_duration_statement = 500` (ms) so slow queries are written to the log, with `log_parameter_max_length = 0` and `log_parameter_max_length_on_error = 0` so bind values (OTPs, tokens, national ids) never reach it; `log_lock_waits = on`; `idle_in_transaction_session_timeout = '60s'`.
 - Set the database time zone to UTC and store `timestamptz` (`backend/data/time-zones.md`).
 - Backups and WAL are set up before the first real data (`devops/backups-restore.md`).
 
@@ -47,6 +47,7 @@
 | `FATAL: too many clients already` during a deploy | Two app instances overlapped, doubling the pool; the budget counts both, or the new instance starts after the old drains |
 | `idle in transaction` holds a lock and blocks a migration | `idle_in_transaction_session_timeout` kills it; migration has `lock_timeout` and retries |
 | Data at 100×: a 50 GB table | Autovacuum scale factor per table, indexes `CONCURRENTLY`, no full-table `ALTER` with rewrite; check `pg_stat_statements` for the top query first |
+| A slow sign-in query runs with an OTP or token as a parameter | Logged with its statement text only; parameter values are cut to zero length, so the log holds no secret |
 | Twice / parallel: two migrations at once | An advisory lock in the migration runner; the second waits or exits |
 | Slow query appears only at month end | `log_min_duration_statement` and `auto_explain` (min duration 1 s) capture the plan at the time, not later |
 | Disk fills because of WAL | Archiving failing or an abandoned replication slot; alert on `pg_wal` size (`devops/monitoring-logs.md`) |
@@ -67,6 +68,8 @@ random_page_cost = 1.1
 effective_io_concurrency = 200
 wal_compression = on
 log_min_duration_statement = 500
+log_parameter_max_length = 0
+log_parameter_max_length_on_error = 0
 log_lock_waits = on
 idle_in_transaction_session_timeout = '60s'
 shared_preload_libraries = 'pg_stat_statements'

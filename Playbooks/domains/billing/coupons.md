@@ -40,7 +40,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| 100 users redeem the last 1 of a coupon at once | Exactly one conditional update returns a row; 99 get 409 `COUPON_EXHAUSTED` |
+| 100 users redeem the last 1 of a coupon at once | Exactly one conditional update returns a row; 99 get 409 `COUPON_UNAVAILABLE` |
+| Attacker guesses codes, or passes another customer's id to dodge the per-customer limit | Apply-coupon is rate limited per user and per IP (`backend/reliability/rate-limit.md`); unknown codes are 404 `COUPON_NOT_FOUND`; the customer is read from the invoice |
 | Same user submits twice | Unique `(CouponId, CustomerId)` or invoice key: second call returns the first result, count moves once |
 | `"save10"`, `"SAVE10 "`, Arabic keyboard input | Trimmed and case-folded at the edge; compared by the lowercase unique index |
 | Fixed coupon 500 EGP on a 300 EGP invoice | Discount clamped to 300; total zero; zero total is marked paid without calling the provider |
@@ -61,7 +62,7 @@ export function AllocateDiscount(Nets: bigint[], Discount: bigint, Subtotal: big
   return Shares
 }
 
-export async function RedeemCoupon(Tx: TTx, TenantId: string, Code: string, InvoiceId: string, CustomerId: string, Now: Date) {
+export async function RedeemCoupon(Tx: TTx, TenantId: string, Code: string, InvoiceId: string, Now: Date) {
   const Invoice = await LoadOpenInvoice(Tx, TenantId, InvoiceId)
   const Bumped = await Tx.update(Coupons)
     .set({ RedeemedCount: sql`${Coupons.RedeemedCount} + 1` })
@@ -73,24 +74,27 @@ export async function RedeemCoupon(Tx: TTx, TenantId: string, Code: string, Invo
     ))
     .returning()
   const Coupon = Bumped[0]
-  if (!Coupon) throw new AppError("COUPON_UNAVAILABLE", 409)
-  await Tx.insert(CouponRedemptions).values({ CouponId: Coupon.Id, InvoiceId, CustomerId })
+  if (!Coupon) throw (await CouponExists(Tx, TenantId, Code)) ? new AppError("COUPON_UNAVAILABLE", 409) : new AppError("COUPON_NOT_FOUND", 404)
+  await Tx.insert(CouponRedemptions).values({ CouponId: Coupon.Id, InvoiceId, CustomerId: Invoice.CustomerId })
   const Raw = Coupon.Kind === "percent" ? ApplyBasisPoints(Invoice.SubtotalMinor, Coupon.Value) : Coupon.Value
   const Discount = Raw > Invoice.SubtotalMinor ? Invoice.SubtotalMinor : Raw
-  const Lines = await Tx.select().from(InvoiceLines).where(eq(InvoiceLines.InvoiceId, InvoiceId)).orderBy(InvoiceLines.Id)
+  const Lines = await Tx.select({ Id: InvoiceLines.Id, NetMinor: InvoiceLines.NetMinor, VatRateBps: InvoiceLines.VatRateBps }).from(InvoiceLines)
+    .where(and(eq(InvoiceLines.TenantId, TenantId), eq(InvoiceLines.InvoiceId, InvoiceId))).orderBy(InvoiceLines.Id)
   const Shares = AllocateDiscount(Lines.map((L) => L.NetMinor), Discount, Invoice.SubtotalMinor)
   let Tax = 0n
   for (const [I, L] of Lines.entries()) {
     const Net = L.NetMinor - Shares[I]
     const Vat = VatExclusive(Net, L.VatRateBps).VatMinor
     Tax += Vat
-    await Tx.update(InvoiceLines).set({ DiscountMinor: Shares[I], VatMinor: Vat, GrossMinor: Net + Vat }).where(eq(InvoiceLines.Id, L.Id))
+    await Tx.update(InvoiceLines).set({ DiscountMinor: Shares[I], VatMinor: Vat, GrossMinor: Net + Vat })
+      .where(and(eq(InvoiceLines.TenantId, TenantId), eq(InvoiceLines.Id, L.Id)))
   }
-  await Tx.update(Invoices).set({ DiscountMinor: Discount, TaxMinor: Tax, TotalMinor: Invoice.SubtotalMinor - Discount + Tax }).where(eq(Invoices.Id, InvoiceId))
+  await Tx.update(Invoices).set({ DiscountMinor: Discount, TaxMinor: Tax, TotalMinor: Invoice.SubtotalMinor - Discount + Tax })
+    .where(and(eq(Invoices.TenantId, TenantId), eq(Invoices.Id, InvoiceId)))
 }
 ```
 
-Lines here are tax-exclusive; for inclusive prices use `VatInclusive` on the discounted gross. `LoadOpenInvoice` filters by tenant and throws 409 for any status other than draft/open. A unique-violation on `CouponRedemptions` is mapped to 409 by the error handler.
+Lines here are tax-exclusive; for inclusive prices use `VatInclusive` on the discounted gross. `LoadOpenInvoice` filters by tenant, locks the invoice `FOR UPDATE` (so a payment cannot complete between the check and the discount) and throws 404 for a missing or foreign id, 409 for any status other than draft/open; the customer for the per-customer limit comes from that invoice, never from the request. `Code` is validated at the edge (1–64 characters). A unique-violation on `CouponRedemptions` is mapped to 409 by the error handler.
 
 ## Verify
 
