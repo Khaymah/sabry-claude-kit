@@ -221,3 +221,4 @@
 - (rv:comm2) OWNER: Lawyer: must shelf prices include VAT (pos-sale-flow), the 30-day reference ('was') price rule (sale-price-display), whether an expired layaway deposit may be forfeited
 - (rv:comm2) OWNER: Accountant: VAT tax point on layaway deposits (advance vs pickup)
 - (rv:mob2) domains/restaurants/kitchen-tickets.md: printer jobs 'retry' generally; a Bluetooth job that failed after bytes were sent must not auto-retry (bluetooth-printers.md) - consider a pointer
+- (util-iot) UNVERIFIED: Google Places request fields and storage terms (route tested with a mocked provider only); MQTT broker auth follows EMQX 5; RADIUS handling checked in SQL only. Table changes to list in owning files: `TariffClass` on the utility tariffs table; `CollectorCashEntries` copies the cash ledger of `cod-settlement.md` (decide: reuse one ledger or keep the copy). Regulator: tariff tiers and fees are placeholders.
