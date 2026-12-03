@@ -46,8 +46,8 @@
 | Dark theme with muted grey text | `color-contrast` violation in the dark-theme scan only; fixed in tokens, not per page |
 | Third-party payment iframe has violations | Excluded by its selector with an issue link; our own labels around it are still scanned |
 | Attacker-relevant / privacy: OTP field announces "Code 482913 entered" in a live region | Test reads every live region's text after entering the code and asserts the code is absent |
-| Toast that disappears after 3 s | Test asserts it is announced in `role="status"` and stays at least 5 s |
-| Data at 100×: 20 key routes × 2 locales × 4 states | 160 scans run in parallel workers in about 2 minutes; each scan is limited to `main` plus open dialogs with `include`, not repeated for every list row |
+| Toast that disappears after 3 s | Fails: the test asserts the text is announced in `role="status"` and is still visible after 5 s (`page.clock.runFor(5_000)`); errors stay until dismissed |
+| Data at 100×: 20 key routes × 2 locales × 4 states | 160 scans, about 1 s each, in 4 parallel workers finish in about 2 minutes; lists are seeded with 20 rows, never thousands, since one row template shows every violation |
 | Twice / parallel: Enter pressed twice on "Pay" | One request leaves; the button is `aria-busy` with its state announced |
 
 ## Example — Standard, Playwright + axe

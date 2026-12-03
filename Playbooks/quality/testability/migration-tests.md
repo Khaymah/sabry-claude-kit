@@ -43,8 +43,8 @@
 | `CREATE UNIQUE INDEX ("TenantId", "Sku")` while old rows hold duplicate SKUs in one tenant | Upgrade test with duplicates fails until the migration dedupes or the pre-check reads 0 on staging |
 | `ADD COLUMN "Phone" text NOT NULL` while the old release still inserts without it | Old-code test fails; the migration adds the column nullable and the `NOT NULL` ships two releases later |
 | New `CHECK ("TotalMinor" >= 0)` and one historic order has `-100` | Added `NOT VALID`; the pre-check lists the row; `VALIDATE` runs only after it is fixed by a reviewed data fix |
-| Migration file edited after it was applied somewhere | Drift check plus journal hash mismatch fail CI; a new migration is written instead |
-| Same migration applied twice (deploy retried) | The migration journal skips it; `CONCURRENTLY` steps use `IF NOT EXISTS` and drop an `INVALID` leftover first |
+| Migration file edited after it was applied somewhere | Drizzle never re-checks applied files (it compares the journal timestamp only), so CI fails on any modified or deleted `drizzle/*.sql` file (`--diff-filter=MD`; the journal JSON changes legitimately); a new migration is written instead |
+| Same migration applied twice (deploy retried) | The migrator skips files older than the last applied timestamp; `CONCURRENTLY` steps run outside the migrator (it wraps all pending files in one transaction), use `IF NOT EXISTS` and drop an `INVALID` leftover first |
 | Data migration normalises phones for one tenant | Tenant B's rows identical before and after; only rows matching the predicate change |
 | Attacker-relevant: a migration seeds `admin@site.com` with password `123456` | CI grep fails; accounts come from the seed or invite flow, never migrations |
 | Data at 100×: `Orders` has 50M rows | Rehearsal shows each statement's duration; table rewrites are replaced by online forms; the batched backfill runs as a job, not inside the deploy |
@@ -58,6 +58,7 @@
   run: |
     bunx drizzle-kit generate
     test -z "$(git status --porcelain drizzle)"
+    test -z "$(git diff --name-only --diff-filter=MD origin/main...HEAD -- 'drizzle/*.sql')"
     New=$(git diff --name-only --diff-filter=A origin/main...HEAD -- 'drizzle/*.sql')
     if [ -n "$New" ]; then bunx squawk $New; fi
     if grep -nE "PASSWORD '|INSERT INTO \"Users\"" drizzle/*.sql; then exit 1; fi
@@ -91,7 +92,7 @@ test("SKU unique per tenant: duplicates were merged, other tenant untouched", as
 })
 ```
 
-`squawk` comes from the `squawk-cli` dev dependency, so `bunx` runs the local binary. The `.before.sql` file inserts rows in the previous schema's shape (here two `SKU-1` rows with stock 3 and 4 for `TENANT_A`, one for `TENANT_B`); `TENANT_A` and `TENANT_B` are fixed UUIDs shared with it (A sorts first), and the after-tests connect to `DATABASE_URL` directly instead of a per-file template database. Fixtures are named after their migration file (`0042_sku_unique.before.sql`, `0042_sku_unique.after.test.ts`) and run only while that migration is new in the PR, because after merge the base schema already has it. The pre-check for production is the same `GROUP BY "TenantId", "Sku" HAVING count(*) > 1` run on staging.
+`squawk` comes from the `squawk-cli` dev dependency, so `bunx` runs the local binary. `drizzle-kit migrate` applies every pending file in one transaction (drizzle-orm 0.45; re-check on v1), so a `CREATE INDEX CONCURRENTLY` fails inside it: such steps live in a separate script run after `migrate` (`backend/data/migrations.md`), and the upgrade job runs that script too. The `.before.sql` file inserts rows in the previous schema's shape (here two `SKU-1` rows with stock 3 and 4 for `TENANT_A`, one for `TENANT_B`); `TENANT_A` and `TENANT_B` are fixed UUIDs shared with it (A sorts first), and the after-tests connect to `DATABASE_URL` directly instead of a per-file template database. Fixtures are named after their migration file (`0042_sku_unique.before.sql`, `0042_sku_unique.after.test.ts`) and run only while that migration is new in the PR, because after merge the base schema already has it. The pre-check for production is the same `GROUP BY "TenantId", "Sku" HAVING count(*) > 1` run on staging.
 
 Other stacks: Laravel `php artisan migrate --pretend` plus the same upgrade job; Rails `strong_migrations`; Prisma `prisma migrate diff --exit-code` for drift; Flyway/Liquibase validate checksums the same way.
 

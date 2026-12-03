@@ -53,7 +53,7 @@
 ## Example — Standard, Vitest + Testing Library + MSW
 
 ```tsx
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse, delay } from "msw"
 import { setupServer } from "msw/node"
@@ -83,8 +83,8 @@ test("server validation lands on the field and a double click posts once", async
   await User.type(screen.getByLabelText(/الكمية|Quantity/), "60")
   const Submit = screen.getByRole("button", { name: /اطلب|Order/ })
   await User.dblClick(Submit)
-  const Field = await screen.findByLabelText(/الكمية|Quantity/)
-  expect(Field).toHaveAttribute("aria-invalid", "true")
+  const Field = screen.getByLabelText(/الكمية|Quantity/)
+  await waitFor(() => expect(Field).toHaveAttribute("aria-invalid", "true"))
   expect(Posts).toBe(1)
 })
 
@@ -96,7 +96,7 @@ test("product names are rendered as text", async () => {
 })
 ```
 
-`toHaveAttribute` and `toBeInTheDocument` come from `@testing-library/jest-dom/vitest` in the setup file; Vitest runs with `environment: "jsdom"` and the app's API base URL set to `http://api.test` in tests. `OrderForm` and `ProductList` are the project's components.
+`toHaveAttribute` and `toBeInTheDocument` come from `@testing-library/jest-dom/vitest` in the setup file; Vitest runs with `environment: "jsdom"` and the app's API base URL set to `http://api.test` in tests. `OrderForm` and `ProductList` are the project's components. The field already exists before the answer, so the test waits for `aria-invalid`, not for the field.
 
 Other stacks: Bun with `happy-dom` registered in a preload works for the same tests; Vue uses `@testing-library/vue`; React Native uses `@testing-library/react-native` with the same rules.
 

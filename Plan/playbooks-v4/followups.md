@@ -111,3 +111,9 @@
 - (rv:sec1) domains/billing/coupons.md: CouponRedemptions columns TenantId, OrderId, IdentityKey, PerIdentity, DiscountMinor and Coupons Status/BudgetMinor/DiscountUsedMinor added by promo-coupon-abuse.md
 - (rv:sec1) marketplace files calling IsLinkedParty: link security/promo-coupon-abuse.md (some already do)
 - (rv:sec1) OWNER: Default hold after a risky sign-in (24h), lockdown link validity (7 days), reveal quota (30/day), admin idle 30 min / absolute 12 h: confirm
+- (rv:test) backend/data/time-zones.md: SalesPerDay repeats the ${Zone} parameter in SELECT and GROUP BY -> PG error 42803 (reproduced); group by ordinal 1 or a subquery. clock-time-tests.md's day-boundary test calls it.
+- (rv:test) quality/observability/health-checks.md: no internal version route; smoke-tests-post-deploy.md now uses GET /internal/version (operator token, Nginx 404s /internal/) - define it there.
+- (rv:test) devops/deploy-zero-downtime.md: script polls /health on the idle port while health-checks.md says deploys wait for /ready; it should poll /ready.
+- (rv:test) backend/data/migrations.md: says CREATE INDEX CONCURRENTLY runs 'in its own migration, outside a transaction', but drizzle-kit migrate wraps all pending files in one transaction (drizzle-orm 0.45 source) - state the separate post-migrate script (followup line 29, third item).
+- (rv:test) quality/TRAPS.md: candidates - fast-check v4 fc.string() is ASCII-only; comparing error bodies including RequestId; Drizzle migrator never re-checks edited migration files.
+- (rv:test) OWNER: Tax point for a rate change (invoice tax date vs issue date) - confirm with the accountant (money-rounding-tests.md row).

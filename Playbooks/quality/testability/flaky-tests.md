@@ -57,8 +57,10 @@ type TQuarantine = { File: string; Owner: string; Issue: string; Until: string }
 const NEVER_QUARANTINE = /(Auth|Tenant|Payment|Money|Webhook|Permission)/i
 const Entries: TQuarantine[] = await Bun.file("Test/Quarantine.json").json()
 const Today = new Date().toISOString().slice(0, 10)
+const MaxUntil = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10)
 const Problems = Entries.flatMap((E) => [
   ...(E.Until < Today ? [`${E.File}: quarantine expired on ${E.Until} (owner ${E.Owner}, ${E.Issue})`] : []),
+  ...(E.Until > MaxUntil ? [`${E.File}: Until is more than 14 days ahead`] : []),
   ...(NEVER_QUARANTINE.test(E.File) ? [`${E.File}: money, auth and tenant tests cannot be quarantined`] : []),
   ...(!E.Owner || !E.Issue ? [`${E.File}: owner and issue are required`] : []),
 ])
@@ -71,7 +73,7 @@ if (Problems.length > 0) {
 ```yaml
 - name: Repeat changed tests
   run: |
-    Files=$(git diff --name-only --diff-filter=AM origin/main...HEAD -- '*.test.ts' | grep -v '^Test/Quarantine/' || true)
+    Files=$(git diff --name-only --diff-filter=AM origin/main...HEAD -- '*.test.ts' | grep -v '^Test/Quarantine/' | sed 's#^#./#' || true)
     if [ -n "$Files" ]; then bun test --rerun-each 20 $Files; fi
 - name: Main suite
   run: bun test ./Src
@@ -80,6 +82,8 @@ if (Problems.length > 0) {
 ```
 
 The quarantine job runs `bun test ./Test/Quarantine` with `continue-on-error: true`. The repeat step needs the base branch fetched (`fetch-depth: 0`). Comparing ISO dates as strings is safe because both are `YYYY-MM-DD`.
+
+`./` makes Bun treat each name as a path, not a name filter. Bun itself has `--retry=1` (check your version).
 
 Other stacks: Playwright `retries: process.env.CI ? 1 : 0` and the `flaky` status in its JSON reporter; Vitest `--retry=1` and `--sequence.shuffle`; Jest `jest.retryTimes(1, { logErrorsBeforeRetry: true })`.
 

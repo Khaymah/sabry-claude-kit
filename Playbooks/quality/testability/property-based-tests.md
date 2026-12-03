@@ -75,7 +75,8 @@ test("ToMinor: major.minor parses exactly", () => {
 })
 
 test("ToMinor: any string parses or fails with our code", () => {
-  fc.assert(fc.property(fc.string({ maxLength: 40 }), (Input) => {
+  const Input = fc.oneof(fc.string({ unit: "grapheme", maxLength: 40 }), fc.stringMatching(/^[0-9٠-٩.,٫٬ ]{0,20}$/))
+  fc.assert(fc.property(Input, (Input) => {
     try {
       const Value = ToMinor(Input, "EGP")
       expect(Value >= 0n && Value <= 99_999_999_999_999_999n).toBe(true)
@@ -87,7 +88,7 @@ test("ToMinor: any string parses or fails with our code", () => {
 })
 ```
 
-`Allocate` and `ToMinor` are the helpers in `backend/data/money.md`. The seed and run count come from the preload's `fc.configureGlobal`, so these tests are identical on every PR run.
+`Allocate` and `ToMinor` are the helpers in `backend/data/money.md`. In fast-check v4 a plain `fc.string()` yields ASCII only, so the parser property asks for `unit: "grapheme"` (Arabic, emoji) and adds a digits-and-separators generator that actually reaches the valid forms. The seed and run count come from the preload's `fc.configureGlobal`, so these tests are identical on every PR run.
 
 Other stacks: fast-check is the same in Vitest and Jest; Hypothesis for Python; FsCheck for .NET; `rapid` or `gopter` for Go.
 

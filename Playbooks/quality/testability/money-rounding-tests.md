@@ -46,7 +46,7 @@
 | Inclusive price 100.00 at 14% | `VatMinor = 1228n`, `NetMinor = 8772n` |
 | 15% discount on 9.99 | `150n` under half-up; 100.00 split in 3 is `3333n, 3333n, 3334n` |
 | `"1.2345"` KWD, `"100.5"` JPY | Both `400`: KWD allows 3 decimals, JPY none; `"1.234"` KWD → `1234n` |
-| Rate row changes on 1 July; invoice tax date 30 June, issued 2 July | Old rate used; the test seeds both dated rows |
+| Rate row changes on 1 July; invoice tax date 30 June, issued 2 July | The rate of the date the project's tax-point rule names (default: the tax date, so the old rate); the test seeds both dated rows; which date decides is confirmed with the owner's accountant |
 | Paymob callback `amount_cents: 15049` for an order of `15050n` | Order stays unpaid; anomaly logged; the webhook still answers `200` |
 | Attacker: client posts `TotalMinor: "1"` or a negative quantity with the order | Total ignored and recomputed from catalog prices; negative quantity → `400 VALIDATION_FAILED` |
 | Two refunds of 60.00 at once on a 100.00 payment | One succeeds, the other `409`; refunded sum `6000n` |

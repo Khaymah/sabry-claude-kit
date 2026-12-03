@@ -67,7 +67,7 @@ Scenarios: 62 passed, 0 failed. Open: BUG-40 (Minor, due 2026-04-10), CR-05 (cha
 Accepted by: <client name, title>, <date>. Delivered by: <owner>, <date>.
 ```
 
-The VAT in UAT-07 is per line: 25.00 inclusive at 14% is 3.07 VAT per item (2,500 × 1,400 ÷ 11,400 = 307.0), so 9.21 for three lines; the expected values were agreed with the client's accountant before UAT. The direct-link check in UAT-08 is the role check the API enforces, not just a hidden button.
+The VAT in UAT-07 is per line: 25.00 inclusive at 14% (the rate row in the dated tax settings) is 3.07 VAT per item (2,500 × 1,400 ÷ 11,400 = 307.02, rounded half-up to 307), so 9.21 for three lines; the expected values were agreed with the client's accountant before UAT. The direct-link check in UAT-08 is the role check the API enforces, not just a hidden button.
 
 Other stacks: the same checklist in a shared sheet, Jira/Linear test cases or a Claude Doc; the tool matters less than one tracker and a signed record.
 

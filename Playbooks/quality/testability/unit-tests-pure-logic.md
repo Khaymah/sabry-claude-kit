@@ -96,7 +96,7 @@ Other stacks: Vitest `test.each`; xUnit `[Theory]` + `[InlineData]`; PHPUnit dat
 
 ## Verify
 
-- [ ] `[M]` `grep -rnE "Database|new Date\(\)|fetch\(|Math\.random" Src --include="*.Rules.ts"` finds nothing in rule modules.
+- [ ] `[M]` `grep -rnE "\bdb\b|Bun\.env|GetSetting|new Date\(\)|Date\.now|fetch\(|Math\.random" Src --include="*.Rules.ts"` finds nothing in rule modules (adjust the glob to the project's naming).
 - [ ] `[M]` Each boundary in the rule has rows on both sides and on the value.
 - [ ] `[S]` Adding a value to the status enum fails typecheck until the rule and its table handle it.
 - [ ] `[S]` `bun test Rules` (path filter; or the project's unit filter) finishes in under 10 seconds.

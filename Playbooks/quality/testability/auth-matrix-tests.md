@@ -43,7 +43,7 @@
 | A developer adds `DELETE /api/v1/products/:Id` without a guard and without a matrix row | The coverage test fails naming the route; the route-declaration rule of `backend/auth/rbac.md` fails too |
 | Cashier calls `POST /api/v1/orders/:Id/refund` with an invalid body | `403 FORBIDDEN`; no `VALIDATION_FAILED` details are leaked to a caller without the permission |
 | Cashier's refund attempt on a valid order | `403`; `Refunds` row count, order status, ledger and `Outbox` unchanged |
-| Customer opens another customer's order in the same tenant | `404 ORDER_NOT_FOUND`, byte-identical to a random id |
+| Customer opens another customer's order in the same tenant | `404 ORDER_NOT_FOUND`, same body as a random id (only `RequestId` differs) |
 | Attacker: forged JWT with `"Role": "Owner"` signed by another key, or `alg: none` | `401`; claims are never read from an unverified token (`security/jwt-pitfalls.md`) |
 | Manager's role removed while signed in | Next refund request `403` immediately; read routes follow the token lifetime documented in `backend/auth/rbac.md` |
 | Custom role with only `Orders.View` | Every write route `403`; `GET` order routes allowed |

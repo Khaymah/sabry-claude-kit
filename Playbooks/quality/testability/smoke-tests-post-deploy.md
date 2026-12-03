@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - The smoke runs from the deploy script, after `/ready` passes on the idle port and before the switch; a non-zero exit stops the new instance and leaves Nginx untouched (`devops/deploy-zero-downtime.md`).
-- The first step reads the release SHA from the instance (an internal-only version route or the `/ready` details behind the operator token, `quality/observability/health-checks.md`) and requires it to equal the SHA being deployed, so a stale slot never passes.
+- On the idle port, the first step reads the release SHA from `GET /internal/version` (operator token required; Nginx answers `404` for `/internal/`) and requires it to equal the SHA being deployed, so a stale slot never passes. Public `/health` and `/ready` never show a version (`quality/observability/health-checks.md`), so the public run checks the current assets instead.
 - Each step checks status, a content marker and a time budget (default 2 s per request, 60 s total), with `AbortSignal.timeout` on every request.
 - Credentials are a synthetic-tenant service-account key in `/etc/app/smoke.env` (mode `600`, owner `deploy`), never in the repository, the command line, the URL or the output; output carries step names, statuses and timings only.
 - No step calls a payment provider, sends SMS, WhatsApp or email to a real address, or touches a real tenant; providers are skipped for synthetic tenants at the adapter.
@@ -42,8 +42,8 @@
 | Case | Expected behaviour |
 |---|---|
 | New release boots, `/ready` is `200`, but a payment env var is missing and read lazily | The reversible write fails before the switch; deploy aborts; the live release keeps serving |
-| Slot symlink still points at the previous release | Version step sees the old SHA; deploy aborts with "version mismatch" |
-| Nginx serves an old cached page after the switch | Public smoke's marker or version check fails; Nginx points back; caches investigated |
+| Slot symlink still points at the previous release | Version step on the idle port sees the old SHA; deploy aborts before the switch |
+| Nginx serves an old cached page after the switch | The public run's asset step requires the main-script URL the idle-port run saw (passed as an argument); a different one points Nginx back; caches investigated |
 | HTML references `/_next/static/chunks/abc.js` that the new build does not contain | Static-asset step fails before the switch |
 | Worker on the new release crashes at start | Job round trip times out at 30 s; deploy aborts before the switch |
 | Attacker: the smoke key leaks in a CI log | The key reaches only the synthetic tenant with a draft-only role; it is revoked and rotated; logs are scrubbed of headers by the script |
@@ -55,10 +55,14 @@
 ## Example — Standard, Bun script called by the deploy
 
 ```ts
+import { z } from "zod"
+
 const [Base, ExpectedSha] = [Bun.argv[2], Bun.argv[3]]
 if (!Base || !/^[0-9a-f]{40}$/.test(ExpectedSha ?? "")) throw new Error("usage: Smoke.ts <base-url> <sha>")
 const Key = Bun.env.SMOKE_API_KEY ?? ""
 const OperatorToken = Bun.env.SMOKE_OPERATOR_TOKEN ?? ""
+const ForeignOrderId = Bun.env.SMOKE_FOREIGN_ORDER_ID ?? ""
+if (!z.uuid().safeParse(ForeignOrderId).success) throw new Error("SMOKE_FOREIGN_ORDER_ID missing")
 const RunId = crypto.randomUUID()
 
 async function Step(Name: string, Path: string, Init: RequestInit, Check: (Res: Response, Body: string) => boolean, BudgetMs = 2_000) {
@@ -73,15 +77,15 @@ async function Step(Name: string, Path: string, Init: RequestInit, Check: (Res: 
 }
 
 const Auth = { Authorization: `Bearer ${Key}`, "Content-Type": "application/json" }
-await Step("version", "/ready", { headers: { Authorization: `Bearer ${OperatorToken}` } }, (R, B) => R.status === 200 && B.includes(ExpectedSha))
+if (Base.startsWith("http://127.0.0.1:")) await Step("version", "/internal/version", { headers: { Authorization: `Bearer ${OperatorToken}` } }, (R, B) => R.status === 200 && B.includes(ExpectedSha))
 await Step("orders", "/api/v1/orders?Limit=5", { headers: Auth }, (R, B) => R.status === 200 && B.includes("\"Items\""))
 const Draft = JSON.parse(await Step("draft", "/api/v1/orders/drafts", { method: "POST", headers: { ...Auth, "Idempotency-Key": RunId }, body: JSON.stringify({ Note: `smoke ${RunId}` }) }, (R) => R.status === 201))
 await Step("cancel", `/api/v1/orders/drafts/${encodeURIComponent(Draft.Data.Id)}/cancel`, { method: "POST", headers: Auth }, (R) => R.status === 200)
-await Step("idor", `/api/v1/orders/${encodeURIComponent(Bun.env.SMOKE_FOREIGN_ORDER_ID ?? "")}`, { headers: Auth }, (R) => R.status === 404)
+await Step("idor", `/api/v1/orders/${ForeignOrderId}`, { headers: Auth }, (R) => R.status === 404)
 await Step("job", "/api/v1/smoke/ping", { method: "POST", headers: { ...Auth, "Idempotency-Key": RunId } }, (R, B) => R.status === 200 && B.includes(RunId), 30_000)
 ```
 
-In the deploy script: `set -a; . /etc/app/smoke.env; set +a`, then `bun run Scripts/Smoke.ts "http://127.0.0.1:$Idle" "$Release" || { sudo systemctl stop "app@$Idle"; exit 1; }` before `Point "$Idle"`, and after it `bun run Scripts/Smoke.ts "https://example.com" "$Release" || { Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1; }`. The ping route enqueues `Smoke.Ping` and waits for the worker's heartbeat row; it is limited to service accounts of synthetic tenants. The static-asset step is omitted here for length. Route paths are placeholders for the project's own; the version step assumes `/ready` returns the release SHA to the operator token, otherwise use the project's internal version route.
+In the deploy script: `set -a; . /etc/app/smoke.env; set +a`, then `bun run Scripts/Smoke.ts "http://127.0.0.1:$Idle" "$Release" || { sudo systemctl stop "app@$Idle"; exit 1; }` before `Point "$Idle"`, and after it `bun run Scripts/Smoke.ts "https://example.com" "$Release" || { Point "$Live"; sudo systemctl stop "app@$Idle"; exit 1; }`. The ping route enqueues `Smoke.Ping` and waits for the worker's heartbeat row; it is limited to service accounts of synthetic tenants. The static-asset step is omitted here for length. Route paths are placeholders for the project's own; `/internal/version` returns `{ Sha }` from the build and is the project's to add if missing. The foreign-order id is required, so a missing variable can never turn the IDOR step into a `404` on an empty path.
 
 Other stacks: the same steps as a k6 script with one virtual user, or as a Checkly check triggered by the deploy's webhook; PM2 or Docker deploys call the script at the same two points.
 

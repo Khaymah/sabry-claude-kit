@@ -55,7 +55,7 @@
 
 ```ts
 const Real = globalThis.fetch
-const LOCAL = new Set(["127.0.0.1", "localhost"])
+const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]"])
 
 globalThis.fetch = Object.assign(async (Input: string | URL | Request, Init?: RequestInit) => {
   const Url = new URL(Input instanceof Request ? Input.url : String(Input))
@@ -97,7 +97,7 @@ test("a provider that never answers becomes Unknown, not a crash", async () => {
 })
 ```
 
-The guard file is listed in `bunfig.toml` under `[test] preload`. `CreateCourierAdapter` is the project's adapter factory (base URL and timeout from settings in production); `Fixture` reads a recorded, scrubbed file. Service tests never see the stub: they pass `FakeSmsSender().Sender` or the port's fake as a parameter (`architecture/ports-adapters.md`).
+The guard file is listed in `bunfig.toml` under `[test] preload`. It only sees `fetch`: an SDK that uses `node:http` bypasses it, so inject that SDK's base URL from settings and also run the CI test job with no outbound network. `CreateCourierAdapter` is the project's adapter factory (base URL and timeout from settings in production); `Fixture` reads a recorded, scrubbed file. Service tests never see the stub: they pass `FakeSmsSender().Sender` or the port's fake as a parameter (`architecture/ports-adapters.md`).
 
 Other stacks: Node/Vitest with `msw/node` (`setupServer`, `onUnhandledRequest: "error"`) plays both the stub and the guard; `nock.disableNetConnect()` for older suites; Laravel `Http::fake()` with `Http::preventStrayRequests()`.
 

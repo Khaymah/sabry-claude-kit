@@ -48,7 +48,7 @@
 | `failed` arrives after `paid` for the same order | Order stays `Paid`; the late event is recorded and ignored |
 | Attacker: tenant B signs an event with B's secret using an event id A will receive, posted to B's connection | Stored under B's `ConnectionId`; A's real event still inserts and runs |
 | Signed event on connection A naming tenant B's order | `200`; B's order unchanged; anomaly event raised |
-| Job crashes after inserting the payment but before marking the webhook processed | Retry finds the payment by its unique `ProviderRef`; no second payment |
+| Job crashes after inserting the payment but before marking the webhook processed | Retry hits the payment's own unique key (`(TenantId, Provider, ProviderTransactionId)`, the project's if it has one) and skips; no second payment, no second receipt |
 | Replay command run twice over yesterday after a bug fix | First run applies the missing effects; second run changes nothing; both audit-logged with counts |
 | Data at 100×: 50,000 events replayed after an outage | Paged by `(ReceivedAt, Id)` 1,000 at a time into the queue; one insert per event, no `Promise.all` over all rows; user traffic p95 unchanged |
 | Twice / parallel: provider retries while our job is still running | The second delivery hits the unique key and returns `200`; the running job finishes once |

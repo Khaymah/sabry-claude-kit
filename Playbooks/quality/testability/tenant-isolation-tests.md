@@ -41,7 +41,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| `GET /api/v1/orders/<A's id>` as B's owner | `404 ORDER_NOT_FOUND`, body equal to a random UUID's |
+| Attacker: `GET /api/v1/orders/<A's id>` as B's owner, with `X-Tenant-Id: A` | `404 ORDER_NOT_FOUND`, body equal to a random UUID's apart from `RequestId` |
 | `PATCH /api/v1/products/<A's id>` as B with a valid body | `404`; A's product row byte-identical afterwards (`UpdatedAt` included) |
 | `POST /api/v1/orders` as B with `Items[0].ProductId` = A's product | `404 PRODUCT_NOT_FOUND`; no order created; A's stock unchanged |
 | Malformed id (`"1 OR 1=1"`, 10,000-char string) in the path | `400 VALIDATION_FAILED` before any query; never `500` |
@@ -61,6 +61,8 @@ import { beforeAll, expect, test } from "bun:test"
 const EXCLUDED = new Set(["GET /api/v1/public/products/:Slug"])
 const IdRoutes = [...new Set(App.routes.filter((R) => R.method !== "ALL" && R.path.startsWith("/api/") && R.path.includes("/:")).map((R) => `${R.method} ${R.path}`))].filter((K) => !EXCLUDED.has(K))
 
+const Comparable = async (R: Response) => JSON.stringify(await R.json(), (K, V) => (K === "RequestId" ? undefined : V))
+
 let A: TTenantWorld
 let B: TTenantWorld
 beforeAll(async () => { [A, B] = [await CreateTenantWorld(), await CreateTenantWorld()] })
@@ -73,7 +75,7 @@ for (const Key of IdRoutes) {
     const Foreign = await App.request(FillParams(Path, A), Init)
     const Missing = await App.request(FillParams(Path, A, () => crypto.randomUUID()), Init)
     expect(Foreign.status).toBe(404)
-    expect(await Foreign.json()).toEqual(await Missing.json())
+    expect(await Comparable(Foreign)).toBe(await Comparable(Missing))
     expect(await SnapshotTenant(A)).toEqual(Before)
   })
 }
@@ -87,7 +89,7 @@ JOIN pg_attribute T ON T.attrelid = C.oid AND T.attname = 'TenantId' AND NOT T.a
 WHERE I.indisunique AND NOT I.indisprimary AND NOT (T.attnum = ANY (I.indkey));
 ```
 
-`CreateTenantWorld` builds one tenant with users per role, a marked record of every entity and their child rows; `FillParams(Path, World, Pick?)` maps each `:Param` to that world's id (or to `Pick()`); `SnapshotTenant` reads A's rows of the touched tables in a fixed order. The SQL runs in CI on the migrated test database and must return no rows (add a reviewed allow-list if a global unique key is intended).
+`CreateTenantWorld` builds one tenant with users per role, a marked record of every entity and their child rows; `FillParams(Path, World, Pick?)` maps each `:Param` to that world's id (or to `Pick()`); `SnapshotTenant` reads A's rows of the touched tables in a fixed order. `Comparable` drops the per-request `RequestId` only; code, message and details must match. The SQL runs in CI on the migrated test database and must return no rows (add a reviewed allow-list if a global unique key is intended).
 
 Other stacks: Laravel feature tests looping `Route::getRoutes()`; Rails request specs generated from `Rails.application.routes`; Supabase projects test policies with `set local role authenticated` and a JWT claim per tenant.
 
