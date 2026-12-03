@@ -45,7 +45,7 @@
 | Two admins change the same key with the same `Version` | First wins; second `409 EDIT_CONFLICT` |
 | Rows with `SchemaVersion: 1` read after the v2 deploy | Upgraded by the reader; written as v2 on the next save; the screen never breaks |
 | `{ "CreditLimit": 12345678901234567 }` as a JSON number | `400`; as a string it is stored and read exactly |
-| Settings body of 2 MB | `413` before parsing (body limit) or `400 TOO_LARGE` over the 16 KB document cap |
+| Settings body of 2 MB | `413` before parsing (body limit) or `400 VALIDATION_FAILED` (`too_big`) over the 16 KB document cap |
 | Attribute key `__proto__` or `constructor` | `400 VALIDATION_FAILED` |
 | Attacker: filter key `Color') OR 1=1 --` | Not in the tenant's filterable definitions → `400`; values are parameters anyway |
 | Attacker: filter on another tenant's attribute key | Definitions are loaded with the tenant filter; unknown key → `400` |
@@ -58,7 +58,7 @@
 
 ```ts
 const ForbiddenKeys = new Set(["__proto__", "constructor", "prototype"])
-const SafeKey = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,39}$/).refine((K) => !ForbiddenKeys.has(K))
+export const SafeKey = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,39}$/).refine((K) => !ForbiddenKeys.has(K))
 
 export const TenantSettingsV2 = z.object({
   SchemaVersion: z.literal(2),
@@ -90,7 +90,7 @@ export const Products = pgTable("Products", {
 
 export async function FilterByAttributes(TenantId: string, Filters: Record<string, string>, Allowed: Set<string>) {
   if (Object.keys(Filters).length > 10 || Object.values(Filters).some((V) => V.length > 100)) throw new AppError("VALIDATION_FAILED", 400, { Field: "Attributes" })
-  for (const K of Object.keys(Filters)) if (!Allowed.has(K) || !SafeKey.safeParse(K).success) throw new AppError("VALIDATION_FAILED", 400, { Field: `Attributes.${K}` })
+  for (const K of Object.keys(Filters)) if (!Allowed.has(K) || !SafeKey.safeParse(K).success) throw new AppError("VALIDATION_FAILED", 400, [{ Field: `Attributes.${K}`, Code: "invalid" }])
   return db.select({ Id: Products.Id, Name: Products.Name }).from(Products)
     .where(and(eq(Products.TenantId, TenantId), NotDeleted(Products), sql`${Products.Attributes} @> ${JSON.stringify(Filters)}::jsonb`))
     .orderBy(asc(Products.Id)).limit(100)

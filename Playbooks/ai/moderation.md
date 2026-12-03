@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Pre-checks before any model call, on text cleaned by `CleanInput` of `ai/arabic-text.md` and folded by `NameKeyV2` of `domains/egypt/arabic-text-search.md`: length 1–5,000 code points (`413 INPUT_TOO_LONG` above, as in `ai/arabic-text.md`), links only to allowed hosts, repeat-post rate per user (`backend/reliability/rate-limit.md`), and a word list per tenant matched on the normalised form so zero-width, diacritic, tatweel and hamza tricks fold to the same key; symbols inserted between letters (`ك*س`) are left to the classifier.
+- Pre-checks before any model call, on text cleaned by `CleanInput` of `ai/arabic-text.md` and folded by `NameKeyV2` of `domains/egypt/arabic-text-search.md`: length 1–5,000 code points (`400 VALIDATION_FAILED` above, as in `ai/arabic-text.md`), links only to allowed hosts, repeat-post rate per user (`backend/reliability/rate-limit.md`), and a word list per tenant matched on the normalised form so zero-width, diacritic, tatweel and hamza tricks fold to the same key; symbols inserted between letters (`ك*س`) are left to the classifier.
 - The classifier returns `{ Label, Confidence, Reason }` with `Label` from a closed enum (`Clean`, `Spam`, `Abuse`, `Hate`, `Sexual`, `SelfHarm`, `PersonalData`, `Other`) and `Confidence` 0–100; anything outside the schema is invalid output, handled like a classifier failure.
 - The content to classify is delimited data in the user turn; the classifier has no tools and its only effect is a label (`ai/prompt-injection.md`).
 - Decision rule in code from a `ModerationThresholds` table (per label: hold at ≥ X, block at ≥ Y); `SelfHarm` is never blocked silently, it is held and routed to the owner's defined response.
@@ -47,7 +47,7 @@
 | Classifier times out for a public review | Review saved as `PendingModeration` (`Hold`), invisible to others, retried by a job; the author sees "under review" |
 | User edits the comment while the first version is being classified | Result written with `WHERE "ContentVersion" = $classifiedVersion`; stale result discarded; the new version is classified |
 | Staff member opens a queue item id from another tenant | Loaded with the tenant filter → `404` |
-| Content of 20,000 characters | `413 INPUT_TOO_LONG` at the edge before any model call |
+| Content of 20,000 characters | `400 VALIDATION_FAILED` (`too_big`, `Max: 5000`) at the edge before any model call |
 | Threshold lowered by the owner | New items use it; existing items are not re-judged unless a backfill job is started deliberately |
 | Model returns `Label: "Toxic"` (not in the enum) | Invalid output → treated as failure → `Hold` and retry |
 | Data at 100×: 200 new comments per second at a live event | Pre-checks drop spam floods without model calls; the rest queue with a concurrency cap (default 10 per tenant, 50 global); results cached per `(TenantId, hash of NameKeyV2(Body), PolicyVersion)` so copy-paste floods cost one call |

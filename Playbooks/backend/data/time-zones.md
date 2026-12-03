@@ -49,7 +49,7 @@
 | Server, DB and CI run in different zones | Same results: only `timestamptz`, injected `Now`, explicit zones |
 | Old rows stored as local time in a `timestamp` column | Migrate with `AT TIME ZONE 'Africa/Cairo'` after confirming which zone wrote them, in a reviewed migration |
 | `CreatedAt` set by app clock on one server and `now()` default on another | Rows out of order by clock skew; one source per table, prefer the DB default for audit fields and the injected clock for business rules |
-| `from=2026-02-31`, or a range of 10 years | `z.string().date()` rejects the impossible date with `400`; ranges over 366 days are `400 RANGE_INVALID` |
+| `from=2026-02-31`, or a range of 10 years | `z.string().date()` rejects the impossible date with `400`; ranges of more than 366 days (inclusive, `From` to `To`) are `400 VALIDATION_FAILED` |
 | Data at 100×: per-day report over 5M orders a year | Index `("TenantId", "CreatedAt")` and range filters on the raw column; wrapping the column in `AT TIME ZONE` in `WHERE` kills the index, so convert the bounds, group on the expression, or use a daily summary table |
 | Twice / parallel: two jobs both compute "yesterday" at midnight | The window comes from one `Now` and the tenant zone; the job is idempotent per `(TenantId, Day)` (unique key), so the second run is a no-op |
 
@@ -68,7 +68,7 @@ export function DayBounds(Day: string, Zone: string) {
 
 export async function SalesPerDay(TenantId: string, From: string, To: string, Zone: string) {
   const Days = (Date.parse(To) - Date.parse(From)) / 86_400_000
-  if (!(Days >= 0 && Days <= 366)) throw new AppError("RANGE_INVALID", 400)
+  if (!(Days >= 0 && Days < 366)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "To", Code: "out_of_range", Params: { MaxDays: 366 } }])
   const { Start } = DayBounds(From, Zone)
   const { End } = DayBounds(To, Zone)
   const Day = sql<string>`(${Orders.CreatedAt} AT TIME ZONE ${Zone})::date`

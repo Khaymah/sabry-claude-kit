@@ -86,7 +86,7 @@ export async function RunDeletionRequests() {
       for (const { TenantId, UserId } of Due) {
         await AnonymiseUser(Tx, UserId)
         await Tx.update(DeletionRequests).set({ Status: "Done" }).where(and(eq(DeletionRequests.TenantId, TenantId), eq(DeletionRequests.UserId, UserId)))
-        await Tx.insert(Outbox).values({ TenantId, AggregateId: UserId, Topic: "PurgeUserFiles", Payload: { TenantId, UserId } })
+        await Enqueue(Tx, TenantId, "PurgeUserFiles", { UserId })
       }
       return Due.length
     })
@@ -94,7 +94,7 @@ export async function RunDeletionRequests() {
 }
 ```
 
-Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued through the outbox (`architecture/events-side-effects.md`: `TenantId` and `AggregateId` are required) so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe.
+Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued with `Enqueue` (`backend/reliability/background-jobs.md`, an `Outbox` row) so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe.
 
 Other stacks: Laravel scheduled command with `chunkById`; Prisma `updateMany` in id-range batches.
 

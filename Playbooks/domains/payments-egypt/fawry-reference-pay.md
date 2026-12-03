@@ -29,7 +29,7 @@
 - A job moves expired `Pending` references to `Expired` and releases held stock (`domains/inventory/reservations.md`); it first asks the provider for status so a payment in flight is not lost. The inquiry runs outside any transaction; the expiry is then one `UPDATE … WHERE "Status" = 'Pending' RETURNING`, so a notification that landed meanwhile wins.
 - Payment after expiry or after the order was cancelled: store it as `PaidLate`, keep the money visible, alert staff. Staff either reopen the order (if stock allows) or refund (`gateway-refunds-voids.md`). Never auto-ship, never discard.
 - Status inquiry by `MerchantRefNum` as fallback: pending references older than 30 minutes are polled with backoff (every 15 min for 2 h, then hourly until expiry), through the shared adapter (`backend/reliability/outbound-calls.md`).
-- Record every notification in `ProcessedWebhooks` before processing (`backend/reliability/idempotency.md`); answer `200` fast, process in a job.
+- Record every notification in `ProcessedWebhooks` before processing, unique on `(Provider, ConnectionId, EventId)` when tenants have their own merchant accounts (`security/incoming-webhook-verification.md`); answer `200` fast, process in a job.
 - One order, several references allowed (customer asks for a new code): only one reference may be `Paid`; a second paid is `Duplicate` and goes to the refund path.
 
 ### Advanced — adds

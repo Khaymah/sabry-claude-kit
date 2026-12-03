@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Every answer is validated server-side against the version the respondent loaded: type, required, option ids that exist, min/max, text length (default 5,000 per answer, 256 KB per response → `413 RESPONSE_TOO_LARGE`).
+- Every answer is validated server-side against the version the respondent loaded: type, required, option ids that exist, min/max, text length (default 5,000 per answer, 256 KB per response → `400 VALIDATION_FAILED` with `Code: "too_big"`).
 - `QuestionId` and `OptionId` are generated once and never reused; labels can change freely.
 - A response stores `FormVersionId`; nothing reads the "current" definition to interpret an old response.
 - Admin results routes load the form through the tenant filter; another tenant's form id → `404`.

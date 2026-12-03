@@ -50,7 +50,7 @@
 | Reconnect after 2 hours, or 3,000 missed events | One `reset` event; the client refetches; no flood |
 | User signed out on another device or role removed | Stream closed within 60 s; reconnect gets `401` |
 | Sixth stream for the same user | `429 TOO_MANY_STREAMS`; existing tabs keep working |
-| Instance already holds 5,000 streams | `503 OVERLOADED` with `Retry-After: 5`; the client's `EventSource` retries, the load balancer sends it elsewhere |
+| Instance already holds 5,000 streams | `503 OVERLOADED` with `Retry-After: 5`; the client polls and reopens the stream after it (`frontend/realtime-ui.md`), and the load balancer sends it elsewhere |
 | Transaction writes an order then rolls back | No event row, no notify; nothing pushed |
 | Idle connection behind Nginx and Bun | Heartbeat every 20 s keeps it open; no reconnect loop every 10 s |
 | Deploy restarts the instance | Clients reconnect within seconds with `Last-Event-ID`; no event lost |

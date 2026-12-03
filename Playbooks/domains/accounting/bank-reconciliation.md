@@ -75,15 +75,12 @@ export async function CreateMatchGroup(Tx: TTx, TenantId: string, BankAccountId:
     ...StatementLineIds.map((Id) => ({ TenantId, GroupId, StatementLineId: Id, JournalLineId: null })),
     ...JournalLineIds.map((Id) => ({ TenantId, GroupId, StatementLineId: null, JournalLineId: Id })),
   ]
-  await Tx.insert(BankMatches).values(Rows).catch((Err) => {
-    if (IsUniqueViolation(Err)) throw new AppError("ALREADY_MATCHED", 409)
-    throw Err
-  })
+  await Tx.insert(BankMatches).values(Rows).catch(MapUniqueViolation)
   return GroupId
 }
 ```
 
-Ids are deduplicated and capped (500 per group) before any query, and both sides are counted with the tenant and bank account filter, so an id of another tenant or account is `404 MATCH_LINE_NOT_FOUND`, never matched. The arrays expand to `IN ($1, $2, …)` and are never empty there.
+Ids are deduplicated and capped (500 per group) before any query, and both sides are counted with the tenant and bank account filter, so an id of another tenant or account is `404 MATCH_LINE_NOT_FOUND`, never matched. The arrays expand to `IN ($1, $2, …)` and are never empty there. `MapUniqueViolation` is `backend/data/unique-business-keys.md`, with `BankMatchesStatementOnce` and `BankMatchesJournalOnce` registered as `{ Code: "ALREADY_MATCHED", Field: "StatementLineIds" }` and `{ Code: "ALREADY_MATCHED", Field: "JournalLineIds" }`, so a second match is `409 ALREADY_MATCHED`.
 
 ```sql
 CREATE UNIQUE INDEX "BankMatchesStatementOnce" ON "BankMatches" ("StatementLineId") WHERE "StatementLineId" IS NOT NULL AND "IsActive";

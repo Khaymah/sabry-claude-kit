@@ -18,7 +18,7 @@
 
 - Find the natural key first (cart id → one order, `(UserId, PollId)` → one vote) and put a `UNIQUE` on it. That alone covers most double submits.
 - The submit button is disabled while the request runs. Helpful, never the only guard.
-- Every incoming webhook: verify the signature, then insert the provider's event id into `ProcessedWebhooks` (unique). On conflict answer `200` and stop.
+- Every incoming webhook: verify the signature, then insert the provider's event id into `ProcessedWebhooks`, unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`). On conflict answer `200` and stop.
 
 ### Standard — adds
 

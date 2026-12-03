@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Every call sets `max_tokens`, and user input has a hard limit in tokens (measured, not characters); over it → `413`, never silent truncation.
+- Every call sets `max_tokens`, and user input has a hard limit in tokens (measured, not characters); over it → `400 VALIDATION_FAILED` with the limit in `Details`, never silent truncation (`413` is only the raw body over `bodyLimit`).
 - Every call writes a usage row: tenant, user, feature, model, input tokens, output tokens, cached tokens, latency, status. Written by the adapter (`llm-calls.md`), never by feature code.
 - A spend cap is set at the provider account level as the last line of defence.
 - Do not hardcode prices in code or docs: check current pricing and keep rates in a table or config with an effective date.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| User pastes a 500-page PDF | Token count measured first; over the cap → `413` with the limit; or chunked job if the feature supports it |
+| User pastes a 500-page PDF | Token count measured first; over the cap → `400 VALIDATION_FAILED` with the limit; or chunked job if the feature supports it |
 | Budget has 100 tokens left, call needs more | Estimate reserved atomically; if it does not fit, `429` before calling; the overshoot after a call is bounded by `max_tokens` |
 | Two parallel requests race the last budget | Atomic conditional update: one passes, one gets `429` |
 | Retries after `529` | Failed attempts that returned no usage are not charged; successful ones are metered once per call id |

@@ -59,6 +59,7 @@ export const Outbox = pgTable("Outbox", {
   AggregateId: uuid("AggregateId").notNull(),
   Sequence: bigserial("Sequence", { mode: "bigint" }).notNull(),
   Topic: text("Topic").notNull(),
+  DedupeKey: text("DedupeKey"),
   Payload: jsonb("Payload").notNull(),
   Status: text("Status").notNull().default("Pending"),
   Attempts: integer("Attempts").notNull().default(0),
@@ -66,6 +67,7 @@ export const Outbox = pgTable("Outbox", {
 }, (T) => [
   index("OutboxDue").on(T.AvailableAt, T.Sequence).where(sql`"Status" = 'Pending'`),
   index("OutboxAggregatePending").on(T.AggregateId, T.Sequence).where(sql`"Status" = 'Pending'`),
+  uniqueIndex("OutboxDedupe").on(T.TenantId, T.DedupeKey).where(sql`"DedupeKey" IS NOT NULL`),
 ])
 
 export const ProcessedEvents = pgTable("ProcessedEvents", {
@@ -73,6 +75,8 @@ export const ProcessedEvents = pgTable("ProcessedEvents", {
   Handler: text("Handler").notNull(),
 }, (T) => [primaryKey({ columns: [T.EventId, T.Handler] })])
 ```
+
+`DedupeKey` is set only when one business fact must produce one event (`Order:<Id>:<Status>`); insert it with `` .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` }) ``, and leave it NULL for every other row.
 
 ```ts
 const MaxAttempts = 8

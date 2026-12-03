@@ -26,7 +26,7 @@
 
 - Responses parsed with a Zod schema; unexpected shapes become `PROVIDER_BAD_RESPONSE` with the raw body logged (redacted), not a crash deep in our code.
 - Provider errors mapped to our codes at the adapter boundary (`PAYMENT_DECLINED`, `PROVIDER_UNAVAILABLE`).
-- Webhook handler: verify → insert `ProcessedWebhooks(Provider, EventId)` (unique) → enqueue a job with the event id → `200` within a second. Duplicates answer `200` and stop.
+- Webhook handler: verify → insert `ProcessedWebhooks` unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`) → enqueue a job with the event id → `200` within a second. Duplicates answer `200` and stop.
 - Store provider references (`ProviderRef`) and the raw request/response of money calls in an append-only `ProviderCalls` table for disputes (secrets and card data redacted).
 - Sandbox and live are separate settings sets; the active mode is visible in the admin and in logs.
 - Contract test per adapter against recorded fixtures of real responses.

@@ -82,11 +82,12 @@ await Boss.send("Email.OrderConfirmation", { TenantId, OrderId }, { singletonKey
 Transactional enqueue, the one `EnqueueMany` / `Enqueue` helper other playbooks call inside a transaction (the `Outbox` table, worker and `Handlers` map are `architecture/events-side-effects.md`):
 
 ```ts
-export type TJob = { Name: string; Data: Record<string, unknown>; SingletonKey?: string; StartAfterSeconds?: number }
+export type TJob = { Name: string; Data: Record<string, unknown>; SingletonKey?: string; StartAfterSeconds?: number; DedupeKey?: string }
 
 export async function EnqueueMany(Tx: TTx, TenantId: string, Jobs: TJob[]) {
   if (Jobs.length === 0) return
-  await Tx.insert(Outbox).values(Jobs.map((J) => ({ TenantId, AggregateId: crypto.randomUUID(), Topic: "Job", Payload: { ...J, Data: { ...J.Data, TenantId } } })))
+  await Tx.insert(Outbox).values(Jobs.map((J) => ({ TenantId, AggregateId: crypto.randomUUID(), Topic: "Job", DedupeKey: J.DedupeKey ?? null, Payload: { ...J, Data: { ...J.Data, TenantId } } })))
+    .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
 }
 
 export const Enqueue = (Tx: TTx, TenantId: string, Name: string, Data: Record<string, unknown>, SingletonKey?: string) =>

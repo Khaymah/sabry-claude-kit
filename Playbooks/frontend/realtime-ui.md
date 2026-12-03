@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - The browser reconnects with `Last-Event-ID`; the server replays up to 500 missed events, or sends one `reset` event when more were missed or the first is older than 10 minutes; `reset` invalidates every query of the current scope.
-- `EventSource` reconnects on its own after a network drop (the server's `retry:` sets the delay), but a non-200 answer closes it for good: on `401` refresh the session once (`auth-ui.md`) and reconnect; on `429 TOO_MANY_STREAMS` stay on polling.
+- `EventSource` reconnects on its own after a network drop (the server's `retry:` sets the delay), but a non-200 answer closes it for good: on `401` refresh the session once (`auth-ui.md`) and reconnect; on `429 TOO_MANY_STREAMS` stay on polling; on `503 OVERLOADED` (the per-instance cap, default 5,000 streams) poll and reopen the stream after `Retry-After`.
 - One connection per tab shared by all components through a provider; components subscribe to event types. Close it after the tab is hidden for 5 minutes and reconnect on return.
 - The server sends a `: ping` comment every 20 s so Nginx and Bun do not cut idle streams; Nginx has `proxy_buffering off` for the route (`devops/nginx-tls.md`).
 - Named events: the server writes `event: <Type>`, so the client uses `addEventListener(Type, …)`; `onmessage` only receives unnamed events.
@@ -50,7 +50,7 @@
 | Laptop sleeps 2 hours, wakes | Reconnect with `Last-Event-ID` older than 10 minutes: one `reset` event; the screen refetches its queries once |
 | Push arriving before the change is visible to the refetch | Cannot happen: the `Events` row is written in the business transaction and `NOTIFY` fires on commit, so the refetch sees the new row |
 | Two events for the same order arrive out of order | Both only invalidate; the refetch returns the latest version |
-| User opens 15 tabs of the dashboard, or the instance is full | Standard: 5 streams per user per instance; the sixth gets `429 TOO_MANY_STREAMS` (a full instance `503` with `Retry-After`), shows "Live updates paused" and polls every 30 s; Advanced: one leader tab holds the stream and relays via `BroadcastChannel` |
+| User opens 15 tabs of the dashboard, or the instance is full | Standard: 5 streams per user per instance; the sixth gets `429 TOO_MANY_STREAMS` (a full instance, default 5,000 streams, answers `503 OVERLOADED` with `Retry-After`), shows "Live updates paused" and polls every 30 s; Advanced: one leader tab holds the stream and relays via `BroadcastChannel` |
 | Data at 100×: 10,000 open screens on 4 instances, 200 events/s | Server: 4 `LISTEN` connections and one batch read per wake, no query per client; client: only its tenant's events, one invalidation per key per 500 ms, each refetch a capped page (client asks 20, server cap 100) |
 | Burst of 300 order events in 2 seconds after a batch import | Coalesced to one invalidation per key per 500 ms: about 4 refetches, not 300 |
 | Twice / parallel: the same event delivered twice after a reconnect replay | Client ignores the second by event id; the notification badge counts it once |

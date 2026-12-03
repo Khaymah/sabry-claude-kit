@@ -58,7 +58,7 @@
 
 ```ts
 export async function MoveStage(Ctx: TCtx, ApplicationId: string, Version: number, FromStageId: string, ToStageId: string, Reason?: string) {
-  if (Reason && Reason.length > 500) throw new AppError("REASON_TOO_LONG", 400)
+  if (Reason && Reason.length > 500) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Reason", Code: "too_big", Params: { Max: 500 } }])
   return db.transaction(async (Tx) => {
     const [App] = await Tx.update(Applications).set({ StageId: ToStageId, Version: sql`${Applications.Version} + 1` })
       .where(and(eq(Applications.Id, ApplicationId), eq(Applications.TenantId, Ctx.TenantId), inArray(Applications.JobId, Ctx.JobIds),

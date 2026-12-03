@@ -20,7 +20,7 @@
 - Each operation (`CreateOrder`, `AddLine`, `VoidLine`, `AddPayment`, `CloseOrder`) carries `OpId`, `DeviceId`, `DeviceSeq`, `DeviceTime`, and its payload. The server stores `SyncedOps (OpId PK, DeviceId, DeviceSeq, PayloadHash, Result)`.
 - Applying an op: insert into `SyncedOps` first; on conflict with the same hash return the stored result; with a different hash → `409 OP_CONFLICT` (a client bug, logged) (`backend/reliability/idempotency.md`).
 - Devices are registered per branch with a revocable token; ops from a revoked or other-branch device → `403`; every op is checked against the device's `TenantId` and `BranchId`, never the payload's.
-- A push carries at most 200 ops and each op payload at most 16 KB, validated by the op's schema before it is applied; larger pushes are `413`.
+- A push carries at most 200 ops and each op payload at most 16 KB, validated by the op's schema before it is applied; larger pushes are `400 VALIDATION_FAILED` (`too_big`, `Max: 200`).
 - Money is never created offline from nothing: offline payments are recorded as tenders taken (cash in the drawer, card slip from a standalone terminal), not as online charges.
 
 ### Standard — adds
@@ -58,7 +58,7 @@
 
 ```ts
 export async function ApplyOps(Device: TDevice, Ops: TOp[]) {
-  if (Ops.length > 200) throw new AppError("SYNC_BATCH_TOO_LARGE", 413)
+  if (Ops.length > 200) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Ops", Code: "too_big", Params: { Max: 200 } }])
   let AppliedUpTo = 0
   for (const Op of Ops.sort((A, B) => A.DeviceSeq - B.DeviceSeq)) {
     const Hash = Sha256(JSON.stringify(Op.Payload))

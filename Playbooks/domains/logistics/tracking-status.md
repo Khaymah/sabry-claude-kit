@@ -77,7 +77,8 @@ export async function PostDeliveryEvent(TenantId: string, DriverId: string, Inpu
     if (!IsRetry && Rank[Input.Status] <= Delivery.StatusRank) return Delivery
     const [Updated] = await Tx.update(Deliveries).set({ Status: Input.Status, StatusRank: Rank[Input.Status], StatusAt: OccurredAt })
       .where(and(eq(Deliveries.Id, Delivery.Id), eq(Deliveries.TenantId, TenantId))).returning()
-    await Tx.insert(Outbox).values({ TenantId, AggregateId: Delivery.Id, Topic: "DeliveryStatus", DedupKey: `${Delivery.Id}:${Input.Status}:${Event.Id}`, Payload: { DeliveryId: Delivery.Id, Status: Input.Status } })
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: Delivery.Id, Topic: "DeliveryStatus", DedupeKey: `${Delivery.Id}:${Input.Status}:${Event.Id}`, Payload: { DeliveryId: Delivery.Id, Status: Input.Status } })
+      .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
     return Updated
   })
 }

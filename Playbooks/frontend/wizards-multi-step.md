@@ -46,7 +46,7 @@
 | Draft id of another user or tenant in the URL | Draft load is owner- and tenant-scoped: `404 DRAFT_NOT_FOUND`; the wizard starts fresh |
 | User presses browser Back on step 3 | Goes to step 2 with all values kept; no validation error shown |
 | User changes the plan on step 1 after filling the add-ons on step 3 | Add-ons no longer valid for the new plan are cleared with a notice; step 3 is marked incomplete |
-| Text fields at 10× the expected length, or 5,000 characters pasted | Each field has a schema max length; the step shows the error; the draft save rejects oversized data (`413 DRAFT_TOO_LARGE`) |
+| Text fields at 10× the expected length, or 5,000 characters pasted | Each field has a schema max length; the step shows the error; the draft save rejects oversized data (`400 VALIDATION_FAILED`, `too_big` on `Data`) |
 | Autosave fails while offline | Values stay in the form and in memory; status "Not saved"; retries on reconnect with the same `Version` |
 | Price changed on the server between the review step and submit | Server returns `409 PRICE_CHANGED` with the new total; the review step shows it and asks to confirm |
 | Data at 100×: a 12-step wizard with 300 fields and a 200-line items step | Each step renders only its fields; the items step virtualises rows past 100; validation runs per step, not the whole schema on every keystroke |

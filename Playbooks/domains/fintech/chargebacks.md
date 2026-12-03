@@ -83,7 +83,7 @@ export async function ApplyChargebackEvent(Event: VerifiedChargebackEvent) {
       TenantId: Attempt.TenantId, AccountKind: "MerchantSettlement", Amount: -Event.AmountMinor,
       ReferenceType: "Chargeback", ReferenceId: Case.Id, Kind: "ChargebackDebit",
     }).onConflictDoNothing()
-    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, AggregateId: Case.Id, Type: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Attempt.TenantId, AggregateId: Case.Id, Topic: "ChargebackOpened", Payload: { ChargebackId: Case.Id } })
     return "Opened"
   })
 }

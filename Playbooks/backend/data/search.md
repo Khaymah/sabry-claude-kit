@@ -23,7 +23,7 @@
 - Escape `%`, `_` and `\` in user input before building an `ILIKE` pattern; the query is a bound parameter.
 - Minimum query length 3 characters for trigram contains (a 2-character `ILIKE '%ab%'` cannot use the index); shorter input is rejected (`400`/empty) or served only by prefix lookup on the code and phone columns, never a full scan; cap length at 100.
 - Results are always paginated with a stable order (`backend/api/pagination.md`); no unbounded `LIMIT`.
-- Phones and codes are searched on a separate normalised digits-only column (`01012345678`, `+20 10…` both match) with a btree prefix index.
+- Phones and codes are searched on their own normalised column (phones as E.164 from `NormalizePhone` of `domains/egypt/phone-numbers.md`, so `01012345678` and `+20 10…` both match) with a btree index, never folded with `NameKeyV2` or mixed into the name's search text.
 
 ### Standard — adds
 
@@ -62,8 +62,9 @@
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 ALTER TABLE "Customers" ADD COLUMN "SearchText" text
-  GENERATED ALWAYS AS ("NameKeyV2"("Name" || ' ' || coalesce("Phone", ''))) STORED;
+  GENERATED ALWAYS AS ("NameKeyV2"("Name")) STORED;
 CREATE INDEX "IdxCustomersSearch" ON "Customers" USING gin ("SearchText" gin_trgm_ops);
+CREATE INDEX "IdxCustomersPhone" ON "Customers" ("TenantId", "Phone");
 ```
 
 ```ts
@@ -71,16 +72,19 @@ const EscapeLike = (S: string) => S.replace(/[\\%_]/g, "\\$&")
 
 export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20, Offset = 0) {
   const Q = NameKeyV2(Raw.slice(0, 200)).slice(0, 100)
-  if (Q.length < 3) return []
+  const Phone = (Raw.match(/[0-9٠-٩۰-۹]/g)?.length ?? 0) >= 8 ? TryNormalizePhone(Raw.slice(0, 30)) : null
+  if (Q.length < 3 && !Phone) return []
   return db.select({ Id: Customers.Id, Name: Customers.Name })
     .from(Customers)
-    .where(and(eq(Customers.TenantId, TenantId), isNull(Customers.DeletedAt), sql`${Customers.SearchText} ILIKE ${"%" + EscapeLike(Q) + "%"}`))
-    .orderBy(sql`similarity(${Customers.SearchText}, ${Q}) DESC`, Customers.Id)
+    .where(and(eq(Customers.TenantId, TenantId), isNull(Customers.DeletedAt), or(
+      Phone ? eq(Customers.Phone, Phone) : undefined,
+      Q.length >= 3 ? sql`${Customers.SearchText} ILIKE ${"%" + EscapeLike(Q) + "%"}` : undefined)))
+    .orderBy(sql`coalesce(${Customers.Phone} = ${Phone ?? ""}, false) DESC`, sql`similarity(${Customers.SearchText}, ${Q}) DESC`, Customers.Id)
     .limit(Math.min(Math.max(Limit, 1), 50)).offset(Math.min(Math.max(Offset, 0), 200))
 }
 ```
 
-Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration. Folding `ة` to `ه` trades a few false matches for finding what users type.
+`TryNormalizePhone` returns `NormalizePhone(Raw).Phone` (`domains/egypt/phone-numbers.md`) or `null` when it throws; the name and the phone are searched separately and an exact phone match ranks first. Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration. Folding `ة` to `ه` trades a few false matches for finding what users type.
 
 Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('"SearchText" ILIKE ?', …)`.
 

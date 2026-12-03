@@ -47,7 +47,7 @@
 | User replaces their avatar | New file `Ready` first, then the old one deleted by a job; no broken image in between |
 | `complete` called with another user's or tenant's `FileId` | `404 FILE_NOT_FOUND`; the object is neither read nor deleted |
 | 100×: millions of files, 50 uploads/s | Keys prefixed by tenant; the API only signs URLs (no bytes through Node); listings come from the `Files` table with a `(TenantId, OwnerId, CreatedAt)` index, never from bucket listing |
-| Twice / parallel: the same `complete` called twice | Conditional update from `Pending` to `Ready`; the second is a no-op |
+| Twice / parallel: the same `complete` called twice | Conditional update from `Pending` to `Ready`; the second is a no-op that returns `200 { Status: "Ready" }`, never `404` |
 
 ## Example — Standard, Bun + S3-compatible storage
 
@@ -69,6 +69,10 @@ export async function StartAvatarUpload(Ctx: TCtx, Body: { ContentType: string; 
 }
 
 export async function CompleteUpload(Ctx: TCtx, FileId: string) {
+  const [Row] = await db.select({ Status: Files.Status }).from(Files)
+    .where(and(eq(Files.TenantId, Ctx.TenantId), eq(Files.Id, FileId), eq(Files.OwnerId, Ctx.UserId)))
+  if (!Row) throw new AppError("FILE_NOT_FOUND", 404)
+  if (Row.Status === "Ready") return { Status: "Ready" as const }
   const Head = await ReadFirstBytes(Ctx, FileId, 4100)
   const Detected = await fileTypeFromBuffer(Head.Bytes)
   if (!Detected || !AVATAR.Types.includes(Detected.mime) || Head.Size > AVATAR.MaxBytes) {
@@ -83,7 +87,7 @@ export async function CompleteUpload(Ctx: TCtx, FileId: string) {
 }
 ```
 
-The route answers `200 { Status }`, the shape `frontend/file-upload-ui.md` waits for; a parallel `complete` that loses the conditional update also gets `Ready`, set by the winner. `ReadFirstBytes` loads the `Pending` row by `(TenantId, Id, OwnerId)` (missing → `404 FILE_NOT_FOUND`), then does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size. Keys follow `backend/files/signed-urls-storage.md` (`tenants/<TenantId>/<Purpose>/<FileId>`).
+The route answers `200 { Status }`, the shape `frontend/file-upload-ui.md` waits for; a parallel `complete` that loses the conditional update also gets `Ready`, set by the winner. The row is loaded by `(TenantId, Id, OwnerId)` first (missing → `404 FILE_NOT_FOUND`; already `Ready` → `200 { Status: "Ready" }`, nothing re-read); `ReadFirstBytes` then does a ranged `GetObject` (`Range: bytes=0-4099`) and a `HeadObject` for the real size. Keys follow `backend/files/signed-urls-storage.md` (`tenants/<TenantId>/<Purpose>/<FileId>`).
 
 ## Verify
 

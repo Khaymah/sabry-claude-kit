@@ -49,7 +49,7 @@
 | Edit adds @Mona and keeps @Omar | Only Mona is notified; Omar's dedupe key already exists |
 | Edit removes @Omar before he opened the notification | His unread in-app notification is removed; the email already sent is not recalled |
 | The same comment saved twice with the same mentions | No new notifications: dedupe key per comment and user |
-| Body of 50,000 characters, or `<script>` in it | Over the cap → `400 BODY_TOO_LONG`; script stored as text, escaped on render |
+| Body of 50,000 characters, or `<script>` in it | Over the cap → `400 VALIDATION_FAILED` (`too_big` on `Body`); script stored as text, escaped on render |
 | Parent record soft-deleted | Comments hidden and not listable; restoring the parent restores them |
 | Data at 100×: one record with 20,000 comments | Keyset paging on `(EntityType, EntityId, CreatedAt, Id)`; author and mention names resolved in one query per page |
 | Twice / parallel: Post clicked twice | Unique `(AuthorId, RequestId)`: the second returns the first comment with `200`; one notification |
@@ -74,9 +74,9 @@ export async function CreateComment(Ctx: TCtx, Input: TCreateComment) {
     if (Allowed.length) {
       await Tx.insert(CommentMentions).values(Allowed.map((UserId) => ({ CommentId: Comment.Id, UserId }))).onConflictDoNothing()
       await Tx.insert(Outbox).values(Allowed.map((UserId) => ({
-        TenantId: Ctx.TenantId, AggregateId: Comment.Id, Topic: "comment.mentioned", Key: `Comment:${Comment.Id}:Mention:${UserId}`,
+        TenantId: Ctx.TenantId, AggregateId: Comment.Id, Topic: "comment.mentioned", DedupeKey: `Comment:${Comment.Id}:Mention:${UserId}`,
         Payload: { CommentId: Comment.Id, UserId },
-      }))).onConflictDoNothing()
+      }))).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
     }
     return Comment
   })

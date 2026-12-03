@@ -28,7 +28,8 @@ A project taking real card payments uses Standard.
 
 ### Standard — adds
 
-- Record every callback in `ProcessedWebhooks(Provider, EventId)` unique, enqueue a job, answer `200` fast (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`). The job does verification-dependent state changes.
+- Record every callback in `ProcessedWebhooks` unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`), enqueue a job, answer `200` fast (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`). The job does verification-dependent state changes.
+- Starting payment reuses a live attempt: in one transaction take `SELECT … FOR UPDATE` on the order row (tenant-filtered), return the `Pending` attempt of the same method and amount if one exists, else insert a new one; commit, then call the gateway outside the transaction. A changed total gets a new attempt. Two tabs or a double click therefore get one attempt (`frontend/payment-return-ui.md` relies on this).
 - Our own `PaymentAttempts` row per checkout try: `OrderId`, `MerchantOrderId` (unique, ours), `ProviderOrderId`, `ProviderTransactionId`, `Status`, `AmountMinor`, `Currency`. One order may have several attempts; only one may be `Paid`.
 - All outbound calls through the shared adapter with timeouts and the provider's idempotency key or our unique `MerchantOrderId` (`backend/reliability/outbound-calls.md`).
 - Reconciliation job: attempts `Pending` older than 15 minutes are checked by a server-side status inquiry (by `MerchantOrderId`), and resolved with the same transition code as the callback.
@@ -58,8 +59,9 @@ A project taking real card payments uses Standard.
 | 3-D Secure abandoned | Attempt stays `Pending` until it expires (30 min), then `Expired`; the order can start a new attempt |
 | Callback signed with a field the provider added later | Verifier follows the documented list; unknown fields do not break it; contract test with a documented sample |
 | Test mode callback reaches the live endpoint | Mode flag in payload checked against `SystemSettings`; mismatch rejected |
-| 100×: 5k callbacks/min after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `(Provider, EventId)` keep it cheap; reconciliation reads a partial index `("CreatedAt") WHERE "Status" = 'Pending'` |
+| 100×: 5k callbacks/min after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `ProcessedWebhooks` (`(Provider, ConnectionId, EventId)` for per-tenant connections) keep it cheap; reconciliation reads a partial index `("CreatedAt") WHERE "Status" = 'Pending'` |
 | Replayed Stripe event with a valid signature from last week | Timestamp outside 5 minutes: `401`; inside it, `ProcessedWebhooks` makes it a no-op |
+| Pay started twice at once (two tabs) for the same order and total | The second waits on the order row lock, finds the first `Pending` attempt and returns its redirect; one attempt, one gateway order |
 | Twice / parallel: same callback twice at once | `ProcessedWebhooks` unique plus the conditional update: one transition, both get `200` |
 
 ## Example — Standard, Bun + Hono + Drizzle

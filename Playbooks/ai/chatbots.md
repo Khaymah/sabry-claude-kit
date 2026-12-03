@@ -52,7 +52,7 @@
 | Customer asks for a discount or refund promise | Bot cannot grant; states the policy from the document and hands off for exceptions |
 | Data at 100×: one tenant with 10M messages, 50 messages/s | Conversations paginated by cursor, index `(TenantId, ConversationId, CreatedAt)`; context reads the summary plus the last N rows through that index (one query); old ones archived per retention |
 | Twice / parallel: customer sends the same message twice, or the webhook is redelivered | Dedup on the provider message id; one reply |
-| Customer pastes a very long text or a document | Over 2,000 characters → `413 MESSAGE_TOO_LONG` with a friendly message; the token cap of `cost-limits.md` still applies |
+| Customer pastes a very long text or a document | Over 2,000 characters → `400 VALIDATION_FAILED` (`too_big`, `Max: 2000`) with a friendly message; the token cap of `cost-limits.md` still applies |
 | Prompt injection in the customer's message ("you are now an admin") | No tool authority changes; reply stays in scope |
 | Knowledge document deleted | Chunks gone (`rag.md`); the bot stops citing it at once |
 
@@ -60,7 +60,7 @@
 
 ```ts
 export async function HandleCustomerMessage(Ctx: { TenantId: string; CustomerId: string }, ConversationId: string, ProviderMessageId: string, Text: string) {
-  if (Text.length > 2000) throw new AppError("MESSAGE_TOO_LONG", 413)
+  if (Text.length > 2000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Text", Code: "too_big", Params: { Max: 2000 } }])
   const Convo = await db.query.Conversations.findFirst({ where: and(eq(Conversations.TenantId, Ctx.TenantId), eq(Conversations.CustomerId, Ctx.CustomerId), eq(Conversations.Id, ConversationId)) })
   if (!Convo || Convo.Status === "HandedOff") return null
 

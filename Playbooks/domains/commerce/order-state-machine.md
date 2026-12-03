@@ -87,7 +87,7 @@ export async function ChangeStatus(Tx: TTx, TenantId: string, OrderId: string, T
   }
   await Tx.insert(OrderStatusHistory).values({ OrderId, FromStatus: Changed[0].FromStatus, ToStatus: To, ActorId, Reason })
   if (To === "Cancelled") await ReturnStock(Tx, OrderId)
-  await Tx.insert(Outbox).values({ TenantId, AggregateId: OrderId, Topic: "order.status", Key: `${OrderId}:${To}`, Payload: { OrderId, To } }).onConflictDoNothing()
+  await Tx.insert(Outbox).values({ TenantId, AggregateId: OrderId, Topic: "order.status", DedupeKey: `${OrderId}:${To}`, Payload: { OrderId, To } }).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
 }
 ```
 

@@ -65,7 +65,7 @@ export async function SignUp(Input: TSignUpInput, SessionUserId: string | null) 
   return db.transaction(async (Tx) => {
     const User = SessionUserId ? await LoadUser(Tx, SessionUserId) : await CreateUserIfNew(Tx, Email, Input.Name)
     if (!User) {
-      await Tx.insert(Outbox).values({ TenantId: PlatformTenantId, AggregateId: crypto.randomUUID(), Topic: "AccountExistsEmail", Payload: { Email } })
+      await Enqueue(Tx, PlatformTenantId, "AccountExistsEmail", { Email })
       return { Status: "CheckEmail" as const }
     }
     const [Tenant] = await Tx.insert(Tenants).values({

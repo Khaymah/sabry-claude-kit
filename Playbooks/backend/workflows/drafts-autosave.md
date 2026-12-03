@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - A draft belongs to `(TenantId, OwnerId)`; every read and write filters by both. Another user's draft id → `404`.
-- Every save validates types, lengths and the step's partial schema (`StepSchema.partial()`) and caps `Data` (default 256 KB → `413 DRAFT_TOO_LARGE`); files never go inside `Data`, only their `FileId` (`backend/files/uploads.md`).
+- Every save validates types, lengths and the step's partial schema (`StepSchema.partial()`) and caps `Data` (default 256 KB → `400 VALIDATION_FAILED`, `Code: "too_big"` on `Data`); files never go inside `Data`, only their `FileId` (`backend/files/uploads.md`).
 - Every save sends `Version`: `UPDATE … WHERE "Id" = $1 AND "OwnerId" = $2 AND "Version" = $3 AND "Status" = 'Draft'` with `Version + 1`; no row → re-read: missing → `404`, submitted → `409 DRAFT_SUBMITTED`, else `409 DRAFT_CONFLICT { Version, Data }`.
 - Submit validates the whole draft with the API's create schema; errors come back as `{ Step, Field, Code }` and the draft is unchanged.
 - Submit creates the records and flips `Draft → Submitted` with `SubmittedRecordId` in one transaction, guarded on `Status = 'Draft'`.
@@ -48,7 +48,7 @@
 | Submit with a required field missing in step 2 | `400 { Errors: [{ Step: 2, Field: "Phone", Code: "REQUIRED" }] }`; draft unchanged, still `Draft` |
 | Plan price changed between starting the draft and submitting | Submit uses the current price; if it differs from the price shown, `409 PRICE_CHANGED` so the user confirms |
 | Draft saved before a field was renamed | Loader maps `SchemaVersion` 1 → 2; the user sees the value in the renamed field |
-| 5 MB base64 image pasted into `Data` | `413 DRAFT_TOO_LARGE`; images go through uploads |
+| 5 MB base64 image pasted into `Data` | `400 VALIDATION_FAILED` (`too_big` on `Data`); images go through uploads |
 | Draft expired while the tab was open | Save → `404 DRAFT_NOT_FOUND`; the client offers a new draft from its local copy |
 | User starts on mobile, continues on laptop | `GET /drafts?Kind=` returns the draft and `CurrentStep` |
 | Data at 100×: 1M abandoned drafts | Index `("Status", "UpdatedAt")` for expiry and `("TenantId", "OwnerId", "Kind") WHERE "Status" = 'Draft'` for "continue where I left off"; the expiry job deletes in chunks of 1,000; business queries never touch the table |
@@ -60,7 +60,7 @@
 export async function SaveDraftStep(Ctx: TCtx, DraftId: string, Input: TSaveStep) {
   const { Version, Step, Values } = SaveStepSchema.parse(Input)
   const Clean = StepSchemas[Step].partial().parse(Values)
-  if (Buffer.byteLength(JSON.stringify(Clean)) > 262_144) throw new AppError("DRAFT_TOO_LARGE", 413)
+  if (Buffer.byteLength(JSON.stringify(Clean)) > 262_144) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Data", Code: "too_big", Params: { MaxBytes: 262_144 } }])
   const [Row] = await Db.update(Drafts)
     .set({ Data: sql`jsonb_set(${Drafts.Data}, ${`{${Step}}`}::text[], ${JSON.stringify(Clean)}::jsonb)`, CurrentStep: Step, Version: sql`${Drafts.Version} + 1` })
     .where(and(eq(Drafts.Id, DraftId), eq(Drafts.TenantId, Ctx.TenantId), eq(Drafts.OwnerId, Ctx.UserId),

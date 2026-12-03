@@ -79,7 +79,7 @@ export async function Decide(TenantId: string, ActorId: string, RequestId: strin
     const Next = !Approve ? "Rejected" : IsLast ? "Approved" : "Pending"
     if (Next !== "Pending") await Tx.update(ApprovalRequests).set({ Status: Next }).where(and(eq(ApprovalRequests.Id, RequestId), eq(ApprovalRequests.TenantId, TenantId)))
     await WriteAudit(Tx, { TenantId, ActorId, Action: `Approval.${Approve ? "Approved" : "Rejected"}`, EntityType: "ApprovalRequest", EntityId: RequestId })
-    await Tx.insert(Outbox).values({ TenantId, AggregateId: RequestId, Topic: "approval.decided", Key: `${RequestId}:${Request.Round}:${Step.Level}`, Payload: { RequestId, Next } }).onConflictDoNothing()
+    await Tx.insert(Outbox).values({ TenantId, AggregateId: RequestId, Topic: "approval.decided", DedupeKey: `${RequestId}:${Request.Round}:${Step.Level}`, Payload: { RequestId, Next } }).onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` })
     return { Status: Next }
   })
 }
