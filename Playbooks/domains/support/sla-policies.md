@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Metrics: `FirstResponse`, `NextResponse`, `Resolution`. `SlaClocks` adds `Metric` and `Cycle`, unique `(TenantId, EntityId, Metric, Cycle)`, and a partial unique `(TenantId, EntityId, Metric) WHERE "StoppedAt" IS NULL`, so at most one running clock per metric.
+- Metrics: `FirstResponse`, `NextResponse`, `Resolution`. Clocks are `SlaClocks` rows of `backend/workflows/sla-timers.md` with `EntityType = 'Ticket'`, unique `(TenantId, EntityType, EntityId, Metric, Cycle)`, and a partial unique `(TenantId, EntityType, EntityId, Metric) WHERE "StoppedAt" IS NULL`, so at most one running clock per metric.
 - Next response: on a customer public message after `FirstRespondedAt` is set, insert a `NextResponse` clock with `ON CONFLICT DO NOTHING` on the running-clock index; the next public agent reply stops it with `WHERE "StoppedAt" IS NULL`. Five customer messages in a row start one clock.
 - Resolution pauses in the statuses the policy names (default `Pending`), stops at `Solved`; a customer reply within the reopen window starts `Resolution` cycle `n+1` from the reply time with the pinned policy.
 - Priority change recomputes running clocks from the pinned version's targets for the new priority (`backend/workflows/sla-timers.md`); a customer tier or contract change after creation does not re-pick the policy unless an agent runs "re-evaluate SLA", which is audited.
@@ -68,7 +68,7 @@ export function ChoosePolicySet(Sets: TPolicySet[], Ticket: Partial<Record<TCond
 export async function OnPublicMessage(Tx: TTx, TenantId: string, TicketId: string, AuthorKind: "Agent" | "Customer", At: Date, Cal: TCalendar) {
   if (AuthorKind === "Agent") {
     await Tx.update(SlaClocks).set({ StoppedAt: At })
-      .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityId, TicketId), inArray(SlaClocks.Metric, ["FirstResponse", "NextResponse"]), isNull(SlaClocks.StoppedAt)))
+      .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityType, "Ticket"), eq(SlaClocks.EntityId, TicketId), inArray(SlaClocks.Metric, ["FirstResponse", "NextResponse"]), isNull(SlaClocks.StoppedAt)))
     return
   }
   const [T] = await Tx.select({ FirstRespondedAt: Tickets.FirstRespondedAt, Priority: Tickets.Priority, SetId: Tickets.SlaPolicySetId, Version: Tickets.SlaPolicyVersion })
@@ -77,7 +77,7 @@ export async function OnPublicMessage(Tx: TTx, TenantId: string, TicketId: strin
   const Target = await TargetMinutes(Tx, TenantId, T.SetId, T.Version, "NextResponse", T.Priority)
   if (Target === null) return
   const [Last] = await Tx.select({ Cycle: sql<number>`COALESCE(MAX(${SlaClocks.Cycle}), 0)::int` }).from(SlaClocks)
-    .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityId, TicketId), eq(SlaClocks.Metric, "NextResponse")))
+    .where(and(eq(SlaClocks.TenantId, TenantId), eq(SlaClocks.EntityType, "Ticket"), eq(SlaClocks.EntityId, TicketId), eq(SlaClocks.Metric, "NextResponse")))
   await Tx.insert(SlaClocks).values({
     TenantId, EntityType: "Ticket", EntityId: TicketId, Metric: "NextResponse", Cycle: Last.Cycle + 1,
     StartedAt: At, TargetMinutes: Target, PausedBusinessMinutes: 0, DueAt: AddBusinessMinutes(Cal, At, Target),

@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `Products.SaleUnit = 'Kg'`, `UnitFactor = 1000`, `ScaleCode` (the PLU printed in the label) unique per tenant among active products; stock rows and movements are in grams as `bigint` (`domains/inventory/stock-ledger.md`). Never a `numeric` or float quantity.
-- Decode only after the EAN-13 check digit passes; a bad digit is `400 BARCODE_INVALID` and the till asks for a rescan. Prefixes come from `ScaleBarcodeFormats (TenantId, Prefixes, PrefixDigits, ItemDigits, ValueDigits, ValueKind)` with `PrefixDigits + ItemDigits + ValueDigits = 12`, validated when the format is saved.
+- Decode only after the EAN-13 check digit passes; a bad digit is `400 VALIDATION_FAILED` (`check_digit`) and the till asks for a rescan. Prefixes come from `ScaleBarcodeFormats (TenantId, Prefixes, PrefixDigits, ItemDigits, ValueDigits, ValueKind)` with `PrefixDigits + ItemDigits + ValueDigits = 12`, validated when the format is saved.
 - Weight label (default): the label value is grams; the server prices it from `ResolvePrice` (`domains/retail/branch-pricing.md`) as `(PricePerKg × Grams × 2 + 1000) ÷ 2000`. The price printed on the label is never trusted for a weight label.
 - Grams bounded 1–50,000 per line (owner's ceiling wins); a zero or larger value → `400 VALIDATION_FAILED`.
 - The scale handles tare; the POS never subtracts packaging weight itself.
@@ -41,7 +41,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Label `2101234012352` (prefix 21, PLU 01234, 1,235 g, valid check) at 89.90/kg | Line 1,235 g, `GrossMinor` 11103, `UnitPriceMinor` 8990, `UnitFactor` 1000 |
-| Last digit misread (check digit fails) | `400 BARCODE_INVALID`, no line; rescan |
+| Last digit misread (check digit fails) | `400 VALIDATION_FAILED` (`check_digit`), no line; rescan |
 | Prefix 2 barcode whose PLU has no active product | `404 BARCODE_NOT_FOUND`; never priced as a free item |
 | Price label 450.00 for beef at 360.00/kg | Charged 450.00; stock −1,250 g; `PriceSource = 'ScaleLabel'` |
 | Beef price raised this morning, scale push failed | Price labels charge the printed (old) price and are flagged `ScalePriceStale`; the push failure alerted at 07:00 |
@@ -65,11 +65,11 @@ export function Ean13Valid(Code: string) {
 }
 
 export function ParseScaleBarcode(Code: string, F: TScaleFormat) {
-  if (!Ean13Valid(Code)) throw new AppError("BARCODE_INVALID", 400)
+  if (!Ean13Valid(Code)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "check_digit" }])
   if (!F.Prefixes.includes(Code.slice(0, F.PrefixDigits))) return null
   const ItemEnd = F.PrefixDigits + F.ItemDigits
   const Value = Number(Code.slice(ItemEnd, ItemEnd + F.ValueDigits))
-  if (Value <= 0) throw new AppError("BARCODE_INVALID", 400)
+  if (Value <= 0) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "too_small" }])
   return { ScaleCode: Code.slice(F.PrefixDigits, ItemEnd), Value, Kind: F.ValueKind }
 }
 

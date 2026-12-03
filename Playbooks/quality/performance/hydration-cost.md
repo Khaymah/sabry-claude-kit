@@ -62,7 +62,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     Id: O.Id,
     Number: O.Number,
     StatusLabel: StatusLabels[O.Status],
-    TotalText: FormatMinor(O.TotalMinor, O.Currency),
+    TotalText: FormatMoney(O.TotalMinor, O.Currency, "ar-EG"),
     CreatedText: DateText.format(O.CreatedAt),
   }))
   return (
@@ -88,7 +88,7 @@ function OrdersTable({ Rows, NextCursor }: { Rows: TOrderRowDto[]; NextCursor: s
 }
 ```
 
-`OrdersTable` is a Server Component; only `RowActions` (a small menu) is `"use client"`, so hydration work is one small component per row, not the table. `OrdersByDayChart` is a Server Component that queries with the tenant filter and renders a dynamic client chart inside; it streams after the table. `ListOrders` caps the page size and filters by tenant.
+`OrdersTable` is a Server Component; only `RowActions` (a small menu) is `"use client"`, so hydration work is one small component per row, not the table. `OrdersByDayChart` is a Server Component that queries with the tenant filter and renders a dynamic client chart inside; it streams after the table. `ListOrders` caps the page size and filters by tenant. `FormatMoney` is the cached display formatter of `frontend/rtl-i18n.md` (not `MinorToDecimalString`, which is for providers and files).
 
 Other stacks: Remix and React Router use the same leaf rule with `<Await>`; Astro islands with `client:visible`; Nuxt `<LazyX hydrate-on-visible>` on recent versions.
 

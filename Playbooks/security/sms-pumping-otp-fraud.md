@@ -45,8 +45,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone` (code `PHONE_INVALID` when the number is not valid at all); nothing counted, nothing sent |
-| A mobile number in a country not on the allowlist | Same `400`; the country is added only by the owner in `SystemSettings` |
+| OTP requested for a premium-rate or satellite number (`+881…`, `+882…`), or an Egyptian landline | `400 VALIDATION_FAILED` with `Details` on `Phone` (code `sms_not_allowed`; `invalid_format` from `NormalizePhone` when the number is not valid at all); nothing counted, nothing sent |
+| A mobile number in a country not on the allowlist | Same `400` (`sms_not_allowed`); the country is added only by the owner in `SystemSettings` |
 | 300 requests in 10 minutes to `+201001200001…300` from rotating IPs | The range's hourly cap stops sends after 20 (`429 RATE_LIMITED`); the monitor blocks the range when its verify rate is near zero |
 | Global daily cap reached at 15:00 Cairo | Every further send gets `429 RATE_LIMITED` with `Retry-After` set to the seconds until Cairo midnight (a range cap: until the next hour; a blocked range: until its `ExpiresAt`); signed-in users see the other channels; one alert, not one per request |
 | A real marketing campaign brings a burst of sign-ups from one operator range | The range may be blocked; the owner lifts it from the admin screen (audited) or raises the range cap for the campaign day |

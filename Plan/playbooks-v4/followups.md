@@ -579,3 +579,8 @@
 - (cp:domains-rest:outside) retail POS: ChangeMinor placement and OrderLines active filter vs restaurants/pos-orders (followup 220)
 - (cp:domains-rest:outside) commerce and payments RetryAfter field rename items from followup 474
 - (cp:domains-rest:outside) any file outside scope still using a 'Created' delivery status: logistics now uses Unassigned as the pre-assignment status
+
+## Consistency pass: round2
+- (cp:round2:left) retail vs restaurants POS (fu 220): ChangeMinor on the order in retail vs change on the payment in restaurants/pos-orders, and OrderLines Status = 'Active' vs ne 'Voided': two domain schemas, unifying them is an owner design choice, not a consistency fix
+- (cp:round2:left) Not in the work list, seen while checking: about 10 files still describe ProcessedWebhooks as unique on (Provider, EventId) or (Provider, ConnectionId, EventId) in prose (idempotency.md, outbound-calls.md, gateway-checkout.md, gateway-refunds-voids.md, fawry-reference-pay.md, delivery-status.md, omnichannel-inbox.md, facebook-lead-ads.md, voice-stt-tts.md) while the shared definition is (TenantId, Provider, ConnectionId, EventId); left for a sweep
+- (cp:round2:left) Not in the work list: other one-off 400 codes remain (AUTH_RESET_INVALID, WAITLIST_TOKEN_INVALID, TRANSFER_TARGET_INVALID, USAGE_RATING_INVALID, LINK_TARGET_INVALID) and MONEY_CURRENCY_UNSUPPORTED is unregistered

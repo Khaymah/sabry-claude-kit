@@ -72,7 +72,7 @@ CheckoutRoutes.post("/orders/:OrderId/google-pay-request", async (C) => {
       tokenizationSpecification: { type: "PAYMENT_GATEWAY", parameters: { gateway: Conn.Config.GooglePayGateway, gatewayMerchantId: Conn.Config.GooglePayGatewayMerchantId } },
     }],
     merchantInfo: { merchantId: Conn.Config.GooglePayMerchantId, merchantName: Conn.Config.DisplayName },
-    transactionInfo: { totalPriceStatus: "FINAL", totalPrice: FormatMajor(Attempt.AmountMinor, Attempt.Currency), currencyCode: Attempt.Currency, countryCode: "EG" },
+    transactionInfo: { totalPriceStatus: "FINAL", totalPrice: MinorToDecimalString(Attempt.AmountMinor, Attempt.Currency), currencyCode: Attempt.Currency, countryCode: "EG" },
   }
   return C.json({ Request, Environment: Conn.Mode === "Live" ? "PRODUCTION" : "TEST", AttemptId: Attempt.Id })
 })
@@ -91,7 +91,7 @@ CheckoutRoutes.post("/payment-attempts/:AttemptId/wallet-token", bodyLimit({ max
 })
 ```
 
-The request is a `POST` because it creates or reuses an attempt; the front end passes `Request` to the Google Pay client and keeps `AttemptId`. `StartOrReuseAttempt` is the locked attempt logic of `domains/payments-egypt/gateway-checkout.md` and checks the order belongs to the caller's tenant and customer; `LoadOwnAttempt` does the same for the attempt (another tenant's id → `404`). `ClaimPendingAttempt` is `UPDATE … SET "Status" = 'Submitted' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Pending' RETURNING`, committed before the gateway call, so a second token gets `409`; a `Submitted` attempt is resolved by the callback or the 15-minute inquiry, and a new tap starts a new attempt. `countryCode` is the merchant's country from configuration in a multi-country project. The adapter's `PayWithWalletToken` uses the gateway's documented wallet endpoint; the response is never treated as "paid", which still waits for the callback. `FormatMajor` is the inverse of `ToMinor`.
+The request is a `POST` because it creates or reuses an attempt; the front end passes `Request` to the Google Pay client and keeps `AttemptId`. `StartOrReuseAttempt` is the locked attempt logic of `domains/payments-egypt/gateway-checkout.md` and checks the order belongs to the caller's tenant and customer; `LoadOwnAttempt` does the same for the attempt (another tenant's id → `404`). `ClaimPendingAttempt` is `UPDATE … SET "Status" = 'Submitted' WHERE "Id" = $1 AND "TenantId" = $2 AND "Status" = 'Pending' RETURNING`, committed before the gateway call, so a second token gets `409`; a `Submitted` attempt is resolved by the callback or the 15-minute inquiry, and a new tap starts a new attempt. `countryCode` is the merchant's country from configuration in a multi-country project. The adapter's `PayWithWalletToken` uses the gateway's documented wallet endpoint; the response is never treated as "paid", which still waits for the callback. `MinorToDecimalString` (`backend/data/money.md`) is the inverse of `ToMinor`.
 
 Other stacks: Nginx serves the Apple file with `location = /.well-known/apple-developer-merchantid-domain-association { alias /srv/apple/<domain>.txt; default_type text/plain; }` per server block, no redirect.
 

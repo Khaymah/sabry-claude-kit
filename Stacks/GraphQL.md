@@ -334,6 +334,8 @@ throw new GraphQLError('Validation failed', {
 
 Codes are the ones of `Playbooks/backend/api/error-format.md`: `AUTH_REQUIRED` (no or expired token), `FORBIDDEN` (signed in, no permission), `<ENTITY>_NOT_FOUND` (missing or another tenant's), `VALIDATION_FAILED` with `details: [{ Field, Code }]`, and `INTERNAL_ERROR` for anything unexpected (masked, details never sent to the client).
 
+With GraphQL Yoga as the server (`Playbooks/backend/api/graphql-api.md`), pass `logging: false` or the project logger and a `maskError` that logs only `PgCode` and the error name: Yoga's default logger prints the unmasked resolver error, SQL and parameters included.
+
 ---
 
 ## Naming في GraphQL Schema

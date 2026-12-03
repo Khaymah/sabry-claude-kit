@@ -26,7 +26,7 @@
 
 - Header checkbox has three states (none, some, all on this page); "some" sets the native `indeterminate` property so screen readers announce "mixed".
 - After selecting a full page, a banner offers "Select all 12,430 matching"; that switches to filter mode, which calls the preview endpoint for `{ Count, ConfirmToken }` and shows the server's count, not the loaded rows.
-- In filter mode, unchecking a row is allowed only when the API accepts exclusions; otherwise it returns to explicit mode with the loaded rows minus that one and says so.
+- In filter mode, unchecking a row adds it to `ExcludedIds`, sent with the confirm call (at most 1,000, `backend/workflows/bulk-operations.md`); past 1,000 exclusions the UI asks for a narrower filter or explicit ids. An API without exclusions returns to explicit mode with the loaded rows minus that one and says so.
 - Selection survives paging by id and shows "N selected" in a sticky action bar; changing a filter clears it with a visible notice, since selected rows may no longer match.
 - Shift+click selects the range between the last clicked and this row among the rows on screen; Space toggles the focused row's checkbox; each checkbox has an accessible name ("Select order 1043").
 - One idempotency key per confirmed action, reused on retry (`backend/reliability/idempotency.md`); the button is disabled while the request is pending.

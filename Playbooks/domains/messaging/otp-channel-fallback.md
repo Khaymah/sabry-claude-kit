@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Every send, on every channel and including automatic fallbacks, goes through `GuardSms` (`security/sms-pumping-otp-fraud.md`) in the transaction that writes the `OtpSends` row, plus a per-destination hourly cap (default 5, `backend/auth/otp.md`) taken with the same capped counter (`Take` of `security/sms-pumping-otp-fraud.md`, scope `Dest:<TenantId>:<sha256 of the phone>`) before `GuardSms`; it counts all channels together, so switching channels never multiplies the allowance.
+- Every send, on every channel and including automatic fallbacks, goes through `GuardSms` (`security/sms-pumping-otp-fraud.md`) in the transaction that writes the `OtpSends` row. Its first counter is the per-destination hourly cap (`Sms.DestinationHourlyCap`, default 5, `backend/auth/otp.md`; scope `Dest:<TenantId>:<sha256 of the phone>`), which counts all channels together, so switching channels never multiplies the allowance. No second destination counter is taken here: the same scope twice would count each send twice.
 - Each send issues a fresh code (CSPRNG, stored as HMAC, `backend/auth/otp.md`) and resets `Attempts`; the previous code stops working at once. The UI says "use the latest code" and names the channel it went to.
 - The cooldown is part of the upsert: `ON CONFLICT … DO UPDATE … WHERE "LastSentAt" < now() - interval '60 seconds'`; no row back → `429 RATE_LIMITED` with `Retry-After`. The whole transaction rolls back, so refused sends take no cap.
 - The channel the client asks for must be in the tenant's allowed list; anything else → `400 VALIDATION_FAILED`.
@@ -71,19 +71,12 @@ async function IssueCode(Tx: TTx, TenantId: string, Destination: string, Purpose
   return { OtpCodeId: Row.Id, Code }
 }
 
-async function TakeDestinationCap(Tx: TTx, TenantId: string, Phone: string, Now: Date) {
-  const Scope = `Dest:${TenantId}:${createHash("sha256").update(Phone).digest("hex")}`
-  if (!(await Take(Tx, Scope, CairoWindows(Now).Hour, GetSetting<number>("Otp.DestinationHourlyCap"))))
-    throw new AppError("RATE_LIMITED", 429, { RetryAfter: 3600 - (Math.floor(Now.getTime() / 1000) % 3600) })
-}
-
 export async function RequestOtp(TenantId: string, Body: unknown, Now: Date) {
   const Input = OtpRequest.parse(Body)
   const Allowed = GetSetting<TOtpChannel[]>("Otp.Channels")
   const Channel = Input.Channel ?? Allowed[0]
   if (!Allowed.includes(Channel)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Channel", Code: "not_allowed" }])
   await Db.transaction(async (Tx) => {
-    await TakeDestinationCap(Tx, TenantId, NormalizePhone(Input.Phone).Phone, Now)
     const Guard = await GuardSms(Tx, TenantId, Input.Phone, Now)
     const { OtpCodeId, Code } = await IssueCode(Tx, TenantId, Guard.Phone, Input.Purpose, Now)
     const [Send] = await Tx.insert(OtpSends).values({ TenantId, OtpCodeId, Channel, Prefix: Guard.Prefix, Country: Guard.Country, CodeCipher: SealSecret(Code) })
@@ -103,7 +96,6 @@ export async function OtpAutoFallback(TenantId: string, FailedSendId: string, No
     const Index = Failed ? Allowed.indexOf(Failed.Channel as TOtpChannel) : -1
     const Next = Index >= 0 ? Allowed[Index + 1] : undefined
     if (!Failed || !Next || Next === "Voice") return
-    await TakeDestinationCap(Tx, TenantId, Failed.Destination, Now)
     const Guard = await GuardSms(Tx, TenantId, Failed.Destination, Now)
     const [Send] = await Tx.insert(OtpSends).values({ TenantId, OtpCodeId: Failed.OtpCodeId, Channel: Next, Prefix: Guard.Prefix, Country: Guard.Country, FallbackOf: FailedSendId })
       .onConflictDoNothing({ target: [OtpSends.TenantId, OtpSends.FallbackOf], where: sql`${OtpSends.FallbackOf} IS NOT NULL` }).returning({ Id: OtpSends.Id })

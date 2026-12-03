@@ -124,6 +124,7 @@ visudo -cf /etc/sudoers.d/90-deploy && chmod 440 /etc/sudoers.d/90-deploy
 - **Secrets in `Environment=` lines** → readable through `systemctl show` → `EnvironmentFile` with mode `600`.
 - **`pm2 startup` run as root** → the app runs as root → `-u app`.
 - **`Restart=always` on a oneshot or on a deliberate exit** → masks bugs → `on-failure`.
+- **A stray `kill <pid>` on an `on-failure` unit** → death by `SIGTERM` counts as clean, so the service stays down → stop and restart only through `systemctl`.
 - **`ExecStart=bun …` relying on `PATH`** → works in your shell, fails at boot → absolute path.
 
 ## Related

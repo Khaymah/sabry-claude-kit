@@ -67,7 +67,7 @@ export const OverageMinor = (Used: number, P: TMeterPrice) => {
 
 export async function TakeMetered(Tx: TTx, TenantId: string, Meter: string, PeriodKey: string, Amount: number,
   P: TMeterPrice, CapMinor: number | null) {
-  if (!Number.isInteger(Amount) || Amount < 1 || Amount > 10_000) throw new AppError("QUOTA_AMOUNT_INVALID", 400)
+  if (!Number.isInteger(Amount) || Amount < 1 || Amount > 10_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Amount", Code: Amount < 1 ? "too_small" : "too_big" }])
   const Limit = CapMinor === null ? null : P.IncludedUnits + CapUnits(CapMinor, P)
   await Tx.insert(TenantUsage).values({ TenantId, Key: Meter, PeriodKey, Used: 0, Limit }).onConflictDoNothing()
   const Rows = await Tx.execute<{ Used: number }>(sql`

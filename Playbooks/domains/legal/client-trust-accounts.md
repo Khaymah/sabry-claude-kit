@@ -73,11 +73,11 @@ export async function PayFromTrust(Ctx: TCtx, In: { PaymentId: string; MatterId:
       .returning({ ClearedMinor: TrustBalances.ClearedMinor })
     if (Debited.length === 0) throw new AppError("TRUST_INSUFFICIENT", 409)
     const ClientTrust = await TrustAccountFor(Tx, Ctx.TenantId, Matter.ClientId, In.MatterId)
-    const Bank = await LedgerAccountOf(Tx, Ctx.TenantId, "TrustBank")
+    const Bank = await AccountOf(Tx, Ctx.TenantId, "TrustBank", "EGP")
     const Lines = [{ AccountId: ClientTrust, AmountMinor: In.AmountMinor }, { AccountId: Bank, AmountMinor: -In.AmountMinor }]
     if (In.PayeeKind === "Firm") Lines.push(
-      { AccountId: await LedgerAccountOf(Tx, Ctx.TenantId, "FirmOperatingBank"), AmountMinor: In.AmountMinor },
-      { AccountId: await LedgerAccountOf(Tx, Ctx.TenantId, "AccountsReceivable"), AmountMinor: -In.AmountMinor })
+      { AccountId: await AccountOf(Tx, Ctx.TenantId, "FirmOperatingBank", "EGP"), AmountMinor: In.AmountMinor },
+      { AccountId: await AccountOf(Tx, Ctx.TenantId, "AccountsReceivable", "EGP"), AmountMinor: -In.AmountMinor })
     const JournalId = await PostJournal(Tx, Ctx.TenantId, { Kind: `TrustPay${In.PayeeKind}`, ReferenceType: "TrustPayment", ReferenceId: In.PaymentId }, Lines)
     if (!JournalId) throw new AppError("PAYMENT_ALREADY_POSTED", 409)
     return { JournalId, ClearedMinor: Debited[0].ClearedMinor }
@@ -85,7 +85,7 @@ export async function PayFromTrust(Ctx: TCtx, In: { PaymentId: string; MatterId:
 }
 ```
 
-`PostJournal` is the balanced, idempotent posting function of `wallet-double-entry.md`; a replayed `PaymentId` returns `null`, and the throw rolls back the balance decrement with it. The payment row itself reaches this function only from `Approved` through the guarded `Approved → Executed` update of `backend/workflows/approvals.md`. `AssertInvoicedAndAuthorised` locks the invoice row, throws `409 INVOICE_REQUIRED` unless it is issued, belongs to the matter, has an authorisation on file and an open amount of at least `AmountMinor`, and records the receivable allocation in the same transaction, so a second transfer sees the reduced open amount. The `ClientTrust` ledger account is the wallet-double-entry `LedgerAccounts` row with `Kind = 'ClientTrust'` and `OwnerId` = the matter id.
+`PostJournal` is the balanced, idempotent posting function and `AccountOf` the account lookup of `domains/fintech/wallet-double-entry.md` (trust money is held in EGP here); `TrustAccountFor` returns the client's trust ledger account (an `AccountOf` row of `Kind` `ClientTrust`), created with the matter; a replayed `PaymentId` returns `null`, and the throw rolls back the balance decrement with it. The payment row itself reaches this function only from `Approved` through the guarded `Approved → Executed` update of `backend/workflows/approvals.md`. `AssertInvoicedAndAuthorised` locks the invoice row, throws `409 INVOICE_REQUIRED` unless it is issued, belongs to the matter, has an authorisation on file and an open amount of at least `AmountMinor`, and records the receivable allocation in the same transaction, so a second transfer sees the reduced open amount. The `ClientTrust` ledger account is the wallet-double-entry `LedgerAccounts` row with `Kind = 'ClientTrust'` and `OwnerId` = the matter id.
 
 Other stacks: any accounting core that enforces balanced journals, with the trust sub-ledger as its own set of accounts and the same guarded balance.
 

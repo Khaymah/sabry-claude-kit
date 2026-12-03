@@ -46,11 +46,11 @@
 | Stolen refresh cookie replayed from another machine with a different browser family | Refresh revokes the chain; `401`; the real user signs in again; event logged |
 | Same browser family, attacker refreshes before the victim | Reuse detection on the victim's next refresh revokes the chain (`backend/auth/sessions.md`) |
 | User changes password on the phone | Laptop chain revoked; its next refresh is `401`; the phone gets a rotated chain and stays signed in |
-| Admin idle for 31 minutes, or active for 12 hours | Next request `401 AUTH_SESSION_EXPIRED`; sign in again |
+| Admin idle for 31 minutes, or active for 12 hours | Next request `401 AUTH_REQUIRED`; sign in again |
 | Change payout details 40 minutes after sign-in | `403 STEP_UP_REQUIRED`; after re-entering the password or 2FA code the change proceeds |
-| Signed out on the laptop, its 10-minute-old access token then calls a sensitive route | `RequireLiveSession` finds the refresh row revoked: `401 AUTH_INVALID` |
+| Signed out on the laptop, its 10-minute-old access token then calls a sensitive route | `RequireLiveSession` finds the chain revoked: `401 AUTH_REQUIRED` |
 | Cross-tenant: tenant A's token sent to tenant B's host | `401 AUTH_INVALID`; no data from either tenant |
-| Data at 100×: 5M chains, 2,000 sensitive requests/s | The live-session check is one primary-key lookup on the refresh row id carried as `Sid`; ordinary routes stay stateless on the 15-minute JWT; expired rows are deleted daily in batches of 10,000 |
+| Data at 100×: 5M chains, 2,000 sensitive requests/s | The live-session check is one lookup of the chain's live row (`ChainId` = `Sid`, partial index `WHERE "ReplacedById" IS NULL` of `backend/auth/sessions.md`); ordinary routes stay stateless on the 15-minute JWT; expired rows are deleted daily in batches of 10,000 |
 | Twice / parallel: the user signs in from two tabs at once | Two independent chains, both listed in devices; no shared id, neither revokes the other |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -61,29 +61,29 @@ export async function CompleteSignIn(C: Context<AppEnv>, UserId: string, TenantI
   const [Row] = await db.insert(RefreshTokens).values({
     UserId, ActiveTenantId: TenantId, ChainId: crypto.randomUUID(), TokenHash: Sha256(Refresh), DeviceName: DeviceNameOf(C),
     UaFamily: UaFamilyOf(C), AuthTime: sql`now()`, Amr, ExpiresAt: sql`now() + interval '30 days'`,
-  }).returning({ Id: RefreshTokens.Id, AuthTime: RefreshTokens.AuthTime })
+  }).returning({ ChainId: RefreshTokens.ChainId, AuthTime: RefreshTokens.AuthTime })
   const AnonId = getCookie(C, "__Host-Anon")
   if (AnonId) {
     await MergeAnonymousCart(TenantId, AnonId, UserId)
     deleteCookie(C, "__Host-Anon", { path: "/", secure: true })
   }
   setCookie(C, "__Secure-Refresh", Refresh, { httpOnly: true, secure: true, sameSite: "Lax", path: "/api/v1/auth", maxAge: 30 * 86_400 })
-  return { AccessToken: await SignAccess(UserId, { Sid: Row.Id, Tid: TenantId, AuthTime: Row.AuthTime, Amr }) }
+  return { AccessToken: await SignAccess(UserId, { Sid: Row.ChainId, Tid: TenantId, AuthTime: Row.AuthTime, Amr }) }
 }
 
 export const RequireLiveSession = createMiddleware<AppEnv>(async (C, Next) => {
   const Claims = C.get("Claims")
   const [Live] = await db.select({ Id: RefreshTokens.Id }).from(RefreshTokens)
-    .where(and(eq(RefreshTokens.Id, Claims.Sid), eq(RefreshTokens.UserId, Claims.Sub), isNull(RefreshTokens.RevokedAt), gt(RefreshTokens.ExpiresAt, sql`now()`)))
+    .where(and(eq(RefreshTokens.ChainId, Claims.Sid), eq(RefreshTokens.UserId, Claims.Sub), isNull(RefreshTokens.ReplacedById), isNull(RefreshTokens.RevokedAt), gt(RefreshTokens.ExpiresAt, sql`now()`)))
     .limit(1)
-  if (!Live) throw new AppError("AUTH_INVALID", 401)
+  if (!Live) throw new AppError("AUTH_REQUIRED", 401)
   await Next()
 })
 
 AccountRoutes.post("/payout-details", RequireLiveSession, RequireRecentAuth({ MaxAgeSeconds: 300, Factors: 2 }), zValidator("json", PayoutDetailsInput), ChangePayoutDetails)
 ```
 
-`RequireRecentAuth`, `AuthTime`, `Amr` and `Sid` (the refresh row id) are those of `backend/auth/step-up-auth.md`; `RevokeChain` sets `RevokedAt` on every row of the chain, so a rotated-away row is caught too. The `Refresh` handler of `backend/auth/sessions.md` copies `AuthTime`, `Amr` and `UaFamily` to the new row, signs the new row id as `Sid`, and compares `UaFamilyOf(C)` with the stored family before rotating. `UaFamilyOf` maps the user agent to a short label (`Android-Chrome`, `iOS-Safari`, `Windows-Edge`); for the mobile app it is the app platform.
+`RequireRecentAuth`, `AuthTime`, `Amr` and `Sid` (the chain's `ChainId`, stable across rotation) are those of `backend/auth/step-up-auth.md`; `RevokeChain` sets `RevokedAt` on every row of the chain, so the live row is caught too. The `Refresh` handler of `backend/auth/sessions.md` copies `AuthTime`, `Amr` and `UaFamily` to the new row, keeps the same `ChainId` as `Sid`, and compares `UaFamilyOf(C)` with the stored family before rotating. `UaFamilyOf` maps the user agent to a short label (`Android-Chrome`, `iOS-Safari`, `Windows-Edge`); for the mobile app it is the app platform.
 
 Other stacks: Express `express-session` needs `req.session.regenerate()` after sign-in; Laravel calls `$request->session()->regenerate()` on login (built into its auth scaffolding); ASP.NET Core cookie auth issues a new ticket on `SignInAsync`.
 

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Scale barcodes: `ScaleBarcodeLayouts(TenantId, Prefix, ItemDigits, ValueDigits, ValueKind)` with `ValueKind` `Grams` or `PriceMinor`, configured from the scale vendor's settings; the EAN-13 check digit is verified before parsing (`400 BARCODE_INVALID` on mismatch). The item part resolves through `ScaleItems(TenantId, ItemCode, VariantId)`.
+- Scale barcodes: `ScaleBarcodeLayouts(TenantId, Prefix, ItemDigits, ValueDigits, ValueKind)` with `ValueKind` `Grams` or `PriceMinor`, configured from the scale vendor's settings; the EAN-13 check digit is verified before parsing (`400 VALIDATION_FAILED` with `check_digit` on mismatch). The item part resolves through `ScaleItems(TenantId, ItemCode, VariantId)`.
 - Weight-embedded codes give `QuantityBase` in grams directly. Price-embedded codes keep the embedded amount as the line total (what the customer saw on the sticker) and derive grams as `round(Price × 1000 ÷ PricePerKg)` for stock only; prefer weight-embedded layouts when the owner can choose.
 - Several codes per variant are normal (old and new packaging, supplier codes); a code points to one variant only. Linking a code already used → `409 BARCODE_TAKEN` with the current owner variant (only if the user can see it).
 - Receiving: an unknown supplier code opens "link to item" for the receiver's permitted role; the link and the received quantity commit in one transaction with the goods receipt (`domains/inventory/purchase-orders-receiving.md`).
@@ -44,7 +44,7 @@
 | Scanner sends `٦٢٢١٢٣٤٥٦٧٨٩٠` plus Enter | Digits mapped, newline trimmed, looked up as `06221234567890` |
 | Carton code (pack 24) scanned 3 times at receiving | Line quantity 72 base units; three scans, one line |
 | Scale code `2100123015009` with layout prefix `21`, 5 item digits, 5 gram digits | Item `00123`, 1,500 g; check digit verified first |
-| Scale code with a wrong check digit | `400 BARCODE_INVALID`; never parsed into a weight |
+| Scale code with a wrong check digit | `400 VALIDATION_FAILED` (`check_digit`); never parsed into a weight |
 | Code `2100999…` with no matching scale item | `422 UNKNOWN_BARCODE`, nothing added to the cart |
 | Same supplier code linked to two variants by two receivers at once | Unique `(TenantId, Code)`: one wins, the other gets `409 BARCODE_TAKEN` |
 | Barcode that exists only in another tenant | `422 UNKNOWN_BARCODE`; the response never reveals the other tenant's item |
@@ -72,7 +72,7 @@ export async function ResolveScan(Tx: Tx, TenantId: string, Raw: string) {
   if (Hit) return { VariantId: Hit.VariantId, QuantityBase: Hit.PackSize, LineAmountMinor: null }
   const Layout = /^\d{13}$/.test(Code) ? (await LayoutsFor(Tx, TenantId)).filter((L) => Code.startsWith(L.Prefix)).sort((A, B) => B.Prefix.length - A.Prefix.length)[0] : undefined
   if (!Layout) throw new AppError("UNKNOWN_BARCODE", 422)
-  if (!Ean13Ok(Code)) throw new AppError("BARCODE_INVALID", 400)
+  if (!Ean13Ok(Code)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "check_digit" }])
   const ItemCode = Code.slice(Layout.Prefix.length, Layout.Prefix.length + Layout.ItemDigits)
   const Value = Number(Code.slice(12 - Layout.ValueDigits, 12))
   const [Item] = await Tx.select({ VariantId: ScaleItems.VariantId, PricePerKgMinor: ScaleItems.PricePerKgMinor }).from(ScaleItems)

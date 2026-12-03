@@ -76,8 +76,8 @@ const OrderRow = memo(function OrderRow({ Row, OnOpen }: { Row: TOrderRow; OnOpe
 })
 
 export function TotalPreview({ control }: { control: Control<TInvoiceForm> }) {
-  const Lines = useWatch({ control, name: "Lines" })
-  return <output>{FormatMinor(SumLinesMinor(Lines))}</output>
+  const [Lines, Currency] = useWatch({ control, name: ["Lines", "Currency"] })
+  return <output>{FormatMoney(SumLinesMinor(Lines), Currency, "ar-EG")}</output>
 }
 
 export function OrdersTable({ Filters }: { Filters: OrderFilters }) {
@@ -88,7 +88,7 @@ export function OrdersTable({ Filters }: { Filters: OrderFilters }) {
 }
 ```
 
-Components that only change the cart read `CartActionsContext` and never re-render when lines change. `OnOpen` is one `useCallback` in the table and each `Row` keeps its identity across refetches when unchanged, so `memo` on rows holds when `RealtimeProvider` (`frontend/realtime-ui.md`) invalidates the list. `useOrders` and its keys (company, branch, user first) are `frontend/data-fetching.md`. Past about 100 rows the table body is virtualised (`frontend/tables-large-data.md`).
+Components that only change the cart read `CartActionsContext` and never re-render when lines change. `OnOpen` is one `useCallback` in the table and each `Row` keeps its identity across refetches when unchanged, so `memo` on rows holds when `RealtimeProvider` (`frontend/realtime-ui.md`) invalidates the list. `useOrders` and its keys (company, branch, user first) are `frontend/data-fetching.md`; `FormatMoney` is the display formatter of `frontend/rtl-i18n.md`. Past about 100 rows the table body is virtualised (`frontend/tables-large-data.md`).
 
 Other stacks: Vue uses `computed` and `shallowRef` for big arrays; React Native uses the same rules plus FlashList (`quality/performance/mobile-app-performance.md`).
 

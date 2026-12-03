@@ -65,7 +65,7 @@ export async function AccrueForAllocation(Tx: TTx, TenantId: string, A: { Id: st
   if (!Line) throw new AppError("NOT_FOUND", 404)
   const Rule = await RuleOn(Tx, TenantId, Line.DoctorId, Line.ServiceCategoryId, Line.ServiceDate)
   const NewPaid = Line.PaidMinor + A.AmountMinor
-  if (NewPaid < 0n || NewPaid > Line.TotalMinor) throw new AppError("ALLOCATION_INVALID", 409)
+  if (NewPaid < 0n || NewPaid > Line.TotalMinor) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: NewPaid < 0n ? "too_small" : "too_big" }])
   const Full = Rule ? FullShare(Line, Rule) : 0n
   const Target = NewPaid === Line.TotalMinor ? Full : (Full * NewPaid) / Line.TotalMinor
   const Delta = Target - Line.ShareAccruedMinor

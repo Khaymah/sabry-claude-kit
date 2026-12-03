@@ -48,7 +48,7 @@
 | Browser upload fails with a CORS error | The origin or a signed header (`content-type`) is missing from the bucket CORS rule; add exactly that, never `AllowedOrigins: ["*"]` |
 | Presigned `PUT` rejected after an SDK upgrade (checksum or signature mismatch) | Checksum calculation set to `WHEN_REQUIRED`; the signed headers match what the browser sends |
 | Large upload aborted at 80% | Its parts stay billed but invisible; the 1-day multipart abort rule removes them |
-| Data at 100×: 5 million objects, 2 TB | No code lists the bucket to answer a request; `Files` lists through its `(TenantId, OwnerId, CreatedAt)` index (`backend/files/uploads.md`) and has a unique index on `StorageKey`; the weekly sweep pages 1,000 keys per prefix with one `IN` query per page |
+| Data at 100×: 5 million objects, 2 TB | No code lists the bucket to answer a request; `Files` lists through its `(TenantId, OwnerId, CreatedAt)` index (`backend/files/uploads.md`) and has a unique index on `(TenantId, StorageKey)`; the weekly sweep pages 1,000 keys per prefix with one `IN` query per page |
 | Twice / parallel: the delete job runs twice for one file | `DeleteObject` on a missing key succeeds; the `Files` row is already gone or marked deleted; no error |
 | Provider outage for 30 minutes | Uploads fail with a clear error and retry from the client; pages still load; the probe alerts; the nightly copy is the restore source if data is lost |
 | MinIO on the same VPS as the only copy | Not a backup: the disk failure that loses the database loses the files; the nightly copy goes to another provider |

@@ -77,9 +77,9 @@ export function ParsePassportLine2(Line: string) {
 
 export async function RegisterDocument(Tx: TTx, TenantId: string, GuestId: string, D: { DocType: string; IssuingCountry: string; Number: string; ExpiryDate: string; Source: string }, BusinessDate: string) {
   if (D.ExpiryDate < BusinessDate) throw new AppError("GUEST_ID_EXPIRED", 409)
-  const Context = `${TenantId}:GuestDocuments:Number`
+  const Id = crypto.randomUUID()
   const NumberHash = LookupHash(`${D.DocType}:${D.IssuingCountry}:${D.Number}`)
-  const [Row] = await Tx.insert(GuestDocuments).values({ TenantId, GuestId, DocType: D.DocType, IssuingCountry: D.IssuingCountry, NumberEncrypted: EncryptField(D.Number, Context), NumberHash, ExpiryDate: D.ExpiryDate, Source: D.Source })
+  const [Row] = await Tx.insert(GuestDocuments).values({ Id, TenantId, GuestId, DocType: D.DocType, IssuingCountry: D.IssuingCountry, NumberEncrypted: await EncryptField(TenantId, "GuestDocuments.NumberEncrypted", Id, D.Number), NumberHash, ExpiryDate: D.ExpiryDate, Source: D.Source })
     .onConflictDoNothing().returning({ Id: GuestDocuments.Id })
   if (Row) return { Id: Row.Id, Existing: false }
   const [Found] = await Tx.select({ Id: GuestDocuments.Id, GuestId: GuestDocuments.GuestId }).from(GuestDocuments)
@@ -88,7 +88,7 @@ export async function RegisterDocument(Tx: TTx, TenantId: string, GuestId: strin
 }
 ```
 
-The check digits were verified with Bun against the ICAO 9303 specimen line `L898902C36UTO7408122F1204159ZE184226B<<<<<10` (all four digits match). Two-digit years in the MRZ need a pivot (birth dates in the past, expiry dates in the future) before comparing with `BusinessDate`. The `Number` value never leaves this function except encrypted or hashed; `EncryptField` and `LookupHash` (HMAC with its own key) are the helpers of `security/personal-data.md`.
+The check digits were verified with Bun against the ICAO 9303 specimen line `L898902C36UTO7408122F1204159ZE184226B<<<<<10` (all four digits match). Two-digit years in the MRZ need a pivot (birth dates in the past, expiry dates in the future) before comparing with `BusinessDate`. The `Number` value never leaves this function except encrypted or hashed; `EncryptField(TenantId, Field, RowId, Plain)` is the one of `security/encryption-at-rest-key-rotation.md` (the row id binds the ciphertext to its row, so the id is generated before the insert); `LookupHash` (HMAC with its own key) is the helper of `security/personal-data.md`.
 
 ## Verify
 
@@ -108,4 +108,4 @@ The check digits were verified with Bun against the ICAO 9303 specimen line `L89
 
 ## Related
 
-`security/personal-data.md` · `domains/egypt/national-id.md` · `security/log-scrubbing-pii.md` · `backend/files/signed-urls-storage.md` · `backend/data/data-retention.md` · `security/privacy-law-egypt.md` · `domains/hospitality/check-in-check-out.md`
+`security/personal-data.md` · `security/encryption-at-rest-key-rotation.md` · `domains/egypt/national-id.md` · `security/log-scrubbing-pii.md` · `backend/files/signed-urls-storage.md` · `backend/data/data-retention.md` · `security/privacy-law-egypt.md` · `domains/hospitality/check-in-check-out.md`

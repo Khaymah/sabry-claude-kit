@@ -62,7 +62,7 @@ const CUSTOMER_ACTIONS: Record<string, { FieldPermissions?: Record<string, strin
   "Employee.Updated": { FieldPermissions: { Salary: "Payroll.Read", BankAccount: "Payroll.Read" } },
 }
 const VISIBLE = Object.keys(CUSTOMER_ACTIONS)
-const STAFF = new Set(["Admin", "Staff"])
+const STAFF = new Set(["Admin"])
 const DAY = 86_400_000
 
 const Behalf = alias(Users, "Behalf")

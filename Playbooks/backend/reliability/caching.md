@@ -24,7 +24,7 @@
 
 - Cache what was measured: name the endpoint, its p95 before, and the target.
 - In-process: `lru-cache` with `max` and `ttl` (`quality/performance/memory.md`), for data identical for everyone (categories, plans, countries).
-- Redis for data shared across instances or too big for each process; values JSON with a version prefix in the key: `v3:t:<TenantId>:product:<Id>`.
+- Redis for data shared across instances or too big for each process; values JSON with a version prefix in the key: `v3:t:<TenantId>:product:<Id>`. Environments sharing one Redis add the namespace once as the client `keyPrefix` (`app:<env>:`, `quality/performance/redis-caching-patterns.md`), never inside the key builder.
 - Invalidation on write: the service that changes the data deletes the keys in the same code path, after commit (an event listener on `Products.Updated`). TTL is the safety net, not the plan.
 - Cache-aside: read cache → miss → load → set with TTL. Never cache errors or empty results from a failing dependency.
 - Third-party responses (exchange rates, geocoding) cached by their natural validity, with the fetch time stored and shown when it matters.

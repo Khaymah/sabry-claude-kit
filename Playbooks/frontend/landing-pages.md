@@ -81,7 +81,7 @@ export async function SubmitLead(Form: FormData): Promise<{ Ok: boolean; Code?: 
   if (!(await TakeRateLimit(`lead:${Ip}`, 5))) return { Ok: false, Code: "RATE_LIMITED" }
   if (!(await VerifyTurnstile(Parsed.data.Captcha, Ip, "lead"))) return { Ok: false, Code: "CAPTCHA_FAILED" }
   const Phone = NormalizePhone(Parsed.data.Phone)
-  if (!Phone) return { Ok: false, Code: "VALIDATION_FAILED", Details: [{ Field: "Phone", Code: "PHONE_INVALID" }] }
+  if (!Phone) return { Ok: false, Code: "VALIDATION_FAILED", Details: [{ Field: "Phone", Code: "invalid_format" }] }
   const Cookie = (await cookies()).get("Attribution")?.value ?? "{}"
   let Attribution: Record<string, string | undefined> = {}
   try { if (Cookie.length <= 1024) Attribution = AttributionSchema.parse(JSON.parse(decodeURIComponent(Cookie))) } catch {}

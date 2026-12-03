@@ -80,14 +80,14 @@ ReportsRoutes.get("/orders.csv", Auth, Require("Orders.Export"), zValidator("que
       Ctl.enqueue(Encoder.encode("\uFEFFNumber,Date,Customer,Total\n"))
     },
     async pull(Ctl) {
-      const Rows = await db.select({ Id: Orders.Id, At: sql<string>`${Orders.CreatedAt}::text`, Number: Orders.Number, CreatedAt: Orders.CreatedAt, CustomerName: Orders.CustomerName, TotalMinor: Orders.TotalMinor })
+      const Rows = await db.select({ Id: Orders.Id, At: sql<string>`${Orders.CreatedAt}::text`, Number: Orders.Number, CreatedAt: Orders.CreatedAt, CustomerName: Orders.CustomerName, TotalMinor: Orders.TotalMinor, Currency: Orders.Currency })
         .from(Orders)
         .where(and(Where, After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) > (${After.At}::timestamptz, ${After.Id}::uuid)` : undefined))
         .orderBy(asc(Orders.CreatedAt), asc(Orders.Id)).limit(1000)
       if (!Rows.length) return Ctl.close()
       const Last = Rows[Rows.length - 1]
       After = { At: Last.At, Id: Last.Id }
-      Ctl.enqueue(Encoder.encode(Rows.map((R) => CsvLine([R.Number, FormatCairo(R.CreatedAt), R.CustomerName, FormatMinor(R.TotalMinor)])).join("")))
+      Ctl.enqueue(Encoder.encode(Rows.map((R) => CsvLine([R.Number, FormatCairo(R.CreatedAt), R.CustomerName, MinorToDecimalString(R.TotalMinor, R.Currency)])).join("")))
     },
   })
   return c.body(Body, 200, {
@@ -100,7 +100,7 @@ ReportsRoutes.get("/orders.csv", Auth, Require("Orders.Export"), zValidator("que
 })
 ```
 
-The tenant id is captured before the stream starts, because `pull` runs outside the request's context (with RLS, each batch runs in the project's `InTenant(TenantId, …)` (`backend/data/multi-tenancy.md`) transaction). The keyset is `(CreatedAt, Id)` on index `("TenantId", "CreatedAt", "Id")`, so each batch starts at `From` instead of scanning older rows; the cursor keeps `CreatedAt` as text so microseconds survive. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
+`MinorToDecimalString` is the amount formatter of `backend/data/money.md`. The tenant id is captured before the stream starts, because `pull` runs outside the request's context (with RLS, each batch runs in the project's `InTenant(TenantId, …)` (`backend/data/multi-tenancy.md`) transaction). The keyset is `(CreatedAt, Id)` on index `("TenantId", "CreatedAt", "Id")`, so each batch starts at `From` instead of scanning older rows; the cursor keeps `CreatedAt` as text so microseconds survive. A thrown query error in `pull` errors the stream and aborts the connection. `CsvLine` escapes formula-leading cells.
 
 Other stacks: Node `res.attachment()` is not enough for Arabic names on old browsers, set `filename*` yourself; Laravel `response()->streamDownload()` with `chunkById`.
 

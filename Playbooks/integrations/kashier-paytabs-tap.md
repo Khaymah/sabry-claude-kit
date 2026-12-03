@@ -73,14 +73,14 @@ export function PayTabsSignatureValid(Raw: Buffer, Header: string, ServerKey: st
 
 export function TapHashValid(Charge: TTapCharge, Header: string, SecretKey: string) {
   if (!/^[0-9a-f]{64}$/i.test(Header)) return false
-  const Amount = FormatMajor(Charge.AmountMinor, Charge.Currency)
+  const Amount = MinorToDecimalString(Charge.AmountMinor, Charge.Currency)
   const Signed = `x_id${Charge.Id}x_amount${Amount}x_currency${Charge.Currency}x_gateway_reference${Charge.GatewayReference ?? ""}` +
     `x_payment_reference${Charge.PaymentReference ?? ""}x_status${Charge.Status}x_created${Charge.Created}`
   return timingSafeEqual(Buffer.from(Header.toLowerCase(), "hex"), createHmac("sha256", SecretKey).update(Signed).digest())
 }
 ```
 
-`FormatMajor` turns minor units into the decimal string with the currency's exponent (the inverse of `ToMinor`), so the Tap amount is formatted exactly as Tap expects. `TTapCharge` is built from the parsed webhook body (charge id, `transaction.created`, references) after a Zod check with length limits. Kashier's `encodeURIComponent` must produce the same encoding Kashier uses (its sample shows `%20` for a space and `%7C` for `|`); keep the documented sample payload as a unit test. Each verifier runs in its route before any write; failures return `401` and log only the provider and connection id.
+`MinorToDecimalString` (`backend/data/money.md`) turns minor units into the decimal string with the currency's exponent (the inverse of `ToMinor`), so the Tap amount is formatted exactly as Tap expects. `TTapCharge` is built from the parsed webhook body (charge id, `transaction.created`, references) after a Zod check with length limits. Kashier's `encodeURIComponent` must produce the same encoding Kashier uses (its sample shows `%20` for a space and `%7C` for `|`); keep the documented sample payload as a unit test. Each verifier runs in its route before any write; failures return `401` and log only the provider and connection id.
 
 ## Verify
 

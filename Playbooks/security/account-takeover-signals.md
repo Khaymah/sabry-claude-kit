@@ -61,7 +61,7 @@
 export async function HoldIfRisky(Tx: TTx, C: Context<AppEnv>, Kind: THeldKind, Payload: Record<string, string>) {
   const { Sub: UserId, Tid: TenantId, Sid } = C.get("Claims")
   const [Risky] = await Tx.select({ Id: RefreshTokens.Id }).from(RefreshTokens)
-    .where(and(eq(RefreshTokens.Id, Sid), eq(RefreshTokens.UserId, UserId), gt(RefreshTokens.RiskyUntil, sql`now()`))).limit(1)
+    .where(and(eq(RefreshTokens.ChainId, Sid), eq(RefreshTokens.UserId, UserId), isNull(RefreshTokens.ReplacedById), gt(RefreshTokens.RiskyUntil, sql`now()`))).limit(1)
   if (!Risky) return false
   const [Held] = await Tx.insert(HeldChanges)
     .values({ TenantId, UserId, Kind, Payload, Status: "Held", ApplyAfter: sql`now() + interval '24 hours'` })

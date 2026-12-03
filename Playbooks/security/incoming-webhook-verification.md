@@ -20,7 +20,7 @@
 - Compare with `timingSafeEqual` on decoded bytes after checking equal length; a missing header, empty signature or wrong length is `401 WEBHOOK_SIGNATURE_INVALID`, never a thrown `RangeError` that becomes `500`.
 - Body size is limited before reading (`bodyLimit`, default 1 MB) → `413`.
 - Verification happens before any database write that depends on the payload; a failed check writes only a security event with the provider and connection id, never the body.
-- The handler does verify, insert into `ProcessedWebhooks` unique on `(Provider, ConnectionId, EventId)`, enqueue, answer `200`; no outbound call inside the request (`backend/reliability/idempotency.md`).
+- The handler does verify, insert into `ProcessedWebhooks` unique on `(TenantId, Provider, ConnectionId, EventId)`, enqueue, answer `200`; no outbound call inside the request (`backend/reliability/idempotency.md`).
 - Webhook secrets live in the secret store or encrypted columns, never in code, URLs or logs (`security/secrets.md`); the URL may carry a connection id, never the secret.
 - Amounts, statuses and ids in the payload are validated with a schema after verification; a verified but malformed event is recorded and dead-lettered, not retried forever.
 

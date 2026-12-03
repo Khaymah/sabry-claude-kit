@@ -56,16 +56,6 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export function FormatMajor(Minor: bigint, Currency: string) {
-  const Exp = CURRENCY_EXPONENT[Currency]
-  if (Exp === undefined) throw new Error(`No exponent for ${Currency}`)
-  const Sign = Minor < 0n ? "-" : ""
-  const Abs = Minor < 0n ? -Minor : Minor
-  if (Exp === 0) return `${Sign}${Abs}`
-  const Digits = Abs.toString().padStart(Exp + 1, "0")
-  return `${Sign}${Digits.slice(0, -Exp)}.${Digits.slice(-Exp)}`
-}
-
 type TFeedRow = { Id: string; ItemGroupId: string; Title: string; Link: string; Price: string; Availability: "in_stock" | "out_of_stock" }
 
 export async function* FeedRows(TenantId: string, BaseUrl: string, Currency: string) {
@@ -79,7 +69,7 @@ export async function* FeedRows(TenantId: string, BaseUrl: string, Currency: str
         sql`EXISTS (SELECT 1 FROM "ProductImages" I WHERE I."TenantId" = ${TenantId} AND I."ProductId" = ${Products.Id})`))
       .orderBy(asc(ProductVariants.Sku)).limit(5_000)
     for (const R of Page) {
-      const Row: TFeedRow = { Id: R.Sku, ItemGroupId: R.ProductId, Title: Array.from(R.Name.replace(/[\u0000-\u001f\u007f]/g, " ")).slice(0, 150).join(""), Link: `${BaseUrl}/p/${encodeURIComponent(R.Slug ?? R.ProductId)}?sku=${encodeURIComponent(R.Sku)}`, Price: `${FormatMajor(R.PriceMinor, Currency)} ${Currency}`, Availability: R.Available > 0 ? "in_stock" : "out_of_stock" }
+      const Row: TFeedRow = { Id: R.Sku, ItemGroupId: R.ProductId, Title: Array.from(R.Name.replace(/[\u0000-\u001f\u007f]/g, " ")).slice(0, 150).join(""), Link: `${BaseUrl}/p/${encodeURIComponent(R.Slug ?? R.ProductId)}?sku=${encodeURIComponent(R.Sku)}`, Price: `${MinorToDecimalString(R.PriceMinor, Currency)} ${Currency}`, Availability: R.Available > 0 ? "in_stock" : "out_of_stock" }
       yield Row
     }
     if (Page.length < 5_000) return
@@ -88,7 +78,7 @@ export async function* FeedRows(TenantId: string, BaseUrl: string, Currency: str
 }
 ```
 
-`FeedRows` is an async generator: the job pipes it through an XML or TSV writer and gzip into a temp object, then swaps the tenant's feed pointer. The availability subquery reads the per-variant channel cache; in a real build it is a join on `(TenantId, Channel, VariantId)`. `FormatMajor(149900n, "EGP")` is `"1499.00"` and `FormatMajor(12345n, "KWD")` is `"12.345"`; `CURRENCY_EXPONENT` is the table of `backend/data/money.md`. The title is cut by code points, so an emoji is never split into an invalid XML character. With several stores, the price is the store's `PriceListItems` row (inner join on the store's `PriceListId`, `domains/commerce/multi-store-multi-currency.md`) instead of `ProductVariants.PriceMinor`; `ProductImages` stands for the project's image table.
+`FeedRows` is an async generator: the job pipes it through an XML or TSV writer and gzip into a temp object, then swaps the tenant's feed pointer. The availability subquery reads the per-variant channel cache; in a real build it is a join on `(TenantId, Channel, VariantId)`. `MinorToDecimalString(149900n, "EGP")` is `"1499.00"` and `MinorToDecimalString(12345n, "KWD")` is `"12.345"`; `MinorToDecimalString` is the formatter of `backend/data/money.md`. The title is cut by code points, so an emoji is never split into an invalid XML character. With several stores, the price is the store's `PriceListItems` row (inner join on the store's `PriceListId`, `domains/commerce/multi-store-multi-currency.md`) instead of `ProductVariants.PriceMinor`; `ProductImages` stands for the project's image table.
 
 Other stacks: any language with a streaming writer; Shopify and WooCommerce plugins already produce feeds, then only the price-match and availability rules apply.
 

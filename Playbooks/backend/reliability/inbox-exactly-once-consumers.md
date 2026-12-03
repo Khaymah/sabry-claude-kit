@@ -2,7 +2,7 @@
 
 - **Situation:** consuming events from a provider or another system (payment webhooks, courier status callbacks, a RabbitMQ or SQS queue fed by another service, a polled provider feed), "the order was marked paid twice", "stock moved twice for one event", "the refund event came before the payment", a crash after processing but before acknowledging.
 - **Skip when:** receiving and verifying the HTTP call (signature, raw body, `200` fast) is the whole question: `security/incoming-webhook-verification.md`. Our own outbox events between modules: `ProcessedEvents` in `architecture/events-side-effects.md`. Inbound email has its own table: `domains/messaging/inbound-email.md`.
-- **Decision:** delivery is at least once and effects are exactly once: every received message is first a row in the inbox (`ProcessedWebhooks`, unique on `(Provider, ConnectionId, EventId)`, also used for broker and polled feeds with `Provider` = the source); the consumer applies its database effects and flips that row from `Received` to `Done` with one conditional `UPDATE` in the same transaction, and anything external is an `Outbox` row in that transaction, called after commit with an idempotency key derived from the event id. Status names and limits are defaults when the project has none; the inbox claim in the effect's transaction, the tenant taken from the connection and validation of the payload are absolute.
+- **Decision:** delivery is at least once and effects are exactly once: every received message is first a row in the inbox (`ProcessedWebhooks`, unique on `(TenantId, Provider, ConnectionId, EventId)`, also used for broker and polled feeds with `Provider` = the source); the consumer applies its database effects and flips that row from `Received` to `Done` with one conditional `UPDATE` in the same transaction, and anything external is an `Outbox` row in that transaction, called after commit with an idempotency key derived from the event id. Status names and limits are defaults when the project has none; the inbox claim in the effect's transaction, the tenant taken from the connection and validation of the payload are absolute.
 
 ## Levels
 
@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- The row keeps `Type` (the provider's event type) and `ObjectId` (the provider object the event is about, used to re-fetch it, as in `integrations/stripe.md`), `Payload` (validated JSON, at most 1 MB; columns this file adds to `ProcessedWebhooks`), `Attempts`, `LastError`, `ReceivedAt`, `ProcessedAt`, `Outcome`; a sweeper re-enqueues rows still `Received` after 1 minute.
+- The row keeps `Type` (the provider's event type) and `ObjectId` (the provider object the event is about, used to re-fetch it, as in `integrations/stripe.md`), `Payload` (validated JSON, at most 1 MB), `Attempts`, `LastError`, `CreatedAt` (the receive time), `ProcessedAt`, `Outcome`, all in the one shared definition of `ProcessedWebhooks` in `security/incoming-webhook-verification.md`; a sweeper re-enqueues rows still `Received` after 1 minute.
 - Out-of-order events: each effect is a state transition guarded in its `WHERE` (`"Status" IN ('Pending','Authorized')` for "paid") or by the provider's sequence or event time (`"LastEventAt" < $1`); an event that does not apply is recorded as `Done` with `Outcome = 'Stale'`, never re-applied over newer state.
 - An event for a record not committed yet (`order not found`) is retried with backoff up to 10 attempts, then `Dead` and alerted; never silently dropped.
 - Retries and dead letters follow `backend/reliability/retries-dead-letters.md`; replay is for `Dead` rows only.
@@ -48,7 +48,7 @@
 | Verified event for connection A naming an order of tenant B | The order is loaded with A's tenant only → not found → retried like an early event, then `Dead` after 10 attempts with an alert; B's order is never read or changed |
 | Amount `"150.5"` (major units) where minor units are expected, or a negative amount | Fails the payload schema → `Dead` with `Outcome = 'Invalid'`, never applied |
 | Broker message acknowledged before the inbox insert committed, then the process dies | Never done: `ack` happens after commit, so the broker redelivers and the insert dedupes it |
-| Data at 100×: 500 events/s, 40M inbox rows | Unique index serves the insert; the sweeper reads a partial index `("ReceivedAt") WHERE "Status" = 'Received'`; `Done` rows older than the retention are deleted in batches of 10,000 |
+| Data at 100×: 500 events/s, 40M inbox rows | Unique index serves the insert; the sweeper reads a partial index `("CreatedAt") WHERE "Status" = 'Received'`; `Done` rows older than the retention are deleted in batches of 10,000 |
 | Old rows: events received before `Payload` was stored | A job re-fetches each from the provider API by id, outside any transaction, and stores `Payload`; the consumer never calls the provider inside its transaction |
 
 ## Example — Standard, Bun + Drizzle

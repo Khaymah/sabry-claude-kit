@@ -83,7 +83,7 @@ export function ReadTikTokResult(Json: unknown) {
 }
 ```
 
-`O.Phone` is the E.164 value from `NormalizePhone`, hashed as is; `MinorToDecimalString` is the formatter of `integrations/meta-conversions-api.md`. The sender wraps rows into `{ event_source: "web", event_source_id: PixelCode, data, test_event_code? }` and maps the non-zero codes through a table checked against TikTok's current error-code list. Field names above follow TikTok's Events API 2.0 as documented by integrators; confirm each against the official reference when building the adapter.
+`O.Phone` is the E.164 value from `NormalizePhone`, hashed as is; `MinorToDecimalString` is the formatter of `backend/data/money.md`. The sender wraps rows into `{ event_source: "web", event_source_id: PixelCode, data, test_event_code? }` and maps the non-zero codes through a table checked against TikTok's current error-code list. Field names above follow TikTok's Events API 2.0 as documented by integrators; confirm each against the official reference when building the adapter.
 
 Other stacks: TikTok's Business API SDKs wrap the same call; normalisation and ids stay ours.
 

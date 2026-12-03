@@ -73,7 +73,7 @@ export async function FinishPasskeySignIn(Response: AuthenticationResponseJSON, 
     .returning({ Id: WebAuthnChallenges.Id })
   if (!Used) throw new AppError("AUTH_INVALID", 401)
   const Key = await db.query.Passkeys.findFirst({ where: eq(Passkeys.CredentialId, Response.id) })
-  const Owner = Key && await db.query.Users.findFirst({ columns: { Id: true, UserHandle: true }, where: and(eq(Users.Id, Key.UserId), eq(Users.IsActive, true), NotDeleted(Users)) })
+  const Owner = Key && await db.query.Users.findFirst({ columns: { Id: true, TenantId: true, UserHandle: true }, where: and(eq(Users.Id, Key.UserId), eq(Users.IsActive, true), NotDeleted(Users)) })
   if (!Key || !Owner || Response.response.userHandle !== Owner.UserHandle) throw new AppError("AUTH_INVALID", 401)
   const Result = await verifyAuthenticationResponse({
     response: Response, expectedChallenge: Challenge, expectedOrigin: GetSetting("Auth.Origins"), expectedRPID: GetSetting("Auth.RpId"),
@@ -85,7 +85,7 @@ export async function FinishPasskeySignIn(Response: AuthenticationResponseJSON, 
   const [Updated] = await db.update(Passkeys).set({ Counter: New, LastUsedAt: sql`now()` })
     .where(and(eq(Passkeys.Id, Key.Id), or(eq(Passkeys.Counter, 0n), lt(Passkeys.Counter, New))))
     .returning({ Id: Passkeys.Id })
-  if (!Updated) { LogSecurityEventSystem("Auth.SignInFailed", { UserId: Owner.Id, Reason: "PasskeyCounter" }); throw new AppError("AUTH_INVALID", 401) }
+  if (!Updated) { LogJobSecurityEvent(Owner.TenantId, "Auth.SignInFailed", { Reason: "PasskeyCounter" }, Owner.Id); throw new AppError("AUTH_INVALID", 401) }
   return Owner.Id
 }
 ```

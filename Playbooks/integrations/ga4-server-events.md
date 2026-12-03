@@ -82,7 +82,7 @@ export async function ValidateGa4(Body: unknown, MeasurementId: string, ApiSecre
 }
 ```
 
-The sender and `MinorToDecimalString` are those of `integrations/meta-conversions-api.md`, with `Platform = "Ga4"`; it groups due rows per connection into requests of at most 25 events that share a `client_id` (the `client_id` is per request, so different visitors go in different requests). `ValidateGa4` runs in CI and on the "test connection" button of a `Sandbox` connection.
+The sender is the one of `integrations/meta-conversions-api.md` and `MinorToDecimalString` the one of `backend/data/money.md`, with `Platform = "Ga4"`; it groups due rows per connection into requests of at most 25 events that share a `client_id` (the `client_id` is per request, so different visitors go in different requests). `ValidateGa4` runs in CI and on the "test connection" button of a `Sandbox` connection.
 
 Other stacks: no official server SDK is needed; any HTTP client with the same mapper and debug check works.
 

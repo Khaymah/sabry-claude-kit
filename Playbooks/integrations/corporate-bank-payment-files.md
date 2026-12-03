@@ -81,7 +81,7 @@ export function CreditTransferTx(L: TFrozenLine, Currency: string) {
 }
 ```
 
-`TFrozenLine` is read from the approved batch, with the IBAN decrypted only inside the generator; `MinorToDecimalString` is the formatter of `integrations/meta-conversions-api.md` (`125050n` → `1250.50`). The surrounding `GrpHdr` and `PmtInf` are built the same way; `CtrlSum` is `MinorToDecimalString` of the batch's `ControlSumMinor`, and `NbOfTxs` its `LineCount`, both checked against the lines before writing. The generator writes to a stream for large batches and records the file hash on the batch.
+`TFrozenLine` is read from the approved batch, with the IBAN decrypted only inside the generator; `MinorToDecimalString` is the formatter of `backend/data/money.md` (`125050n` → `1250.50`). The surrounding `GrpHdr` and `PmtInf` are built the same way; `CtrlSum` is `MinorToDecimalString` of the batch's `ControlSumMinor`, and `NbOfTxs` its `LineCount`, both checked against the lines before writing. The generator writes to a stream for large batches and records the file hash on the batch.
 
 Other stacks: ISO 20022 libraries generate `pain.001` in Java, .NET and Python; validate their output against the bank's XSD and sample file before the first real run.
 

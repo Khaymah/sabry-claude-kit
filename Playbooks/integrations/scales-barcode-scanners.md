@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Barcodes are strings, never numbers: leading zeros matter (`0012345678905`), and Excel imports turn them into `1.23E+13` (`backend/files/csv-edge-cases.md`).
-- GTINs (EAN-8, UPC-A, EAN-13, GTIN-14) are validated with the mod-10 check digit and stored normalised to 14 digits; a code that fails the check is `422 BARCODE_INVALID`, never looked up.
+- GTINs (EAN-8, UPC-A, EAN-13, GTIN-14) are validated with the mod-10 check digit and stored normalised to 14 digits; a code that fails the check is `400 VALIDATION_FAILED` with `{ Field: "Code", Code: "check_digit" }`, never looked up.
 - `ProductBarcodes (TenantId, Code, ProductId, UnitId, Factor)` unique `(TenantId, Code)`: a carton barcode resolves to the product with its unit factor (`backend/data/units-of-measure.md`); every lookup carries the tenant filter, so another tenant's code is "not found".
 - Weighed-item codes use GS1 restricted-circulation prefixes (`20`–`29`), whose layout is set on each store's scales, not by a standard: `ScaleTemplates (TenantId, Prefix, ItemDigits, ValueKind, ValueDigits, ValueDecimals, HasPriceCheckDigit)`, confirmed against a printed sample label from that scale.
 - Weight is integer grams (or the product's base unit), price integer minor units; `0.75 kg` never travels as a float.
@@ -42,7 +42,7 @@
 |---|---|
 | `2100123012503` on a store whose template is prefix `21`, 5-digit PLU, 5-digit weight in grams | Check digit `3` valid; PLU `00123`, weight 1,250 g; price per kg × 1.25 rounded once |
 | Same store, label from a scale configured with price instead of weight | Template for that prefix says `Price`; quantity derived from price ÷ price per kg; a prefix with two possible layouts is a configuration error refused at save |
-| EAN-13 with a wrong check digit (misread) | `422 BARCODE_INVALID`; POS beeps, nothing added |
+| EAN-13 with a wrong check digit (misread) | `400 VALIDATION_FAILED` (`check_digit`); POS beeps, nothing added |
 | GS1 DataMatrix scanned without the `GS` separator | Batch `(10)` swallows the following `(17)`; the parser rejects the string as ambiguous (`422 GS1_AMBIGUOUS`) instead of storing a wrong batch |
 | Expiry `(17)261300` (month 13) or `(17)260231` | Invalid date → `422 GS1_INVALID_DATE`; `00` as day means end of month per GS1 rules |
 | Carton barcode of 24 pieces scanned once | One line, quantity 24 base units, carton unit and factor stored on the line |
@@ -64,11 +64,11 @@ export function GtinValid(Code: string) {
 
 export function ParseScan(Raw: string, Templates: TScaleTemplate[]): TScan {
   const Code = Raw.replace(/[\x00-\x1c\x1e-\x1f\x7f]/g, "").trim()
-  if (Code.length === 0 || Code.length > 100) throw new AppError("VALIDATION_FAILED", 400, { Details: [{ Field: "Code", Code: "too_long" }] })
+  if (Code.length === 0 || Code.length > 100) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "too_big" }])
   if (/^2\d{12}$/.test(Code)) {
     const T = Templates.find((X) => Code.startsWith(X.Prefix))
     if (!T) throw new AppError("UNKNOWN_BARCODE", 422)
-    if (!GtinValid(Code)) throw new AppError("BARCODE_INVALID", 422)
+    if (!GtinValid(Code)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "check_digit" }])
     const ItemStart = T.Prefix.length
     const Plu = Code.slice(ItemStart, ItemStart + T.ItemDigits)
     const ValueStart = 12 - T.ValueDigits
@@ -76,7 +76,7 @@ export function ParseScan(Raw: string, Templates: TScaleTemplate[]): TScan {
     return { Kind: "Weighed", Plu, ValueKind: T.ValueKind, Value }
   }
   if (Code.includes("\x1d") || /^\(?01\)?\d{14}/.test(Code)) return { Kind: "Gs1", Elements: ParseGs1(Code) }
-  if (!GtinValid(Code)) throw new AppError("BARCODE_INVALID", 422)
+  if (!GtinValid(Code)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Code", Code: "check_digit" }])
   return { Kind: "Gtin", Gtin: Code.padStart(14, "0") }
 }
 ```

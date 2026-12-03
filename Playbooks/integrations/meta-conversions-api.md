@@ -60,14 +60,6 @@
 ```ts
 const Sha256 = (V: string) => createHash("sha256").update(V).digest("hex")
 
-export function MinorToDecimalString(Minor: bigint, Currency: string) {
-  const Exp = CURRENCY_EXPONENT[Currency]
-  if (Exp === undefined) throw new AppError("MONEY_CURRENCY_UNSUPPORTED", 400)
-  const Digits = (Minor < 0n ? -Minor : Minor).toString().padStart(Exp + 1, "0")
-  const Body = Exp === 0 ? Digits : `${Digits.slice(0, -Exp)}.${Digits.slice(-Exp)}`
-  return Minor < 0n ? `-${Body}` : Body
-}
-
 export function MetaUserData(O: TOrderForConversion) {
   return {
     em: O.Email ? [Sha256(O.Email.trim().toLowerCase())] : undefined,
@@ -94,7 +86,7 @@ export async function QueuePurchase(Tx: TTx, O: TOrderForConversion, ConnectionI
 }
 ```
 
-`O.Phone` is the stored E.164 value from `NormalizePhone`. `MinorToDecimalString` (the one formatter GA4, TikTok and bank files reuse) reads `CURRENCY_EXPONENT` of `backend/data/money.md`: `125050n` EGP → `"1250.50"`, `5n` → `"0.05"`; the sender converts it with `Number()` only when building the JSON body, never for arithmetic. The sender job loads the connection with the payload's `TenantId`, posts to `https://graph.facebook.com/<version>/<PixelId>/events` with `{ data, access_token }` through `OutboundFetch`, and the Graph version is one adapter setting.
+`O.Phone` is the stored E.164 value from `NormalizePhone`. `MinorToDecimalString` is the one formatter of `backend/data/money.md` (GA4, TikTok and bank files use it too): `125050n` EGP → `"1250.50"`, `5n` → `"0.05"`; the sender converts it with `Number()` only when building the JSON body, never for arithmetic. The sender job loads the connection with the payload's `TenantId`, posts to `https://graph.facebook.com/<version>/<PixelId>/events` with `{ data, access_token }` through `OutboundFetch`, and the Graph version is one adapter setting.
 
 Other stacks: Meta's Business SDKs hash the fields for you; the deterministic id, consent gate and outbox stay ours.
 

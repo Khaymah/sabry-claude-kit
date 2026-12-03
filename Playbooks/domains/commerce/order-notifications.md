@@ -18,7 +18,7 @@
 
 - Messages are created from the event inside the transaction that changed the order (outbox), never sent from a controller after commit or from a status column poller (`domains/commerce/order-state-machine.md`).
 - Dedupe key per event: `Order:<OrderId>:<Event>`; repeatable events add their sequence (`OutForDelivery:<AttemptNo>`, `Refunded:<RefundId>`), so a retried transition or webhook never sends twice and a second delivery attempt still does.
-- Recipient: an account order goes to its `CustomerId`; a guest order is keyed by the order id with the phone and email read from `OrderContacts` at send time (`domains/commerce/guest-checkout.md`), so a corrected phone gets the next message.
+- Recipient: an account order goes to its `CustomerId`; a guest order is written with `GuestRef` `Order:<OrderId>` and `UserId` null (`domains/messaging/notifications.md`; never the order id in `UserId`), with the phone and email read from `OrderContacts` at send time (`domains/commerce/guest-checkout.md`), so a corrected phone gets the next message.
 - Links are `/t/<TrackingToken>`, never an order id or a signed-in URL; SMS and WhatsApp never carry the full address, national id or card digits.
 - Amounts come from the stored order totals in piasters, formatted at render (`frontend/rtl-i18n.md`); the out-for-delivery message states the exact COD amount to pay, so a driver cannot ask for more.
 - Every query filters `TenantId`; a template, rule or order id of another tenant is `404`.
@@ -69,8 +69,8 @@ export async function OnOrderEvent(Tx: TTx, TenantId: string, E: { OrderId: stri
   if (Rules.length === 0) return
   const DedupeKey = `Order:${E.OrderId}:${E.Event}${E.Seq ? `:${E.Seq}` : ""}`
   await Tx.insert(Notifications).values(Rules.map((R) => ({
-    TenantId, UserId: Order.CustomerId ?? E.OrderId, Channel: R.Channel, Category: "Order", DedupeKey,
-    Payload: { OrderId: E.OrderId, Event: E.Event, TemplateKey: R.TemplateKey, Guest: Order.CustomerId === null },
+    TenantId, UserId: Order.CustomerId, GuestRef: Order.CustomerId ? null : `Order:${E.OrderId}`, Channel: R.Channel, Category: "Order", DedupeKey,
+    Payload: { OrderId: E.OrderId, Event: E.Event, TemplateKey: R.TemplateKey },
   }))).onConflictDoNothing()
 }
 
