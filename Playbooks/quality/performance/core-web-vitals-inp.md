@@ -45,7 +45,7 @@
 | Selecting "All branches" re-renders a 3,000-cell pivot table | Transition with the old table shown dimmed; the select closes immediately; the table renders in chunks or is virtualised |
 | Attacker or a buggy client posts 1 MB beacons or fake INP values of 10⁹ ms | The vitals endpoint takes `text/plain` up to 4 KB, checks names against an enum and values within 0–60,000 ms, rate-limits per IP, and stores no raw URL, user agent string or selector with ids |
 | Selector contains a customer id (`#customer-0100123456`) or Arabic name text | Client replaces digit runs and drops attribute values before sending; the server re-applies the same rule before storing |
-| Safari or Firefox without Event Timing support for INP | No INP beacon from them; decisions use Chromium field data plus lab traces on an iPhone; never a polyfilled guess |
+| A browser without Event Timing `interactionId` support (Safari, older Firefox) | No INP beacon from it; decisions use Chromium field data plus lab traces on an iPhone; never a polyfilled guess |
 | Data at 100×: 1M page views a day, 10% sampled | ~100k INP rows a day, rolled up hourly by `(Route, Selector, Type)` with p75 and count; raw rows kept 7 days |
 | Twice / parallel: user double-taps "Save" while the first save is processing | Button disabled on the first tap's feedback paint; the second tap is a cheap no-op handler, not a second heavy run (and the request carries an idempotency key) |
 | Long task from a chat widget at the moment of the click | Input delay attributed to the widget's script in LoAF; the widget loads on idle or on demand |
@@ -91,7 +91,7 @@ export function AddToCartButton({ ProductId }: { ProductId: string }) {
 }
 ```
 
-`StartInpReporting` is called once from the client root with the route pattern from the server layout. The decision to sample is taken once per page view, so sampled sessions send every metric they have. The vitals endpoint's validation and storage rules are in `frontend/web-performance.md`.
+`StartInpReporting` is called once from the client root with the route pattern from the server layout. The decision to sample is taken once per page view, so sampled sessions send every metric they have. The vitals endpoint's validation and storage rules are in `frontend/web-performance.md`; its `WebVitals` component then skips `INP`, so each interaction is reported once. Field names checked against `web-vitals` 6.2 (`interactionTarget`, `interactionType`, `inputDelay`, `processingDuration`, `presentationDelay`, `longAnimationFrameEntries`); v3 used other names.
 
 Other stacks: Vue and Svelte use the same `web-vitals/attribution` call; in React Native, INP does not exist: measure JS thread frame drops instead (`quality/performance/mobile-app-performance.md`).
 

@@ -1,0 +1,105 @@
+{
+ "changed": [
+  "quality/performance/partition-pruning.md",
+  "quality/performance/database-sizing.md",
+  "quality/performance/api-latency-budgets.md",
+  "quality/performance/search-index-refresh.md",
+  "quality/performance/file-io-streaming.md",
+  "quality/performance/cron-batch-windows.md",
+  "quality/performance/request-waterfalls.md",
+  "quality/performance/mobile-app-performance.md",
+  "quality/performance/react-render-performance.md",
+  "quality/performance/core-web-vitals-inp.md",
+  "quality/performance/font-loading.md",
+  "quality/performance/hydration-cost.md"
+ ],
+ "fixes": [
+  {
+   "file": "quality/performance/partition-pruning.md",
+   "was": "says DayBounds returns JS Date objects computed in the app; keyset cursor compared as raw sql tuple of Date values; claims plain EXPLAIN never shows run-time pruning",
+   "now": "DayBounds is the SQL-expression helper of time-zones.md (verified it prunes to 1 partition, 2 across a month edge); cursor is ISO string ::timestamptz + ::uuid; plain EXPLAIN shows executor-start pruning, only nested-loop pruning needs ANALYZE"
+  },
+  {
+   "file": "quality/performance/search-index-refresh.md",
+   "was": "ReindexTenant deduped by a permanent Outbox DedupeKey Reindex:<Entity> (blocks every later reindex forever); claimed reindex and live sync always converge",
+   "now": "Enqueue with singletonKey Reindex:<TenantId>:<Entity> on a stately queue; reindex ends by re-syncing ids with UpdatedAt after its start, fixing the v5-after-v6 race"
+  },
+  {
+   "file": "quality/performance/cron-batch-windows.md",
+   "was": "per-tenant jobs inserted straight into Outbox with permanent DedupeKey per period, so a period stopped by the window end was never resumed; pg-boss 15-minute default expiry would retry a multi-hour job while it runs",
+   "now": "uses scheduled-jobs.md dispatcher (MissingDays, Boss.insert, singletonKey, JobRuns claim) with a Paused status taken over atomically (onConflictDoUpdate setWhere, tested in parallel); queue expireInSeconds covers the window"
+  },
+  {
+   "file": "quality/performance/file-io-streaming.md",
+   "was": "own layout (/srv/storage, <TenantId>/<uuid>, .part files), files 0600 and dirs 0700 (Nginx X-Accel-Redirect could not read them), FILE_TOO_LARGE/VALIDATION_FAILED/500 codes, magic check assumed first chunk >= magic length, no directory fsync",
+   "now": "defers layout to devops/local-disk-file-storage.md (/srv/app/shared/uploads, tenants/<T>/<Purpose>/<Id>, .tmp, /_protected/), 0640/0750, PAYLOAD_TOO_LARGE 413, FILE_NOT_ALLOWED 400, ENOSPC 503 OVERLOADED Retry-After 300, magic bytes buffered across chunks, directory fsync after rename (tested in Bun 1.4.4)"
+  },
+  {
+   "file": "quality/performance/api-latency-budgets.md",
+   "was": "IsPgError(E,'57014') undefined helper reading err.code; decision said hard deadline 5 s while Read class had 2 s",
+   "now": "PgCode reading cause.code first (verified 57014 is only on cause with drizzle 0.45); deadlines stated per class"
+  },
+  {
+   "file": "quality/performance/react-render-performance.md",
+   "was": "example opened its own EventSource with onmessage and attached full rows to { Type, EntityId, Version } events (forks realtime-sse shape, named events never reach onmessage)",
+   "now": "live updates only via RealtimeProvider of frontend/realtime-ui.md; memo rows hold through TanStack structural sharing; example uses useOrders from data-fetching.md; reactCompiler location stated as experimental.reactCompiler on Next 15.5"
+  },
+  {
+   "file": "quality/performance/mobile-app-performance.md",
+   "was": "buster used 'anon' while the user loads (restoring with a mismatched buster deletes the user's cache); Logout forked token-storage-auth's SignOut and skipped image caches; no links to mob1 files",
+   "now": "provider waits for the user, buster includes tenant; WipeUserData (the hook SignOut calls) also clears image caches; defers to list-performance, image-caching, app-size-startup, token-storage-auth"
+  },
+  {
+   "file": "quality/performance/font-loading.md",
+   "was": "claimed only one face is preloaded while next/font preloads every src file",
+   "now": "at most two preloaded files, preload:false on the rest; options checked against next/font/local in Next 15.5"
+  },
+  {
+   "file": "quality/performance/database-sizing.md",
+   "was": "forecast divided by a fixed 3 months; attacker row sent 10 MB JSON expecting 400 (would be 413 at the body limit)",
+   "now": "forecast uses actual days between readings (run); attacker row uses a 500 KB body -> 400, 10 MB -> 413"
+  },
+  {
+   "file": "quality/performance/request-waterfalls.md",
+   "was": "Promise.all inside a transaction 'gains nothing' unmeasured",
+   "now": "measured: 4x50 ms = 205 ms in a transaction vs 58 ms on the pool"
+  },
+  {
+   "file": "quality/performance/core-web-vitals-inp.md",
+   "was": "double INP reporting with web-performance's WebVitals; Firefox listed as unsupported",
+   "now": "WebVitals skips INP when this runs; field names checked on web-vitals 6.2; browsers without interactionId support"
+  },
+  {
+   "file": "quality/performance/hydration-cost.md",
+   "was": "no attacker row; Intl.DateTimeFormat built per row",
+   "now": "attacker reading page source/RSC payload row; formatter built once"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55472, data dir in rv4-perf2, stopped): partition pruning with DayBounds expressions, ::date cast, now(), generic prepared plan, hash join; ListEventsForDay + ScannedPartitions via bun test with drizzle 0.45.4/postgres 4.2",
+  "database-sizing RecordDbSizes (twice, ON CONFLICT) and the new forecast query",
+  "api-latency-budgets set_config statement_timeout + pg_sleep -> 57014 on cause.code",
+  "perf-regression-guards UsedIndexes with SET LOCAL enable_seqscan=off, before/after dropping the index",
+  "cron-batch-windows JobRuns claim with onConflictDoUpdate setWhere, parallel claims after Paused",
+  "file-io-streaming StreamToFile in Bun 1.4.4 (split magic bytes, oversize, wrong type, directory fsync)",
+  "request-waterfalls Promise.all inside vs outside a transaction timing",
+  "profiling-bun: bun --help flags, --cpu-prof/--cpu-prof-md output names, SIGTERM without handler writes no profile, monitorEventLoopDelay works in Bun, statfs, generateHeapSnapshot('v8')",
+  "Intl check of Cairo DST 2026 (24 Apr, 29 Oct)",
+  "pg-boss 12.40.1 source: default expire 15 min, max 14 days",
+  "hono 4.13 timing enabled(c) and hono/route routePath",
+  "next 15.5 next/font/local types and preload behaviour; experimental.reactCompiler; web-vitals 6.2 INP attribution types",
+  "Not run: React/Next/RN examples (no browser/device), Meilisearch calls, k6, nginx config"
+ ],
+ "outside": [
+  "devops/local-disk-file-storage.md: no directory fsync after rename (a power loss can lose the rename while the Files row is committed); ENOSPC check reads err.code which is right for fs errors",
+  "quality/TRAPS.md: candidate rows - Bun 1.4.4 pipeline() into a FileHandle write stream hung (perf2 writer); pg-boss default job expiry 15 min retries long chunked jobs while they run; a permanent Outbox DedupeKey on a repeatable job (Reindex:<Entity>) blocks it forever",
+  "backend/workflows/scheduled-jobs.md: JobRuns statuses could document Paused for window-limited jobs (cron-batch-windows adds it)",
+  "frontend/web-performance.md: WebVitals should skip INP when core-web-vitals-inp attribution reporting is on"
+ ],
+ "owner": [
+  "Ramadan quiet-hours window default (09:00-12:00 Cairo) in cron-batch-windows: confirm with the owner each year",
+  "Egypt PDPL consent rules for marketing pixels (third-party-scripts): confirm with the owner's lawyer",
+  "PCI DSS v4 script requirements on payment pages depend on the gateway integration: confirm with the provider or assessor"
+ ],
+ "routes": []
+}

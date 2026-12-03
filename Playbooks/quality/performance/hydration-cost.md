@@ -41,7 +41,7 @@
 |---|---|
 | Server renders "٣ ديسمبر ٢٠٢٦، ١١:٣٠ م" in UTC on the server and the client re-formats in Cairo time | Mismatch avoided: the server formats once with the tenant zone and passes the string; the client never re-formats it during hydration |
 | Orders page passes 2,000 full order rows to a client table | Rejected in review: the server pages at 50 and passes `{ Id, Number, StatusLabel, TotalText }`; payload drops from MBs to under 100 KB |
-| Server component passes the `Users` row including `PasswordHash` and `Email` to a client avatar | Never: DTO of `Name` and `AvatarUrl`; a test searches the HTML of the page for `PasswordHash` and tenant ids other than the current one and finds none |
+| Attacker reads the page source and RSC payload looking for hidden fields (a `Users` row with `PasswordHash` passed to a client avatar) | Only DTO fields cross (`Name`, `AvatarUrl`); a test with two tenants searches the HTML and payload for `PasswordHash`, tokens and the other tenant's ids and finds none |
 | Theme read from `localStorage` during render | Flicker and mismatch; theme is a cookie read on the server, the client store reads storage after mount |
 | A third-party script modifies the DOM before hydration (translation extensions, ad injectors) | React reports a mismatch and client-renders that boundary; our own code is not changed for it, the error tracker groups it as an extension issue |
 | Clicking "Add to cart" in the first second on a 2 GB Android | The button is a small client leaf hydrated early; reviews and recommendations below it hydrate later behind `Suspense` |
@@ -57,13 +57,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const { Cursor } = await searchParams
   const Session = await RequireSession()
   const Page = await ListOrders(Session.TenantId, ParseCursor(Cursor), 50)
-  const Zone = Session.TenantTimeZone
+  const DateText = new Intl.DateTimeFormat("ar-EG", { timeZone: Session.TenantTimeZone, dateStyle: "medium", timeStyle: "short" })
   const Rows = Page.Items.map((O) => ({
     Id: O.Id,
     Number: O.Number,
     StatusLabel: StatusLabels[O.Status],
     TotalText: FormatMinor(O.TotalMinor, O.Currency),
-    CreatedText: new Intl.DateTimeFormat("ar-EG", { timeZone: Zone, dateStyle: "medium", timeStyle: "short" }).format(O.CreatedAt),
+    CreatedText: DateText.format(O.CreatedAt),
   }))
   return (
     <>

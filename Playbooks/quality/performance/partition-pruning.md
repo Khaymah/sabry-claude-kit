@@ -2,7 +2,7 @@
 
 - **Situation:** a query on a partitioned table is slow even though it asks for one day, `EXPLAIN` lists every monthly partition, "we partitioned and nothing got faster", a report by Cairo day on a partitioned events table, a join to a partitioned table, lookups by id on a partitioned table, planning time growing with the number of partitions.
 - **Skip when:** the table is not partitioned (`quality/performance/full-table-scans.md`); deciding whether and how to partition, creating and dropping partitions (`backend/data/partitioning-time-series.md` owns the design, the `Events` table and its jobs). This file is how queries must be written so Postgres skips the partitions they do not need.
-- **Decision:** every query on a partitioned table compares the bare partition column with a bounded range of the same type (`"OccurredAt" >= $Start AND "OccurredAt" < $End`, computed in the app with `DayBounds` in the tenant zone), plus `TenantId`; no function or cast on the partition column, no `OR` around it, and joins that must prune carry the range explicitly. A test asserts the partitions each hot query touches. Postgres 14+ is assumed; the range cap (366 days) and the tenant filter are absolute.
+- **Decision:** every query on a partitioned table compares the bare partition column with a bounded half-open range of instants (`"OccurredAt" >= Start AND "OccurredAt" < End` from `DayBounds` in the tenant zone), plus `TenantId`; no function or cast on the partition column, no `OR` around it, and joins that must prune carry the range explicitly. A test asserts the partitions each hot query touches. Postgres 14+ is assumed; the range cap (366 days) and the tenant filter are absolute.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Filter on the partition column itself: `"OccurredAt" >= $1 AND "OccurredAt" < $2`. Never `"OccurredAt"::date = …`, `date_trunc('day', "OccurredAt") = …`, `("OccurredAt" AT TIME ZONE 'Africa/Cairo')::date = …` or `extract(…)`: each one makes Postgres scan every partition.
-- Day and month bounds are computed in the app from the tenant zone (`DayBounds`, `backend/data/time-zones.md`) and sent as `timestamptz` (ISO strings with `Z` or an offset), half-open (`>=` start, `<` end).
+- Day bounds come from `DayBounds(Day, Zone)` (`backend/data/time-zones.md`): SQL expressions that turn the tenant-local day into UTC instants, which Postgres folds before pruning. Any other instant (a cursor, an API `From`) is an ISO string with `Z` or an offset, cast `::timestamptz` in raw SQL; never a JS `Date` inside a raw `sql` template (the postgres driver throws).
 - Every range is bounded on both sides and at most 366 days; a request without a range or with a bigger one is `400 VALIDATION_FAILED` with `Details` before any query runs.
 - No `OR` that mixes the partition range with another condition (`"OccurredAt" >= $1 OR "Status" = 'Open'`); it disables pruning. Split into two queries or `UNION ALL`, each with its own range.
 - `TenantId` is in every query, `UPDATE` and `DELETE` on the table; pruning reduces work, it never replaces the tenant filter.
@@ -27,7 +27,7 @@
 
 - Each hot query has a test that runs `EXPLAIN (ANALYZE, FORMAT JSON)` on seeded partitions and asserts how many partitions were actually scanned (plan-time pruning removes them; execution-time pruning shows them as never executed).
 - Joins: a nested loop from a small driving set prunes at run time; a hash or merge join scans every partition. When a report joins the partitioned table, add the explicit range on the partitioned side too (`AND E."OccurredAt" >= $Start AND E."OccurredAt" < $End`), even if the other table's dates imply it.
-- `now()`, parameters of prepared statements and values from a scalar subquery prune at execution time (`Subplans Removed` or `never executed` in `EXPLAIN ANALYZE`); that is fine. A plain `EXPLAIN` without `ANALYZE` does not show run-time pruning during the scan, so tests use `ANALYZE`.
+- `now()`, parameters of prepared statements and values from a scalar subquery prune at execution time (`Subplans Removed` or `never executed` in `EXPLAIN ANALYZE`); that is fine. A plain `EXPLAIN` shows pruning at executor start (`Subplans Removed`) but not pruning inside a nested loop (`never executed`), so tests use `ANALYZE`.
 - Lookups by `Id` alone scan every partition's index. Endpoints that open one event take the time too (from the cursor, the URL, or the parent row), or read through a small non-partitioned table that maps `Id` to `OccurredAt`.
 - Keyset pagination on the table orders by `("OccurredAt", "Id")` and keeps the range bound in every page query, so page 20 still touches one or two partitions.
 - The partition column is never updated; a corrected time is a new row and a deletion, because an `UPDATE` that moves a row between partitions is a delete plus insert.
@@ -43,7 +43,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Report "sales on 2 December" written as `WHERE "OccurredAt"::date = '2026-12-02'` | Scans every partition; rewritten as `>= 2026-12-01T22:00:00Z AND < 2026-12-02T22:00:00Z` from `DayBounds` (Cairo, winter UTC+2); touches one partition |
-| Cairo day across a month boundary in summer time (UTC+3) | `DayBounds` gives `2026-06-30T21:00Z` to `2026-07-01T21:00Z`; two partitions scanned, correct rows, never a fixed `+02:00` |
+| Cairo day 1 July 2026 in summer time (UTC+3) | `DayBounds` gives `2026-06-30T21:00Z` to `2026-07-01T21:00Z`; the June and July partitions scanned, correct rows, never a fixed `+02:00` |
 | Dashboard query `WHERE "OccurredAt" >= now() - interval '7 days'` | Pruned at execution start (`Subplans Removed`); acceptable, still bounded |
 | Join from 20 orders to their events with a hash join | All partitions scanned; adding the explicit range on `Events` limits it to the months of those orders |
 | Attacker: `From=1970-01-01&To=2100-01-01` to make one request scan every partition | `400 VALIDATION_FAILED` with `Details` on `To` (range over 366 days); no query runs |
@@ -64,7 +64,7 @@ export async function ListEventsForDay(TenantId: string, Day: string, Zone: stri
       eq(Events.TenantId, TenantId),
       gte(Events.OccurredAt, Start),
       lt(Events.OccurredAt, End),
-      Cursor ? gt(sql`(${Events.OccurredAt}, ${Events.Id})`, sql`(${Cursor.OccurredAt}, ${Cursor.Id})`) : undefined,
+      Cursor ? sql`(${Events.OccurredAt}, ${Events.Id}) > (${Cursor.OccurredAt}::timestamptz, ${Cursor.Id}::uuid)` : undefined,
     ))
     .orderBy(asc(Events.OccurredAt), asc(Events.Id))
     .limit(100)
@@ -88,13 +88,13 @@ test("day list touches one partition", async () => {
 })
 ```
 
-`DayBounds` returns `Date` objects (UTC instants) for the tenant's local day. `TPlanNode` is a small type for the JSON plan (`"Relation Name"`, `"Actual Loops"`, `Plans`). The test seeds partitions for the surrounding months so a missing prune would show them; partitions removed at plan time are absent from the plan, and those skipped at run time have zero loops.
+`DayBounds` returns SQL expressions (`backend/data/time-zones.md`), so they embed in raw `sql` safely. `TEventCursor` is `{ OccurredAt: string; Id: string }` with an ISO instant. `TPlanNode` is a small type for the JSON plan (`"Relation Name"`, `"Actual Loops"`, `Plans`). The test seeds partitions for the surrounding months so a missing prune would show them; partitions removed at plan time are absent from the plan, and those skipped at run time have zero loops.
 
 Other stacks: any ORM works if the generated SQL keeps the bare column; check it with the same `EXPLAIN` test. `pg_partman` changes nothing here.
 
 ## Verify
 
-- [ ] `[M]` `grep -rnE '"OccurredAt"\)?::date|date_trunc\([^)]*OccurredAt|OccurredAt" AT TIME ZONE' src/` finds nothing on partitioned tables.
+- [ ] `[M]` `grep -rnE '"OccurredAt"\)?::date|date_trunc\([^)]*OccurredAt|OccurredAt" AT TIME ZONE' src/` finds nothing inside a `WHERE` on a partitioned table (the local-day expression in `SELECT` / `GROUP BY` is fine).
 - [ ] `[M]` A range over 366 days or without an end returns `400`.
 - [ ] `[S]` Each hot query's pruning test passes, asserting the exact partitions scanned.
 - [ ] `[S]` Event detail endpoints never query by `Id` alone on the partitioned table.

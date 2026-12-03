@@ -46,7 +46,7 @@
 | `pg_total_relation_size("AuditLog")` is 3× the orders table | Audit data is append-only history: partitioned by month and archived by the retention rule; its indexes reduced to what queries use |
 | Cache hit ratio falls from 99.7% to 96% after a year | Working set outgrew RAM: drop unused indexes, archive closed years, then upgrade RAM; queries on recent data recover first |
 | Disk at 72% and the next migration rebuilds a 40 GB table | Not run until free space ≥ 40 GB plus indexes; disk grown or old data archived first |
-| Attacker tenant posts 10 MB JSON into a custom-fields endpoint in a loop | The schema rejects it (`400 VALIDATION_FAILED` with `Details`), the `CHECK` would reject it at the database too, and the rate limit and quota stop the loop |
+| Attacker tenant posts a 500 KB custom-fields JSON in a loop (under the 1 MB body limit, over the 16 KB field cap) | The schema rejects it (`400 VALIDATION_FAILED` with `Details`), the `CHECK` would reject it at the database too, and the rate limit and quota stop the loop; a 10 MB body is `413` before parsing |
 | Tenant admin asks "how much storage do we use" | Answered from the weekly per-tenant job for that tenant only; never `pg_database_size` or another tenant's number |
 | WAL grows to 30 GB because a replication slot is abandoned | Alert on `pg_wal` size; the slot is dropped or the replica fixed (`devops/postgres-ops.md`); the 70% disk threshold left room for it |
 | Data at 100×: 20M orders become 2B rows over the years | Only recent months stay hot (partitioning or archiving), indexes stay sized to the hot range, hit ratio stays ≥ 99%; the forecast flagged it a year ahead |
@@ -78,14 +78,15 @@ export async function RecordDbSizes(Day: string) {
     ON CONFLICT ("Day", "TableName") DO NOTHING`)
 }
 
-export async function MonthsUntilDiskThreshold(DiskBytes: bigint, Threshold = 0.7) {
-  const [Row] = await db.execute<{ Now: string; Then: string }>(sql`
-    SELECT
-      (SELECT "TotalBytes" FROM "DbSizeHistory" WHERE "TableName" = '__database' ORDER BY "Day" DESC LIMIT 1) AS "Now",
-      (SELECT "TotalBytes" FROM "DbSizeHistory" WHERE "TableName" = '__database' AND "Day" <= current_date - 90 ORDER BY "Day" DESC LIMIT 1) AS "Then"`)
-  if (!Row?.Now || !Row?.Then) return null
-  const PerMonth = (Number(Row.Now) - Number(Row.Then)) / 3
-  const Room = Number(DiskBytes) * Threshold - Number(Row.Now)
+export async function MonthsUntilDiskThreshold(DiskBytes: number, Threshold = 0.7) {
+  const [Row] = await db.execute<{ NowBytes: string; ThenBytes: string; Days: number }>(sql`
+    WITH D AS (SELECT "Day", "TotalBytes" FROM "DbSizeHistory" WHERE "TableName" = '__database'),
+      L AS (SELECT * FROM D ORDER BY "Day" DESC LIMIT 1),
+      F AS (SELECT * FROM D WHERE "Day" <= (SELECT "Day" FROM L) - 90 ORDER BY "Day" DESC LIMIT 1)
+    SELECT L."TotalBytes" AS "NowBytes", F."TotalBytes" AS "ThenBytes", L."Day" - F."Day" AS "Days" FROM L, F`)
+  if (!Row?.Days) return null
+  const PerMonth = ((Number(Row.NowBytes) - Number(Row.ThenBytes)) / Row.Days) * 30.4
+  const Room = DiskBytes * Threshold - Number(Row.NowBytes)
   return PerMonth <= 0 ? Infinity : Math.max(0, Room / PerMonth)
 }
 ```

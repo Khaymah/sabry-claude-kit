@@ -29,12 +29,12 @@
 - Global stores are read through selectors that return the smallest value: Zustand `useStore((S) => S.Count)`; several fields with `useShallow`; Redux `useSelector` returning primitives. Never subscribe to the whole store.
 - TanStack Query: derive with `select`, keep the default tracked `notifyOnChangeProps`, and never copy query data into `useState`.
 - react-hook-form: no `watch()` at the form root for live previews; `useWatch({ control, name })` inside the small component that shows the value.
-- Live updates (SSE, WebSocket) update one row (`setQueryData` on that id) and are batched to at most one state update per animation frame (`frontend/realtime-ui.md`).
+- Live updates come only through the app's one `RealtimeProvider` (`frontend/realtime-ui.md`): it drops repeated event ids and batches invalidations (one per key per 500 ms). A refetched list keeps unchanged rows' object identity (TanStack Query structural sharing, on by default), so `memo` rows that receive those row objects do not re-render; never a second `EventSource` per screen.
 - `memo` on a row component only together with stable props: callbacks from `useCallback` or passed as one stable handler taking the row id, objects built outside the render.
 
 ### Advanced — adds
 
-- React Compiler (`babel-plugin-react-compiler`; in Next.js the `reactCompiler` option, experimental in 15, check your version) turned on per directory first, profiled before and after; manual `useMemo` and `useCallback` are removed only where the compiler output is measured equal.
+- React Compiler (`babel-plugin-react-compiler`; in Next.js 15 `experimental.reactCompiler`, checked on 15.5; newer majors may move it, check your version) turned on gradually first (`compilationMode: "annotation"` with `"use memo"` on chosen components), profiled before and after; manual `useMemo` and `useCallback` are removed only where the compiler output is measured equal.
 - Render-count tests for the hottest components (POS cart line, order row): typing one character re-renders at most the input and its direct display.
 
 ## Edge cases
@@ -44,9 +44,9 @@
 | Typing in a 40-field invoice form where the root calls `watch()` | Each keystroke re-renders only the field and its preview (`useWatch` in the preview); commit under 16 ms on a 4× throttled CPU |
 | `ThemeContext` value `{ Theme, SetTheme }` created inline in the root | Every consumer re-renders on any root render; memoised value or split contexts remove those commits from the profiler |
 | A row added at the top of a table keyed by index | Keyed by `Id`: existing rows keep their DOM and input state; no row shows another row's half-typed quantity |
-| Kitchen screen receives 50 order events per second | Events buffered and applied once per frame; only changed rows re-render; no dropped frames on a mid-range tablet |
+| Kitchen screen receives 50 order events per second | The provider batches them into one invalidation per key per 500 ms; structural sharing keeps unchanged rows identical, so only changed rows re-render; no dropped frames on a mid-range tablet |
 | Data at 100×: order table grows from 50 to 5,000 rows | Virtualised: about 30 rows in the DOM, scroll stays smooth, filter input stays responsive; the server still pages at 100 (`backend/api/pagination.md`) |
-| Twice / parallel: the same SSE event delivered twice after a reconnect | `setQueryData` compares the row `Version` and ignores the older or equal one; no second render, no flicker |
+| Twice / parallel: the same SSE event delivered twice after a reconnect | The provider skips the already seen event id; even a repeated refetch returns equal data, structural sharing keeps the same references, and no row re-renders |
 | User switches from company A to company B | App shell remounts with `key={TenantId}` and the query cache for A is cleared; memoised selectors never return A's rows on B's screen |
 | Attacker: a product description of 2 MB or a comment thread of 20,000 items | The API rejects text over its schema cap with `400 VALIDATION_FAILED` and pages the thread; the client never tries to render it all |
 | Zustand selector returns a new object `(S) => ({ A: S.A, B: S.B })` without `useShallow` | Re-renders on every store change (and on v5 can loop); `useShallow` or two primitive selectors |
@@ -80,30 +80,15 @@ export function TotalPreview({ control }: { control: Control<TInvoiceForm> }) {
   return <output>{FormatMinor(SumLinesMinor(Lines))}</output>
 }
 
-export function UseOrderEvents(TenantId: string) {
-  const Client = useQueryClient()
-  useEffect(() => {
-    const Pending = new Map<string, TOrderEvent>()
-    let Frame = 0
-    const Flush = () => {
-      Frame = 0
-      for (const E of Pending.values()) {
-        Client.setQueryData<TOrderRow>(["Order", TenantId, E.EntityId], (Old) => (Old && Old.Version >= E.Version ? Old : { ...Old!, ...E.Row }))
-      }
-      Pending.clear()
-    }
-    const Source = new EventSource("/api/events")
-    Source.onmessage = (M) => {
-      const E = JSON.parse(M.data) as TOrderEvent
-      Pending.set(E.EntityId, E)
-      if (!Frame) Frame = requestAnimationFrame(Flush)
-    }
-    return () => { Source.close(); if (Frame) cancelAnimationFrame(Frame) }
-  }, [Client, TenantId])
+export function OrdersTable({ Filters }: { Filters: OrderFilters }) {
+  const Router = useRouter()
+  const { data: Rows = [] } = useOrders(Filters)
+  const OnOpen = useCallback((Id: string) => Router.push(`/orders/${Id}`), [Router])
+  return <table><tbody>{Rows.map((Row) => <OrderRow key={Row.Id} Row={Row} OnOpen={OnOpen} />)}</tbody></table>
 }
 ```
 
-Components that only change the cart read `CartActionsContext` and never re-render when lines change. `OnOpen` is one `useCallback` in the table, so `memo` on rows holds. The event shape is `{ Type, EntityId, Version }` from `backend/api/realtime-sse.md`, here with the changed row attached; when the project's events carry no row, `invalidateQueries` for that one key instead. Query keys include `TenantId`.
+Components that only change the cart read `CartActionsContext` and never re-render when lines change. `OnOpen` is one `useCallback` in the table and each `Row` keeps its identity across refetches when unchanged, so `memo` on rows holds when `RealtimeProvider` (`frontend/realtime-ui.md`) invalidates the list. `useOrders` and its keys (company, branch, user first) are `frontend/data-fetching.md`. Past about 100 rows the table body is virtualised (`frontend/tables-large-data.md`).
 
 Other stacks: Vue uses `computed` and `shallowRef` for big arrays; React Native uses the same rules plus FlashList (`quality/performance/mobile-app-performance.md`).
 

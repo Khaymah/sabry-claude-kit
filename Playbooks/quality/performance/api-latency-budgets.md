@@ -2,7 +2,7 @@
 
 - **Situation:** "how fast should this endpoint be", a client contract with response-time numbers, an endpoint that is sometimes 5 seconds, "it's slow" with no number, deciding timeouts for the database and providers inside a request, `Server-Timing`, p95 per route, a request still working after the client gave up.
 - **Skip when:** testing whether the server holds peak traffic (`quality/testability/load-tests.md` runs the budgets under load); alert rules and SLO burn rates (`quality/observability/alerting.md`); retries and backoff for one provider (`quality/reliability/timeouts-retries.md`). Work that cannot fit any interactive budget goes to a job (`backend/api/long-running-operations.md`).
-- **Decision:** every route belongs to a budget class with a written p95 and p99, measured per route pattern from a histogram; the budget is split across its hops (database, providers, the rest), each request carries a deadline set at entry, and every database statement and outbound call inside it gets at most the remaining time, so a request never works past the point where its answer is useless. Defaults when the project has none: reads p95 ≤ 300 ms and p99 ≤ 1 s, writes p95 ≤ 800 ms and p99 ≤ 2 s, checkout p99 ≤ 2 s (the same numbers as `quality/testability/load-tests.md`), hard deadline 5 s; the owner's contract numbers win.
+- **Decision:** every route belongs to a budget class with a written p95 and p99, measured per route pattern from a histogram; the budget is split across its hops (database, providers, the rest), each request carries a deadline set at entry, and every database statement and outbound call inside it gets at most the remaining time, so a request never works past the point where its answer is useless. Defaults when the project has none: reads p95 ≤ 300 ms and p99 ≤ 1 s, writes p95 ≤ 800 ms and p99 ≤ 2 s, checkout p99 ≤ 2 s (the same numbers as `quality/testability/load-tests.md`), deadline 2 s for reads and 5 s for writes and checkout; the owner's contract numbers win.
 
 ## Levels
 
@@ -75,6 +75,8 @@ export const Budget = (Class: keyof typeof BudgetClasses): MiddlewareHandler => 
   }
 }
 
+const PgCode = (E: unknown) => (E as { cause?: { code?: string } }).cause?.code ?? (E as { code?: string }).code
+
 export const Remaining = (c: Context, CapMs: number) => Math.max(0, Math.min(CapMs, c.get("Deadline") - Date.now() - 50))
 
 export async function WithStatementBudget<T>(c: Context, CapMs: number, Run: (Tx: TTx) => Promise<T>) {
@@ -87,7 +89,7 @@ export async function WithStatementBudget<T>(c: Context, CapMs: number, Run: (Tx
       return Run(Tx)
     })
   } catch (E) {
-    if (IsPgError(E, "57014")) throw new AppError("OVERLOADED", 503, { RetryAfter: 5 })
+    if (PgCode(E) === "57014") throw new AppError("OVERLOADED", 503, { RetryAfter: 5 })
     throw E
   } finally {
     endTime(c, "db")
@@ -101,7 +103,7 @@ App.get("/api/v1/orders", Auth, Budget("Read"), async (c) => {
 })
 ```
 
-`RequestDuration` is the project's histogram with the buckets above. `AppError` is `quality/reliability/error-handling.md`; `Details.RetryAfter` follows the convention of `quality/performance/deadlocks-lock-waits.md`, and the error middleware must turn it into the `Retry-After` header (add that line if the project's middleware does not). The `timing` middleware decides after the handler runs, so the staff check sees the authenticated user. Provider calls in the same request use `AbortSignal.timeout(Remaining(c, 2_000))`.
+`PgCode` reads `cause.code` first because drizzle-orm wraps driver errors; the raw error is never logged (its message holds the SQL and parameters). `RequestDuration` is the project's histogram with the buckets above. `AppError` is `quality/reliability/error-handling.md`; `Details.RetryAfter` follows the convention of `quality/performance/deadlocks-lock-waits.md`, and the error middleware must turn it into the `Retry-After` header (add that line if the project's middleware does not). The `timing` middleware decides after the handler runs, so the staff check sees the authenticated user. Provider calls in the same request use `AbortSignal.timeout(Remaining(c, 2_000))`.
 
 Other stacks: Node + Fastify use the same deadline in a request decorator; Go passes `context.WithDeadline` to `database/sql` and HTTP clients.
 

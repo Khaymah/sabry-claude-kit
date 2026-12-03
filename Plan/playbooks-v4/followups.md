@@ -178,3 +178,10 @@
 - (rv:reliab) OWNER: barcode-qr-generation.md: which EAN-13 prefix (20-29) the store's scales use, so internal codes avoid it (default 20)
 - (rv:reliab) OWNER: maintenance-mode.md: default maintenance window 02:00-05:00 Cairo
 - (rv:reliab) OWNER: inbox-exactly-once-consumers.md: retention 30 days must exceed each provider's redelivery window (confirm per provider)
+- (rv:perf2) devops/local-disk-file-storage.md: no directory fsync after rename (a power loss can lose the rename while the Files row is committed); ENOSPC check reads err.code which is right for fs errors
+- (rv:perf2) quality/TRAPS.md: candidate rows - Bun 1.4.4 pipeline() into a FileHandle write stream hung (perf2 writer); pg-boss default job expiry 15 min retries long chunked jobs while they run; a permanent Outbox DedupeKey on a repeatable job (Reindex:<Entity>) blocks it forever
+- (rv:perf2) backend/workflows/scheduled-jobs.md: JobRuns statuses could document Paused for window-limited jobs (cron-batch-windows adds it)
+- (rv:perf2) frontend/web-performance.md: WebVitals should skip INP when core-web-vitals-inp attribution reporting is on
+- (rv:perf2) OWNER: Ramadan quiet-hours window default (09:00-12:00 Cairo) in cron-batch-windows: confirm with the owner each year
+- (rv:perf2) OWNER: Egypt PDPL consent rules for marketing pixels (third-party-scripts): confirm with the owner's lawyer
+- (rv:perf2) OWNER: PCI DSS v4 script requirements on payment pages depend on the gateway integration: confirm with the provider or assessor

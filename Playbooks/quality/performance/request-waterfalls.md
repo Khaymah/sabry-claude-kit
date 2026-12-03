@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Statements inside one transaction run on one connection, one at a time; `Promise.all` inside `db.transaction` gains nothing. Keep reads that need no transaction outside it, and keep transactions short.
+- Statements inside one transaction run on one connection, one at a time (measured: 4 × 50 ms queries take 200 ms in a transaction with `Promise.all`, 50 ms on the pool); `Promise.all` inside `db.transaction` gains nothing but the network round trip. Keep reads that need no transaction outside it, and keep transactions short.
 - Slow, non-critical sections are separate async Server Components inside `<Suspense>`: the critical content streams first and the slow part does not hold it back.
 - Shared per-request loaders are wrapped in React `cache()` (or a per-request DataLoader on the API), so two components asking for the current user or tenant settings cause one query.
 - Outbound provider calls that do not depend on each other run in parallel, each with its own timeout (`quality/reliability/timeouts-retries.md`); if a required one fails, the others are aborted with a shared `AbortController`.
@@ -46,7 +46,7 @@
 | Optional "recommended products" provider times out | `Promise.allSettled`: the page renders without the section and logs the timeout; the order data is not delayed beyond the section's own timeout |
 | Required provider call fails while two others are in flight | Shared `AbortController` aborts the others; the request fails once with the project's error, no orphan calls continue |
 | Attacker requests `/orders/<other tenant's id>` | Permission and tenant resolved first; every parallel read filters by the session's tenant; response `404`, and no parallel read returned another tenant's row to any code path |
-| `Promise.all` of 6 reads inside `db.transaction` | No speed-up (one connection); reads moved outside the transaction or kept sequential on purpose; no "query already in progress" assumptions |
+| `Promise.all` of 6 reads inside `db.transaction` | No speed-up: the server runs them one after another on the transaction's connection; reads that need no snapshot move outside the transaction, the rest stay sequential on purpose |
 | Two components both call `GetTenantSettings()` during one render | `cache()` dedupes: one query per request, never shared across requests or tenants |
 | Data at 100×: dashboard grows from 4 to 40 widgets | Not 40 parallel queries: grouped into a few aggregate queries or a materialized summary (`quality/performance/materialized-views.md`), fan-out capped at 4, below-the-fold widgets in `Suspense` |
 | Twice / parallel: user opens the same detail page in two tabs | Two independent requests, each with its own parallel reads; no shared mutable per-request cache between them |

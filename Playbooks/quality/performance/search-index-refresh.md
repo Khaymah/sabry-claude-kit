@@ -26,7 +26,7 @@
 ### Standard — adds
 
 - The sync worker takes up to 1,000 pending ids per batch, dedupes them, re-reads them in one query, and sends one bulk upsert and one bulk delete to the engine; one batch in flight per index partition, so two workers never write two versions of one document out of order.
-- Bulk changes (imports, price updates over 1,000 rows, migrations) skip per-row events: the job writes one `ReindexTenant` outbox row with `DedupeKey` `Reindex:<Entity>` after its last chunk, and the reindex walks the tenant's rows in keyset batches.
+- Bulk changes (imports, price updates over 1,000 rows, migrations) skip per-row events: after its last chunk the job calls `Enqueue(Tx, TenantId, "ReindexTenant", { Entity }, "Reindex:" + TenantId + ":" + Entity)` (`backend/reliability/background-jobs.md`) on a pg-boss queue with policy `stately`, so at most one reindex per tenant and entity is queued; never a permanent `DedupeKey`, which would block every later reindex. The reindex walks the tenant's rows in keyset batches, then re-syncs the ids whose `UpdatedAt` is after its own start, so a batch read before a live edit cannot leave the older version in the index.
 - Lag is a metric: age of the oldest pending `SearchSync` row, and the engine's queued task count; alert when the oldest row is older than the "all within" target (default 2 minutes) for 5 minutes.
 - When the engine is down, writes continue and outbox rows accumulate; search shows a "results may be incomplete" notice or falls back to the Postgres trigram query; on recovery the backlog drains in batches.
 - Full rebuild: create a new index (`products_v2`), fill it from Postgres in keyset batches while the worker applies live changes to both old and new, compare counts, then swap atomically (Meilisearch `POST /swap-indexes`, Typesense alias update); the old index is deleted after a day.
@@ -44,13 +44,13 @@
 |---|---|
 | Product renamed, user searches 3 s later | Outbox row committed with the rename; worker batch picks it up within the freshness target; the product page itself shows the new name immediately (read from Postgres) |
 | Product deleted while its update event is still pending | Worker re-reads, finds it deleted, sends a delete; the stale update never resurrects it |
-| Update events for v5 and v6 processed by two workers at once | Cannot happen inside one partition (one batch in flight); across a reindex, both read the current row, so the index ends at v6 |
+| Update events for v5 and v6 processed by two workers at once | Cannot happen inside one partition (one batch in flight); a reindex batch that read v5 may land after the live worker sent v6, so the reindex ends by re-syncing ids with `UpdatedAt` after its start, and the index ends at v6 |
 | Import of 80,000 products | One `ReindexTenant` row after the import; reindex in batches of 1,000; ordinary edits from other tenants keep their normal lag |
 | Engine down for 30 minutes | Outbox rows accumulate, lag alert fires, search shows the fallback; after recovery the backlog drains in batches without overloading the engine |
 | Attacker in tenant B searches for tenant A's product names | Every engine query carries the tenant filter (or a per-tenant search key issued by the backend); ids returned are re-loaded with `TenantId` from the session; tenant A's rows never appear |
 | Customer's access to a branch removed, search still has the branch's orders | Permission change emits a reindex of the affected ids; until it runs, the Postgres re-check drops those results |
 | Data at 100×: 20M documents, 300 changes/s at peak | Batches of 1,000 every few seconds per partition; engine receives bulk calls, not 300 single calls a second; lag stays within 10 s; nightly drift check samples instead of comparing every row |
-| Twice / parallel: the same `ReindexTenant` requested by an import and an admin at once | `DedupeKey` `Reindex:Products` keeps one pending row per tenant; the second request is a no-op |
+| Twice / parallel: the same `ReindexTenant` requested by an import and an admin at once | Singleton key `Reindex:<TenantId>:Products` on a `stately` queue keeps one queued job; the second request is a no-op; a request while a reindex runs queues exactly one more |
 | Fold function changes (`NameKeyV2` to a new version) | Full rebuild into a new index with the new fold, swap, then delete the old; search never serves a half-rebuilt index |
 
 ## Example — Standard, Bun + Drizzle + Meilisearch

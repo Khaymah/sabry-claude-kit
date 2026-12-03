@@ -1,7 +1,7 @@
 # Mobile app performance (React Native / Expo)
 
 - **Situation:** the app takes 5 seconds to open on a cheap Android, the splash screen hangs, scrolling stutters, animations freeze while data loads, the app is killed for memory on image-heavy screens, "the APK is 90 MB", heavy mobile data use, users on 3–4 GB RAM phones (most of the Egyptian market).
-- **Skip when:** web screens (`frontend/web-performance.md`); offline sync design (`mobile/offline-sync.md`); a native Swift/Kotlin app (same goals, use the platform profilers directly). The API side of a slow screen (`quality/performance/request-waterfalls.md`, `quality/performance/payload-size-compression.md`).
+- **Skip when:** list mechanics (`mobile/list-performance.md`), the image component and its caches (`mobile/image-caching.md`), app size and what may run before the first frame (`mobile/app-size-startup.md`) build on this baseline; web screens (`frontend/web-performance.md`); offline sync design (`mobile/offline-sync.md`); a native Swift/Kotlin app (same goals, use the platform profilers directly). The API side of a slow screen (`quality/performance/request-waterfalls.md`, `quality/performance/payload-size-compression.md`).
 - **Decision:** measure release builds on a low-end Android (not a simulator, not a dev build), then keep the JS thread free: the first screen renders from local cache with one bootstrap request, imports load lazily, lists are virtualised with fixed-size items, animations run on the UI thread, images come pre-sized from the server and are cached, and nothing large or secret is stored in plain key-value storage. Targets (cold start to usable under 2.5 s on a mid-range Android, no dropped frames while scrolling) are defaults when the project has none; tokens only in the secure store and caches cleared per user are absolute.
 
 ## Levels
@@ -21,7 +21,7 @@
 - Lists use `FlatList`/`SectionList` or FlashList with `keyExtractor` on the row `Id`; never `ScrollView` with `.map()` over data that can pass about 50 items. Fixed-height rows provide `getItemLayout`.
 - Images are requested at the size shown (thumbnail URLs from the server, `quality/performance/image-optimization.md`) and displayed with a caching image component (`expo-image`); never a 4000 px photo in a 64 px avatar.
 - Release builds strip `console.*` (`babel-plugin-transform-remove-console` or equivalent); logs never contain tokens or personal data.
-- Tokens and secrets live in the secure store (`expo-secure-store`, Keychain/Keystore), never in AsyncStorage or MMKV without encryption (`mobile/biometric-login.md`).
+- Tokens and secrets live in the secure store (`expo-secure-store`, Keychain/Keystore), never in AsyncStorage or MMKV without encryption (`mobile/token-storage-auth.md`).
 - API lists are paged on the server (`backend/api/pagination.md`); the app never asks for "all".
 
 ### Standard — adds
@@ -64,10 +64,11 @@ export default function App() {
   const [Ready, SetReady] = useState(false)
   const User = UseCurrentUserFromSecureStore()
   useEffect(() => { if (Ready) void SplashScreen.hideAsync() }, [Ready])
+  if (User === undefined) return null
   return (
     <PersistQueryClientProvider
       client={QueryClientInstance}
-      persistOptions={{ persister: CachePersister, buster: `${AppVersion}:${User?.Id ?? "anon"}`, maxAge: 24 * 60 * 60 * 1000 }}
+      persistOptions={{ persister: CachePersister, buster: `${AppVersion}:${User?.Id ?? "anon"}:${User?.TenantId ?? ""}`, maxAge: 24 * 60 * 60 * 1000 }}
       onSuccess={() => SetReady(true)}
     >
       <RootNavigator />
@@ -98,15 +99,15 @@ export function OrdersList({ TenantId }: { TenantId: string }) {
   )
 }
 
-export async function Logout() {
-  await SecureStore.deleteItemAsync("RefreshToken")
+export async function WipeUserData() {
   QueryClientInstance.clear()
   await CachePersister.removeClient()
   await LocalDb.WipeAll()
+  await ClearImageCaches()
 }
 ```
 
-`OrderRow` is a `memo` component with a fixed 72 px height. `CachePersister` stores the non-secret query cache; tokens never pass through it. The `buster` includes the user id, so a cache written for one user is discarded for another.
+`OrderRow` is a `memo` component with a fixed 72 px height; FlashList v2 and row state are `mobile/list-performance.md`. `CachePersister` stores the non-secret query cache; tokens never pass through it. `UseCurrentUserFromSecureStore` returns `undefined` while it reads, so the provider never restores with a placeholder `buster` (a mismatched buster deletes the stored cache); the `buster` includes user and tenant, so a cache written for one is discarded for another. `WipeUserData` is the per-user cleanup that `SignOut` in `mobile/token-storage-auth.md` calls after deleting the refresh token; `ClearImageCaches` is `mobile/image-caching.md`.
 
 Other stacks: Flutter uses `ListView.builder`, `const` widgets and DevTools' performance view, release mode only; native Android uses Baseline Profiles for startup.
 
@@ -128,4 +129,4 @@ Other stacks: Flutter uses `ListView.builder`, `const` widgets and DevTools' per
 
 ## Related
 
-`mobile/offline-sync.md` · `mobile/push-deep-links.md` · `mobile/biometric-login.md` · `quality/performance/image-optimization.md` · `quality/performance/payload-size-compression.md` · `quality/performance/react-render-performance.md` · `backend/api/pagination.md`
+`mobile/list-performance.md` · `mobile/image-caching.md` · `mobile/app-size-startup.md` · `mobile/token-storage-auth.md` · `mobile/offline-sync.md` · `mobile/push-deep-links.md` · `mobile/biometric-login.md` · `quality/performance/image-optimization.md` · `quality/performance/payload-size-compression.md` · `quality/performance/react-render-performance.md` · `backend/api/pagination.md`
