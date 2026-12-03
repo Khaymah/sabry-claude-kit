@@ -1,0 +1,273 @@
+{
+ "files": [
+  {
+   "path": "quality/performance/count-estimates.md",
+   "lines": 124,
+   "keywords": [
+    "count(*) slow",
+    "total count pagination",
+    "capped count",
+    "1000+ results",
+    "has more instead of total",
+    "reltuples estimate",
+    "exact count big table",
+    "showing x of y",
+    "العدد الكلي بطيء",
+    "عدد النتايج بطيء",
+    "الكاونت بطيء"
+   ],
+   "situation": "Showing 1–20 of 1,234,567: the total count makes the list slow, capped counts, has more, estimates"
+  },
+  {
+   "path": "quality/performance/trigram-search-performance.md",
+   "lines": 120,
+   "keywords": [
+    "pg_trgm slow",
+    "trigram index",
+    "gin vs gist trigram",
+    "similarity order by slow",
+    "fuzzy search typo",
+    "gin pending list",
+    "knn <-> search",
+    "show_trgm arabic",
+    "البحث بطيء",
+    "البحث بالاسم بطيء",
+    "بحث تقريبي اخطاء املائيه"
+   ],
+   "situation": "pg_trgm search got slow: common names, similarity ordering, GIN vs GiST, fuzzy top matches, slow after import"
+  },
+  {
+   "path": "quality/performance/report-query-performance.md",
+   "lines": 117,
+   "keywords": [
+    "slow report query",
+    "sales by product report slow",
+    "aggregate before join",
+    "external merge disk",
+    "work_mem report",
+    "grouping sets total",
+    "covering index report",
+    "top products report",
+    "month end report slow",
+    "التقرير بطيء",
+    "تقرير المبيعات بياخد وقت"
+   ],
+   "situation": "A report query is slow: aggregate then join, FILTER, totals in one pass, work_mem spills, per-tenant report slots"
+  },
+  {
+   "path": "quality/performance/deadlocks-lock-waits.md",
+   "lines": 113,
+   "keywords": [
+    "deadlock detected",
+    "40P01",
+    "lock wait timeout",
+    "lock_timeout",
+    "log_lock_waits",
+    "pg_blocking_pids",
+    "lock order",
+    "for no key update",
+    "retry transaction deadlock",
+    "ديدلوك",
+    "الريكوست واقف مستني",
+    "الداتابيز مقفوله"
+   ],
+   "situation": "deadlock detected, requests waiting on locks, lock_timeout errors, who blocks whom, lock order across rows"
+  },
+  {
+   "path": "quality/performance/long-transactions.md",
+   "lines": 116,
+   "keywords": [
+    "idle in transaction",
+    "long running transaction",
+    "transaction_timeout",
+    "idle_in_transaction_session_timeout",
+    "api call inside transaction",
+    "xmin horizon",
+    "oldest transaction alert",
+    "replication slot inactive",
+    "ترانزاكشن مفتوحه",
+    "ترانزاكشن طويله",
+    "الداتابيز بتكبر من غير سبب"
+   ],
+   "situation": "Transactions open for minutes: idle in transaction, provider calls inside transactions, bloat, snapshot held by exports"
+  },
+  {
+   "path": "quality/performance/plan-cache-prepared-statements.md",
+   "lines": 108,
+   "keywords": [
+    "prepared statements",
+    "generic plan",
+    "custom plan",
+    "plan_cache_mode",
+    "fast then slow query",
+    "cached plan must not change result type",
+    "explain generic_plan",
+    "skewed tenant slow",
+    "drizzle prepare",
+    "الكويري سريعه وبعدين تبطا",
+    "عميل كبير بطيء"
+   ],
+   "situation": "Query fast then slow on the same connection, generic vs custom plans, skewed tenants, prepared statement errors"
+  },
+  {
+   "path": "quality/performance/queue-throughput.md",
+   "lines": 107,
+   "keywords": [
+    "queue backlog",
+    "jobs piling up",
+    "pg-boss throughput",
+    "localConcurrency",
+    "batchSize",
+    "bulk enqueue insert",
+    "worker concurrency",
+    "provider 429 workers",
+    "job table bloat",
+    "الطابور متاخر",
+    "الجوبز متكومه",
+    "الشغل في الكيو بطيء"
+   ],
+   "situation": "The job queue backs up: sizing workers, batchSize and localConcurrency, bulk enqueue, provider rate limits, job table growth"
+  },
+  {
+   "path": "quality/performance/batch-job-throughput.md",
+   "lines": 127,
+   "keywords": [
+    "nightly job takes hours",
+    "batch job slow",
+    "chunk size",
+    "set-based processing",
+    "parallel ranges",
+    "rows per second eta",
+    "recompute million rows",
+    "throttle batch job",
+    "الجوب الليلي بياخد ساعات",
+    "تحديث مليون صف",
+    "الباتش بطيء"
+   ],
+   "situation": "The nightly or bulk job takes hours: set-based chunks, chunk size by time, parallel ranges, throttling, ETA"
+  },
+  {
+   "path": "quality/performance/write-heavy-ingest.md",
+   "lines": 113,
+   "keywords": [
+    "gps pings insert",
+    "high write rate",
+    "ingest endpoint",
+    "telemetry readings",
+    "driver location updates",
+    "batch insert from app",
+    "synchronous_commit off",
+    "append only table",
+    "duplicate points retry",
+    "لوكيشن السواقين",
+    "بيانات الاجهزه كل ثانيه",
+    "انسيرت كتير"
+   ],
+   "situation": "Thousands of inserts per second: GPS pings, device readings, logs; batching, dedupe, partitioned append-only tables"
+  },
+  {
+   "path": "quality/performance/redis-caching-patterns.md",
+   "lines": 118,
+   "keywords": [
+    "redis mget",
+    "redis cache code",
+    "cache list of ids",
+    "negative caching",
+    "ioredis timeout",
+    "redis hangs site",
+    "bigint json redis",
+    "crossslot",
+    "cache many products",
+    "الكاش في ريديس",
+    "ريديس بطيء",
+    "كاش المنتجات"
+   ],
+   "situation": "Writing Redis cache code: MGET instead of loops, caching lists as ids, not-found markers, fail-fast client, value size"
+  },
+  {
+   "path": "quality/performance/cache-invalidation.md",
+   "lines": 110,
+   "keywords": [
+    "cache invalidation",
+    "stale cache after update",
+    "invalidate list cache",
+    "generation counter cache",
+    "cache tags",
+    "clear tenant cache",
+    "cache after import",
+    "permissions cache revoke",
+    "الكاش مش بيتحدث",
+    "السعر القديم لسه ظاهر",
+    "امسح الكاش"
+   ],
+   "situation": "Stale data after an update: which keys to clear, cached lists and searches, generation counters, bulk imports, revoked roles"
+  },
+  {
+   "path": "quality/performance/streaming-responses.md",
+   "lines": 116,
+   "keywords": [
+    "ndjson stream",
+    "streaming response",
+    "stream from database",
+    "hono stream",
+    "client disconnect stream",
+    "x-accel-buffering",
+    "stream cut after 10 seconds",
+    "error mid stream",
+    "large json response memory",
+    "ستريم للداتا",
+    "الريسبونس كبير"
+   ],
+   "situation": "Big or slow API responses: NDJSON streaming from the database, client abort, Nginx/Bun timeouts, errors mid-stream"
+  },
+  {
+   "path": "quality/performance/startup-time.md",
+   "lines": 127,
+   "keywords": [
+    "slow startup",
+    "app takes long to start",
+    "time to ready",
+    "boot time",
+    "lazy import heavy library",
+    "migrations at startup",
+    "config validation boot",
+    "cache warmup startup",
+    "السيرفر بياخد وقت يقوم",
+    "الابلكيشن مش بيقوم",
+    "الديبلوي مستني"
+   ],
+   "situation": "The app is slow to start or never becomes ready: boot phases, config validation, lazy imports, no migrations at boot"
+  },
+  {
+   "path": "quality/performance/capacity-planning.md",
+   "lines": 103,
+   "keywords": [
+    "capacity planning",
+    "how many users server",
+    "peak traffic forecast",
+    "white friday traffic",
+    "ramadan peak",
+    "when to scale server",
+    "bottleneck resource",
+    "headroom",
+    "السيرفر يستحمل كام",
+    "هنحتاج سيرفر اكبر امتي",
+    "ضغط الوايت فرايداي"
+   ],
+   "situation": "How many users or orders can the server take, will it survive the sale or Ramadan peak, when to scale"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "bulk-insert-throughput",
+   "why": "Covered by backend/data/bulk-upsert-copy.md (chunked multi-row upserts, 65,535-parameter limit, COPY into staging, index/ANALYZE after loads) and quality/performance/round-trips.md; continuous high-rate inserts are in the new write-heavy-ingest.md"
+  }
+ ],
+ "unsure": [
+  "pg-boss option names (batchSize, localConcurrency, pollingIntervalSeconds, partition, deleteAfterSeconds, insert, getQueue queuedCount/activeCount) checked against the pg-boss 12.40.1 type definitions; older 12.x minors may lack some",
+  "transaction_timeout ends the whole session (PostgreSQL 17+); stated from the docs as remembered",
+  "show_trgm returning an empty array for Arabic under LC_CTYPE=C is stated as a check to run, not a guaranteed behaviour of every Postgres/provider combination",
+  "Advisory locks on a hot standby (report slots when TopProducts runs on ReportDb) are documented to work in recovery; the example itself runs on the primary",
+  "report-query-performance.md had to be written through the shell because the Write tool refused the file name as a report file"
+ ]
+}
