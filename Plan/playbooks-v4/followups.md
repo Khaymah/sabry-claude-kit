@@ -449,3 +449,6 @@
 - (rv:util-iot) domains/maps/geocoding-distance.md / store-locator: the (TenantId, Location) GiST index needs btree_gist; confirm it is stated in geocoding-distance.md
 - (rv:util-iot) OWNER: Regulator/accountant: tariff tiers, late fees, reconnection fees, notice periods, protected customers remain placeholders in dated rows
 - (rv:util-iot) OWNER: Lawyer: voucher expiry/refund rules; NTRA licensing for ISP resale; whether a Google-provided pin kept unchanged may be stored beyond 30 days
+- (rv:proj-misc) HIGH: under Bun SQL the PostgreSQL code is on `cause.errno` and `cause.code` is `ERR_POSTGRES_SERVER_ERROR`; the shared `PgCode` in `backend/data/advisory-locks.md` and every copy must read `cause.errno` first, then `cause.code`, then `code`.
+- (rv:msg-growth) `sms-pumping-otp-fraud.md` `GuardSms` has no per-destination cap although `otp.md` requires one; `whatsapp.md` should treat the messaging limit as per business portfolio.
+- (rv:util-iot) TRAPS candidates: EMQX HTTP auth treats 4xx/5xx as `ignore` (answer 200 with `deny`); a `(TenantId, Location)` GiST index needs `btree_gist`.
