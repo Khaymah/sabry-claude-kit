@@ -2,7 +2,7 @@
 
 - **Situation:** "لما ليد جديدة تيجي ابعتله واتساب ترحيب، وبعد يومين ايميل، ولو ما ردش يتعمل تاسك للسيلز", drip sequences, onboarding series, abandoned quote follow-ups, win-back after 60 days, "the customer got the same message twice", "he bought and kept receiving offers", editing a journey while thousands are inside it, messages at 3 a.m.
 - **Skip when:** one-off sends to a segment (`domains/crm/email-campaigns.md`), a rep's own reminders (`domains/crm/follow-ups.md`), or a marketing tool (HubSpot, Klaviyo) owns automation and we only sync contacts.
-- **Decision:** a journey is a validated, versioned step graph (trigger, wait, condition, send, task, exit) frozen at publish; each contact gets at most one active `JourneyEnrollments` row per journey (partial unique), pinned to the version it entered, and a minute scheduler claims due enrollments with `FOR UPDATE SKIP LOCKED` and runs one step each, recording every step once by `(EnrollmentId, StepKey)`; sends are queued with that key as dedupe key and re-check consent, quiet hours and a cross-channel frequency cap at send time; reaching the goal or withdrawing consent exits at once. Names, caps and windows are defaults when the project has none; the owner's rules win. Tenant filter, consent at send, one step run per key and validation at the edge are absolute.
+- **Decision:** a journey is a validated, versioned step graph (trigger, wait, condition, send, task, exit) frozen at publish; each contact gets at most one active `JourneyEnrollments` row per journey (partial unique), pinned to the version it entered, and a minute scheduler claims due enrollments with `FOR UPDATE SKIP LOCKED` and runs one step each, recording every step once by `(TenantId, EnrollmentId, StepKey)`; sends are queued with that key as dedupe key and re-check consent, quiet hours and a cross-channel frequency cap at send time; reaching the goal or withdrawing consent exits at once. Names, caps and windows are defaults when the project has none; the owner's rules win. Tenant filter, consent at send, one step run per key and validation at the edge are absolute.
 
 ## Levels
 
@@ -24,13 +24,13 @@
 
 ### Standard — adds
 
-- Scheduler each minute: claim up to 500 enrollments `WHERE "Status" = 'Active' AND "NextStepAt" <= now()` with `FOR UPDATE SKIP LOCKED`, run one step each, insert `JourneyStepRuns(EnrollmentId, StepKey)` unique, then set the next `StepKey` and `NextStepAt` in the same transaction; provider calls happen after commit in the send jobs.
+- Scheduler each minute: claim up to 500 enrollments `WHERE "Status" = 'Active' AND "NextStepAt" <= now()` with `FOR UPDATE SKIP LOCKED`, run one step each, insert `JourneyStepRuns(TenantId, EnrollmentId, StepKey)` unique on those three, then set the next `StepKey` and `NextStepAt` in the same transaction; provider calls happen after commit in the send jobs.
 - Send steps enqueue a message with `DedupeKey = Journey:<EnrollmentId>:<StepKey>` (`backend/reliability/background-jobs.md`), so a scheduler retry never sends twice.
 - Waits are computed in the tenant zone ("2 days, then at 10:00") with `backend/data/time-zones.md`, so DST and day boundaries keep the local time.
-- Quiet hours (default 21:00–09:00 Cairo, Fridays until 13:00 if the owner wants) defer a marketing send to the next allowed time; utility messages are not deferred.
+- Quiet hours and the marketing window are those of `domains/messaging/consent-quiet-hours.md` (`EarliestSend`, default window 10:00–21:00 in the recipient's zone, else the tenant's, else Cairo); a marketing send outside them is deferred to the next allowed instant; utility messages are not deferred.
 - Frequency cap: at most N marketing messages per contact per channel in 7 days across journeys and campaigns (default 3), counted from the sent-message log on `(TenantId, IdentifierValue, Channel, SentAt)`; over the cap → deferred to the next day, at most twice, then `Skipped`.
 - Goals: a goal event (deal won, order paid, ticket opened) exits the contact's active enrollments in journeys with that goal by one conditional update `WHERE "Status" = 'Active'`; a consent withdrawal exits marketing journeys whose sends use that channel.
-- Published changes apply to new enrollments; active ones stay on their version. Archiving a journey stops new enrollments; pausing stops the scheduler for it and keeps `NextStepAt`; on resume, sends more than 24 h late are `Skipped` as stale, waits continue.
+- Published changes apply to new enrollments; active ones stay on their version. Archiving a journey stops new enrollments; pausing stops the scheduler for it (the claim joins `Journeys` and skips paused ones) and keeps `NextStepAt`; on resume, sends more than 24 h late are `Skipped` as stale, waits continue.
 - Re-entry: after exit or completion, a contact may enter again only after the journey's `ReentryDays` (default never).
 - Contact merge (`domains/crm/contacts-dedup.md`): the loser's active enrollment moves to the survivor only if the survivor has none in that journey, otherwise it exits with `merged`.
 - Task steps create follow-ups for the contact's owner (`domains/crm/follow-ups.md`) keyed by `(EnrollmentId, StepKey)`.
@@ -50,11 +50,11 @@
 | Customer pays the order while waiting between step 2 and 3 | Goal exit sets `Exited` with `goal_reached`; step 3 never runs |
 | Customer replies "الغاء" on WhatsApp | Consent withdrawn; marketing journeys using WhatsApp exit; a queued message is cancelled by the consent rule |
 | Admin edits the journey while 40k contacts are inside | A new version; the 40k continue on the old version; new entrants use the new one |
-| A send step comes due at 02:00 Cairo | Deferred to 09:00; recorded with the deferral |
+| A send step comes due at 02:00 Cairo | Deferred to 10:00 local (start of the default marketing window); recorded with the deferral |
 | Contact already got 3 offers this week from campaigns | The journey send is deferred to the next day, then skipped after two deferrals |
 | Journey graph with a loop (step 4 goes back to step 2) or 51 steps | `400 VALIDATION_FAILED` at publish naming the step; the version stays draft |
 | A condition references another tenant's template or a field outside the allow-list | `400 VALIDATION_FAILED`; another tenant's template id behaves as unknown |
-| Data at 100×: 2M active enrollments, 30k due per minute | Partial index `("NextStepAt") WHERE "Status" = 'Active'`; many workers claim batches of 500 with `SKIP LOCKED`; step runs partitioned by month |
+| Data at 100×: 2M active enrollments, 30k due per minute | Partial index `("NextStepAt") WHERE "Status" = 'Active'`; many workers claim batches of 500 with `SKIP LOCKED`; step runs of finished enrollments deleted by retention in batches (not partitioned: the unique key would have to include the partition column) |
 | Twice / parallel: two scheduler instances claim at the same moment | `SKIP LOCKED` gives each enrollment to one worker; `JourneyStepRuns` unique makes any repeat a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -62,10 +62,11 @@
 ```ts
 export async function RunDueEnrollments(Now: Date) {
   await db.transaction(async (Tx) => {
-    const Due = await Tx.select().from(JourneyEnrollments)
+    const Rows = await Tx.select({ E: JourneyEnrollments }).from(JourneyEnrollments)
+      .innerJoin(Journeys, and(eq(Journeys.TenantId, JourneyEnrollments.TenantId), eq(Journeys.Id, JourneyEnrollments.JourneyId), eq(Journeys.Status, "Live")))
       .where(and(eq(JourneyEnrollments.Status, "Active"), lte(JourneyEnrollments.NextStepAt, Now)))
-      .orderBy(JourneyEnrollments.NextStepAt).limit(500).for("update", { skipLocked: true })
-    for (const E of Due) {
+      .orderBy(JourneyEnrollments.NextStepAt).limit(500).for("update", { of: JourneyEnrollments, skipLocked: true })
+    for (const { E } of Rows) {
       const Version = await LoadVersion(Tx, E.TenantId, E.VersionId)
       const Step = Version.Steps[E.StepKey]
       const Where = and(eq(JourneyEnrollments.TenantId, E.TenantId), eq(JourneyEnrollments.Id, E.Id), eq(JourneyEnrollments.Status, "Active"))
@@ -75,7 +76,7 @@ export async function RunDueEnrollments(Now: Date) {
         continue
       }
       const [Run] = await Tx.insert(JourneyStepRuns).values({ TenantId: E.TenantId, EnrollmentId: E.Id, StepKey: E.StepKey, RanAt: Now })
-        .onConflictDoNothing({ target: [JourneyStepRuns.EnrollmentId, JourneyStepRuns.StepKey] }).returning({ Id: JourneyStepRuns.Id })
+        .onConflictDoNothing({ target: [JourneyStepRuns.TenantId, JourneyStepRuns.EnrollmentId, JourneyStepRuns.StepKey] }).returning({ Id: JourneyStepRuns.Id })
       const Result = Run ? await ExecuteStep(Tx, E, Step, Now) : { Next: Step.Next ?? null, At: Now }
       await Tx.update(JourneyEnrollments)
         .set(Result.Next === null ? { Status: "Completed", NextStepAt: null } : { StepKey: Result.Next, NextStepAt: Result.At, DeferCount: 0 })
@@ -85,7 +86,7 @@ export async function RunDueEnrollments(Now: Date) {
 }
 ```
 
-`DeferralFor` returns the next allowed time when a send step falls in quiet hours or over the frequency cap, else null; after two deferrals the step runs and its send is recorded `Skipped` if still not allowed. `ExecuteStep` is pure database work: a wait returns the next local time, a condition evaluates the compiled rule for this contact, a send calls `EnqueueMany(Tx, TenantId, [{ Name: "Journey.Send", Data, DedupeKey: \`Journey:${E.Id}:${E.StepKey}\` }])`. Consent, quiet hours and the cap are checked again inside `Journey.Send` just before the provider call. Versions are cached per process, so the loop does no network I/O inside the transaction.
+`DeferralFor` returns the next allowed time (`EarliestSend`) when a send step falls outside the window or over the frequency cap, else null; after two deferrals the step runs and its send is recorded `Skipped` if still not allowed. `ExecuteStep` is pure database work: a wait returns the next local time, a condition evaluates the compiled rule for this contact, a send calls `EnqueueMany(Tx, TenantId, [{ Name: "Journey.Send", Data, DedupeKey: \`Journey:${E.Id}:${E.StepKey}\` }])`. Consent, quiet hours and the cap are checked again inside `Journey.Send` just before the provider call. Versions are cached per process, so the loop does no network I/O inside the transaction.
 
 ## Verify
 
@@ -93,7 +94,7 @@ export async function RunDueEnrollments(Now: Date) {
 - [ ] `[M]` A contact without marketing consent gets no message; the run shows `Skipped`.
 - [ ] `[S]` Killing the scheduler mid-batch and restarting sends each step once.
 - [ ] `[S]` A goal reached between two steps stops the next one.
-- [ ] `[S]` A send due at 02:00 Cairo goes out at 09:00, in summer and winter.
+- [ ] `[S]` A send due at 02:00 Cairo goes out at 10:00 local, in summer and winter.
 - [ ] `[A]` A/B assignment for an enrollment is identical across retries.
 
 ## Pitfalls

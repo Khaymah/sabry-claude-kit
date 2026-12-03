@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `SurveySends(TenantId, Id, Kind, ContactId, Channel, TokenHash, SentAt, ExpiresAt, SubjectType, SubjectId)` and `SurveyResponses(TenantId, SendId, Score, Comment, RespondedAt, UpdatedAt)` with unique `(SendId)`; `Kind = 'NPS'` here (`CSAT` uses the same tables).
+- `SurveySends(TenantId, Id, Kind, ContactId, Channel, TokenHash, SentAt, ExpiresAt, SubjectType, SubjectId)` and `SurveyResponses(TenantId, Id, SendId, Score, Comment, RespondedAt, UpdatedAt)` with unique `(TenantId, SendId)`; `TokenHash` is unique on its own, because the public lookup happens before the tenant is known; `Kind = 'NPS'` here (`CSAT` uses the same tables).
 - The link token is 32 random bytes (base64url); only its SHA-256 is stored; lookup is by hash, and the tenant comes from the send row. Unknown, malformed or another tenant's token → `404 SURVEY_NOT_FOUND`, same body for all.
 - `Score` is an integer 0–10; `Comment` at most 1,000 characters, stored and shown as plain text (`security/xss-user-content.md`); anything else → `400 VALIDATION_FAILED`.
 - `GET` of the survey page only renders the question (pre-selecting a score from the link is allowed); only a `POST` records, because mail scanners and link previews open every link in an email.
@@ -26,7 +26,7 @@
 
 - Sampling job per tenant, at a local hour from `SystemSettings`: eligible contacts are customers for at least 30 days, not flagged do-not-contact, with a reachable channel and no feedback opt-out (`domains/crm/consent-unsubscribes.md`); each is claimed with `UPDATE "Contacts" SET "LastSurveyedAt" = now() WHERE … AND ("LastSurveyedAt" IS NULL OR "LastSurveyedAt" < now() - interval '90 days') RETURNING`, so parallel runs or other surveys cannot double-send.
 - Sends go out through the channel jobs (`domains/messaging/email.md`, `domains/messaging/whatsapp.md` with an approved utility template, `domains/messaging/sms.md`), after commit; WhatsApp quick-reply buttons arrive through the verified webhook and are recorded as the response directly.
-- A second `POST` before expiry updates the score and comment (`ON CONFLICT ("SendId") DO UPDATE`) and keeps `RespondedAt` of the first answer; reports use the latest score.
+- A second `POST` before expiry updates the score and comment (`ON CONFLICT ("TenantId", "SendId") DO UPDATE`) and keeps `RespondedAt` of the first answer; reports use the latest score.
 - Promoters 9–10, passives 7–8, detractors 0–6. `NpsBps = (Promoters − Detractors) × 10,000 / Responses`, integer division, shown as −100.00 to 100.00; below 30 responses (default) the screen shows "not enough answers" with the count.
 - Detractor answer → one task for the contact's owner (team pool if none) due in 1 business day, unique on `(TenantId, SourceType = 'SurveyResponse', SourceId)`; a later change to 9 does not delete the task but marks it "score changed".
 - Breakdowns (by owner, team, governorate, product) join through `InCrmScope` (`domains/crm/territories-teams.md`); a rep sees their own customers' answers only.
@@ -53,7 +53,7 @@
 | Team with 4 responses this month, all 10 | Shows "not enough answers (4)", never "NPS 100" |
 | Response day at 23:30 Cairo on 30 June | Counted in June: grouping by `RespondedAt` in the tenant zone |
 | Data at 100×: 1M sends a month, NPS by team over 12 months | Unique index on `TokenHash`; responses indexed `(TenantId, RespondedAt)`; monthly scores from one `GROUP BY` with `FILTER` counts, cached per scope |
-| Twice / parallel: the same `POST` sent twice by a double click | Upsert on `SendId`: one row; one detractor task by its unique source key |
+| Twice / parallel: the same `POST` sent twice by a double click | Upsert on `(TenantId, SendId)`: one row; one detractor task by its unique source key |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -73,7 +73,7 @@ PublicSurveys.post("/s/:Token", async (C) => {
     if (Send.ExpiresAt <= Now) throw new AppError("SURVEY_EXPIRED", 410)
     const [Row] = await Tx.insert(SurveyResponses)
       .values({ TenantId: Send.TenantId, SendId: Send.Id, Score: Body.Score, Comment: Body.Comment ?? null, RespondedAt: Now, UpdatedAt: Now })
-      .onConflictDoUpdate({ target: SurveyResponses.SendId, set: { Score: Body.Score, Comment: Body.Comment ?? null, UpdatedAt: Now } })
+      .onConflictDoUpdate({ target: [SurveyResponses.TenantId, SurveyResponses.SendId], set: { Score: Body.Score, Comment: Body.Comment ?? null, UpdatedAt: Now } })
       .returning({ Id: SurveyResponses.Id })
     if (Send.Kind === "NPS" && Body.Score <= 6) {
       await EnqueueMany(Tx, Send.TenantId, [{ Name: "Feedback.DetractorTask", Data: { ResponseId: Row.Id }, DedupeKey: `Detractor:${Row.Id}` }])

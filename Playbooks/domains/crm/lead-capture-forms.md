@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `LeadForms(TenantId, FormKey, PipelineId, TeamId, Fields jsonb, AllowedOrigins text[], IsActive)`; `FormKey` is 22+ random URL-safe characters, unique globally. An unknown or inactive key → `404 FORM_NOT_FOUND`.
+- `LeadForms(TenantId, Id, FormKey, PipelineId, TeamId, Fields jsonb, AllowedOrigins text[], MaxPerMinute, IsActive)`; `FormKey` is 22+ random URL-safe characters, unique globally. An unknown or inactive key → `404 FORM_NOT_FOUND`.
 - The body may carry only the form's declared field keys plus `ClientSubmissionId`, `CaptchaToken`, the honeypot and UTM keys; `OwnerId`, `TeamId`, `TenantId`, `Status` or any other key is dropped, never applied (`security/mass-assignment.md`).
 - Each field is validated at the edge: text at most 200 characters (message 2,000), email by a simple pattern and 254 characters, at most 30 fields; failure → `400 VALIDATION_FAILED` with `Details` for every field.
 - The phone goes through `NormalizePhone` (`domains/egypt/phone-numbers.md`); a person is filling the form, so an invalid phone is `400 VALIDATION_FAILED` on `Phone`, not a stored raw value.
@@ -27,8 +27,8 @@
 
 - Turnstile is verified on the server with hostname and action checked (`security/captcha-bot-defence.md`); a filled honeypot or a submit faster than 2 s after render is accepted with `202` and marked `Spam`, so bots learn nothing.
 - Limits: 5 submissions per IP per 10 minutes and a per-form ceiling per minute from `SystemSettings` → `429 RATE_LIMITED` with `Retry-After` (`backend/reliability/rate-limit.md`).
-- Unique `(FormId, ClientSubmissionId)`: a double click or a retried request returns the same `202`.
-- The lead job links to an existing contact by phone or email (`domains/crm/contacts-dedup.md`); if that contact has an open lead in the form's pipeline, it adds a "form re-submitted" activity and notifies the owner instead of creating a second lead (default; the owner may choose a new lead per submission).
+- Unique `(TenantId, FormId, ClientSubmissionId)`: a double click or a retried request returns the same `202`.
+- The lead job links to an existing contact by phone or email (`domains/crm/contacts-dedup.md`), locks that contact row (`FOR UPDATE`) and only then looks for its open lead, so two submissions processed at once cannot both create one; if that contact has an open lead in the form's pipeline, it adds a "form re-submitted" activity and notifies the owner instead of creating a second lead (default; the owner may choose a new lead per submission).
 - UTM fields (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`), `gclid`/`fbclid` and the landing URL are stored on the submission and copied to the lead's `Source*` columns, each trimmed to 200 characters.
 - A consent checkbox, unticked by default, writes a consent event with the form's text version (`domains/crm/consent-unsubscribes.md`); no tick means no marketing, the lead is still created.
 - CORS for the endpoint allows the form's `AllowedOrigins` without credentials; no cookie is read, so the endpoint carries no session (`security/headers-cors-csrf.md`).
@@ -49,11 +49,11 @@
 | Honeypot filled, or submitted 400 ms after render | `202` with the normal body; row stored as `Spam`, no lead, no notification |
 | A bot posts 1,000 submissions a minute from rotating IPs | Captcha fails → `400 CAPTCHA_FAILED`; the per-form ceiling → `429`; the owner gets one alert, not a thousand leads |
 | Phone `٠١٠ ١٢٣ ٤٥٦٧٨` | Normalised to `+201012345678`; `0123` → `400 VALIDATION_FAILED` with `Details` on `Phone` |
-| The same person submits again 10 minutes later | One lead; an activity "form re-submitted" on it and the owner notified |
+| The same person submits again 10 minutes later, or twice at once with different `ClientSubmissionId`s | One lead (the job locks the contact row before checking for an open lead); an activity "form re-submitted" on it and the owner notified |
 | A key of a form that was deactivated | `404 FORM_NOT_FOUND`; nothing stored |
 | A 3 MB body or 500 fields | `413` above the body limit (16 KB); 31 fields → `400 VALIDATION_FAILED` |
 | Old leads created before UTM capture | Source columns null and shown as "unknown"; reports never count them as "direct" |
-| Data at 100×: an ad campaign sends 50 submissions/s | The request does one insert plus one `Enqueue` and answers; lead creation runs in jobs; lookups use unique `(TenantId, PhoneE164)` and `(FormId, ClientSubmissionId)` |
+| Data at 100×: an ad campaign sends 50 submissions/s | The request does one insert plus one `Enqueue` and answers; lead creation runs in jobs; lookups use unique `(TenantId, PhoneE164)` and `(TenantId, FormId, ClientSubmissionId)` |
 | Twice / parallel: the browser retries after a timeout with the same `ClientSubmissionId` | The second insert hits the unique key; same `202`, one lead |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -78,12 +78,12 @@ PublicForms.post("/public/forms/:FormKey/submissions", bodyLimit({ maxSize: 16 *
   const Meta = Reserved.parse(Raw)
   const Answers = BuildFormSchema(Form.Fields).parse(Raw)
   const IsSpam = Boolean(Meta.Website) || Date.now() - Meta.RenderedAt < 2_000
-  if (!IsSpam) await VerifyCaptcha(Meta.CaptchaToken, "lead-form", C.get("ClientIp"), Form.AllowedHosts)
+  if (!IsSpam) await VerifyCaptcha(Meta.CaptchaToken, "lead-form", C.get("ClientIp"), Form.AllowedOrigins.map((O) => new URL(O).hostname))
   await db.transaction(async (Tx) => {
     const [Row] = await Tx.insert(FormSubmissions).values({
       TenantId: Form.TenantId, FormId: Form.Id, ClientSubmissionId: Meta.ClientSubmissionId,
       Answers, Utm: Meta.Utm, Status: IsSpam ? "Spam" : "Received",
-    }).onConflictDoNothing({ target: [FormSubmissions.FormId, FormSubmissions.ClientSubmissionId] }).returning({ Id: FormSubmissions.Id })
+    }).onConflictDoNothing({ target: [FormSubmissions.TenantId, FormSubmissions.FormId, FormSubmissions.ClientSubmissionId] }).returning({ Id: FormSubmissions.Id })
     if (Row && !IsSpam) await Enqueue(Tx, Form.TenantId, "Leads.FromForm", { SubmissionId: Row.Id })
   })
   return C.json({ Success: true }, 202)

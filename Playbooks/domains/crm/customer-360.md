@@ -25,7 +25,7 @@
 
 - Sections are a fixed list in code: `Profile`, `Deals`, `Orders`, `Balance`, `Tickets`, `Activities`, `Tasks`, `Consent`, `Segments`. Each declares the permission it needs (`Orders` and `Balance` need `Customers.ViewFinance`, `Tickets` needs `Tickets.Read`); a missing permission returns `{ Status: "Hidden" }` for that section, not `403` for the page.
 - Sections run in parallel, each in its own short read with `SET LOCAL statement_timeout = '800ms'`; a timeout or error returns `{ Status: "Unavailable" }` and is logged with the section name; the page still answers `200`.
-- `ContactSummaries(TenantId, ContactId, LifetimeValueMinor, Currency, OpenTickets, OpenDeals, LastContactAt, RecomputedAt)` is recomputed from source rows by a job triggered from the outbox on order, payment, refund, ticket and activity events; the job sets values from a fresh query, so duplicates and reordering are harmless.
+- `ContactSummaries(TenantId, ContactId, OpenTickets, OpenDeals, LastContactAt, RecomputedAt)` plus `ContactLifetimeValues(TenantId, ContactId, Currency, LifetimeValueMinor)` (one row per currency, unique on all three keys) are recomputed from source rows by a job triggered from the outbox on order, payment, refund, ticket and activity events; the job sets values from a fresh query, so duplicates and reordering are harmless.
 - Lifetime value = paid amounts minus refunds per currency (`backend/data/money.md`); a contact with EGP and USD orders shows two values.
 - Phone and email are masked for roles without `Contacts.ViewIdentifiers` (`0101•••5678`); revealing the full value is a separate request that writes an audit row (`backend/data/audit-log.md`) and counts towards a daily reveal limit per user (default 100), the common guard against reps copying the customer list.
 - Consent shows the current state per channel and purpose and the last change (`domains/crm/consent-unsubscribes.md`), read-only for reps.
@@ -50,7 +50,7 @@
 | A rep reveals 101 phone numbers in a day | The 101st reveal → `429 RATE_LIMITED`; all 100 earlier reveals are in the audit log |
 | Old contacts with no summary row | The page computes the summary sections live once (capped) and enqueues a recompute; never shows zeros as facts |
 | Data at 100×: a key account with 300k orders and 1M activities | Sections read `(TenantId, ContactId, CreatedAt DESC)` indexes with `LIMIT 5` and a capped count (`LIMIT 100` subquery); headline numbers from `ContactSummaries` |
-| Twice / parallel: the summary job is enqueued 20 times during an import | The job key `Summary:<ContactId>` on a `singleton` queue collapses them; a duplicate run writes the same values |
+| Twice / parallel: the summary job is enqueued 20 times during an import | `singletonKey` `Summary:<TenantId>:<ContactId>` on a `stately` queue keeps at most one queued and one running; a duplicate run writes the same values |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -66,7 +66,7 @@ async function RunSection<T>(Allowed: boolean, Name: string, Load: (Tx: TTx) => 
     }, { accessMode: "read only" })
     return { Status: "Ok", Data }
   } catch (Err) {
-    Logger.warn({ Section: Name, Err }, "customer 360 section failed")
+    Logger.warn({ Section: Name, Code: (Err as { cause?: { code?: string } }).cause?.code ?? "unknown" }, "customer 360 section failed")
     return { Status: "Unavailable" }
   }
 }
@@ -88,7 +88,7 @@ export async function Customer360(Ctx: TCrmCtx, RequestedId: string) {
 }
 ```
 
-`ResolveSurvivor` follows `MergedIntoId` (at most 10 hops) with `InCrmScope` on every hop. Deals are visible to whoever can see the contact here; a project where deals have their own team scope adds `InCrmScope(Leads, …)` to that section. Each section takes its own pooled connection, so the pool must allow the parallel count; with a small pool, run them in one read-only transaction in sequence with the same caps.
+The log line carries the section and the PostgreSQL code (`57014` is the timeout) from `Err.cause`, never the raw error, whose message holds the SQL and the contact id. `ResolveSurvivor` follows `MergedIntoId` (at most 10 hops) with `InCrmScope` on every hop. Deals are visible to whoever can see the contact here; a project where deals have their own team scope adds `InCrmScope(Leads, …)` to that section. Each section takes its own pooled connection, so the pool must allow the parallel count; with a small pool, run them in one read-only transaction in sequence with the same caps.
 
 ## Verify
 

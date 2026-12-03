@@ -29,13 +29,13 @@
 - De-escalation (back to a lower tier or the original team) is the same function with `Kind = 'Deescalation'` and its own reason list; it needs the same note.
 - Transfers per ticket are counted from escalation rows; above 3 (default) the team lead is notified once, which catches tickets bouncing between teams.
 - Customer-requested escalation ("I want a manager"): a portal button or an agent marks `EscalationRequestedAt` once per ticket per 24 hours (`429` above), which routes the ticket to the supervisor queue named by the policy and records `Kind = 'CustomerRequested'`.
-- Engineering escalation: creates or links an `ExternalIssues(TenantId, Provider, ExternalKey, Status)` row; the issue is created in Jira or GitHub by a job after commit (`backend/reliability/outbound-calls.md`); many tickets may link one issue through `TicketIssueLinks` unique `(TicketId, IssueId)`.
+- Engineering escalation: creates or links an `ExternalIssues(TenantId, Provider, ExternalKey, Status)` row; the issue is created in Jira or GitHub by a job after commit (`backend/reliability/outbound-calls.md`); many tickets may link one issue through `TicketIssueLinks` unique `(TenantId, TicketId, IssueId)`.
 - Issue status webhooks are verified (`security/incoming-webhook-verification.md`) and add an internal note to each linked open ticket; when the issue is resolved, assignees are notified to reply; nothing is sent to customers automatically.
 - Permissions: escalating is allowed to the assignee and team leads; moving to a team outside the paths needs `Tickets.EscalateAnywhere`, audited (`backend/auth/rbac.md`).
 
 ### Advanced — adds
 
-- Incident updates: an agent sends one approved public update to all open tickets linked to an issue, through a bulk job with a dedupe key per `(TicketId, UpdateId)`.
+- Incident updates: an agent sends one approved public update to all open tickets linked to an issue, through a bulk job with a dedupe key per `(TenantId, TicketId, UpdateId)`.
 - Escalation analytics: rate per team and reason, time to escalate, and share resolved without returning to tier 1.
 - Swarming: a ticket can ask a second team for help as followers without moving ownership.
 
@@ -44,7 +44,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Two agents escalate the same ticket to different teams at once | The first update wins; the second gets `409 EDIT_CONFLICT` with the new team and tier |
-| Agent double-clicks "Escalate" | Same `ClientRequestId`: the second call returns the first escalation; one row, one note |
+| Agent double-clicks "Escalate" | Same `ClientRequestId`: a second call after the first committed returns the first escalation; two at once → the second gets `409 EDIT_CONFLICT` and its retry returns the first; one row, one note |
 | Escalating a `Closed` or `Merged` ticket | `409 INVALID_TRANSITION`; nothing written |
 | Escalation to a team not on the allowed paths | `422 ESCALATION_PATH_NOT_ALLOWED`; with `Tickets.EscalateAnywhere` it is allowed and audited |
 | Escalation with an empty or 5-character handover note | `400 VALIDATION_FAILED` on `Note` |
@@ -53,7 +53,7 @@
 | Forged issue-tracker webhook claiming the bug is fixed | `401`; no notes added |
 | Agent posts another tenant's team id as the target | `404` |
 | Old tickets with no tier | Migration sets `Tier = 1`; their history shows no escalations, never invented ones |
-| Data at 100×: one bug linked to 3,000 open tickets, then resolved | The webhook records once and enqueues; a job adds notes in batches of 500 with `(TicketId, IssueEventId)` dedupe; assignees get one digest each, not 3,000 notifications |
+| Data at 100×: one bug linked to 3,000 open tickets, then resolved | The webhook records once and enqueues; a job adds notes in batches of 500 with `(TenantId, TicketId, IssueEventId)` dedupe; assignees get one digest each, not 3,000 notifications |
 | Twice / parallel: the issue webhook is delivered twice | `ProcessedWebhooks` unique key: one set of notes |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -97,7 +97,7 @@ export async function EscalateTicket(Ctx: TCtx, TicketId: string, Input: unknown
 }
 ```
 
-`AssertEscalationPath` loads the target team with the tenant filter (`404` when missing) and checks `EscalationPaths` or the `Tickets.EscalateAnywhere` permission (`422 ESCALATION_PATH_NOT_ALLOWED`). The unique `(TenantId, EscalatedBy, ClientRequestId)` index is the final guard for a parallel double click; the second insert fails and the client's retry returns the first row. `InAgentScope` is the helpdesk's team filter for agents.
+`AssertEscalationPath` loads the target team with the tenant filter (`404` when missing) and checks `EscalationPaths` or the `Tickets.EscalateAnywhere` permission (`422 ESCALATION_PATH_NOT_ALLOWED`). For a parallel double click, the second call fails the `Version` guard with `409 EDIT_CONFLICT` and writes nothing; the client's retry with the same `ClientRequestId` returns the first row. The unique `(TenantId, EscalatedBy, ClientRequestId)` index is the final guard. `InAgentScope` is the helpdesk's team filter for agents.
 
 ## Verify
 

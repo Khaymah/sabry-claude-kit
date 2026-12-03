@@ -46,13 +46,13 @@
 | Check-in 1.8 km from the clinic with 20 m accuracy | Stored with `OutOfRange` and the distance; the manager sees it; rejected with `422 VISIT_OUT_OF_RANGE` only when the tenant chose strict mode |
 | Check-in inside a mall with accuracy 900 m | Stored with `LowAccuracy`; never `OutOfRange` from that alone |
 | Device reports a mock location provider | `MockLocation` flag; the visit counts only after manager review if the tenant requires it |
-| Latitude `0`, longitude `0`, or `lat` 95 | `400 VALIDATION_FAILED`; nothing stored |
+| Latitude `0`, longitude `0`, or `lat` 95 | `400 VALIDATION_FAILED`; nothing stored (outside the Egypt box; a multi-country tenant still rejects exactly `0, 0` as a GPS failure) |
 | Offline check-in at 10:00, uploaded at 17:30 | Stored with device time 10:00, `LateSync` flag; reports place it at 10:00 |
 | Phone clock set to tomorrow | Device time more than 5 minutes ahead → `400 VALIDATION_FAILED`; 1–5 minutes ahead → stored with `ClockDrift`, reports use the receive time |
 | Rep checks in at a second account while one visit is open | `409 VISIT_ALREADY_OPEN` with the open visit, so the app offers to check out first |
 | First ever visit to a new pharmacy | Point saved as `PendingLocation`; flag `NoAccountLocation`; the manager approves or rejects the pin |
 | Rep checks in at an account of another team, or another tenant's account id | `404` |
-| Data at 100×: 5,000 reps, 30 visits each a day | 150k rows a day, `Visits` partitioned by month; indexes `(TenantId, RepId, PlannedDate)` and GiST `(TenantId, CheckInPoint)` with `btree_gist`; the manager map returns at most 500 points per viewport |
+| Data at 100×: 5,000 reps, 30 visits each a day | 150k rows a day in one table (not partitioned: the `ClientVisitId` and open-visit unique keys would have to include the partition column), old rows archived by retention; indexes `(TenantId, RepId, PlannedDate)` and GiST `(TenantId, CheckInPoint)` with `btree_gist`; the manager map returns at most 500 points per viewport |
 | Twice / parallel: the app re-sends the same check-in after a timeout | Unique `(TenantId, RepId, ClientVisitId)`: the second returns the stored visit; one activity |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -81,15 +81,15 @@ export async function CheckIn(Ctx: TCrmCtx, Input: unknown, Now: Date) {
     const Rows = await Tx.execute<{ Id: string; Status: string }>(sql`
       INSERT INTO "Visits" ("TenantId", "AccountId", "RepId", "TeamId", "PlannedDate", "Status", "ClientVisitId",
         "CheckInPoint", "CheckInAccuracyM", "CheckInDeviceAt", "CheckInReceivedAt", "CheckInDistanceM", "Flags")
-      SELECT ${Ctx.TenantId}, A."Id", ${Ctx.UserId}, A."TeamId", (${B.DeviceAt}::timestamptz AT TIME ZONE ${Ctx.Zone})::date, 'InProgress', ${B.ClientVisitId},
-        ${Point}, ${B.AccuracyM}, ${B.DeviceAt}, ${Now}, ST_Distance(A."Location", ${Point}),
+      SELECT ${Ctx.TenantId}, A."Id", ${Ctx.UserId}, A."TeamId", (${B.DeviceAt.toISOString()}::timestamptz AT TIME ZONE ${Ctx.Zone})::date, 'InProgress', ${B.ClientVisitId},
+        ${Point}, ${B.AccuracyM}, ${B.DeviceAt.toISOString()}::timestamptz, ${Now.toISOString()}::timestamptz, ST_Distance(A."Location", ${Point}),
         array_remove(ARRAY[
           CASE WHEN A."Location" IS NULL THEN 'NoAccountLocation' END,
           CASE WHEN ST_Distance(A."Location", ${Point}) - ${B.AccuracyM} > 200 THEN 'OutOfRange' END,
           CASE WHEN ${B.AccuracyM} > 150 THEN 'LowAccuracy' END,
           CASE WHEN ${B.IsMock} THEN 'MockLocation' END,
-          CASE WHEN ${Now}::timestamptz - ${B.DeviceAt}::timestamptz > interval '2 hours' THEN 'LateSync' END,
-          CASE WHEN ${B.DeviceAt}::timestamptz - ${Now}::timestamptz > interval '60 seconds' THEN 'ClockDrift' END
+          CASE WHEN ${Now.toISOString()}::timestamptz - ${B.DeviceAt.toISOString()}::timestamptz > interval '2 hours' THEN 'LateSync' END,
+          CASE WHEN ${B.DeviceAt.toISOString()}::timestamptz - ${Now.toISOString()}::timestamptz > interval '60 seconds' THEN 'ClockDrift' END
         ], NULL)
       FROM "Accounts" A WHERE A."TenantId" = ${Ctx.TenantId} AND A."Id" = ${Account.Id}
       ON CONFLICT ("TenantId", "RepId", "ClientVisitId") DO NOTHING
@@ -102,7 +102,7 @@ export async function CheckIn(Ctx: TCrmCtx, Input: unknown, Now: Date) {
 }
 ```
 
-The partial unique index on open visits raises `23505` on a second open visit; the error middleware maps that constraint name to `409 VISIT_ALREADY_OPEN`. `ON CONFLICT` names only the `ClientVisitId` key, so a retried request returns the stored visit while a different visit still hits the open-visit index. The box bounds in the schema are the Egypt-only setting; a multi-country tenant uses the plain −90..90 / −180..180 ranges.
+The partial unique index on open visits raises `23505` on a second open visit; the error middleware reads `Err.cause.code` and `Err.cause.constraint_name` (drizzle-orm 0.44+ wraps the driver error) and maps that constraint to `409 VISIT_ALREADY_OPEN`. When a `Planned` row exists for the rep, account and day, the same statement shape updates it (`WHERE "Status" = 'Planned'`) instead of inserting, so the plan is not marked `Missed`. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there. `ON CONFLICT` names only the `ClientVisitId` key, so a retried request returns the stored visit while a different visit still hits the open-visit index. The box bounds in the schema are the Egypt-only setting; a multi-country tenant uses the plain −90..90 / −180..180 ranges.
 
 ## Verify
 

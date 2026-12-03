@@ -52,8 +52,8 @@
 | Forged webhook, or a real one for a provider account no tenant connected | Forged → `401`, nothing stored; unknown account → `200`, anomaly logged, no call row |
 | Rep requests the recording of another team's customer | `404`; no signed URL is issued |
 | Provider deleted the recording before our download | Job marks `RecordingUnavailable`, no retry loop; the call row stays |
-| Data at 100×: a call center with 200k calls a day | `Calls` partitioned by month (`backend/data/partitioning-time-series.md`); index `(TenantId, FromE164, StartedAt)` for "last calls from this number"; webhook path is one insert plus one job; recordings never in the database |
-| Twice / parallel: click-to-call pressed twice | The client sends a `ClientRequestId`, unique per user; the second press returns the first call, so the customer's phone rings once |
+| Data at 100×: a call center with 200k calls a day | One `Calls` table, not partitioned (a partitioned table's unique key must include the partition column, which breaks the `(TenantId, Provider, ExternalCallId)` upsert); index `(TenantId, FromE164, StartedAt DESC)` for "last calls from this number"; rows past retention deleted in batches; webhook path is one insert plus one job; recordings never in the database |
+| Twice / parallel: click-to-call pressed twice | The client sends a `ClientRequestId`, unique on `(TenantId, UserId, ClientRequestId)`; the second press returns the first call, so the customer's phone rings once |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -61,9 +61,11 @@
 const Rank = { Initiated: 0, Ringing: 1, Answered: 2, Completed: 3, Missed: 3, Failed: 3 } as const
 type TStatus = keyof typeof Rank
 
+const PhoneOrNull = (Raw: string) => { try { return NormalizePhone(Raw).Phone } catch { return null } }
+
 export async function ApplyCallEvent(TenantId: string, ConnectionId: string, E: { CallId: string; Status: TStatus; From: string; To: string; Direction: "In" | "Out"; At: Date; AgentId: string | null }) {
-  const From = NormalizePhone(E.From).Phone
-  const To = NormalizePhone(E.To).Phone
+  const From = PhoneOrNull(E.From)
+  const To = PhoneOrNull(E.To)
   await db.transaction(async (Tx) => {
     await Tx.insert(Calls).values({ TenantId, ConnectionId, Provider: "Pbx", ExternalCallId: E.CallId, Direction: E.Direction, FromE164: From, ToE164: To, UserId: E.AgentId, Status: "Initiated", StatusRank: 0, StartedAt: E.At })
       .onConflictDoNothing({ target: [Calls.TenantId, Calls.Provider, Calls.ExternalCallId] })
@@ -71,21 +73,23 @@ export async function ApplyCallEvent(TenantId: string, ConnectionId: string, E: 
       Status: E.Status, StatusRank: Rank[E.Status],
       AnsweredAt: E.Status === "Answered" ? E.At : undefined,
       EndedAt: Rank[E.Status] === 3 ? E.At : undefined,
-      DurationSeconds: Rank[E.Status] === 3 ? sql`COALESCE(EXTRACT(EPOCH FROM (${E.At}::timestamptz - ${Calls.AnsweredAt}))::int, 0)` : undefined,
+      DurationSeconds: Rank[E.Status] === 3 ? sql`COALESCE(EXTRACT(EPOCH FROM (${E.At.toISOString()}::timestamptz - ${Calls.AnsweredAt}))::int, 0)` : undefined,
     }).where(and(eq(Calls.TenantId, TenantId), eq(Calls.Provider, "Pbx"), eq(Calls.ExternalCallId, E.CallId), lt(Calls.StatusRank, Rank[E.Status])))
       .returning()
     if (!Call || Rank[E.Status] < 3) return
-    const ContactId = await MatchSingleContact(Tx, TenantId, E.Direction === "In" ? From : To)
+    if (E.Status === "Missed" && E.Direction === "In") await Enqueue(Tx, TenantId, "Calls.CreateCallbackTask", { CallId: Call.Id })
+    const Party = E.Direction === "In" ? From : To
+    const ContactId = Party ? await MatchSingleContact(Tx, TenantId, Party) : null
     if (!ContactId) return
     await Tx.update(Calls).set({ ContactId }).where(and(eq(Calls.TenantId, TenantId), eq(Calls.Id, Call.Id)))
     await Tx.insert(Activities).values({ TenantId, Type: "call", ContactId, AuthorId: Call.UserId ?? SystemUserId, OccurredAt: Call.StartedAt, Source: "Pbx", ExternalId: E.CallId, Body: "" })
       .onConflictDoNothing()
-    if (E.Status === "Missed" && E.Direction === "In") await Enqueue(Tx, TenantId, "Calls.CreateCallbackTask", { CallId: Call.Id })
+    if (E.Direction === "Out" && Call.UserId) await MarkFirstContactForContact(Tx, TenantId, ContactId, Call.UserId, E.At)
   })
 }
 ```
 
-`MatchSingleContact` returns an id only when exactly one non-shared contact identifier matches. The callback handler inserts the task with unique `(TenantId, SourceType, SourceId)` so a retry creates one task. `NormalizePhone` throws `400 PHONE_INVALID` on a withheld or malformed number; the webhook job catches it and stores the call with null numbers instead of failing.
+`MatchSingleContact` returns an id only when exactly one non-shared contact identifier matches. The callback task is enqueued before matching, so a missed call from an unknown number still gets one (for the team pool); the handler inserts it with unique `(TenantId, SourceType, SourceId)`, so a retry creates one task. `NormalizePhone` throws `400 PHONE_INVALID` on a withheld or malformed number; `PhoneOrNull` stores the call with a null number instead of failing the job. `MarkFirstContactForContact` applies `MarkFirstContact` of `lead-assignment.md` to the contact's open leads owned by that agent. Dates go into raw `sql` as ISO strings with `::timestamptz`; the driver rejects a JS `Date` there.
 
 ## Verify
 

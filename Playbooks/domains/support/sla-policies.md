@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `SlaPolicySets(TenantId, Id, Name, Position, Conditions jsonb, IsDefault, Version)` and targets as `SlaPolicies(TenantId, PolicySetId, Version, Metric, Priority, TargetMinutes, CalendarId)`; exactly one default set per tenant (partial unique `WHERE "IsDefault"`).
+- `SlaPolicySets(TenantId, Id, Name, Position, Conditions jsonb, IsDefault, Version)` and targets as the `SlaPolicies` rows of `backend/workflows/sla-timers.md` extended with `PolicySetId` and `Version` (`TenantId, PolicySetId, Version, EntityType, Metric, Priority, TargetMinutes, CalendarId`); a non-default set needs at least one condition; exactly one default set per tenant (partial unique `WHERE "IsDefault"`).
 - Conditions use an allow-list of fields (`CustomerTier`, `ContractId`, `Channel`, `Category`, `OrganisationId`) and operators (`in`, `equals`); `TargetMinutes` 1–43,200; anything else → `400 VALIDATION_FAILED` with the condition path.
 - The chosen set and version are stored on the ticket at creation (`SlaPolicySetId`, `SlaPolicyVersion`); clocks are rows with stored `DueAt` (`backend/workflows/sla-timers.md`), never computed on read.
 - Only a `Public` message from an agent stops a response clock (`domains/support/helpdesk-tickets.md`); internal notes, auto-acknowledgements, macros saved as drafts and bot replies do not, unless the policy names the bot as an agent.
@@ -62,7 +62,7 @@ type TPolicySet = { Id: string; Version: number; Position: number; IsDefault: bo
 
 export function ChoosePolicySet(Sets: TPolicySet[], Ticket: Partial<Record<TCondition["Field"], string | null>>) {
   const Ordered = [...Sets].sort((A, B) => A.Position - B.Position)
-  return Ordered.find((S) => !S.IsDefault && S.Conditions.every((C) => C.Values.includes(Ticket[C.Field] ?? ""))) ?? Ordered.find((S) => S.IsDefault)!
+  return Ordered.find((S) => !S.IsDefault && S.Conditions.length > 0 && S.Conditions.every((C) => C.Values.includes(Ticket[C.Field] ?? ""))) ?? Ordered.find((S) => S.IsDefault)!
 }
 
 export async function OnPublicMessage(Tx: TTx, TenantId: string, TicketId: string, AuthorKind: "Agent" | "Customer", At: Date, Cal: TCalendar) {
@@ -85,7 +85,7 @@ export async function OnPublicMessage(Tx: TTx, TenantId: string, TicketId: strin
 }
 ```
 
-The ticket row is locked by the message transaction of `helpdesk-tickets.md` (`AgentReply` selects it `FOR UPDATE`), so two customer messages cannot compute the same `Cycle`; the running-clock partial index is the final guard and `ON CONFLICT DO NOTHING` leaves the running clock in place. The breach job and pauses are unchanged from `sla-timers.md`.
+The caller has locked the ticket row in the message transaction (`AgentReply` of `helpdesk-tickets.md` selects it `FOR UPDATE`, and the inbound path does the same), so two customer messages cannot compute the same `Cycle`; the running-clock partial index is the final guard and `ON CONFLICT DO NOTHING` leaves the running clock in place. The breach job and pauses are unchanged from `sla-timers.md`.
 
 ## Verify
 

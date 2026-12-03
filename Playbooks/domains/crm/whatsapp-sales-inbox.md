@@ -28,7 +28,7 @@
 - Click-to-WhatsApp ads: the first inbound message's `referral` (ad id, headline, `ctwa_clid`) is stored on the lead's source columns, so ad spend is matched to sales (`integrations/meta-conversions-api.md` for sending results back).
 - Takeover by a team lead is a conditional update on `OwnerId = $current`, written to history; the customer sees no change.
 - Sending: the API inserts a `WhatsAppMessages` row `Queued` with a client `ClientMessageId` (unique per user) and enqueues; the job checks, at send time, that the sender is still the assignee, the 24-hour window for free text, an approved template otherwise, the contact's consent for the template's purpose (`domains/crm/consent-unsubscribes.md`: marketing templates need marketing consent), then calls the provider after commit.
-- Opt-out words (`STOP`, `إلغاء`, `الغاء`, `وقف`, matched after `NameKeyV2`-style folding and trimming) withdraw WhatsApp marketing consent immediately, cancel queued marketing sends and post a system note to the assignee; the rep can still answer the customer's own questions inside the window.
+- A message that is only an opt-out word (`IsStopKeyword` of `domains/messaging/consent-quiet-hours.md`: `stop`, `الغاء`, `وقف` … after `NameKeyV2` folding, so "إلغاء" matches) withdraws WhatsApp marketing consent immediately, cancel queued marketing sends and post a system note to the assignee; the rep can still answer the customer's own questions inside the window.
 - Every inbound and outbound message also writes one activity (`Source = 'WhatsApp'`, `ExternalId` = `wamid`) so the timeline and response-time reports see it; the first outbound message by the lead owner sets `FirstContactedAt`.
 - Auto-close after N days without messages (default 7); a new inbound opens a new conversation that goes back to the same owner if still eligible.
 - Voice notes (common with Egyptian customers) are stored and playable in the inbox; transcription is optional and never replaces the audio.
@@ -53,7 +53,7 @@
 | A rep opens a conversation id of another team, or another tenant | `404`; no messages returned |
 | Old chats imported from exported WhatsApp files | Stored as activities with `Source = 'import'`, never as sendable conversations |
 | Data at 100×: 50k inbound messages an hour on one number | Webhook does one insert per message and one job; the inbox list reads `(TenantId, TeamId, Status, LastMessageAt)` with keyset paging; unread counts from conversation columns, not `COUNT(*)` |
-| Twice / parallel: the rep double-taps send, or the job is retried | Unique `ClientMessageId` → one row; the provider call carries the row id, so one WhatsApp message reaches the customer |
+| Twice / parallel: the rep double-taps send, or the job is retried | Unique `(TenantId, SenderId, ClientMessageId)` → one row, and the second tap gets the same row back; the job moves the row `Queued → Sending` with a conditional update before calling the provider (the Cloud API has no idempotency key), so a retry finds `Sending` and does not send again |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -64,7 +64,7 @@ export async function ClaimConversation(Ctx: TCrmCtx, ConversationId: string) {
     .returning()
   if (Row) return Row
   const [Current] = await db.select({ OwnerId: Conversations.OwnerId }).from(Conversations)
-    .where(and(eq(Conversations.Id, ConversationId), InCrmScope(Conversations, Ctx.Scope)))
+    .where(and(eq(Conversations.TenantId, Ctx.TenantId), eq(Conversations.Id, ConversationId), InCrmPool(Conversations, Ctx.Scope)))
   if (!Current) throw new AppError("NOT_FOUND", 404)
   throw new AppError("CONVERSATION_ALREADY_ASSIGNED", 409, { OwnerId: Current.OwnerId })
 }
@@ -78,17 +78,21 @@ export async function QueueReply(Ctx: TCrmCtx, ConversationId: string, Input: un
       .where(and(eq(Conversations.Id, ConversationId), InCrmScope(Conversations, Ctx.Scope))).for("update")
     if (!Conv) throw new AppError("NOT_FOUND", 404)
     if (Conv.OwnerId !== Ctx.UserId) throw new AppError("CONVERSATION_NOT_YOURS", 409)
+    if (Conv.Status !== "Open") throw new AppError("INVALID_TRANSITION", 409, { Current: Conv.Status })
     const [Msg] = await Tx.insert(WhatsAppMessages).values({
       TenantId: Ctx.TenantId, ConversationId, Direction: "Out", Kind: "Text", Body: Body.Text,
       SenderId: Ctx.UserId, ClientMessageId: Body.ClientMessageId, Status: "Queued",
     }).onConflictDoNothing({ target: [WhatsAppMessages.TenantId, WhatsAppMessages.SenderId, WhatsAppMessages.ClientMessageId] }).returning()
     if (Msg) await Enqueue(Tx, Ctx.TenantId, "WhatsApp.SendQueued", { MessageId: Msg.Id })
-    return Msg ?? null
+    if (Msg) return Msg
+    const [Same] = await Tx.select().from(WhatsAppMessages)
+      .where(and(eq(WhatsAppMessages.TenantId, Ctx.TenantId), eq(WhatsAppMessages.SenderId, Ctx.UserId), eq(WhatsAppMessages.ClientMessageId, Body.ClientMessageId)))
+    return Same
   })
 }
 ```
 
-`InCrmScope` includes the tenant condition. The `WhatsApp.SendQueued` job reloads the message and conversation with the tenant, re-checks assignee, window, template and consent, calls `SendWhatsApp` from `domains/messaging/whatsapp.md` with the message id as the dedupe key, and stores the `wamid`.
+`InCrmScope` includes the tenant condition; after a lost claim the chat belongs to a colleague and is out of the rep's scope, so the re-read uses `InCrmPool` (teams the rep belongs to or manages, from `territories-teams.md`) to answer `409` instead of `404`. The `WhatsApp.SendQueued` job claims the row with `UPDATE … SET "Status" = 'Sending' WHERE "Id" = $1 AND "TenantId" = $t AND "Status" = 'Queued' RETURNING` (no row → already handled), re-checks assignee, window, template and consent (failing → `Failed` with the reason), calls `SendWhatsApp` from `domains/messaging/whatsapp.md` after that commit and stores the `wamid`; a crash between the call and storing it leaves `Sending` for review, never a second send.
 
 ## Verify
 

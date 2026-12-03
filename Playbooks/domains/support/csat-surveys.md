@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Uses `SurveySends` (`Kind = 'CSAT'`, `SubjectType = 'Ticket'`, `SubjectId`, plus `Cycle`, `AgentId`, `TeamId`) and `SurveyResponses` from `domains/crm/nps-feedback.md`; unique `(TenantId, SubjectType, SubjectId, Cycle)` on sends and `(SendId)` on responses.
+- Uses `SurveySends` (`Kind = 'CSAT'`, `SubjectType = 'Ticket'`, `SubjectId`, plus `Cycle`, `AgentId`, `TeamId`) and `SurveyResponses` from `domains/crm/nps-feedback.md`; unique `(TenantId, SubjectType, SubjectId, Cycle)` on sends and `(TenantId, SendId)` on responses; the survey goes to the ticket's CRM contact (`Tickets.ContactId`, see `omnichannel-inbox.md`).
 - Score is an integer 1–5 (or 1–2 for a two-option scale, set per tenant); comment at most 1,000 characters, plain text → else `400 VALIDATION_FAILED`.
 - Token links: 32 random bytes, only the SHA-256 stored, tenant from the send row; unknown token → `404 SURVEY_NOT_FOUND`; `GET` renders the form (a rating in the link only pre-selects), `POST` records, because mail scanners open every link.
 - `AgentId` and `TeamId` are copied from the ticket's assignee when the request is created; later reassignment never moves a rating.
@@ -25,7 +25,7 @@
 
 - On `Solved`, enqueue `Csat.Send` with a delay (default 60 minutes) and `DedupeKey = Csat:<TicketId>:<Cycle>` (`backend/reliability/background-jobs.md`); the handler reloads the ticket and sends only if it is still `Solved` or `Closed` in the same cycle, not spam or merged, and the requester has no CSAT request in the last 7 days (default) and no feedback opt-out (`domains/crm/consent-unsubscribes.md`).
 - Channel: the channel of the ticket's last public customer message; email carries the 5 rating links, WhatsApp uses an approved utility template with quick-reply buttons whose replies arrive on the verified webhook, the chat widget asks inside the conversation with the visitor's token.
-- A response may change until `ExpiresAt` (default 7 days): upsert on `SendId`, keeping the first `RespondedAt` and recording the change.
+- A response may change until `ExpiresAt` (default 7 days): upsert on `(TenantId, SendId)`, keeping the first `RespondedAt` and recording the change.
 - Score 1–2 (or "unhappy") creates one task for the team lead, unique per response, and an internal note on the ticket; it never reopens the ticket by itself (a customer reply does that).
 - Exclusion: a manager with `Csat.Exclude` marks a response `ExcludedFromAgent` with a reason from a list (product or price, policy, wrong ticket); the agent concerned cannot exclude their own ratings (`403 CSAT_SELF_EXCLUSION`); exclusions are audited and still count in company CSAT.
 - Scores: CSAT = responses with 4–5 over all responses, in basis points, by `RespondedAt` day in the tenant zone; per agent and team from the frozen columns; minimum 20 responses (default) before a score is shown for one agent.
@@ -53,7 +53,7 @@
 | Another tenant's survey token, or a guessed token | `404 SURVEY_NOT_FOUND`, same body |
 | Old tickets solved before CSAT existed | No requests are sent retroactively; reports start at the go-live date |
 | Data at 100×: 300k solved tickets a month | Delayed jobs, not a sweep of all tickets; `TokenHash` unique index; scores from one grouped query on `(TenantId, RespondedAt)` joined to sends, cached per scope |
-| Twice / parallel: the `Solved` transition fires the job twice, or the customer double-submits | Unique `(TenantId, SubjectType, SubjectId, Cycle)` → one request; upsert on `SendId` → one response |
+| Twice / parallel: the `Solved` transition fires the job twice, or the customer double-submits | Unique `(TenantId, SubjectType, SubjectId, Cycle)` → one request; upsert on `(TenantId, SendId)` → one response |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

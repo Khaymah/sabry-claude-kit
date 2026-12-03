@@ -452,3 +452,12 @@
 - (rv:proj-misc) HIGH: under Bun SQL the PostgreSQL code is on `cause.errno` and `cause.code` is `ERR_POSTGRES_SERVER_ERROR`; the shared `PgCode` in `backend/data/advisory-locks.md` and every copy must read `cause.errno` first, then `cause.code`, then `code`.
 - (rv:msg-growth) `sms-pumping-otp-fraud.md` `GuardSms` has no per-destination cap although `otp.md` requires one; `whatsapp.md` should treat the messaging limit as per business portfolio.
 - (rv:util-iot) TRAPS candidates: EMQX HTTP auth treats 4xx/5xx as `ignore` (answer 200 with `deny`); a `(TenantId, Location)` GiST index needs `btree_gist`.
+- (rv:crm-sup) domains/crm/sales-targets.md: answers 403 for a same-tenant peer's numbers; the CRM files use 404 for out-of-scope ids (followup line 99)
+- (rv:crm-sup) domains/support/helpdesk-tickets.md: should list Tickets.ContactId (CRM contact) next to RequesterId (portal login), as omnichannel-inbox now states
+- (rv:crm-sup) security/privacy-law-egypt.md: Drizzle Consents table lacks the nullable IdentifierValue, Source, Evidence, RecordedBy that consent-quiet-hours.md says the CRM adds
+- (rv:crm-sup) domains/crm/leads-pipeline.md: NextRep has no Excluded/cap parameters; lead-assignment describes the extension
+- (rv:crm-sup) domains/crm/contacts-dedup.md: only partial unique indexes on PhoneE164/EmailNormalized; consent withdrawal also needs plain (TenantId, PhoneE164) and (TenantId, EmailNormalized) indexes to find deleted/shared holders
+- (rv:crm-sup) OWNER: Lawyer: sector complaint deadlines (consumer protection, CBE, NTRA, FRA) as dated LegalRules rows
+- (rv:crm-sup) OWNER: Lawyer: whether a reminder before auto-renewal is required and how long before (default 30 days before the notice deadline)
+- (rv:crm-sup) OWNER: Lawyer: whether callers must hear a recording notice
+- (rv:crm-sup) OWNER: Confirm current platform policy: Google Play call-log permission, Meta WhatsApp coexistence (app + Cloud API on one number), Messenger/Instagram human-agent window

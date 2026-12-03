@@ -18,7 +18,7 @@
 
 - `AgentStates(TenantId, UserId, Status, StatusChangedAt, LastAssignedAt, MaxTickets, MaxChats)`; `Status` is `Available`, `Busy`, `Away` or `Offline`, set by the agent or by the jobs below; caps are integers 0–200 → else `400 VALIDATION_FAILED`.
 - Load is counted in the database from open assigned rows (`Status IN ('New','Open','Pending')` per channel class), never from a counter kept in memory.
-- The pick and the write happen in one transaction under a lock on the team row (`SELECT … FROM "Teams" … FOR UPDATE`), and the ticket update is `WHERE "AssigneeId" IS NULL`, so two tickets never take the last slot of one agent and one ticket never gets two agents.
+- The pick and the write happen in one transaction under a lock on the team row (`SELECT … FROM "Teams" … FOR UPDATE`), then on the chosen agent's `AgentStates` row with a fresh load count (an agent may sit in two teams), and the ticket update is `WHERE "AssigneeId" IS NULL`, so two tickets never take the last slot of one agent and one ticket never gets two agents.
 - An agent who is not a member of the ticket's team, is not `Available` or is at the cap is never chosen; no candidate → the ticket stays unassigned in the team queue, visible.
 - Team ids in rules and requests belong to the tenant; another tenant's team → `404`.
 
@@ -32,7 +32,7 @@
 - Going `Away` or `Offline`: open chats are re-queued at once (a customer is waiting live), each with a history row; tickets stay assigned by default, and a policy can re-queue them after N minutes offline.
 - Auto-away: an agent `Available` with no presence heartbeat for 10 minutes (`domains/messaging/presence-typing.md`) is set `Away` by a job, so tickets are not pushed to a closed laptop.
 - Manual reassign and "assign to me" remain, through the same guarded update and the `409 TICKET_ALREADY_ASSIGNED` of the helpdesk.
-- Every assignment writes `TicketAssignments(TicketId, FromUserId, ToUserId, Reason, At)`: `routed`, `pulled`, `overflow`, `requeued_offline`, `manual`.
+- Every assignment writes `TicketAssignments(TenantId, TicketId, FromUserId, ToUserId, Reason, At)`: `routed`, `pulled`, `overflow`, `requeued_offline`, `manual`.
 
 ### Advanced — adds
 
@@ -44,7 +44,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Two tickets arrive at the same moment, one agent has one slot left | The team-row lock serialises them: the first gets the agent, the second waits in the queue |
+| Two tickets arrive at the same moment, one agent has one slot left (also when they arrive in two teams the agent belongs to) | The team-row lock, then the agent-row lock and recount, serialise them: the first gets the agent, the second waits in the queue |
 | Arabic WhatsApp ticket, only English-skilled agents available | Stays queued; after the overflow time the backup team is added; never given to an agent without the skill |
 | Agent closes the laptop with 3 open chats | After 10 minutes without heartbeat the job sets `Away`; the 3 chats are re-queued with history rows |
 | Agent sets `Available` while 50 tickets wait | The pull job assigns up to the agent's free capacity, highest priority and earliest due first |
@@ -63,6 +63,8 @@ export async function RouteTicket(Tx: TTx, TenantId: string, TicketId: string, T
   await Tx.execute(sql`SELECT 1 FROM "Teams" WHERE "TenantId" = ${TenantId} AND "Id" = ${TeamId} FOR UPDATE`)
   const Cap = Channel === "Chat" ? sql`S."MaxChats"` : sql`S."MaxTickets"`
   const ChannelFilter = Channel === "Chat" ? sql`T."Channel" = 'Chat'` : sql`T."Channel" <> 'Chat'`
+  const Load = (User: SQL) => sql`(SELECT count(*) FROM "Tickets" T WHERE T."TenantId" = ${TenantId} AND T."AssigneeId" = ${User}
+    AND T."Status" IN ('New', 'Open', 'Pending') AND ${ChannelFilter})`
   const Picked = await Tx.execute<{ UserId: string }>(sql`
     SELECT S."UserId" FROM "AgentStates" S
     JOIN "TeamMembers" M ON M."TenantId" = S."TenantId" AND M."UserId" = S."UserId" AND M."TeamId" = ${TeamId}
@@ -70,12 +72,14 @@ export async function RouteTicket(Tx: TTx, TenantId: string, TicketId: string, T
       AND NOT EXISTS (
         SELECT 1 FROM "TicketSkills" K WHERE K."TenantId" = ${TenantId} AND K."TicketId" = ${TicketId}
           AND NOT EXISTS (SELECT 1 FROM "AgentSkills" A WHERE A."TenantId" = ${TenantId} AND A."UserId" = S."UserId" AND A."Skill" = K."Skill"))
-      AND (SELECT count(*) FROM "Tickets" T WHERE T."TenantId" = ${TenantId} AND T."AssigneeId" = S."UserId"
-             AND T."Status" IN ('New', 'Open', 'Pending') AND ${ChannelFilter}) < ${Cap}
+      AND ${Load(sql`S."UserId"`)} < ${Cap}
     ORDER BY S."LastAssignedAt" NULLS FIRST, S."UserId"
     LIMIT 1`)
   const UserId = Picked[0]?.UserId
   if (!UserId) return null
+  await Tx.execute(sql`SELECT 1 FROM "AgentStates" WHERE "TenantId" = ${TenantId} AND "UserId" = ${UserId} FOR UPDATE`)
+  const Fresh = await Tx.execute(sql`SELECT 1 FROM "AgentStates" S WHERE S."TenantId" = ${TenantId} AND S."UserId" = ${UserId} AND S."Status" = 'Available' AND ${Load(sql`S."UserId"`)} < ${Cap}`)
+  if (Fresh.length === 0) return null
   const [Done] = await Tx.update(Tickets).set({ AssigneeId: UserId })
     .where(and(eq(Tickets.TenantId, TenantId), eq(Tickets.Id, TicketId), isNull(Tickets.AssigneeId)))
     .returning({ Id: Tickets.Id })
@@ -87,7 +91,7 @@ export async function RouteTicket(Tx: TTx, TenantId: string, TicketId: string, T
 }
 ```
 
-Every assignment path for the team (push, pull, manual) takes the same team-row lock first, so the count and the write see a consistent load. The count subquery is capped by the partial index; at very large teams a per-agent load row updated in the same transaction replaces it.
+Every assignment path for the team (push, pull, manual) takes the same team-row lock first, then the chosen agent's `AgentStates` row lock, and re-counts in a new statement (in READ COMMITTED it sees work committed by another team's routing while it waited), because an agent in two teams is not covered by either team lock alone. Locks are always team then agent, so paths cannot deadlock; a `null` leaves the ticket in the queue for the next pull. The count subquery is capped by the partial index; at very large teams a per-agent load row updated in the same transaction replaces it.
 
 ## Verify
 

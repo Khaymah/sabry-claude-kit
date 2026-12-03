@@ -22,8 +22,8 @@
 
 ### Standard — adds
 
-- Withdrawal by identifier: STOP from a phone, an unsubscribe of an email, or a rep's "customer asked us to stop" writes one withdrawal row per contact in the tenant whose `ContactIdentifiers` hold that value, in one `INSERT … SELECT`, so a duplicate contact with the same number is covered too.
-- Inheritance on create: a new contact or a new identifier on a contact copies, in the same transaction, the latest withdrawal per purpose recorded for that identifier in the tenant (including merged or deleted contacts).
+- Withdrawal by identifier: STOP from a phone, an unsubscribe of an email, or a rep's "customer asked us to stop" writes one withdrawal row per contact in the tenant whose `ContactIdentifiers` hold that value, in one holder query and one multi-row insert, so a duplicate contact with the same number is covered too.
+- Inheritance on create: a new contact or a new identifier on a contact copies, in the same transaction and before any grant, the latest withdrawal per purpose recorded for that identifier in the tenant (including merged or deleted contacts), with `Source = 'inherited'`.
 - Merge (`domains/crm/contacts-dedup.md`): `Consents` is in the merge child-table list; after re-pointing, for each purpose where any merged contact's latest row is a withdrawal, the survivor gets a new withdrawal row with `Source = 'merge'`, so the most restrictive answer wins.
 - Delayed grants: a grant from a job (lead form, import, integration) is written only if no withdrawal for that identifier and purpose is newer than the grant's own event time, checked under the contact row lock; otherwise it is stored as `Source = 'superseded'` with `Granted = false` evidence and ignored.
 - Grants come only from the person: the lead form's unticked checkbox with its notice version and the submission id as evidence (`domains/crm/lead-capture-forms.md`), a double opt-in click, START from the number, the WhatsApp opt-in flow. A rep or admin trying to grant → `403 CONSENT_GRANT_NOT_ALLOWED`, unless the owner enables recorded verbal grants (mandatory note, audit row).
@@ -48,35 +48,40 @@
 | Rep records "asked not to be contacted" on a contact with two phones and an email | Withdrawals for all marketing purposes on each identifier, across every contact holding them |
 | Request for another tenant's contact consent | `404` |
 | Old contacts with a `MarketingOptIn = true` column and no evidence | Migration writes no grant rows; they are listed for the owner, who imports evidence or leaves them without consent |
-| Data at 100×: 3M contacts, STOP on a number held by 4 duplicate contacts | One `INSERT … SELECT` over the unique identifier index; send batches still read the gate's one indexed query per batch |
+| Data at 100×: 3M contacts, STOP on a number held by 4 duplicate contacts | One indexed holder query (at most 500 contacts) and one multi-row insert; send batches still read the gate's one indexed query per batch |
 | Twice / parallel: two STOP messages for the same number arrive together | Two withdrawal rows per contact; the state is withdrawn either way; nothing to undo |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function WithdrawIdentifier(Tx: TTx, TenantId: string, IdentifierValue: string, Purposes: string[], Source: string, RecordedBy: string | null, Evidence: Record<string, unknown>) {
-  if (Purposes.length === 0) return
-  const PurposeList = sql.join(Purposes.map((P) => sql`(${P}::text)`), sql`, `)
-  await Tx.execute(sql`
-    INSERT INTO "Consents" ("TenantId", "SubjectId", "Purpose", "Granted", "NoticeVersion", "Source", "Evidence", "IdentifierValue", "RecordedBy")
-    SELECT ${TenantId}, I."ContactId", P."Purpose", false, NULL, ${Source}, ${JSON.stringify(Evidence)}::jsonb, ${IdentifierValue}, ${RecordedBy}
-    FROM "ContactIdentifiers" I CROSS JOIN (VALUES ${PurposeList}) AS P("Purpose")
-    WHERE I."TenantId" = ${TenantId} AND I."Value" = ${IdentifierValue}`)
+type TPurpose = `Marketing.${"Email" | "Sms" | "WhatsApp" | "Push"}`
+const Derived = ["inherited", "merge", "superseded"]
+
+export async function WithdrawIdentifier(Tx: TTx, W: { TenantId: string; IdentifierValue: string; Purposes: TPurpose[]; Source: string; RecordedBy: string | null; NoticeVersion: string; Evidence: Record<string, unknown> }) {
+  const Holders = await Tx.execute<{ ContactId: string }>(sql`
+    SELECT "Id" AS "ContactId" FROM "Contacts" WHERE "TenantId" = ${W.TenantId} AND ("PhoneE164" = ${W.IdentifierValue} OR "EmailNormalized" = ${W.IdentifierValue})
+    UNION SELECT "ContactId" FROM "ContactIdentifiers" WHERE "TenantId" = ${W.TenantId} AND "Value" = ${W.IdentifierValue}
+    LIMIT 500`)
+  const Rows = Holders.flatMap((H) => W.Purposes.map((Purpose) => ({
+    TenantId: W.TenantId, SubjectId: H.ContactId, Purpose, Channel: Purpose.slice("Marketing.".length), Granted: false,
+    NoticeVersion: W.NoticeVersion, Source: W.Source, Evidence: W.Evidence, IdentifierValue: W.IdentifierValue, RecordedBy: W.RecordedBy,
+  })))
+  if (Rows.length) await Tx.insert(Consents).values(Rows)
 }
 
-export async function GrantIfNotSuperseded(Tx: TTx, G: { TenantId: string; ContactId: string; IdentifierValue: string; Purpose: string; NoticeVersion: string; Source: string; Evidence: Record<string, unknown>; EventAt: Date }) {
+export async function GrantIfNotSuperseded(Tx: TTx, G: { TenantId: string; ContactId: string; IdentifierValue: string; Purpose: TPurpose; NoticeVersion: string; Source: string; Evidence: Record<string, unknown>; EventAt: Date }) {
   await Tx.select({ Id: Contacts.Id }).from(Contacts).where(and(eq(Contacts.TenantId, G.TenantId), eq(Contacts.Id, G.ContactId))).for("update")
   const [Newer] = await Tx.select({ Id: Consents.Id }).from(Consents)
-    .where(and(eq(Consents.TenantId, G.TenantId), eq(Consents.IdentifierValue, G.IdentifierValue), eq(Consents.Purpose, G.Purpose), eq(Consents.Granted, false), gt(Consents.CreatedAt, G.EventAt)))
+    .where(and(eq(Consents.TenantId, G.TenantId), eq(Consents.IdentifierValue, G.IdentifierValue), eq(Consents.Purpose, G.Purpose), eq(Consents.Granted, false), notInArray(Consents.Source, Derived), gt(Consents.CreatedAt, G.EventAt)))
     .limit(1)
   await Tx.insert(Consents).values({
-    TenantId: G.TenantId, SubjectId: G.ContactId, Purpose: G.Purpose, Granted: !Newer, NoticeVersion: G.NoticeVersion,
+    TenantId: G.TenantId, SubjectId: G.ContactId, Purpose: G.Purpose, Channel: G.Purpose.slice("Marketing.".length), Granted: !Newer, NoticeVersion: G.NoticeVersion,
     Source: Newer ? "superseded" : G.Source, Evidence: G.Evidence, IdentifierValue: G.IdentifierValue, RecordedBy: null,
   })
 }
 ```
 
-`Consents` and its gate are those of `domains/messaging/consent-quiet-hours.md`, extended with `IdentifierValue`, `Source`, `Evidence` and `RecordedBy`. Writing a `superseded` row as `Granted = false` keeps the gate's "latest row wins" read correct without changing it. Withdrawals for a phone use the `NormalizePhone` value; the STOP handler calls `WithdrawIdentifier` with the purpose of the channel the STOP came on, a rep's request with every marketing purpose.
+`Consents` and its gate are those of `domains/messaging/consent-quiet-hours.md` (columns `Id` uuidv7 filled by Drizzle, `Channel` and `NoticeVersion` not null), extended with `IdentifierValue`, `Source`, `Evidence` and `RecordedBy`; rows go through `Tx.insert` so the uuidv7 `Id` that orders "latest row wins" is set. Holders include deleted, merged and shared-phone contacts, so `Contacts` needs plain `(TenantId, PhoneE164)` and `(TenantId, EmailNormalized)` indexes next to the partial unique ones. Copies written by inheritance, merge or supersession are ignored when deciding whether a delayed grant is stale (the original withdrawal is still there with its own time), so a fresh form grant is not blocked by the copy made seconds earlier for the new contact. Writing a `superseded` row as `Granted = false` keeps the gate's "latest row wins" read correct without changing it. Withdrawals for a phone use the `NormalizePhone` value; the STOP handler calls `WithdrawIdentifier` with the purpose of the channel the STOP came on, a rep's request with every marketing purpose.
 
 ## Verify
 

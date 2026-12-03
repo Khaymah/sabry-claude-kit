@@ -25,14 +25,14 @@
 ### Standard — adds
 
 - The widget runs in an iframe on our domain loaded by a small host-page script; the token lives in the iframe's storage, so scripts on the host page cannot read the conversation. `AllowedOrigins` controls which sites may embed it (`frame-ancestors` in CSP, `security/csp-deep.md`); bots outside a browser are held by the rate limits, not by `Origin`.
-- Messages use the model of `domains/messaging/in-app-chat.md`: `Seq` from the conversation counter row, unique `(ConversationId, ClientMessageId)`, realtime hints over SSE (`backend/api/realtime-sse.md`), catch-up with `?AfterSeq=`.
-- Identity: when the host site's backend signs `IdentityToken = HMAC-SHA256(IdentitySecret, ExternalUserId|Email|ExpiresAt)` and the widget passes it, the server verifies it in constant time, checks expiry (at most 10 minutes) and links the visitor to that contact. Without it, a typed email is stored as `UnverifiedEmail` and the console shows an "unverified" badge; agents never discuss an account's orders or data with an unverified visitor.
+- Messages use the model of `domains/messaging/in-app-chat.md`: `Seq` from the conversation counter row, unique `(TenantId, ConversationId, SenderId, ClientMessageId)`, realtime hints over SSE (`backend/api/realtime-sse.md`), catch-up with `?AfterSeq=`.
+- Identity: when the host site's backend issues `IdentityToken = <base64url JSON { ExternalUserId, Email, ExpiresAt }>.<base64url HMAC-SHA256(IdentitySecret, that first part)>` and the widget passes it, the server verifies it in constant time, checks expiry (at most 10 minutes) and links the visitor to that contact. Without it, a typed email is stored as `UnverifiedEmail` and the console shows an "unverified" badge; agents never discuss an account's orders or data with an unverified visitor.
 - Assignment: a new conversation is offered to the widget's team through `domains/support/ticket-routing.md` (chat capacity per agent); claim is `UPDATE … SET "AssigneeId" = $me WHERE "Id" = $1 AND "TenantId" = $t AND "AssigneeId" IS NULL RETURNING` → taken → `409 CHAT_ALREADY_ASSIGNED`.
 - Availability: the team's calendar (`backend/workflows/sla-timers.md`) and agents' stored status decide; with no agent available the widget shows the offline form, which creates a ticket (`domains/support/helpdesk-tickets.md`) with the same limits plus Turnstile (`security/captcha-bot-defence.md`).
 - Attachments: images and PDF up to 5 MB, type checked by magic bytes, scanned before agents can open them (`security/file-upload-attacks.md`), served through signed URLs; visitors get at most 5 files per conversation.
 - Transcript emails go only to a verified email (identity token or a confirmed address), never to any address typed in the widget, so the widget cannot be used to send spam.
 - Inactivity: a conversation with no message for 30 minutes ends; a new message from the visitor opens a new conversation linked to the previous one and offered first to the same agent if available.
-- Agents can block a visitor or IP for the tenant (`ChatBlocks` with expiry); blocked visitors get the same `202` on send and nothing reaches agents.
+- Agents can block a visitor or IP for the tenant (`ChatBlocks` with expiry); blocked visitors get the same success response as a normal send and nothing reaches agents.
 
 ### Advanced — adds
 
@@ -53,8 +53,8 @@
 | No agent online at 02:00 | Offline form; a ticket is created with the visitor's details; the SLA clock starts at opening time |
 | Visitor reconnects after the phone lost signal | Client resends unacknowledged messages with the same `ClientMessageId` and fetches `?AfterSeq=`; no duplicates, no gaps |
 | 6 MB image, or an `.exe` renamed `.jpg` | `400 VALIDATION_FAILED` on size; magic-byte check rejects the type |
-| Data at 100×: 5,000 concurrent chats, 300 messages/s | One `LISTEN` connection per instance fans out SSE; messages indexed `(ConversationId, Seq)`; rate-limit counters in Redis; agents' lists read `(TenantId, TeamId, Status)` |
-| Twice / parallel: the visitor double-taps send | Unique `(ConversationId, ClientMessageId)`: one message, one `Seq` |
+| Data at 100×: 5,000 concurrent chats, 300 messages/s | One `LISTEN` connection per instance fans out SSE (`backend/api/realtime-sse.md`); messages read by unique `(TenantId, ConversationId, Seq)`; rate-limit counters in Redis; agents' lists read `(TenantId, TeamId, Status)` |
+| Twice / parallel: the visitor double-taps send | Unique `(TenantId, ConversationId, SenderId, ClientMessageId)`: one message, one `Seq`; the second tap gets the stored message |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

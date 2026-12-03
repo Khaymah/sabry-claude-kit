@@ -18,7 +18,7 @@
 
 - Leads, deals, contacts, activities and tasks carry `TenantId`, `OwnerId` and `TeamId`; indexes start `(TenantId, TeamId, …)` and `(TenantId, OwnerId, …)`.
 - Scope comes from `TeamMembers(TenantId, TeamId, UserId, Role)` read on the server; a `TeamId` or `OwnerId` in a query string only narrows within it (intersection), never widens.
-- `InCrmScope` is the only place the visibility condition is written: `All` → tenant only; otherwise own records (`OwnerId = me`), plus every record of teams the user leads or manages (subtree), plus unassigned records (`OwnerId IS NULL`) of teams the user belongs to (the pool). An empty set yields `false`, never "no filter".
+- `InCrmScope` is the only place the visibility condition is written (its sibling `InCrmPool` only tells a lost claim from an unknown id): `All` → tenant only; otherwise own records (`OwnerId = me`), plus every record of teams the user leads or manages (subtree), plus unassigned records (`OwnerId IS NULL`) of teams the user belongs to (the pool). An empty set yields `false`, never "no filter".
 - Fetch, update and delete by id include the scope condition in the same statement; out of scope or another tenant → `404 NOT_FOUND`, the same body as a missing id.
 - Exports, counts, dashboards, global search, autocomplete and file downloads use the same helper; a router test fails on any CRM route that does not (`backend/auth/scoped-access.md` has the enumeration test).
 
@@ -26,8 +26,8 @@
 
 - `Teams(TenantId, Id, ParentTeamId, Path)` where `Path` is `/<root>/<child>/`; subtree = `Path LIKE $prefix || '%'` on a `text_pattern_ops` index. A parent change that would make a cycle → `409 TEAM_CYCLE`; moving a team rewrites the subtree's paths in one statement.
 - A user may be in several teams (unique `(TenantId, TeamId, UserId)`); `Role` is `Rep`, `Lead` or `Manager`; `Lead` and `Manager` see their team's subtree.
-- The resolved scope is cached by `(UserId, ScopeVersion)`; any membership or team-tree change bumps the version in the same transaction (`backend/reliability/caching.md`).
-- `Territories(TenantId, Id, Name, TeamId, Position, IsDefault)` with `TerritoryRules(TerritoryId, Field, Values)`; fields are an allow-list (`GovernorateCode`, `CityCode`, `Industry`, `SizeBand`) using the codes of `domains/egypt/addresses-governorates.md`. The first territory by `Position` whose rules all match wins; one `IsDefault` territory per tenant catches the rest (partial unique index).
+- The resolved scope is cached by `(TenantId, UserId, ScopeVersion)`; any membership or team-tree change bumps the version in the same transaction (`backend/reliability/caching.md`).
+- `Territories(TenantId, Id, Name, TeamId, Position, IsDefault)` with `TerritoryRules(TenantId, TerritoryId, Field, Values)`; fields are an allow-list (`GovernorateCode`, `CityCode`, `Industry`, `SizeBand`) using the codes of `domains/egypt/addresses-governorates.md`. The first territory by `Position` whose rules all match wins; one `IsDefault` territory per tenant catches the rest (partial unique index).
 - Accounts store `TerritoryId`, set at create and when an address field changes; a lead from that account goes to the territory's team (`domains/crm/lead-assignment.md`).
 - Realignment: an admin saves a new rule set with `EffectiveFrom`; a job recomputes accounts in keyset batches of 1,000, writes `OwnershipChanges` rows, moves open leads with no first contact to the new team's pool, and leaves open deals with their owner until won or lost (default; the owner may choose "move everything").
 - Past sales credits keep the team stored on them (`domains/crm/sales-targets.md`); a realignment never rewrites history.
@@ -53,7 +53,7 @@
 | Two territories match an account | The lower `Position` wins; the save screen warns about the overlap |
 | Old leads created before teams existed (`TeamId` null) | A backfill sets the owner's primary team; rows still null are visible to `All` users only until fixed |
 | Data at 100×: 2,000 reps, 400 teams, 5M leads | Scope resolves to at most a few hundred team ids, cached; lists use `(TenantId, TeamId, StageId)` and `(TenantId, OwnerId, …)` indexes; realignment runs in batches, never one long transaction |
-| Twice / parallel: the realignment job restarts mid-way | Each batch records the rule-set version on the account; re-running skips accounts already at that version; ownership changes are unique per `(AccountId, RuleSetVersion)` |
+| Twice / parallel: the realignment job restarts mid-way | Each batch records the rule-set version on the account; re-running skips accounts already at that version; ownership changes are unique per `(TenantId, AccountId, RuleSetVersion)` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -81,6 +81,11 @@ export function InCrmScope(T: { TenantId: PgColumn; OwnerId: PgColumn; TeamId: P
   ))
 }
 
+export function InCrmPool(T: { TenantId: PgColumn; TeamId: PgColumn }, S: TCrmScope) {
+  if (S.All) return eq(T.TenantId, S.TenantId)
+  return and(eq(T.TenantId, S.TenantId), inArray(T.TeamId, [...S.MemberTeamIds, ...S.ManagedTeamIds]))
+}
+
 type TRule = { Field: "GovernorateCode" | "CityCode" | "Industry" | "SizeBand"; Values: string[] }
 type TTerritory = { Id: string; Position: number; IsDefault: boolean; Rules: TRule[] }
 
@@ -91,7 +96,7 @@ export function MatchTerritory(Territories: TTerritory[], Account: Partial<Recor
 }
 ```
 
-`inArray` with an empty list compiles to `false` in Drizzle, so a user with no teams sees only their own records. The cache wrapper around `LoadCrmScope` keys by `ScopeVersion`. Paths are escaped for `LIKE` even though they hold ids only.
+`inArray` with an empty list compiles to `false` in Drizzle (checked on 0.45), so a user with no teams sees only their own records. `InCrmPool` (records of the teams a user belongs to or manages, whoever owns them) is used only to tell a lost claim (`409`) from an unknown id (`404`), never to return a colleague's record. The cache wrapper around `LoadCrmScope` keys by `ScopeVersion`. Paths are escaped for `LIKE` even though they hold ids only.
 
 Other stacks: the same helper as a Laravel global scope or a Prisma extension; never per-controller conditions.
 

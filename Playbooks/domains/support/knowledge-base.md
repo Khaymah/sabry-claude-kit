@@ -24,10 +24,10 @@
 
 ### Standard — adds
 
-- Search: a stored `tsvector` built from `NameKeyV2` text, title weighted `A`, body `C` (`backend/data/full-text-search-postgres.md`); queries through `websearch_to_tsquery('simple', NameKeyV2(input))`, with the tenant, language and visibility in the `WHERE`; snippets escaped.
+- Search: a stored `tsvector` built from `NameKeyV2` text, title weighted `A`, body `C` (`backend/data/full-text-search-postgres.md`); the indexed text is the folded text plus a copy with a leading `ال`/`وال` removed from each word (`regexp_replace(Key, '(^|\s)(و?ال)(\S{2,})', '\1\3', 'g')`), because `NameKeyV2` keeps the article and the `simple` parser would never match "استرجاع" to "الاسترجاع"; queries through `websearch_to_tsquery('simple', NameKeyV2(input))`, with the tenant, language and visibility in the `WHERE`; snippets escaped.
 - Agents search `Public` and `Internal`; customers and anonymous visitors `Public` only; the agent UI labels internal results and blocks inserting an internal article link into a public reply (`409 KB_ARTICLE_INTERNAL`).
 - Deflection: the ticket form and chat widget call the public search as the customer types (debounced, at least 3 characters); a click on a suggestion followed by no ticket within 30 minutes counts as a deflection, measured per article.
-- Votes: `KbVotes(TenantId, ArticleId, VisitorKey, Day, Helpful)` unique `(ArticleId, VisitorKey, Day)` where `VisitorKey` is an HMAC of IP and user agent with a daily rotating key, so votes are deduplicated without storing IPs; per-IP limit 20 votes an hour → `429`. Counts are computed from rows.
+- Votes: `KbVotes(TenantId, ArticleId, VisitorKey, Day, Helpful)` unique `(TenantId, ArticleId, VisitorKey, Day)` where `VisitorKey` is an HMAC of IP and user agent with a daily rotating key, so votes are deduplicated without storing IPs; per-IP limit 20 votes an hour → `429`. Counts are computed from rows.
 - Search-gap log: queries with zero results are stored folded, with digit runs of 6+ and email-like tokens removed (customers type phone and order numbers), aggregated by day; raw queries are not kept.
 - Translations: an English article without an Arabic version shows the English one with a language note; the `hreflang` pair is built from `TranslationGroupId` (`frontend/seo-technical.md`).
 - `ReviewBy` (default 12 months after publish): a weekly job lists articles past review to their owner; an unreviewed article stays published.
@@ -46,14 +46,14 @@
 |---|---|
 | Anonymous request for the slug of an internal article | `404`, identical to a missing slug; absent from search, sitemap and widget suggestions |
 | Agent inserts an internal article link into a public reply | `409 KB_ARTICLE_INTERNAL`; the reply is not sent |
-| Search "استرجاع الفلوس" when the article says "الاسترجاع" | Both folded by `NameKeyV2`; the article ranks; a prefix match covers the `ال` form where the project enables prefix queries |
+| Search "استرجاع" when the article says "الاسترجاع والاستبدال" | Matches through the article-less copy in the vector; "الاسترجاع" matches too. Query words are ANDed, so "استرجاع الفلوس" needs both words in the article |
 | Search input `"refund" & !:*` or 5,000 characters | `websearch_to_tsquery` handles the operators; over 200 characters → `400 VALIDATION_FAILED` |
 | An editor pastes `<iframe src=…>` or `onclick` into an article | Removed by the sanitiser on save; the published HTML has neither |
 | Customer types their phone number into the help search | The zero-results log stores the query with the digits removed |
 | A bot sends 10,000 "not helpful" votes | Deduplicated per visitor key per day and limited per IP → `429`; counts barely move |
 | Help center host for tenant A requested with `?tenant=B` | Parameter ignored; tenant A's articles only |
 | Old articles imported with raw HTML and no revision | Migration sanitises and creates revision 1; anything the sanitiser changes is listed for review |
-| Data at 100×: 20k articles, 500 searches/s across tenants | GIN index on the `tsvector` plus `(TenantId, Language, Visibility)` filter; ranking inside a candidate set of 200; public pages served from cache |
+| Data at 100×: 20k articles, 500 searches/s across tenants | GIN index on the `tsvector`, tenant, language and visibility in the same `WHERE`, `LIMIT` 50 at most; `ts_headline` runs only on the returned page; public pages and popular queries served from cache keyed by tenant |
 | Twice / parallel: "Publish" pressed twice | The guarded publish of `cms-publishing.md` creates one revision; the second returns it |
 
 ## Example — Standard, Bun + Hono + Drizzle

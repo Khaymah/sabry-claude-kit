@@ -27,7 +27,7 @@
 - Notice deadline = `EndDate - NoticeDays`; stored on the row when the term is created, shown on the contract and in reminders.
 - Renewal deal: the daily job (07:xx tenant time) creates a deal in the tenant's renewals pipeline when `EndDate - LeadDays <= today` (default 90 days), with `Source = 'ContractRenewal'` and `ExternalId = <ContractId>` under the unique `(TenantId, Source, ExternalId)` of `leads-pipeline.md`, assigned to the account owner or, if inactive, the team pool (`domains/crm/lead-assignment.md`). Its amount is the proposed renewal value.
 - Proposed value = `ValueMinor × (10,000 + UpliftBps) / 10,000`, rounded half-up once (`backend/data/money.md`); a rep may change it on the deal, and the accepted amount is what the new term stores.
-- Renewal happens once: insert the next term with unique `(TenantId, PreviousContractId)`, then `UPDATE … SET "Status" = 'Renewed' WHERE "Id" = $1 AND "TenantId" = $t AND "Status" = 'Active'`; a second attempt finds the unique key and returns the existing term.
+- Renewal happens once: insert the next term with unique `(TenantId, PreviousContractId)`, under a lock on the old term taken first (`SELECT … FOR UPDATE`), then `UPDATE … SET "Status" = 'Renewed' WHERE "Id" = $1 AND "TenantId" = $t AND "Status" IN ('Active', 'RenewalCommitted')`; a second attempt finds the existing term and returns it.
 - Auto-renew: on the day after the notice deadline, `Auto` contracts with no recorded notice are marked `RenewalCommitted`; the next term is inserted on `EndDate + 1` by the same guarded insert, and the renewal deal is closed as won with that amount.
 - Notice of non-renewal stores `NoticeReceivedOn` (date, not in the future) and who recorded it; on or before the deadline it stops auto-renewal; after it, the contract renews per its terms and is flagged `LateNotice` for a manager decision (default; the owner's contract wording wins).
 - Whether the customer must be reminded before auto-renewal, and how long before, is a dated legal rule the owner's lawyer confirms (`security/privacy-law-egypt.md` pattern of `LegalRules`); default: a reminder 30 days before the notice deadline.
@@ -44,7 +44,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Monthly contract anchored on 31 January | Terms 31 Jan–27 Feb, 28 Feb–30 Mar, 31 Mar–29 Apr: every start comes from the anchor, no drift |
+| Monthly contract anchored on 31 January 2027 | Terms 31 Jan–27 Feb, 28 Feb–30 Mar, 31 Mar–29 Apr, 30 Apr–30 May: every start comes from the anchor, no drift |
 | Yearly contract anchored on 29 February 2028 | Next start 28 February 2029 (clamped); 2032 starts on 29 February again |
 | Notice deadline is today and the customer calls at 23:00 Cairo | Recorded with today's tenant date; on time; auto-renew stopped |
 | Notice recorded the day after the deadline | Contract renews; flagged `LateNotice`; the manager decides and the decision is audited |

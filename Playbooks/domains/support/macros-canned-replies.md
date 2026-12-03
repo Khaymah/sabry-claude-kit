@@ -20,7 +20,7 @@
 - Placeholders are `{{Group.Field}}` from a catalog in code (`Customer.FirstName`, `Customer.Name`, `Ticket.Number`, `Ticket.Subject`, `Agent.FirstName`, `Order.Number`); an unknown placeholder, triple braces or any other syntax → `400 VALIDATION_FAILED` at save, naming it.
 - Rendering is one pass over the stored body: inserted values are never scanned again, so a customer named `{{Agent.Name}}` stays literal text.
 - Missing values use the macro's fallback for that placeholder (default `""` with the surrounding words written to read well); a rendered body never contains `{{`.
-- Body 1–5,000 characters, name 1–100, shortcut `^[a-z0-9-]{2,30}$` unique per `(TenantId, Scope, OwnerId)` → else `400 VALIDATION_FAILED`.
+- Body 1–5,000 characters, name 1–100, shortcut `^[a-z0-9-]{2,30}$` unique on `(TenantId, Scope, TeamId, OwnerId, Language, Shortcut) NULLS NOT DISTINCT` (PostgreSQL 15+; shared macros have no owner; twins in two languages share a shortcut) → else `400 VALIDATION_FAILED`.
 
 ### Standard — adds
 

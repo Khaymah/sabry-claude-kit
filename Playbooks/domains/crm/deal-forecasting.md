@@ -43,7 +43,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Deal of 1,000,000.00 EGP at a stage with 3,333 bps, and two more of 0.01 EGP | Weighted computed on the group sum and rounded once: no per-deal rounding drift |
+| Deal of 1,000,000.00 EGP at a stage with 3,333 bps, and two more of 0.01 EGP at the same stage | Weighted = `ROUND((100,000,000 + 1 + 1) × 3,333 / 10,000)` = 33,330,001 minor (333,330.01 EGP); rounding each deal would give 33,330,000 |
 | `AmountMinor` near the 15-digit limit times 10,000 bps | Multiplied as `numeric`, so no `bigint` overflow and no `500` |
 | Deal won at 23:30 Cairo on 31 March | Counted as closed-won in March, because `WonAt` is compared to `DayBounds` in the tenant zone |
 | Open deal with close date last week | Not in any period's forecast; listed under overdue close dates and its owner reminded |
@@ -59,9 +59,11 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function ForecastForPeriod(Ctx: TCrmCtx, From: string, To: string, Zone: string) {
+export async function ForecastForPeriod(Ctx: TCrmCtx, From: string, To: string, Zone: string, Now: Date) {
   const Days = (Date.parse(To) - Date.parse(From)) / 86_400_000
   if (!(Days >= 0 && Days < 366)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "To", Code: "out_of_range", Params: { MaxDays: 366 } }])
+  const Today = new Intl.DateTimeFormat("en-CA", { timeZone: Zone }).format(Now)
+  const OpenFrom = From > Today ? From : Today
   const Open = await db.select({
     Category: Leads.ForecastCategory, Currency: Leads.Currency,
     AmountMinor: sql<string>`SUM(${Leads.AmountMinor})`,
@@ -69,7 +71,7 @@ export async function ForecastForPeriod(Ctx: TCrmCtx, From: string, To: string, 
     Deals: sql<number>`COUNT(*)::int`,
   }).from(Leads)
     .innerJoin(PipelineStages, and(eq(PipelineStages.Id, Leads.StageId), eq(PipelineStages.TenantId, Leads.TenantId)))
-    .where(and(InCrmScope(Leads, Ctx.Scope), eq(Leads.Status, "open"), ne(Leads.ForecastCategory, "Omitted"), gte(Leads.ExpectedCloseDate, From), lte(Leads.ExpectedCloseDate, To)))
+    .where(and(InCrmScope(Leads, Ctx.Scope), eq(Leads.Status, "open"), ne(Leads.ForecastCategory, "Omitted"), gte(Leads.ExpectedCloseDate, OpenFrom), lte(Leads.ExpectedCloseDate, To)))
     .groupBy(Leads.ForecastCategory, Leads.Currency)
   const { Start } = DayBounds(From, Zone)
   const { End } = DayBounds(To, Zone)
@@ -87,13 +89,13 @@ export async function SnapshotForecast(TenantId: string, SnapshotDate: string, P
       SUM(L."AmountMinor"), ROUND(SUM(L."AmountMinor"::numeric * S."ProbabilityBps") / 10000), COUNT(*)
     FROM "Leads" L JOIN "PipelineStages" S ON S."Id" = L."StageId" AND S."TenantId" = L."TenantId"
     WHERE L."TenantId" = ${TenantId} AND L."Status" = 'open' AND L."OwnerId" IS NOT NULL
-      AND L."ExpectedCloseDate" BETWEEN ${PeriodStart}::date AND ${PeriodEnd}::date
+      AND L."ExpectedCloseDate" BETWEEN GREATEST(${PeriodStart}::date, ${SnapshotDate}::date) AND ${PeriodEnd}::date
     GROUP BY L."TenantId", L."OwnerId", L."TeamId", L."ForecastCategory", L."Currency"
     ON CONFLICT ("TenantId", "SnapshotDate", "PeriodStart", "OwnerId", "TeamId", "Category", "Currency") DO NOTHING`)
 }
 ```
 
-`ROUND` on `numeric` is half away from zero, which equals half-up for non-negative amounts. Sums come back as strings and are turned into `bigint` with `BigInt()`, never `Number()`. The snapshot job runs per tenant with the tenant id in its payload.
+Open deals count from today (tenant zone) to the period end, so overdue close dates stay out of every period, in the live view and in snapshots. `ROUND` on `numeric` is half away from zero, which equals half-up for non-negative amounts. Sums come back as strings and are turned into `bigint` with `BigInt()`, never `Number()`. The snapshot job runs per tenant with the tenant id in its payload.
 
 ## Verify
 
