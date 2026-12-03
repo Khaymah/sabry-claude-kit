@@ -48,7 +48,7 @@
 | Case | Expected behaviour |
 |---|---|
 | Reply to a reply to a reply | Stored with the real `ReplyToId` and the root's `RootId`; shown in the root's list as "replying to @Omar" |
-| `ReplyToId` of a comment on another post or another tenant | `404 COMMENT_NOT_FOUND`; nothing written |
+| Attacker: `ReplyToId` of a comment on another post or another tenant | `404 COMMENT_NOT_FOUND`; nothing written |
 | Parent deleted while the user types a reply | `404 COMMENT_NOT_FOUND`; the draft text stays in the client |
 | Comment with 40 replies is deleted | Placeholder kept, body and author removed from responses; `CommentsCount` −1, replies untouched |
 | Post closed while a user submits | `409 COMMENTS_CLOSED`; existing comments stay visible |
@@ -97,13 +97,13 @@ export async function CreateComment(Ctx: TCtx, PostId: string, Input: unknown) {
   })
 }
 
-export const RootsWithReplies = (Ctx: TCtx, PostId: string, Cursor: { At: Date; Id: string } | null, Limit: number) => Db.execute(sql`
+export const RootsWithReplies = (Ctx: TCtx, PostId: string, Cursor: { At: string; Id: string } | null, Limit: number) => Db.execute(sql`
   SELECT R."Id", R."BodyHtml", R."AuthorId", R."ReplyCount", R."CreatedAt", X."Replies" FROM (
     SELECT C."Id", C."BodyHtml", C."AuthorId", C."ReplyCount", C."CreatedAt" FROM "Comments" C
     WHERE C."TenantId" = ${Ctx.TenantId} AND C."PostId" = ${PostId} AND C."RootId" IS NULL
       AND (C."Status" = 'Visible' OR (C."Status" = 'Held' AND C."AuthorId" = ${Ctx.UserId}))
       AND ${NotBlocked(Ctx.TenantId, Ctx.UserId, sql`C."AuthorId"`)}
-      ${Cursor ? sql`AND (C."CreatedAt", C."Id") < (${Cursor.At}, ${Cursor.Id})` : sql``}
+      ${Cursor ? sql`AND (C."CreatedAt", C."Id") < (${Cursor.At}::timestamptz, ${Cursor.Id}::uuid)` : sql``}
     ORDER BY C."CreatedAt" DESC, C."Id" DESC LIMIT ${Math.min(Math.max(Limit, 1), 50) + 1}) R
   CROSS JOIN LATERAL (SELECT coalesce(json_agg(Y ORDER BY Y."CreatedAt", Y."Id"), '[]') AS "Replies" FROM (
     SELECT P."Id", P."BodyHtml", P."AuthorId", P."ReplyToId", P."CreatedAt" FROM "Comments" P
@@ -113,7 +113,7 @@ export const RootsWithReplies = (Ctx: TCtx, PostId: string, Cursor: { At: Date; 
   ORDER BY R."CreatedAt" DESC, R."Id" DESC`)
 ```
 
-`RenderUserMarkdown` and `SANITIZER_VERSION` are the server pipeline of `security/xss-user-content.md`; `NeedsHold` applies the trust rules of `ugc-moderation.md`. The root's counter update locks only that root row for the rest of the short transaction. Deleted roots with visible replies are added by the same query with `Status = 'Deleted' AND "ReplyCount" > 0`, returning a placeholder without body or author (omitted here). Authors' names are resolved for the page in one query.
+`RenderUserMarkdown` and `SANITIZER_VERSION` are the server pipeline of `security/xss-user-content.md`; `NeedsHold` applies the trust rules of `ugc-moderation.md`. The root's counter update locks only that root row for the rest of the short transaction. Deleted roots with visible replies are added by the same query with `Status = 'Deleted' AND "ReplyCount" > 0`, returning a placeholder without body or author (omitted here). Authors' names are resolved for the page in one query. The cursor's `At` is an ISO string cast to `timestamptz`; a JS `Date` in a raw `sql` template makes the postgres driver throw.
 
 Other stacks: hosted comments (Disqus, Commento) keep their own data; check that they honour `nofollow ugc` and do not block the page render.
 

@@ -25,9 +25,9 @@
 
 ### Standard — adds
 
-- Topics: `NewsletterTopics(Id, TenantId, Name, Schedule, SendAtLocal)` and `SubscriberTopics(SubscriberId, TopicId)` unique; a preferences page reached by a signed link lets the reader change topics or leave everything.
+- Topics: `NewsletterTopics(Id, TenantId, Name, Schedule, SendAtLocal)` and `SubscriberTopics(TenantId, SubscriberId, TopicId)` unique on the last two; a preferences page reached by a signed link lets the reader change topics or leave everything.
 - A signed-in user with a verified account email subscribes as `Active` immediately with `ConsentSource = 'Account'`, no confirmation email.
-- Digest: a job at each topic's `SendAtLocal` in the tenant zone (default 07:00 `Africa/Cairo`) selects articles published within `DayBounds(yesterday)` through the public-article condition of `domains/content/blog-news-publishing.md`; zero articles → no issue that day.
+- Digest: a job at each topic's `SendAtLocal` in the tenant zone (default 07:00 `Africa/Cairo`) selects articles published within `DayBounds(yesterday)` through `PublicPost` of `domains/content/blog-news-publishing.md`; zero articles → no issue that day.
 - `NewsletterIssues(Id, TenantId, TopicId, IssueDate, Subject, Html, Status)` unique on `(TenantId, TopicId, IssueDate)`; the HTML is rendered once from a versioned template, with article titles and summaries escaped and links built from `SiteUrl`, then frozen; the campaign sender snapshots `Active` subscribers of the topic at send time.
 - Links in issues go through a click route signed per issue and URL (`security/open-redirect.md`); opens are reported as approximate (privacy proxies pre-fetch images) and never used alone to judge engagement.
 - Archive: sent public issues are pages at `/newsletters/<topic>/<IssueDate>`; issues of paid topics are not in the archive.
@@ -47,7 +47,7 @@
 | A bot submits a victim's email 200 times | Per-IP limits stop most; at most one confirmation email per day reaches the address; every response is the same `202` |
 | An already active subscriber submits the form | Same `202`; no confirmation email; at most one "manage your subscription" email per day |
 | Address that complained last month signs up again | Same `202`; one confirmation email; becomes `Active` only after the click |
-| Confirmation link clicked twice, or after 48 hours | First click activates; the second shows "already confirmed"; after 48 hours `410 LINK_EXPIRED` |
+| Confirmation link clicked twice, or after 48 hours | First click activates and clears the token; a second click or one after 48 hours gets `410 LINK_EXPIRED`, whose page says an already confirmed address stays subscribed and offers "send again" |
 | "Ahmed@Gmail.com " and "ahmed@gmail.com" | One row by `EmailNormalized`; the first `Pending` row is refreshed, not duplicated |
 | Digest day with no published articles | No issue row, no send, nothing logged as failed |
 | Article published at 23:55 Cairo, digest at 07:00 next day | Included: the window is the previous Cairo day, not the previous UTC day |
@@ -91,7 +91,7 @@ export async function ConfirmSubscription(TenantId: string, Token: string) {
       .where(and(eq(NewsletterSubscribers.TenantId, TenantId), eq(NewsletterSubscribers.ConfirmTokenHash, TokenHash), gt(NewsletterSubscribers.ConfirmExpiresAt, sql`now()`), ne(NewsletterSubscribers.Status, "Active")))
       .returning({ Id: NewsletterSubscribers.Id, TopicIds: NewsletterSubscribers.PendingTopicIds })
     if (!Sub) throw new AppError("LINK_EXPIRED", 410)
-    if (Sub.TopicIds.length) await Tx.insert(SubscriberTopics).values(Sub.TopicIds.map((TopicId) => ({ SubscriberId: Sub.Id, TopicId }))).onConflictDoNothing()
+    if (Sub.TopicIds.length) await Tx.insert(SubscriberTopics).values(Sub.TopicIds.map((TopicId) => ({ TenantId, SubscriberId: Sub.Id, TopicId }))).onConflictDoNothing()
     return { Status: "Active" as const }
   })
 }
@@ -114,7 +114,7 @@ Other stacks: hosted platforms do double opt-in for you; if the form posts to th
 
 - **"You are already subscribed" message on the form** → anyone can test which emails read the site → one `202` for all.
 - **A confirmation email per submission** → the form becomes an inbox-bombing tool → one per address per day.
-- **Digest window by UTC date** → articles after 22:00 (21:00 in summer) Cairo skip a day → `DayBounds` in the tenant zone.
+- **Digest window by UTC date** → articles published between local midnight and 02:00 (03:00 in summer) Cairo land in the wrong day's digest → `DayBounds` in the tenant zone.
 - **Imported lists marked active without proof** → spam complaints and a blocked domain → pending plus confirmation.
 
 ## Related

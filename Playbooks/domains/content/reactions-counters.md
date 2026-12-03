@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Reactions(Id, TenantId, TargetType, TargetId, UserId, Kind, Counted, CreatedAt)` with a unique index on `(TenantId, TargetType, TargetId, UserId)`: one reaction per user per target; changing the emoji updates the row.
+- `Reactions(Id, TenantId, TargetType, TargetId, UserId, Kind, Counted, CreatedAt, UpdatedAt)` with a unique index on `(TenantId, TargetType, TargetId, UserId)`: one reaction per user per target; changing the emoji updates the row.
 - Reacting requires that the actor can see the target now: same tenant, not hidden by moderation (`domains/content/ugc-moderation.md`), and no block between the actor and the author (`domains/content/report-block-users.md`); otherwise `404 CONTENT_NOT_FOUND`.
 - The counter moves only when an insert, update or delete actually changed a row (`RETURNING` or a locked read), never because a request arrived; a repeated "unlike" changes nothing and returns `200`.
 - `ReactionCounts(TenantId, TargetType, TargetId, Kind, Count bigint CHECK ("Count" >= 0))`, primary key on the first four; increments are upserts `"Count" + 1`, decrements are `"Count" - 1 WHERE "Count" > 0`, and a decrement that matches no row is logged as drift.
@@ -53,7 +53,7 @@
 | Account later flagged for a voting ring | Its counted votes are flipped to `Counted = false` with one grouped decrement per target and an audit row; scores drop at once |
 | Author upvotes their own answer | `403 SELF_VOTE`; no row |
 | Reaction on another tenant's post, a hidden post, or a post by someone who blocked the actor | `404 CONTENT_NOT_FOUND`; nothing reveals which case it was |
-| `Kind = "🍆"` or a 2 KB string | `400 VALIDATION_FAILED` with `Details: [{ Field: "Kind", Code: "invalid_enum_value" }]` |
+| `Kind = "🍆"` or a 2 KB string | `400 VALIDATION_FAILED` with `Details: [{ Field: "Kind", Code: "invalid_value" }]` (Zod 4) |
 | A script sends 1,000 view hits per second for one post from one IP | IP rate limit, and the dedupe key counts that visitor once per hour; forged post ids are dropped by the flush `JOIN "Posts"` |
 | Data at 100×: feed page of 50 posts, 200M reaction rows | Two grouped reads: counts by primary key on `ReactionCounts` and "my reactions" by the unique index with `UserId`; no `count(*)` over `Reactions` |
 | Twice / parallel: viral post at 2,000 likes per second | Lock waits on its `ReactionCounts` row show in monitoring; that target moves to slot rows (Advanced); unique key still guarantees one like per user |

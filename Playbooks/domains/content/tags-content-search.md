@@ -2,7 +2,7 @@
 
 - **Situation:** tags and topics on a news site, blog or community (`/tags/الأهلي`, "more on this topic"), a search box on the public site, merging duplicate tags ("الاهلي" and "الأهلي", "Egypt" and "egypt"), tag pages with one article that Google calls thin, "the old tag link is 404 after we merged", "search shows drafts", zero-result searches, bots hammering the search page.
 - **Skip when:** internal tags on records in a back office (`backend/data/tags-labels.md` owns the tag table, folding, limits and the merge statement; this file adds the public side); the search mechanics (`backend/data/full-text-search-postgres.md` for weighting, ranking and snippets); marketplace product search (`domains/marketplace/search-ranking.md`).
-- **Decision:** public tags are the `Tags` rows of `tags-labels.md` with `Scope = 'Content'`, a per-language `Slug` and a `PublishedCount` that counts only publicly visible articles; a tag page is indexable only from 3 published articles, otherwise `noindex, follow` and absent from the sitemap; merging or renaming a tag writes `TagRedirects(TenantId, OldSlug, TagId)` so every old URL answers a single-hop `301`; site search runs only over the public-article condition, returns at most 10 pages of 20 ranked results from a bounded candidate set, is always `noindex`, rate-limited, and logs folded queries without user identity for zero-result review. Thresholds, limits and codes are defaults when the project has none; the owner's SEO rules win. Tenant filter, the public condition in every query and validation at the edge stay absolute.
+- **Decision:** public tags are the `Tags` rows of `tags-labels.md` with `Scope = 'Content'`, a per-language `Slug` and a `PublishedCount` that counts only publicly visible articles; a tag page is indexable only from 3 published articles, otherwise `noindex, follow` and absent from the sitemap; merging or renaming a tag writes `TagRedirects(TenantId, Language, OldSlug, TagId)` so every old URL answers a single-hop `301`; site search runs only over `PublicPost` (`blog-news-publishing.md`), returns at most 10 pages of 20 ranked results from a bounded candidate set, is always `noindex`, rate-limited, and logs folded queries without user identity for zero-result review. Thresholds, limits and codes are defaults when the project has none; the owner's SEO rules win. Tenant filter, the public condition in every query and validation at the edge stay absolute.
 
 ## Levels
 
@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Tag pages and search use the single public condition (`PublicArticle` of `domains/content/blog-news-publishing.md`); a draft, scheduled, taken-down or other tenant's article never appears in a tag list, a count, a search result or a snippet.
+- Tag pages and search use the single public condition (`PublicPost` of `domains/content/blog-news-publishing.md`); a draft, scheduled, taken-down or other tenant's article never appears in a tag list, a count, a search result or a snippet.
 - Tag names fold with `NameKeyV2` (`domains/egypt/arabic-text-search.md`), so `الأهلي`, `الاهلي` and `الأهلى` resolve to one tag; slugs follow the slug rules of `domains/content/cms-publishing.md` and are unique per `(TenantId, Language, Slug)`.
 - Search input 2–100 characters after trimming → else `400 VALIDATION_FAILED`; folded and passed as a parameter to `websearch_to_tsquery('simple', …)`, never concatenated.
 - Search result pages send `noindex, follow`, are disallowed in `robots.txt`, and never appear in the sitemap; a crawler following search links does not create indexable pages.
@@ -30,7 +30,7 @@
 - Tag page indexing: `PublishedCount >= 3` → indexable and in the sitemap with `lastmod` of its newest article; below → `noindex, follow`, still reachable; `0` → `404` unless the owner keeps it as an evergreen landing page.
 - Merge (`tags-labels.md` merge statement) plus: insert `TagRedirects` for the source slug, repoint existing redirects that targeted the source, delete the source, recompute the target's count, purge both pages; all in one transaction, audited.
 - Renaming a tag changes its slug only when the editor asks; the old slug goes to `TagRedirects`; a new tag that takes an old slug deletes that redirect (same rules as post slugs).
-- Tag pages are keyset-paged by `(PublishedAt DESC, Id DESC)` through the link table index `(TenantId, TagId, PublishedAt DESC, ArticleId)`, with `PublishedAt` copied onto the link row at publish.
+- Link table `PostTags(TenantId, TagId, PostId, PublishedAt)` with primary key `(TagId, PostId)` (the link shape of `tags-labels.md`); tag pages are keyset-paged by `(PublishedAt DESC, PostId DESC)` through the index `(TenantId, TagId, PublishedAt DESC, PostId DESC)`, with `PublishedAt` copied onto the link row at publish.
 - Search logs: `SearchQueries(TenantId, QueryKey, Day, Results, Count)` upserted per folded query per Cairo day with no user id or IP; a weekly report lists the top zero-result queries for editors (new tags, synonyms, articles to write).
 - "Related articles": same tags weighted by tag rarity, newest first, top 5, computed at publish and cached on the article; never a live query per page view.
 - Rate limit search per IP (default 30 per minute → `429 RATE_LIMITED`); anonymous result pages cached at the CDN for 60 seconds by normalised query.
@@ -54,7 +54,7 @@
 | Search request for page 50 | `400 VALIDATION_FAILED`: at most 10 pages; the UI suggests a narrower query or date filter |
 | Attacker: search term matches a draft title or another tenant's article | Not returned: the public condition and tenant are inside the query, not applied afterwards |
 | Bot crawls `/search?q=` with millions of random terms | `noindex` and `robots.txt` keep them out of Google; per-IP limit and CDN cache keep the database load flat |
-| Data at 100×: 2M articles, 40k tags, tag page of a big topic | Link index `(TenantId, TagId, PublishedAt DESC, ArticleId)` serves 20 rows by index; no `count(*)` (stored count); search ranks within 1,000 candidates by the GIN index |
+| Data at 100×: 2M articles, 40k tags, tag page of a big topic | Link index `(TenantId, TagId, PublishedAt DESC, PostId DESC)` serves 20 rows by index; no `count(*)` (stored count); search ranks within 1,000 candidates by the GIN index |
 | Twice / parallel: two editors merge the same pair in opposite directions | Both lock the two tag rows in id order; the second finds its source gone → `404 TAG_NOT_FOUND`; no links lost |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -68,18 +68,18 @@ export async function MergeTags(Ctx: TCtx, FromId: string, IntoId: string) {
     const From = Pair.find((T) => T.Id === FromId)
     if (!From || !Pair.some((T) => T.Id === IntoId)) throw new AppError("TAG_NOT_FOUND", 404)
     await Tx.execute(sql`
-      INSERT INTO "ArticleTags" ("TenantId", "ArticleId", "TagId", "PublishedAt")
-      SELECT "TenantId", "ArticleId", ${IntoId}, "PublishedAt" FROM "ArticleTags" WHERE "TenantId" = ${Ctx.TenantId} AND "TagId" = ${FromId}
-      ON CONFLICT ("TenantId", "TagId", "ArticleId") DO NOTHING`)
-    await Tx.delete(ArticleTags).where(and(eq(ArticleTags.TenantId, Ctx.TenantId), eq(ArticleTags.TagId, FromId)))
+      INSERT INTO "PostTags" ("TenantId", "PostId", "TagId", "PublishedAt")
+      SELECT "TenantId", "PostId", ${IntoId}, "PublishedAt" FROM "PostTags" WHERE "TenantId" = ${Ctx.TenantId} AND "TagId" = ${FromId}
+      ON CONFLICT ("TagId", "PostId") DO NOTHING`)
+    await Tx.delete(PostTags).where(and(eq(PostTags.TenantId, Ctx.TenantId), eq(PostTags.TagId, FromId)))
     await Tx.update(TagRedirects).set({ TagId: IntoId }).where(and(eq(TagRedirects.TenantId, Ctx.TenantId), eq(TagRedirects.TagId, FromId)))
     await Tx.insert(TagRedirects).values({ TenantId: Ctx.TenantId, Language: From.Language, OldSlug: From.Slug, TagId: IntoId })
       .onConflictDoUpdate({ target: [TagRedirects.TenantId, TagRedirects.Language, TagRedirects.OldSlug], set: { TagId: IntoId } })
     await Tx.delete(Tags).where(and(eq(Tags.TenantId, Ctx.TenantId), eq(Tags.Id, FromId)))
     await Tx.execute(sql`
       UPDATE "Tags" SET "PublishedCount" = (
-        SELECT count(*) FROM "ArticleTags" L JOIN "Articles" A ON A."TenantId" = L."TenantId" AND A."Id" = L."ArticleId"
-        WHERE L."TenantId" = ${Ctx.TenantId} AND L."TagId" = ${IntoId} AND A."Status" = 'Published' AND A."PublishedAt" <= now() AND A."TakenDownAt" IS NULL)
+        SELECT count(*) FROM "PostTags" L JOIN "Posts" A ON A."TenantId" = L."TenantId" AND A."Id" = L."PostId"
+        WHERE L."TenantId" = ${Ctx.TenantId} AND L."TagId" = ${IntoId} AND A."Status" = 'Published' AND A."PublishedRevisionId" IS NOT NULL AND A."PublishedAt" <= now() AND A."TakenDownAt" IS NULL)
       WHERE "TenantId" = ${Ctx.TenantId} AND "Id" = ${IntoId}`)
     await EnqueueMany(Tx, Ctx.TenantId, [{ Name: "Tags.AfterMerge", Data: { FromId, IntoId, OldSlug: From.Slug } }])
   })

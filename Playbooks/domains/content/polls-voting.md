@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Voting requires a signed-in user who can see the poll's parent post (tenant, visibility, blocks) → else `404 POLL_NOT_FOUND`.
-- `PollOptions(Id, PollId, Label, Position, VoteCount bigint CHECK >= 0)`; votes reference option ids, never labels or positions.
+- `PollOptions(Id, TenantId, PollId, Label, Position, VoteCount bigint CHECK >= 0)`; votes reference option ids, never labels or positions.
 - 2–10 options, each label 1–100 characters; a ballot's option ids must all belong to the poll, be distinct and number at most `MaxChoices` → else `400 VALIDATION_FAILED`.
 - The window check is in the SQL of the vote: a vote whose transaction starts at or after `ClosesAt` → `409 POLL_CLOSED`; before `OpensAt` → `409 POLL_NOT_OPEN`.
 - Editing options or `MaxChoices` after the first ballot → `409 POLL_HAS_VOTES`; the creator may only close early or extend the close time.
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- `PollBallots(Id, TenantId, PollId, UserId, Counted, CreatedAt, UpdatedAt)` and `PollBallotChoices(BallotId, OptionId)`; changing a vote is allowed until close unless `AllowChange = false` → `409 ALREADY_VOTED`.
+- `PollBallots(Id, TenantId, PollId, UserId, Counted, CreatedAt, UpdatedAt)` and `PollBallotChoices(TenantId, BallotId, OptionId)` with primary key `(BallotId, OptionId)`; changing a vote is allowed until close unless `AllowChange = false` → `409 ALREADY_VOTED`.
 - Tally moves: options removed from the ballot −1, added +1, unchanged untouched; option rows updated in id order; `Polls.BallotCount` +1 only on a new counted ballot.
 - Trust: ballots from accounts younger than 7 days or under a fraud flag are stored with `Counted = false` and excluded from tallies, as in `reactions-counters.md`; the voter still sees their own choice; the promotion job adds them later.
 - Close times: the creator's local time is converted in the tenant zone (`Africa/Cairo` default, DST-aware, `backend/data/time-zones.md`); "closes end of Thursday" stores the start of Friday from `DayBounds`, never `23:59:59`.
@@ -77,8 +77,8 @@ export async function CastBallot(Ctx: TCtx, PollId: string, Input: unknown) {
       .onConflictDoUpdate({ target: [PollBallots.TenantId, PollBallots.PollId, PollBallots.UserId], set: { UpdatedAt: sql`now()` } })
       .returning({ Id: PollBallots.Id, Counted: PollBallots.Counted, Inserted: sql<boolean>`xmax = 0` })
     if (!Ballot.Inserted && !Poll.AllowChange) throw new AppError("ALREADY_VOTED", 409)
-    const Old = (await Tx.delete(PollBallotChoices).where(eq(PollBallotChoices.BallotId, Ballot.Id)).returning({ OptionId: PollBallotChoices.OptionId })).map((R) => R.OptionId)
-    await Tx.insert(PollBallotChoices).values(Wanted.map((OptionId) => ({ BallotId: Ballot.Id, OptionId })))
+    const Old = (await Tx.delete(PollBallotChoices).where(and(eq(PollBallotChoices.TenantId, Ctx.TenantId), eq(PollBallotChoices.BallotId, Ballot.Id))).returning({ OptionId: PollBallotChoices.OptionId })).map((R) => R.OptionId)
+    await Tx.insert(PollBallotChoices).values(Wanted.map((OptionId) => ({ TenantId: Ctx.TenantId, BallotId: Ballot.Id, OptionId })))
     if (!Ballot.Counted) return { OptionIds: Wanted }
     const Moves = [...Old.filter((Id) => !Wanted.includes(Id)).map((Id) => [Id, -1] as const), ...Wanted.filter((Id) => !Old.includes(Id)).map((Id) => [Id, 1] as const)]
     for (const [OptionId, Delta] of Moves.toSorted((A, B) => A[0].localeCompare(B[0])))

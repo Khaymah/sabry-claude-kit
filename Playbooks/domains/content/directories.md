@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- Claims: `ListingClaims(TenantId, ListingId, UserId, Method, Status)` unique per `(ListingId, UserId)`; the phone method sends an OTP only to the phone stored on the listing (never one the claimant types), with OTP limits from `backend/auth/otp.md` and `security/sms-pumping-otp-fraud.md`; the document method (commercial register, licence) goes to a reviewer.
+- Claims: `ListingClaims(Id, TenantId, ListingId, UserId, Method, Status)` unique per `(TenantId, ListingId, UserId)`; the phone method sends an OTP only to the phone stored on the listing (never one the claimant types), with OTP limits from `backend/auth/otp.md` and `security/sms-pumping-otp-fraud.md`; the document method (commercial register, licence) goes to a reviewer.
 - Completing a claim sets the owner with `UPDATE … SET "OwnerUserId" = $user WHERE "Id" = $id AND "OwnerUserId" IS NULL`; no row → `409 LISTING_ALREADY_CLAIMED` and the claim goes to review as a dispute; ownership transfers follow `backend/data/ownership-transfer.md`.
 - Owner edits: hours, description, photos and website apply at once; name, category, address and location go to review with a diff; a listing with a pending identity edit keeps showing the approved values.
 - Suggested edits from the public: `ListingSuggestions` with field, old and new value, reviewed in a queue; at most 10 per user per day (`429 RATE_LIMITED`); accepted suggestions credit the user.
@@ -55,7 +55,7 @@
 | Attacker submits coordinates `(0, 0)` or a point in another country | `400 VALIDATION_FAILED` (`Code: "out_of_range"` on `Location`) |
 | Attacker edits or claims another tenant's listing id | `404 LISTING_NOT_FOUND` |
 | Data at 100×: 1M listings, "clinics near me open now" | GiST `ST_DWithin` on 25 km with category and status filters, top 100 by distance, then "open now" on those 100 in memory, page of 20 |
-| Twice / parallel: the same suggestion submitted twice | Unique `(ListingId, UserId, Field, NewValueHash)` while pending: one row |
+| Twice / parallel: the same suggestion submitted twice | Unique `(TenantId, ListingId, UserId, Field, NewValueHash) WHERE "Status" = 'Pending'`: one row |
 
 ## Example — Standard, Bun + Hono + Drizzle
 

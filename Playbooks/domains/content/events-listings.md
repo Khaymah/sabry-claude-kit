@@ -2,7 +2,7 @@
 
 - **Situation:** a "what's on" calendar on a city guide, community, university or venue site: event pages, "today", "this weekend", "near me", recurring events (every Thursday night), free RSVP with a capacity, cancelled or postponed events, "add to calendar", user-submitted events; "the event shows on the wrong day", "it says Saturday but it's Friday night", "people RSVP'd to a cancelled event", "the weekend filter shows Sunday".
 - **Skip when:** paid tickets, tiers and seat maps (`domains/booking/events-ticketing-seats.md`); booking appointments or rooms (`domains/booking/availability.md`); classes with enrolment (`domains/education/enrollment.md`).
-- **Decision:** an event stores UTC instants plus its own IANA zone, and its pages show times in that zone; recurring events keep the `RRULE` in the event zone on a series row and materialise `EventOccurrences` for a rolling 12-month horizon, each with its own status and RSVP count; discovery filters ("today", "this weekend", "upcoming") are computed from the tenant zone and the tenant's weekend days (Friday and Saturday in Egypt) with `DayBounds`, and match by overlap (`StartsAt < RangeEnd AND EndsAt > RangeStart`) so ongoing events stay listed; a free RSVP is a row unique per `(OccurrenceId, UserId)` plus a conditional increment under capacity. Horizons, limits and codes are defaults when the project has none; the owner's rules win. Tenant filter, zone-correct dates, atomic capacity and validation at the edge stay absolute.
+- **Decision:** an event stores UTC instants plus its own IANA zone, and its pages show times in that zone; recurring events keep the `RRULE` in the event zone on a series row and materialise `EventOccurrences` for a rolling 12-month horizon, each with its own status and RSVP count; discovery filters ("today", "this weekend", "upcoming") are computed from the tenant zone and the tenant's weekend days (Friday and Saturday in Egypt) with `DayBounds`, and match by overlap (`StartsAt < RangeEnd AND EndsAt > RangeStart`) so ongoing events stay listed; a free RSVP is a row unique per `(TenantId, OccurrenceId, UserId)` plus a conditional increment under capacity. Horizons, limits and codes are defaults when the project has none; the owner's rules win. Tenant filter, zone-correct dates, atomic capacity and validation at the edge stay absolute.
 
 ## Levels
 
@@ -31,7 +31,7 @@
 - Status changes: `Cancelled`, `Postponed` (no new date), `Rescheduled` (new instants, `PreviousStartsAt` kept); each change bumps `Version` and notifies RSVP holders once per version (`DedupeKey = Event:<OccurrenceId>:V<Version>:<UserId>`); a cancelled or postponed occurrence refuses RSVPs.
 - Calendar files: `.ics` with a stable `UID` (`<OccurrenceId>@<SiteHost>`), `SEQUENCE` = `Version`, `DTSTART` with `TZID` and a `VTIMEZONE`; a personal feed per user by hashed token, revocable.
 - JSON-LD `Event` with `eventStatus` (`EventScheduled`, `EventCancelled`, `EventPostponed`, `EventRescheduled` plus `previousStartDate`), `eventAttendanceMode`, `location`, ISO dates with the zone offset (`frontend/seo-technical.md`).
-- User-submitted events are held for review before publishing (`domains/marketplace/listing-moderation.md`), with links and phone numbers checked; organisers edit only their own events.
+- User-submitted events are held for review before publishing (`domains/marketplace/listing-moderation.md`), with descriptions sanitised (`security/xss-user-content.md`) and links and phone numbers checked; organisers edit only their own events.
 
 ### Advanced — adds
 

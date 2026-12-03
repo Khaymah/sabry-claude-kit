@@ -2,7 +2,7 @@
 
 - **Situation:** premium articles, members-only posts, paid newsletters on the web, "3 free articles a month then subscribe", subscriber gift links, paid PDFs or videos inside an article, Google indexing paywalled pages; "people read the full text by disabling JavaScript", "the CDN served a subscriber's page to a visitor", "the meter resets at 2 AM".
 - **Skip when:** the subscription purchase and renewal themselves (`domains/billing/subscriptions.md`, `domains/billing/dunning.md`); paid course videos with device limits and watermarks (`domains/education/video-content-protection.md`); selling one-off downloads (`domains/commerce/digital-products.md`).
-- **Decision:** the server decides access per request from `Entitlements` (subscription periods) and a per-user monthly meter, and a reader without access receives only the stored preview (`BodyPreviewHtml`), never the full body hidden by CSS or script; the public page shell with the preview is cacheable, while the full body comes from a separate `private, no-store` endpoint; a metered read is one `ArticleUnlocks` row unique per `(TenantId, UserId, ArticleId, Month)` plus a conditional increment on `MeterUsage` for the Cairo calendar month; paid media is served only as short-lived signed URLs after the same check. Meter size, preview length, codes and gift limits are defaults when the project has none; the owner's rules win. Tenant filter, server-side truncation, `private` caching of full bodies and validation at the edge stay absolute.
+- **Decision:** the server decides access per request from `Entitlements` (subscription periods) and a per-user monthly meter, and a reader without access receives only the stored preview (`BodyPreviewHtml`), never the full body hidden by CSS or script; the public page shell with the preview is cacheable, while the full body comes from a separate `private, no-store` endpoint; a metered read is one `PostUnlocks` row unique per `(TenantId, UserId, PostId, Month)` plus a conditional increment on `MeterUsage` for the Cairo calendar month; paid media is served only as short-lived signed URLs after the same check. Meter size, preview length, codes and gift limits are defaults when the project has none; the owner's rules win. Tenant filter, server-side truncation, `private` caching of full bodies and validation at the edge stay absolute.
 
 ## Levels
 
@@ -16,17 +16,17 @@
 
 ### Minimum — always, never cut
 
-- `Articles.AccessLevel = Free | Registered | Premium`; access is decided on the server for every body request; the client never receives text it may not show.
+- `Posts.AccessLevel = Free | Registered | Premium` (the `Posts` table of `domains/content/cms-publishing.md`); access is decided on the server for every body request; the client never receives text it may not show.
 - `BodyPreviewHtml` (default: first 2 paragraphs or 600 characters, ending on a paragraph boundary) is produced at publish from the sanitised body (`security/xss-user-content.md`) and stored; the paywalled page shows only it.
-- Full bodies come from `GET /articles/:Id/body` with `Cache-Control: private, no-store`; the article page HTML (shell + preview) is identical for every visitor and may be cached publicly (`quality/performance/cdn-static-assets.md`). No response that depends on the reader's entitlement is ever publicly cached, and no page varies on the session cookie at the CDN.
+- Full bodies come from `GET /posts/:Id/body` with `Cache-Control: private, no-store`; the article page HTML (shell + preview) is identical for every visitor and may be cached publicly (`quality/performance/cdn-static-assets.md`). No response that depends on the reader's entitlement is ever publicly cached, and no page varies on the session cookie at the CDN.
 - `Entitlements(TenantId, UserId, Product, ValidFrom, ValidUntil, Source, SourceRef)` unique on `(TenantId, Source, SourceRef)`; access = a row with `ValidFrom <= now() < ValidUntil`; written by the billing flow only, never by the client.
 - Images, audio, video and PDFs inside premium articles live in private storage and are served as signed URLs of minutes after the same access check (`backend/files/signed-urls-storage.md`).
-- Another tenant's article id or a draft → `404 ARTICLE_NOT_FOUND`; no access → `403 SUBSCRIPTION_REQUIRED` with `Details` carrying the meter state, never part of the body.
+- Another tenant's article id or a draft → `404 POST_NOT_FOUND`; no access → `403 SUBSCRIPTION_REQUIRED` with `Details` carrying the meter state, never part of the body.
 
 ### Standard — adds
 
 - Meter: signed-in readers without a subscription get N premium reads per month (default 3, `SystemSettings`); the month is the tenant-zone calendar month (`Africa/Cairo` default), so it resets at local midnight on the 1st, not at 00:00 UTC.
-- A metered read inserts `ArticleUnlocks` (re-reading an unlocked article is free for the rest of the month) and then increments `MeterUsage(TenantId, UserId, Month, Used)` only `WHERE "Used" < Limit`; no row back rolls the unlock back and returns `403 SUBSCRIPTION_REQUIRED`.
+- A metered read inserts `PostUnlocks` (re-reading an unlocked article is free for the rest of the month) and then increments `MeterUsage(TenantId, UserId, Month, Used)` only `WHERE "Used" < Limit`; no row back rolls the unlock back and returns `403 SUBSCRIPTION_REQUIRED`.
 - Anonymous readers get the registration wall (no meter) by default; an anonymous cookie meter is an owner choice, documented as bypassable, never used for content that must stay paid.
 - Gift links: a subscriber creates up to 10 per month (`409 GIFT_LIMIT_REACHED`); token 32 random bytes stored as SHA-256 (as `domains/content/file-sharing.md`), bound to one article, valid 7 days, at most 50 opens by an atomic decrement; an expired link → `410 LINK_EXPIRED`.
 - Renewal failures: entitlement extended by the dunning grace period (default 3 days) by the billing flow; a refund ends it at once; cancelling keeps it until the paid period ends.
@@ -51,9 +51,9 @@
 | Subscription renewal fails on the 5th | Access continues through the grace period, then the reader moves to the meter; no content lost from history |
 | Gift link opened for the 51st time, or after 7 days | `409 GIFT_EXHAUSTED` or `410 LINK_EXPIRED`; the preview is shown with a subscribe prompt |
 | Attacker sends `User-Agent: Googlebot` | Gets the same preview as any visitor unless the reverse and forward DNS check passes (owner opt-in) |
-| Attacker swaps the article id in the body endpoint for one from another tenant | `404 ARTICLE_NOT_FOUND` |
+| Attacker swaps the article id in the body endpoint for one from another tenant | `404 POST_NOT_FOUND` |
 | Paid PDF link shared in a WhatsApp group | The signed URL expires within minutes; the app route re-checks the entitlement for each new reader |
-| Data at 100×: 2M subscribers, 50k body requests per minute at peak | Entitlement lookup by `(TenantId, UserId, ValidUntil)` index, cached per session for 60 s; bodies served from a per-article in-process cache of sanitised HTML, never re-rendered per request |
+| Data at 100×: 2M subscribers, 50k body requests per minute at peak | Entitlement lookup by `(TenantId, UserId, ValidUntil)` index, cached per session for at most 60 s (a refund applies within that); bodies served from a per-article in-process cache of sanitised HTML, never re-rendered per request |
 | Twice / parallel: payment webhook and the success page both grant the entitlement | Unique `(TenantId, Source, SourceRef)` on `Entitlements`: one row (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -62,36 +62,37 @@
 const MonthOf = (At: Date, Zone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: Zone, year: "numeric", month: "2-digit" }).format(At).slice(0, 7)
 
-export async function ReadArticleBody(Ctx: TCtx, ArticleId: string) {
+export async function ReadPostBody(Ctx: TCtx, PostId: string) {
   return Db.transaction(async (Tx) => {
-    const [A] = await Tx.select({ Access: Articles.AccessLevel, BodyHtml: Articles.BodyHtml }).from(Articles)
-      .where(and(PublicArticle(Ctx.TenantId), eq(Articles.Id, ArticleId)))
-    if (!A) throw new AppError("ARTICLE_NOT_FOUND", 404)
+    const [A] = await Tx.select({ Access: Posts.AccessLevel, BodyHtml: PostRevisions.BodyHtml }).from(Posts)
+      .innerJoin(PostRevisions, and(eq(PostRevisions.TenantId, Posts.TenantId), eq(PostRevisions.Id, Posts.PublishedRevisionId)))
+      .where(and(PublicPost(Ctx.TenantId), eq(Posts.Id, PostId)))
+    if (!A) throw new AppError("POST_NOT_FOUND", 404)
     if (A.Access !== "Premium" || (await HasEntitlement(Tx, Ctx))) return { BodyHtml: A.BodyHtml, Metered: false }
     const Month = MonthOf(new Date(), Ctx.Zone)
-    const [New] = await Tx.insert(ArticleUnlocks).values({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, ArticleId, Month })
-      .onConflictDoNothing({ target: [ArticleUnlocks.TenantId, ArticleUnlocks.UserId, ArticleUnlocks.ArticleId, ArticleUnlocks.Month] })
-      .returning({ ArticleId: ArticleUnlocks.ArticleId })
+    const [New] = await Tx.insert(PostUnlocks).values({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, PostId, Month })
+      .onConflictDoNothing({ target: [PostUnlocks.TenantId, PostUnlocks.UserId, PostUnlocks.PostId, PostUnlocks.Month] })
+      .returning({ PostId: PostUnlocks.PostId })
     if (!New) return { BodyHtml: A.BodyHtml, Metered: true }
     const Limit = await MeterLimit(Tx, Ctx.TenantId)
     await Tx.insert(MeterUsage).values({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, Month, Used: 0 }).onConflictDoNothing()
     const [Used] = await Tx.update(MeterUsage).set({ Used: sql`${MeterUsage.Used} + 1` })
       .where(and(eq(MeterUsage.TenantId, Ctx.TenantId), eq(MeterUsage.UserId, Ctx.UserId), eq(MeterUsage.Month, Month), lt(MeterUsage.Used, Limit)))
       .returning({ Used: MeterUsage.Used })
-    if (!Used) throw new AppError("SUBSCRIPTION_REQUIRED", 403, { Meter: { Limit, Used: Limit, Month } })
+    if (!Used) throw new AppError("SUBSCRIPTION_REQUIRED", 403, [{ Field: "Meter", Code: "exhausted", Params: { Limit, Month } }])
     return { BodyHtml: A.BodyHtml, Metered: true, Remaining: Limit - Used.Used }
   })
 }
 
-ArticleRoutes.get("/articles/:Id/body", async (C) => {
+PostRoutes.get("/posts/:Id/body", async (C) => {
   const Id = z.uuid().parse(C.req.param("Id"))
-  const Result = await ReadArticleBody(C.get("Ctx"), Id)
+  const Result = await ReadPostBody(C.get("Ctx"), Id)
   C.header("Cache-Control", "private, no-store")
   return C.json(Result)
 })
 ```
 
-`PublicArticle` is the single public condition from `domains/content/blog-news-publishing.md`; `HasEntitlement` checks an active `Entitlements` row for the user's tenant. The thrown error rolls back the unlock row, so a refused read never consumes a future month's slot. The unlock key includes `Month`, so last month's unlocks do not make this month's reads free. Signed-out requests never reach this function: the route's auth middleware answers `401`, and the page shows the registration wall.
+`PublicPost` is the single public condition from `domains/content/blog-news-publishing.md`, and the body is the published revision's (`PostRevisions` of `cms-publishing.md`), never the draft; `HasEntitlement` checks an active `Entitlements` row for the user's tenant. The thrown error rolls back the unlock row, so a refused read never consumes a future month's slot. The unlock key includes `Month`, so last month's unlocks do not make this month's reads free. Signed-out requests never reach this function: the route's auth middleware answers `401`, and the page shows the registration wall.
 
 Other stacks: hosted paywalls (Piano, Memberful, Ghost members) decide access on their side; then fetch bodies server-side with their member check and still never ship the full text in the public HTML.
 

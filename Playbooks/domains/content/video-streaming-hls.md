@@ -29,9 +29,9 @@
 - Public videos: playlists and segments under a versioned prefix are `public, max-age=31536000, immutable` (`quality/performance/cdn-static-assets.md`).
 - Members-only videos: `GET /videos/:Id/playback` checks access (tenant, membership or entitlement, `domains/content/paywall-content.md`) and returns the master URL with a CDN token scoped to `videos/<TenantId>/<VideoId>/v<N>/` and expiring at video duration plus 1 hour (at most 6 hours); the CDN's token authentication (Cloudflare, Bunny, CloudFront signed cookies) checks it on every playlist and segment. Tokens are never stored, logged or cached past their life.
 - Player: `hls.js` where Media Source Extensions exist, native HLS on Safari and iOS; start at 360p; a "data saver" setting caps at 480p, the default on cellular when the device reports it.
-- Watch progress: `WatchProgress(TenantId, UserId, VideoId, PositionSeconds, UpdatedAt)` upserted at most every 15 seconds with server time; positions are clamped to `0..Duration`; "continue watching" lists keyset-paged by `UpdatedAt`.
+- Watch progress: `WatchProgress(TenantId, UserId, VideoId, PositionSeconds, UpdatedAt)` upserted at most every 15 seconds with server time; a position below 0 or above `Duration + 5` s → `400 VALIDATION_FAILED`, one within the last 5 s is stored as `Duration`; "continue watching" lists keyset-paged by `UpdatedAt`.
 - Views count after 30 seconds of playback or the whole video if shorter, reported by a heartbeat and deduped per viewer per hour into the buffered counter of `domains/content/reactions-counters.md`; autoplay muted previews never count.
-- Packaging runs on the media queue (concurrency 1 per 2 vCPU, `nice`), with progress written every 5 seconds and a hard timeout of 4× the video's duration.
+- Packaging runs on the media queue (concurrency 1 per 2 vCPU, `nice`) with `SingletonKey = Video:<Id>:Package` on a queue whose policy dedupes it (`backend/reliability/background-jobs.md`), so two packagers never write the same prefix at once, with progress written every 5 seconds and a hard timeout of 4× the video's duration.
 
 ### Advanced — adds
 
@@ -54,7 +54,7 @@
 | Progress report of `PositionSeconds = 999999` or `-5` | `400 VALIDATION_FAILED` above duration + 5 s or below 0 |
 | Bot replays the view heartbeat 1,000 times | Deduped per viewer per hour; per-IP rate limit; counts at most once |
 | Data at 100×: 20k concurrent viewers of one match highlight at 2.8 Mbps | ~56 Gbps served by the CDN at ≥ 98% hit ratio (immutable segments); origin sees one fetch per segment per edge |
-| Twice / parallel: the packaging job is delivered twice | Both write to `v<N+1>` keys deterministically; the guarded version switch applies once; the second finds `Version` already moved and exits |
+| Twice / parallel: the packaging job is delivered twice | The singleton key keeps one active; a redelivery after a crash rewrites the same `v<N+1>` keys from scratch; the guarded version switch applies once and a late duplicate finds `Version` already moved and exits |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -65,7 +65,7 @@ const LADDER: TRung[] = [{ Height: 240, VideoKbps: 400 }, { Height: 360, VideoKb
 export function Ladder(Width: number, Height: number) {
   const Short = Math.min(Width, Height)
   const Rungs = LADDER.filter((R) => R.Height <= Short)
-  return Rungs.length ? Rungs : [LADDER[0]]
+  return Rungs.length ? Rungs : [{ Height: Short - (Short % 2), VideoKbps: LADDER[0].VideoKbps }]
 }
 
 export function RenditionArgs(Input: string, Demuxer: string, OutDir: string, R: TRung, HasAudio: boolean) {
@@ -91,15 +91,18 @@ export function MasterPlaylist(Outputs: { Rung: TRung; Width: number; Height: nu
 }
 
 export async function SwitchVersion(TenantId: string, VideoId: string, From: number) {
-  const [Row] = await Db.update(Videos).set({ Version: From + 1, Status: "Ready" })
-    .where(and(eq(Videos.TenantId, TenantId), eq(Videos.Id, VideoId), eq(Videos.Version, From)))
-    .returning({ Version: Videos.Version })
-  if (Row) await Db.insert(CleanupQueue).values({ TenantId, Prefix: `videos/${TenantId}/${VideoId}/v${From}/`, RunAfter: sql`now() + interval '7 days'` })
-  return Row?.Version ?? null
+  return Db.transaction(async (Tx) => {
+    const [Row] = await Tx.update(Videos).set({ Version: From + 1, Status: "Ready" })
+      .where(and(eq(Videos.TenantId, TenantId), eq(Videos.Id, VideoId), eq(Videos.Version, From)))
+      .returning({ Version: Videos.Version })
+    if (!Row) return null
+    await EnqueueMany(Tx, TenantId, [{ Name: "Storage.DeletePrefix", Data: { Prefix: `videos/${TenantId}/${VideoId}/v${From}/` }, StartAfterSeconds: 7 * 86_400 }])
+    return Row.Version
+  })
 }
 ```
 
-`RenditionArgs` is passed to `execFile("ffmpeg", Args)` with the demuxer from the probe, a timeout and an output size cap (`video-audio-uploads.md`); no shell, so the single quotes protect the commas inside the scale expression for `ffmpeg`'s filter parser only. Each rung's width and height for `RESOLUTION` come from `ffprobe` of its `init.mp4`, not from arithmetic. `avc1.4d4028` declares Main profile level 4.0, enough for every rung up to 1080p30. The job runs `SwitchVersion` only after every rung's playlist and the master are uploaded; the cleanup row of the previous prefix is acted on by a daily job.
+`RenditionArgs` is passed to `execFile("ffmpeg", Args)` with the demuxer from the probe, a timeout and an output size cap (`video-audio-uploads.md`); no shell, so the single quotes protect the commas inside the scale expression for `ffmpeg`'s filter parser only. Each rung's width and height for `RESOLUTION` come from `ffprobe` of its `init.mp4`, not from arithmetic. `avc1.4d4028` declares Main profile level 4.0, enough for every rung up to 1080p30. The job runs `SwitchVersion` only after every rung's playlist and the master are uploaded; the old prefix's delete job is written in the same transaction as the switch and starts 7 days later. A source smaller than 240p gets one rung at its own even height, never an upscale.
 
 Other stacks: Shaka Packager or Bento4 for DASH plus HLS from the same CMAF segments; Mux, Cloudflare Stream or Bunny Stream when encoding volume or live streaming makes our own workers the bottleneck.
 

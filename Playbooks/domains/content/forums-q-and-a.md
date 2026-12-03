@@ -56,7 +56,7 @@
 | Attacker: 5 sockpuppets upvote one user's 30 answers | New accounts' votes are uncounted and grant nothing; older linked accounts are reversed by the serial-vote job with an audit row |
 | Data at 100×: 2M questions, section list sorted by activity | Index `(TenantId, SectionId, LastActivityAt DESC, Id DESC)`; answers by `(TenantId, QuestionId, Score DESC, Id)`; no `count(*)` on lists |
 | Twice / parallel: asker clicks accept on A and B in two tabs | The question row is locked; the second accept sees the first's result and moves the events once more; one accepted answer, reputation consistent |
-| Twice / parallel: answer upvoted by 100 users at once | 100 vote rows, `Score` +100, 100 events; the author's `Reputation` row takes 100 relative updates, no lost update |
+| Twice / parallel: answer upvoted by 100 users at once | 100 vote rows, `Score` +100, 100 events; the author's profile lock serialises the cap check, so reputation rises by exactly 200 (the cap) and the rest are `Points = 0` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -106,7 +106,7 @@ export async function AcceptAnswer(Ctx: TCtx, QuestionId: string, AnswerId: stri
 }
 ```
 
-`ReadableSections` adds the section-permission condition used by every read. Profiles are updated in user-id order so two transactions touching the same two users never deadlock. Vote grants call `GrantReputation` with `SourceType = "Vote"` and the vote row's id inside the vote's transaction, with points already reduced to fit the Cairo-day cap (read under the voter-target profile lock); deleting the vote calls `ReverseReputation` for that id. A nightly reconcile compares `Profiles.Reputation` with `SUM("Points")` per user.
+`ReadableSections` adds the section-permission condition used by every read. Profiles are updated in user-id order so two transactions touching the same two users never deadlock. Vote grants call `GrantReputation` with `SourceType = "Vote"` and the vote row's id inside the vote's transaction, with points already reduced to fit the Cairo-day cap: the recipient's `Profiles` row is locked first, then today's vote points are summed from `ReputationEvents` by `(TenantId, UserId, CreatedAt)` inside `DayBounds`; deleting the vote calls `ReverseReputation` for that id. A nightly reconcile compares `Profiles.Reputation` with `SUM("Points")` per user.
 
 Other stacks: Discourse or Flarum hosted forums bring trust levels and moderation; integrate by SSO rather than rebuilding them unless Q&A is the product.
 
@@ -114,7 +114,7 @@ Other stacks: Discourse or Flarum hosted forums bring trust levels and moderatio
 
 - [ ] `[M]` A question in a private section returns `404` to a non-member through the API, search and sitemap.
 - [ ] `[S]` Accept A, accept B, un-accept: every user's reputation equals `SUM` of their events and matches the start plus the final state.
-- [ ] `[S]` 100 parallel upvotes on one answer give `Score` +100 and the author +1,000 reputation (under the cap rules).
+- [ ] `[S]` 100 parallel upvotes on one answer give `Score` +100 and the author exactly +200 (the default daily cap), with the other 80 events stored as `Points = 0`.
 - [ ] `[S]` Points over the daily cap are stored as 0 and reversing them leaves reputation unchanged.
 - [ ] `[A]` The serial-vote job reverses a synthetic ring and writes an audit row per reversal.
 

@@ -25,10 +25,10 @@
 ### Standard — adds
 
 - Fan-out on write: publishing enqueues `Feed.FanOut` (outbox, `backend/reliability/background-jobs.md`); the job walks followers in `FollowerId` order, 1,000 per batch, inserting `FeedItems(TenantId, UserId, PostId, AuthorId, PublishedAt)` with `ON CONFLICT DO NOTHING` on `(TenantId, UserId, PostId)`, and stores its last follower id so a retry resumes.
-- Authors with `FollowersCount >= 10,000` are `IsLarge` (set by a job with hysteresis: off again below 8,000) and are never fanned out; the feed pulls their newest posts with `LATERAL … LIMIT` for at most 100 followed large accounts ordered by `LastPostAt`.
+- Authors with `FollowersCount >= 10,000` are `IsLarge` (set by a job with hysteresis: off again below 8,000, which then fans out that author's last 30 days) and are never fanned out while large; the feed pulls their newest posts with `LATERAL … LIMIT` for at most 100 followed large accounts ordered by `LastPostAt`.
 - Index `FeedItems(TenantId, UserId, PublishedAt DESC, PostId DESC)`; items older than 30 days or beyond the newest 800 per user are trimmed by a nightly chunked job; scrolling past them falls back to the direct `Posts` query.
 - Unfollow and block take effect through the read-time follow check at once; a job then deletes that author's `FeedItems` for the user.
-- Private accounts: a follow creates `FollowRequests` (unique per pair, `Pending | Approved | Declined`); approve inserts the follow and deletes the request in one transaction; declined requests are not revealed as declined.
+- Private accounts: a follow creates `FollowRequests` (unique `(TenantId, FollowerId, FolloweeId)`, `Pending | Approved | Declined`); approve inserts the follow and deletes the request in one transaction; declined requests are not revealed as declined.
 - Follow limits: 30 follows per hour and 400 per day per user, lower for accounts younger than 7 days → `429 RATE_LIMITED`; following at most 5,000 accounts → `409 FOLLOW_LIMIT_REACHED`.
 - "X followed you" uses `DedupeKey = Follow:<FollowerId>:<FolloweeId>` once ever, so follow-unfollow churn never spams.
 - A nightly reconcile recomputes follower counts for profiles touched that day (`backend/data/denormalised-counters.md`); banning an account removes its follows with grouped decrements.
@@ -85,17 +85,17 @@ export async function FollowUser(Ctx: TCtx, FolloweeId: string) {
   })
 }
 
-export function HomeFeedIds(Ctx: TCtx, Cursor: { At: Date; Id: string } | null, Limit: number) {
+export function HomeFeedIds(Ctx: TCtx, Cursor: { At: string; Id: string } | null, Limit: number) {
   const Take = Math.min(Math.max(Limit, 1), 50) + 1
-  const Before = (At: AnyColumn | SQL, Id: AnyColumn | SQL) => (Cursor ? sql`AND (${At}, ${Id}) < (${Cursor.At}, ${Cursor.Id})` : sql``)
+  const Before = (At: AnyColumn | SQL, Id: AnyColumn | SQL) => (Cursor ? sql`AND (${At}, ${Id}) < (${Cursor.At}::timestamptz, ${Cursor.Id}::uuid)` : sql``)
   const Visible = sql`P."Status" = 'Published' AND P."HiddenAt" IS NULL AND ${NotBlocked(Ctx.TenantId, Ctx.UserId, sql`P."AuthorId"`)}`
-  return Db.execute<{ PostId: string; PublishedAt: Date }>(sql`
+  return Db.execute<{ PostId: string; PublishedAt: string }>(sql`
     (SELECT F."PostId", F."PublishedAt" FROM "FeedItems" F
       JOIN "Posts" P ON P."TenantId" = F."TenantId" AND P."Id" = F."PostId"
       WHERE F."TenantId" = ${Ctx.TenantId} AND F."UserId" = ${Ctx.UserId} AND ${Visible} ${Before(sql`F."PublishedAt"`, sql`F."PostId"`)}
         AND EXISTS (SELECT 1 FROM "Follows" W WHERE W."TenantId" = F."TenantId" AND W."FollowerId" = F."UserId" AND W."FolloweeId" = F."AuthorId")
       ORDER BY F."PublishedAt" DESC, F."PostId" DESC LIMIT ${Take})
-    UNION ALL
+    UNION
     (SELECT X."PostId", X."PublishedAt" FROM (
         SELECT W."FolloweeId" FROM "Follows" W JOIN "Profiles" R ON R."TenantId" = W."TenantId" AND R."UserId" = W."FolloweeId"
         WHERE W."TenantId" = ${Ctx.TenantId} AND W."FollowerId" = ${Ctx.UserId} AND R."IsLarge"
@@ -107,7 +107,7 @@ export function HomeFeedIds(Ctx: TCtx, Cursor: { At: Date; Id: string } | null, 
 }
 ```
 
-`NotBlocked` is the condition from `report-block-users.md`. The block check runs as a second statement after the profile locks, so at `READ COMMITTED` it sees a block committed while this request waited for the lock; putting it in the locking `WHERE` would re-check with the old snapshot and let the follow through. The last of the `Take` rows only tells `HasMore`; the cursor is the `(PublishedAt, PostId)` of the last row returned, encoded opaquely. Posts are hydrated for the page in one query. A large account's posts are never also fanned out (the `IsLarge` hysteresis decides at publish time), and `UNION ALL` is safe because a post comes from one source only; if an author crosses the threshold mid-life, `DISTINCT ON` over the merged set removes the overlap.
+`NotBlocked` is the condition from `report-block-users.md`. The block check runs as a second statement after the profile locks, so at `READ COMMITTED` it sees a block committed while this request waited for the lock; putting it in the locking `WHERE` would re-check with the old snapshot and let the follow through. The last of the `Take` rows only tells `HasMore`; the cursor is the `(PublishedAt, PostId)` of the last row returned, encoded opaquely; `At` is the ISO string cast to `timestamptz`, because a JS `Date` inside a raw `sql` template makes the postgres driver throw. Posts are hydrated for the page in one query. `UNION`, not `UNION ALL`: an author who became large still has older posts in `FeedItems`, so both branches can return the same post.
 
 Other stacks: Stream or Redis sorted sets per user can replace `FeedItems`; the read-time visibility check against Postgres still applies before anything is returned.
 

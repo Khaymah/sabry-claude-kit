@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `Episodes(Id, TenantId, ShowId, Guid, Title, DescriptionHtml, AudioFileId, DurationSeconds, SizeBytes, MimeType, Explicit, Status, PublishedAt)`; `Guid` = a UUID set at creation, `isPermaLink="false"`, unchanged by edits, re-uploads, slug changes or a host move.
+- `Episodes(Id, TenantId, ShowId, Guid, Title, DescriptionHtml, AudioFileId, PublicKey, BitrateKbps, DurationSeconds, SizeBytes, MimeType, Explicit, IsPrivate, Status, PublishedAt)`; `Guid` = a UUID set at creation, `isPermaLink="false"`, unchanged by edits, re-uploads, slug changes or a host move.
 - Audio is encoded once by a job (`video-audio-uploads.md` safety rules): MP3 128 kbps CBR (or 96 kbps mono for speech), loudness normalised to about −16 LUFS, metadata replaced with the show's own; the enclosure `length` is the exact byte size and `type` the stored MIME type.
 - The feed serializer escapes `& < > " '` in every text value; descriptions are the sanitised HTML (`security/xss-user-content.md`) inside CDATA with `]]>` split; dates are RFC 2822 (`toUTCString()`, GMT); strings are UTF-8 and Arabic text is never transliterated.
 - The feed contains only `Published` episodes with `PublishedAt <= now()` of that tenant's show; a draft never appears, even for a minute.
@@ -77,7 +77,7 @@ export function CountsAsDownload(Range: string | undefined, BytesPerMinute: numb
 }
 
 DownloadRoutes.get("/e/:File", async (C) => {
-  const M = /^([0-9a-f-]{36})\.mp3$/.exec(C.req.param("File"))
+  const M = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.mp3$/.exec(C.req.param("File"))
   if (!M) return C.notFound()
   const TenantId = C.get("TenantId")
   const [E] = await Db.select({ Id: Episodes.Id, FileKey: Episodes.PublicKey, Bitrate: Episodes.BitrateKbps }).from(Episodes)

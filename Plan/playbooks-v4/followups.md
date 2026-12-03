@@ -401,3 +401,10 @@
 - (rv:saas) OWNER: Tax registration number format and whether it is required on B2B invoices - accountant
 - (rv:saas) OWNER: Whether emergency support access may skip notifying the tenant under a legal order - lawyer
 - (rv:saas) OWNER: Show staff names to customers in the audit log or keep 'Support' only
+- (rv:content) backend/data/full-text-search-postgres.md: example table is "Articles"; cms-publishing.md and this group now use Posts/PostRevisions
+- (rv:content) domains/content/cms-publishing.md: should state the PostRevisions columns other files read (TenantId, PostId, BodyHtml) and that newsroom columns (TakenDownAt, ModifiedAt, AccessLevel, TranslationGroupId) live on Posts
+- (rv:content) backend/api/error-format.md: example Details code invalid_string is Zod 3; kit examples are Zod 4 (invalid_format)
+- (rv:content) domains/egypt/mobile-wallet-numbers.md: invalid_enum_value is Zod 3; Zod 4 is invalid_value
+- (rv:content) OWNER: Minimum signup age and adult age for minors' profiles (dated LegalRules rows, owner's lawyer)
+- (rv:content) OWNER: Whether verified Googlebot may receive full paywalled text (default: same preview as visitors)
+- (rv:content) OWNER: Cairo summer-time transition dates are read from tzdata at run time; confirm nothing in the product hard-codes them

@@ -47,8 +47,8 @@
 | A follower and a stranger open the same profile with `PhoneVisibility = Followers` | Follower sees the phone; the stranger's response has no `Phone` key at all |
 | Old client calls `/users/:Id` that used to return the whole row | Goes through `ToProfileView`; the extra fields are gone, not null-filled from the row |
 | Two users claim handle `mona.ali` at the same moment | The unique key on `Handles` lets one upsert win; the other gets `409 HANDLE_TAKEN` |
-| User renames `ahmed` → `ahmed.dev`; someone tries to take `ahmed` the next day | `409 HANDLE_TAKEN`; `/@ahmed` answers `301` to `/@ahmed.dev` until the quarantine ends; the original owner may take it back |
-| Handle `аdmin` with a Cyrillic "а", or `أحمد` | `400 VALIDATION_FAILED` (`Code: "invalid_string"`); Arabic is allowed only in the display name |
+| User renames `ahmed` → `ahmed.dev`; someone tries to take `ahmed` the next day | `409 HANDLE_TAKEN`; `/@ahmed` answers `301` to `/@ahmed.dev` until the quarantine ends, then `404` and free; meanwhile only the original owner can reclaim it (through support, which lifts their change limit) |
+| Handle `аdmin` with a Cyrillic "а", or `أحمد` | `400 VALIDATION_FAILED` (`Code: "invalid_format"`, Zod 4); Arabic is allowed only in the display name |
 | 15-year-old sets the account to public and `AllowIndexing = true` | Stored, but not applied while the account is a minor: still private, `noindex`, no birthday shown; the settings page says why |
 | 16-year-old edits birthdate to look 19 | Edit refused in the app; routed to support verification; profile rules unchanged meanwhile |
 | Attacker requests `/@handle` of another tenant, a suspended user, or one who blocked them | `404 USER_NOT_FOUND` for all three |

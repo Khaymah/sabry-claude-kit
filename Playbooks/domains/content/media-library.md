@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- `MediaAssets(Id, TenantId, FileId, Kind, Title, AltAr, AltEn, IsDecorative, Caption, Credit, Width, Height, Status, Version, DeletedAt, CreatedBy, CreatedAt)`; `Kind` from the detected type (`image`, `video`, `audio`, `pdf`), never from the extension.
+- `MediaAssets(Id, TenantId, FileId, ContentHash, Kind, Title, AltAr, AltEn, IsDecorative, Caption, Credit, Width, Height, Status, Version, DeletedAt, CreatedBy, CreatedAt)`; `Kind` from the detected type (`image`, `video`, `audio`, `pdf`), never from the extension.
 - Allowed types are an allow-list (JPEG, PNG, WebP, AVIF, GIF, MP4, M4A/MP3, PDF); SVG and HTML are refused or rasterised (`security/file-upload-attacks.md`); images are re-encoded with metadata and GPS stripped.
 - Article bodies store `{ AssetId, Variant }` nodes; the renderer builds URLs at render time from the asset, so a replaced file or a changed CDN host never leaves broken links in stored HTML.
 - Every list, search and pick dialog filters by tenant and `DeletedAt IS NULL`; another tenant's asset id in an article body is dropped by the sanitiser, and the asset API answers `404 MEDIA_NOT_FOUND`.
@@ -27,7 +27,7 @@
 - Dedupe: `Files.Sha256` computed when the upload completes; partial unique index `(TenantId, ContentHash) WHERE "DeletedAt" IS NULL` on `MediaAssets`; uploading the same bytes again returns the existing asset (`200`, `Deduplicated: true`) and the new file object is deleted by a job.
 - Usages: publishing a revision syncs `MediaUsages(TenantId, AssetId, EntityType, EntityId)` (unique on all four) from the asset ids found in the revision, inside the publish transaction; drafts do not count.
 - Delete: lock the asset, then check usages in a second statement; any usage → `409 MEDIA_IN_USE` with up to 20 usages in `Details`; publishing locks the referenced assets `FOR SHARE` and refuses deleted ones with `409 MEDIA_DELETED`, so a delete and a publish cannot pass each other.
-- Replace: a new file under the same `AssetId` (same `Kind` required → else `400`), new storage keys for every variant, the old file kept for 30 days for rollback; pages pick it up when their HTML is purged.
+- Replace: a new file under the same `AssetId` (same `Kind` required → else `400`), the size difference charged by the same conditional quota update, new storage keys for every variant, the old file kept for 30 days for rollback; pages pick it up when their HTML is purged.
 - Public assets live under `media/<TenantId>/<AssetId>/<VariantHash>.<ext>` with `public, max-age=31536000, immutable` (`quality/performance/cdn-static-assets.md`); assets used by premium articles are `Visibility = Private` and served by signed URLs after the article's access check (`domains/content/paywall-content.md`).
 - Alt text: publishing an article with an image that has no alt in the article's language and is not marked decorative → `409 PUBLISH_BLOCKED` with the asset ids in `Details` (`frontend/accessibility.md`).
 - Focal point `(FocalX, FocalY)` in 0..1 drives crops for every variant; changing it bumps the variant version and regenerates (`backend/files/image-thumbnails.md`).
