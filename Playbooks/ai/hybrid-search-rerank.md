@@ -86,7 +86,7 @@ export async function HybridRetrieve(Ctx: TAiCtx, Query: string) {
 }
 ```
 
-`VectorChunkIds` is the tenant-filtered vector query of `ai/rag.md` returning ids only; `LoadChunks` selects the rows with `inArray` and the tenant filter in one query. `Reranker.Rank` returns `{ Degraded?: boolean, Items }` and never ids outside its input. With the fused fallback there is no score, so the threshold cannot apply and at most 8 fused results are kept.
+`SearchVector` is `tsvector GENERATED ALWAYS AS (to_tsvector('simple', "NameKeyV2"("Content"))) STORED` with a GIN index (both functions are `IMMUTABLE`; run on PostgreSQL 16 with an Arabic chunk and an invoice number). `VectorChunkIds` is the tenant-filtered vector query of `ai/rag.md` returning ids only; `ExactCodeChunks` applies the same tenant, soft-delete and access filter; `LoadChunks` selects the rows with `inArray` and the tenant filter in one query. `Reranker.Rank` returns `{ Degraded?: boolean, Items }`, drops ids outside its input and throws when fewer than 3 valid ids remain, so the fused order is used. With the fused fallback there is no score, so the threshold cannot apply and at most 8 fused results are kept.
 
 Other stacks: a search engine with built-in hybrid (Meilisearch, Typesense, OpenSearch) is fine when the project already runs it; the tenant filter must be a mandatory filter there and the eval set still decides.
 

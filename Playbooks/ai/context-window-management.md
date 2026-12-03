@@ -29,12 +29,12 @@
 - Running summary per conversation segment: when the history passes 70% of its budget, a job summarises the turns before the last 10 into `ConversationSegments(TenantId, ConversationId, Seq, ThroughSeq, Summary, Entities, Tokens)` and later requests send summary + messages after `ThroughSeq`.
 - The summary keeps an `Entities` list copied verbatim from the turns (order numbers, amounts, names, dates, decisions); a check confirms each appears in the source turns (`ai/hallucination-guards.md`).
 - Summarise in steps, not every turn: the summary changes once per segment so the prefix stays cacheable; layout order is fixed (`ai/prompt-caching.md`).
-- Rewriting earlier turns in place can invalidate earlier thinking blocks on current Claude models (they are tied to the conversation); start a new segment from the summary instead of editing old messages each turn, and check the model's history-editing rules in the SDK docs.
+- On current Claude models a thinking block is bound to the exact prefix that produced it: dropping, summarising or editing an earlier turn while replaying later thinking blocks is rejected with `400` on enforced accounts. Within a segment the history is append-only; when the builder drops turns or starts a new segment, it strips `thinking` and `redacted_thinking` blocks from the kept turns, and it never cuts inside a tool round (check the provider's preserved-thinking docs).
 - Agent runs: old tool results that the model has already used are replaced by their one-line summary in the next segment, not resent in full.
 
 ### Advanced — adds
 
-- Provider-side options for long agent runs: compaction (server summarises older context) and context editing (clears old tool results), both beta. With compaction, append the full response `content` every turn so its compaction block is kept. Check the SDK version for the beta names and fields.
+- Provider-side options for long agent runs: compaction (server summarises older context) and context editing (clears old tool results), both beta (at the time of writing `compact-2026-01-12` and `context-management-2025-06-27`; check the docs). Neither counts as a history edit for thinking blocks. With compaction, append the full response `content` every turn so its compaction block is kept.
 - Old turns are embedded per conversation and retrieved by similarity when the user refers back ("the address I gave you earlier"), with the tenant and conversation filter in the query.
 - Eval cases: a fact stated in turn 2 is still used correctly in turn 60 (`ai/evals.md`).
 
@@ -46,12 +46,13 @@
 | User pastes 200,000 tokens of text into chat | Rejected before the model call with `400 VALIDATION_FAILED` (`too_big`, the token limit); the UI offers upload-and-search instead |
 | A tool returns 1 MB of JSON | Tool caps at its limit; builder caps the block at 8,000 tokens with a "truncated, refine the query" note |
 | The cut point falls between a `tool_use` and its `tool_result` | Cut moves back to the previous whole turn; the request stays valid |
-| Summary job and a new user message at the same time | Summary written with `WHERE "Seq" = $expected` (conditional insert on the next `Seq`); the message is not lost because its `Seq` is after `ThroughSeq` |
+| Old turns are dropped or summarised while kept turns carry `thinking` blocks | The builder strips `thinking`/`redacted_thinking` from the kept turns; no `400` for a changed prefix; inside one untouched segment they are replayed as is |
+| Summary job and a new user message at the same time | Summary inserted with `Seq` = the last segment's `Seq` + 1, so a stale job hits the unique key and stops; the message is not lost because its `Seq` is after `ThroughSeq` |
 | Twice / parallel: two summary jobs for the same segment | Unique `("TenantId", "ConversationId", "Seq")`; the second insert is a no-op |
 | Summary drops the order number the customer gave | Entity check fails; the job retries once with the missing entity listed; still failing → keep the raw turns and alert |
 | User deletes a message that is inside a summary | The segment is marked stale and re-summarised from the remaining turns before the next request |
 | `ConversationId` of another tenant sent to the chat route | Loaded with the tenant filter → `404`; nothing assembled |
-| Data at 100×: 10,000 active conversations, one turn each per minute | No count-tokens call per turn (previous usage plus measured delta); summaries run as jobs with a per-tenant cap; index `("TenantId", "ConversationId", "CreatedAt")` on messages, last 10 by a bounded query |
+| Data at 100×: 10,000 active conversations, one turn each per minute | History sizes come from stored `Messages.Tokens`; only the new message is counted (one `countTokens` call, which has its own rate limit: check the docs); summaries run as jobs with a per-tenant cap; index `("TenantId", "ConversationId", "CreatedAt")` on messages, last 10 by a bounded query |
 | Model answer stops with `stop_reason` `max_tokens` | Output cap problem, not input; flagged as truncated (`ai/llm-calls.md`); history unchanged |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,7 +67,7 @@ export async function BuildContext(Ctx: TAiCtx, ConversationId: string, NewMessa
     where: and(eq(ConversationSegments.TenantId, Ctx.TenantId), eq(ConversationSegments.ConversationId, ConversationId)),
     orderBy: desc(ConversationSegments.Seq),
   })
-  const Recent = await db.select({ Seq: Messages.Seq, Role: Messages.Role, Content: Messages.Content, Tokens: Messages.Tokens })
+  const Recent = await db.select({ Seq: Messages.Seq, Role: Messages.Role, Content: Messages.Content, Tokens: Messages.Tokens, SegmentSeq: Messages.SegmentSeq })
     .from(Messages)
     .where(and(eq(Messages.TenantId, Ctx.TenantId), eq(Messages.ConversationId, ConversationId), Segment ? gt(Messages.Seq, Segment.ThroughSeq) : undefined))
     .orderBy(desc(Messages.Seq))
@@ -80,13 +81,15 @@ export async function BuildContext(Ctx: TAiCtx, ConversationId: string, NewMessa
     Kept.unshift(...Turn)
   }
   if (Kept.length < Recent.length) await EnqueueSummary(Ctx.TenantId, ConversationId)
-  const History: Anthropic.MessageParam[] = StartWithUser(Kept.map((M) => ({ role: M.Role, content: M.Content })))
+  const Current = Segment?.Seq ?? 0
+  const Replay = Kept.length === Recent.length && Kept.every((M) => M.SegmentSeq === Current)
+  const History: Anthropic.MessageParam[] = StartWithUser(Kept.map((M) => ({ role: M.Role, content: Replay ? M.Content : StripThinking(M.Content) })))
   const Summary: Anthropic.MessageParam[] = Segment ? [{ role: "user", content: `<conversation_summary>${Segment.Summary}</conversation_summary>` }] : []
   return [...Summary, ...History, { role: "user", content: NewMessage }] satisfies Anthropic.MessageParam[]
 }
 ```
 
-`WholeTurns` yields turns newest first, each turn's messages in chronological order, so a `tool_use` turn and its `tool_result` turn stay together; `StartWithUser` drops a leading assistant turn; consecutive user messages are merged by the API, so the summary block can sit first. `Messages.Tokens` is filled from usage when each message is stored, so no count call is needed per turn. `CountTokens` wraps `messages.countTokens` in the adapter. `EnqueueSummary` uses a singleton job key per conversation and the unique `Seq` index is the real guard.
+`WholeTurns` yields turns newest first, each turn's messages in chronological order, so a `tool_use` turn and its `tool_result` turn stay together; `StartWithUser` drops a leading assistant turn; consecutive user messages are merged by the API, so the summary block can sit first. `Messages.SegmentSeq` is the segment that was current when the message was stored, so thinking blocks are replayed only for an untouched, append-only segment; `StripThinking` removes `thinking` and `redacted_thinking` blocks. `Messages.Tokens` is filled from usage when each message is stored, so no count call is needed per turn. `CountTokens` wraps `messages.countTokens` in the adapter. `EnqueueSummary` uses a singleton job key per conversation and the unique `Seq` index is the real guard.
 
 Other stacks: the same budgeted builder; frameworks with "memory buffers" are fine only when they count real tokens and keep tool pairs whole.
 

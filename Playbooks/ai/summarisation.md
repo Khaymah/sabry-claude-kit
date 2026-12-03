@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Nightly digests run through the Message Batches API (`ai/batch-processing.md`), `custom_id` = source id and version; results keyed by `custom_id`.
+- Nightly digests run through the Message Batches API (`ai/batch-processing.md`), `custom_id` = `<SourceId>_<SourceVersion>` (the API allows only letters, digits, `_` and `-`, at most 64 characters); results keyed by `custom_id`.
 - Coverage check for contracts and tenders: every numbered clause heading in the source appears in the section summaries; missing clauses are listed.
 - A sample of summaries goes to reviewers (`ai/human-review-queue.md`); faithfulness and coverage are eval metrics (`ai/evals.md`).
 
@@ -73,7 +73,8 @@ export async function SummariseTicket(Ctx: TAiCtx, TicketId: string, Audience: "
   const Msgs = await db.select({ Role: TicketMessages.AuthorRole, Body: TicketMessages.Body, At: TicketMessages.CreatedAt })
     .from(TicketMessages)
     .where(and(eq(TicketMessages.TenantId, Ctx.TenantId), eq(TicketMessages.TicketId, TicketId), Audience === "Customer" ? eq(TicketMessages.IsInternal, false) : undefined))
-    .orderBy(asc(TicketMessages.CreatedAt)).limit(500)
+    .orderBy(asc(TicketMessages.CreatedAt), asc(TicketMessages.Id)).limit(501)
+  if (Msgs.length > 500) return EnqueueMapReduce(Ctx, "Ticket", TicketId, Audience)
   const Red = Redact(Msgs.map((M, I) => `<message index="${I}" role="${M.Role}" at="${M.At.toISOString()}">${StripTags(M.Body)}</message>`).join("\n"))
   const Out = await Llm.CompleteJson({ TenantId: Ctx.TenantId, Feature: "TicketSummary", System: SummaryPrompt(Ctx.ReplyLanguage), User: Red.Text, MaxTokens: 1_500 }, SummarySchema)
   const StaffOk = Out.Decisions.every((D) => D.By !== "Staff" || Msgs[D.MessageIndex]?.Role === "Staff")
@@ -85,7 +86,7 @@ export async function SummariseTicket(Ctx: TAiCtx, TicketId: string, Audience: "
 }
 ```
 
-The job runs this after the debounce; `Failed` triggers one regeneration naming the problems, which updates the row only `WHERE "Status" = 'Failed'`, before it stays failed. Before storing, the job restores placeholders with `Restore` of `ai/pii-redaction.md` (the placeholder map never leaves the job); the stored summary is readable only by users who can read the source, and identifiers are masked at render for viewers without the contact permission, as `ai/pii-redaction.md` does for answers. Above the single-call token budget the job switches to the map-reduce path. `LoadTicket` applies the tenant filter.
+The job runs this after the debounce; `Failed` triggers one regeneration naming the problems, which updates the row only `WHERE "Status" = 'Failed'`, before it stays failed. Before storing, the job restores placeholders with `Restore` of `ai/pii-redaction.md` (the placeholder map never leaves the job); the stored summary is readable only by users who can read the source, and identifiers are masked at render for viewers without the contact permission, as `ai/pii-redaction.md` does for answers. A thread over 500 messages, or over the single-call token budget, goes to the map-reduce path instead of being cut. `LoadTicket` applies the tenant filter.
 
 Other stacks: the same audience-filtered input, schema and checks with any model; summarisation libraries are fine for the map-reduce plumbing.
 

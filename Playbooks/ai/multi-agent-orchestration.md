@@ -19,13 +19,13 @@
 - Prefer a code-driven split (one child per document, supplier or clause) over a model deciding to spawn helpers. When the model plans the split, its plan is structured output validated against a schema and a cap, then executed by code.
 - Fan-out cap per job (default 20 children) and depth one: the child tool registry has no spawn, delegate or message-another-agent tool.
 - A child gets the parent's `TenantId` and `UserId` from the server, a narrower tool allowlist than the parent (read tools only by default), and its own step, token and time caps (`ai/agent-loops.md`).
-- Children read untrusted content; they return a closed schema (`{ TaskKey, Status, Findings[], Sources[] }`) validated with Zod, never free text that the parent treats as instructions (`ai/prompt-injection.md`, quarantine pattern). Text fields are bounded and treated as data in the parent prompt.
+- Children read untrusted content; they return a closed schema (`{ TaskKey, Status, Findings: [{ Claim, SourceId }] }`) validated with Zod, never free text that the parent treats as instructions (`ai/prompt-injection.md`, quarantine pattern). Text fields are bounded and treated as data in the parent prompt.
 - Only the parent proposes writes, and a write is a pending action the user confirms; a child never writes data, sends messages or spends money.
 - No secret, connection string or other tenant's data in any child prompt.
 
 ### Standard — adds
 
-- `AgentRuns` gains `ParentRunId` and `TaskKey`; unique `("TenantId", "ParentRunId", "TaskKey")` so a retried parent reuses finished children instead of paying again.
+- `AgentRuns` (`ai/agent-loops.md`) gains `ParentRunId`, `TaskKey`, `Feature`, `Result` (jsonb) and the statuses `Queued`, `TimedOut`, `Skipped`; child rows have a NULL `ConversationId`, so the one-active-run-per-conversation index ignores them. Unique `("TenantId", "ParentRunId", "TaskKey")` so a retried parent reuses finished children instead of paying again.
 - Children run as jobs (`backend/reliability/background-jobs.md`) with a per-tenant cap (default 4 in flight) and a global cap (`backend/reliability/tenant-fairness-noisy-neighbour.md`); the parent waits on their rows, not on in-memory promises that die with the process.
 - One budget for the whole job: each child reserves from it before its first call (`ai/cost-limits.md`); when it runs out, unstarted children are `Skipped` and the parent finishes with what it has.
 - Partial results are explicit: the merged answer lists which tasks `Failed`, `TimedOut` or `Skipped`; the parent never fills a gap by guessing (`ai/hallucination-guards.md`).
@@ -35,8 +35,8 @@
 
 ### Advanced — adds
 
-- Non-urgent fan-out (overnight reviews, bulk comparisons) goes through the Message Batches API; results are keyed by `custom_id` = `TaskKey`, never by position.
-- Merge step checked by code: every claim in the final answer cites a child `Sources` entry (`ai/citations-grounding.md`).
+- Non-urgent fan-out (overnight reviews, bulk comparisons) goes through the Message Batches API; results are keyed by `custom_id` = the child run's `Id` (`custom_id` allows only a short `[a-zA-Z0-9_-]` string; check the docs), never by position.
+- Merge step checked by code: every claim in the final answer cites a child finding's `SourceId` (`ai/citations-grounding.md`).
 - Hosted option: Claude Managed Agents has multi-agent workflows (beta); the tenant checks inside our tools and the caps above still apply. Check the SDK version for the fields.
 
 ## Edge cases

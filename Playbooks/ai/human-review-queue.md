@@ -16,10 +16,10 @@
 
 ### Minimum — always, never cut
 
-- Row: `TenantId`, `Feature`, `SubjectType`, `SubjectId`, `SubjectVersion`, `Reason` (code from the feature, e.g. `LOW_CONFIDENCE`, `GUARD_BLOCKED`, `MODEL_REFUSED`), `Priority`, `Status` (`Open`, `Claimed`, `Decided`, `Expired`), `ClaimId`, `ClaimedBy`, `ClaimedUntil`, `DueAt`, `Decision`, `DecidedBy`, `DecidedAt`.
+- Row: `TenantId`, `Feature`, `SubjectType`, `SubjectId`, `SubjectVersion`, `Reason` (code from the feature, e.g. `LOW_CONFIDENCE`, `GUARD_BLOCKED`, `MODEL_REFUSED`), `Priority`, `Status` (`Open`, `Claimed`, `Decided`, `Expired`), `CreatedBy` (the subject's author), `ClaimId`, `ClaimedBy`, `ClaimedUntil`, `DueAt`, `Decision`, `DecidedBy`, `DecidedAt`.
 - One open item per subject version: partial unique index on `("TenantId", "Feature", "SubjectId", "SubjectVersion") WHERE "Status" IN ('Open', 'Claimed')`; enqueuing again is a no-op.
 - Claim is one statement with `FOR UPDATE SKIP LOCKED` and a lease (default 15 minutes) that sets a new `ClaimId` (`backend/data/queue-tables-skip-locked.md`); an expired lease is claimable again.
-- Decide is a conditional update `WHERE "TenantId" = $t AND "Id" = $id AND "ClaimId" = $claim AND "Status" = 'Claimed'`; no row → `409 ALREADY_DECIDED`. The subject is re-read in the same transaction; a different version → `409 REVISION_CHANGED` and the item is closed `Expired` with a fresh item for the new version.
+- Decide is a conditional update `WHERE "TenantId" = $t AND "Id" = $id AND "ClaimId" = $claim AND "Status" = 'Claimed' AND "ClaimedUntil" > now()`; no row (decided, re-claimed or lease expired) → `409 ALREADY_DECIDED`. The subject is re-read in the same transaction; a different version → `409 REVISION_CHANGED` and the item is closed `Expired` with a fresh item for the new version.
 - The decision's effect (publish the comment, post the extraction, send the draft), the item update and the `AiDecisions` override row commit together (`ai/audit-logging.md`); external sends go through the outbox after commit (`backend/reliability/background-jobs.md`).
 - Every route loads items with the tenant filter (another tenant's item id → `404`) and checks the reviewer's permission for that feature (`Review.<Feature>`, `backend/auth/rbac.md`). A user never reviews a subject they created.
 - The reviewer sees the source next to the AI output (image, document page, original message) and the AI's reason labelled as AI-written; personal fields follow the reviewer's view permissions (`ai/pii-redaction.md`).
@@ -43,11 +43,11 @@
 | Case | Expected behaviour |
 |---|---|
 | Two reviewers press "next item" at the same moment | `SKIP LOCKED` hands them different items; never the same one |
-| Reviewer closes the laptop mid-review | Lease expires after 15 minutes; the item is claimable; a late decision with the old `ClaimId` gets `409 ALREADY_DECIDED` |
+| Reviewer closes the laptop mid-review | Lease expires after 15 minutes; the item is claimable; a late decision with the old `ClaimId` fails the `ClaimedUntil > now()` condition → `409 ALREADY_DECIDED`, even if nobody re-claimed it |
 | Twice / parallel: double click on "approve" | First conditional update wins; second gets `409 ALREADY_DECIDED`; the effect ran once |
 | The customer edits the comment while it waits for review | Decision finds `SubjectVersion` changed → `409 REVISION_CHANGED`; old item `Expired`; the new version is classified and queued |
 | Reviewer opens `/review/<id>` of another tenant | Loaded with the tenant filter → `404` |
-| Staff member who wrote the reply tries to approve the AI's edit of it | `403` from the self-review rule; logged |
+| Staff member who wrote the reply tries to approve the AI's edit of it | `ClaimNext` never hands them the item; a direct decide call → `403` from the self-review check (transaction rolled back); logged |
 | Item for a subject that was deleted | Claim skips it; a sweeper sets `Expired`; nothing is applied |
 | AI pipeline enqueues the same subject version twice (retry) | Partial unique index makes the second insert a no-op |
 | SLA passes on a refund draft over the weekend | Priority raised, supervisor notified; the refund is not sent without a decision |
@@ -77,9 +77,10 @@ export async function Decide(Ctx: TReviewerCtx, ItemId: string, Body: { ClaimId:
   return db.transaction(async (Tx) => {
     const [Item] = await Tx.update(AiReviewItems)
       .set({ Status: "Decided", Decision: Body.Decision, DecidedBy: Ctx.UserId, DecidedAt: sql`now()` })
-      .where(and(eq(AiReviewItems.TenantId, Ctx.TenantId), eq(AiReviewItems.Id, ItemId), eq(AiReviewItems.ClaimId, Body.ClaimId), eq(AiReviewItems.Status, "Claimed")))
+      .where(and(eq(AiReviewItems.TenantId, Ctx.TenantId), eq(AiReviewItems.Id, ItemId), eq(AiReviewItems.ClaimId, Body.ClaimId), eq(AiReviewItems.Status, "Claimed"), gt(AiReviewItems.ClaimedUntil, sql`now()`)))
       .returning()
     if (!Item) throw new AppError("ALREADY_DECIDED", 409)
+    if (Item.CreatedBy === Ctx.UserId) throw new AppError("SELF_REVIEW_FORBIDDEN", 403)
     const Subject = await Subjects[Item.Feature].LoadForUpdate(Tx, Ctx.TenantId, Item.SubjectId)
     if (!Subject || Subject.Version !== Item.SubjectVersion) throw new AppError("REVISION_CHANGED", 409)
     await Subjects[Item.Feature].Apply(Tx, Ctx, Subject, Body.Decision)

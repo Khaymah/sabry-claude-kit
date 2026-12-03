@@ -25,9 +25,9 @@
 
 ### Standard — adds
 
-- Unique `("TenantId", "UserId", "Kind", "Key")`; a new value for the same key is an upsert that keeps `UpdatedAt`, so "I now prefer English" replaces the old preference instead of piling up contradictions.
-- Cap per user (default 100 rows); over it, the least recently used non-pinned row is removed.
-- Loading: at most 20 memories or 1,000 tokens per prompt, chosen by kind priority then recency (or by embedding similarity at Advanced); placed after the cached prefix because it changes per user (`ai/prompt-caching.md`).
+- Unique `("TenantId", "UserId", "Kind", "Key")`; a new value for the same key is an upsert that sets `Value`, `UpdatedAt` and `ExpiresAt`, so "I now prefer English" replaces the old preference instead of piling up contradictions.
+- Cap per user (default 100 rows); over it, a job deletes that user's oldest rows by `UpdatedAt`.
+- Loading: at most 20 memories per prompt (each ≤ 300 characters), newest first (embedding similarity at Advanced); placed after the cached prefix because it changes per user (`ai/prompt-caching.md`).
 - `ExpiresAt` for `Context` kinds (default 90 days); expired rows are not loaded and are deleted by a job.
 - A tenant setting turns memory off; a user setting turns it off for that user; with either off, nothing is written or loaded.
 - Memories are deleted with the user's account and included in data export (`security/data-subject-requests.md`, `backend/auth/account-deletion.md`).
@@ -52,7 +52,7 @@
 | User removed from the tenant | Rows for `(TenantId, UserId)` deleted by the membership-removal handler; never visible to a new member |
 | Memory tool asks to write `/memories/../u-otherUser/notes.md` | Path rejected as `is_error`; logged as a probe |
 | Twice / parallel: two tabs save "reply language" at the same time | Unique key upsert; last write wins by `UpdatedAt`; one row |
-| Data at 100×: 2M memory rows across 20k users | Index `("TenantId", "UserId", "Kind", "UpdatedAt" DESC)`; loading reads at most 20 rows for one user; no scan |
+| Data at 100×: 2M memory rows across 20k users | The unique index `("TenantId", "UserId", "Kind", "Key")` narrows a load to one user's ≤ 100 rows (the cap); sort and `LIMIT 20` in that set; no table scan |
 | Memory text in Arabic with a phone in Arabic-Indic digits | The detector's digit class covers Arabic-Indic digits; the phone is caught and the write dropped |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,13 +66,16 @@ const MemoryProposal = z.object({
 
 export async function SaveMemory(Ctx: TAiCtx, Raw: unknown, Origin: "UserMessage" | "Document" | "ToolResult") {
   if (Origin !== "UserMessage" || !Ctx.MemoryEnabled) return { Saved: false }
-  const Proposal = MemoryProposal.parse(Raw)
+  const Parsed = MemoryProposal.safeParse(Raw)
+  if (!Parsed.success) return { Saved: false, Reason: "INVALID" }
+  const Proposal = Parsed.data
+  const ExpiresAt = Proposal.Kind === "Context" ? DaysFromNow(90) : null
   if (Redact(Proposal.Value).Placeholders.size) return { Saved: false, Reason: "PERSONAL_DATA" }
   await db.insert(AiMemories)
-    .values({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, ...Proposal, ExpiresAt: Proposal.Kind === "Context" ? DaysFromNow(90) : null })
+    .values({ TenantId: Ctx.TenantId, UserId: Ctx.UserId, ...Proposal, ExpiresAt })
     .onConflictDoUpdate({
       target: [AiMemories.TenantId, AiMemories.UserId, AiMemories.Kind, AiMemories.Key],
-      set: { Value: Proposal.Value, UpdatedAt: sql`now()` },
+      set: { Value: Proposal.Value, UpdatedAt: sql`now()`, ExpiresAt },
     })
   return { Saved: true }
 }

@@ -64,21 +64,25 @@ const SentenceEnd = /(?<=[.؟?!؛])\s+(?=\S)|\n{2,}/u
 export function ChunkDocument(Doc: { Title: string; Pages: { Number: number; Blocks: TBlock[] }[] }, MaxTokens = 500, Overlap = 60) {
   const Chunks: TChunkDraft[] = []
   const Path: string[] = []
-  let Buffer: { Text: string; Page: number }[] = []
+  let Pending: { Text: string; Page: number }[] = []
+  let Carried = 0
+  const Fits = (Piece: string) => Tokens(Pending) + EstimateTokens(Piece) <= MaxTokens
   const Flush = () => {
-    if (!Buffer.length) return
-    const Content = Buffer.map((B) => B.Text).join(" ").trim()
+    if (Pending.length <= Carried) return
+    const Content = Pending.map((B) => B.Text).join(" ").trim()
     const Context = [Doc.Title, ...Path].join(" › ")
-    Chunks.push({ Context, Content, PageFrom: Buffer[0].Page, PageTo: Buffer[Buffer.length - 1].Page, ContentHash: Sha256(`${ChunkerVersion}\n${Context}\n${Content}`) })
-    Buffer = TailForOverlap(Buffer, Overlap)
+    Chunks.push({ Context, Content, PageFrom: Pending[0].Page, PageTo: Pending[Pending.length - 1].Page, ContentHash: Sha256(`${ChunkerVersion}\n${Context}\n${Content}`) })
+    Pending = TailForOverlap(Pending, Overlap)
+    Carried = Pending.length
   }
   for (const Page of Doc.Pages) {
     for (const Block of Page.Blocks) {
-      if (Block.Kind === "Heading") { Flush(); Buffer = []; Path.splice(Block.Level - 1, Infinity, Block.Text); continue }
+      if (Block.Kind === "Heading") { Flush(); Pending = []; Carried = 0; Path.splice(Block.Level - 1, Infinity, Block.Text); continue }
       const Pieces = Block.Kind === "Table" ? TableRowGroups(Block, MaxTokens) : SplitSentences(Block.Text, SentenceEnd, MaxTokens)
       for (const Piece of Pieces) {
-        if (Tokens(Buffer) + EstimateTokens(Piece) > MaxTokens) Flush()
-        Buffer.push({ Text: Piece, Page: Page.Number })
+        if (!Fits(Piece)) Flush()
+        if (!Fits(Piece)) { Pending = []; Carried = 0 }
+        Pending.push({ Text: Piece, Page: Page.Number })
       }
     }
   }
@@ -88,7 +92,7 @@ export function ChunkDocument(Doc: { Title: string; Pages: { Number: number; Blo
 }
 ```
 
-`EstimateTokens` uses a characters-per-token ratio measured on a sample of the tenant's corpus with the embedding provider's own counter, with a 20% safety margin; Arabic gets its own ratio. `SplitSentences` treats a decimal or abbreviation dot as part of the sentence and splits an over-long sentence at line breaks, then words. `TailForOverlap` keeps whole sentences up to the overlap. Boilerplate lines are removed before `ChunkDocument` runs. The job catches `DOCUMENT_TOO_LARGE`, sets the document `TooLarge` and keeps its previous chunks untouched. The job runs this, then `ReplaceChunks` of `ai/rag.md`, embedding only hashes not already stored.
+`EstimateTokens` uses a characters-per-token ratio measured on a sample of the tenant's corpus with the embedding provider's own counter, with a 20% safety margin; Arabic gets its own ratio. `SplitSentences` treats a decimal or abbreviation dot as part of the sentence and splits an over-long sentence at line breaks, then words. `TailForOverlap` keeps whole sentences up to the overlap; a chunk is never made of carried overlap alone, and the overlap is dropped when it and the next piece would pass the cap. `MergeTinyChunks` merges only while the result stays under the cap and recomputes `ContentHash` for every merged chunk. `MaxTokens` covers `Content`; the embedding cap is checked on `Context` + `Content`. Boilerplate lines are removed before `ChunkDocument` runs. The job catches `DOCUMENT_TOO_LARGE`, sets the document `TooLarge` and keeps its previous chunks untouched. The job runs this, then `ReplaceChunks` of `ai/rag.md`, embedding only hashes not already stored.
 
 Other stacks: library splitters (LangChain, LlamaIndex) are fine as the sentence or markdown splitter inside this function; the prefix, page numbers, version-in-hash and caps stay ours.
 

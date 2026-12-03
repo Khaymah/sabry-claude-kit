@@ -24,10 +24,10 @@
 
 ### Standard — adds
 
-- Each sentence carries `Quote` (≤ 200 characters, verbatim from the cited source). Verification folds both sides with `NameKeyV2` (`domains/egypt/arabic-text-search.md`) and collapses whitespace, then checks the quote is a substring of one cited chunk.
+- Each sentence carries `Quote` (8–200 characters, verbatim from the cited source; a shorter quote proves nothing). Verification folds both sides with `NameKeyV2` (`domains/egypt/arabic-text-search.md`) and collapses whitespace, then checks the quote is a substring of one cited chunk.
 - A sentence whose quote fails is removed from the shown answer, and the answer is marked `PartiallyVerified`; if no sentence survives, the answer becomes `NotFound`. Counts of removed sentences go to metrics.
 - Verified citations are stored in `AnswerCitations(TenantId, AnswerId, Ordinal, ChunkId, DocumentId, PageFrom, Quote)`; the answer keeps working links after a re-index because `DocumentId` and page are stored, and a deleted document shows "source removed".
-- Provider citations as an alternative: Claude can cite on its own when chunks are passed as `document` or search-result blocks with `citations: { enabled: true }`; the response text blocks then carry `citations` with `cited_text` and a location. It cannot be combined with structured output (`400`), and on newer API versions a user-turn text block that still carries `citations` is rejected, so strip them before passing an answer into another call. Check the SDK version for the exact block shapes.
+- Provider citations as an alternative: Claude can cite on its own when chunks are passed as `document` or search-result blocks with `citations: { enabled: true }`; the response text blocks then carry `citations` with `cited_text` and a location. It cannot be combined with structured output (`output_config.format`: `400`), and from API version `2026-10-21` a `text` block with non-empty `citations` in a `user` message (directly, or inside a `search_result` or `tool_result`) is rejected with `400`, so strip `citations` before passing an answer into another call. Citations sent back unchanged in `assistant` turns are still accepted. Check the docs for the exact block shapes.
 - Regenerating an answer creates a new answer row; the old one and its citations stay for audit (`ai/audit-logging.md`).
 
 ### Advanced — adds
@@ -58,7 +58,7 @@
 export function AnswerSchema(SourceIds: [string, ...string[]]) {
   return z.object({
     Status: z.enum(["Answered", "NotFound"]),
-    Sentences: z.array(z.object({ Text: z.string().min(1).max(600), SourceIds: z.array(z.enum(SourceIds)).min(1).max(3), Quote: z.string().min(3).max(200) }).strict()).max(20),
+    Sentences: z.array(z.object({ Text: z.string().min(1).max(600), SourceIds: z.array(z.enum(SourceIds)).min(1).max(3), Quote: z.string().min(8).max(200) }).strict()).max(20),
   }).strict()
 }
 

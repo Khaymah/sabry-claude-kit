@@ -16,9 +16,9 @@
 
 ### Minimum — always, never cut
 
-- One tool per intent (`SearchOrders`, `GetOrder`, `CreateRefundDraft`), not one generic `Query(sql)` or `CallApi(path)`. Names use letters, digits and `_` only, are under 64 characters, and stay stable.
+- One tool per intent (`SearchOrders`, `GetOrder`, `CreateRefundDraft`), not one generic `Query(sql)` or `CallApi(path)`. Names match `^[a-zA-Z0-9_-]{1,128}$` (the API's rule at the time of writing; check the docs); we use PascalCase without hyphens, and names stay stable.
 - The description says what it does, **when to call it**, when not to, and what it returns, in 1–4 sentences; property descriptions give the format with an example (`"Order number as printed, e.g. ORD-2026-000123"`).
-- Input schema: `strict: true` on the definition, `additionalProperties: false` on every object, every property in `required`, optional values as `anyOf` with `{ "type": "null" }`, fixed choices as `enum`. The API does not enforce `minLength`, `maxLength`, `minimum` or `maximum`, so the matching Zod schema re-checks every bound on the server.
+- Input schema: `strict: true` on the definition, `additionalProperties: false` on every object, every property in `required`, optional values as `anyOf` with `{ "type": "null" }`, fixed choices as `enum`. Strict schemas reject `minLength`, `maxLength`, `minimum` and `maximum` with a `400` (structured-outputs limits; check the docs for your version), so leave them out of `input_schema`, state the bound in the description, and enforce it in the matching Zod schema on the server. The API also caps strict tools per request (20 at the time of writing) and union-typed (`anyOf`, nullable) parameters across them (16).
 - No `TenantId`, `UserId`, role, price or permission field in any schema; the registry injects them from the session (`ai/agent-loops.md`). A tool that needs "the current customer" reads it from the session.
 - Ids are never typed by the model from memory: a lookup tool returns candidate ids, the action tool takes one of them, and the server reloads it with the tenant filter; an unknown or foreign id is "not found", the same text either way (`security/idor-object-access.md`).
 - Results are small JSON: only the fields the model needs (no internal ids it does not use, no personal data the task does not need, `ai/pii-redaction.md`), lists capped (default 20 rows) with `Truncated` and a `Cursor`, text capped (default 8,000 characters).
@@ -32,7 +32,7 @@
 - A write tool dedupes inside a run by its business key (for example one open refund draft per order), not only by `ToolUseId`, because the model can issue the same action twice with two ids.
 - Tool definitions are sorted by name and built from constants so the prompt-cache prefix stays byte-identical (`ai/prompt-caching.md`).
 - Each tool has eval cases: should-call, should-not-call and wrong-argument inputs (`ai/evals.md`); a description change reruns them.
-- At most ~15 tools per feature; above that, split the feature or use tool search.
+- At most ~15 tools per feature (and within the API's strict-tool and union-parameter caps); above that, split the feature or use tool search.
 
 ### Advanced — adds
 
@@ -47,13 +47,13 @@
 | Model passes `TenantId` or `UserId` inside the arguments (without strict mode, or a hand-built call) | Zod `.strict()` rejects the unknown key → `is_error` "unexpected field"; the session values are the only ones used |
 | `GetOrder` with an order id from tenant B | Query filtered by the session tenant finds nothing → `is_error` "No order with that number"; logged as a probe |
 | Model invents `OrderId` `"12345"` never returned by a lookup | Schema requires a uuid → `is_error`; with a valid but unknown uuid → "not found"; the model is told to call `SearchOrders` first |
-| `SearchOrders` matches 40,000 rows | Returns 20 rows, `Truncated: true`, a `Cursor`; index `(TenantId, CreatedAt DESC)`; no full table in context |
+| `SearchOrders` matches 40,000 rows | Returns 20 rows, `Truncated: true`, a `Cursor`; index `(TenantId, CustomerId, CreatedAt DESC, Id DESC)` plus a trigram index on `SearchKey`; no full table in context |
 | Arabic name with hamza or tashkeel (`أحمد` vs `احمد`) or Arabic-Indic digits in a phone | `NameKeyV2` and `NormalizePhone` before the lookup; the match is found |
 | Amount `"1500.555"` or `1e3` | Pattern fails → `is_error` "Amount must have at most 2 decimals"; never rounded silently |
-| String argument of 50,000 characters | Zod `max(2000)` fails → `is_error`; nothing reaches the database |
+| String argument of 50,000 characters | Zod `max(200)` on `Query` fails → `is_error` "Query must be at most 200 characters"; nothing reaches the database |
 | Tool raises a database timeout | `is_error` "Search is slow right now, try a narrower filter"; error id logged; no SQL text in the result |
 | Twice / parallel: one assistant turn contains two `CreateRefundDraft` calls for the same order | Both run; the business key (`TenantId`, `OrderId`, `Status = 'Draft'`) unique index makes the second return the first draft; one draft exists |
-| Data at 100×: 60 tools for an "assistant for everything" | Split by feature, or tool search with deferred loading; the per-feature allowlist still applies |
+| Data at 100×: 60 tools for an "assistant for everything" | Over the strict-tool cap the request fails with `400`; split by feature (at most ~15), or tool search with deferred loading; the per-feature allowlist still applies |
 | The description is edited | Eval cases for that tool rerun; the cached prefix changes once, not per request |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -80,7 +80,7 @@ export const SearchOrdersTool = {
       additionalProperties: false,
       required: ["Query", "Status", "Cursor"],
       properties: {
-        Query: { type: "string", description: "What the customer typed, e.g. ORD-2026-000123 or a product name" },
+        Query: { type: "string", description: "What the customer typed, e.g. ORD-2026-000123 or a product name, at most 200 characters" },
         Status: { anyOf: [{ type: "string", enum: ["Pending", "Paid", "Shipped", "Cancelled"] }, { type: "null" }] },
         Cursor: { type: ["string", "null"], description: "Cursor from a previous result, or null" },
       },
@@ -117,7 +117,7 @@ Other stacks: the SDK tool helpers (`betaZodTool`, `@beta_tool`) generate the sc
 - **One `RunSql` or `HttpRequest` tool** → the model can do anything an attacker writes into a document → one narrow tool per intent.
 - **Returning the full row with internal columns** → token cost and personal data leaks → a mapped, minimal result.
 - **Throwing from a tool** → the run dies and the model cannot recover → `is_error` result.
-- **Trusting `strict: true` for bounds** → lengths and ranges are not enforced by the API → Zod on the server.
+- **Putting `maxLength` or `minimum` in a strict schema** → the request fails with `400`, or (non-strict) the bound is not guaranteed → bounds in the description and in Zod on the server.
 
 ## Related
 

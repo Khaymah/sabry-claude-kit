@@ -18,7 +18,7 @@
 
 - The source text is delimited data and the call has no tools; text inside it that looks like an instruction is translated, not obeyed (`ai/prompt-injection.md`).
 - Before the call, code replaces protected spans with numbered tokens (`⟦T1⟧`): numbers and amounts, order and invoice numbers, phones, emails, URLs, ICU placeholders (`{count}`), HTML tags and glossary "do not translate" terms. After the call, every token must appear exactly once and nothing else may look like a token; then the spans are put back from our map, so a price can never change.
-- The output's script is checked in code (`DetectScript` of `ai/arabic-text.md`): an Arabic target under 60% Arabic letters, or an English target with mostly Arabic letters, is a failed translation.
+- The output's script is checked in code (`AnswerMatchesLanguage` of `ai/arabic-text.md`) on the model's text while the tokens are still in it, so restored brand names or Arabic digits do not skew it: an Arabic target under 60% Arabic letters, or an English target over 40%, is a failed translation.
 - A failed check regenerates once with the problem named; still failing → no translation stored, the original stays shown.
 - Public content (product pages, website, emails to many customers) is saved as a draft and published only after a person with the content permission approves it (`backend/auth/rbac.md`).
 - Contracts and official documents get a "machine translation for reference; the original prevails" label on screen and in any export; the translation is never stored as the legal text.
@@ -35,7 +35,7 @@
 
 ### Advanced — adds
 
-- Catalogue backfills through the Message Batches API (`ai/batch-processing.md`), `custom_id` = entity, field and source hash; only rows whose hash has no approved translation are sent; a cost estimate runs against the budget first (`ai/cost-limits.md`).
+- Catalogue backfills through the Message Batches API (`ai/batch-processing.md`), `custom_id` = the queued draft row's id (the API allows at most 64 characters of letters, digits, `_` and `-`, so not the hash itself); only rows whose hash has no approved translation are sent; a cost estimate runs against the budget first (`ai/cost-limits.md`).
 - Translation memory: an approved translation of an identical source segment (same hash) is reused without a model call.
 - A sample of approved translations per language goes to reviewers; reviewer edit distance is tracked per prompt version (`ai/evals.md`).
 
@@ -61,34 +61,35 @@
 const Protect = /(https?:\/\/\S+|[\w.+-]+@[\w-]+\.[\w.]+|\{[A-Za-z]\w{0,30}\}|<\/?[a-z][^>]{0,200}>|[0-9٠-٩][0-9٠-٩.,٫٬-]*)/g
 
 export function Tokenise(Text: string, Terms: { Source: string; Target: string }[]) {
-  const Map = new Map<string, string>()
+  const Spans = new Map<string, string>()
   const ByTerm = new Map(Terms.map((T) => [T.Source, T.Target]))
   const TermAlternatives = [...ByTerm.keys()].sort((A, B) => B.length - A.length).map(EscapeRegExp)
   const Pattern = new RegExp([...TermAlternatives, Protect.source].join("|"), "g")
-  const Out = Text.replace(Pattern, (Span) => Add(Map, ByTerm.get(Span) ?? Span))
-  return { Out, Map }
+  const Out = Text.replace(Pattern, (Span) => Add(Spans, ByTerm.get(Span) ?? Span))
+  return { Out, Spans }
 }
 
-const Add = (Map: Map<string, string>, Value: string) => {
-  const Key = `⟦T${Map.size + 1}⟧`
-  Map.set(Key, Value)
+const Add = (Spans: Map<string, string>, Value: string) => {
+  const Key = `⟦T${Spans.size + 1}⟧`
+  Spans.set(Key, Value)
   return Key
 }
 
-export function Untokenise(Translated: string, Map: Map<string, string>) {
+export function Untokenise(Translated: string, Spans: Map<string, string>) {
   const Found = Translated.match(/⟦T\d{1,4}⟧/g) ?? []
-  const Ok = Found.length === Map.size && new Set(Found).size === Map.size && Found.every((K) => Map.has(K))
+  const Ok = Found.length === Spans.size && new Set(Found).size === Spans.size && Found.every((K) => Spans.has(K))
   if (!Ok) return null
-  return Translated.replace(/⟦T\d{1,4}⟧/g, (K) => Map.get(K)!)
+  return Translated.replace(/⟦T\d{1,4}⟧/g, (K) => Spans.get(K)!)
 }
 
 export async function TranslateField(Ctx: TAiCtx, Source: string, Target: "ar" | "en") {
   const Terms = await GlossaryFor(Ctx.TenantId, Source, Target)
-  const { Out, Map } = Tokenise(Source, Terms)
+  const { Out, Spans } = Tokenise(Source, Terms)
   for (let Attempt = 0; Attempt < 2; Attempt++) {
     const Res = await Llm.Complete({ TenantId: Ctx.TenantId, Feature: "Translate", System: TranslatePrompt(Target), User: `<source>${Out}</source>`, MaxTokens: 4_000 })
-    const Text = Untokenise(TextOf(Res), Map)
-    if (Text && AnswerMatchesLanguage(Text, Target === "ar" ? "ArabicScript" : "English")) return Text
+    const Raw = TextOf(Res)
+    const Text = AnswerMatchesLanguage(Raw, Target === "ar" ? "ArabicScript" : "English") ? Untokenise(Raw, Spans) : null
+    if (Text) return Text
   }
   return null
 }

@@ -185,3 +185,10 @@
 - (rv:perf2) OWNER: Ramadan quiet-hours window default (09:00-12:00 Cairo) in cron-batch-windows: confirm with the owner each year
 - (rv:perf2) OWNER: Egypt PDPL consent rules for marketing pixels (third-party-scripts): confirm with the owner's lawyer
 - (rv:perf2) OWNER: PCI DSS v4 script requirements on payment pages depend on the gateway integration: confirm with the provider or assessor
+- (rv:ai1) ai/llm-calls.md: adapter maps 400/401/404 to LLM_UNAVAILABLE; model-selection-routing now uses 500 LLM_REQUEST_REJECTED for a retired model id (as provider-fallback.md suggests): add that code to llm-calls.md and error-format.md (ai2 followup)
+- (rv:ai1) ai/agent-loops.md: AgentRuns definition should list ParentRunId, TaskKey, Feature, Result and statuses Queued/TimedOut/Skipped used by multi-agent-orchestration.md
+- (rv:ai1) backend/data/tags-labels.md: classification-tagging adds nullable Description and AutoApplyAt to Tags and an AppliedBy column on link tables: register there
+- (rv:ai1) backend/api/error-format.md: register SELF_REVIEW_FORBIDDEN (403), AI_ROUTE_MISSING
+- (rv:ai1) ai/rag.md: DocumentChunks needs SearchVector (generated from NameKeyV2(Content)), Context, PageFrom/PageTo, ChunkerVersion-in-hash columns used by hybrid-search-rerank.md and chunking.md
+- (rv:ai1) Any playbook using Message Batches custom_id should respect ^[a-zA-Z0-9_-]{1,64}$ (checked only my files)
+- (rv:ai1) OWNER: Default retention for voice audio (30 days) and whether voice notes need explicit consent text: confirm with the owner's lawyer (Law 151/2020)

@@ -69,15 +69,20 @@ const Numbers = (S: string) => (FoldDigits(S).match(/\d+(?:\.\d+)?/g) ?? []).map
 
 export function UnsupportedFacts(Answer: string, Inputs: string[], Allow: { Hosts: Set<string>; Phones: Set<string>; Emails: Set<string> }) {
   const Problems: { Kind: string; Value: string }[] = []
+  const Urls = Answer.match(UrlPattern) ?? []
+  const Emails = Answer.match(EmailPattern) ?? []
+  const Phones = FindPhones(Answer)
+  const Dates = FindDates(Answer)
+  const Plain = [...Urls, ...Emails, ...Phones, ...Dates.map((D) => D.Text)].reduce((S, V) => S.split(V).join(" "), Answer)
   const Known = new Set(Inputs.flatMap(Numbers))
-  for (const N of Numbers(Answer)) if (!Known.has(N)) Problems.push({ Kind: "Number", Value: N })
-  for (const U of Answer.match(UrlPattern) ?? []) {
+  for (const N of Numbers(Plain)) if (!Known.has(N)) Problems.push({ Kind: "Number", Value: N })
+  for (const U of Urls) {
     const Host = SafeHost(U)
     if (!Host || !Allow.Hosts.has(Host)) Problems.push({ Kind: "Url", Value: U })
   }
-  for (const E of Answer.match(EmailPattern) ?? []) if (!Allow.Emails.has(E.toLowerCase())) Problems.push({ Kind: "Email", Value: E })
-  for (const P of FindPhones(Answer)) if (!Allow.Phones.has(NormalizePhone(P))) Problems.push({ Kind: "Phone", Value: P })
-  for (const D of FindDates(Answer)) if (!WeekdayMatches(D)) Problems.push({ Kind: "Date", Value: D.Text })
+  for (const E of Emails) if (!Allow.Emails.has(E.toLowerCase())) Problems.push({ Kind: "Email", Value: E })
+  for (const P of Phones) if (!Allow.Phones.has(NormalizePhone(P))) Problems.push({ Kind: "Phone", Value: P })
+  for (const D of Dates) if (!WeekdayMatches(D) || !DateInInputs(D, Inputs)) Problems.push({ Kind: "Date", Value: D.Text })
   return Problems
 }
 
@@ -94,7 +99,7 @@ export async function GuardedAnswer(Ctx: TAiCtx, Req: TLlmRequest, Inputs: strin
 }
 ```
 
-`Inputs` are the exact tool results, chunks and user message of this call; `NormalizePhone` is from `domains/egypt/phone-numbers.md`, and the phone set in `Allow` is stored normalised. `FindDates` parses Arabic and English date formats and `WeekdayMatches` compares a written weekday with the computed one. `StripValues` removes flagged values with a "please confirm with us" note; features that cannot ship a partial answer hand off instead. This extends `UnknownNumbers` of `ai/arabic-text.md` from three-digit numbers to two-digit amounts and contact details.
+`Inputs` are the exact tool results, chunks and user message of this call; `NormalizePhone` is from `domains/egypt/phone-numbers.md`, and the phone set in `Allow` is stored normalised. URLs, emails, phones and dates are cut out of the text before the number check, so an allowlisted phone or a date's year is not flagged twice. `FindDates` parses Arabic and English date formats, `WeekdayMatches` compares a written weekday with the computed one, and `DateInInputs` requires the date to appear in the inputs or be resolved by code. `StripValues` removes flagged values with a "please confirm with us" note; features that cannot ship a partial answer hand off instead. This extends `UnknownNumbers` of `ai/arabic-text.md` from three-digit numbers to two-digit amounts and contact details.
 
 Other stacks: the same pure check functions after every call; guardrail libraries are fine for extra signals, not as the only check.
 

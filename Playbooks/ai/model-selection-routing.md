@@ -20,12 +20,12 @@
 - The client never chooses the model: a `model`, `effort` or `max_tokens` field in a request body is ignored by the schema (stripped), never passed through.
 - At startup, check every configured model id with the Models API (`models.retrieve`) and read its input and output limits from there; an unknown id fails the boot with a clear error instead of failing the first user call.
 - Start each feature on the smallest model that passes its eval set (`ai/evals.md`); "use the biggest model to be safe" is not a default. Current family: `claude-haiku-5-5` for classification, tagging, short extraction and routing; `claude-sonnet-5-5` for most user-facing writing and tool use; `claude-opus-5-5` for hard reasoning, long agent runs and work where a wrong answer is costly. Check prices before budgeting.
-- Depth is set with `output_config.effort` per route (`low` for classification and chat, `medium` or higher for reasoning-heavy routes); defaults differ by model, so set it explicitly. `temperature` and `budget_tokens` are rejected by current models: do not route on them.
+- Depth is set with `output_config.effort` per route (`low` for classification and chat, `medium` or higher for reasoning-heavy routes); defaults differ by model, so set it explicitly. `budget_tokens` and sampling parameters (`temperature`, `top_p`) are rejected or ignored by current models (check the docs for each model): do not route on them.
 - Every usage row records the model that actually answered and the route version (`ai/cost-limits.md`).
 
 ### Standard — adds
 
-- Route table in `SystemSettings` (`backend/data/system-settings-table.md`), validated by a Zod schema at load: `Feature`, `Model`, `Effort`, `MaxTokens`, `EscalateTo` (nullable), `PlanCap` (the largest model a plan may reach). A request reads one snapshot of the table at its start and uses it to the end.
+- Route table in `SystemSettings` (`backend/data/system-settings-table.md`), validated by a Zod schema at load: `Feature`, `Model`, `Effort`, `MaxTokens`, `EscalateTo` (nullable), `FallbackTo` (nullable, outage only: `ai/provider-fallback.md`). The largest model a tenant may reach is the plan's `MaxModelTier`, not a route field. A request reads one snapshot of the table at its start and uses it to the end.
 - Escalation is one step: small → `EscalateTo`, never a chain. Triggers are code signals: Zod failure after the one repair call, `Confidence` under the feature threshold, `stop_reason` `max_tokens` on a route that allows a larger output. The escalated call is a new request with the same input, not a mid-conversation model swap.
 - A conversation stays on one model: prompt caches are per model, so switching mid-conversation pays the full prefix again (`ai/prompt-caching.md`). A side task that needs another model runs as a separate call (`ai/multi-agent-orchestration.md`).
 - Plan caps: a tenant whose plan caps at the small model gets `EscalateTo` ignored and the result flagged `LowConfidence` instead; never a silent upgrade the tenant does not pay for.
@@ -44,7 +44,7 @@
 | Request body carries `"model": "claude-opus-5-5"` on a free-plan tenant | Field stripped by the route schema; the feature's configured route runs; no error, no upgrade |
 | Small model output fails Zod twice (first try and repair) | One escalated call on `EscalateTo`; still invalid after its own repair → `502 LLM_INVALID_OUTPUT`; at most four model calls in total, all metered |
 | Plan caps at the small model and the answer has `Confidence` 40 | No escalation; result returned with `LowConfidence: true` or sent to human review (`ai/human-review-queue.md`) |
-| A configured model id is retired by the provider | Startup check fails on deploy; in a running process the first `404` from the provider opens an alert, the route returns `503 LLM_UNAVAILABLE`, and the owner switches the route row; never a guessed replacement id |
+| A configured model id is retired by the provider | Startup check fails on deploy; in a running process the first `404` from the provider is a config error: no retry, no fallback, an alert, `500 LLM_REQUEST_REJECTED` (`ai/provider-fallback.md`), and the owner switches the route row; never a guessed replacement id |
 | Admin edits the route table while 200 requests are in flight | Each request keeps the snapshot it started with; new requests read the new version; usage rows carry both versions so the change is visible in reports |
 | Route row saved with `MaxTokens: 0` or an unknown `Effort` | Rejected by the schema on save with `400 VALIDATION_FAILED`; a bad row typed in SQL fails the reload and the previous snapshot stays |
 | Mid-conversation, the user switches the chat to "smart mode" | The next turn starts a new conversation segment on the larger model with a summary of the old one (`ai/context-window-management.md`); the old model's cache is not reused |
@@ -61,7 +61,7 @@ const Route = z.object({
   Effort: z.enum(["low", "medium", "high", "xhigh", "max"]),
   MaxTokens: z.number().int().min(16).max(64_000),
   EscalateTo: z.string().regex(/^[a-z0-9.-]{1,64}$/).nullable(),
-  PlanCap: z.enum(["Small", "Medium", "Large"]),
+  FallbackTo: z.string().regex(/^[a-z0-9.-]{1,64}$/).nullable(),
 }).strict()
 const Routes = z.array(Route).max(100)
 
@@ -86,7 +86,7 @@ export async function CompleteRouted<T extends z.ZodTypeAny>(Ctx: TAiCtx, Featur
 }
 ```
 
-`Llm.CompleteJson` is the adapter of `ai/llm-calls.md` with the model as its last argument; it passes `Effort` as `output_config: { effort }` and records the answering model and `R.Version` in the usage row. The escalated route gets its own first try and repair, so one request makes at most four model calls. Startup runs `await Sdk.models.retrieve(Id)` for every distinct `Model` and `EscalateTo` in the snapshot.
+`Llm.CompleteJson` is the adapter of `ai/llm-calls.md` with the model as its last argument; it passes `Effort` as `output_config: { effort }` and records the answering model and `R.Version` in the usage row. The escalated route gets its own first try and repair, so one request makes at most four model calls. Startup runs `await Sdk.models.retrieve(Id)` for every distinct `Model`, `EscalateTo` and `FallbackTo` in the snapshot.
 
 Other stacks: the same route table in whatever settings store the project has; LiteLLM-style gateways are fine as transport, the route decision and plan cap stay in our code.
 
