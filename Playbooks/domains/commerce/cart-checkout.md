@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- The cart never stores a price the checkout trusts. Client-sent prices, totals and discounts are ignored; checkout reads prices from the catalog, tenant-filtered.
+- The cart never stores a price the checkout trusts. Client-sent prices, totals and discounts are ignored; checkout reads prices from the catalog, tenant-filtered. `CartLines.PriceAtAddMinor` is a display snapshot only: the cart read marks a line `PriceChanged` when the catalog price differs, and the checkout reports old → new from it.
 - Checkout recomputes every line in one transaction and writes `Orders` and `OrderLines` there. Each line stores `UnitPriceMinor`, `Quantity`, `DiscountMinor`, `TaxMinor`, `Name` snapshot.
 - Stock is decremented by an atomic conditional `UPDATE` in that transaction (`backend/data/concurrency.md`).
 - Place-order takes an `Idempotency-Key`; the same key returns the first order, never a second one (`backend/reliability/idempotency.md`).
@@ -24,9 +24,9 @@
 
 ### Standard — adds
 
-- Checkout returns the repriced total; if it differs from the total the client showed (`ExpectedTotalMinor`), respond `409 PRICE_CHANGED` (defaults; keep the project's codes) with the new lines and create nothing. The client confirms and resubmits.
+- Checkout returns the repriced total; if it differs from the total the client showed (`ExpectedTotalMinor`), respond `409 PRICE_CHANGED` (defaults; keep the project's codes) with `Details: { Totals, Lines: [{ ProductId, OldUnitPriceMinor, NewUnitPriceMinor }] }` and create nothing. The client confirms and resubmits.
 - Unavailable lines (deleted, inactive, out of stock) are reported per line in one `409 CART_INVALID`; the checkout compares every cart line with its joined product (left join, never an inner join that drops rows silently); the order is never half-created.
-- Order stores `SubtotalMinor`, `DiscountMinor`, `ShippingMinor`, `TaxMinor`, `TotalMinor` with the sum `CHECK`, plus the coupon code and rule snapshot that applied.
+- Order stores `SubtotalMinor`, `DiscountMinor`, `ShippingMinor`, `ShippingTaxMinor` (shipping VAT, already inside `TaxMinor`; `domains/commerce/checkout-tax-shipping-totals.md`), `TaxMinor`, `TotalMinor` with the sum `CHECK`, plus the coupon code and rule snapshot that applied.
 - A guest cart merges into the user's cart on login by summing quantities per product, capped, then the guest cart is deleted.
 - Carts expire (default 30 days of inactivity); an expired cart read returns empty, not an error.
 
@@ -43,11 +43,12 @@
 | Product deleted or hidden while in a cart | Cart read marks the line `Unavailable`; checkout rejects with the line id |
 | Stock fell below the cart quantity | Per-line `OUT_OF_STOCK` with `Available`; the client may reduce the quantity and retry |
 | Coupon expired or limit reached between cart and checkout | Checkout recomputes without it and returns `409 PRICE_CHANGED` with the reason |
-| Same product added twice (two rows or two tabs) | One row per product (unique `(CartId, ProductId)`); add is `INSERT … ON CONFLICT DO UPDATE SET Quantity = Quantity + $n` |
+| Same product added twice (two rows or two tabs) | One row per product (unique `(TenantId, CartId, ProductId)`); add is `INSERT … ON CONFLICT DO UPDATE SET Quantity = Quantity + $n` |
 | Variant or size removed after add | Line is `Unavailable`; never silently swapped for another variant |
 | Checkout on a past order's cart id | Cart is closed (`Status = 'CheckedOut'`) in the same transaction; reuse → `409 CART_CLOSED` |
 | Cart total after VAT/shipping rounds differently than the line sum | Round per line, sum lines; the snapshot is the truth, never recomputed later |
-| Data at 100×: users with 5,000 abandoned carts | Cart read is by `UserId` index, lines capped (default 100 per cart); abandoned carts purged by a job in batches |
+| Data at 100×: 5M carts, 200 checkouts/s at a sale | Cart read by a partial index `(TenantId, UserId) WHERE "Status" = 'Open'`, lines by unique `(TenantId, CartId, ProductId)`, capped at 100 per cart; stock rows locked in `ProductId` order so parallel checkouts never deadlock; abandoned carts purged by a job in batches of 1,000 |
+| User posts another user's or tenant's `CartId` | `404 CART_NOT_FOUND`; nothing closed, no stock touched |
 | Twice / parallel: double click or two tabs on "Place order" | Same key: the second waits or returns the first order. Different keys on one cart: the first closes the cart with `UPDATE … WHERE Status = 'Open'`; the second matches no row → `409 CART_CLOSED` |
 | Old orders created before totals were snapshotted | Never recompute them from current prices; backfill from stored lines or mark `TotalsEstimated` |
 
@@ -59,8 +60,12 @@ export async function PlaceOrder(TenantId: string, UserId: string, CartId: strin
     const [Cart] = await Tx.update(Carts).set({ Status: "CheckedOut" })
       .where(and(eq(Carts.Id, CartId), eq(Carts.TenantId, TenantId), eq(Carts.UserId, UserId), eq(Carts.Status, "Open")))
       .returning()
-    if (!Cart) throw new AppError("CART_CLOSED", 409)
-    const Rows = await Tx.select({ ProductId: CartLines.ProductId, Quantity: CartLines.Quantity, Price: Products.PriceMinor, Name: Products.Name, IsActive: Products.IsActive })
+    if (!Cart) {
+      const [Mine] = await Tx.select({ Id: Carts.Id }).from(Carts)
+        .where(and(eq(Carts.Id, CartId), eq(Carts.TenantId, TenantId), eq(Carts.UserId, UserId)))
+      throw Mine ? new AppError("CART_CLOSED", 409) : new AppError("CART_NOT_FOUND", 404)
+    }
+    const Rows = await Tx.select({ ProductId: CartLines.ProductId, Quantity: CartLines.Quantity, Price: Products.PriceMinor, AddedPrice: CartLines.PriceAtAddMinor, Name: Products.Name, IsActive: Products.IsActive })
       .from(CartLines)
       .leftJoin(Products, and(eq(Products.Id, CartLines.ProductId), eq(Products.TenantId, TenantId)))
       .where(eq(CartLines.CartId, CartId))
@@ -68,11 +73,14 @@ export async function PlaceOrder(TenantId: string, UserId: string, CartId: strin
     if (Rows.length === 0) throw new AppError("CART_INVALID", 409)
     const Invalid = Rows.filter((R) => R.Price === null || !R.IsActive).map((R) => ({ ProductId: R.ProductId, Reason: "UNAVAILABLE" }))
     if (Invalid.length > 0) throw new AppError("CART_INVALID", 409, { Lines: Invalid })
-    const Lines = Rows.map((R) => ({ ProductId: R.ProductId, Quantity: R.Quantity, Price: R.Price!, Name: R.Name! }))
+    const Lines = Rows.map((R) => ({ ProductId: R.ProductId, Quantity: R.Quantity, Price: R.Price!, AddedPrice: R.AddedPrice, Name: R.Name! }))
     await ReserveStock(Tx, Lines.map((L) => ({ ProductId: L.ProductId, Quantity: L.Quantity })))
     const Subtotal = Lines.reduce((S, L) => S + L.Price * BigInt(L.Quantity), 0n)
     const Totals = ComputeTotals(Subtotal, Cart.CouponCode)
-    if (Totals.TotalMinor !== ExpectedTotalMinor) throw new AppError("PRICE_CHANGED", 409, { Totals })
+    if (Totals.TotalMinor !== ExpectedTotalMinor) {
+      const Changed = Lines.filter((L) => L.AddedPrice !== L.Price).map((L) => ({ ProductId: L.ProductId, OldUnitPriceMinor: String(L.AddedPrice), NewUnitPriceMinor: String(L.Price) }))
+      throw new AppError("PRICE_CHANGED", 409, { Totals, Lines: Changed })
+    }
     const [Order] = await Tx.insert(Orders).values({ TenantId, UserId, Status: "Pending", ...Totals }).returning()
     await Tx.insert(OrderLines).values(Lines.map((L) => ({ OrderId: Order.Id, ProductId: L.ProductId, Name: L.Name, UnitPriceMinor: L.Price, Quantity: L.Quantity })))
     return Order

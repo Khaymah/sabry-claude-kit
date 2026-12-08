@@ -1,0 +1,341 @@
+{
+ "files": [
+  {
+   "path": "domains/hospitality/room-inventory-rates.md",
+   "lines": 121,
+   "keywords": [
+    "hotel room inventory",
+    "room type availability",
+    "rate plan",
+    "stop sell",
+    "minimum stay",
+    "closed to arrival",
+    "bar rate",
+    "room nights",
+    "اسعار الغرف",
+    "الاوضه اتباعت مرتين",
+    "خطه اسعار الفندق",
+    "حد ادني للاقامه"
+   ],
+   "situation": "Hotel rooms per night by room type, rate plans and seasons, stop sell and minimum stay, a room sold twice"
+  },
+  {
+   "path": "domains/hospitality/reservations-folio.md",
+   "lines": 121,
+   "keywords": [
+    "hotel reservation",
+    "guest folio",
+    "folio window",
+    "room charge posting",
+    "city ledger",
+    "direct bill",
+    "reverse folio charge",
+    "فاتوره النزيل",
+    "حساب النزيل",
+    "حجز فندق",
+    "الشركه تدفع الاوضه"
+   ],
+   "situation": "Hotel reservations and the guest bill (folio): posting charges, company pays room and guest pays extras, correcting a wrong charge"
+  },
+  {
+   "path": "domains/hospitality/check-in-check-out.md",
+   "lines": 127,
+   "keywords": [
+    "hotel check-in",
+    "hotel check-out",
+    "room assignment",
+    "room move",
+    "early departure",
+    "pre-authorization hotel",
+    "key card",
+    "تسكين النزيل",
+    "تسجيل وصول",
+    "تسجيل مغادره",
+    "الاوضه اتسكنت مرتين",
+    "مغادره مبكره"
+   ],
+   "situation": "Front desk check-in, assigning room numbers, room not ready, check-out with an open balance, early departure"
+  },
+  {
+   "path": "domains/hospitality/housekeeping.md",
+   "lines": 122,
+   "keywords": [
+    "housekeeping",
+    "room status",
+    "dirty clean inspected",
+    "out of order room",
+    "room attendant",
+    "housekeeping tasks",
+    "هاوس كيبنج",
+    "حاله الغرف",
+    "الاوضه نضيفه",
+    "غرفه خارج الخدمه",
+    "تنظيف الغرف"
+   ],
+   "situation": "Housekeeping room status board, attendants on phones, inspection, out-of-order rooms, daily cleaning lists"
+  },
+  {
+   "path": "domains/hospitality/channel-manager-overbooking.md",
+   "lines": 107,
+   "keywords": [
+    "channel manager",
+    "booking.com",
+    "expedia",
+    "ota reservation",
+    "overbooking hotel",
+    "walk a guest",
+    "ari push",
+    "rate parity",
+    "اتحجزت من بوكينج",
+    "اوفر بوكينج",
+    "قنوات الحجز",
+    "الفندق كامل"
+   ],
+   "situation": "Selling rooms on Booking.com or Expedia through a channel manager, OTA bookings when the hotel is full, walking a guest"
+  },
+  {
+   "path": "domains/hospitality/night-audit.md",
+   "lines": 131,
+   "keywords": [
+    "night audit",
+    "business date",
+    "close day hotel",
+    "room and tax posting",
+    "no-show hotel",
+    "adr revpar",
+    "hotel daily report",
+    "الاوديت الليلي",
+    "قفل اليوم",
+    "تاريخ الفندق",
+    "تقرير الاشغال"
+   ],
+   "situation": "Night audit: the hotel date did not change, posting room charges nightly, no-shows, end-of-day occupancy and revenue reports"
+  },
+  {
+   "path": "domains/hospitality/group-bookings.md",
+   "lines": 119,
+   "keywords": [
+    "group block",
+    "rooming list",
+    "cutoff date",
+    "attrition",
+    "group pickup",
+    "master folio",
+    "conference rooms block",
+    "بلوك جروب",
+    "حجز جروب",
+    "روومنج ليست",
+    "مجموعات الفندق"
+   ],
+   "situation": "Group blocks for conferences, weddings or tour groups, rooming lists, cutoff release, attrition, master bill"
+  },
+  {
+   "path": "domains/hospitality/taxes-service-charge.md",
+   "lines": 110,
+   "keywords": [
+    "service charge 12%",
+    "hotel taxes",
+    "plus plus prices",
+    "city tax hotel",
+    "inclusive room rate",
+    "tax exempt guest",
+    "خدمه 12",
+    "الاسعار ++",
+    "ضرائب الفندق",
+    "ضريبه القيمه المضافه فندق",
+    "شامل الضرائب"
+   ],
+   "situation": "Hotel service charge and VAT on room and restaurant bills, \"++\" vs inclusive prices, a tax rate change from a date"
+  },
+  {
+   "path": "domains/hospitality/guest-registration-id.md",
+   "lines": 111,
+   "keywords": [
+    "guest registration",
+    "passport scan",
+    "mrz",
+    "guest id",
+    "police guest report",
+    "passport privacy",
+    "تسجيل النزلا",
+    "صوره الباسبور",
+    "جواز السفر",
+    "بيانات النزلا",
+    "كشف الشرطه"
+   ],
+   "situation": "Registering hotel guests' passports or national IDs, who may see them, the daily authority guest report, how long to keep scans"
+  },
+  {
+   "path": "domains/hospitality/room-charge-pos.md",
+   "lines": 112,
+   "keywords": [
+    "charge to room",
+    "room posting pos",
+    "outlet posting",
+    "late charges",
+    "credit limit folio",
+    "no post guest",
+    "fias interface",
+    "علي الاوضه",
+    "حساب الغرفه",
+    "تحميل علي الغرفه",
+    "مطعم الفندق"
+   ],
+   "situation": "Restaurant, bar or spa bill charged to the guest's room, room and name check, credit limit, charge after check-out"
+  },
+  {
+   "path": "domains/travel/tour-packages-departures.md",
+   "lines": 109,
+   "keywords": [
+    "tour package",
+    "departure date",
+    "trip seats",
+    "single supplement",
+    "child price",
+    "minimum pax",
+    "twin share",
+    "رحلات سياحيه",
+    "برنامج سياحي",
+    "الرحله كامله",
+    "حجز رحله",
+    "رحله شرم"
+   ],
+   "situation": "Selling tour packages with fixed departure dates, seats and rooms, prices by room occupancy and child age, deposits and minimum group size"
+  },
+  {
+   "path": "domains/travel/supplier-bookings.md",
+   "lines": 115,
+   "keywords": [
+    "supplier booking",
+    "on request",
+    "supplier confirmation number",
+    "travel voucher",
+    "bed bank",
+    "hotelbeds",
+    "supplier timeout",
+    "حجوزات الموردين",
+    "تاكيد الفندق",
+    "فاوتشر",
+    "حجز اون ريكويست"
+   ],
+   "situation": "Booking hotels, transfers and cruises with suppliers for a customer's trip, on request vs confirmed, supplier API timeouts, vouchers"
+  },
+  {
+   "path": "domains/travel/hajj-umrah-groups.md",
+   "lines": 107,
+   "keywords": [
+    "hajj",
+    "umrah",
+    "pilgrims",
+    "hajj quota",
+    "nusuk",
+    "mahram",
+    "umrah visa",
+    "makkah rooming",
+    "حج سياحي",
+    "عمره",
+    "المعتمرين",
+    "الحجاج",
+    "تاشيره العمره"
+   ],
+   "situation": "Hajj or Umrah programmes: quota, pilgrim files and passports, mahram and family rooming in Makkah and Madinah, visa status"
+  },
+  {
+   "path": "domains/travel/visa-documents.md",
+   "lines": 114,
+   "keywords": [
+    "visa application",
+    "schengen visa",
+    "embassy documents",
+    "vfs appointment",
+    "passport custody",
+    "visa refused",
+    "bank statement visa",
+    "استخراج تاشيره",
+    "ورق التاشيره",
+    "الباسبور في السفاره",
+    "فيزا"
+   ],
+   "situation": "Handling customers' visa applications: document checklist per embassy, appointments, tracking passports held by the agency, refusals"
+  },
+  {
+   "path": "domains/travel/agent-b2b-commission.md",
+   "lines": 107,
+   "keywords": [
+    "b2b travel agent",
+    "sub agent",
+    "agency credit limit",
+    "agent commission",
+    "net rates",
+    "commissionable rate",
+    "agent portal",
+    "وكلاء السياحه",
+    "عموله الوكيل",
+    "الحد الائتماني للوكيل",
+    "شركات السياحه b2b"
+   ],
+   "situation": "Partner travel agencies booking on credit with a limit, net or commissionable prices, commission earned after travel and reversed on cancel"
+  },
+  {
+   "path": "domains/travel/traveller-manifests.md",
+   "lines": 109,
+   "keywords": [
+    "passenger manifest",
+    "rooming list",
+    "name list airline",
+    "manifest version",
+    "bus manifest",
+    "manifest changes",
+    "مانيفست",
+    "كشف الاسماء",
+    "كشف الركاب",
+    "روومنج ليست الفندق"
+   ],
+   "situation": "Sending passenger lists and rooming lists to airlines, buses and hotels, last-minute changes, which fields each supplier sees"
+  },
+  {
+   "path": "domains/travel/allotments-pricing.md",
+   "lines": 107,
+   "keywords": [
+    "hotel allotment",
+    "release period",
+    "contract rates",
+    "stop sale",
+    "gala dinner supplement",
+    "markup",
+    "early booking offer",
+    "الوتمنت",
+    "كونتراكت الفندق",
+    "اسعار التعاقد",
+    "فتره الريليز"
+   ],
+   "situation": "Tour operator hotel allotments and contracts: release days, season net rates, child policy, gala dinners, markup, selling on request"
+  },
+  {
+   "path": "domains/travel/supplier-cancellation-penalties.md",
+   "lines": 102,
+   "keywords": [
+    "cancellation deadline",
+    "supplier penalty",
+    "free cancellation",
+    "non-refundable",
+    "option date",
+    "no-show penalty",
+    "cancellation policy hotel",
+    "غرامه الالغاء",
+    "الغاء مجاني",
+    "اخر ميعاد الغاء",
+    "غير قابل للاسترداد"
+   ],
+   "situation": "Supplier cancellation deadlines and penalties, \"free until 18:00 hotel time\", unpaid options to cancel in time, disputed penalty invoices"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian hotel tax stack (12% service on net, 14% VAT on net+service, any city/municipality tax) is written only as example dated rows to confirm with the accountant; whether VAT applies to the service charge was not verified.",
+  "Whether foreign guests must pay hotels in foreign currency, and whether Hajj fees must be paid in USD, is left as a dated rule to confirm, not asserted.",
+  "Authority guest-report format, deadline and channel, and ID retention periods, are left to the owner's lawyer; no legal fact asserted.",
+  "Hajj/Umrah requirements (passport months, meningitis vaccination, mahram rules, age limits) are dated rows confirmed per season with the Ministry of Tourism and the Saudi partner; current values not verified.",
+  "MinLOS convention (arrival-based vs stay-through) and OTA no-show/relocation deadlines vary by channel manager; left as property settings."
+ ]
+}

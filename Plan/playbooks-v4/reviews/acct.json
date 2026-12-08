@@ -1,0 +1,134 @@
+{
+ "changed": [
+  "domains/accounting/budgets.md",
+  "domains/accounting/cost-centres.md",
+  "domains/accounting/cash-flow-statement.md",
+  "domains/accounting/petty-cash.md",
+  "domains/accounting/cheques-post-dated.md",
+  "domains/accounting/prepayments-accruals.md",
+  "domains/accounting/intercompany.md",
+  "domains/accounting/consolidation.md",
+  "domains/accounting/opening-balances-migration.md",
+  "domains/accounting/year-end-closing.md",
+  "domains/accounting/recurring-journals.md",
+  "domains/accounting/expense-claims.md",
+  "domains/accounting/landed-cost.md",
+  "domains/accounting/deferred-revenue-recognition.md",
+  "domains/accounting/customer-statements.md",
+  "domains/accounting/payment-allocation.md",
+  "domains/accounting/supplier-advances.md",
+  "domains/accounting/vat-return-filing-egypt.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/accounting/cash-flow-statement.md",
+   "was": "FX-effect line promised but code left unrealised FX in operating; proof omitted FX effect; disposal gain removed from net profit",
+   "now": "Class CASE: Cash, AssetDisposal->Investing, FxRevaluation->FxEffect, P&L->Profit; NetProfit from all P&L, NonOperatingPnl adjustment; proof includes FxEffect; run on PG16 + drizzle, difference 0"
+  },
+  {
+   "file": "domains/accounting/budgets.md",
+   "was": "Actuals read AccountPeriodBalances including the YearClose entry, so December of a closed year showed zero; 403 APPROVER_IS_PREPARER; IsUniqueViolation undefined; non-submitted budget gave 404",
+   "now": "Actual subtracts YearClose lines (CTE, run on PG16); SELF_APPROVAL_FORBIDDEN; 23505 read from err.cause.code; 409 BUDGET_NOT_SUBMITTED"
+  },
+  {
+   "file": "domains/accounting/vat-return-filing-egypt.md",
+   "was": "unique (TenantId, PeriodStart) WHERE Status IN (Prepared, Filed) made amendments impossible; CHECK allowed payable and carried-forward both non-zero; settlement dated the (usually closed) period end; late documents outside the tax-date window",
+   "now": "separate Prepared/Filed partial unique indexes + version key, CHECK with at most one non-zero (run on PG16), settlement dated filing day, late-document rule, snapshot rows written at filing"
+  },
+  {
+   "file": "domains/accounting/customer-statements.md",
+   "was": "statement included ChequesReceivable lines, which cancel the customer's credit under OnReceipt",
+   "now": "Receivables role only; uncleared cheques listed as a section per policy"
+  },
+  {
+   "file": "domains/accounting/cheques-post-dated.md",
+   "was": "deposit never stored DepositBankAccountId, clearance read it as null; OnClearance required ChequesReceivable mapping; bounce after close said 'posted in first open period'; register naming differed from real-estate Cheques",
+   "now": "deposit validates and stores the bank account (404 for foreign), roles per policy, late bounce Cleared->Bounced, period-close wording, one-register mapping (Received=InHand, Number=ChequeNo, DueDate=MaturityDate)"
+  },
+  {
+   "file": "domains/accounting/petty-cash.md",
+   "was": "shortage posted to receivable left fund account below float forever; approver check after counter update with non-standard code; replenish UPDATE without TenantId",
+   "now": "Shortage voucher adds to SpentMinor so replenishment restores float, overage deposited; fund row locked, 403 SELF_APPROVAL_FORBIDDEN before increment; tenant filter"
+  },
+  {
+   "file": "domains/accounting/supplier-advances.md",
+   "was": "foreign advance or other supplier's bill returned 409 though edge rows promised 404",
+   "now": "existence check after failed conditional update: 404 ADVANCE_NOT_FOUND / BILL_NOT_FOUND vs 409"
+  },
+  {
+   "file": "domains/accounting/year-end-closing.md",
+   "was": "RetainedEarnings line tagged with the cost-centre sentinel; reopen reversal date unspecified",
+   "now": "UNASSIGNED mapped to NULL on lines, RE line NULL; reversal keeps SourceType YearClose dated year end; CIT row dated and to confirm"
+  },
+  {
+   "file": "domains/accounting/cost-centres.md",
+   "was": "Unassigned sentinel undefined (real row? FK?)",
+   "now": "nil-uuid summary key, no FK on summary, lines keep NULL; YearClose skips Required"
+  },
+  {
+   "file": "domains/accounting/payment-allocation.md",
+   "was": "A.Number - B.Number on string numbers",
+   "now": "numeric localeCompare; UPDATE FROM VALUES run with drizzle 0.45"
+  },
+  {
+   "file": "domains/accounting/intercompany.md",
+   "was": "status claimed after both postings, unchecked",
+   "now": "Draft->Posted claim first, 409 IC_STATE_CONFLICT"
+  },
+  {
+   "file": "domains/accounting/expense-claims.md",
+   "was": "status 'FinanceReview' undefined; duplicate-check columns missing; closed-period rule contradicted period-close",
+   "now": "Submitted; ReceiptFileHash/VendorKey columns; period-close wording"
+  },
+  {
+   "file": "domains/accounting/consolidation.md",
+   "was": "subtracted all YearClose lines",
+   "now": "only the reported year's closing entry; earlier years stay in RE"
+  },
+  {
+   "file": "domains/accounting/recurring-journals.md",
+   "was": "unique (TemplateId, OccurrenceDate)",
+   "now": "(TenantId, TemplateId, OccurrenceDate)"
+  },
+  {
+   "file": "domains/accounting/prepayments-accruals.md",
+   "was": "claim left Status Due; zero lines not filtered",
+   "now": "claim sets Posted; zero-amount lines dropped"
+  },
+  {
+   "file": "domains/accounting/deferred-revenue-recognition.md",
+   "was": "claimed lines stayed Due, breaking the DeferredRevenue = sum(Due) reconciliation",
+   "now": "claim sets Status Recognised"
+  },
+  {
+   "file": "domains/accounting/landed-cost.md",
+   "was": "all charge bills to clearing incl. expensed demurrage (clearing never zero); 'first open period' dating",
+   "now": "Expense types and customs VAT bypass clearing; dated the posting day"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55437): cash-flow query with 8 entry types (proof 0), budget vs actual with YearClose exclusion, CloseYear balance query, consolidation INSERT…SELECT with untyped params, opening sub-ledger FULL JOIN check, customer statement window query, amortisation claim with SKIP LOCKED (second claim empty), VAT return CHECK and partial unique indexes incl. filing an amendment",
+  "bun + drizzle-orm 0.45.0 + postgres.js: CashFlow function end to end, payment-allocation UPDATE FROM VALUES with sql.join",
+  "bun pure functions: DailySchedule (5,589.04 / 558.90), SpreadByWeights and equal spread (8,333.37 last), AllocateCharge (333.34 tie, 36,000/24,000), OccurrenceDate (31st anchor, leap Feb)",
+  "not run: ApproveBudget/PostIntercompany/MoveCheque/ApproveVoucher/ApplyAdvance/PostApprovedClaim/FileVatReturn end to end (depend on undefined shared helpers PostDocument/MappedAccounts)",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 OK"
+ ],
+ "outside": [
+  "domains/accounting/chart-of-accounts.md: define MappedAccounts(Tx, TenantId, Roles) once (reads AccountMappings with tenant filter, 422 ACCOUNT_MAPPING_MISSING) and register roles used by acct files: ChequesReceivable, ChequesUnderCollection, ChequesPayable, SupplierAdvances, EmployeeAdvances, EmployeeReimbursements, VatPayable, VatCredit, AccruedExpenses, DeferredRevenue, CogsVariance, BankCharges, SmallDifferences, HistoricalClearing, OpeningSuspense",
+  "domains/accounting/general-ledger.md: state multi-company inside one tenant (CompanyId on Accounts, FiscalPeriods, JournalEntries, AccountMappings) and define PostCompanyDocument / LockOpenCompanyPeriod there; note AccountPeriodBalances includes YearClose lines",
+  "domains/accounting/journal-entries.md: define CreateDraftEntry (Draft header+lines under the same unique source key, no number); note the YearClose reversal exception (dated year end, not first open period)",
+  "domains/accounting/period-close.md: define LockVatPeriod / the filed-VAT lock column (Advanced mentions it only in prose)",
+  "domains/accounting/trial-balance-reports.md: P&L and movement figures exclude YearClose and Opening entries; consumers of AccountPeriodBalances must subtract YearClose lines",
+  "domains/real-estate/payment-plans.md: name the column mapping to accounting ChequesReceived (Received=InHand, Number=ChequeNo, DueDate=MaturityDate) so both files describe one register",
+  "domains/inventory/stock-ledger.md: zero-quantity CostAdjustment used by landed-cost.md (already in followups, inv)",
+  "backend/api/error-format.md: new codes BUDGET_NOT_SUBMITTED, PETTY_CASH_FLOAT_BELOW_SPENT, IC_STATE_CONFLICT, BANK_ACCOUNT_NOT_FOUND, BILL_NOT_FOUND"
+ ],
+ "owner": [
+  "Accountant: corporate income tax 22.5% and legal reserve 5% until 50% of issued capital (dated rows)",
+  "Accountant: monthly VAT return due within the following month; input-VAT deductibility per category; VAT and withholding on supplier advances",
+  "Accountant: cheque policy default OnClearance vs OnReceipt (notes receivable on receipt)",
+  "Lawyer: presenting a post-dated cheque before its date (Egyptian Commercial Law treats cheques as payable on sight)",
+  "Owner: petty-cash receipt threshold 200.00 EGP, expense-claim window 90 days and receipt threshold 100.00 EGP, small-difference tolerance 5.00 EGP"
+ ],
+ "routes": []
+}

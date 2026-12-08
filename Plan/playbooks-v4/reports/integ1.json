@@ -1,0 +1,273 @@
+{
+ "files": [
+  {
+   "path": "integrations/shopify-sync.md",
+   "lines": 116,
+   "keywords": [
+    "shopify webhook hmac",
+    "x-shopify-webhook-id dedupe",
+    "shopify graphql throttle",
+    "shopify bulk operations",
+    "shopify inventory sync",
+    "shopify api version",
+    "ربط شوبيفاي",
+    "مزامنه المخزون مع شوبيفاي",
+    "طلبات شوبيفاي بتتكرر",
+    "ويب هوك شوبيفاي"
+   ],
+   "situation": "sync products, stock and orders with a Shopify store; webhooks verified and deduped, throttling, API versions"
+  },
+  {
+   "path": "integrations/woocommerce-sync.md",
+   "lines": 118,
+   "keywords": [
+    "woocommerce rest api",
+    "x-wc-webhook-signature",
+    "woocommerce webhook disabled",
+    "wp-cron webhooks",
+    "woocommerce batch endpoint",
+    "modified_after sync",
+    "ربط ووكومرس",
+    "متجر ووردبريس",
+    "طلبات ووكومرس مش بتوصل",
+    "مزامنه منتجات ووكومرس"
+   ],
+   "situation": "sync a WooCommerce/WordPress store: signed webhooks that silently get disabled, pagination, incremental pulls"
+  },
+  {
+   "path": "integrations/odoo-erp-sync.md",
+   "lines": 118,
+   "keywords": [
+    "odoo json-2 api",
+    "odoo api key expiry",
+    "odoo xml-rpc deprecated",
+    "odoo external id mapping",
+    "odoo invoice sync",
+    "odoo online custom plan",
+    "ربط اودو",
+    "مزامنه الفواتير مع اودو",
+    "اودو erp",
+    "تكامل مع اودو"
+   ],
+   "situation": "push orders/invoices and pull products from Odoo ERP; JSON-2 API, key expiry, unsigned automation webhooks"
+  },
+  {
+   "path": "integrations/stripe.md",
+   "lines": 110,
+   "keywords": [
+    "stripe-signature verification",
+    "stripe idempotency-key",
+    "stripe webhook retries",
+    "stripe rate limit 429",
+    "stripe paymentintent",
+    "stripe secret rotation",
+    "الدفع بسترايب",
+    "ويب هوك سترايب",
+    "دفع مكرر سترايب",
+    "ربط سترايب"
+   ],
+   "situation": "take payments with Stripe: webhook signature, idempotency keys, rate limits, event ordering, reconciliation"
+  },
+  {
+   "path": "integrations/paymob-specifics.md",
+   "lines": 115,
+   "keywords": [
+    "paymob intention api",
+    "paymob hmac sha512",
+    "paymob unified checkout",
+    "paymob transaction inquiry",
+    "paymob refund",
+    "paymob merchant_order_id",
+    "الدفع ببيموب",
+    "باي موب",
+    "ربط بوابه بيموب",
+    "فلوس اتخصمت والطلب متسجلش"
+   ],
+   "situation": "integrate Paymob: Intention API, HMAC callback check, inquiry for lost callbacks, refunds, regions"
+  },
+  {
+   "path": "integrations/kashier-paytabs-tap.md",
+   "lines": 101,
+   "keywords": [
+    "kashier order hash",
+    "x-kashier-signature",
+    "paytabs signature header",
+    "paytabs cart_id",
+    "tap hashstring",
+    "local payment gateway egypt",
+    "ربط كاشير",
+    "بوابه باي تابز",
+    "تاب للمدفوعات",
+    "بوابه دفع مصريه"
+   ],
+   "situation": "integrate Kashier, PayTabs or Tap gateways: their callback signatures, order ids and inquiry"
+  },
+  {
+   "path": "integrations/apple-google-pay.md",
+   "lines": 109,
+   "keywords": [
+    "apple pay merchant validation",
+    "apple pay domain verification",
+    "google pay tokenization",
+    "wallet payment via gateway",
+    "apple pay certificate renewal",
+    "express checkout button",
+    "الدفع بابل باي",
+    "جوجل باي",
+    "زرار ابل باي",
+    "الدفع بالموبايل والت"
+   ],
+   "situation": "add Apple Pay / Google Pay buttons through the gateway: domain verification, certificates, live-only testing"
+  },
+  {
+   "path": "integrations/bosta-shipping.md",
+   "lines": 115,
+   "keywords": [
+    "bosta api",
+    "bosta delivery creation",
+    "bosta webhook state",
+    "bosta cod collection",
+    "bosta tracking",
+    "bosta district list",
+    "ربط بوسطه",
+    "شحن بوسطه",
+    "حاله الشحنه بوسطه",
+    "تحصيل الكاش بوسطه"
+   ],
+   "situation": "create Bosta shipments, track states by webhook, reconcile COD collections"
+  },
+  {
+   "path": "integrations/aramex-dhl.md",
+   "lines": 109,
+   "keywords": [
+    "aramex shipping api",
+    "aramex haserrors notifications",
+    "mydhl api",
+    "dhl tracking api",
+    "international shipping label",
+    "shipment tracking polling",
+    "ربط ارامكس",
+    "شحن دي اتش ال",
+    "بوليصه شحن",
+    "تتبع شحنه دولي"
+   ],
+   "situation": "create Aramex or DHL shipments and labels, track them within tight API quotas"
+  },
+  {
+   "path": "integrations/sms-providers-egypt.md",
+   "lines": 105,
+   "keywords": [
+    "egyptian sms provider",
+    "sms gateway reply codes",
+    "arabic sms unicode",
+    "sms delivery report",
+    "sms sender name",
+    "sms balance alert",
+    "رسايل sms مصر",
+    "الرساله بتوصل علامات استفهام",
+    "اسم المرسل اترفض",
+    "رصيد الرسايل خلص"
+   ],
+   "situation": "wire an Egyptian SMS provider: 200-with-error replies, Arabic encoding, delivery reports, balance"
+  },
+  {
+   "path": "integrations/google-workspace-apis.md",
+   "lines": 104,
+   "keywords": [
+    "gmail api watch",
+    "gmail historyid sync",
+    "google drive watch channel",
+    "domain-wide delegation",
+    "oauth testing 7 days",
+    "google api quota 403",
+    "ربط جيميل",
+    "مزامنه جوجل درايف",
+    "السينك وقف بعد اسبوع",
+    "صلاحيات جوجل ورك سبيس"
+   ],
+   "situation": "read/send Gmail, watch Drive, sync a Google Workspace directory; push renewal, cursors, OAuth verification"
+  },
+  {
+   "path": "integrations/google-sheets-sync.md",
+   "lines": 103,
+   "keywords": [
+    "google sheets api import",
+    "sheets valueinputoption raw",
+    "sheets quota 429",
+    "sheet header mapping",
+    "two-way sheet sync",
+    "unformatted_value",
+    "استيراد من جوجل شيت",
+    "ربط الشيت بالسيستم",
+    "تصدير الطلبات لشيت",
+    "الاعمده اتغيرت والاستيراد باظ"
+   ],
+   "situation": "read prices/stock/leads from a Google Sheet or export to one, safely and within quotas"
+  },
+  {
+   "path": "integrations/zapier-make-webhooks.md",
+   "lines": 109,
+   "keywords": [
+    "zapier rest hooks",
+    "zapier integration app",
+    "make custom webhook",
+    "queue is full make",
+    "polling trigger dedupe",
+    "target url ssrf",
+    "ربط زابير",
+    "ميك اوتوميشن",
+    "الزاب عمل الطلب مرتين",
+    "ربط السيستم بزابير"
+   ],
+   "situation": "let clients connect the app to Zapier or Make: REST-hook subscriptions, idempotent actions, gone hooks"
+  },
+  {
+   "path": "integrations/slack-teams-notifications.md",
+   "lines": 106,
+   "keywords": [
+    "slack chat.postmessage",
+    "x-slack-signature",
+    "slack rate limit retry-after",
+    "teams workflows webhook",
+    "office 365 connector retired",
+    "slack approve button",
+    "اشعارات علي سلاك",
+    "رسايل علي تيمز",
+    "زرار موافقه في سلاك",
+    "الويب هوك بتاع تيمز وقف"
+   ],
+   "situation": "post orders/alerts/approvals to a team's Slack or Teams channel; pacing, interactive approvals, Teams connector retirement"
+  },
+  {
+   "path": "integrations/telegram-bots.md",
+   "lines": 100,
+   "keywords": [
+    "telegram bot webhook",
+    "x-telegram-bot-api-secret-token",
+    "telegram update_id dedupe",
+    "telegram start deep link",
+    "telegram 429 retry_after",
+    "bot blocked by user 403",
+    "بوت تليجرام",
+    "اشعارات علي تليجرام",
+    "ربط الحساب بالبوت",
+    "البوت مش بيستقبل رسايل"
+   ],
+   "situation": "send updates to customers or staff via a Telegram bot; secret-token webhook, /start linking, flood limits, blocked chats"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Aramex ClientInfo field names and endpoints: manual not reachable, written as check the manual",
+  "DHL Tracking API auth header name not confirmed",
+  "Bosta lookup by businessReference not confirmed",
+  "PayTabs IPN retry behaviour not confirmed",
+  "Zapier 410 Gone on target URLs and polling dedupe details hedged",
+  "Make webhook rate figure hedged",
+  "Shopify exact throttle error code not confirmed",
+  "Odoo XML-RPC/JSON-RPC removal version (22 / Online 21.1) may move",
+  "Paymob regional API hosts not confirmed",
+  "Egyptian SMS provider APIs not verifiable publicly; file is provider-agnostic",
+  "Teams connector retirement date and Workflows private-channel support should be rechecked"
+ ]
+}

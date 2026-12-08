@@ -1,6 +1,6 @@
 ---
 name: seo-content
-description: "Technical SEO and content in Arabic and English: crawl and index problems, metadata, structured data, hreflang, content briefs, landing page and article copy. Keywords - SEO, indexing, meta description, schema markup, sitemap, hreflang, keywords, content plan, landing page copy, article, سيو, محتوى, كلمات مفتاحية"
+description: "Technical SEO and content in Arabic and English: indexing, metadata, structured data, hreflang, content briefs, landing page and article copy. Keywords - SEO, sitemap, schema markup, keywords, landing page copy, سيو, محتوى"
 tools: Read, Grep, Glob, Write, Edit, WebSearch, WebFetch
 model: sonnet
 tier: balanced

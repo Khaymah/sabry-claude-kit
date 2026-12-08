@@ -49,7 +49,8 @@
 | Server, DB and CI run in different zones | Same results: only `timestamptz`, injected `Now`, explicit zones |
 | Old rows stored as local time in a `timestamp` column | Migrate with `AT TIME ZONE 'Africa/Cairo'` after confirming which zone wrote them, in a reviewed migration |
 | `CreatedAt` set by app clock on one server and `now()` default on another | Rows out of order by clock skew; one source per table, prefer the DB default for audit fields and the injected clock for business rules |
-| Data at 100×: per-day report over years of rows | Index `("TenantId", "CreatedAt")` and range filters on the raw column; wrapping the column in `AT TIME ZONE` in `WHERE` kills the index, so convert the bounds, group on the expression, or use a daily summary table |
+| `from=2026-02-31`, or a range of 10 years | `z.string().date()` rejects the impossible date with `400`; ranges of more than 366 days (inclusive, `From` to `To`) are `400 VALIDATION_FAILED` |
+| Data at 100×: per-day report over 5M orders a year | Index `("TenantId", "CreatedAt")` and range filters on the raw column; wrapping the column in `AT TIME ZONE` in `WHERE` kills the index, so convert the bounds, group on the expression, or use a daily summary table |
 | Twice / parallel: two jobs both compute "yesterday" at midnight | The window comes from one `Now` and the tenant zone; the job is idempotent per `(TenantId, Day)` (unique key), so the second run is a no-op |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,24 +67,27 @@ export function DayBounds(Day: string, Zone: string) {
 }
 
 export async function SalesPerDay(TenantId: string, From: string, To: string, Zone: string) {
+  const Days = (Date.parse(To) - Date.parse(From)) / 86_400_000
+  if (!(Days >= 0 && Days < 366)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "To", Code: "out_of_range", Params: { MaxDays: 366 } }])
   const { Start } = DayBounds(From, Zone)
   const { End } = DayBounds(To, Zone)
-  const Day = sql<string>`(${Orders.CreatedAt} AT TIME ZONE ${Zone})::date`
-  return db.select({ Day, TotalMinor: sum(Orders.TotalMinor) })
+  return db.select({ Day: sql<string>`(${Orders.CreatedAt} AT TIME ZONE ${Zone})::date`, TotalMinor: sum(Orders.TotalMinor) })
     .from(Orders)
     .where(and(eq(Orders.TenantId, TenantId), gte(Orders.CreatedAt, Start), lt(Orders.CreatedAt, End)))
-    .groupBy(Day)
-    .orderBy(Day)
+    .groupBy(sql`1`)
+    .orderBy(sql`1`)
 }
+
+export const LocalToday = (Zone: string, At: Date = SystemClock.Now()) => new Intl.DateTimeFormat("en-CA", { timeZone: Zone }).format(At)
 
 export const TenantTimeZoneSchema = z.string().refine((V) => Intl.supportedValuesOf("timeZone").includes(V))
 
 export const InstantSchema = z.string().datetime({ offset: true }).transform((V) => new Date(V))
 
-export const DateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+export const DateOnlySchema = z.string().date()
 ```
 
-Services take `Clock: TClock` and call `Clock.Now()` once per operation; tests pass `{ Now: () => new Date("2026-03-31T21:30:00Z") }`.
+Services take `Clock: TClock` and call `Clock.Now()` once per operation; tests pass `{ Now: () => new Date("2026-03-31T21:30:00Z") }`. `SalesPerDay` groups by ordinal `1`: the same parameterised expression written again in `GROUP BY` is a second parameter to PostgreSQL and fails with `42803`. `LocalToday(Zone, Clock.Now())` is the tenant's "today" as `YYYY-MM-DD`; every module imports it from here.
 
 Other stacks: Laravel stores UTC with `config('app.timezone') = 'UTC'` and converts with Carbon `->setTimezone($tenant)`; Python uses `zoneinfo` and aware datetimes only.
 
@@ -102,6 +106,7 @@ Other stacks: Laravel stores UTC with `config('app.timezone') = 'UTC'` and conve
 - **`now()` in SQL and `new Date()` in the app compared in one rule** → skew flips edge cases → one clock source per operation.
 - **Hardcoding `+02:00` for Egypt** → one hour off in summer → IANA zone.
 - **Wrapping the indexed column in `AT TIME ZONE` in `WHERE`** → full scan → convert the bounds instead.
+- **The same `sql` expression with a `${Zone}` parameter in `SELECT` and `GROUP BY`** → `42803` (two parameters) → group by ordinal or a subquery.
 
 ## Related
 

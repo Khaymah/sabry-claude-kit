@@ -1,0 +1,288 @@
+{
+ "files": [
+  {
+   "path": "frontend/admin-crud-scaffold.md",
+   "lines": 118,
+   "keywords": [
+    "admin crud screens",
+    "crud pages",
+    "back office admin",
+    "list add edit delete",
+    "generic crud component",
+    "edit conflict two admins",
+    "archive instead of delete",
+    "resource admin pages",
+    "لوحه تحكم ادمن",
+    "صفحات اضافه وتعديل وحذف",
+    "شاشات الادمن",
+    "crud للجداول"
+   ],
+   "situation": "Admin screens for a table: list, add, edit, delete, archive, two admins editing the same record, a twentieth resource like the first"
+  },
+  {
+   "path": "frontend/shared-api-types.md",
+   "lines": 135,
+   "keywords": [
+    "shared api types",
+    "typed api client",
+    "contracts package types",
+    "parse api response zod",
+    "unknown enum value client",
+    "bigint money json string",
+    "apifetch apierror",
+    "contract mismatch",
+    "frontend types from backend",
+    "تايبس مشتركه بين الفرونت والباك",
+    "الفرونت بيقع لما الباك يضيف status"
+   ],
+   "situation": "The frontend needs typed API calls from the shared contracts: one fetch helper, runtime parsing, money and dates on the wire, new enum values"
+  },
+  {
+   "path": "frontend/env-config-client.md",
+   "lines": 127,
+   "keywords": [
+    "next_public env",
+    "process.env undefined in browser",
+    "runtime config next.js",
+    "build once deploy staging production",
+    "public config provider",
+    "secret in client bundle",
+    "next.config env leak",
+    "maps api key restriction",
+    "متغيرات البيئه في المتصفح",
+    "الكونفيج بيتغير من غير build"
+   ],
+   "situation": "A value the browser needs differs per environment: API URL, public keys, DSN; NEXT_PUBLIC frozen at build; one build for staging and production"
+  },
+  {
+   "path": "frontend/websocket-client.md",
+   "lines": 160,
+   "keywords": [
+    "websocket client reconnect",
+    "socket reconnect backoff jitter",
+    "close code 1008 1012 4401",
+    "pending edits ack",
+    "clientmessageid resend",
+    "collaborative editor socket",
+    "socket half open",
+    "ws keeps reconnecting",
+    "السوكت بيفصل",
+    "الويب سوكت بيعمل reconnect كتير"
+   ],
+   "situation": "The browser side of a WebSocket: reconnect policy, close codes, pending edits with acks, catch-up after reconnect, deploy restarts"
+  },
+  {
+   "path": "frontend/locale-routing.md",
+   "lines": 118,
+   "keywords": [
+    "locale in url",
+    "/ar /en routing",
+    "[locale] segment next.js",
+    "language switcher same page",
+    "accept-language redirect",
+    "307 locale redirect",
+    "translated slugs",
+    "next-intl middleware",
+    "روابط عربي وانجليزي",
+    "تغيير اللغه يرجعني للرئيسيه",
+    "مسار اللغه في الرابط"
+   ],
+   "situation": "Arabic and English URLs (/ar, /en): first-visit redirect, language switcher to the same page, unknown locale, app pages behind login"
+  },
+  {
+   "path": "frontend/arabic-typography-fonts.md",
+   "lines": 120,
+   "keywords": [
+    "arabic typography",
+    "arabic line height",
+    "tashkeel clipped",
+    "letter spacing arabic",
+    "arabic italic bold",
+    "font-synthesis",
+    "tabular numbers arabic",
+    "text justify arabic",
+    "مسافات السطور العربي",
+    "التشكيل بيتقص",
+    "الخط العربي شكله وحش",
+    "النقط بتتقص"
+   ],
+   "situation": "Arabic text looks wrong: cut dots and tashkeel, letter spacing, fake bold, italic, sizes next to English, justified gaps, misaligned numbers"
+  },
+  {
+   "path": "frontend/arabic-latin-numerals.md",
+   "lines": 103,
+   "keywords": [
+    "arabic indic digits",
+    "latin digits arabic ui",
+    "ar-eg-u-nu-latn",
+    "normalize arabic numbers",
+    "persian digits",
+    "number nan arabic",
+    "duplicate phone arabic digits",
+    "digits policy tenant",
+    "ارقام عربي ولا انجليزي",
+    "الارقام الهنديه",
+    "البحث بالارقام العربي مش شغال"
+   ],
+   "situation": "Arabic-Indic or Latin digits: one policy per tenant, identifiers in ASCII, normalising typed and pasted digits on client and server"
+  },
+  {
+   "path": "frontend/landing-pages.md",
+   "lines": 110,
+   "keywords": [
+    "landing page",
+    "campaign page",
+    "lead form",
+    "utm attribution",
+    "whatsapp button",
+    "facebook ads landing",
+    "pixel lead event",
+    "a/b test headline",
+    "lead form bots",
+    "صفحه هبوط",
+    "لاندينج بيدج",
+    "فورم سيب رقمك",
+    "حمله اعلانيه"
+   ],
+   "situation": "A campaign landing page: fast on mobile, lead form safe from bots, UTM attribution to the lead, WhatsApp button, pixel events after consent"
+  },
+  {
+   "path": "frontend/cookie-consent-ui.md",
+   "lines": 131,
+   "keywords": [
+    "cookie banner",
+    "cookie consent",
+    "accept reject cookies",
+    "consent before pixel",
+    "withdraw consent",
+    "consent records",
+    "gdpr cookie",
+    "global privacy control",
+    "بانر الكوكيز",
+    "موافقه الكوكيز",
+    "قانون حمايه البيانات كوكيز"
+   ],
+   "situation": "A cookie consent banner: nothing loads before the choice, equal accept and reject, recorded consent, settings link to withdraw"
+  },
+  {
+   "path": "frontend/pdf-viewer.md",
+   "lines": 148,
+   "keywords": [
+    "pdf viewer",
+    "pdf reader",
+    "react-pdf long document",
+    "pdf.js cmaps arabic",
+    "search in pdf",
+    "pdf password",
+    "pdf page deep link",
+    "pdf crashes iphone",
+    "عارض pdf",
+    "قراءه كراسه الشروط",
+    "البحث جوه ملف pdf",
+    "pdf العربي مش ظاهر"
+   ],
+   "situation": "Reading a long PDF inside the app: windowed pages, Arabic text and search, zoom on phones, page links, password PDFs"
+  },
+  {
+   "path": "frontend/signature-pad.md",
+   "lines": 132,
+   "keywords": [
+    "signature pad",
+    "draw signature",
+    "sign here canvas",
+    "e-signature contract",
+    "signature_pad",
+    "customer signature delivery",
+    "signature rotate lost",
+    "typed signature alternative",
+    "توقيع العميل",
+    "توقيع بالصباع",
+    "امضاء علي الشاشه",
+    "توقيع العقد اونلاين"
+   ],
+   "situation": "A sign-here pad: customer signs a contract, delivery or consent; bound to the exact document version; rotation, empty signatures, legal status"
+  },
+  {
+   "path": "frontend/barcode-camera-scan-web.md",
+   "lines": 131,
+   "keywords": [
+    "barcode scanner web",
+    "scan barcode camera",
+    "qr scanner browser",
+    "zxing",
+    "usb barcode scanner input",
+    "scanner types arabic",
+    "camera stays on",
+    "duplicate scans",
+    "سكانر باركود",
+    "قراءه الباركود بالكاميرا",
+    "قراءه qr من الموقع",
+    "الاسكانر بيكتب عربي"
+   ],
+   "situation": "Scanning barcodes or QR from a web page: hardware scanner field, phone camera, Arabic keyboard layout, duplicates, untrusted QR content"
+  },
+  {
+   "path": "frontend/multi-tab-sync.md",
+   "lines": 128,
+   "keywords": [
+    "multiple tabs sync",
+    "broadcastchannel",
+    "web locks leader tab",
+    "other tab shows old data",
+    "one connection per browser",
+    "cross tab invalidation",
+    "storage event",
+    "tabs out of sync",
+    "التابات مش متزامنه",
+    "فاتح البرنامج في كذا تاب"
+   ],
+   "situation": "The app open in several tabs: a save in one shows in the others, one live connection per browser, logout and company switch everywhere"
+  },
+  {
+   "path": "frontend/session-expiry-ui.md",
+   "lines": 131,
+   "keywords": [
+    "session timeout warning",
+    "idle timeout",
+    "session expired lost form",
+    "stay signed in",
+    "countdown dialog",
+    "keep alive session",
+    "auto logout inactivity",
+    "timing adjustable wcag",
+    "السيشن بتخلص",
+    "تسجيل خروج تلقائي",
+    "خرجني وانا بكتب"
+   ],
+   "situation": "Idle or absolute session limits: warning countdown, stay signed in across tabs, background polling not extending, keeping typed input after expiry"
+  },
+  {
+   "path": "frontend/copy-share-links.md",
+   "lines": 135,
+   "keywords": [
+    "copy link button",
+    "share link",
+    "navigator.share",
+    "clipboard copy safari",
+    "whatsapp share link",
+    "public share token",
+    "copy order number",
+    "link preview private data",
+    "نسخ الرابط",
+    "مشاركه الرابط علي الواتس",
+    "زرار نسخ"
+   ],
+   "situation": "Copy link and share buttons: clean URLs without tokens, links that grant nothing, external share tokens, clipboard on iPhone, copying raw values"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "pdf-viewer overlaps frontend/file-previewers.md (which already covers PDF previews and the security floor); written narrowed to the full long-document reader, linking file-previewers for security.",
+  "session-expiry-ui and multi-tab-sync deepen parts of frontend/auth-ui.md (idle warning, cross-tab logout); they define a default /api/session + keep-alive contract and X-Background header because no backend playbook defines an idle timeout.",
+  "arabic-typography-fonts narrowed to typography only; loading/subsetting stays in quality/performance/font-loading.md. Arabic minimum sizes and line heights (16px body, 1.75) are opinionated defaults.",
+  "signature-pad cites Egypt e-signature Law 15 of 2004 as tied to certified signatures from licensed providers; written as 'owner's lawyer decides', not a fixed fact.",
+  "cookie-consent-ui treats Sec-GPC as reject-marketing by default and says to confirm with the lawyer.",
+  "pdfjs-dist 6.x has no isEvalSupported option (eval path removed) while file-previewers.md tells to pass it; pdf-viewer says 4.x/5.x pass it, 6.x does not have it. file-previewers may want the same note.",
+  "forms.md ApiError uses Error.Fields (Path/Message) while shared-api-types defines ApiError.Details per backend/api/error-format.md; worth aligning forms.md."
+ ]
+}

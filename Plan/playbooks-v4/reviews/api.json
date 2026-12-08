@@ -1,0 +1,106 @@
+{
+ "changed": [
+  "backend/api/graphql-api.md",
+  "backend/api/openapi-docs.md",
+  "backend/api/api-deprecation-sunset.md",
+  "backend/api/delta-sync-endpoints.md",
+  "backend/api/batch-endpoints.md",
+  "backend/api/field-selection-expand.md",
+  "backend/api/search-endpoints.md",
+  "backend/api/autocomplete-lookups.md",
+  "backend/api/public-vs-internal-api.md",
+  "backend/api/bff-aggregation.md",
+  "backend/api/websockets.md",
+  "backend/api/signed-requests-hmac-clients.md",
+  "backend/api/rpc-style-actions.md",
+  "backend/api/enum-status-evolution.md"
+ ],
+ "fixes": [
+  {
+   "file": "backend/api/graphql-api.md",
+   "was": "maskedErrors: true with Yoga's default logger, which prints the raw error message (Drizzle SQL + bound values); masked error said to carry the request id; CSRF rule said every request needs the header; NOT_FOUND code",
+   "now": "logging off + maskError wrapper that logs cause.code and path only (tested on yoga 6 / armor 3); request id is the x-request-id header; CSRF plugin covers form/text bodies (403), CORS covers JSON; ORDER_NOT_FOUND"
+  },
+  {
+   "file": "backend/api/api-deprecation-sunset.md",
+   "was": "usage key (Route, ClientKey, Day) ignored TenantId, so app:ios:3.2 usage of tenant B was booked to tenant A (B never notified); failed flush lost counts; unbounded multi-row insert",
+   "now": "unique (Route, ClientKey, Day, TenantId) NULLS NOT DISTINCT, counts merged back on failure, 1,000-row chunks; run on PG16"
+  },
+  {
+   "file": "backend/api/delta-sync-endpoints.md",
+   "was": "empty page returned the old cursor with its old At, so a consumer polling a quiet tenant got 410 RESYNC_REQUIRED after 30 days",
+   "now": "every page (empty too) re-issues the position with a fresh At; tombstones purged one day after retention; new edge row"
+  },
+  {
+   "file": "backend/api/batch-endpoints.md",
+   "was": "EnqueueMany called with {Topic, AggregateId, Payload} (not the TJob shape); overlapping batches in different orders could deadlock",
+   "now": "EnqueueMany(Tx, TenantId, [{ Name, Data }]); items sorted by ExternalId before the upsert; Twice/parallel row updated"
+  },
+  {
+   "file": "backend/api/autocomplete-lookups.md",
+   "was": "prefix index text_pattern_ops claimed to serve ORDER BY ... LIMIT 10; under a non-C collation it sorts all prefix matches (EXPLAIN on PG16 ICU ar)",
+   "now": "index (TenantId, SearchText COLLATE \"C\"), LIKE and ORDER BY use COLLATE \"C\"; plan verified as index scan stopping at LIMIT, also for a generic prepared plan"
+  },
+  {
+   "file": "backend/api/rpc-style-actions.md",
+   "was": "own guarded UPDATE + InvoiceHistory table (second design next to state-machines' Transition/StatusHistory); Enqueue called with a wrong argument shape",
+   "now": "calls Transition() and StatusHistory from backend/workflows/state-machines.md; EnqueueMany with Name/Data/DedupeKey only when Changed"
+  },
+  {
+   "file": "backend/api/websockets.md",
+   "was": "an error thrown by ApplyEdit inside onMessage was an unhandled rejection (reproduced on Bun 1.4.4 + Hono 4.13); generic NOT_FOUND",
+   "now": "edit wrapped, Error reply with code and ClientMessageId, log carries DB code only; DOCUMENT_NOT_FOUND; new edge row"
+  },
+  {
+   "file": "backend/api/bff-aggregation.md",
+   "was": "Log.warn({ Err: E }) logged the raw error; 57014 mapped to PART_FAILED; verify asked for a 300-connection pool",
+   "now": "logs Code and DbCode only via PgCode; 57014 -> PART_TIMEOUT; verify: at most 3 connections per request, the rest wait"
+  },
+  {
+   "file": "backend/api/search-endpoints.md",
+   "was": "exact phone match returned 'the single hit' though contact phones are not unique (phone-numbers.md)",
+   "now": "exact patterns return all hits of the first matching pattern (up to 5 + More)"
+  },
+  {
+   "file": "backend/api/field-selection-expand.md",
+   "was": "default projection dropped permission-gated fields even for holders (contradicting 'response unchanged'); Fields over 2,000 chars silently truncated",
+   "now": "default includes gated fields the caller holds; >2,000 chars is 400; ParseFields run in bun"
+  },
+  {
+   "file": "backend/api/signed-requests-hmac-clients.md",
+   "was": "nonces purged at 10 min, the exact edge of the 600 s acceptance span; 'raw query exactly as received' though new URL normalises",
+   "now": "purge after 15 min (systemd timer or pg-boss); clients sign the percent-encoded form, normalisation stated (tested)"
+  },
+  {
+   "file": "backend/api/openapi-docs.md",
+   "was": "public handler ListPublicOrders(query) had no tenant",
+   "now": "tenant from the key's Principal; zod-openapi example run (getOpenAPI31Document, securitySchemes)"
+  },
+  {
+   "file": "backend/api/public-vs-internal-api.md",
+   "was": "Data at 100x row had no numbers",
+   "now": "RateLimit.PublicKey 600/min per key, 429 RATE_LIMITED + Retry-After, keyset pages of 100 on (TenantId, CreatedAt, Id)"
+  },
+  {
+   "file": "backend/api/enum-status-evolution.md",
+   "was": "two migrations assumed to run separately; NOT VALID edge row missed that updates of old violating rows fail",
+   "now": "separate migration runs (Drizzle migrator uses one transaction); 23514 on updates of old rows stated; run on PG16"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private socket, port 55791): delta-sync trigger + EXPLAIN (index range scan, no sort) + two-connection late-commit race in both orders; DeprecatedUsage upsert with NULLS NOT DISTINCT, parallel flush, 2,500-row chunked flush; batch upsert ON CONFLICT ... IS DISTINCT FROM RETURNING; SET LOCAL statement_timeout via Drizzle 0.45 (57014 on cause.code); prefix lookup plans under ICU 'ar' collation (text_pattern_ops vs COLLATE C, prepared generic plan); CHECK NOT VALID / VALIDATE / update of violating row",
+  "bun 1.4.4: graphql-yoga 6.1 + graphql-armor 3.2 (depth/cost, aliases, introspection, suggestions, masking, batching 400, GET mutation 405, CSRF 403 for form/text bodies, x-request-id), maskError wrapper; @hono/zod-openapi document build; Hono 4.13 deprecation middleware with routePath(c,-1) and onError; Hono body cache after arrayBuffer + bodyLimit 413; new URL normalisation; Bun WebSocket origin 403, 1009 over maxPayloadLength, unhandled rejection in onMessage; hono/accepts exact-tag behaviour; Intl decimal-string currency formatting; ParseFields",
+  "Not run: Transition() of state-machines (read only), Ed25519 verify, Yjs, Nginx config"
+ ],
+ "outside": [
+  "backend/workflows/state-machines.md: Transition() throws generic 404 NOT_FOUND; error-format.md wants <ENTITY>_NOT_FOUND (rpc-style-actions rows now say only '404, same body as a random id')",
+  "backend/api/versioning.md: Deprecation: true (already in followups)",
+  "backend/data/i18n-content.md: ResolveLocale ignores q-values (already in followups)",
+  "mobile/offline-sync.md: ChangeSeq-only cursor (already in followups)",
+  "Stacks/GraphQL.md: DataLoader batch query without tenant filter, and any Yoga setup there should not rely on the default logger (it prints raw error messages)",
+  "quality/TRAPS.md candidates: GraphQL Yoga default logger prints raw resolver error messages (Drizzle SQL+params); an exception thrown in a Bun/Hono WebSocket onMessage is an unhandled rejection; text_pattern_ops index does not serve ORDER BY under a non-C collation (use COLLATE \"C\" btree)",
+  "backend/data/search.md: if it relies on text_pattern_ops for ordered prefix queries, same collation issue"
+ ],
+ "owner": [],
+ "routes": []
+}

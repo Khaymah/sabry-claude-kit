@@ -1,0 +1,131 @@
+{
+ "changed": [
+  "devops/break-glass-access.md",
+  "devops/bun-production.md",
+  "devops/client-cloud-aws-basics.md",
+  "devops/cron-heartbeat-monitoring.md",
+  "devops/docker-when-client-asks.md",
+  "devops/env-config-management.md",
+  "devops/go-live-cutover.md",
+  "devops/hosting-cost-control.md",
+  "devops/local-disk-file-storage.md",
+  "devops/new-server-checklist.md",
+  "devops/nextjs-self-hosting.md",
+  "devops/postgres-pitr.md",
+  "devops/postgres-replication-failover.md",
+  "devops/provider-migration.md",
+  "devops/static-site-hosting.md"
+ ],
+ "fixes": [
+  {
+   "file": "devops/postgres-replication-failover.md",
+   "was": "report cancellations fixed by 'set max_standby_streaming_delay = 30s' (that is the default)",
+   "now": "raise to a bounded 5min, never -1; hot_standby_feedback stays off"
+  },
+  {
+   "file": "devops/postgres-replication-failover.md",
+   "was": "rebuild after a lost slot with pg_basebackup -C -S",
+   "now": "drop the lost slot first; -C fails with 'already exists' (ran it)"
+  },
+  {
+   "file": "devops/postgres-replication-failover.md",
+   "was": "nmap shows closed",
+   "now": "filtered or closed, never open (ufw drops)"
+  },
+  {
+   "file": "devops/postgres-pitr.md",
+   "was": "target before oldest full: 'restore refuses'; window '4 weeks'",
+   "now": "no backup set ends before target, PostgreSQL refuses a stop point before consistency; window is 3-4 weeks, tell client 3"
+  },
+  {
+   "file": "devops/postgres-pitr.md",
+   "was": "parallel backup: timer flock prints already running (no flock shown)",
+   "now": "pgBackRest per-stanza backup lock makes the second exit non-zero, nothing touched"
+  },
+  {
+   "file": "devops/cron-heartbeat-monitoring.md",
+   "was": "TimeoutStartSec kill sends the /<code> ping",
+   "now": "systemd kills the whole unit incl. wrapper: no exit-code ping, grace + OnFailure alert; OnFailure added to unit; worker check grace stated"
+  },
+  {
+   "file": "devops/hosting-cost-control.md",
+   "was": "price change rows double-count the change month; Twice row named an invoice table not in the example; cross-client row filtered by a URL ClientId",
+   "now": "price changes start on the 1st (EffectiveTo exclusive), CHECK To>From, HostingRebills table with unique (ClientId, Month, Currency) + onConflictDoNothing RecordRebills; ClientId from session"
+  },
+  {
+   "file": "devops/provider-migration.md",
+   "was": "Maintenance key 'Maintenance' and channel 'SystemSettings'; LSN equality loop could spin forever; old app stayed up so allow-listed webhooks wrote to the old DB after the LSN snapshot (lost); smoke test on /health (no DB)",
+   "now": "key 'Maintenance.Mode', pg_notify('system_settings'); old app stopped before reading the LSN; replay_lsn >= primary; smoke test on /ready; webhook row rewritten"
+  },
+  {
+   "file": "devops/go-live-cutover.md",
+   "was": "delta import ON CONFLICT DO NOTHING silently kept rows edited after rehearsal; duplicate LegacyId in one file would abort the batch (21000)",
+   "now": "upsert with IS DISTINCT FROM setWhere returning Inserted/Updated/Unchanged; in-file duplicates rejected; new rows; ran on PG16 + drizzle 0.45"
+  },
+  {
+   "file": "devops/client-cloud-aws-basics.md",
+   "was": "SSRF row relied on hop limit for an app on the host",
+   "now": "app SSRF guard first, IMDSv2 401 for tokenless GET, hop limit for containers; API names confirmed via botocore"
+  },
+  {
+   "file": "devops/docker-when-client-asks.md",
+   "was": "live-restore keeps containers up on engine upgrade (false: systemd supervises docker run and Requires=docker.service restarts the units); Postgres listening on docker0 before it exists",
+   "now": "engine packages held, upgraded in a window, live-restore removed; postgresql drop-in After=docker.service"
+  },
+  {
+   "file": "devops/env-config-management.md",
+   "was": "CRLF 'ends every value'; values with spaces in double quotes",
+   "now": "systemd trims trailing CR but Docker/grep keep it; values unquoted, hex/base64url secrets since backslash is an escape in systemd (from systemd.exec docs)"
+  },
+  {
+   "file": "devops/bun-production.md",
+   "was": "Twice row claimed the Bun install goes through deploy's flock (it did not); Logger not imported",
+   "now": "install script takes /var/lock/app-deploy.lock; import added; 413/idleTimeout 255/default all-interfaces confirmed on Bun 1.4.4"
+  },
+  {
+   "file": "devops/nextjs-self-hosting.md",
+   "was": "EROFS revalidate leaves stale HTML; image cache unwritable not mentioned; SIGTERM exit 143 marks the unit failed",
+   "now": "per-instance 50 MB memory cache then build-time HTML; image cache symlinked to shared dir with ReadWritePaths; SuccessExitStatus=143 (checked Next 16.5 source)"
+  },
+  {
+   "file": "devops/static-site-hosting.md",
+   "was": "/dist.zip claimed 404 from dotfile rule; rollback to an older release could prune its chunks",
+   "now": "SPA fallback answers it; live release's assets are touched too (simulated deploys)"
+  },
+  {
+   "file": "devops/local-disk-file-storage.md",
+   "was": "quota reserved outside the Files insert (leak on insert failure) and before-write rule contradicted the code; lying Content-Length row",
+   "now": "ReserveStorage + insert in one transaction after rename, file deleted on failure; chunked-upload row; route run with Hono+file-type"
+  },
+  {
+   "file": "devops/break-glass-access.md",
+   "was": "PIN enforced by key flag alone; OpenSSH 9.8+ sshd-session identifier missed",
+   "now": "authorized_keys line carries verify-required; watcher reads sshd and sshd-session"
+  },
+  {
+   "file": "devops/new-server-checklist.md",
+   "was": "port check failed on systemd-resolved '127.0.0.53%lo:53'",
+   "now": "regex allows interface scope; tested both pass and fail cases"
+  }
+ ],
+ "ran": [
+  "PG16 private server port 55432: pg_basebackup -R -C -S (slot exists error), streaming check, double promote, ALTER SYSTEM copied into auto.conf, PITR COPY export with psql :'Tenant', max_standby_streaming_delay default, LSN >= comparison",
+  "bun 1.4.4 + drizzle-orm 0.45.4 + postgres: hosting MonthlyTotals/RecordRebills, go-live ImportLegacyCustomers/SeedCounter",
+  "bun + hono 4.13 + file-type: local-disk upload route (201, 400, 413 streaming, 402 quota, no tmp left)",
+  "Bun.serve: 413 over maxRequestBodySize, idleTimeout>255 rejected, default bind reachable on non-loopback IP",
+  "bash: PITR target regex and Cairo date conversion, env CRLF check, static-site deploy prune/rollback simulation, acceptance port check",
+  "docs/packages: pgBackRest command.html (--archive-mode off/preserve, auto backup selection), healthchecks.io ping API (/start, /<exit-status>), pg-boss 12.40.1 (queue name chars, policies, schedule tz), botocore (ModifyInstanceMetadataDefaults, PutPublicAccessBlock, GetAccountSummary keys), Next 16.5 start-server SIGTERM and incremental/image cache, systemd.exec EnvironmentFile parsing",
+  "not run: real systemd units, nginx configs, Docker run flags, AWS CLI against an account, pgBackRest restore itself"
+ ],
+ "outside": [
+  "devops/backups-restore.md: state the pgBackRest read+delete exception to the write-only bucket rule (postgres-pitr.md states it); still uses a crontab line",
+  "devops/cron-systemd-timers.md line ~98: heartbeat URL passed as a curl argument (visible in ps), contradicting cron-heartbeat-monitoring.md; use printf 'url = ...' | curl -K -",
+  "Stacks/Database.md says NOTIFY \"SystemSettings\" while backend/reliability/kill-switches.md listens on system_settings; provider-migration.md follows kill-switches: unify",
+  "devops/deploy-zero-downtime.md: /health runs SELECT 1 vs health-checks.md (already in followups)"
+ ],
+ "owner": [
+  "pgBackRest needs read+delete on its bucket path: accept versioned bucket (30-day noncurrent) + age dump as the unreadable copy, or pay for object lock?",
+  "PITR window promised to clients: '3 weeks' with 4 weekly fulls - confirm or change retention"
+ ],
+ "routes": []
+}

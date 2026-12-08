@@ -19,6 +19,7 @@
 - All amounts are integer minor units (`backend/data/money.md`); never `Price * 0.43`.
 - The change is one atomic action: lock the subscription row, verify the period, write the new plan and the proration lines in one transaction.
 - Proration lines are invoice lines or ledger entries with a reason, never a silent edit of the current invoice.
+- The new plan is loaded by id from the plans this tenant may buy (active, same currency); an unknown, archived or foreign plan id → `404 PLAN_NOT_FOUND`. Seat counts are integers from 1 to the plan's maximum.
 
 ### Standard — adds
 
@@ -44,7 +45,8 @@
 | Change while an invoice is unpaid | Refused or applied to the next invoice; never edits the open invoice |
 | Old subscription with no stored `PriceMinor` | Backfilled from the plan at its subscribe date before it can be prorated |
 | Remainder after rounding is one piastre | Stays on the charge line; credit and charge are rounded separately, not netted first |
-| Data at 100×: mass plan migration of 100k subscriptions | Batch job, one transaction per subscription, same formula, idempotent on `(SubscriptionId, ChangeId)` |
+| Data at 100×: mass plan migration of 100k subscriptions | Batch job of 500 ids per page by keyset on `Id`, one short transaction per subscription, same formula; unique `(TenantId, SubscriptionId, ChangeId)` makes a rerun insert nothing |
+| User posts another tenant's private plan id, or `Seats: 1e9` | `404 PLAN_NOT_FOUND` / `400` before the lock; no proration row |
 | Twice / parallel: user double-clicks "Upgrade" | Row lock plus idempotency key; the second call sees the new plan and returns the first result |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -61,18 +63,19 @@ export function CairoDays(From: Date, To: Date): bigint {
 export const ProrateHalfUp = (Price: bigint, Remaining: bigint, Total: bigint) =>
   (Price * Remaining * 2n + Total) / (Total * 2n)
 
-export async function ChangePlan(Tx: TTx, Sub: TSubscription, NewPlan: TPlan, At: Date) {
+export async function ChangePlan(Tx: TTx, Sub: TSubscription, NewPlan: TPlan, At: Date, ChangeId: string) {
+  if (Sub.PlanId === NewPlan.Id) return
   const Total = CairoDays(Sub.CurrentPeriodStart, Sub.CurrentPeriodEnd)
   const Remaining = CairoDays(At, Sub.CurrentPeriodEnd)
   const Credit = ProrateHalfUp(Sub.PriceMinor, Remaining, Total)
   const Charge = ProrateHalfUp(NewPlan.PriceMinor, Remaining, Total)
-  await Tx.insert(ProrationLines).values({ TenantId: Sub.TenantId, SubscriptionId: Sub.Id, CreditMinor: Credit, ChargeMinor: Charge, AtDate: At })
+  await Tx.insert(ProrationLines).values({ TenantId: Sub.TenantId, SubscriptionId: Sub.Id, ChangeId, CreditMinor: Credit, ChargeMinor: Charge, AtDate: At })
   await Tx.update(Subscriptions).set({ PlanId: NewPlan.Id, PriceMinor: NewPlan.PriceMinor })
     .where(and(eq(Subscriptions.Id, Sub.Id), eq(Subscriptions.TenantId, Sub.TenantId)))
 }
 ```
 
-The caller locks the subscription with `FOR UPDATE` before calling and rejects a change whose `At` is outside the period.
+The caller loads the subscription with `FOR UPDATE` filtered by `Id` and `TenantId`, loads `NewPlan` from the tenant's purchasable plans, and rejects a change whose `At` is outside the period. `ProrationLines` has a unique `(TenantId, SubscriptionId, ChangeId)`, `ChangeId` being the request's idempotency key.
 
 ## Verify
 

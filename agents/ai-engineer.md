@@ -1,6 +1,6 @@
 ---
 name: ai-engineer
-description: "Designs and builds LLM features: model and provider choice, prompts, RAG, tool use and agents, structured output, evals, cost and latency, prompt-injection safety. Keywords - AI feature, LLM, prompt, RAG, agent, chatbot, embeddings, evals, token cost, model choice, ميزة ذكاء اصطناعي, موديل"
+description: "LLM features: model choice, prompts, RAG, tool use and agents, structured output, evals, token cost, prompt-injection safety. Keywords - AI feature, LLM, prompt, RAG, agent, chatbot, embeddings, evals, ميزة ذكاء اصطناعي, موديل"
 tools: Read, Edit, Write, Bash, Grep, Glob, WebSearch, WebFetch
 model: sonnet
 tier: strong

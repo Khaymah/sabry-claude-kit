@@ -2,7 +2,7 @@ cache/changelog.md
 cache/my-closed-issues.json
 ide
 jobs
-projects
+/projects
 shell-snapshots
 sessions
 plugins

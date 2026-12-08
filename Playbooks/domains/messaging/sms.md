@@ -16,12 +16,13 @@
 
 ### Minimum — always, never cut
 
-- Normalise with `libphonenumber-js` to E.164 at the edge, region `EG`. Egyptian mobile is `+20` then `10`, `11`, `12` or `15` then 8 digits; accept `01012345678`, `1012345678`, `+201012345678`, `00201012345678` and Arabic-Indic digits, store `+201012345678`. Anything that is not a valid mobile is a 400.
+- Normalise with `libphonenumber-js` to E.164 at the edge, region `EG`. Egyptian mobile is `+20` then `10`, `11`, `12` or `15` then 8 digits; accept `01012345678`, `1012345678`, `+201012345678`, `00201012345678` and Arabic-Indic digits, store `+201012345678`. Anything that is not a valid mobile is `400 VALIDATION_FAILED` (`invalid_format`, `phone_not_mobile` or `country_not_supported`); the one parser is `NormalizePhone` (`domains/egypt/phone-numbers.md`).
 - Unique key and every limit use the E.164 form, never the raw input; `0101…` and `+20101…` are the same number.
 - Send from a job (`backend/reliability/background-jobs.md`) with a dedupe key; never inside the request. The key includes a per-send reference (order id, or the OTP id for every OTP) so two different OTPs to one number never collapse into one.
 - Per-number limit (for example 5 per hour) and per-IP limit (for example 20 per hour) before the job is enqueued (`backend/reliability/rate-limit.md`). The response is identical for allowed and limited numbers where it would reveal account existence.
 - Daily and monthly spend caps in `SystemSettings`; at 80% alert, at 100% stop non-critical sends.
-- Provider key from config; never log the message body for OTP.
+- Provider key from config; never log the message body for OTP. The OTP row's `Text` is set to `NULL` in the same update that marks it `Sent`; the code never sits in the table, a log or an export.
+- Template variables are bounded (each ≤ 100 chars) and the rendered text is capped at 3 segments; a longer text is `422 SMS_TOO_LONG`, so user-supplied names cannot inflate the bill.
 
 ### Standard — adds
 
@@ -52,23 +53,22 @@
 | Report says `Failed` after the provider said accepted | Row updates to `Failed`; the notification layer may fall back to another channel once |
 | Number recycled to a new owner | Treat a phone as unverified again after a long inactivity or after a hard failure report |
 | Provider timeout (unknown outcome) | Retry only with the provider's idempotency key; otherwise wait for the report before resending |
-| Data at 100×: 10M SMS rows | Partition by month, index `(ProviderMessageId)` and `(To, CreatedAt)`; store the text by template id plus variables |
+| Data at 100×: 10M SMS rows | One table, not partitioned (a partitioned table's unique key must hold the partition column, which would break the `(TenantId, DedupeKey)` dedupe); old rows deleted in batches after retention; index `(ProviderMessageId)` and `(To, CreatedAt)`; store the text by template id plus variables |
+| Attacker puts a 2,000-char name into a template variable | 400 at the edge (variable ≤ 100 chars); a text over 3 segments is `422 SMS_TOO_LONG`, nothing is queued |
 | Twice / parallel: the user taps "resend" twice | The 60 s cooldown makes the second a no-op; a replayed job for the same OTP id hits the dedupe key |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-import { parsePhoneNumberFromString } from "libphonenumber-js"
+import { NormalizePhone } from "@app/contracts/Phone"
 
-const ARABIC_DIGITS = /[٠-٩]/g
 const Gsm7Basic = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
 const Gsm7Extension = "^{}\\[~]|€"
 
-export function NormalizeEgyptPhone(Input: string): string {
-  const Clean = Input.trim().replace(ARABIC_DIGITS, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[\s-]/g, "")
-  const Phone = parsePhoneNumberFromString(Clean, "EG")
-  if (!Phone || !Phone.isValid() || Phone.getType() !== "MOBILE") throw new AppError("PHONE_INVALID", 400)
-  return Phone.number
+export function SmsTarget(Input: string, Field = "Phone"): string {
+  const { Phone, Type } = NormalizePhone(Input, Field)
+  if (Type !== "Mobile") throw new AppError("VALIDATION_FAILED", 400, [{ Field, Code: Type === "Foreign" ? "country_not_supported" : "phone_not_mobile" }])
+  return Phone
 }
 
 export function CountSegments(Text: string): { Encoding: "GSM7" | "UCS2"; Segments: number } {
@@ -80,19 +80,21 @@ export function CountSegments(Text: string): { Encoding: "GSM7" | "UCS2"; Segmen
   return { Encoding: IsGsm ? "GSM7" : "UCS2", Segments: Length <= Single ? 1 : Math.ceil(Length / Multi) }
 }
 
-export async function QueueSms(To: string, Template: string, Variables: Record<string, string>, Reference: string, Ip: string) {
-  const Number = NormalizeEgyptPhone(To)
+export async function QueueSms(TenantId: string, To: string, Template: string, Variables: Record<string, string>, Reference: string, Ip: string) {
+  const Number = SmsTarget(To, "To")
   await EnforceLimits({ Number, Ip })
-  await EnforceBudget()
+  await EnforceBudget(TenantId)
   const Text = RenderSmsTemplate(Template, Variables)
   const Cost = CountSegments(Text)
+  if (Cost.Segments > 3) throw new AppError("SMS_TOO_LONG", 422)
   const DedupeKey = `${Template}:${Number}:${Reference}`
-  const [Row] = await Db.insert(SmsSends).values({ To: Number, Text, Segments: Cost.Segments, DedupeKey }).onConflictDoNothing().returning()
-  if (Row) await Boss.send("SendSms", { SendId: Row.Id }, { singletonKey: Row.Id })
+  const [Row] = await Db.insert(SmsSends).values({ TenantId, To: Number, Text, Segments: Cost.Segments, DedupeKey })
+    .onConflictDoNothing({ target: [SmsSends.TenantId, SmsSends.DedupeKey] }).returning({ Id: SmsSends.Id })
+  if (Row) await Boss.send("SendSms", { TenantId, SendId: Row.Id })
 }
 ```
 
-`String.length` counts UTF-16 units, which matches how UCS-2 segments are billed. `Reference` is the OTP id for OTP sends.
+`String.length` counts UTF-16 units, which matches how UCS-2 segments are billed. `Reference` is the OTP id for OTP sends. The unique index `("TenantId", "DedupeKey")` is the dedupe; `EnforceLimits` must be an atomic counter increment (`backend/reliability/rate-limit.md`), not a count-then-insert.
 
 ## Verify
 

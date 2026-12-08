@@ -29,7 +29,7 @@
 - Ordering is per aggregate only: events for one `AggregateId` are delivered in `Sequence` order, one at a time; no global ordering is promised.
 - Retries use exponential backoff with jitter and a max attempts; after that the row goes to `Status = 'Dead'` and alerts. Never retry forever silently.
 - Handlers of different consumers are independent: one failing email never blocks the stock update (separate rows per consumer, or per-handler status).
-- Events are named in the past tense for something that already happened (`OrderCreated`, `PaymentCaptured`), never commands.
+- Events are named in the past tense for something that already happened as `<Module>.<PastTenseFact>` (`Orders.Created`, `Payments.Captured`, `architecture/domain-events-catalog.md`), never commands; names a project already stores are kept.
 
 ### Advanced — adds
 
@@ -44,10 +44,10 @@
 | App crashes after commit, before any delivery | Outbox row exists; the worker delivers it on restart |
 | Handler succeeds, crash before marking delivered | Redelivered; `ProcessedEvents` makes the second run a no-op |
 | Email provider down for an hour | Retries with backoff; the order is unaffected; after max attempts the row is `Dead` and alerted |
-| `OrderCancelled` arrives before `OrderCreated` is handled | Same aggregate is processed in `Sequence` order, so it cannot; across aggregates no order is assumed |
+| `Orders.Cancelled` arrives before `Orders.Created` is handled | Same aggregate is processed in `Sequence` order, so it cannot; across aggregates no order is assumed |
 | The transaction rolls back | The outbox row rolls back with it; no phantom email for an order that does not exist |
 | An old event is replayed after the code changed | The handler reads the payload's own facts and stays idempotent; it does not recompute from today's prices |
-| Data at 100×: millions of outbox rows | Index `(Status, AvailableAt)` partial on pending; delivered rows archived; the worker batches 100 per poll |
+| Data at 100×: millions of outbox rows, 500 events/s | Partial indexes on pending rows only (`(AvailableAt, Sequence)` for the poll, `(AggregateId, Sequence)` for the `NOT EXISTS` ordering check), so `Done` rows cost nothing; delivered rows archived; the worker batches 100 per poll |
 | Twice / parallel: events delivered twice, or two workers poll at once | `SKIP LOCKED` stops the second claim; if still delivered twice, `ProcessedEvents` unique `(EventId, Handler)` stops the second effect |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -58,18 +58,25 @@ export const Outbox = pgTable("Outbox", {
   TenantId: uuid("TenantId").notNull(),
   AggregateId: uuid("AggregateId").notNull(),
   Sequence: bigserial("Sequence", { mode: "bigint" }).notNull(),
-  Type: text("Type").notNull(),
+  Topic: text("Topic").notNull(),
+  DedupeKey: text("DedupeKey"),
   Payload: jsonb("Payload").notNull(),
   Status: text("Status").notNull().default("Pending"),
   Attempts: integer("Attempts").notNull().default(0),
   AvailableAt: timestamp("AvailableAt", { withTimezone: true }).notNull().defaultNow(),
-})
+}, (T) => [
+  index("OutboxDue").on(T.AvailableAt, T.Sequence).where(sql`"Status" = 'Pending'`),
+  index("OutboxAggregatePending").on(T.AggregateId, T.Sequence).where(sql`"Status" = 'Pending'`),
+  uniqueIndex("OutboxDedupe").on(T.TenantId, T.DedupeKey).where(sql`"DedupeKey" IS NOT NULL`),
+])
 
 export const ProcessedEvents = pgTable("ProcessedEvents", {
   EventId: uuid("EventId").notNull(),
   Handler: text("Handler").notNull(),
 }, (T) => [primaryKey({ columns: [T.EventId, T.Handler] })])
 ```
+
+`DedupeKey` is set only when one business fact must produce one event (`Order:<Id>:<Status>`); insert it with `` .onConflictDoNothing({ target: [Outbox.TenantId, Outbox.DedupeKey], where: sql`"DedupeKey" IS NOT NULL` }) ``, and leave it NULL for every other row.
 
 ```ts
 const MaxAttempts = 8
@@ -100,7 +107,7 @@ export async function DeliverBatch() {
 }
 
 async function RunHandlers(Tx: TTx, Row: TOutboxRow) {
-  for (const Handler of Handlers[Row.Type] ?? []) {
+  for (const Handler of Handlers[Row.Topic] ?? []) {
     const Claimed = await Tx.insert(ProcessedEvents).values({ EventId: Row.Id, Handler: Handler.Name }).onConflictDoNothing().returning()
     if (Claimed.length) await Handler.Run(Tx, Row)
   }

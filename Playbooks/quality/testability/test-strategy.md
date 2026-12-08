@@ -24,6 +24,8 @@
 ### Standard — adds
 
 - Each endpoint: one test for the happy path, one for its main failure (validation or permission), one for its business rule; through the HTTP layer (`App.request` in Hono, `supertest` in Express).
+- Each endpoint that takes an id has a cross-tenant test: a user of tenant B gets `404` for tenant A's record, on reads and on writes, and tenant A's row is unchanged afterwards.
+- Each list endpoint has a bound test (page size above the cap → `400` or capped) and a query-count test (`quality/performance/query-performance.md`).
 - Each background job: one test that runs it against the database and checks the outcome and its idempotency (run twice → same result).
 - Pure rule tables (pricing, eligibility, state transitions): one unit test per row, generated from the table.
 - Mock only what we don't own and can't run: payment providers, SMS, email, LLM APIs, at the adapter boundary (`quality/maintainability/solid-pragmatic.md`). Never mock the database or our own services.
@@ -46,7 +48,8 @@
 | Code that depends on a third-party API | A fake adapter implementing the port; one optional live smoke test outside CI |
 | A coverage target from the client | Report coverage of critical paths (money, auth) by name, not a global percentage |
 | A test needs the order of other tests | Fixed: each test creates its own data (`quality/testability/test-data.md`) |
-| 100×: the suite grows to 2,000 tests | Files run in parallel, each on its own database; slowest 10 tests reviewed monthly |
+| 100×: the suite grows to 2,000 tests | Files run in parallel, each on its own database cloned from a template (~100 ms); suite stays under 2 minutes on 4 workers; slowest 10 tests reviewed monthly |
+| Attacker: guesses ids of another tenant's records | Covered by the cross-tenant test of every id-taking endpoint; a new endpoint without one fails review |
 | Twice / parallel: two CI runs on the same branch at once | Each run uses its own database name; no shared state outside the runner |
 
 ## Example — Standard, Bun + Hono
@@ -59,7 +62,7 @@ import { describe, expect, test } from "bun:test"
 describe("POST /api/v1/orders", () => {
   test("creates an order with the catalog price", async () => {
     const { User, Token } = await CreateSignedInUser()
-    const Product = await CreateProduct({ PriceMinor: 15_000n })
+    const Product = await CreateProduct({ TenantId: User.TenantId, PriceMinor: 15_000n })
     const Res = await App.request("/api/v1/orders", {
       method: "POST",
       headers: { Authorization: `Bearer ${Token}`, "Idempotency-Key": crypto.randomUUID(), "Content-Type": "application/json" },
@@ -69,6 +72,13 @@ describe("POST /api/v1/orders", () => {
     const Body = await Res.json()
     expect(Body.Data.TotalMinor).toBe("30000")
     expect(Body.Data.CustomerId).toBe(User.Id)
+  })
+
+  test("hides another tenant's product", async () => {
+    const { Token } = await CreateSignedInUser()
+    const Foreign = await CreateProduct({ PriceMinor: 15_000n })
+    const Res = await PostOrder(Token, { Items: [{ ProductId: Foreign.Id, Quantity: 1 }] })
+    expect(Res.status).toBe(404)
   })
 
   test("rejects a quantity above the limit", async () => {

@@ -1,0 +1,329 @@
+{
+ "files": [
+  {
+   "path": "domains/accounting/budgets.md",
+   "lines": 114,
+   "keywords": [
+    "budget vs actual",
+    "budget variance",
+    "annual budget per account",
+    "budget revision",
+    "commitment control",
+    "cost centre budget",
+    "الموازنه التقديريه",
+    "الموازنه مقابل الفعلي",
+    "انحراف الموازنه",
+    "تجاوز الموازنه",
+    "تعديل الموازنه"
+   ],
+   "situation": "Yearly budget per account or cost centre, budget vs actual and variance, revising the budget, blocking spend over budget"
+  },
+  {
+   "path": "domains/accounting/cost-centres.md",
+   "lines": 95,
+   "keywords": [
+    "cost centre",
+    "cost center",
+    "profit per branch",
+    "p&l per branch",
+    "allocate shared costs",
+    "reclassify cost centre",
+    "split expense across departments",
+    "مراكز التكلفه",
+    "مركز تكلفه",
+    "ارباح كل فرع",
+    "توزيع المصروفات علي الفروع"
+   ],
+   "situation": "Expenses and P&L per branch, department or project, splitting a bill, distributing shared costs, wrong cost centre"
+  },
+  {
+   "path": "domains/accounting/cash-flow-statement.md",
+   "lines": 101,
+   "keywords": [
+    "cash flow statement",
+    "indirect method cash flow",
+    "operating investing financing",
+    "cash flow reconciliation",
+    "statement of cash flows",
+    "قائمه التدفقات النقديه",
+    "التدفقات النقديه",
+    "التدفق النقدي",
+    "ربح بس مفيش كاش"
+   ],
+   "situation": "Cash flow statement (operating, investing, financing) from the books that must reconcile to the cash balance"
+  },
+  {
+   "path": "domains/accounting/petty-cash.md",
+   "lines": 102,
+   "keywords": [
+    "petty cash",
+    "imprest float",
+    "petty cash voucher",
+    "replenish petty cash",
+    "custodian cash count",
+    "العهده",
+    "النثريه",
+    "مصروفات نثريه",
+    "امين العهده",
+    "تعويض العهده",
+    "جرد العهده"
+   ],
+   "situation": "Custodian petty cash fund: expense vouchers with receipts, replenishing the float, cash count shortages, handover"
+  },
+  {
+   "path": "domains/accounting/cheques-post-dated.md",
+   "lines": 105,
+   "keywords": [
+    "post-dated cheques",
+    "pdc",
+    "bounced cheque",
+    "cheque under collection",
+    "notes receivable",
+    "cheque endorsement",
+    "issued cheques cheque book",
+    "شيكات اجله",
+    "اوراق القبض",
+    "اوراق الدفع",
+    "شيك مرتد",
+    "الشيك رجع",
+    "تحت التحصيل",
+    "تظهير شيك"
+   ],
+   "situation": "Customer post-dated cheques: in hand, deposit, clear, bounce, endorse to a supplier; our own issued cheques"
+  },
+  {
+   "path": "domains/accounting/prepayments-accruals.md",
+   "lines": 112,
+   "keywords": [
+    "prepaid expenses",
+    "accrued expenses",
+    "amortise prepaid rent",
+    "month-end accruals",
+    "auto-reversing accrual",
+    "prepayment schedule",
+    "مصروفات مقدمه",
+    "مصروفات مستحقه",
+    "ايجار مدفوع مقدم",
+    "قيد استحقاق",
+    "توزيع المصروف علي الشهور"
+   ],
+   "situation": "Yearly rent or insurance paid upfront spread over months, accruing bills not received yet with automatic reversal"
+  },
+  {
+   "path": "domains/accounting/intercompany.md",
+   "lines": 93,
+   "keywords": [
+    "intercompany",
+    "inter-company transactions",
+    "due from due to",
+    "sister company recharge",
+    "group companies balances",
+    "intercompany reconciliation",
+    "حسابات جاريه بين الشركات",
+    "الشركات الشقيقه",
+    "شركات المجموعه",
+    "تحميل مصروفات علي شركه تانيه"
+   ],
+   "situation": "Several companies in one group: one pays for another, recharges, intercompany invoices, balances that must mirror"
+  },
+  {
+   "path": "domains/accounting/consolidation.md",
+   "lines": 92,
+   "keywords": [
+    "consolidated financial statements",
+    "consolidation",
+    "group chart mapping",
+    "elimination entries",
+    "translation reserve",
+    "non-controlling interest",
+    "القوائم المجمعه",
+    "القوائم الماليه المجمعه",
+    "تجميع الشركات",
+    "استبعاد المعاملات بين الشركات"
+   ],
+   "situation": "Group statements for a holding and subsidiaries: chart mapping, eliminations, translating a USD subsidiary, minority interest"
+  },
+  {
+   "path": "domains/accounting/opening-balances-migration.md",
+   "lines": 94,
+   "keywords": [
+    "opening balances",
+    "opening trial balance",
+    "migrate accounting data",
+    "import open invoices",
+    "mid-year go-live",
+    "opening suspense",
+    "الارصده الافتتاحيه",
+    "ميزان المراجعه الافتتاحي",
+    "نقل الحسابات من السيستم القديم",
+    "قيد افتتاحي"
+   ],
+   "situation": "Moving the books from another system: opening trial balance, open invoices and bills, stock, assets, mid-year go-live"
+  },
+  {
+   "path": "domains/accounting/year-end-closing.md",
+   "lines": 105,
+   "keywords": [
+    "year-end closing",
+    "closing entry",
+    "retained earnings transfer",
+    "income tax provision",
+    "audit adjustments",
+    "profit distribution",
+    "legal reserve",
+    "قفل السنه الماليه",
+    "قيد الاقفال",
+    "الارباح المرحله",
+    "توزيع الارباح",
+    "الاحتياطي القانوني"
+   ],
+   "situation": "Closing the fiscal year: closing entry to retained earnings, year-end adjustments, audit entries after close, profit distribution"
+  },
+  {
+   "path": "domains/accounting/recurring-journals.md",
+   "lines": 108,
+   "keywords": [
+    "recurring journal",
+    "recurring entry template",
+    "monthly journal template",
+    "auto post journal monthly",
+    "recurring entry posted twice",
+    "قيد متكرر",
+    "قيود شهريه ثابته",
+    "قيد بيتكرر كل شهر",
+    "القيد المتكرر اتكرر مرتين"
+   ],
+   "situation": "The same journal entry every month from a template, posting once per date, catching up missed dates, closed months"
+  },
+  {
+   "path": "domains/accounting/expense-claims.md",
+   "lines": 107,
+   "keywords": [
+    "expense claims",
+    "employee reimbursement",
+    "travel expense claim",
+    "mileage per diem",
+    "employee advance settlement",
+    "duplicate receipt",
+    "طلب استرداد مصروفات",
+    "مصاريف انتقالات",
+    "بدل سفر",
+    "تسويه العهده",
+    "استرداد مصاريف الموظف"
+   ],
+   "situation": "Employees claiming back expenses they paid with receipts, line approval, settling trip advances, paying with salary"
+  },
+  {
+   "path": "domains/accounting/landed-cost.md",
+   "lines": 94,
+   "keywords": [
+    "landed cost",
+    "import costs",
+    "freight and customs allocation",
+    "customs duties cost",
+    "letter of credit costs",
+    "shipment clearing",
+    "تكاليف الاستيراد",
+    "تكلفه الشحنه",
+    "مصاريف الجمارك",
+    "الاعتماد المستندي",
+    "تحميل المصاريف علي الاصناف"
+   ],
+   "situation": "Adding freight, customs and clearance costs of an import to item cost, late customs bills after part was sold"
+  },
+  {
+   "path": "domains/accounting/deferred-revenue-recognition.md",
+   "lines": 97,
+   "keywords": [
+    "deferred revenue",
+    "unearned revenue",
+    "revenue recognition",
+    "annual subscription revenue",
+    "recognise revenue monthly",
+    "cancel subscription refund revenue",
+    "ايرادات مقدمه",
+    "ايرادات مؤجله",
+    "اثبات الايراد",
+    "توزيع الايراد علي الشهور"
+   ],
+   "situation": "Yearly subscriptions or contracts paid upfront recognised month by month, cancellations and credit notes"
+  },
+  {
+   "path": "domains/accounting/customer-statements.md",
+   "lines": 92,
+   "keywords": [
+    "customer statement",
+    "statement of account",
+    "running balance",
+    "monthly statements email",
+    "balance confirmation",
+    "customer portal statement",
+    "كشف حساب عميل",
+    "كشف حساب",
+    "مصادقه رصيد",
+    "الرصيد مش مطابق مع العميل"
+   ],
+   "situation": "Customer statement of account with opening and running balance, monthly sending, balance confirmation letters"
+  },
+  {
+   "path": "domains/accounting/payment-allocation.md",
+   "lines": 108,
+   "keywords": [
+    "payment allocation",
+    "apply payment to invoices",
+    "unapply payment",
+    "oldest invoice first",
+    "write off small difference",
+    "settlement discount",
+    "netting customer supplier",
+    "تسويه الدفعات",
+    "توزيع الدفعه علي الفواتير",
+    "فرق بسيط",
+    "مقاصه عميل ومورد"
+   ],
+   "situation": "Allocating receipts to invoices automatically or by remittance, unapply, small differences, withholding, netting"
+  },
+  {
+   "path": "domains/accounting/supplier-advances.md",
+   "lines": 102,
+   "keywords": [
+    "supplier advance",
+    "advance payment to supplier",
+    "down payment supplier",
+    "apply advance to bill",
+    "advance refund supplier",
+    "prepayment to vendor",
+    "دفعه مقدمه للمورد",
+    "مقدم تعاقد",
+    "دفعات مقدمه للموردين",
+    "خصم الدفعه المقدمه من الفاتوره"
+   ],
+   "situation": "Paying a supplier before the bill, deducting the advance from bills, refunds, withholding and USD advances"
+  },
+  {
+   "path": "domains/accounting/vat-return-filing-egypt.md",
+   "lines": 106,
+   "keywords": [
+    "vat return",
+    "monthly vat return egypt",
+    "output vat input vat",
+    "vat carried forward credit",
+    "vat settlement entry",
+    "amend vat return",
+    "اقرار ضريبه القيمه المضافه",
+    "الاقرار الضريبي الشهري",
+    "ضريبه المدخلات والمخرجات",
+    "رصيد دائن مرحل"
+   ],
+   "situation": "Monthly Egyptian VAT return: output minus input, carried-forward credit, settlement entry, late invoices after filing"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian legal/tax values are written as dated rows to confirm with the accountant: corporate income tax 22.5%, legal reserve 5% until 50% of issued capital, VAT return monthly due within the following month, cheque presentation on sight, VAT and withholding on supplier advances, input-VAT deductibility.",
+  "New helper names not defined in existing playbooks: MappedAccounts (reads AccountMappings, 422 ACCOUNT_MAPPING_MISSING), PostCompanyDocument/LockOpenCompanyPeriod (intercompany), CreateDraftEntry, LockVatPeriod; new AccountMappings roles (ChequesReceivable, ChequesUnderCollection, SupplierAdvances, EmployeeAdvances, EmployeeReimbursements, VatPayable, VatCredit, HistoricalClearing).",
+  "cheques-post-dated keeps the accounts-receivable default (balance reduced on clearance) and offers the Egyptian notes-receivable-on-receipt practice as a tenant policy; endorsement only under that policy.",
+  "intercompany and consolidation assume companies inside one tenant with CompanyId on ledger tables; one-tenant-per-company projects use the TenantGroups service path described in intercompany.md.",
+  "cash-flow-statement and consolidation exclude YearClose (and Opening) entries from movements; trial-balance-reports.md does not state this explicitly."
+ ]
+}

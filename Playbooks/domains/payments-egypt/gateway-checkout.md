@@ -20,15 +20,18 @@ A project taking real card payments uses Standard.
 
 - Total comes from our `Orders` row, loaded through the tenant filter. A request body with an amount is ignored; the gateway order is created with `Order.TotalMinor` and `Order.Currency` (`backend/data/money.md`).
 - Gateway call shape: create an intention/order with amount, currency, our `MerchantOrderId`, items and billing data; receive a client secret or payment key; send only that to the browser. The secret key and HMAC secret never leave the server.
+- Insert the `PaymentAttempts` row and commit, then call the gateway; never hold an order row lock or an open transaction across the network call.
 - The redirect back to our site is a hint, never proof. The success page shows "processing" and reads our order status.
-- Callback endpoint: verify the HMAC over the documented fields (order of fields matters for Paymob; Stripe signs the raw body) with a constant-time compare, before any state change. Mismatch: `401`, log only the provider transaction id.
+- Callback endpoint: verify the HMAC over the documented fields (order of fields matters for Paymob; Stripe signs the raw body) with a constant-time compare, before any state change. Where the provider signs a timestamp (Stripe), reject one older than 5 minutes. Mismatch: `401`, log only the provider transaction id.
 - Mark paid only when `success` is true, not pending, not voided, not refunded, and provider amount, currency and our order id equal our row. Anything else is stored and flagged, never silently accepted.
-- The paid transition is one conditional update (`WHERE Status IN ('PendingPayment') RETURNING`), so a duplicate callback changes nothing (`backend/data/concurrency.md`).
+- The paid transition is one conditional update on the order (`ChangeStatus` to `Paid`, guarded `WHERE "Status" = 'Pending'`, the pre-payment status of `domains/commerce/order-state-machine.md`), so a duplicate callback changes nothing (`backend/data/concurrency.md`).
 
 ### Standard — adds
 
-- Record every callback in `ProcessedWebhooks(Provider, EventId)` unique, enqueue a job, answer `200` fast (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`). The job does verification-dependent state changes.
-- Our own `PaymentAttempts` row per checkout try: `OrderId`, `MerchantOrderId` (unique, ours), `ProviderOrderId`, `ProviderTransactionId`, `Status`, `AmountMinor`, `Currency`. One order may have several attempts; only one may be `Paid`.
+- Record every callback in `ProcessedWebhooks` unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`), enqueue a job, answer `200` fast (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`). The job does verification-dependent state changes.
+- Starting payment reuses a live attempt: in one transaction take `SELECT … FOR UPDATE` on the order row (tenant-filtered), return the `Pending` attempt of the same method and amount if one exists, else insert a new one; commit, then call the gateway outside the transaction. A changed total gets a new attempt. Two tabs or a double click therefore get one attempt (`frontend/payment-return-ui.md` relies on this).
+- Our own `PaymentAttempts` row per checkout try: `TenantId`, `OrderId`, `MerchantOrderId` (unique, ours), `Provider` (closed set: `Paymob`, `Kashier`, `Geidea`, `Stripe`, …), `Mode` (`Test` or `Live`, checked against the connection), `ProviderOrderId`, `ProviderTransactionId`, `Status`, `FailureCategory` (nullable, `domains/payments-egypt/three-ds-failures-retries.md`), `AmountMinor`, `Currency`, `PaidAt`. One order may have several attempts; only one may be `Paid`.
+- Attempt statuses: `Pending`; `Submitted` (a merchant-initiated or wallet-token call went out, outcome unknown until callback or inquiry); `CreateFailed` (the provider refused to create, `domains/payments-egypt/multi-gateway-routing.md`); `Failed`; `Expired`; `Mismatch`; `Paid`; `PaidOnClosedOrder`; `Duplicate`. A verified success moves to `Paid` from `Pending`, `Submitted`, `Failed`, `Expired` or `CreateFailed`; `Paid` never moves back (ladder: `domains/payments-egypt/webhook-ordering-races.md`).
 - All outbound calls through the shared adapter with timeouts and the provider's idempotency key or our unique `MerchantOrderId` (`backend/reliability/outbound-calls.md`).
 - Reconciliation job: attempts `Pending` older than 15 minutes are checked by a server-side status inquiry (by `MerchantOrderId`), and resolved with the same transition code as the callback.
 - Order status changes follow the order state machine (`domains/commerce/order-state-machine.md`); late success on a cancelled order goes to the exception path below, not to `Paid`.
@@ -57,7 +60,9 @@ A project taking real card payments uses Standard.
 | 3-D Secure abandoned | Attempt stays `Pending` until it expires (30 min), then `Expired`; the order can start a new attempt |
 | Callback signed with a field the provider added later | Verifier follows the documented list; unknown fields do not break it; contract test with a documented sample |
 | Test mode callback reaches the live endpoint | Mode flag in payload checked against `SystemSettings`; mismatch rejected |
-| 100×: callback bursts after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `EventId` keep it cheap |
+| 100×: 5k callbacks/min after an outage | Handler only records and enqueues; job concurrency bounded; unique indexes on `MerchantOrderId` and `ProcessedWebhooks` (`(Provider, ConnectionId, EventId)` for per-tenant connections) keep it cheap; reconciliation reads a partial index `("CreatedAt") WHERE "Status" = 'Pending'` |
+| Replayed Stripe event with a valid signature from last week | Timestamp outside 5 minutes: `401`; inside it, `ProcessedWebhooks` makes it a no-op |
+| Pay started twice at once (two tabs) for the same order and total | The second waits on the order row lock, finds the first `Pending` attempt and returns its redirect; one attempt, one gateway order |
 | Twice / parallel: same callback twice at once | `ProcessedWebhooks` unique plus the conditional update: one transition, both get `200` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -66,7 +71,7 @@ A project taking real card payments uses Standard.
 export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Date) {
   return db.transaction(async (Tx) => {
     const [Attempt] = await Tx.select().from(PaymentAttempts)
-      .where(eq(PaymentAttempts.MerchantOrderId, Result.MerchantOrderId))
+      .where(and(eq(PaymentAttempts.TenantId, Result.TenantId), eq(PaymentAttempts.MerchantOrderId, Result.MerchantOrderId)))
       .for("update")
     if (!Attempt) throw new RetryableError("ATTEMPT_NOT_FOUND_YET")
     if (Attempt.Status === "Paid") return "AlreadyPaid"
@@ -76,22 +81,23 @@ export async function ApplyPaymentResult(Result: VerifiedPaymentResult, Now: Dat
     const Matches = Result.AmountMinor === Order.TotalMinor && Result.Currency === Order.Currency
     if (!Result.Success || !Matches) {
       await Tx.update(PaymentAttempts)
-        .set({ Status: Result.Success ? "Mismatch" : "Failed", ProviderTransactionId: Result.TransactionId })
-        .where(and(eq(PaymentAttempts.Id, Attempt.Id), ne(PaymentAttempts.Status, "Paid")))
+        .set({ Status: Result.Success ? "Mismatch" : "Failed", FailureCategory: Result.Success ? null : Result.FailureCategory, ProviderTransactionId: Result.TransactionId })
+        .where(and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId), ne(PaymentAttempts.Status, "Paid")))
       return Result.Success ? "Mismatch" : "Failed"
     }
-    if (Order.Status !== "PendingPayment") {
-      await Tx.update(PaymentAttempts).set({ Status: "PaidOnClosedOrder", ProviderTransactionId: Result.TransactionId }).where(eq(PaymentAttempts.Id, Attempt.Id))
+    const ThisAttempt = and(eq(PaymentAttempts.Id, Attempt.Id), eq(PaymentAttempts.TenantId, Attempt.TenantId))
+    if (Order.Status !== "Pending") {
+      await Tx.update(PaymentAttempts).set({ Status: "PaidOnClosedOrder", ProviderTransactionId: Result.TransactionId }).where(ThisAttempt)
       return "ClosedOrder"
     }
-    await Tx.update(PaymentAttempts).set({ Status: "Paid", ProviderTransactionId: Result.TransactionId, PaidAt: Now }).where(eq(PaymentAttempts.Id, Attempt.Id))
+    await Tx.update(PaymentAttempts).set({ Status: "Paid", ProviderTransactionId: Result.TransactionId, PaidAt: Now }).where(ThisAttempt)
     await ChangeStatus(Tx, Attempt.TenantId, Order.Id, "Paid", "system:gateway", Now)
     return "Paid"
   })
 }
 ```
 
-`ChangeStatus` is the guarded transition of the state machine; if it still finds the order not payable, its `INVALID_TRANSITION` rolls the attempt back and the job records `PaidOnClosedOrder` and alerts. `VerifiedPaymentResult` is built only after the HMAC passes (or after our own status inquiry). Paymob concatenates selected transaction fields in a fixed order and signs with HMAC-SHA512; Stripe signs the raw body with a timestamp; Kashier and Geidea each have their own recipe. Verify against current docs.
+`ChangeStatus` is the guarded transition of the state machine; if it still finds the order not payable, its `INVALID_TRANSITION` rolls the attempt back and the job records `PaidOnClosedOrder` and alerts. `VerifiedPaymentResult` is built only after the HMAC passes (or after our own status inquiry), and its `TenantId` comes from the merchant account whose secret verified it (the tenant in the callback URL), never from the payload. Paymob concatenates selected transaction fields in a fixed order and signs with HMAC-SHA512; Stripe signs the raw body with a timestamp; Kashier and Geidea each have their own recipe. Verify against current docs.
 
 ## Verify
 

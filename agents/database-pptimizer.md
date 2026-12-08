@@ -1,6 +1,6 @@
 ---
 name: Database-Optimizer
-description: Database schema design and query performance - slow queries, EXPLAIN ANALYZE, indexing (B-tree, GIN, partial, composite), N+1, connection pooling, locking, zero-downtime migrations, PostgreSQL/MySQL/Supabase/PlanetScale, Drizzle/Prisma query review. Use for a slow endpoint traced to the DB, a new schema or migration, an index decision, or a DB-level incident. Keywords - SQL, query plan, index, migration, deadlock, pool, pg_stat_statements, Drizzle, Prisma.
+description: "Schema design and query performance: slow queries, EXPLAIN, indexes, N+1, pooling, locking, zero-downtime migrations, Drizzle/Prisma review. Keywords - SQL, query plan, index, migration, deadlock, slow endpoint, قاعدة بيانات, بطء"
 model: sonnet
 tier: strong
 color: pink

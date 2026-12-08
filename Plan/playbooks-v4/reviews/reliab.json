@@ -1,0 +1,147 @@
+{
+ "changed": [
+  "backend/reliability/distributed-locks.md",
+  "backend/reliability/single-runner-leader.md",
+  "backend/reliability/inbox-exactly-once-consumers.md",
+  "backend/reliability/tenant-fairness-noisy-neighbour.md",
+  "backend/reliability/job-priorities.md",
+  "backend/reliability/long-jobs-progress-resume.md",
+  "backend/reliability/kill-switches.md",
+  "backend/reliability/clock-skew.md",
+  "backend/reliability/maintenance-mode.md",
+  "backend/files/image-thumbnails.md",
+  "backend/files/virus-scanning.md",
+  "backend/files/video-audio-uploads.md",
+  "backend/files/document-versions.md",
+  "backend/files/excel-generation.md",
+  "backend/files/csv-edge-cases.md",
+  "backend/files/barcode-qr-generation.md"
+ ],
+ "fixes": [
+  {
+   "file": "backend/reliability/tenant-fairness-noisy-neighbour.md",
+   "was": "DispatchFair took the 200 tenants with oldest LastServedAt including ones already at PerTenant (never stamped, so always first): with >=200 saturated tenants it claimed 0 items forever (reproduced on PG16); index (…Priority, Id) did not match ORDER BY Priority DESC, Id; 429 TENANT_RATE_LIMITED; suspended-tenant skip not in SQL",
+   "now": "lateral InFlight count filtered before LIMIT 200 (claims 500 items/25 tenants in the same data), indexes (Queue, LastServedAt NULLS FIRST) and (TenantId, Queue, Status, Priority DESC, Id) shown by EXPLAIN, 429 RATE_LIMITED per rate-limit.md, suspension deletes TenantQueues rows, 100-small-tenants row says two ticks"
+  },
+  {
+   "file": "backend/reliability/distributed-locks.md",
+   "was": "own advisory key hashtextextended(TenantId:Name) and TryXactLock helper, 409 <THING>_RUNNING, conflicting with backend/data/advisory-locks.md (two-part LockNs key, TryLock, 409 OPERATION_IN_PROGRESS)",
+   "now": "defers to advisory-locks.md TryLock/LockNs, busy 409 OPERATION_IN_PROGRESS, helper removed; lease fencing (FOR SHARE blocks the next acquire) and parallel acquire run on PG16"
+  },
+  {
+   "file": "backend/reliability/single-runner-leader.md",
+   "was": "RunAsLeader dropped Current before the aborted loop finished (same process could start a second loop), overlapping ticks, crashed loop kept the lease, raw Err logged (Drizzle message carries SQL+params)",
+   "now": "Busy/Draining guards, crashed loop releases the lease, logs PgCode; simulated with mocks: never two loops; notes advisory-locks.md session-lock leader cannot fence writes"
+  },
+  {
+   "file": "backend/reliability/kill-switches.md",
+   "was": "offWork/StartWorker per instance with racing reloads (double workers), scoped key Kill.Sms.Tenant:<uuid> fails the SystemSettings key CHECK, Version column that SystemSettings lacks, two codes PROVIDER_PAUSED/FEATURE_PAUSED, raw Err logged",
+   "now": "pg-boss pauseQueue/resumeQueue (DB state, verified on 12.40.1: paused fetch returns 0, resume drains), serialized reloads, Tenants list inside the value, UpdatedAt-conditional save -> 409 EDIT_CONFLICT, one FEATURE_PAUSED code, PgCode logging"
+  },
+  {
+   "file": "backend/reliability/clock-skew.md",
+   "was": "check-in trusted a client-sent DeviceOffsetMs (attacker-controlled), so the corrected time was forgeable",
+   "now": "client sends ClientNow, server computes the offset in SQL with ::timestamptz params; run on PG16: phone 20 min back live -> corrected = receipt, offline 20 min -> flagged"
+  },
+  {
+   "file": "backend/reliability/maintenance-mode.md",
+   "was": "Retry-After NaN when EndsAt missing; key 'Maintenance' fails the SystemSettings key CHECK; Nginx flag file also 503'd /health and /ready; read-only role blocked the allow-listed writes (sign-in, webhook inbox); Version column",
+   "now": "600 s default, key Maintenance.Mode, health location before the flag, allow-listed writes open READ WRITE (checked on PG16), UpdatedAt-conditional save"
+  },
+  {
+   "file": "backend/reliability/long-jobs-progress-resume.md",
+   "was": "UpTo = max Id (no max(uuid) in PG16; assumes time-ordered ids silently), WithTenant (non-canonical), continuation would be refused by ClaimOperation, keyset on PK scans other tenants",
+   "now": "ORDER BY Id DESC LIMIT 1, UUIDv7 assumption stated with CreatedAt fallback, InTenant from multi-tenancy.md, Cursor column and direct continuation stated, index (TenantId, CategoryId, Id); reprice UPDATE run (bigint, half-up as ApplyBasisPoints)"
+  },
+  {
+   "file": "backend/reliability/job-priorities.md",
+   "was": "N separate Boss.work registrations relying on an unverified one-batch-at-a-time claim",
+   "now": "one registration with localConcurrency (verified in pg-boss 12.40.1 types and run: 2 jobs worked)"
+  },
+  {
+   "file": "backend/files/image-thumbnails.md",
+   "was": "video branch returned a path ffmpeg never wrote (-ss 1 on a short video exits 0 with no file), retry 'left out'; ffmpeg auto-detected input (HLS/concat); sharp decode errors retried forever",
+   "now": "file-exists check with retry from 0 s, -format_whitelist mov,matroska (refuses HLS, tested), decode errors -> PREVIEW_UNAVAILABLE"
+  },
+  {
+   "file": "backend/files/excel-generation.md",
+   "was": "0-line statement wrote SUM(D2:D2) over its own total cell (circular); total formula over text amounts; SafeSheetName left a trailing quote (\"'x' \" -> \"x'\"); vague Cairo DST row",
+   "now": "plain total when no lines or any text amount, trim before quote strip, concrete 2026-10-29 rows (tzdata via Intl); exceljs 4.4.0 run"
+  },
+  {
+   "file": "backend/files/csv-edge-cases.md",
+   "was": "skip_empty_lines/skip_records_with_empty_values made info.records drift from Excel rows and contradicted the row-number rule; delimiter error on single-column files",
+   "now": "blank records skipped in the loop but counted, Excel row = info.records + 1 (csv-parse 7.0.3 run: rows 2,5,6 on a fixture with blanks and a quoted newline), delimiter error only when >1 column expected"
+  },
+  {
+   "file": "backend/files/document-versions.md",
+   "was": "retry of a completed upload got 409 (base check before hash check); unique key without TenantId",
+   "now": "hash check first -> Unchanged; UNIQUE (TenantId, DocumentId, VersionNo)"
+  },
+  {
+   "file": "backend/files/virus-scanning.md",
+   "was": "LogSecurityEvent(null, …) from a job (function reads C.get, would throw; event not in TSecurityEvent)",
+   "now": "direct SecurityEvents insert with uploader as actor; INSTREAM client tested against a fake clamd socket"
+  },
+  {
+   "file": "backend/files/video-audio-uploads.md",
+   "was": "ffprobe auto-detected the format before the allow-list, so a playlist was opened by the probe itself",
+   "now": "ffprobe -format_whitelist mov,matroska,mp3,ogg,wav (tested: refuses HLS, passes mp4/webm); edge row matches code (MEDIA_UNREADABLE)"
+  },
+  {
+   "file": "backend/reliability/inbox-exactly-once-consumers.md",
+   "was": "foreign-reference row said immediate Dead (code retries); old rows re-fetched from provider inside the consumer transaction; LastError could store the raw Drizzle message",
+   "now": "retry then Dead with alert, backfill job outside any transaction, LastError = code only"
+  },
+  {
+   "file": "backend/files/barcode-qr-generation.md",
+   "was": "rule said 20 + 10-digit number (code uses year + 8 digits), unnamed barcodes table, no clash rule with scale prefixes",
+   "now": "20 + YY + 8 digits, VariantBarcodes from domains/inventory/barcode-labels.md, prefix must not collide with the scales' 21-29; qrcode/bwip-js run"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 54391): Leases acquire/renew SQL, FOR SHARE fencing vs takeover (acquirer waited for holder commit, took next token), three parallel acquires (one token), TryLock two-part key",
+  "PG16: DispatchFair original vs fixed (0 vs 500 claimed), EXPLAIN with Priority DESC index; same SQL through Drizzle 0.45.4 + postgres.js",
+  "PG16 via Drizzle: reprice chunk UPDATE (bigint, rounding), uuid order vs JS sort, no max(uuid), RecordCheckIn, clock skew query, DrizzleQueryError cause.code=23505 and err.code undefined, message contains params, Date in sql template throws; read-only role + BEGIN READ WRITE",
+  "pg-boss 12.40.1: pauseQueue/resumeQueue, localConcurrency, createQueue retry options, insert",
+  "Hono 4.13: header set before thrown AppError survives onError",
+  "ffmpeg/ffprobe 6.1: transcode args (forced -f mov, scale quoting via execFile), short-video -ss 1, -format_whitelist vs HLS playlist",
+  "sharp: clone/attention/limitInputPixels, prebuilt HEIF input is AVIF only",
+  "exceljs 4.4.0 BuildStatement (0 lines, normal, 10^16), Intl Cairo times; csv-parse 7.0.3 + iconv-lite 0.7.3 example; qrcode 1.5.4 + bwip-js 4.11.4; ClamScan against a fake clamd socket; RunAsLeader with mocked leases",
+  "Not run: Nginx config (no nginx binary), pdftoppm (no PDF fixture), real clamd, AddVersion and inbox consumer transactions (standard patterns, read only)"
+ ],
+ "outside": [
+  "backend/data/advisory-locks.md: its leader election (session lock on a reserved connection) should point to backend/reliability/single-runner-leader.md for leaders whose writes need fencing; its Skip-when lease pointer could also name distributed-locks.md Leases",
+  "security/security-events.md: LogSecurityEvent needs a job-side entry point (no Hono Context) and TSecurityEvent lacks File.Infected (used by virus-scanning.md)",
+  "security/incoming-webhook-verification.md: receiver insert should store Payload (and Attempts/Outcome columns) that inbox-exactly-once-consumers.md adds to ProcessedWebhooks (followup 'Inbox reuses ProcessedWebhooks')",
+  "backend/api/long-running-operations.md: Operations row lacks the Cursor jsonb column that long-jobs-progress-resume.md adds",
+  "Stacks/Database.md SystemSettings has no Version column while security/secrets.md edge row uses a 'Version check' on settings; kill-switches/maintenance now use UpdatedAt",
+  "backend/reliability/rate-limit.md: add the per-tenant bucket that tenant-fairness requires (same 429 RATE_LIMITED)",
+  "Three tenant-transaction helpers exist (InTenant in multi-tenancy.md, WithTenant in connection-pooling.md and row-level-security-postgres.md): unify",
+  "mobile/offline-sync.md: adopt ClientNow sent at sync with server-computed offset (clock-skew.md) next to ClientCreatedAt",
+  "routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' now belong to backend/data/advisory-locks.md"
+ ],
+ "owner": [
+  "barcode-qr-generation.md: which EAN-13 prefix (20-29) the store's scales use, so internal codes avoid it (default 20)",
+  "maintenance-mode.md: default maintenance window 02:00-05:00 Cairo",
+  "inbox-exactly-once-consumers.md: retention 30 days must exceed each provider's redelivery window (confirm per provider)"
+ ],
+ "routes": [
+  {
+   "path": "backend/reliability/distributed-locks.md",
+   "keywords": [
+    "distributed lock",
+    "lease row",
+    "lease expiry",
+    "lease token",
+    "fencing token",
+    "redis setnx lock",
+    "lock stuck after crash",
+    "only one sync at a time",
+    "قفل",
+    "نمنع التشغيل مرتين",
+    "sync now مرتين"
+   ]
+  }
+ ]
+}

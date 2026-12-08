@@ -1,0 +1,109 @@
+{
+ "changed": [
+  "architecture/cqrs-read-models.md",
+  "architecture/event-sourcing-when-not.md",
+  "architecture/domain-events-catalog.md",
+  "architecture/ports-adapters.md",
+  "architecture/extension-points-plugins.md",
+  "architecture/monorepo-structure.md",
+  "architecture/shared-packages.md",
+  "architecture/configuration-strategy.md",
+  "architecture/legacy-strangler-migration.md",
+  "architecture/request-vs-background-work.md",
+  "architecture/tenant-isolation-tiers.md",
+  "architecture/caching-layers.md",
+  "architecture/single-source-of-truth.md",
+  "architecture/anti-corruption-layer.md"
+ ],
+ "fixes": [
+  {
+   "file": "architecture/cqrs-read-models.md",
+   "was": "projection upsert guard `SourceVersion <` excluded, so a rebuild with the same version never rewrote rows a buggy handler got wrong (edge row promised it would); handlers registered for 4 hard-coded topics, so Delivered/Processing left stale status",
+   "now": "guard `<=` (late events still cannot move a row back, rebuild overwrites; run on PG16); handlers registered for every `Orders.*` registry topic"
+  },
+  {
+   "file": "architecture/event-sourcing-when-not.md",
+   "was": "\"as of\" history with ValidFrom/ValidTo needs UPDATE of ValidTo, contradicting the no-UPDATE grant on history tables",
+   "now": "insert-only history, latest ValidFrom <= At with ORDER BY … LIMIT 1 on (TenantId, EntityId, ValidFrom)"
+  },
+  {
+   "file": "architecture/request-vs-background-work.md",
+   "was": "StartPayment invented a parallel `Payments` table with IdempotencyKey upsert; two tabs with different keys opened two payments",
+   "now": "follows gateway-checkout.md: order locked FOR UPDATE, reuse live Pending PaymentAttempts row or insert, gateway call after commit with MerchantOrderId as idempotency key; edge rows updated"
+  },
+  {
+   "file": "architecture/legacy-strangler-migration.md",
+   "was": "edge row said a duplicate phone goes to ImportIssues, but the batch insert would hit the unique index and roll back the whole batch; tenant-dependent old-link redirect was 301 (cached by browsers)",
+   "now": "phones checked against batch and table before insert -> DUPLICATE_PHONE issue, rest imports (run twice on PG16, idempotent); 302"
+  },
+  {
+   "file": "architecture/single-source-of-truth.md",
+   "was": "daily reconciliation picked customers by Customers.UpdatedAt, so a missed counter increment (order inserted, counter untouched) was never caught; weekly pass 'Since at epoch' skipped customers with no orders",
+   "now": "daily pass selects customers whose Orders changed since (subquery on Orders (TenantId, UpdatedAt)); full pass Since = null covers every customer; run on PG16 with drizzle 0.45.4"
+  },
+  {
+   "file": "architecture/extension-points-plugins.md",
+   "was": "Zod unrecognized_keys issue mapped to Field `Config.` (empty path), not per key as the edge row claimed",
+   "now": "one Details row per unknown key (`Config.Extra`), path mapped with String(); verified with zod 4; SSRF now points to SafeFetch in security/ssrf.md"
+  },
+  {
+   "file": "architecture/shared-packages.md",
+   "was": "OrderDto status enum had 4 of the 10 order-state-machine statuses, so OrderDto.parse threw 500 for Processing/Delivered/... orders",
+   "now": "shared OrderStatus enum with every status, backend imports it; note that the service returns the DTO shape (digit-string amount, ISO date)"
+  },
+  {
+   "file": "architecture/ports-adapters.md",
+   "was": "example route POST /users/:Id/otp let any tenant member trigger SMS to any user, and the OTP text carried no code",
+   "now": "user-creation route enqueues a welcome SMS in the same transaction; job calls SendWelcomeSms with the port; SSRF -> security/ssrf.md"
+  },
+  {
+   "file": "architecture/anti-corruption-layer.md",
+   "was": "status map used `Confirmed` (not a TOrderStatus); Page.slice(0,500) silently dropped rows past 500 while the cursor advanced; replayed page duplicated issues",
+   "now": "CONF -> Processing; page over 500 throws; IntegrationIssues insert onConflictDoNothing on a stated unique key"
+  },
+  {
+   "file": "architecture/configuration-strategy.md",
+   "was": "Twice row promised 409 on UpdatedAt the example never implements; old-shape row said 'upgraded by the reader' while the reader falls back",
+   "now": "per-key atomic jsonb_set (SetSettingKey): different keys both land, same key last write + history; old shape logged (key only), global default used, migration rewrites"
+  },
+  {
+   "file": "architecture/caching-layers.md",
+   "was": "100x row claimed a cross-instance lock and Redis-down row a single-flight that the example does not have; TTL sum ignored Nginx",
+   "now": "defers single-flight/lock to Cached in cache-stampede.md; budget 3 + 50 + 5 = 58 s stated"
+  },
+  {
+   "file": "architecture/monorepo-structure.md",
+   "was": "lowercase workspace folders justified by a vague 'did not match in a check'",
+   "now": "exception stated for two levels; Bun 1.4.4 checked: Apps/* matches nothing, apps/Api fails FileNotFound (path lowercased); isolated linker and catalog confirmed"
+  },
+  {
+   "file": "architecture/domain-events-catalog.md",
+   "was": "no rule for older topic names",
+   "now": "existing stored/consumed topic names are registered as is; only new events use <Module>.<PastTenseFact>"
+  },
+  {
+   "file": "architecture/tenant-isolation-tiers.md",
+   "was": "missing placement row fell back to pooled silently though the edge row says it alerts",
+   "now": "Logger.warn on fallback"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16.15 private socket (rv4-arch/pgdata, port 55491, stopped): cqrs version-guarded upsert (older/equal), event-sourcing conditional stream append (second expected-version append returns no row)",
+  "bun 1.4.4 + drizzle-orm 0.45.4 + postgres 4.2.0 against PG16: single-source ReconcileOrdersCount daily and full pass; legacy ImportCustomersBatch run twice (2 customers, DUPLICATE_PHONE and too_small issues, no duplicates)",
+  "bun 1.4.4 + zod 4: extension config issue mapping (strict unrecognized_keys), default strip of unknown keys",
+  "bun 1.4.4 workspaces: Apps/*, apps/Api, apps/api layouts with --filter, catalog:, isolated linker",
+  "python zoneinfo: Africa/Cairo 2024-04-26 00:00-01:00 gap confirmed",
+  "postgres.js 4.2.0 source: listen quotes the channel as an identifier",
+  "not run: tenant-isolation InTenantDb, caching ioredis code, domain-events EmitEvent types, nginx configs"
+ ],
+ "outside": [
+  "backend/api/error-format.md: register STREAM_CONFLICT 409, STREAM_NOT_FOUND 404, EXTENSION_ALREADY_INSTALLED 409, EXTENSION_NOT_FOUND 404, TENANT_MIGRATING 503, FIELD_OWNED_EXTERNALLY 409, WORKSPACE_NOT_FOUND 404",
+  "Kit-wide: AppError Retry-After key is split ~11 `RetryAfter` vs ~11 `RetryAfterSeconds` (tenant-isolation-tiers uses RetryAfterSeconds); pick one in error-format.md",
+  "domains/payments-egypt/gateway-checkout.md checks Order.Status 'PendingPayment' but commerce/order-state-machine.md has no such status (starts at 'Pending')",
+  "architecture/events-side-effects.md names events `OrderCreated`/`PaymentCaptured`; domain-events-catalog default is `Orders.Created`: align the example names (followup 'Event names' stays for the consistency pass)"
+ ],
+ "owner": [
+  "data-residency: what counts as a cross-border transfer (backups, support access, foreign SMS/LLM) under Law 151/2020 / PDPL / GDPR is for the owner's lawyer"
+ ],
+ "routes": []
+}

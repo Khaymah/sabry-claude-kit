@@ -1,0 +1,126 @@
+{
+ "changed": [
+  "domains/messaging/templates-localisation.md",
+  "domains/messaging/digests-batching.md",
+  "domains/messaging/delivery-status.md",
+  "domains/messaging/consent-quiet-hours.md",
+  "domains/messaging/transactional-vs-marketing.md",
+  "domains/messaging/otp-channel-fallback.md",
+  "domains/messaging/voice-ivr.md",
+  "domains/messaging/broadcast-throttling.md",
+  "domains/messaging/whatsapp-templates-flows.md",
+  "domains/messaging/email-threading.md",
+  "domains/growth/activation-checklists.md",
+  "domains/growth/experiments-ab-tests.md",
+  "domains/growth/utm-attribution.md",
+  "domains/growth/waitlist-early-access.md",
+  "domains/growth/lifecycle-messaging.md",
+  "domains/growth/pricing-page-experiments.md",
+  "domains/growth/social-proof-reviews.md",
+  "domains/growth/programmatic-seo-pages.md",
+  "domains/growth/win-back.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/messaging/delivery-status.md",
+   "was": "DeliveryEvents unique per (message id, status) on a table partitioned by ReceivedAt (PostgreSQL rejects it)",
+   "now": "unique (Provider, ProviderMessageId, Status, OccurredAt), partitioned on OccurredAt with a DEFAULT partition; 404 MESSAGE_NOT_FOUND"
+  },
+  {
+   "file": "domains/messaging/voice-ivr.md",
+   "was": "invented TransitionOrder/PendingConfirmation; VoiceCalls partitioned while having a partial unique index without the partition column",
+   "now": "ConfirmCodOrder (cod-order-confirmation) and ChangeStatus (order-state-machine), 409 -> staff task; not partitioned, archived in batches"
+  },
+  {
+   "file": "domains/messaging/otp-channel-fallback.md",
+   "was": "onConflictDoNothing on partial unique FallbackOf without WHERE (PG error); fallback could restart at channel 0; no lock vs verify race; per-destination cap claimed but GuardSms has none",
+   "now": "where: FallbackOf IS NOT NULL; index check; FOR UPDATE on the code row; TakeDestinationCap (Dest:<tenant>:<sha256 phone>, 5/h); rotation refreshes ExpiresAt"
+  },
+  {
+   "file": "domains/messaging/whatsapp-templates-flows.md",
+   "was": "Flow endpoint bad signature -> 401; template edit/pause limits vague; 132018 tied to newlines; no AES key/IV/tag length check",
+   "now": "432 per Meta Flows error codes; edits 1/24h and 10/30d, category of approved template not editable, pauses 3h/6h then disabled (dated, confirm); length checks + authTagLength"
+  },
+  {
+   "file": "domains/messaging/broadcast-throttling.md",
+   "was": "WhatsApp tier per number, messaging_limit_tier field, 300k/100k = 3 days, 1M at 80/s = 3.5h",
+   "now": "limit per business portfolio, whatsapp_business_manager_messaging_limit (old field deprecated), 80/1,000 mps dated; 4 days with 20% reserve; 4.3 h at 64/s; SendBuckets vs ProviderBuckets split stated"
+  },
+  {
+   "file": "domains/messaging/email-threading.md",
+   "was": "SES rewriting and X-Entity-Ref-ID unverified; RecordSent wrapped a bare id in <>",
+   "now": "SES override confirmed from AWS header-fields page, full <local@domain> id required and validated; X-Entity-Ref-ID marked undocumented and optional"
+  },
+  {
+   "file": "domains/growth/activation-checklists.md",
+   "was": "two transactions finishing the last two milestones at once never wrote Activated (reproduced on PG16)",
+   "now": "pg_advisory_xact_lock per subject before the inserts; counts cast ::int"
+  },
+  {
+   "file": "domains/growth/experiments-ab-tests.md",
+   "was": "exposure unique (ExperimentKey, SubjectId) without TenantId",
+   "now": "(TenantId, ExperimentKey, SubjectId) NULLS NOT DISTINCT"
+  },
+  {
+   "file": "domains/growth/waitlist-early-access.md",
+   "was": "losing parallel redemption answered INVITE_EXPIRED",
+   "now": "INVITE_USED when the invite is not expired"
+  },
+  {
+   "file": "domains/messaging/digests-batching.md",
+   "was": "DigestItems purged by partition drop (unique event key cannot include the partition column)",
+   "now": "batched deletes, table not partitioned"
+  },
+  {
+   "file": "domains/growth/win-back.md",
+   "was": "parallel nightly runs could duplicate Holdout rows",
+   "now": "per-tenant advisory lock; holdout figure re-run"
+  },
+  {
+   "file": "domains/growth/social-proof-reviews.md",
+   "was": "only Status = Delivered (orders move on to Completed)",
+   "now": "Delivered or Completed"
+  },
+  {
+   "file": "domains/messaging/templates-localisation.md",
+   "was": "literal bidi control characters pasted in the regex and an edge row",
+   "now": "\\u escapes; mustache 4.2 escape config noted"
+  },
+  {
+   "file": "domains/messaging/consent-quiet-hours.md",
+   "was": "Consents shape not tied to its owner; CRM columns unlisted (followup crm-sup)",
+   "now": "table defined in security/privacy-law-egypt.md, CRM nullable columns listed"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private, port 55491): delivery-status apply UPDATE + partitioned unique key + 2 concurrent applies",
+  "broadcast TakeTokens: 20 parallel takes of 10 from 100 -> exactly 10",
+  "OTP cooldown upsert, partial unique FallbackOf ON CONFLICT with/without WHERE",
+  "voice live-call partial unique index + keypad guard",
+  "transactional PauseNoisyMarketing",
+  "email-threading array trim (15 appends)",
+  "digests NextSendAt across DST start/end with session TZ America/New_York",
+  "activation milestone + Activated race with/without advisory lock",
+  "experiments exposure NULLS NOT DISTINCT upsert",
+  "waitlist position predicate vs row_number on 1,000 rows",
+  "lifecycle cap upsert + re-entry insert",
+  "social-proof review scheduling",
+  "programmatic-seo quality gate 0/3/4/6 items + hysteresis",
+  "win-back SelectLapsed on 10,000 customers",
+  "Bun 1.4: consent EarliestSend/AtLocal/IsStopKeyword with TZ=UTC; WhatsApp Flow decrypt/encrypt RSA-2048 round trip + bad tag; CleanParam; mustache 4.2 render + FormatMoney + Arabic plural rules; A/B Assign/SRM/sample size; UTM ParseTouch; drizzle 0.45 toSQL for onConflictDoNothing where",
+  "Not run: Hono routes end to end, provider calls"
+ ],
+ "outside": [
+  "security/sms-pumping-otp-fraud.md: GuardSms takes tenant/range/global caps but no per-destination cap, while backend/auth/otp.md requires 5/h per destination; otp-channel-fallback adds TakeDestinationCap locally",
+  "domains/crm/consent-unsubscribes.md: inserts NoticeVersion NULL into Consents, but security/privacy-law-egypt.md declares NoticeVersion and Channel NOT NULL; it also omits Channel",
+  "security/privacy-law-egypt.md: Consents schema lacks the CRM columns IdentifierValue, Source, Evidence, RecordedBy",
+  "domains/messaging/notifications.md: unique (UserId, DedupeKey, Channel) lacks TenantId (already in followups)",
+  "domains/messaging/whatsapp.md and others: any text saying the WhatsApp messaging limit is per phone number or reading messaging_limit_tier should follow Meta's portfolio-level limit and whatsapp_business_manager_messaging_limit"
+ ],
+ "owner": [
+  "Egyptian promotional SMS sending hours and sender-name registration: confirm with the SMS provider and the lawyer (kept as LegalRules/settings rows)",
+  "Whether review requests count as marketing under Egyptian rules (treated as marketing until the lawyer says otherwise)",
+  "Price-point tests on the pricing page: lawyer sign-off on consumer rules"
+ ],
+ "routes": []
+}

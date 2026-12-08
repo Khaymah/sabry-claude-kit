@@ -1,0 +1,111 @@
+{
+ "changed": [
+  "domains/nonprofit/recurring-donations.md",
+  "domains/nonprofit/zakat-campaigns.md",
+  "domains/nonprofit/beneficiary-cases.md",
+  "domains/nonprofit/sponsorships.md",
+  "domains/nonprofit/in-kind-distribution.md",
+  "domains/legal/case-management.md",
+  "domains/legal/court-sessions-deadlines.md",
+  "domains/legal/client-trust-accounts.md",
+  "domains/legal/legal-billing.md",
+  "domains/government/e-service-applications-fees.md",
+  "domains/government/licences-permits-renewals.md",
+  "domains/government/citizen-complaints.md",
+  "domains/government/branch-queue-management.md",
+  "domains/agriculture/crop-cycles.md",
+  "domains/agriculture/livestock.md",
+  "domains/agriculture/weighbridge-trading.md",
+  "domains/agriculture/farmer-input-credit.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/legal/court-sessions-deadlines.md",
+   "was": "ComputeDueOn returned the un-extended day when a provisional holiday was crossed (a Friday, a day the court is shut) as the 'safe' date",
+   "now": "provisional holidays count as working days in counting and extension; edge row gives Sunday 2027-01-17 Provisional, Monday 18 after confirmation; example rows marked as shape-only, no criminal row (2025 law change for the lawyer to confirm)"
+  },
+  {
+   "file": "domains/government/licences-permits-renewals.md",
+   "was": "a late renewal's term started at old ValidTo+1 and the validity query used ValidFrom, so the unlicensed gap verified as valid retroactively; unique PreviousTermId and exclusion without TenantId",
+   "now": "CoverFrom = later of ValidFrom and payment date, validity uses CoverFrom..ValidTo; unique (TenantId, PreviousTermId); exclusion includes TenantId"
+  },
+  {
+   "file": "domains/agriculture/farmer-input-credit.md",
+   "was": "retried recovery recomputed allocation over reduced open amounts and posted fresh per-issue ledger rows (double recovery, reproduced in PG)",
+   "now": "SettlementRecoveries (TenantId, SettlementId) claim row first; retry returns the first amount"
+  },
+  {
+   "file": "domains/government/branch-queue-management.md",
+   "was": "JS Date interpolated in raw sql (driver throws); transferred ticket kept its number in the target service's unique key (collision); counter rows never cleaned",
+   "now": "toISOString()::timestamptz; partial unique WHERE TransferredFromId IS NULL; daily DocumentCounters cleanup rule"
+  },
+  {
+   "file": "domains/nonprofit/zakat-campaigns.md",
+   "was": "rule allowed board-approved release out of Zakat while edge/code forbade it; admin share was a Zakat->General Transfer the allow-list forbids; Restricted release could go into Zakat",
+   "now": "zakat leaves only as disbursements; admin share is an AdminShare-use disbursement through SpendFromFund; Restricted release never into Zakat/ZakatFitr"
+  },
+  {
+   "file": "domains/nonprofit/recurring-donations.md",
+   "was": "400-period cap still charged an old period, then later runs charged again (catch-up); RunPledge loaded the pledge without TenantId; Daily frequency/EndsOn and Failed status undefined",
+   "now": "charge only when caught up to today, older periods Missed in chunks; TenantId parameter; Donations statuses and Advanced Daily/EndsOn stated"
+  },
+  {
+   "file": "domains/agriculture/livestock.md",
+   "was": "withdrawal block computed from now() instead of the treatment EventAt; Flocks lacked MeatBlockedUntil",
+   "now": "EventAt.toISOString()::timestamptz + interval; column added"
+  },
+  {
+   "file": "domains/agriculture/weighbridge-trading.md",
+   "was": "moisture deduction floored before the half-up rounding (two roundings); ScaleReadings lacked Plate used by code",
+   "now": "single integer rounding; Plate column"
+  },
+  {
+   "file": "domains/nonprofit/in-kind-distribution.md",
+   "was": "BranchId taken from the request body",
+   "now": "branch from the DistributionPoints row within the user's branches"
+  },
+  {
+   "file": "domains/government/citizen-complaints.md",
+   "was": "SubjectEmployeeId column ignored by the visibility predicate; masked phone had 10 digits; holiday edge row had no dates",
+   "now": "ComplaintSubjects only; 010*****678; concrete DueOn 2026-12-13 (computed)"
+  },
+  {
+   "file": "domains/legal/case-management.md",
+   "was": "ConflictChecks, MatterParties, MatterWalls without TenantId; no unique on active membership",
+   "now": "TenantId added; partial unique (TenantId, MatterId, UserId) WHERE RemovedAt IS NULL"
+  },
+  {
+   "file": "domains/legal/client-trust-accounts.md",
+   "was": "two firm transfers could each pass the invoice open-amount check; TrustBalances key unstated",
+   "now": "allocation recorded under the invoice lock; PK (TenantId, MatterId); ClientTrust OwnerId = matter id"
+  },
+  {
+   "file": "domains/agriculture/crop-cycles.md",
+   "was": "FieldOperations without TenantId; 23P01 mapping unstated",
+   "now": "TenantId; err.cause?.code ?? err.code -> 409 PLOT_BUSY, no raw error logging"
+  },
+  {
+   "file": "domains/government/e-service-applications-fees.md",
+   "was": "Applications lacked BranchId/PaymentId used by code; Paid transition wrote no StatusHistory; approval text unbounded",
+   "now": "columns added, StatusHistory insert, 2,000-char cap on all decisions"
+  }
+ ],
+ "ran": [
+  "bun test pure functions: NextDue (month-end clamp, leap year, weekly, yearly), catch-up loop and 400 cap, ComputeDueOn (40 calendar days 2026-12-06 with Sat on/off, provisional and confirmed holiday, 5 working days with holiday), LateMonths, PayableKg/AmountMinor (29,700 kg, 39,600,000 piasters), SuccessFeeMinor cap cases, ParseArea/AreaSqm, fee/admin-share/recovery figures",
+  "PostgreSQL 16 private instance + drizzle-orm 0.45.4 + postgres 3.x: zakat guarded decrement 20 parallel over 5 payouts (5 ok, balance 0); sponsorship slot 10 parallel (3 ok, 150,000) and double-click same sponsor (one share); distribution 30 parallel scans + repeated mutation id (one row); licence renewal twice in parallel (one term, ALREADY_RENEWED), make_interval param, CoverFrom validity, exclusion 23P01 and ON CONFLICT DO NOTHING on exclusion; crop exclusion error on err.cause.code (err.code undefined); PHI LATERAL query; trust payout parallel; queue: JS Date in raw sql fails, ISO works, SecondsToClose 2400, Cairo day after 22:30 UTC, CallNext 20 parallel over 10 (distinct); livestock GREATEST with EventAt; farmer recovery 3 parallel/retried runs (2,800,000 once); application two payments at once (Applied + RefundDuplicate, replay)",
+  "python3 -m unittest hooks/test_playbook_route.py (15 OK)"
+ ],
+ "outside": [
+  "domains/fintech/wallet-double-entry.md: LedgerAccounts Kind list should add TrustBank, ClientTrust, TrustUnallocated, FirmOperatingBank, AccountsReceivable (used by legal/client-trust-accounts.md)",
+  "backend/data/working-days-holidays-calendar.md: AddWorkingDays treats provisional holidays as days off (later date); for statutory deadlines that is the unsafe direction; consider an option to count them as working days",
+  "domains/inventory/stock-ledger.md: Reason enum could list Distribution (in-kind-distribution.md) beside the other domain reasons"
+ ],
+ "owner": [
+  "Egyptian civil appeal 40 days / cassation 60 days, trigger event (pronouncement vs notification) and last-day extension: firm's lawyer confirms each rule row; criminal deadlines under the new criminal procedure law not given",
+  "Zakat allowed uses, any admin (amil) share and zakat al-fitr amount and late-fitr handling: the organisation's sharia board",
+  "Donation tax deductibility and statement wording: accountant",
+  "Client-money rules (invoice before transfer, two signatories, interest on pooled trust money): firm's lawyers and accountant",
+  "Kg per ardeb per commodity and season (150 wheat / 140 maize often quoted): buyer or official season announcement"
+ ],
+ "routes": []
+}

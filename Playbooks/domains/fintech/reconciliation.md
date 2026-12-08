@@ -50,7 +50,8 @@
 | Our payment `Paid` but absent at provider after the lag | `MissingAtProvider`; order is not touched; finance decides |
 | Amount differs by exactly the fee (gross vs net reported) | Adapter normalises gross and net explicitly; unnormalised differences are never silenced |
 | Currency differs (we charged EGP, provider settled USD) | `Mismatched` with both currencies shown; no conversion by guess |
-| Data at 100×: millions of lines per day | Load in batches, match with one set-based `JOIN` on an indexed `ProviderRef`, never a query per line; the job reports counts per state |
+| Data at 100×: 2M lines per day | Load in batches of 10k with `COPY` or multi-row inserts; match with one set-based `JOIN` per report day using `SettlementLines (TenantId, MerchantAccountId, Provider, ReportDate, State)` and a unique `Payments (TenantId, Provider, ProviderRef)`, never a query per line; the job reports counts per state |
+| Report fetched for merchant account A contains a line naming another tenant's merchant id, or an oversized or malformed file | Lines take `TenantId` and `MerchantAccountId` from the account the report was fetched for, never from the file content; files over the size cap or failing the adapter's schema are rejected whole and alerted, nothing loaded |
 | Twice / parallel: Job runs on two instances, or while a person resolves a line | Advisory lock on the run; resolutions use conditional `UPDATE … WHERE "State" = <expected>` so one adjustment per line |
 | Payment arrives after the report date it belongs to | Matched in the next run; the earlier alert closes automatically as `Matched` |
 
@@ -82,7 +83,7 @@ export async function AdjustLine(TenantId: string, LineId: string, ActorId: stri
     const [Line] = await Tx.update(SettlementLines).set({ State: "Adjusted" })
       .where(and(eq(SettlementLines.Id, LineId), eq(SettlementLines.TenantId, TenantId), eq(SettlementLines.State, "Mismatched"))).returning()
     if (!Line) throw new AppError("RECON_LINE_NOT_OPEN", 409)
-    await Tx.insert(Adjustments).values({ LineId, ActorId, Reason, AmountMinor: Line.AmountMinor - (Line.OurAmountMinor ?? 0n) })
+    await Tx.insert(Adjustments).values({ TenantId, LineId, ActorId, Reason, AmountMinor: Line.AmountMinor - (Line.OurAmountMinor ?? 0n) })
   })
 }
 ```

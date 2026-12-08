@@ -1,0 +1,133 @@
+{
+ "changed": [
+  "domains/crm/lead-capture-forms.md",
+  "domains/crm/lead-assignment.md",
+  "domains/crm/call-logs-telephony.md",
+  "domains/crm/whatsapp-sales-inbox.md",
+  "domains/crm/deal-forecasting.md",
+  "domains/crm/customer-360.md",
+  "domains/crm/contract-renewals.md",
+  "domains/crm/territories-teams.md",
+  "domains/crm/nps-feedback.md",
+  "domains/crm/complaints.md",
+  "domains/crm/field-sales-visits.md",
+  "domains/crm/marketing-journeys.md",
+  "domains/crm/consent-unsubscribes.md",
+  "domains/support/sla-policies.md",
+  "domains/support/knowledge-base.md",
+  "domains/support/live-chat-widget.md",
+  "domains/support/macros-canned-replies.md",
+  "domains/support/ticket-routing.md",
+  "domains/support/csat-surveys.md",
+  "domains/support/omnichannel-inbox.md",
+  "domains/support/escalations.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/support/ticket-routing.md",
+   "was": "capacity checked only under the team-row lock; an agent in two teams went over cap (reproduced: 6 tickets at cap 5)",
+   "now": "team lock, then the agent's AgentStates row lock and a fresh recount; 30 parallel tickets over two teams give 5/5/5 + 15 queued"
+  },
+  {
+   "file": "domains/crm/consent-unsubscribes.md",
+   "was": "raw INSERT ... SELECT into Consents without Id (uuidv7 is a Drizzle default), Channel and NoticeVersion (NOT NULL); inherited withdrawal copy superseded a fresh form grant",
+   "now": "holder query (Contacts incl. deleted/shared + ContactIdentifiers) then Tx.insert with Channel/NoticeVersion; derived rows (inherited/merge/superseded) ignored by the supersede check; scenario run on PG"
+  },
+  {
+   "file": "domains/crm/lead-assignment.md",
+   "was": "rotation held many team locks in one transaction (deadlock risk), RotationCount became 3 not 2, cap never enforced on claim, 01:30 Thursday row said Sunday 09:15, lost claim read as 404 under real scope",
+   "now": "one lead per transaction, RotationCount stays 2, LEAD_CAP_REACHED under a member-row lock, row fixed to Friday 01:30, re-read through new InCrmPool -> 409"
+  },
+  {
+   "file": "domains/crm/territories-teams.md",
+   "was": "no way to tell a lost claim from an unknown id; unique/cache keys without TenantId",
+   "now": "InCrmPool helper (used only for 409 vs 404); keys carry TenantId; empty inArray -> false confirmed on drizzle 0.45"
+  },
+  {
+   "file": "domains/crm/call-logs-telephony.md",
+   "was": "JS Date in raw sql (throws), callback task skipped for unknown/withheld callers, NormalizePhone threw in the job, Calls partitioned while upserting on a key without the partition column",
+   "now": "toISOString()::timestamptz, callback enqueued before matching, PhoneOrNull, one unpartitioned table with retention; FirstContactedAt hook added"
+  },
+  {
+   "file": "domains/crm/field-sales-visits.md",
+   "was": "JS Dates in raw sql, partitioned table vs unique keys, 23505 read without cause",
+   "now": "ISO strings, no partitioning, error middleware reads cause.code/constraint_name; planned-visit update noted; ran with stub geography"
+  },
+  {
+   "file": "domains/crm/complaints.md",
+   "was": "ack-due row said overdue on Sunday (real due Sunday 16:30), close errors used 422 COMPLAINT_INCOMPLETE/409 EDIT_CONFLICT for every case, owner outside team reported as EDIT_CONFLICT",
+   "now": "row recomputed with AddBusinessMinutes; 409 PRECONDITION_FAILED / INVALID_TRANSITION per state-machines.md; 422 OWNER_NOT_ELIGIBLE"
+  },
+  {
+   "file": "domains/crm/deal-forecasting.md",
+   "was": "overdue close dates still summed in the current period; edge row had no figure",
+   "now": "open deals counted from tenant-zone today (live and snapshot); row: 33,330,001 vs 33,330,000 per-deal"
+  },
+  {
+   "file": "domains/support/knowledge-base.md",
+   "was": "claimed 'استرجاع' finds 'الاسترجاع' via NameKeyV2/prefix (false on PG)",
+   "now": "vector also indexes each word without leading ال/وال; verified on PG; KbVotes key with TenantId"
+  },
+  {
+   "file": "domains/crm/whatsapp-sales-inbox.md + support/omnichannel-inbox.md",
+   "was": "'message id as provider idempotency key' (Cloud API has none)",
+   "now": "Queued -> Sending conditional claim before the provider call"
+  },
+  {
+   "file": "domains/crm/marketing-journeys.md",
+   "was": "own quiet-hours default 21:00-09:00, paused journeys still claimed, step runs partitioned, unique key without TenantId",
+   "now": "EarliestSend/window of consent-quiet-hours (10:00), join on Live journeys with FOR UPDATE OF, no partitioning, (TenantId, EnrollmentId, StepKey)"
+  },
+  {
+   "file": "domains/crm/customer-360.md",
+   "was": "logged raw DrizzleQueryError; one LifetimeValue column for many currencies; singleton queue",
+   "now": "logs cause.code; ContactLifetimeValues per currency; stately queue with tenant in singletonKey"
+  },
+  {
+   "file": "domains/support/macros-canned-replies.md",
+   "was": "shortcut unique (TenantId, Scope, OwnerId): NULL owner never collides and twin-language macros conflict",
+   "now": "(TenantId, Scope, TeamId, OwnerId, Language, Shortcut) NULLS NOT DISTINCT"
+  },
+  {
+   "file": "domains/support/live-chat-widget.md",
+   "was": "rule described pipe-joined HMAC token, code used base64url JSON.mac; blocked send '202'",
+   "now": "rule matches code; same response as a normal send; in-app-chat key names"
+  },
+  {
+   "file": "domains/crm/nps-feedback.md, support/csat-surveys.md, crm/lead-capture-forms.md, support/escalations.md, crm/contract-renewals.md, support/sla-policies.md",
+   "was": "unique keys without TenantId; renewal status guard missed RenewalCommitted; empty policy set matched all; escalation double-click prose",
+   "now": "TenantId in keys and ON CONFLICT targets; IN ('Active','RenewalCommitted'); non-default set needs a condition; parallel double click -> EDIT_CONFLICT then retry returns first"
+  }
+ ],
+ "ran": [
+  "private PG 16 (port 55471, rv4-crm-sup/pg) + bun 1.4.4, drizzle-orm 0.45.4, postgres 4.2.0, zod 4, hono 4: each test file splices the playbook's code block verbatim",
+  "lead-assignment: 20 parallel claims, cap race, 2 parallel rotation jobs x3, Friday 01:30 -> Sunday 09:15",
+  "call-logs: shuffled event replay x3, withheld missed call, duration 90 s",
+  "whatsapp + territories: real LoadCrmScope/InCrmScope, parallel claim, double tap, cross-tenant",
+  "deal-forecasting: weighted rounding, overdue exclusion, Cairo month edge, parallel snapshot with NULLS NOT DISTINCT",
+  "contract-renewals: TermDates 31 Jan / 29 Feb, 5 parallel RenewContract",
+  "customer-360 RunSection: statement_timeout 57014, read-only 25006, cause.code logged",
+  "nps route (Hono): parallel double submit, 3->9, 400/404, NpsBps",
+  "complaints Assign/Close codes; field-visits CheckIn with stub geography type (no PostGIS installed); journeys 2 parallel schedulers + paused journey",
+  "consent STOP/inherit/fresh grant/delayed grant; sla-policies NextResponse cycles; knowledge-base search route on PG tsvector",
+  "live-chat VerifyIdentity; macros Render/Validate; ticket-routing 30 parallel tickets over 2 teams (old code reproduced 6 > cap 5); csat SendCsat parallel; omnichannel IngestInbound parallel; escalations parallel; lead-capture route incl. 413",
+  "sla-timers AddBusinessMinutes for all business-time figures in edge rows",
+  "confirmed: drizzle 0.45 DrizzleQueryError has code on cause (22012), Date in raw sql throws",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 tests OK",
+  "not run: PostGIS ST_Distance itself (stubbed with haversine), pg-boss stately policy, Turnstile/Meta APIs"
+ ],
+ "outside": [
+  "domains/crm/sales-targets.md: answers 403 for a same-tenant peer's numbers; the CRM files use 404 for out-of-scope ids (followup line 99)",
+  "domains/support/helpdesk-tickets.md: should list Tickets.ContactId (CRM contact) next to RequesterId (portal login), as omnichannel-inbox now states",
+  "security/privacy-law-egypt.md: Drizzle Consents table lacks the nullable IdentifierValue, Source, Evidence, RecordedBy that consent-quiet-hours.md says the CRM adds",
+  "domains/crm/leads-pipeline.md: NextRep has no Excluded/cap parameters; lead-assignment describes the extension",
+  "domains/crm/contacts-dedup.md: only partial unique indexes on PhoneE164/EmailNormalized; consent withdrawal also needs plain (TenantId, PhoneE164) and (TenantId, EmailNormalized) indexes to find deleted/shared holders"
+ ],
+ "owner": [
+  "Lawyer: sector complaint deadlines (consumer protection, CBE, NTRA, FRA) as dated LegalRules rows",
+  "Lawyer: whether a reminder before auto-renewal is required and how long before (default 30 days before the notice deadline)",
+  "Lawyer: whether callers must hear a recording notice",
+  "Confirm current platform policy: Google Play call-log permission, Meta WhatsApp coexistence (app + Cloud API on one number), Messenger/Instagram human-agent window"
+ ],
+ "routes": []
+}

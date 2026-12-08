@@ -1,0 +1,114 @@
+{
+ "changed": [
+  "domains/education/lms-courses-lessons.md",
+  "domains/education/assignments-submissions.md",
+  "domains/education/live-classes.md",
+  "domains/education/admissions-applications.md",
+  "domains/education/library-loans.md",
+  "domains/education/tutoring-centres-groups.md",
+  "domains/education/question-banks.md",
+  "domains/education/report-cards.md",
+  "domains/education/student-wallet-canteen.md",
+  "domains/education/instructor-payouts-course-marketplace.md",
+  "domains/education/video-content-protection.md",
+  "domains/education/student-behaviour-notes.md",
+  "domains/education/academic-years-promotion.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/education/lms-courses-lessons.md",
+   "was": "course completion check without a lock: two last lessons completing in parallel both miss each other and the course never completes (reproduced PG16)",
+   "now": "enrollment row FOR UPDATE before the conditional completion UPDATE; edge row and Verify rewritten"
+  },
+  {
+   "file": "domains/education/lms-courses-lessons.md",
+   "was": "drip row said 23:30 Cairo = 21:30 UTC (that gives 2026-10-09)",
+   "now": "20:30 UTC (Cairo summer time), opens 2026-10-08"
+  },
+  {
+   "file": "domains/education/live-classes.md",
+   "was": "one leave event timestamped before its join made tstzrange throw and failed the whole session's attendance (reproduced)",
+   "now": "filter LeftAt > JoinedAt; edge row updated; missing students = Absent"
+  },
+  {
+   "file": "domains/education/assignments-submissions.md",
+   "was": "catch read err.code (drizzle 0.45 puts 23505 on cause.code; verified)",
+   "now": "PgCode helper (cause first)"
+  },
+  {
+   "file": "domains/education/academic-years-promotion.md",
+   "was": "EnqueueMany of 20,000 rows in one call claimed fine; postgres.js throws MAX_PARAMETERS_EXCEEDED (reproduced)",
+   "now": "chunks of 1,000; 100x row updated"
+  },
+  {
+   "file": "domains/education/library-loans.md",
+   "was": "invented AddWorkingDays(Tx, TenantId, ...)/LocalDate signatures; ready hold never fulfilled; vague due-date row",
+   "now": "shared LocalToday/LoadDayCalendar/AddWorkingDays from working-days-holidays-calendar.md, calendar read before tx; Holds Ready->Fulfilled on checkout; row: DueOn 2026-10-18 (run under Bun)"
+  },
+  {
+   "file": "domains/education/question-banks.md",
+   "was": "StemHash unique among non-retired versions: a key-only fix (same stem, new version) collides with its own approved version",
+   "now": "StemHash on Questions row, partial unique per bank; own versions never collide"
+  },
+  {
+   "file": "domains/education/student-wallet-canteen.md",
+   "was": "daily total ignored voids (left to 'production code'); undefined LocalDate",
+   "now": "nets CanteenSale and CanteenVoid entries; LocalToday + DayBounds"
+  },
+  {
+   "file": "domains/education/tutoring-centres-groups.md",
+   "was": "Attendance insert had SessionDate (not in attendance.md); 100x row claimed a hall counter the code lacks",
+   "now": "matches attendance.md shape; row describes what the code does"
+  },
+  {
+   "file": "domains/education/instructor-payouts-course-marketplace.md",
+   "was": "ledger key with VendorId silently differs from vendor-payouts.md key; net Sale vs Sale+Commission pairs",
+   "now": "states the index migration and the pair convention"
+  },
+  {
+   "file": "domains/education/video-content-protection.md",
+   "was": "5-min playback token with no refresh path; 23505 'retried once' inside an aborted tx",
+   "now": "heartbeat returns a fresh token; whole transaction retried, cause.code"
+  },
+  {
+   "file": "domains/education/admissions-applications.md",
+   "was": "GuardianLinks insert without Relation/VerifiedBy; age cutoffs 'confirm with the owner'",
+   "now": "Relation/VerifiedBy set; cutoffs per year, owner + lawyer against the current ministry decree; document retention to lawyer"
+  },
+  {
+   "file": "domains/education/report-cards.md",
+   "was": "TermAttendance used but defined nowhere",
+   "now": "defined as a view using attendance.md's term formula"
+  },
+  {
+   "file": "domains/education/student-behaviour-notes.md",
+   "was": "AcademicYearId, Edited, IdempotencyKey used but not in the table definition",
+   "now": "added with unique (TenantId, ReportedBy, IdempotencyKey)"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port, stopped): lms heartbeat upsert + completion race with and without FOR UPDATE via drizzle 0.45.4/postgres.js; live-classes range_agg query (53 and 40 minutes, inverted-row failure); teacher payroll lateral insert (22,500/15,000, rerun inserts nothing; 70,004 share); report-card snapshot insert (DISTINCT ON, version 2); DrizzleQueryError cause.code on 23505; INSERT...SELECT untyped uuid param; EnqueueMany-size insert of 20,000 rows (MAX_PARAMETERS_EXCEEDED); Cairo 23:30 -> 20:30 UTC on 2026-10-01",
+  "Bun: question-bank PartitionCandidates/DrawQuestions (determinism, no repeats, BLUEPRINT_SHORT); AddWorkingDays 14 school days from 2026-09-27 -> 2026-10-18",
+  "Arithmetic rechecked: assignments 14.40, instructor 48,403/1,497 and 6,001/4,000, tutoring OwedMinor 24000, admissions 47 months, library 500 piasters, canteen limit/balance rows",
+  "Not run: bus-transport, admissions, assignments, canteen, behaviour Drizzle builder code (no schema files); reviewed by hand",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "backend/reliability/background-jobs.md: EnqueueMany is one multi-row INSERT; above ~13,000 jobs postgres.js throws MAX_PARAMETERS_EXCEEDED: chunk inside the helper (TRAPS.md candidate)",
+  "domains/education/enrollment.md:69 and domains/education/timetables.md:76 read err.code for 23505/23P01: use cause.code (drizzle 0.44+)",
+  "domains/education/attendance.md: Attendance needs Source (Manual | Auto) used by live-classes.md; manual upserts set Manual; optionally define the TermAttendance view used by report-cards.md",
+  "domains/marketplace/vendor-payouts.md: ledger unique key should include VendorId (co-instructors in instructor-payouts-course-marketplace.md)",
+  "domains/fintech/wallets.md: LedgerEntries.Kind (CanteenSale/CanteenVoid) used by student-wallet-canteen.md is not in its table",
+  "domains/education/fees-installments.md: Payments.ApplicationId used by admissions-applications.md for deposits before a student exists",
+  "domains/education/grading.md: PublishedGrades schema has Letter but its publish INSERT does not write it",
+  "backend/data/time-zones.md: no 'local today' helper; education files use LocalToday from working-days-holidays-calendar.md"
+ ],
+ "owner": [
+  "KG1 / Primary 1 age cutoffs per year (example 4 and 6 years on 1 October) against the current ministry decree (lawyer)",
+  "Withholding report cards for unpaid fees: lawful? (flag default off)",
+  "Closed-loop student wallet vs Central Bank e-money rules; dormant balances (lawyer)",
+  "Consent process for recording students in live classes (lawyer)",
+  "Retention of rejected applicants' documents (default 12 months) and of behaviour records (lawyer)"
+ ],
+ "routes": []
+}

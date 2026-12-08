@@ -1,0 +1,282 @@
+{
+ "files": [
+  {
+   "path": "backend/reliability/distributed-locks.md",
+   "lines": 124,
+   "keywords": [
+    "distributed lock",
+    "advisory lock",
+    "pg_try_advisory_xact_lock",
+    "lease expiry",
+    "fencing token",
+    "redis setnx lock",
+    "lock stuck after crash",
+    "only one sync at a time",
+    "قفل",
+    "نمنع التشغيل مرتين",
+    "sync now مرتين"
+   ],
+   "situation": "Only one sync per integration at a time, a lock left held after a crash, advisory locks through PgBouncer, a paused process still thinking it holds the lock"
+  },
+  {
+   "path": "backend/reliability/single-runner-leader.md",
+   "lines": 118,
+   "keywords": [
+    "leader election",
+    "single runner",
+    "one instance only",
+    "singleton poller",
+    "run on one server only",
+    "listen consumer once",
+    "blue green two pollers",
+    "يشتغل على سيرفر واحد بس",
+    "البولر اشتغل مرتين"
+   ],
+   "situation": "A loop or provider connection that must run on one server only, two pollers after a deploy, takeover when that server dies"
+  },
+  {
+   "path": "backend/reliability/inbox-exactly-once-consumers.md",
+   "lines": 101,
+   "keywords": [
+    "inbox pattern",
+    "exactly once",
+    "effectively once",
+    "consumer dedupe",
+    "out of order events",
+    "processed webhooks",
+    "rabbitmq consumer",
+    "sqs consumer",
+    "الطلب اتعلم مدفوع مرتين",
+    "الحدث وصل مرتين"
+   ],
+   "situation": "Consuming provider or broker events: an order marked paid twice, stock moved twice, refund arriving before payment, crash before acknowledging"
+  },
+  {
+   "path": "backend/reliability/tenant-fairness-noisy-neighbour.md",
+   "lines": 112,
+   "keywords": [
+    "noisy neighbour",
+    "tenant fairness",
+    "per tenant rate limit",
+    "one tenant slows everyone",
+    "fair queue",
+    "statement_timeout",
+    "per tenant concurrency",
+    "عميل واحد مبطأ السيستم",
+    "كل العملاء بيستنوا"
+   ],
+   "situation": "One client's big import or campaign makes every other client wait; a heavy tenant hogging the database or the queue"
+  },
+  {
+   "path": "backend/reliability/job-priorities.md",
+   "lines": 105,
+   "keywords": [
+    "job priorities",
+    "urgent jobs",
+    "otp delayed",
+    "priority queue",
+    "reserved workers",
+    "critical queue",
+    "bulk queue starvation",
+    "رسالة الكود اتأخرت",
+    "الكامبين معطل الرسايل"
+   ],
+   "situation": "OTP or reset emails stuck behind a campaign or import; making some jobs urgent without starving the rest"
+  },
+  {
+   "path": "backend/reliability/long-jobs-progress-resume.md",
+   "lines": 119,
+   "keywords": [
+    "long running job",
+    "resume job",
+    "checkpoint cursor",
+    "job progress",
+    "job restarted from zero",
+    "chunked job",
+    "keyset batches job",
+    "الجوب رجع من الاول",
+    "التقدم واقف",
+    "زيادة اتطبقت مرتين"
+   ],
+   "situation": "A job that runs minutes or hours: restarted from zero after a deploy, applied twice, progress stuck, cancel midway"
+  },
+  {
+   "path": "backend/reliability/kill-switches.md",
+   "lines": 120,
+   "keywords": [
+    "kill switch",
+    "pause integration",
+    "stop sms now",
+    "pause queue",
+    "emergency off",
+    "disable provider",
+    "circuit breaker switch",
+    "وقف الرسايل حالا",
+    "اقفل الخدمة من غير ديبلوي"
+   ],
+   "situation": "Stop SMS, a payment gateway or a queue right now without a deploy during an incident, then resume without losing work"
+  },
+  {
+   "path": "backend/reliability/clock-skew.md",
+   "lines": 101,
+   "keywords": [
+    "clock skew",
+    "server time wrong",
+    "ntp",
+    "clock drift",
+    "jwt not yet valid",
+    "device clock wrong",
+    "link expired immediately",
+    "monotonic clock",
+    "ساعة السيرفر غلط",
+    "الموبايل وقته غلط",
+    "البصمة بوقت الموبايل"
+   ],
+   "situation": "Servers or phones disagree on the time: links expiring early, tokens not yet valid, back-dated check-ins, negative durations"
+  },
+  {
+   "path": "backend/reliability/maintenance-mode.md",
+   "lines": 109,
+   "keywords": [
+    "maintenance mode",
+    "read only mode",
+    "maintenance page",
+    "site down for upgrade",
+    "503 retry-after",
+    "nginx maintenance",
+    "وضع الصيانة",
+    "الموقع تحت الصيانة",
+    "قفل الموقع للتحديث"
+   ],
+   "situation": "Put the site in maintenance or read-only while upgrading the database or repairing data, without losing webhooks or SEO"
+  },
+  {
+   "path": "backend/files/image-thumbnails.md",
+   "lines": 124,
+   "keywords": [
+    "thumbnail",
+    "preview image",
+    "pdf preview",
+    "video poster",
+    "heic",
+    "square crop",
+    "regenerate thumbnails",
+    "backfill variants",
+    "صورة مصغرة",
+    "معاينة الملف"
+   ],
+   "situation": "Thumbnails and previews for images, PDFs and videos; a new size for old images; private previews; HEIC and transparent PNGs"
+  },
+  {
+   "path": "backend/files/virus-scanning.md",
+   "lines": 127,
+   "keywords": [
+    "virus scan",
+    "clamav",
+    "clamd",
+    "malware upload",
+    "eicar",
+    "quarantine file",
+    "scan uploads",
+    "فحص فيروسات",
+    "ملف فيه فيروس"
+   ],
+   "situation": "Scanning uploaded documents for viruses before others can download them; ClamAV setup; scanner down; password-protected zips"
+  },
+  {
+   "path": "backend/files/video-audio-uploads.md",
+   "lines": 105,
+   "keywords": [
+    "video upload",
+    "audio upload",
+    "voice note",
+    "ffmpeg",
+    "ffprobe",
+    "transcode",
+    "video not playing iphone",
+    "multipart upload",
+    "رفع فيديو",
+    "رسالة صوتية",
+    "الفيديو مش شغال على الايفون"
+   ],
+   "situation": "Users upload videos or voice notes: large uploads on mobile, playback on every device, server freezing while converting"
+  },
+  {
+   "path": "backend/files/document-versions.md",
+   "lines": 98,
+   "keywords": [
+    "document versions",
+    "file versioning",
+    "restore old version",
+    "version conflict",
+    "signed version",
+    "keep old versions",
+    "نسخ الملف",
+    "استرجاع نسخة قديمة",
+    "اصدارات العقد"
+   ],
+   "situation": "Contracts or files uploaded again and again: keep old versions, restore one, two people uploading at once, protect the signed version"
+  },
+  {
+   "path": "backend/files/excel-generation.md",
+   "lines": 124,
+   "keywords": [
+    "generate excel",
+    "xlsx export",
+    "exceljs",
+    "excel number format",
+    "excel dates wrong",
+    "sheet name invalid",
+    "rtl excel",
+    "excel totals",
+    "ملف اكسل",
+    "كشف حساب اكسل",
+    "التاريخ في الاكسل غلط"
+   ],
+   "situation": "Download a formatted Excel statement or report: amounts that sum, correct local dates, Arabic RTL sheets, leading zeros, sheet names"
+  },
+  {
+   "path": "backend/files/csv-edge-cases.md",
+   "lines": 124,
+   "keywords": [
+    "csv parsing",
+    "csv delimiter semicolon",
+    "csv encoding",
+    "windows-1256",
+    "csv bom",
+    "quoted newline csv",
+    "csv header mismatch",
+    "scientific notation csv",
+    "العربي بايظ في الcsv",
+    "الملف مش بيتقري"
+   ],
+   "situation": "A CSV import that breaks on some files: commas or line breaks in cells, semicolons, broken Arabic encoding, header mismatches, mangled numbers"
+  },
+  {
+   "path": "backend/files/barcode-qr-generation.md",
+   "lines": 113,
+   "keywords": [
+    "barcode generation",
+    "qr code",
+    "ean-13",
+    "code 128",
+    "gs1",
+    "check digit",
+    "label printing",
+    "thermal printer barcode",
+    "باركود",
+    "كيو ار",
+    "طباعة ليبل"
+   ],
+   "situation": "Print product labels with barcodes or put QR codes on tickets, invoices and delivery notes; scanners failing; safe QR content"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "pg-boss: per-class concurrency assumes each Boss.work registration processes one batch at a time and that offWork(Queue) stops a queue's workers; option names (pollingIntervalSeconds, batchSize, offWork signature) should be checked against the installed major.",
+  "csv-parse: relying on info.error being set for inconsistent records under relax_column_count, and on false entries in the columns array skipping a column.",
+  "clamd: default socket /var/run/clamav/clamd.ctl (Debian/Ubuntu) and ~1.5 GB RAM figure; StreamMaxLength defaults deliberately not stated.",
+  "GS1 facts (Egypt prefix 622, restricted-circulation 20-29, EAN-13 nominal 37.29x25.93 mm) are from general knowledge; weighed-item layouts deferred to the scale vendor.",
+  "image-thumbnails, long-jobs-progress-resume, kill-switches and excel-generation are narrowed to what image-optimization.md, long-running-operations.md, feature-flags.md and large-exports.md lack; inbox reuses ProcessedWebhooks (adds Payload/Attempts/Outcome columns) instead of a new table."
+ ]
+}

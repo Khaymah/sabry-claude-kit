@@ -26,6 +26,8 @@
 - Also test the "same request twice" race (double click, retry): with and without an idempotency key.
 - Assert the responses too: exactly the expected number of successes, and the failures carry the business error code (`OUT_OF_STOCK`, `COUPON_USED`), never a 500 or a deadlock error.
 - Deadlocks: if one appears, lock rows in a consistent order; the test must pass without retries.
+- Each race test also runs one round where half the requests come from a second tenant's user against the first tenant's resource id: they get `404` and the invariant counts only the owner's tenant.
+- The transaction under test holds no network call (provider, email, webhook); a test double for the provider that sleeps 2 s proves the lock is not held meanwhile (other buyers are not slowed by it).
 
 ### Advanced — adds
 
@@ -41,7 +43,9 @@
 | Two sign-ups with the same email | One user; the other gets the "already registered" path, not a 500 |
 | Wallet debit racing a credit | Final balance equals start + credit − debit; ledger sums match |
 | Same webhook twice in parallel | Processed once (`backend/reliability/idempotency.md`) |
-| 100×: 1,000 buyers on one product | The atomic update holds; p95 stays within budget; if not, queue the purchase |
+| 100×: 1,000 buyers on one product within 10 s | The single conditional `UPDATE … WHERE "Stock" >= $q RETURNING` holds the row lock for a few milliseconds, so ~1,000 updates/s on one row is fine; p95 stays within budget; if not, queue the purchase |
+| Attacker: one user fires 50 parallel withdrawals of their whole wallet balance | Exactly one succeeds; 49 get `409`; ledger sum equals the balance; no negative balance |
+| Attacker: a user of tenant B sends the order request for tenant A's product id | `404`; tenant A's stock unchanged |
 | Twice / parallel: the test itself runs in parallel files | Each file has its own database and products, so rounds don't interfere |
 
 ## Example — Standard, Bun + Hono
@@ -72,6 +76,7 @@ test("stock never oversells under 20 concurrent buyers", async () => {
 - [ ] `[M]` Every endpoint that decrements a quantity or balance has a concurrency test.
 - [ ] `[M]` The test fails when the atomic update is replaced by read-then-write (try it once).
 - [ ] `[S]` 5 rounds, no 500s, no deadlock errors in the logs.
+- [ ] `[S]` The cross-tenant round returns `404` for every foreign request and leaves the owner's invariant intact.
 - [ ] `[A]` k6 run at launch scale with the invariant checked afterwards.
 
 ## Pitfalls

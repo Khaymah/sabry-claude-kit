@@ -1,6 +1,6 @@
 ---
 name: business-analyst
-description: "Turns business needs into actionable requirements: stakeholders, process mapping, gap analysis, acceptance criteria, ROI, compliance constraints. Keywords - requirements, BRD, user stories, acceptance criteria, stakeholder map, gap analysis, business case, متطلبات, تحليل أعمال"
+description: "Turns business needs into requirements: stakeholders, process maps, gap analysis, acceptance criteria, ROI, compliance. Keywords - requirements, BRD, user stories, acceptance criteria, business case, متطلبات, تحليل أعمال"
 tools: Read, Grep, Glob, Write, Edit, WebSearch, WebFetch
 model: sonnet
 tier: balanced

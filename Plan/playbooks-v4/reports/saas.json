@@ -1,0 +1,307 @@
+{
+ "files": [
+  {
+   "path": "domains/saas/signup-fraud-abuse.md",
+   "lines": 112,
+   "keywords": [
+    "signup abuse",
+    "free tier farming",
+    "fake accounts",
+    "disposable email",
+    "gmail plus trick",
+    "card testing signup",
+    "new account spam",
+    "sending limits new tenant",
+    "حسابات وهميه",
+    "تسجيل وهمي",
+    "استغلال الباقه المجانيه",
+    "سبام من حسابات جديده"
+   ],
+   "situation": "People open many free accounts, bots signing up, free credits farmed, new tenants sending spam"
+  },
+  {
+   "path": "domains/saas/custom-domains-ssl.md",
+   "lines": 117,
+   "keywords": [
+    "custom domain",
+    "client domain https",
+    "domain verification txt",
+    "on-demand tls",
+    "lets encrypt rate limit",
+    "apex domain",
+    "dangling cname",
+    "caa record",
+    "دومين العميل",
+    "شهاده ssl للدومين",
+    "ربط دومين خاص",
+    "تفعيل https علي دومين العميل"
+   ],
+   "situation": "Client wants the app on their own domain, domain stuck pending, HTTPS on custom domains, former client's domain still points at us"
+  },
+  {
+   "path": "domains/saas/customer-facing-audit-log.md",
+   "lines": 119,
+   "keywords": [
+    "customer audit log",
+    "tenant audit log screen",
+    "who changed what in our company",
+    "support access history",
+    "audit retention per plan",
+    "siem export",
+    "audit log export",
+    "سجل التعديلات للعميل",
+    "مين غير ايه",
+    "سجل العمليات",
+    "هل الدعم دخل علي بياناتنا"
+   ],
+   "situation": "Client's admin wants to see who changed what, did support touch our data, audit export to SIEM"
+  },
+  {
+   "path": "domains/saas/customer-api-webhooks.md",
+   "lines": 121,
+   "keywords": [
+    "api access per plan",
+    "developer settings",
+    "webhook endpoint scopes",
+    "api rate limit per plan",
+    "api key after downgrade",
+    "suspended tenant api",
+    "integration owner left",
+    "api للعملاء",
+    "مفاتيح api للعميل",
+    "ويب هوك للعميل",
+    "الربط مع نظام العميل"
+   ],
+   "situation": "API and webhooks for clients: access only on some plans, downgrade or suspension, scoped webhooks, integration owner left"
+  },
+  {
+   "path": "domains/saas/billing-portal.md",
+   "lines": 110,
+   "keywords": [
+    "billing portal",
+    "manage subscription page",
+    "change plan preview",
+    "download invoices",
+    "update card",
+    "cancel at period end",
+    "billing email",
+    "tax number on invoice",
+    "صفحه الفواتير",
+    "اداره الاشتراك",
+    "تغيير الباقه",
+    "تحميل الفواتير",
+    "تغيير الكارت"
+   ],
+   "situation": "Let clients manage their subscription: plan change with price preview, invoices, card, cancel, suspended tenants paying"
+  },
+  {
+   "path": "domains/saas/usage-alerts-overages.md",
+   "lines": 111,
+   "keywords": [
+    "overage charges",
+    "spend cap",
+    "usage alert",
+    "included units",
+    "pay per extra sms",
+    "threshold billing",
+    "budget alert",
+    "surprise usage bill",
+    "حد الصرف",
+    "تنبيه الاستهلاك",
+    "رسوم زياده الاستهلاك",
+    "فاتوره استهلاك كبيره"
+   ],
+   "situation": "Charge extra usage above the included amount, client-set spend caps, alerts when they start paying extra"
+  },
+  {
+   "path": "domains/saas/enterprise-sso-scim.md",
+   "lines": 132,
+   "keywords": [
+    "scim provisioning",
+    "scim deprovisioning",
+    "azure ad provisioning",
+    "entra id scim",
+    "okta scim",
+    "auto remove fired employee",
+    "group role mapping",
+    "sso user sync",
+    "مزامنه المستخدمين من azure",
+    "حذف الموظف تلقائي",
+    "scim"
+   ],
+   "situation": "Client IT wants users created and removed automatically from Entra ID or Okta, fired employee still signing in"
+  },
+  {
+   "path": "domains/saas/sandbox-test-mode.md",
+   "lines": 112,
+   "keywords": [
+    "sandbox account",
+    "test mode",
+    "sk_test keys",
+    "test environment for client",
+    "test data in revenue",
+    "reset sandbox",
+    "promote config to live",
+    "بيئه تجريبيه للعميل",
+    "وضع الاختبار",
+    "حساب تجريبي",
+    "مفاتيح تجريبيه"
+   ],
+   "situation": "Client developers need a test environment or Stripe-like test mode; test invoices showing in revenue"
+  },
+  {
+   "path": "domains/saas/onboarding-import-wizards.md",
+   "lines": 111,
+   "keywords": [
+    "onboarding import",
+    "migrate from old system",
+    "column mapping",
+    "import historical invoices",
+    "import wizard",
+    "re-upload corrected file",
+    "import exceeds plan",
+    "نقل البيانات من السيستم القديم",
+    "استيراد العملاء",
+    "استيراد الفواتير القديمه",
+    "ربط اعمده الاكسل"
+   ],
+   "situation": "New client brings thousands of customers and old invoices from another system, column mapping, corrected re-uploads"
+  },
+  {
+   "path": "domains/saas/health-scores.md",
+   "lines": 113,
+   "keywords": [
+    "customer health score",
+    "churn risk",
+    "at risk tenants",
+    "customer success",
+    "usage drop",
+    "renewal risk",
+    "red amber green accounts",
+    "العملاء اللي هيمشوا",
+    "صحه العميل",
+    "مؤشر استخدام العميل",
+    "العملاء المعرضين للالغاء"
+   ],
+   "situation": "Which clients are about to churn: health score per tenant for customer success, why a client is red"
+  },
+  {
+   "path": "domains/saas/in-app-announcements.md",
+   "lines": 121,
+   "keywords": [
+    "whats new",
+    "product updates popup",
+    "feature launch message",
+    "upgrade prompt",
+    "product tour",
+    "in-app message targeting",
+    "release notes in app",
+    "رسائل داخل التطبيق",
+    "الجديد في النظام",
+    "رساله ترقيه الباقه",
+    "جوله تعريفيه"
+   ],
+   "situation": "What's New panel, announcing a feature to plans that have it, upgrade prompts, product tours, popup fatigue"
+  },
+  {
+   "path": "domains/saas/reseller-partner-hierarchies.md",
+   "lines": 107,
+   "keywords": [
+    "reseller",
+    "partner accounts",
+    "distributor",
+    "agency manages clients",
+    "wholesale billing",
+    "partner access to client",
+    "move client between resellers",
+    "موزع",
+    "وكيل",
+    "شريك بيبيع السيستم",
+    "عملاء الوكيل"
+   ],
+   "situation": "Agencies or distributors reselling the system to many clients, partner staff managing clients, wholesale billing"
+  },
+  {
+   "path": "domains/saas/branches-sub-accounts.md",
+   "lines": 116,
+   "keywords": [
+    "add a branch",
+    "sub accounts",
+    "multiple companies one login",
+    "branch numbering",
+    "close branch",
+    "organisation account",
+    "consolidated billing",
+    "فروع الشركه",
+    "شركات تابعه",
+    "ترقيم لكل فرع",
+    "قفل فرع",
+    "اكتر من شركه"
+   ],
+   "situation": "Client has several branches or several companies: branch numbering, closing a branch, one login and one bill for a group"
+  },
+  {
+   "path": "domains/saas/plan-region-migration.md",
+   "lines": 113,
+   "keywords": [
+    "price increase existing customers",
+    "move tenants to new plan",
+    "grandfathered plan",
+    "legacy plan retirement",
+    "plan version migration",
+    "move tenant to another region",
+    "data residency move",
+    "زياده الاسعار علي العملاء الحاليين",
+    "نقل العملاء لباقه جديده",
+    "نقل بيانات العميل لسيرفر السعوديه"
+   ],
+   "situation": "Raising prices and moving existing clients to new plans with notice, retiring legacy plans, moving a tenant to another region"
+  },
+  {
+   "path": "domains/saas/support-access-consent.md",
+   "lines": 131,
+   "keywords": [
+    "support access consent",
+    "grant support access",
+    "support access request",
+    "time limited access",
+    "revoke support access",
+    "emergency access tenant",
+    "vendor access data",
+    "سماح للدعم بالدخول",
+    "صلاحيه الدعم الفني",
+    "دخول الدعم علي حسابنا",
+    "موافقه العميل"
+   ],
+   "situation": "Support may only open a client's account when the client allows it, for a limited time, with revocation and emergency access"
+  },
+  {
+   "path": "domains/saas/suite-entitlements-add-ons.md",
+   "lines": 121,
+   "keywords": [
+    "add-ons",
+    "extra branches pack",
+    "module subscription",
+    "product suite",
+    "bundle pricing",
+    "entitlements merge",
+    "add-on requires plan",
+    "اضافات الباقه",
+    "موديول اضافي",
+    "باقه فروع اضافيه",
+    "اشتراك لكل موديول"
+   ],
+   "situation": "Selling modules and add-ons separately: extra packs, add-ons that need a plan, suites of several products, bundles"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Seat-limit code differs between existing files: seats-licensing.md uses 409 NO_SEATS, sso-saml-oidc.md uses 409 SEATS_EXHAUSTED; my files (enterprise-sso-scim) use NO_SEATS.",
+  "Staff ActorType differs: audit-log.md lists Admin, admin-console.md writes 'staff'; customer-facing-audit-log treats both Admin and Staff as staff and the owner should pick one.",
+  "custom-domains-ssl replaces white-label.md's plain unique Host with a partial unique index on verified/active rows (anti-squatting); white-label.md itself still says unique Host.",
+  "in-app-announcements narrowed to platform product messages (what's new, launches, upsell, tours) because backend/workflows/announcements-broadcasts.md already covers banners and tenant announcements.",
+  "customer-api-webhooks narrowed to the SaaS envelope (entitlement, tenant status, scope ceiling, per-event scopes) since api-keys, webhooks-outgoing and public-vs-internal-api cover the mechanics.",
+  "enterprise-sso-scim narrowed to SCIM since sso-saml-oidc.md covers SSO; plan-region-migration builds on architecture/data-residency-multi-region.md for the cell move.",
+  "New codes introduced: SPEND_CAP_REACHED (402), QUOTE_EXPIRED, PAYMENT_METHOD_REQUIRED, ADDON_REQUIRES_PLAN, BRANCH_NOT_EMPTY, OWNER_NOT_SCIM_MANAGED (409), TENANT_INACTIVE, SUPPORT_ACCESS_REQUIRED (403), SEND_LIMIT_NEW_ACCOUNT (429); legal values (notice period, tax registration format, CA rate limits) are marked to confirm."
+ ]
+}

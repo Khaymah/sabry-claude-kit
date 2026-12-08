@@ -1,0 +1,100 @@
+{
+ "changed": [
+  "integrations/stripe.md",
+  "integrations/paymob-specifics.md",
+  "integrations/kashier-paytabs-tap.md",
+  "integrations/apple-google-pay.md",
+  "integrations/bosta-shipping.md",
+  "integrations/aramex-dhl.md",
+  "integrations/google-workspace-apis.md",
+  "integrations/google-sheets-sync.md",
+  "integrations/zapier-make-webhooks.md",
+  "integrations/slack-teams-notifications.md",
+  "integrations/telegram-bots.md",
+  "integrations/shopify-sync.md",
+  "integrations/woocommerce-sync.md"
+ ],
+ "fixes": [
+  {
+   "file": "integrations/stripe.md",
+   "was": "ApplyStripeEvent passed metadata.AttemptId as MerchantOrderId (lookup never matches) and marked processing/requires_action intents Failed; retrieved any event's object as a PaymentIntent",
+   "now": "metadata carries MerchantOrderId; only payment_intent.* events; only succeeded/canceled are final, others stay Pending"
+  },
+  {
+   "file": "integrations/woocommerce-sync.md",
+   "was": "poller capped at 200 pages yet advanced the watermark (rows beyond page 200 lost forever); RunStartedAt described but not captured; no Res.ok check",
+   "now": "loops all pages, stops with WOO_BACKFILL_TOO_LARGE over 500 pages without advancing, watermark = RunStartedAt, non-2xx -> PROVIDER_REJECTED"
+  },
+  {
+   "file": "integrations/aramex-dhl.md",
+   "was": "partial index (Carrier, NextPollAt) never usable (query had no Carrier filter, status list bound as parameters); all jobs startAfter 5; 'no push tracking'",
+   "now": "partial index (ConnectionId, NextPollAt) with literal status list (verified on PG16 generic plan); jobs spaced I*5 s; DHL Unified Push mentioned; DHL-API-Key header confirmed"
+  },
+  {
+   "file": "integrations/apple-google-pay.md",
+   "was": "GET creating attempts; Environment/AttemptId mixed into the Google Pay request; no uuid validation; second token -> 404",
+   "now": "POST, response {Request, Environment, AttemptId}, uuid checks, cross-tenant 404, second token loses conditional Pending->Submitted update -> 409 PAYMENT_ATTEMPT_ALREADY_SUBMITTED"
+  },
+  {
+   "file": "integrations/google-workspace-apis.md",
+   "was": "Drive resource states listed as exists/not_exists; singleton policy for notification jobs; 'cursor in same transaction' contradicted the example",
+   "now": "Drive states add/update/remove/trash/untrash/change; stately policy (checked in pg-boss 12.40.1 SQL); cursor rule matches example (tested jsonb conditional update on PG16)"
+  },
+  {
+   "file": "integrations/google-sheets-sync.md",
+   "was": "tab name with apostrophe broke the A1 range; 100x row said 10k windows vs 5k in code; serial date 'converted with time zone'; 20M cell claim",
+   "now": "quotes doubled; 10 windows of 5,000, ~11 calls; whole serials are zone-free dates; cell limit softened; stately queue"
+  },
+  {
+   "file": "integrations/bosta-shipping.md",
+   "was": "invented exception code numbers (5,13,14,8,12), state 10 'created', webhook type unspecified",
+   "now": "codes from Bosta docs (types SEND/RTO/..., 10 pickup requested, 60, 104 added, exception ranges), per-code mapping from the current list"
+  },
+  {
+   "file": "integrations/slack-teams-notifications.md",
+   "was": "Twice row promised chat.update the code never does; Slack error list inconsistent",
+   "now": "row matches the conditional Queued->Sending code; error codes aligned; Teams retirement dated to MC1181996 (18-22 May 2026)"
+  },
+  {
+   "file": "integrations/zapier-make-webhooks.md",
+   "was": "Make 5 MB payload and 'few hundred' rate unconfirmed; Zap drafts subscribe; DELETE id unvalidated",
+   "now": "Make 300 req/10 s and Queue is full confirmed, payload capped at our 1 MB; Zapier 410 confirmed; uuid check"
+  },
+  {
+   "file": "integrations/telegram-bots.md",
+   "was": "unknown connection answered 401 (shared playbook says 404); deep-link token length unspecified",
+   "now": "404 for unknown connection; token 43-char base64url within start's 64-char charset"
+  },
+  {
+   "file": "integrations/paymob-specifics.md",
+   "was": "unconfirmed 'only main user sees HMAC secret', 404 for string ids stated as fact",
+   "now": "removed/softened; notification_url only for card integrations per docs; HMAC 20-field list confirmed"
+  },
+  {
+   "file": "integrations/shopify-sync.md",
+   "was": "compare-mismatch code unnamed",
+   "now": "CHANGE_FROM_QUANTITY_STALE (2026-04, replaces compareQuantity), confirmed in Shopify docs"
+  },
+  {
+   "file": "integrations/kashier-paytabs-tap.md",
+   "was": "cart_id uniqueness/length invented; Tap refund created field unclear; Kashier test vector digest missing",
+   "now": "softened; refund uses its own created; digest 606a8a13... computed and matches Kashier's docs; PayTabs per-channel key note"
+  }
+ ],
+ "ran": [
+  "PG16 (private socket, port 57813): partial index match with bound vs literal NOT IN list under force_generic_plan (aramex-dhl)",
+  "PG16: conditional jsonb_set cursor update (google-workspace-apis)",
+  "bun: Paymob 20-field HMAC verifier with tampered/short/uppercase signatures",
+  "node: Kashier order-hash test vector",
+  "pg-boss 12.40.1 plans.js: short/singleton/stately/exclusive unique indexes",
+  "python3 -m unittest hooks/test_playbook_route.py (15 OK)",
+  "Not run: Drizzle/Hono route code end to end (needs project scaffolding), Odoo/Stripe adapters (no sandbox)"
+ ],
+ "outside": [
+  "domains/payments-egypt/gateway-checkout.md: PaymentAttempts status list lacks 'Submitted' (wallet token claimed, used by apple-google-pay.md)",
+  "backend/api/error-format.md: register PAYMENT_ATTEMPT_ALREADY_SUBMITTED (409), WOO_BACKFILL_TOO_LARGE, PAYMENT_ATTEMPT_STALE, PROVIDER_CONFIG_INVALID, CONNECTION_INSECURE_STORE, SHEET_HEADER_MISSING",
+  "security/incoming-webhook-verification.md or backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks Type and ObjectId columns used by stripe.md and shopify-sync.md are not in the shared definition"
+ ],
+ "owner": [],
+ "routes": []
+}

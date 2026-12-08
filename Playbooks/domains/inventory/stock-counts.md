@@ -19,7 +19,7 @@
 - Posting a count writes `Count` movements through `MoveStock`; it never overwrites `StockLevels.Quantity` with the counted number.
 - The counted quantity is a non-negative integer validated at the edge; empty is "not counted", never zero.
 - A count belongs to one tenant and one branch; the user must hold that branch.
-- Posting is a single transaction with a status guard `Open` → `Posted`; a second post is 409.
+- Posting is guarded by status (`Approved` → `Posting` → `Posted`); a second post of a posted count is 409. Every query, UPDATE and DELETE on counts and lines carries `TenantId` and the branch scope.
 
 ### Standard — adds
 
@@ -51,22 +51,23 @@
 | Count of a product with a transfer in transit | In-transit stock is not on the shelf and not in `Quantity`; excluded from the count |
 | Negative system stock at start | Allowed to count; variance computed normally, flagged in the report |
 | Count crosses midnight Cairo | Report date is the posting business date in `Africa/Cairo`; line timestamps are UTC |
-| Data at 100× (200k lines in a branch count) | Lines created and posted in batches of 1,000; movements-since sums run in one grouped query, not per line |
+| Data at 100× (200k lines in a branch count) | Lines created in batches of 1,000; posting runs as a job calling `PostCountChunk` until done, each chunk one short transaction of 1,000 lines; the movements-since sum per line is an index range on `StockMovements (TenantId, BranchId, ProductId, CreatedAt)` |
+| Job crashes after 40 of 200 chunks | Rerun continues from lines with `PostedAt` null; the movement unique key (`ReferenceId` = count id) absorbs a chunk that committed movements before the crash was seen |
 | Twice / parallel: sale posted while the count posts | Both write relative movements; the count's variance uses a cut time, so neither overwrites the other |
 | User of another branch opens the count by id | 404 |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function PostCount(Db: Db, Ctx: Ctx, CountId: string) {
+export async function PostCountChunk(Db: Db, Ctx: Ctx, CountId: string) {
   return Db.transaction(async (Tx) => {
-    const Posted = await Tx.execute(sql`
-      UPDATE "StockCounts" SET "Status" = 'Posted', "PostedAt" = now(), "PostedBy" = ${Ctx.UserId}
-      WHERE "Id" = ${CountId} AND "TenantId" = ${Ctx.TenantId} AND "Status" = 'Approved'
-        AND "BranchId" = ANY(${Ctx.BranchIds})
+    const Count = await Tx.execute(sql`
+      UPDATE "StockCounts" SET "Status" = 'Posting'
+      WHERE "Id" = ${CountId} AND "TenantId" = ${Ctx.TenantId} AND "Status" IN ('Approved', 'Posting')
+        AND ${inArray(sql`"BranchId"`, Ctx.BranchIds)}
       RETURNING "BranchId"`)
-    if (Posted.length === 0) throw new AppError("INVALID_STATE", 409)
-    const BranchId = Posted[0].BranchId as string
+    if (Count.length === 0) throw new AppError("INVALID_STATE", 409)
+    const BranchId = Count[0].BranchId as string
     const Lines = await Tx.execute(sql`
       SELECT L."ProductId", L."CountedQuantity" - (L."SnapshotQuantity" + COALESCE(M."Moved", 0)) AS "Variance"
       FROM "StockCountLines" L
@@ -75,17 +76,25 @@ export async function PostCount(Db: Db, Ctx: Ctx, CountId: string) {
         WHERE "TenantId" = ${Ctx.TenantId} AND "BranchId" = ${BranchId} AND "ProductId" = L."ProductId"
           AND "CreatedAt" >= L."CountedAt" AND "Reason" <> 'Count'
       ) M ON true
-      WHERE L."CountId" = ${CountId} AND L."CountedQuantity" IS NOT NULL
-      ORDER BY L."ProductId"`)
+      WHERE L."TenantId" = ${Ctx.TenantId} AND L."CountId" = ${CountId} AND L."CountedQuantity" IS NOT NULL AND L."PostedAt" IS NULL
+      ORDER BY L."ProductId" LIMIT 1000`)
+    if (Lines.length === 0) {
+      await Tx.execute(sql`UPDATE "StockCounts" SET "Status" = 'Posted', "PostedAt" = now(), "PostedBy" = ${Ctx.UserId}
+        WHERE "Id" = ${CountId} AND "TenantId" = ${Ctx.TenantId}`)
+      return { Done: true }
+    }
     for (const L of Lines) {
       if (Number(L.Variance) === 0) continue
       await MoveStock(Tx, { TenantId: Ctx.TenantId, BranchId, ProductId: L.ProductId as string, Delta: Number(L.Variance), Reason: "Count", ReferenceType: "StockCount", ReferenceId: CountId, UserId: Ctx.UserId })
     }
+    await Tx.update(StockCountLines).set({ PostedAt: sql`now()` }).where(and(eq(StockCountLines.TenantId, Ctx.TenantId),
+      eq(StockCountLines.CountId, CountId), inArray(StockCountLines.ProductId, Lines.map((L) => L.ProductId as string))))
+    return { Done: false }
   })
 }
 ```
 
-Here `SnapshotQuantity` is the quantity taken at `CountedAt` for that line, so the join counts movements after it. When posting is hours after counting, `MoveStock` still guards against going negative.
+The count row's `UPDATE` serialises two workers on one count; each chunk is short, so sales are never blocked for the whole count. Here `SnapshotQuantity` is the quantity taken at `CountedAt` for that line, so the join counts movements after it. When posting is hours after counting, `MoveStock` still guards against going negative.
 
 Other stacks: a barcode-scanner app posts line by line; each scan updates `CountedQuantity` with `+1` relative, not the absolute screen value.
 

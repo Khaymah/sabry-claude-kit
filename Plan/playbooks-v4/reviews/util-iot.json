@@ -1,0 +1,94 @@
+{
+ "changed": [
+  "domains/utilities/postpaid-billing-cycles.md",
+  "domains/utilities/meter-readings-tariffs.md",
+  "domains/utilities/isp-subscriptions-quota.md",
+  "domains/utilities/field-collectors.md",
+  "domains/iot/device-registry-provisioning.md",
+  "domains/iot/telemetry-ingest.md",
+  "domains/iot/device-commands-ota.md",
+  "domains/iot/threshold-alerts.md",
+  "domains/iot/gps-geofences.md",
+  "domains/maps/store-locator-nearby.md",
+  "domains/maps/address-autocomplete.md",
+  "domains/maps/live-tracking-map.md"
+ ],
+ "fixes": [
+  {
+   "file": "iot/telemetry-ingest.md",
+   "was": "zod record keys max(32) and values z.number().finite(): one long key or a null value failed the whole batch (contradicting its own edge row)",
+   "now": "keys and values unchecked by the schema, each value looked up and type-checked individually; series and SeriesLatest rows written in sorted order to avoid deadlocks between parallel consumers"
+  },
+  {
+   "file": "iot/device-commands-ota.md",
+   "was": "SendCommand read the device without a lock: 5 parallel SetSetpoint left 5 queued (reproduced)",
+   "now": "device row FOR UPDATE first: exactly one stays queued; OtaJobs gains ReleaseId column for its unique key"
+  },
+  {
+   "file": "maps/address-autocomplete.md",
+   "was": "budget claim was UPDATE only: no row on a new day -> every call degraded; session token 'replaced after 3 minutes idle'; storage terms vague",
+   "now": "upsert claim (tested 4 of 10 parallel on cap 4); session ends on Place Details per Google docs; place ids indefinitely, lat/lng max 30 days (Google policy, Dec 2026), lawyer confirm"
+  },
+  {
+   "file": "iot/device-registry-provisioning.md",
+   "was": "Manufactured device with correct code returned 409 ALREADY_CLAIMED; 'deny not an error' without EMQX semantics; revoke/rotate race claimed without a lock",
+   "now": "404 for unclaimed-state lookups; 200+deny never 4xx/5xx (EMQX treats them as ignore); revoke suspends device under row lock, rotation locks device row"
+  },
+  {
+   "file": "utilities/postpaid-billing-cycles.md",
+   "was": "'23:40 Cairo = 21:40 UTC in summer' (wrong, UTC+3); late-fee unique key without TenantId; NextNumber described as per-account lock",
+   "now": "20:40 UTC summer / 21:40 winter; unique (TenantId, AccountId, Kind, SourceId); GraceDays >= collectors' sync deadline"
+  },
+  {
+   "file": "utilities/field-collectors.md",
+   "was": "edge row said late-fee check uses CollectedAt (no code or postpaid rule does); partial index on Collections.HandoverId (no such column); unique (CollectionId, Kind)",
+   "now": "no late fee because GraceDays covers the sync deadline; index on CollectorCashEntries; unique with TenantId; CollectedAt clock check at the route"
+  },
+  {
+   "file": "utilities/meter-readings-tariffs.md",
+   "was": "unique keys without TenantId; new-meter row said 409 METER_NOT_ACTIVE but code returns 404 READING_TASK_NOT_FOUND; parallel row described two readers the code cannot reach",
+   "now": "(TenantId, ...) keys; rows match the tested code"
+  },
+  {
+   "file": "iot/threshold-alerts.md, iot/gps-geofences.md, utilities/isp-subscriptions-quota.md",
+   "was": "unique keys / conflict targets without TenantId",
+   "now": "TenantId first in AlertStates PK, open-alert index, GeofenceEvents, QuotaCycles"
+  },
+  {
+   "file": "utilities/isp-subscriptions-quota.md",
+   "was": "CoA rate change assumed to work on every NAS; orphan-usage row promised logging the code does not do",
+   "now": "confirm CoA support per NAS model (RouterOS reports CoA-NAK), fall back to Disconnect-Request; row matches code"
+  },
+  {
+   "file": "maps/store-locator-nearby.md",
+   "was": "Decision says branch zone, code used Tenant.Zone",
+   "now": "IsOpenAt uses each branch's Zone from LoadHours"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 + PostGIS 3.4 on private port 56713, bun 1.4.4, drizzle-orm 0.45.4, postgres-js, zod 4, hono",
+  "vouchers: HMAC via Bun.CryptoHasher == node createHmac, PIN uniformity, Arabic normalisation, 10 parallel accounts -> 1 credit + 9 404, same-account parallel replay, expired/distributed/other-tenant 404, currency mismatch rollback",
+  "postpaid: GenerateStatement payment at cut instant, parallel rerun STATEMENT_EXISTS with no burnt number, back-dated charge -> OUT_OF_BALANCE",
+  "meter: rollover 99,950->30, decrease, replacement baseline, Suspect after confirmation, outbox replay, READING_EXISTS, other reader 404, METER_NOT_ACTIVE",
+  "isp: Gigawords 4,294,967,396, retransmit/older add zero, cross-cycle delta, 6 parallel sessions crossing quota -> one flip, one Outbox job",
+  "collectors: exclusion constraint on overlapping books (23P01), 3 parallel syncs post once, reused number 409, outside book 409, other tenant 404",
+  "device registry: Hono broker auth route allow/deny cases, parallel claims one owner, same tenant 200, wrong code 404",
+  "telemetry: partitioned Points dedupe, fault/old/bad-key per-value rejects, late sample not moving SeriesLatest, 4 parallel overlapping deliveries",
+  "commands: TTL cap, other tenant 404, parallel supersede (failed before fix), ack once, other-device reply dropped, LateResult",
+  "alerts: Evaluate hysteresis cases, 3 parallel ApplyPoints -> one Saved one alert one job, stale version Conflict",
+  "geofences: ClassifyFixes + Step on 200 m circle with 50 m band (hover, pass with dwell, jump, low accuracy), EXPLAIN uses (TenantId, Area) GiST",
+  "store locator: IsOpenAt 11 cases incl. spill, Ramadan, Eid, DST; autocomplete ClaimCall upsert; live map ReplayPoints 86,400 fixes -> 1,964 points ~100 ms",
+  "docs checked: Google Places (New) autocomplete, session pricing, Places policies; EMQX HTTP authentication; FreeRADIUS rlm_rest accounting; MikroTik Mikrotik-Rate-Limit / CoA (forum + docs)",
+  "not run: address-autocomplete live Google call; real broker, NAS or FreeRADIUS"
+ ],
+ "outside": [
+  "domains/real-estate/utility-meter-billing.md: add TariffClass to UtilityTariffs and ReaderId to MeterReadings (used by meter-readings-tariffs.md)",
+  "domains/logistics/cod-settlement.md: field-collectors keeps CollectorCashEntries as a copy keyed by CollectorId; consistency pass may generalise the ledger (DriverCashEntries unique (DeliveryId, Kind) also lacks TenantId)",
+  "domains/maps/geocoding-distance.md / store-locator: the (TenantId, Location) GiST index needs btree_gist; confirm it is stated in geocoding-distance.md"
+ ],
+ "owner": [
+  "Regulator/accountant: tariff tiers, late fees, reconnection fees, notice periods, protected customers remain placeholders in dated rows",
+  "Lawyer: voucher expiry/refund rules; NTRA licensing for ISP resale; whether a Google-provided pin kept unchanged may be stored beyond 30 days"
+ ],
+ "routes": []
+}

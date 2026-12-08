@@ -1,0 +1,259 @@
+{
+ "files": [
+  {
+   "path": "domains/marketplace/service-bookings-marketplace.md",
+   "lines": 112,
+   "keywords": [
+    "service marketplace",
+    "book a provider",
+    "home services booking",
+    "provider no-show",
+    "pay provider after service",
+    "tutors marketplace",
+    "حجز فني",
+    "منصة خدمات منزليه",
+    "حجز مدرس",
+    "مقدم الخدمه مجاش",
+    "العميل اتفق مع الفني بره"
+   ],
+   "situation": "A marketplace where many providers sell time slots (cleaning, tutors, salons, technicians): booking and paying on the platform, provider accepts or cancels, no-shows, paying the provider after the service, providers taking customers off-platform"
+  },
+  {
+   "path": "domains/marketplace/freelance-escrow-milestones.md",
+   "lines": 115,
+   "keywords": [
+    "freelance escrow",
+    "milestone payment",
+    "release funds",
+    "auto-release",
+    "escrow balance",
+    "freelancer marketplace",
+    "فلوس محجوزه للفريلانسر",
+    "دفع على مراحل",
+    "منصه فريلانس",
+    "العميل مش عايز يدفع بعد التسليم"
+   ],
+   "situation": "A freelance marketplace where the client funds a milestone up front, the money is held until approval or auto-release, revisions, partial release or refund, stolen-card fund-and-approve fraud"
+  },
+  {
+   "path": "domains/marketplace/classifieds.md",
+   "lines": 118,
+   "keywords": [
+    "classifieds",
+    "olx clone",
+    "post an ad",
+    "bump ad",
+    "featured ad",
+    "show phone number",
+    "ad expiry",
+    "مواقع اعلانات مبوبه",
+    "زي اولكس",
+    "اظهار رقم البايع",
+    "رفع الاعلان",
+    "اعلان مميز"
+   ],
+   "situation": "An OLX-style classifieds site: free and paid ads per category, bumps and featured ads, ads expiring, show-phone with scraping limits, duplicate ads, scam messages, mark as sold"
+  },
+  {
+   "path": "domains/marketplace/auctions-bidding.md",
+   "lines": 125,
+   "keywords": [
+    "auction",
+    "bidding",
+    "place a bid",
+    "shill bidding",
+    "soft close",
+    "anti-sniping",
+    "reserve price",
+    "buy it now",
+    "مزاد",
+    "مزايده",
+    "اعلى سعر",
+    "البايع بيزايد على نفسه"
+   ],
+   "situation": "Timed auctions on a marketplace: bids at the same moment, minimum increment, reserve and buy-it-now, last-second sniping, seller bidding on his own item, winner who never pays"
+  },
+  {
+   "path": "domains/marketplace/rfq-b2b.md",
+   "lines": 113,
+   "keywords": [
+    "rfq",
+    "request for quotation",
+    "b2b quotes",
+    "sealed quotes",
+    "award quote",
+    "vendor quotes",
+    "best and final offer",
+    "طلب عرض سعر",
+    "مناقصه بين الموردين",
+    "عروض اسعار من موردين",
+    "ترسيه"
+   ],
+   "situation": "A B2B marketplace where a buyer posts a request for quotation, vendors send priced quotes before a deadline, sealed quotes, versioned quotes, awarding all or some lines, linked vendors faking competition"
+  },
+  {
+   "path": "domains/marketplace/promoted-listings-ads.md",
+   "lines": 114,
+   "keywords": [
+    "sponsored products",
+    "promoted listings",
+    "cost per click",
+    "ad budget",
+    "ad wallet",
+    "click fraud",
+    "ad spend invoice",
+    "اعلانات ممولة للتجار",
+    "ترويج المنتج",
+    "ميزانيه الاعلان",
+    "ضغطات وهميه"
+   ],
+   "situation": "Vendors pay to promote listings: campaigns with bid per click and daily budget, prepaid ad balance, charging each click once, invalid or competitor clicks, monthly ad-spend invoice with VAT"
+  },
+  {
+   "path": "domains/marketplace/vendor-performance-penalties.md",
+   "lines": 107,
+   "keywords": [
+    "vendor performance",
+    "late shipment rate",
+    "cancellation rate",
+    "vendor penalty",
+    "seller metrics",
+    "vendor suspension",
+    "appeal penalty",
+    "تقييم اداء التجار",
+    "غرامه على التاجر",
+    "التاجر بيلغي الطلبات",
+    "ايقاف التاجر"
+   ],
+   "situation": "Measuring marketplace vendors (late shipment, cancellations, lost disputes), warnings, fines, search demotion, longer payout holding, suspension, appeals, excluding courier-caused delays"
+  },
+  {
+   "path": "domains/marketplace/buyer-protection.md",
+   "lines": 104,
+   "keywords": [
+    "buyer protection",
+    "money back guarantee",
+    "a-to-z guarantee",
+    "protection window",
+    "claim eligibility",
+    "off-platform payment",
+    "protection loss",
+    "ضمان استرجاع الفلوس",
+    "حمايه المشتري",
+    "دفعت للبايع برا المنصه"
+   ],
+   "situation": "The marketplace guarantees buyers a refund when an order never arrives or is not as described: eligibility window and cap, only on-platform payments, platform pays when the vendor can't, recovering from the vendor, serial claimers and collusion"
+  },
+  {
+   "path": "domains/marketplace/multi-vendor-shipping.md",
+   "lines": 102,
+   "keywords": [
+    "multi-vendor shipping",
+    "shipping fee per vendor",
+    "vendor free shipping",
+    "label cost to vendor",
+    "re-weigh adjustment",
+    "ship-by date",
+    "vendor pickup",
+    "شحن من اكتر من تاجر",
+    "مصاريف شحن لكل تاجر",
+    "التاجر يدفع الشحن"
+   ],
+   "situation": "Shipping a cart from vendors in different cities: fee per vendor parcel, free-shipping thresholds per vendor, platform carrier account vs vendor self-ship, label costs and re-weigh charges to vendors, pickups, return shipping fees"
+  },
+  {
+   "path": "domains/marketplace/job-boards.md",
+   "lines": 118,
+   "keywords": [
+    "job board",
+    "post a job",
+    "apply to job",
+    "cv database",
+    "unlock candidate",
+    "fake job ads",
+    "job post credits",
+    "موقع وظايف",
+    "زي وظف",
+    "قاعده بيانات السي في",
+    "اعلان وظيفه نصب"
+   ],
+   "situation": "A Wuzzuf-style job board: paid job posts, one application per job with a CV snapshot, CV database unlocks, candidates hiding from employers, fake jobs asking for fees, CV harvesting"
+  },
+  {
+   "path": "domains/marketplace/vendor-subscriptions-fees.md",
+   "lines": 122,
+   "keywords": [
+    "vendor subscription",
+    "seller plan",
+    "listing fee",
+    "platform fees invoice",
+    "vat on commission",
+    "fee invoice to vendor",
+    "vendor monthly fee",
+    "اشتراك التاجر",
+    "فاتوره العموله للتاجر",
+    "رسوم المنصه على التاجر",
+    "باقات التجار"
+   ],
+   "situation": "Charging vendors a monthly plan, listing and other fees, netting fees from earnings or charging a card, and issuing the monthly platform tax invoice to each vendor with VAT"
+  },
+  {
+   "path": "domains/marketplace/vendor-catalog-bulk-upload.md",
+   "lines": 104,
+   "keywords": [
+    "vendor bulk upload",
+    "upload products excel",
+    "seller catalog import",
+    "bulk price update",
+    "bulk stock update",
+    "category mapping",
+    "image urls import",
+    "التاجر يرفع منتجاته من اكسل",
+    "رفع منتجات بالجمله",
+    "تحديث الاسعار من شيت"
+   ],
+   "situation": "Marketplace vendors uploading thousands of products or daily price and stock files: scoped to the vendor, sensitive fields to moderation, price and stock applied directly, image links fetched safely, fairness between vendors"
+  },
+  {
+   "path": "domains/marketplace/cross-vendor-cart-promotions.md",
+   "lines": 99,
+   "keywords": [
+    "marketplace campaign",
+    "cross vendor discount",
+    "co-funded promotion",
+    "vendor funded discount",
+    "spend x get y",
+    "white friday marketplace",
+    "threshold clawback",
+    "خصم على السله كلها",
+    "حمله الجمعه البيضا",
+    "مين يتحمل الخصم",
+    "التاجر رفع السعر قبل العرض"
+   ],
+   "situation": "Marketplace-wide offers spanning vendors: cart thresholds, campaigns vendors join and co-fund, who pays the discount, vendor earnings, returns that break the threshold, inflated prices before the sale"
+  },
+  {
+   "path": "domains/marketplace/marketplace-tax-invoicing.md",
+   "lines": 105,
+   "keywords": [
+    "marketplace invoicing",
+    "seller of record",
+    "invoice per vendor",
+    "vendor e-invoice",
+    "marketplace vat",
+    "agent model",
+    "vendor tax registration",
+    "فاتوره باسم التاجر",
+    "مين يطلع الفاتوره المنصه ولا التاجر",
+    "فاتوره الكترونيه للتاجر"
+   ],
+   "situation": "Who issues the tax invoice or e-receipt to the buyer on a marketplace: one document per vendor order in the vendor's name, VAT-registered and unregistered vendors, per-vendor numbering, submission under the vendor's credentials, credit notes"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Tax treatment of platform-funded discounts on the vendor's invoice, VAT on penalty fees, promo ad credits, and withholding on vendor payouts are left as dated settings for the accountant; the agent (vendor-as-seller) default must be confirmed by the owner's lawyer.",
+  "Whether job ads may state age or gender requirements in Egypt is left as a legal setting (no religion field ever).",
+  "IsLinkedParty (shared verified phone, card fingerprint, device or payout bank account) is used across files as a named helper; no existing playbook defines it as code, it follows the linked-identities rule of security/promo-coupon-abuse.md."
+ ]
+}

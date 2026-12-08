@@ -27,6 +27,8 @@
 
 - Sensitive columns (national ID, passport, tax number, bank account, medical notes) are encrypted at the application layer with AES-256-GCM, a key from the secret store, and a key id stored beside the value for rotation. Phone and email are encrypted only when the threat model needs it; if you must search them, store a keyed hash (`HMAC-SHA256`) in a separate indexed column.
 - Never use the encrypted column in `WHERE`, `ORDER BY` or a unique index; use the keyed-hash column for lookup and uniqueness.
+- The ciphertext is bound to its place with GCM additional data (`TenantId`, table and column, and the row id), so a value copied into another row, tenant or column fails to decrypt; decryption fixes the tag length at 16 bytes (Node otherwise accepts a truncated tag).
+- Full-value reveals are rate limited per staff user (default 50 an hour) and a burst alerts the owner; bulk export of unmasked values is a separate, audited job, never a list endpoint.
 - Access to sensitive fields by staff is logged (who, which person, which field, when, reason) in the audit log (`backend/data/audit-log.md`), and reads of full values require a stated reason in the request.
 - Export request: an authenticated, rate-limited job produces a JSON or CSV of the person's data from the inventory, delivered by a time-limited private link (`backend/files/uploads.md`), and logged.
 - Deletion request: verified by re-authentication, then handled per `backend/data/data-retention.md`: delete or anonymise personal fields, keep what the law or accounting requires (invoices) with the person's link removed, confirm to the user with the date and what was kept.
@@ -54,30 +56,14 @@ Egypt's Personal Data Protection Law No. 151 of 2020 regulates collecting, proce
 | Support agent opens a customer by phone number | Search uses the keyed hash; the view is masked and the full reveal writes an audit row |
 | Backup still holds deleted data | Documented retention for backups; restores re-apply the deletion log before the system goes live |
 | Child under the age the owner's counsel sets | Sign-up asks for a guardian flow if the product reaches minors; do not collect more than needed |
-| Data at 100×: export of a user with millions of events | Streamed to a file in a job, paginated by keyset, delivered by link; never built in memory in the request |
+| Data at 100×: export of a user with millions of events | Streamed to a file in a job, paginated by keyset on `(TenantId, UserId, Id)`, 1,000 rows per batch, delivered by link; never built in memory in the request |
+| Attacker: a support account scripted to reveal 5,000 national ids | Reveal limit hit after 50 → `429`; alert to the owner; every reveal already in the audit log |
+| Attacker: a user with database write access copies another row's `NationalIdEncrypted` into their own record | Decryption fails on the additional data of the other row; nothing is shown |
 | Twice / parallel: two deletion requests, or deletion while an export runs | Request rows have a unique active request per user and type; the second returns the first's status; export reads a snapshot taken before deletion starts |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-const DataKeys = new Map(Config.DataKeys.map((K) => [K.Id, Buffer.from(K.Value, "base64")]))
-
-export function EncryptField(Plain: string) {
-  const Iv = randomBytes(12)
-  const Cipher = createCipheriv("aes-256-gcm", DataKeys.get(Config.CurrentDataKeyId)!, Iv)
-  const Body = Buffer.concat([Cipher.update(Plain, "utf8"), Cipher.final()])
-  return `${Config.CurrentDataKeyId}.${Iv.toString("base64")}.${Cipher.getAuthTag().toString("base64")}.${Body.toString("base64")}`
-}
-
-export function DecryptField(Stored: string) {
-  const [KeyId, Iv, Tag, Body] = Stored.split(".")
-  const Key = DataKeys.get(KeyId)
-  if (!Key) throw new AppError("DATA_KEY_UNKNOWN", 500)
-  const Decipher = createDecipheriv("aes-256-gcm", Key, Buffer.from(Iv, "base64"))
-  Decipher.setAuthTag(Buffer.from(Tag, "base64"))
-  return Buffer.concat([Decipher.update(Buffer.from(Body, "base64")), Decipher.final()]).toString("utf8")
-}
-
 export const NormaliseLookup = (Plain: string) =>
   Plain.replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (D) => String(D.charCodeAt(0) - 0x06f0)).replace(/[\s-]/g, "")
 
@@ -94,13 +80,14 @@ export const Customers = pgTable("Customers", {
 
 export const DataRequests = pgTable("DataRequests", {
   ...BaseColumns,
+  TenantId: uuid("TenantId").notNull(),
   UserId: uuid("UserId").notNull(),
   Type: text("Type").notNull(),
   Status: text("Status").notNull().default("Pending"),
-}, (T) => [uniqueIndex("DataRequestsActive").on(T.UserId, T.Type).where(sql`${T.Status} IN ('Pending', 'Running')`)])
+}, (T) => [uniqueIndex("DataRequestsActive").on(T.TenantId, T.UserId, T.Type).where(sql`${T.Status} IN ('Pending', 'Running')`)])
 ```
 
-`LookupHash` normalises Arabic-Indic digits, spaces and dashes first, so `٢٩٩٠١٠١…` and `2990101…` match the same row. Other stacks: Postgres `pgcrypto` encrypts in SQL but exposes keys to the database; prefer app-level keys when the threat is a database leak. Managed KMS envelope encryption fits Advanced.
+Encryption uses the one `EncryptField(TenantId, Field, RowId, Plain)` / `DecryptField(TenantId, Field, RowId, Stored)` pair of `security/encryption-at-rest-key-rotation.md` (`Field` = `"Customers.NationalIdEncrypted"`); its additional data binds tenant, column and row, so a ciphertext copied to another row or column fails to decrypt. `LookupHash` normalises Arabic-Indic digits, spaces and dashes first, so `٢٩٩٠١٠١…` and `2990101…` match the same row. Other stacks: Postgres `pgcrypto` encrypts in SQL but exposes keys to the database; prefer app-level keys when the threat is a database leak. Managed KMS envelope encryption fits Advanced.
 
 ## Verify
 

@@ -18,7 +18,9 @@
 
 - A deliberate shortcut is marked in code as `// shortcut: <the limit>, <when to upgrade>` (owner rule), e.g. `// shortcut: in-memory rate limit, move to Redis at 2 instances`.
 - No bare `TODO` / `FIXME`: either it becomes a `shortcut:` line with a trigger, or an item in the plan, or it is done now.
-- Never take debt on the security floor, data integrity, backups, or money calculations.
+- Never take debt on the security floor, data integrity, backups, or money calculations. A `shortcut:` that skips a tenant filter, an input bound, a rate limit on login or OTP, a signature check or a lock is not debt: it is fixed before merge.
+- A performance shortcut names a measurable trigger (rows, requests/s, instances, p95 latency), and the metric that shows it is on a dashboard or alert (`quality/observability/metrics.md`), so "later" fires on its own.
+- `shortcut:` lines and the register name the limit, never a secret, customer name or internal URL; the register is read by contractors and agents.
 
 ### Standard — adds
 
@@ -40,6 +42,8 @@
 | Debt in a dependency (old major version) | Register item with the version, the end-of-life date and the upgrade path |
 | A prototype becomes production | Run `kit-debt` and a `project-audit` before the first real user; Minimum items become Standard |
 | 100×: A register past 50 items | Triage: drop items with no cost, group the rest by module, keep a top five |
+| 100×: `shortcut: in-memory cache, move to Redis at 2 instances` and traffic grows from 20 to 2,000 requests/s | The trigger (instance count) fired when the second instance was added; the alert on the metric surfaced it, and the item is paid in that task |
+| Security: code review finds `// shortcut: skip signature check on the webhook for now` | Not accepted as debt; the check is added before merge (`security/injection.md`, the provider's playbook) |
 | Twice / parallel: Two people start paying the same item | An item gets an owner before work starts; the owner is in the register |
 
 ## Example
@@ -59,12 +63,15 @@ await SendOrderConfirmation(Order)
 
 - [ ] `[M]` `grep -rn "TODO\|FIXME" Src/` returns nothing new; every shortcut has a trigger.
 - [ ] `[S]` Every `shortcut:` line appears in the register (`kit-debt` output matches).
+- [ ] `[M]` No `shortcut:` line touches authentication, tenant filters, input bounds, signatures or locks (`grep -rn "shortcut:" Src/` reviewed).
+- [ ] `[S]` Each performance shortcut's trigger has a metric or alert that would show it firing.
 - [ ] `[A]` The register was reviewed this month; the top three items have owners.
 
 ## Pitfalls
 
 - **Silent shortcuts** → the next developer (or agent) builds on them as if they were intended → mark them.
 - **A cleanup sprint "one day"** → never happens → pay debt when the code is touched and the trigger fired.
+- **A security check deferred as a `shortcut:`** → shipped hole with a comment → fix before merge; debt is for limits, not holes.
 - **Calling every disliked pattern "debt"** → the register loses meaning → debt has a cost and a trigger, taste does not.
 
 ## Related

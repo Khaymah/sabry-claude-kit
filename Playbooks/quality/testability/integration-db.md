@@ -20,6 +20,8 @@
 - Migrations run on the test database exactly as in production (`drizzle-kit migrate`), never `push`.
 - Each test creates the data it needs; nothing depends on data from another test.
 - Between tests: `TRUNCATE` every table except reference tables, `RESTART IDENTITY CASCADE`.
+- The setup also refuses to start unless `APP_ENV` is `test` and the admin URL's host is in a test allow-list (`localhost`, the CI service name), so a production `DATABASE_URL` left in the environment can never be truncated or dropped.
+- Tests seed at least two tenants, and every list and lookup test asserts that the other tenant's rows are absent (`404` for a foreign id).
 
 ### Standard — adds
 
@@ -42,7 +44,8 @@
 | Tests touching `SystemSettings` | Each file's database has defaults from migrations; tests that change a setting reload the in-memory snapshot |
 | `LISTEN/NOTIFY` or advisory locks under test | Real connections required: template approach |
 | Developer without Postgres locally | Install it once (`brew install postgresql@16` / `apt-get install postgresql-16`); no Docker needed |
-| 100×: hundreds of test files | Databases created per worker, not per file, when creation time dominates; files truncate between each other |
+| 100×: hundreds of test files | Databases created per worker, not per file, when creation time dominates (4 workers × ~100 ms); files truncate between each other; the whole suite stays under a few minutes |
+| CI job has a production `DATABASE_URL` in its environment by mistake | The guard sees a host outside the allow-list and exits before any statement |
 | Twice / parallel: two workers start at once | Unique database names per worker and file; template creation guarded by an advisory lock |
 
 ## Example — Standard, Bun
@@ -53,7 +56,9 @@ import postgres from "postgres"
 import { drizzle } from "drizzle-orm/postgres-js"
 
 const ADMIN_URL = Bun.env.TEST_ADMIN_DATABASE_URL ?? "postgres://localhost/postgres"
-const Name = `app_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
+const TEST_HOSTS = new Set(["localhost", "127.0.0.1", "postgres"])
+if (Bun.env.APP_ENV !== "test" || !TEST_HOSTS.has(new URL(ADMIN_URL).hostname)) throw new Error("Refusing to run tests outside a test database")
+const Name = `app_${process.pid}_${Math.random().toString(36).slice(2, 8)}_test`
 const Admin = postgres(ADMIN_URL, { max: 1 })
 let Client: postgres.Sql
 

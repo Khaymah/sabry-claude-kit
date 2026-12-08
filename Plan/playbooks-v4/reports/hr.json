@@ -1,0 +1,302 @@
+{
+ "files": [
+  {
+   "path": "domains/hr/performance-reviews.md",
+   "lines": 99,
+   "keywords": [
+    "performance review",
+    "appraisal cycle",
+    "self review",
+    "calibration",
+    "360 feedback",
+    "rating scale",
+    "merit increase",
+    "تقييم الاداء",
+    "التقييم السنوي",
+    "معايره التقييمات"
+   ],
+   "situation": "Yearly or half-yearly appraisals: self and manager review, goals with weights, calibration, who sees which review"
+  },
+  {
+   "path": "domains/hr/org-chart-positions.md",
+   "lines": 98,
+   "keywords": [
+    "org chart",
+    "reporting line",
+    "direct manager",
+    "positions headcount",
+    "vacant position",
+    "acting manager",
+    "department tree",
+    "الهيكل التنظيمي",
+    "المدير المباشر",
+    "وظيفه شاغره"
+   ],
+   "situation": "Departments, positions and headcount, who reports to whom, vacancies, acting managers, transfers from a date"
+  },
+  {
+   "path": "domains/hr/employee-onboarding-offboarding.md",
+   "lines": 99,
+   "keywords": [
+    "employee onboarding",
+    "offboarding checklist",
+    "new hire setup",
+    "rehire employee",
+    "revoke access leaver",
+    "asset return",
+    "no show first day",
+    "استلام موظف جديد",
+    "تسليم العهده",
+    "الموظف مشي ولسه عنده صلاحيه"
+   ],
+   "situation": "New hire's first days and a leaver's last days: employee record, checklists, accounts on and off, assets, rehires"
+  },
+  {
+   "path": "domains/hr/contracts-probation.md",
+   "lines": 98,
+   "keywords": [
+    "employment contract",
+    "fixed term contract",
+    "contract renewal",
+    "probation period",
+    "contract expiry reminder",
+    "notice period",
+    "contract amendment",
+    "عقد العمل",
+    "فتره الاختبار",
+    "تجديد العقد"
+   ],
+   "situation": "Employment contracts, renewals and expiry, amendments, probation end review and its legal limits"
+  },
+  {
+   "path": "domains/hr/bonuses-commissions.md",
+   "lines": 113,
+   "keywords": [
+    "sales commission",
+    "commission tiers",
+    "commission clawback",
+    "split commission",
+    "quarterly bonus",
+    "incentive plan",
+    "العموله",
+    "الحافز",
+    "المكافاه",
+    "عموله المبيعات"
+   ],
+   "situation": "Sales commissions and bonuses: tiers, splits, clawback on refunds, approval and payment through payroll"
+  },
+  {
+   "path": "domains/hr/shift-rosters.md",
+   "lines": 100,
+   "keywords": [
+    "shift roster",
+    "weekly schedule",
+    "shift swap",
+    "publish roster",
+    "coverage minimum",
+    "rotating shifts",
+    "open shifts",
+    "جدول الورديات",
+    "تبديل الورديه",
+    "توزيع الشيفتات"
+   ],
+   "situation": "Planning and publishing weekly or monthly shift rosters, swaps, coverage, changes after publishing"
+  },
+  {
+   "path": "domains/hr/project-timesheets.md",
+   "lines": 95,
+   "keywords": [
+    "timesheet",
+    "project hours",
+    "billable hours",
+    "timesheet approval",
+    "hourly billing",
+    "utilisation report",
+    "time entries",
+    "التايم شيت",
+    "ساعات المشروع",
+    "ساعات العمل علي المشاريع"
+   ],
+   "situation": "Hours per project and task, weekly timesheet approval, billable hours invoiced to clients, project cost"
+  },
+  {
+   "path": "domains/hr/medical-insurance-benefits.md",
+   "lines": 94,
+   "keywords": [
+    "medical insurance",
+    "group health insurance",
+    "dependents enrollment",
+    "insurance premium deduction",
+    "insurer census",
+    "employee benefits",
+    "التامين الطبي",
+    "اضافه ابني علي التامين",
+    "قسط التامين"
+   ],
+   "situation": "Private medical insurance and other benefits: tiers, dependents, employee share in payroll, renewals, insurer list"
+  },
+  {
+   "path": "domains/hr/penalties-deductions.md",
+   "lines": 95,
+   "keywords": [
+    "disciplinary penalty",
+    "salary deduction penalty",
+    "penalty schedule",
+    "lateness penalty",
+    "deduction cap",
+    "penalty appeal",
+    "الجزاءات",
+    "لائحه الجزاءات",
+    "خصم ايام",
+    "جزاء تاخير"
+   ],
+   "situation": "Disciplinary penalties and pay deductions: penalty schedule, investigation, monthly legal cap, appeals"
+  },
+  {
+   "path": "domains/hr/salary-structures-grades.md",
+   "lines": 102,
+   "keywords": [
+    "salary structure",
+    "salary grades",
+    "salary bands",
+    "salary raise effective date",
+    "retro pay",
+    "minimum wage",
+    "allowances",
+    "who can see salaries",
+    "سلم الرواتب",
+    "الدرجات الوظيفيه",
+    "العلاوه الدوريه",
+    "زياده باثر رجعي"
+   ],
+   "situation": "Basic salary and allowances by date, grades and bands, raises and retro pay, who may see salaries"
+  },
+  {
+   "path": "domains/hr/training-records.md",
+   "lines": 98,
+   "keywords": [
+    "training records",
+    "mandatory training",
+    "certification expiry",
+    "training compliance",
+    "session seats",
+    "training bond",
+    "التدريب",
+    "شهاده التدريب",
+    "الدورات التدريبيه",
+    "الزام بسداد تكلفه التدريب"
+   ],
+   "situation": "Courses, sessions and attendance, certificates that expire, mandatory training per job, training bonds"
+  },
+  {
+   "path": "domains/hr/employee-self-service.md",
+   "lines": 100,
+   "keywords": [
+    "employee self service",
+    "employee portal",
+    "my payslips",
+    "manager team view",
+    "bank account change employee",
+    "ex employee access",
+    "ESS app",
+    "الخدمه الذاتيه للموظفين",
+    "بوابه الموظف",
+    "الموظف يشوف قسيمته"
+   ],
+   "situation": "Employee portal or app: own payslips, leave, requests, data changes, bank account change, manager team view"
+  },
+  {
+   "path": "domains/hr/official-holidays-egypt.md",
+   "lines": 93,
+   "keywords": [
+    "official holidays payroll",
+    "public holiday pay",
+    "work on holiday double pay",
+    "day in lieu",
+    "eid announced late",
+    "holiday inside leave",
+    "الاجازات الرسميه",
+    "اجازه العيد",
+    "الشغل يوم الاجازه الرسميه",
+    "يوم بدل"
+   ],
+   "situation": "Paid public holidays in Egypt for payroll: who gets them, working on a holiday, late Eid announcements"
+  },
+  {
+   "path": "domains/hr/payroll-bank-files.md",
+   "lines": 104,
+   "keywords": [
+    "payroll bank file",
+    "salary transfer file",
+    "iban validation",
+    "rejected salary transfer",
+    "bank account change",
+    "maker checker payroll",
+    "cash salary payment",
+    "ملف البنك",
+    "تحويل المرتبات",
+    "المرتب رجع من البنك"
+   ],
+   "situation": "Paying salaries by bank file, cards, wallets or cash: formats, totals, account changes, rejected rows"
+  },
+  {
+   "path": "domains/hr/working-hours-labour-law-egypt.md",
+   "lines": 112,
+   "keywords": [
+    "working hours law",
+    "labour law egypt",
+    "maximum daily hours",
+    "rest between shifts",
+    "ramadan working hours",
+    "weekly rest day",
+    "labour law 14 2025",
+    "قانون العمل",
+    "ساعات العمل القانونيه",
+    "ساعات رمضان"
+   ],
+   "situation": "Legal working-time limits in Egypt: daily and weekly hours, breaks, rest, Ramadan hours, checking rosters"
+  },
+  {
+   "path": "domains/hr/hr-letters-requests.md",
+   "lines": 97,
+   "keywords": [
+    "hr letter",
+    "salary certificate",
+    "experience certificate",
+    "employment letter",
+    "to whom it may concern",
+    "letter verification",
+    "شهاده مفردات مرتب",
+    "شهاده خبره",
+    "جواب للسفاره",
+    "خطاب لمن يهمه الامر"
+   ],
+   "situation": "Salary certificates, employment and experience letters requested by employees, approved, numbered, verifiable"
+  },
+  {
+   "path": "domains/hr/daily-part-time-workers.md",
+   "lines": 96,
+   "keywords": [
+    "daily wage workers",
+    "day rate",
+    "hourly workers",
+    "part time staff",
+    "weekly payroll",
+    "seasonal labour",
+    "cash wages",
+    "عمال اليوميه",
+    "اليوميه",
+    "عماله موسميه",
+    "بالساعه"
+   ],
+   "situation": "Workers paid by the day or hour: weekly pay, day rates by date, cash or wallet pay, insurance and tax rules"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Labour Law No. 14 of 2025 is named as replacing Law 12 of 2003 (in force from about September 2025); all values (8h/48h, breaks, probation max, penalty cap, holiday multiplier) are seed rows marked for the owner's lawyer to confirm.",
+  "New tables/columns extend the existing HR model: CompensationItems/CompensationChanges (salary-structures-grades), LabourRules (working-hours), and SourceType/SourceId/SourcePeriod on PayrollAdjustments (payroll-runs lists only EmployeeId, Amount, PayItemCode, Reason, SourceRunId, CreatedBy, ConsumedByRunId).",
+  "official-holidays-egypt is narrowed to the pay effect; the calendar itself stays in backend/data/working-days-holidays-calendar.md. Holiday groups (religion-revealing) are treated as special-category personal data.",
+  "Social insurance and income tax for daily/irregular workers and Universal Health Insurance contributions are left as accountant-confirmed rule rows with no values."
+ ]
+}

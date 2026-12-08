@@ -1,0 +1,113 @@
+{
+ "changed": [
+  "domains/hospitality/room-inventory-rates.md",
+  "domains/hospitality/reservations-folio.md",
+  "domains/hospitality/check-in-check-out.md",
+  "domains/hospitality/housekeeping.md",
+  "domains/hospitality/channel-manager-overbooking.md",
+  "domains/hospitality/night-audit.md",
+  "domains/hospitality/group-bookings.md",
+  "domains/hospitality/taxes-service-charge.md",
+  "domains/hospitality/guest-registration-id.md",
+  "domains/hospitality/room-charge-pos.md",
+  "domains/travel/supplier-bookings.md",
+  "domains/travel/hajj-umrah-groups.md",
+  "domains/travel/visa-documents.md",
+  "domains/travel/agent-b2b-commission.md",
+  "domains/travel/traveller-manifests.md",
+  "domains/travel/allotments-pricing.md",
+  "domains/travel/supplier-cancellation-penalties.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/travel/supplier-bookings.md",
+   "was": "send job read the status then called Book: two parallel jobs both booked; edge row claimed the second stops",
+   "now": "claim UPDATE Requested|Unknown|expired Sending -> Sending with Attempts+1 and a 2-min lease; Attempts>1 looks up by our reference first; customer cancel of a sent/unknown row -> CancelRequested + deduped cancel job that looks up first; ran with a fake supplier: 5 parallel runs = 1 Book, timeout then retry = 1 Book"
+  },
+  {
+   "file": "domains/hospitality/night-audit.md",
+   "was": "ClaimAudit interpolated a JS Date in a raw sql template (postgres driver throws, reproduced)",
+   "now": "${Now.toISOString()}::timestamptz; lease takeover verified; 100x row names index ReservationNights (TenantId, StayDate, Id); roll conflict names 409 NIGHT_AUDIT_DATE_MOVED"
+  },
+  {
+   "file": "domains/hospitality/check-in-check-out.md",
+   "was": "23P01 read from err.code only (never matches under drizzle 0.44, reproduced); CheckOut gave 409 for a foreign reservation; codes RESERVATION_NOT_CONFIRMED/NOT_IN_HOUSE",
+   "now": "cause.code first; CheckOut locks the reservation first (404 / 409 INVALID_TRANSITION per state-machines.md), then folios; audit row uses Action/EntityType"
+  },
+  {
+   "file": "domains/hospitality/housekeeping.md",
+   "was": "realtime via an Outbox row with Topic RoomStatus; audit New field; no ArrivalPriority generation; attendant edge row contradicted the permission-first code; board index missing",
+   "now": "PublishChange (Events) from realtime-sse.md; lock-check-update with Changes [before, after]; generation marks Dirty first then inserts Departure/Stayover/ArrivalPriority (run on PG16); edge row split supervisor 409 vs attendant 403; index (TenantId, PropertyId, BusinessDate, AttendantId)"
+  },
+  {
+   "file": "domains/travel/agent-b2b-commission.md",
+   "was": "AGENT_CREDIT_EXCEEDED / AGENCY_SUSPENDED, available could go negative",
+   "now": "409 CREDIT_LIMIT_EXCEEDED and 409 CREDIT_HOLD as in b2b-price-lists-credit-terms.md and credit-limits.md; GREATEST(limit-used,0)"
+  },
+  {
+   "file": "domains/hospitality/room-charge-pos.md",
+   "was": "negative tax amounts were filtered from the insert but counted in the balance; zero nets hit the CHECK as 500",
+   "now": "1-20 lines, nets > 0, taxes >= 0 validated -> 400; parallel row matches the lock-then-replay code"
+  },
+  {
+   "file": "domains/travel/supplier-cancellation-penalties.md",
+   "was": "ToUtc depended on session TimeZone = UTC and string surgery",
+   "now": "to_char(... AT TIME ZONE 'UTC') ISO string; verified through Drizzle on a session set to Africa/Cairo: 15:00Z (DST, 24 Apr 2026), 16:00Z winter, 14:00Z Dubai"
+  },
+  {
+   "file": "domains/hospitality/guest-registration-id.md",
+   "was": "KeyedHash helper defined nowhere; report unique key without TenantId",
+   "now": "LookupHash/EncryptField from security/personal-data.md; unique (TenantId, PropertyId, BusinessDate, Kind)"
+  },
+  {
+   "file": "domains/hospitality/channel-manager-overbooking.md",
+   "was": "401 INVALID_SIGNATURE",
+   "now": "401 WEBHOOK_SIGNATURE_INVALID (incoming-webhook-verification.md)"
+  },
+  {
+   "file": "domains/travel/allotments-pricing.md + domains/hospitality/group-bookings.md",
+   "was": "409 details {Taken} while edge rows promise {Dates}; PickUp took a separate Nights count",
+   "now": "details list the missing dates; PickUp derives nights from NightsBetween; attrition counts non-cancelled nights, not the pickup counter"
+  },
+  {
+   "file": "domains/hospitality/room-inventory-rates.md",
+   "was": "claimed a multi-row UPDATE locks nights in date order so no deadlock",
+   "now": "lock order not promised; retry once on 40P01 read from err.cause.code; CHECK 23514 noted on cause.code"
+  },
+  {
+   "file": "domains/hospitality/reservations-folio.md",
+   "was": "Memo column missing; keyset on (PostedAt, Id) with index (TenantId, FolioId)",
+   "now": "Memo listed; partial unique (TenantId, ReversesLineId); index (TenantId, FolioId, PostedAt, Id); FX payment rule as an accountant-confirmed setting"
+  },
+  {
+   "file": "domains/hospitality/taxes-service-charge.md",
+   "was": "edge row stated 12%/14% as rates",
+   "now": "marked as example rows to confirm with the accountant (arithmetic re-verified in Bun)"
+  },
+  {
+   "file": "domains/travel/visa-documents.md, hajj-umrah-groups.md, traveller-manifests.md",
+   "was": "bare 409 / PILGRIM_NOT_READY; upload rejection unnamed; ManifestRows table vs Rows jsonb column",
+   "now": "409 INVALID_TRANSITION; 400 FILE_NOT_ALLOWED; Rows jsonb in rule and code; CSV vs XLSX escape per csv-formula-injection.md"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private instance (socket only, port 57713): RoomTypeInventory conditional take + CHECK, btree_gist exclusion on RoomAssignments (back-to-back allowed, OOO overlap rejected), FolioLines partial unique indexes with ON CONFLICT DO NOTHING (repeat source and double reversal), NightAudits ON CONFLICT DO UPDATE ... WHERE lease takeover, UPDATE ... FROM (VALUES) balances, housekeeping task generation SQL, Africa/Cairo DST conversions (24 Apr 2026 18:00 -> 15:00Z; 01:00 -> 22:00Z prev day)",
+  "Bun + drizzle-orm 0.44.7 + postgres-js against that instance: ClaimAudit (raw Date throws ERR_INVALID_ARG_TYPE; ISO string works), 23P01 surfaces on err.cause.code not err.code, SendSupplierRequest with a fake supplier (parallel and timeout/retry), ToUtc on a Cairo session; drizzle setWhere confirmed in insert.d.ts",
+  "Bun: TaxLinesFor/SplitInclusive (1,000.00 ++ -> 120.00 + 156.80; inclusive 1,000.00 -> 783.20/93.99/122.81; 28,572 grosses all sum exactly, 21% need the remainder), MRZ check digits on the ICAO specimen, sv-SE local minute format, CommissionReversal figures by hand",
+  "Not run: tour-packages, hajj, visa, manifests, allotments examples beyond reading (simple conditional updates); group cutoff share-lock interplay reasoned, not load-tested"
+ ],
+ "outside": [
+  "domains/booking/double-booking.md: catches 23P01 via err.code only (line ~86); must read err.cause.code first",
+  "quality/reliability/error-handling.md: ToAppError reads err.code only; same drizzle 0.44 wrapping problem",
+  "security/encryption-at-rest-key-rotation.md defines EncryptField(TenantId, Field, RowId, Plain) while security/personal-data.md defines EncryptField(Plain, Context): two helpers with one name",
+  "backend/data/audit-log.md: WriteAudit is named but has no code signature; callers guess field names"
+ ],
+ "owner": [
+  "Accountant: hotel tax stack (service 12% on net? VAT 14% on net + service? any city/municipality tax) and which charge groups carry service",
+  "Accountant: must foreign guests pay hotels in foreign currency; must part of Hajj fees be paid in USD",
+  "Lawyer: authority guest-report fields, format, deadline, channel; retention period for passport scans and visa documents",
+  "Ministry of Tourism / Saudi partner: current Hajj/Umrah requirement values (passport months, vaccination, age, mahram) per season",
+  "Owner: MinLOS convention (arrival-based vs stay-through) per property and walk compensation policy"
+ ],
+ "routes": []
+}

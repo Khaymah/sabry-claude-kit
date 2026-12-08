@@ -1,0 +1,105 @@
+{
+ "changed": [
+  "domains/content/reactions-counters.md",
+  "domains/content/social-follow-feeds.md",
+  "domains/content/profiles-privacy.md",
+  "domains/content/comment-threads.md",
+  "domains/content/forums-q-and-a.md",
+  "domains/content/polls-voting.md",
+  "domains/content/blog-news-publishing.md",
+  "domains/content/paywall-content.md",
+  "domains/content/media-library.md",
+  "domains/content/video-streaming-hls.md",
+  "domains/content/podcasts-audio.md",
+  "domains/content/newsletters.md",
+  "domains/content/tags-content-search.md",
+  "domains/content/translation-workflow.md",
+  "domains/content/events-listings.md",
+  "domains/content/directories.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/content/social-follow-feeds.md",
+   "was": "HomeFeedIds cursor passed a JS Date into a raw sql template; FeedItems and large-account branches merged with UNION ALL",
+   "now": "cursor is an ISO string cast ::timestamptz (the Date version threw on postgres.js, reproduced); UNION, because an author who became large still has fanned-out posts (UNION ALL returned duplicates in a test); IsLarge turning off fans out the author's last 30 days; FollowRequests unique includes TenantId"
+  },
+  {
+   "file": "domains/content/comment-threads.md",
+   "was": "RootsWithReplies cursor was a JS Date in raw sql; no attacker row",
+   "now": "ISO string ::timestamptz; cross-post/cross-tenant ReplyToId row labelled Attacker"
+  },
+  {
+   "file": "domains/content/blog-news-publishing.md",
+   "was": "Articles/ArticleCorrections names (cms-publishing.md defines Posts/PostRevisions); DayArchive Date cursor in raw sql and no Language filter while its index leads with Language; AddCorrection accepted any RevisionId; 403 PERMISSION_DENIED; z.string().date()",
+   "now": "Posts, PostCorrections(TenantId,...), PublicPost; cursor ::timestamptz, Language filter, index Id DESC; EXISTS check that the revision belongs to the post and tenant; 403 FORBIDDEN (rbac.md); z.iso.date()"
+  },
+  {
+   "file": "domains/content/paywall-content.md",
+   "was": "Body read from Articles.BodyHtml (the draft row), ArticleUnlocks, Details as an object",
+   "now": "body joined from the published PostRevisions row; PostUnlocks; Details as an error-format array; 60 s entitlement cache stated as the refund delay"
+  },
+  {
+   "file": "domains/content/tags-content-search.md",
+   "was": "ArticleTags with conflict target (TenantId,TagId,ArticleId); TagRedirects key without Language; recount ignored PublishedRevisionId",
+   "now": "PostTags with primary key (TagId, PostId) as tags-labels.md, index (TenantId,TagId,PublishedAt DESC,PostId DESC); TagRedirects(TenantId, Language, OldSlug, TagId); recount matches PublicPost"
+  },
+  {
+   "file": "domains/content/translation-workflow.md",
+   "was": "Articles rows and a DraftRevisionId column that cms-publishing.md does not have; 403 PERMISSION_DENIED; 409 'with its id' the code did not return",
+   "now": "Posts rows; unpublished source gets a PostRevisions draft snapshot (SnapshotDraft); 403 FORBIDDEN; row matches code"
+  },
+  {
+   "file": "domains/content/forums-q-and-a.md",
+   "was": "Verify promised +1,000 reputation for 100 upvotes while the daily cap is 200; cap lock described as 'voter-target profile lock'",
+   "now": "exactly +200 and 80 events at Points = 0; recipient profile locked first, today's points summed inside DayBounds"
+  },
+  {
+   "file": "domains/content/newsletters.md",
+   "was": "Pitfall said UTC digest window makes articles after 22:00 Cairo skip a day (wrong); edge row promised 'already confirmed' on a second click while the code nulls the token and returns 410; SubscriberTopics without TenantId",
+   "now": "articles between local midnight and 02:00 (03:00 summer) land in the wrong day's digest; row says second click gets 410 with an 'already subscribed stays subscribed' page; TenantId added"
+  },
+  {
+   "file": "domains/content/video-streaming-hls.md",
+   "was": "duplicate packaging job wrote the same prefix concurrently; SwitchVersion inserted a cleanup row outside a transaction into an ad-hoc CleanupQueue; progress rule said clamp while the row said 400; Ladder upscaled sub-240p sources",
+   "now": "SingletonKey on a deduping queue; switch and a delayed EnqueueMany (StartAfterSeconds 7 days) in one transaction; 400 outside 0..Duration+5, clamp within 5 s; tiny sources keep their own even height"
+  },
+  {
+   "file": "domains/content/podcasts-audio.md",
+   "was": "episode id regex [0-9a-f-]{36} let '----…' reach a uuid comparison (500); Episodes column list missing PublicKey, BitrateKbps, IsPrivate",
+   "now": "strict uuid regex; columns listed"
+  },
+  {
+   "file": "domains/content/polls-voting.md + reactions-counters.md + profiles-privacy.md + directories.md + events-listings.md + media-library.md",
+   "was": "PollOptions/PollBallotChoices without TenantId; Zod 3 codes invalid_enum_value / invalid_string while the kit uses Zod 4; ListingClaims, suggestion and RSVP unique keys without TenantId; MediaAssets column list missing ContentHash; replace did not charge quota; event descriptions not sanitised",
+   "now": "TenantId added everywhere; invalid_value / invalid_format; ContentHash listed; size difference charged on replace; descriptions through xss-user-content.md"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55437): SetReaction with 50 parallel likes from one user + 50 users, parallel unlikes and Like/Love switches: counts equal rows, one outbox row per user",
+  "BlockUser vs FollowUser vs mutual block, 40 rounds of 4 parallel calls: no follow left behind, no deadlock, no count drift; cross-tenant block -> USER_NOT_FOUND",
+  "HomeFeedIds: Date cursor throws on postgres.js (reproduced), UNION ALL duplicates reproduced, fixed query pages correctly",
+  "RootsWithReplies LATERAL with NotBlocked and ::timestamptz cursor",
+  "Handles upsert with setWhere: 10 parallel claims -> 1 owner, 9 HANDLE_TAKEN; quarantine blocks others, owner reclaim works",
+  "CastBallot: 50 parallel ballot changes by one user + 30 by 10 users: tallies equal choice rows, xmax = 0 detects insert, closed poll -> 409",
+  "Accept-answer reputation ledger with parallel switches: cached Reputation equals SUM(Points)",
+  "CreateAsset: 10 parallel identical uploads -> 1 asset, one quota charge; quota conditional update refuses over the limit",
+  "Newsletter Subscribe upsert: 50 parallel -> 1 row, 1 confirm outbox row; Active address -> no row",
+  "MergeTags opposite directions in parallel: one wins, other TAG_NOT_FOUND; INSERT..SELECT with untyped uuid param works",
+  "Rsvp: 50 parallel for 10 places + double click: 10 rows, RsvpCount 10, 40 errors; CompleteClaim 3 parallel -> 1 owner, 2 LISTING_ALREADY_CLAIMED; paywall meter 10 parallel with 3 left -> 3 unlocks",
+  "bun: Percentages, WeekendRange, IsOpenAt (incl. past-midnight, 24h, Cairo DST dates), CountsAsDownload, Xml/Cdata, MonthOf, DateParts, HandleSchema (Zod 4 codes), Zod enum code",
+  "ffmpeg: RenditionArgs on a 1080x1920 source -> 720x1280 fMP4 HLS, keyframes every 2 s",
+  "Not run: Hono routes, LoadVisibleTarget/ReadableSections/VisiblePoll helpers, MasterPlaylist in a player, CDN token auth, Redis counting"
+ ],
+ "outside": [
+  "backend/data/full-text-search-postgres.md: example table is \"Articles\"; cms-publishing.md and this group now use Posts/PostRevisions",
+  "domains/content/cms-publishing.md: should state the PostRevisions columns other files read (TenantId, PostId, BodyHtml) and that newsroom columns (TakenDownAt, ModifiedAt, AccessLevel, TranslationGroupId) live on Posts",
+  "backend/api/error-format.md: example Details code invalid_string is Zod 3; kit examples are Zod 4 (invalid_format)",
+  "domains/egypt/mobile-wallet-numbers.md: invalid_enum_value is Zod 3; Zod 4 is invalid_value"
+ ],
+ "owner": [
+  "Minimum signup age and adult age for minors' profiles (dated LegalRules rows, owner's lawyer)",
+  "Whether verified Googlebot may receive full paywalled text (default: same preview as visitors)",
+  "Cairo summer-time transition dates are read from tzdata at run time; confirm nothing in the product hard-codes them"
+ ],
+ "routes": []
+}

@@ -8,7 +8,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Complexity:** a function does one thing and fits on a screen; nesting ≤ 3; file ≤ 600 lines. → `quality/maintainability/complexity-limits.md`
 - **Errors:** no empty `catch`, no swallowed promise; every error is handled where it can be fixed or reaches the one error handler. → `quality/reliability/error-handling.md`
 - **Outbound calls:** every network call has a timeout. → `quality/reliability/timeouts-retries.md`
-- **Logs:** server code logs through the project logger, never `console.log`; every error is logged once, with context, without secrets or personal data. → `quality/observability/logging.md`
+- **Logs:** server code logs through the project logger, never `console.log`; every error is logged once, with context, without secrets or personal data; a database error by its SQLSTATE, table and constraint, never the Drizzle error object (it carries the SQL and parameters). → `quality/observability/logging.md`
 - **Health:** a `GET /health` that answers without touching dependencies. → `quality/observability/health-checks.md`
 - **Tests:** new logic with a branch, money, security or parsing has a test; the suite is green before "done". → `quality/testability/test-strategy.md`
 - **Security floor:** input validated at the boundary, authorization on every resource, no secrets in code. → `security/INDEX.md`
@@ -27,7 +27,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Batching:** bulk writes chunked, `Promise.all` over dynamic lists bounded, query-count tests on list endpoints, exports streamed, caches LRU-bounded. → `quality/performance/round-trips.md` · `quality/performance/memory.md`
 - **Slow work:** anything over ~1 s or scheduled runs in a background job. → `backend/reliability/background-jobs.md`
 - **Tests:** each endpoint has an integration test for its happy path and main failure, on a real database, in CI. → `quality/testability/integration-db.md`
-- **Deploys:** zero-downtime reload; backups with a rehearsed restore. → `quality/availability/zero-downtime-deploy.md` · `devops/INDEX.md`
+- **Deploys:** zero-downtime reload; backups with a rehearsed restore. → `devops/deploy-zero-downtime.md` · `devops/INDEX.md`
 - **CI:** typecheck, lint and tests block the merge; lint uses the kit preset (`Templates/eslint/`) or carries its rules. → `practices/code-review.md` · `Templates/eslint/README.md`
 
 ## Advanced — adds (scale, sensitive data, SLA)
@@ -35,7 +35,7 @@ Paths are relative to `Playbooks/`. Read with **every** task that writes or revi
 - **Metrics and SLOs:** rate, errors and duration per endpoint and job; SLOs with burn-rate alerts. → `quality/observability/metrics.md` · `quality/observability/alerting.md`
 - **Tracing:** distributed traces across services and queues. → `quality/observability/tracing.md`
 - **Resilience:** circuit breakers on dependencies, load shedding, backpressure on queues. → `quality/reliability/backpressure.md`
-- **Scale:** stateless processes proven with two instances; shared state in Redis; replicas only when measured. → `quality/scalability/stateless.md` · `quality/scalability/horizontal-scaling.md`
+- **Scale:** stateless processes proven with two instances; shared state in Redis; replicas only when measured.
 - **Tests:** load test before launch, concurrency tests on races, contract tests for public APIs. → `quality/testability/concurrency-tests.md` · `quality/testability/e2e.md`
 - **Debt:** a debt register reviewed each month; dependency updates on a schedule. → `quality/maintainability/tech-debt.md` · `practices/dependency-management.md`
 

@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: "Read-only code review (Senior-Engineer Review Mode): strengths, Nits, Discussion, Blockers, verdict. For a diff, PR or files; never edits. Keywords - code review, review PR, review diff, refactor suggestions, performance review, test coverage, مراجعة كود"
+description: "Read-only code review of a diff, PR or files: strengths, nits, discussion, blockers, verdict; never edits. Keywords - code review, review PR, review diff, refactor suggestions, test coverage, مراجعة كود"
 disallowedTools:
   - Write
   - Edit

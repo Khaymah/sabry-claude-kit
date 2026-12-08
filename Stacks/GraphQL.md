@@ -135,32 +135,32 @@ Builder.subscriptionType({});
 ## Context — GraphQL/Context.ts
 
 ```typescript
-/**
- * Context.ts
- * Per-request GraphQL context — created fresh for every request.
- * DataLoaders are instantiated here (never shared between requests).
- */
 export type TGraphQLContext = {
   UserId:   string | null;
+  TenantId: string | null;
   UserRole: EUserRole | null;
   Locale:   string;
   DB:       TDrizzleClient;
-  Loaders:  TDataLoaders;       // ← DataLoaders per-request
+  Loaders:  TDataLoaders;
 };
 
 export async function CreateContext(req: Request): Promise<TGraphQLContext> {
-  const Token   = req.headers.get('Authorization')?.replace('Bearer ', '');
-  const Payload = Token ? await VerifyAccessToken(Token) : null;
+  const Token    = req.headers.get('Authorization')?.replace('Bearer ', '');
+  const Payload  = Token ? await VerifyAccessToken(Token) : null;
+  const TenantId = Payload?.TenantId ?? null;
 
   return {
     UserId:   Payload?.UserId ?? null,
+    TenantId,
     UserRole: Payload?.Role   ?? null,
     Locale:   req.headers.get('Accept-Language') ?? 'en',
     DB:       Database,
-    Loaders:  CreateLoaders(),   // ← fresh DataLoaders per-request
+    Loaders:  CreateLoaders(Database, TenantId),
   };
 }
 ```
+
+`TenantId` comes from the verified session only, never from arguments; loaders are created per request with it, so a batch can never read another tenant's rows (`Playbooks/backend/data/multi-tenancy.md`). Mount Yoga as in `Playbooks/backend/api/graphql-api.md`: `logging: false` and a `maskError` that logs only `PgCode` and the path, because Yoga's default logger prints raw error messages (a Drizzle error carries the SQL and bound values).
 
 ---
 
@@ -263,31 +263,22 @@ Builder.mutationField('SignUp', (t) =>
 ## DataLoaders — [Module].Loaders.ts
 
 ```typescript
-/**
- * Products.Loaders.ts
- * DataLoaders for the Products module — prevent N+1 queries.
- * Instantiated per-request in Context.ts — never share between requests.
- */
 import DataLoader from 'dataloader';
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
-export function CreateProductLoaders(DB: TDrizzleClient) {
+export function CreateProductLoaders(DB: TDrizzleClient, TenantId: string | null) {
+  const Scoped = (Extra: SQL) => (TenantId ? and(eq(ProductsTable.TenantId, TenantId), Extra) : sql`false`);
   return {
-    // Load products by ID (batch)
     ById: new DataLoader(async (Ids: readonly string[]) => {
-      const Products = await DB.query.Products.findMany({
-        where: inArray(ProductsTable.Id, [...Ids]),
-      });
-      return Ids.map(Id => Products.find(P => P.Id === Id) ?? null);
-    }),
+      const Products = await DB.select().from(ProductsTable).where(Scoped(inArray(ProductsTable.Id, [...Ids])));
+      const ById = new Map(Products.map((P) => [P.Id, P]));
+      return Ids.map((Id) => ById.get(Id) ?? null);
+    }, { maxBatchSize: 500 }),
 
-    // Load products by category (batch)
     ByCategoryId: new DataLoader(async (CategoryIds: readonly string[]) => {
-      const Products = await DB.query.Products.findMany({
-        where: inArray(ProductsTable.CategoryId, [...CategoryIds]),
-      });
-      return CategoryIds.map(Id => Products.filter(P => P.CategoryId === Id));
-    }),
+      const Products = await DB.select().from(ProductsTable).where(Scoped(inArray(ProductsTable.CategoryId, [...CategoryIds])));
+      return CategoryIds.map((Id) => Products.filter((P) => P.CategoryId === Id));
+    }, { maxBatchSize: 500 }),
   };
 }
 ```
@@ -308,10 +299,6 @@ Builder.objectField('Category', 'Products', (t) =>
 ## Subscriptions — [Module].Subscriptions.ts
 
 ```typescript
-/**
- * Orders.Subscriptions.ts
- * Real-time subscription fields for the Orders module.
- */
 import { Builder } from '@/Src/GraphQL/Builder';
 import { pubsub } from '@/Src/Core/EventBus/PubSub';
 
@@ -319,38 +306,35 @@ Builder.subscriptionField('OnOrderStatusChanged', (t) =>
   t.field({
     type:    'Order',
     args:    { OrderId: t.arg.string({ required: true }) },
-    subscribe: (_, { OrderId }, ctx) => {
-      if (!ctx.UserId) throw new GraphQLError('Unauthorized', {
-        extensions: { code: 'UNAUTHENTICATED' }
-      });
-      return pubsub.subscribe(`order:${OrderId}`);
+    subscribe: async (_, { OrderId }, ctx) => {
+      if (!ctx.UserId || !ctx.TenantId) throw new GraphQLError('Sign in required', { extensions: { code: 'AUTH_REQUIRED' } });
+      const Order = await ctx.Loaders.Orders.ById.load(OrderId);
+      if (!Order) throw new GraphQLError('Order not found', { extensions: { code: 'ORDER_NOT_FOUND' } });
+      return pubsub.subscribe(`order:${ctx.TenantId}:${OrderId}`);
     },
     resolve: (Payload) => Payload,
   })
 );
 ```
 
+The order is loaded through the tenant-scoped loader before subscribing, so another tenant's id gets `ORDER_NOT_FOUND` and the topic carries the tenant.
+
 ---
 
 ## Error Handling
 
 ```typescript
-// كل error له code موحد
-throw new GraphQLError('Resource not found', {
+throw new GraphQLError('Validation failed', {
   extensions: {
-    code:    'NOT_FOUND',     // machine-readable
-    field:   'productId',    // إذا validation error
-    locale:  ctx.Locale,
+    code:    'VALIDATION_FAILED',
+    details: [{ Field: 'ProductId', Code: 'invalid_format' }],
   },
 });
-
-// Codes موحدة
-// UNAUTHENTICATED  → لا يوجد token
-// FORBIDDEN        → token موجود لكن لا صلاحية
-// NOT_FOUND        → resource غير موجود
-// VALIDATION_ERROR → input غير صالح
-// INTERNAL_ERROR   → server error (لا تُكشف تفاصيله للـ client)
 ```
+
+Codes are the ones of `Playbooks/backend/api/error-format.md`: `AUTH_REQUIRED` (no or expired token), `FORBIDDEN` (signed in, no permission), `<ENTITY>_NOT_FOUND` (missing or another tenant's), `VALIDATION_FAILED` with `details: [{ Field, Code }]`, and `INTERNAL_ERROR` for anything unexpected (masked, details never sent to the client).
+
+With GraphQL Yoga as the server (`Playbooks/backend/api/graphql-api.md`), pass `logging: false` or the project logger and a `maskError` that logs only `PgCode` and the error name: Yoga's default logger prints the unmasked resolver error, SQL and parameters included.
 
 ---
 

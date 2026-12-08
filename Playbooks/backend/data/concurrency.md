@@ -39,12 +39,13 @@
 | Case | Expected behaviour |
 |---|---|
 | The same product twice in one cart | Quantities merged before the update, so the stock check sees the total |
-| Quantity 3 requested, 2 left | The conditional update matches no row; `409 OUT_OF_STOCK` (code and status are defaults; keep the project's) with the available quantity |
+| Quantity 3 requested, 2 left | The conditional update matches no row; `409 OUT_OF_STOCK { ProductIds }` (code and status are defaults; keep the project's) naming the products that fell short |
+| Another tenant's `ProductId` in the cart, or an edit of another tenant's product | Neither statement matches it (tenant in the `WHERE`): the cart gets `409 OUT_OF_STOCK` for that id and nothing is locked; the edit gets `404 PRODUCT_NOT_FOUND`, never `EDIT_CONFLICT` with the other tenant's data |
 | Order cancelled after payment | Stock returned with a relative increment in the same transaction as the status change |
 | Two admins edit the same product | The second save gets `409 EDIT_CONFLICT` and sees the first one's values |
 | Deadlock detected (`40P01`) | Fixed by consistent lock order; if it still happens rarely, retried once by the transaction helper |
-| Coupon with a total usage limit and a per-user limit | Total: conditional increment of `UsedCount` with `< "MaxUses"`; per user: unique `(CouponId, UserId)` on redemptions |
-| 100×: 1,000 buyers for one product | The atomic update holds; if p95 suffers, Advanced reservations or a queue |
+| Coupon with a total usage limit and a per-user limit | Total: conditional increment of `UsedCount` with `< "MaxUses"`; per user: unique `(TenantId, CouponId, UserId)` on redemptions |
+| 100×: 1,000 buyers/s for one product | The atomic update holds; each checkout holds the row lock for one statement, so throughput is about one commit per lock hold; if p95 passes the budget, Advanced reservations, stock buckets or a queue |
 | Twice / parallel: the same user clicks "buy" twice | Idempotency key on the request (`backend/reliability/idempotency.md`) plus the stock rule |
 
 ## Example — Standard, Drizzle
@@ -52,28 +53,32 @@
 The sample uses the owner's default codes, statuses and shape; keep the project's own.
 
 ```ts
-export async function ReserveStock(Tx: TTx, Items: { ProductId: string; Quantity: number }[]) {
+export async function ReserveStock(Tx: TTx, TenantId: string, Items: { ProductId: string; Quantity: number }[]) {
   const Wanted = new Map<string, number>()
   for (const I of Items) Wanted.set(I.ProductId, (Wanted.get(I.ProductId) ?? 0) + I.Quantity)
   const Ids = [...Wanted.keys()]
-  await Tx.select({ Id: Products.Id }).from(Products).where(inArray(Products.Id, Ids)).orderBy(Products.Id).for("update")
+  await Tx.select({ Id: Products.Id }).from(Products).where(and(eq(Products.TenantId, TenantId), inArray(Products.Id, Ids))).orderBy(Products.Id).for("update")
   const Values = sql.join([...Wanted].map(([Id, Qty]) => sql`(${Id}::uuid, ${Qty}::int)`), sql`, `)
   const Updated = await Tx.execute<{ Id: string }>(sql`
     UPDATE "Products" AS P SET "Stock" = P."Stock" - V."Quantity"
     FROM (VALUES ${Values}) AS V("Id", "Quantity")
-    WHERE P."Id" = V."Id" AND P."Stock" >= V."Quantity" AND P."IsDeleted" = false
+    WHERE P."TenantId" = ${TenantId} AND P."Id" = V."Id" AND P."Stock" >= V."Quantity" AND P."IsDeleted" = false
     RETURNING P."Id"`)
   const Done = new Set(Updated.map((R) => R.Id))
   const Missing = Ids.filter((Id) => !Done.has(Id))
   if (Missing.length) throw new AppError("OUT_OF_STOCK", 409, { ProductIds: Missing })
 }
 
-export async function UpdateProduct(Id: string, Version: number, Changes: TProductChanges) {
+export async function UpdateProduct(TenantId: string, Id: string, Version: number, Changes: TProductChanges) {
   const [Row] = await db.update(Products)
     .set({ ...Changes, Version: sql`${Products.Version} + 1` })
-    .where(and(eq(Products.Id, Id), eq(Products.Version, Version), NotDeleted(Products)))
+    .where(and(eq(Products.TenantId, TenantId), eq(Products.Id, Id), eq(Products.Version, Version), NotDeleted(Products)))
     .returning()
-  if (!Row) throw new AppError("EDIT_CONFLICT", 409, { Current: await GetProduct(Id) })
+  if (!Row) {
+    const Current = await GetProduct(TenantId, Id)
+    if (!Current) throw new AppError("PRODUCT_NOT_FOUND", 404)
+    throw new AppError("EDIT_CONFLICT", 409, { Current })
+  }
   return Row
 }
 ```

@@ -1,0 +1,302 @@
+{
+ "files": [
+  {
+   "path": "security/ssrf.md",
+   "lines": 128,
+   "keywords": [
+    "ssrf",
+    "server-side request forgery",
+    "link preview",
+    "import image from url",
+    "webhook url validation",
+    "cloud metadata",
+    "169.254.169.254",
+    "html to pdf ssrf",
+    "puppeteer request interception",
+    "oidc discovery url",
+    "ثغره ssrf",
+    "السيرفر بيفتح لينك"
+   ],
+   "situation": "Link previews, import from URL, webhook URLs or HTML-to-PDF could make our server call internal services or cloud metadata"
+  },
+  {
+   "path": "security/session-hijack-fixation.md",
+   "lines": 108,
+   "keywords": [
+    "session fixation",
+    "session hijacking",
+    "stolen session cookie",
+    "__host- cookie",
+    "cookie domain subdomain",
+    "rotate session on login",
+    "2fa pending token",
+    "step-up reauthentication",
+    "admin session timeout",
+    "sign out everywhere",
+    "حد سرق السيشن",
+    "الجلسه اتسرقت"
+   ],
+   "situation": "Someone used another user's session, session id in URLs, cookies shared across subdomains, session not renewed after login or 2FA"
+  },
+  {
+   "path": "security/enumeration-attacks.md",
+   "lines": 107,
+   "keywords": [
+    "enumeration",
+    "user enumeration",
+    "403 vs 404",
+    "phone already registered",
+    "invite already registered",
+    "username availability check",
+    "walking order numbers",
+    "mention search other tenants",
+    "existence oracle",
+    "graphql introspection",
+    "معرفه الارقام المسجله",
+    "تخمين ارقام الطلبات"
+   ],
+   "situation": "Attackers can tell which phones, emails or records exist through 403 vs 404, invites, checkout messages or availability checks"
+  },
+  {
+   "path": "security/account-takeover-signals.md",
+   "lines": 111,
+   "keywords": [
+    "account takeover",
+    "hacked account",
+    "email change notification",
+    "this wasn't me",
+    "new device login alert",
+    "sim swap",
+    "payout details change hold",
+    "step-up for sensitive changes",
+    "new login alert",
+    "الاكونت اتهكر",
+    "حد غير الايميل بتاعي",
+    "تنبيه دخول من جهاز جديد"
+   ],
+   "situation": "A hacked account changed the email, phone or payout bank; new-device alerts, \"this wasn't me\" revert, holds after risky sign-ins"
+  },
+  {
+   "path": "security/admin-panel-hardening.md",
+   "lines": 107,
+   "keywords": [
+    "admin panel security",
+    "admin dashboard hardening",
+    "/admin exposed",
+    "default admin password",
+    "first admin account",
+    "mfa for admins",
+    "pg-boss dashboard public",
+    "adminer phpmyadmin exposed",
+    "admin ip allowlist",
+    "separate admin subdomain",
+    "تامين لوحه التحكم",
+    "باسورد الادمن الافتراضي"
+   ],
+   "situation": "Securing the store or clinic admin dashboard: first admin, default passwords, MFA, public job or DB tools, admin on its own host"
+  },
+  {
+   "path": "security/scraping-bot-abuse.md",
+   "lines": 111,
+   "keywords": [
+    "scraping",
+    "anti scraping",
+    "bots crawling the site",
+    "competitor copying prices",
+    "show phone number reveal",
+    "sms pumping",
+    "limit=100000",
+    "distinct views quota",
+    "fake signups",
+    "hyperloglog",
+    "حد بيسحب الداتا",
+    "سرقه الاسعار",
+    "بوتات بتسحب ارقام التليفونات"
+   ],
+   "situation": "Competitors or bots scraping prices, listings or phone numbers, huge page sizes, fake sign-ups, SMS pumping through OTP"
+  },
+  {
+   "path": "security/captcha-bot-defence.md",
+   "lines": 116,
+   "keywords": [
+    "captcha",
+    "turnstile",
+    "recaptcha",
+    "hcaptcha",
+    "siteverify",
+    "bot protection on forms",
+    "honeypot field",
+    "spam form submissions",
+    "captcha provider down",
+    "contact form spam",
+    "كابتشا",
+    "بوتات بتملا الفورم"
+   ],
+   "situation": "Add CAPTCHA (Turnstile) to sign-up, OTP or contact forms, verify it on the server, and handle the provider being down"
+  },
+  {
+   "path": "security/csv-formula-injection.md",
+   "lines": 109,
+   "keywords": [
+    "csv injection",
+    "formula injection",
+    "excel formula injection",
+    "=hyperlink",
+    "dde injection",
+    "importxml",
+    "export to excel security",
+    "apostrophe prefix",
+    "xlsx typed cells",
+    "phone number apostrophe export",
+    "ثغره الاكسل",
+    "معادله في ملف الاكسل"
+   ],
+   "situation": "A customer name ran a formula in Excel; escaping CSV/Excel exports without breaking phones, negative amounts or re-imports"
+  },
+  {
+   "path": "security/xml-xxe.md",
+   "lines": 107,
+   "keywords": [
+    "xxe",
+    "xml external entity",
+    "billion laughs",
+    "xml import",
+    "saml signature wrapping",
+    "fast-xml-parser",
+    "doctype entity",
+    "soap integration",
+    "camt.053 bank statement xml",
+    "svg xml",
+    "ثغره xxe",
+    "استيراد ملف xml"
+   ],
+   "situation": "Importing XML, SAML or SOAP from outside: XXE, entity bombs, parser errors leaking file contents"
+  },
+  {
+   "path": "security/prototype-pollution-deserialisation.md",
+   "lines": 99,
+   "keywords": [
+    "prototype pollution",
+    "__proto__",
+    "constructor.prototype",
+    "deep merge request body",
+    "lodash merge vulnerability",
+    "unsafe deserialization",
+    "node-serialize",
+    "yaml load unsafe",
+    "pickle unserialize",
+    "user-defined keys custom fields",
+    "ثغره prototype pollution",
+    "دمج الاعدادات من الريكوست"
+   ],
+   "situation": "Deep-merging request JSON into settings, user-chosen keys, __proto__ in bodies, unsafe YAML or serialised objects"
+  },
+  {
+   "path": "security/regex-dos.md",
+   "lines": 108,
+   "keywords": [
+    "redos",
+    "regex denial of service",
+    "catastrophic backtracking",
+    "new regexp user input",
+    "regex freezes server",
+    "re2",
+    "eslint-plugin-regexp",
+    "zod regex max length",
+    "tenant defined regex",
+    "user agent parsing",
+    "الريجيكس معلق السيرفر",
+    "السيرفر وقف من ريكوست واحد"
+   ],
+   "situation": "One request with a long string froze the server; safe validation regexes, user-supplied patterns, regex advisories"
+  },
+  {
+   "path": "security/race-condition-exploits.md",
+   "lines": 109,
+   "keywords": [
+    "race condition exploit",
+    "single-packet attack",
+    "limit overrun",
+    "gift card spent twice",
+    "coupon used many times",
+    "parallel requests attack",
+    "turbo intruder",
+    "toctou",
+    "double spend",
+    "seat limit bypass",
+    "الكوبون اتستخدم اكتر من مره في نفس اللحظه",
+    "طلبات متوازيه"
+   ],
+   "situation": "Attackers fire parallel requests to spend a balance twice, reuse a one-time coupon or token, or exceed seat and attempt limits"
+  },
+  {
+   "path": "security/business-logic-abuse.md",
+   "lines": 111,
+   "keywords": [
+    "business logic abuse",
+    "logic flaw",
+    "negative quantity",
+    "return more than bought",
+    "skip workflow step",
+    "bypass daily limit",
+    "free trial abuse",
+    "refund to wallet abuse",
+    "edit after approval",
+    "backdated invoice",
+    "ثغرات منطق البيزنس",
+    "مرتجع اكتر من اللي اتشري",
+    "كميه بالسالب"
+   ],
+   "situation": "Negative quantities, returning more than bought, calling later workflow steps directly, splitting to dodge limits, trial reuse"
+  },
+  {
+   "path": "security/promo-coupon-abuse.md",
+   "lines": 103,
+   "keywords": [
+    "coupon abuse",
+    "promo code abuse",
+    "welcome code multiple accounts",
+    "leaked influencer code",
+    "coupon guessing",
+    "minimum order bypass",
+    "campaign budget",
+    "discount on gift cards",
+    "staff 100% coupon",
+    "new customer discount fraud",
+    "الكوبون بيتستغل",
+    "كود الخصم اتسرب",
+    "عملاء بحسابات كتير"
+   ],
+   "situation": "Welcome or influencer codes abused with many accounts, leaked codes, minimum-order tricks, campaign budgets, staff-made 100% codes"
+  },
+  {
+   "path": "security/payment-tampering.md",
+   "lines": 118,
+   "keywords": [
+    "payment tampering",
+    "price tampering",
+    "client side price",
+    "amount manipulation",
+    "checkout manipulation",
+    "success=true return url",
+    "callback replay other order",
+    "cash on delivery discount switch",
+    "negative tip",
+    "option price swap",
+    "حد دفع جنيه واحد",
+    "التلاعب في السعر",
+    "تعديل السعر من الريكوست"
+   ],
+   "situation": "Someone paid less by editing prices, fees or options in the request or app, faking the return URL, or replaying another order's payment"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "ssrf.md overlaps security/injection.md (which already holds SafeFetch); written narrowed to sinks it lacks (PDF renderers, OIDC discovery, re-check per delivery, generic failure) and links it rather than repeating the code.",
+  "csv-formula-injection.md refines SafeCell in backend/files/import-export.md (trim-aware and full-width triggers, typed numeric columns, XLSX, round-trip unescape); the INDEX row 'CSV and Excel formula injection' currently points to import-export.md and may want to point here.",
+  "captcha-bot-defence.md: Turnstile siteverify fields (success, hostname, action, error-codes), 2048-char token cap and ~300 s single-use validity are from Cloudflare docs as I know them; confirm against current docs.",
+  "regex-dos.md: Zod 4 runs later checks after a failed one unless abort:true, hence the .max().pipe(.regex()) rule; the re2 native package loading under Bun is flagged to confirm in CI.",
+  "xml-xxe.md relies on rejecting DOCTYPE before parsing rather than on fast-xml-parser defaults; option names (processEntities, htmlEntities, parseTagValue) are from fast-xml-parser v4.",
+  "admin-panel-hardening.md assumes Hono's app.routes lists each handler as its own entry (the test groups by method+path)."
+ ]
+}

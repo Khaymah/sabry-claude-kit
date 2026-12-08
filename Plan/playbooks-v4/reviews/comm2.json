@@ -1,0 +1,103 @@
+{
+ "changed": [
+  "domains/retail/pos-sale-flow.md",
+  "domains/retail/weighted-barcode-items.md",
+  "domains/retail/price-override-permissions.md",
+  "domains/retail/layaway-deposits.md",
+  "domains/retail/cashier-shift-z-report.md",
+  "domains/retail/customer-credit-ledger.md",
+  "domains/retail/pos-returns-exchanges.md",
+  "domains/retail/pos-promotions.md",
+  "domains/commerce/cod-order-confirmation.md",
+  "domains/commerce/order-fraud-risk.md",
+  "domains/commerce/customer-groups.md",
+  "domains/commerce/exchanges.md",
+  "domains/commerce/unified-pos-ecommerce.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/retail/price-override-permissions.md",
+   "was": "approver's limit check and approver's SellBelowCost left out: any approver holding the permission approved any cut",
+   "now": "Limits.Of(UserId) gives MaxBps and BelowCost; approval needed unless the approver's own limit covers the cut; below-cost allowed by requester or approver"
+  },
+  {
+   "file": "domains/commerce/unified-pos-ecommerce.md",
+   "was": "ConvertReservation (lower Reserved) then MoveStock, a different shape from reservations.md convert",
+   "now": "ConvertReservation is the reservations.md convert (movement + Quantity and Reserved in one UPDATE); no extra MoveStock, warned it would take stock twice"
+  },
+  {
+   "file": "domains/commerce/cod-order-confirmation.md",
+   "was": "JS Date interpolated in raw sql claim query; confirm after deadline but before the job returned ORDER_NOT_PENDING with Status Pending",
+   "now": "toISOString()::timestamptz; 409 CONFIRMATION_EXPIRED; edge row updated"
+  },
+  {
+   "file": "domains/retail/cashier-shift-z-report.md",
+   "was": "Refunds filtered by a new Refunds.BranchId column; receipt MIN/MAX on non-padded numbers",
+   "now": "refunds joined to Shifts by the existing ShiftId (no new column); pos-sale-flow pads ReceiptNo to 7 digits"
+  },
+  {
+   "file": "domains/retail/pos-promotions.md",
+   "was": "unit expansion bounded only by 500 lines x 9,999 (5M objects) while the 100x row promised <10 ms",
+   "now": "5,000 qualifying units per group cap, 400 VALIDATION_FAILED above it, in code and edge row"
+  },
+  {
+   "file": "domains/retail/customer-credit-ledger.md",
+   "was": "go-live import adjustments referenced the importer's id, colliding on unique (TenantId, ReferenceType, ReferenceId, Kind) after the first customer",
+   "now": "ReferenceId = the customer's import row id"
+  },
+  {
+   "file": "domains/retail/pos-returns-exchanges.md",
+   "was": "edge row promised 404 for another branch's receipt when cross-branch returns are off, code had no branch filter; ReturnLines without TenantId",
+   "now": "CrossBranch flag adds the BranchId filter; TenantId on ReturnLines"
+  },
+  {
+   "file": "domains/retail/pos-sale-flow.md",
+   "was": "voiding a cash tender before close wrote a 'Change -100.00' drawer row although cash posts only at close",
+   "now": "payment row Voided, no drawer row; AllowNegative links negative-stock-policy.md; ReceiptNo zero-padded"
+  },
+  {
+   "file": "domains/commerce/exchanges.md",
+   "was": "duplicate OrderLineId in Items silently used the first replacement",
+   "now": "400 on a duplicated line, one replacement per returned line"
+  },
+  {
+   "file": "domains/retail/layaway-deposits.md",
+   "was": "pickup said convert reservations and write Sale movements (double take with reservations.md convert)",
+   "now": "the convert writes the movement, no extra MoveStock"
+  },
+  {
+   "file": "domains/commerce/customer-groups.md",
+   "was": "23P01 overlap to 409 mapping unstated",
+   "now": "maps 23P01 from err.cause.code, never returns raw Drizzle error"
+  },
+  {
+   "file": "domains/commerce/order-fraud-risk.md",
+   "was": "Block decision stored for a rolled-back order with an implied FK",
+   "now": "OrderRiskDecisions.OrderId has no FK to Orders, stated"
+  },
+  {
+   "file": "domains/retail/weighted-barcode-items.md",
+   "was": "2.8 kg row missing the per-kg price behind 1,120.00",
+   "now": "at 400.00/kg, till never guesses, switch to weight labels or 6 value digits"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55472, rv4-comm2/pgdata, stopped): branch-pricing DISTINCT ON resolver incl. NULL clearing row and NULLS NOT DISTINCT unique; COD claim UPDATE ... FOR UPDATE SKIP LOCKED; customer-groups btree_gist exclusion constraint (overlap rejected, adjacent allowed) and staff-cap conditional upsert (140000 then 30000 over 150000 -> 0 rows); Z report NULLS NOT DISTINCT unique; layaway guarded PaidMinor update with CHECK",
+  "bun 1.4.4: Ean13Valid and scale label vector 2101234012352, weight/price-label grams math, VatInclusive 11103@1400bps=1364, ApplyMultiBuy 3-for-100 (460/437/403), DisplayPrice edge rows (30%, null was, 33%) and PriceCacheSeconds (600), Bun.CryptoHasher HMAC equals node createHmac",
+  "recomputed every money figure in edge rows of all 16 files (layaway 480000/300000/2400/7600, credit 15000, returns 93.33x2+93.34, exchanges 180/-70, bulk 145.488->145.50, cash change 1250/18750)",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 tests OK; max file 121 lines",
+  "not run: full Drizzle compile of examples (no typecheck project set up); Z-report aggregate queries and ChangeStatus paths against a DB"
+ ],
+ "outside": [
+  "domains/commerce/order-state-machine.md: add Pending -> Processing for COD with ConfirmationStatus IN ('Confirmed','Auto'), Processing -> ReadyForPickup and ReadyForPickup -> Completed (and a path for pay-at-pickup orders that stay unpaid until the till) to the Transitions map",
+  "domains/messaging/notifications.md: guest recipients are keyed by OrderId in the NOT NULL UserId (order-notifications.md); add a proper guest recipient column; also its unique (UserId, DedupeKey, Channel) lacks TenantId",
+  "domains/inventory/reservations.md: Reserve() takes no OwnerType although the table has it (layaway and exchanges use OwnerType 'Layaway'/'Exchange'); define ConvertReservation as code; ReleaseExpiredFor/ExpireHolds interpolate a JS Date in raw sql (postgres driver trap)",
+  "domains/restaurants/cash-drawer-shifts.md: PostCash conflict target (ReferenceType, ReferenceId, Kind) lacks TenantId",
+  "domains/restaurants/pos-orders.md vs retail: change stored on the payment there, ChangeMinor on the order in retail; OrderLines active filter ne Voided vs Status = 'Active'"
+ ],
+ "owner": [
+  "Lawyer: must shelf prices include VAT (pos-sale-flow), the 30-day reference ('was') price rule (sale-price-display), whether an expired layaway deposit may be forfeited",
+  "Accountant: VAT tax point on layaway deposits (advance vs pickup)"
+ ],
+ "routes": []
+}

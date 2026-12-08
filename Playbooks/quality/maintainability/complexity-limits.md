@@ -31,6 +31,7 @@
 - A file over 600 lines is split by responsibility; the original becomes a barrel so imports don't change.
 - A `switch` or `if` chain on a type or status that repeats in several places becomes a lookup table or a registry.
 - No flag argument that makes one function do two things (`SaveUser(User, true)`).
+- A lookup table indexed by request input is read with `Object.hasOwn` (or is a `Map`), and the input is validated against the table's keys at the edge: on a plain object, `"constructor"` or `"__proto__"` resolves to an inherited value and passes a truthiness check.
 
 ### Standard — adds
 
@@ -50,7 +51,8 @@
 | A long but flat function (mapping 40 fields) | Allowed: length without branching is not complexity; keep it, or move the mapping to a table |
 | Splitting would create a function used once with 6 parameters | Don't: that moves complexity, not removes it. Group the parameters into the concept they form |
 | State machine (order status) | A transition table `{ From, Event, To, Guard }` instead of nested ifs |
-| 100×: A rule table of 200 rows | Rules move to data (table or config) with one evaluator; tests are generated from the rows |
+| 100×: A rule table of 200 rows evaluated on every request at 500 requests/s | Rules move to data (table or config) loaded once into a `Map` keyed by the lookup field, so each request is one O(1) lookup, not a scan of 200 `if`s; tests are generated from the rows |
+| Attacker: sends `Event: "constructor"` or `"__proto__"` to the transition endpoint | Zod enum rejects it with `400`; `NextStatus` alone also refuses it (`Object.hasOwn`) with `409 ORDER_INVALID_TRANSITION`, never returns `Object` as a status |
 | Twice / parallel: The same state-machine event arrives twice | The second hits `ORDER_INVALID_TRANSITION`; the status update is conditional on the current status |
 
 ## Example — Standard, Bun + Hono
@@ -66,7 +68,8 @@ const ORDER_TRANSITIONS: Record<TOrderStatus, Partial<Record<TOrderEvent, TOrder
 }
 
 export function NextStatus(Current: TOrderStatus, Event: TOrderEvent): TOrderStatus {
-  const Next = ORDER_TRANSITIONS[Current][Event]
+  const Row = ORDER_TRANSITIONS[Current]
+  const Next = Object.hasOwn(Row, Event) ? Row[Event] : undefined
   if (!Next) throw new AppError("ORDER_INVALID_TRANSITION", 409, { Current, Event })
   return Next
 }

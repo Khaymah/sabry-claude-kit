@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: "Read-only security review and threat modeling: authn/authz, tenant isolation, injection, secrets, SSRF, webhooks, uploads, LLM security, unsafe defaults, compliance. Use when a change touches auth, secrets, user input, file paths, external requests, payments or personal data, and before shipping anything internet-facing. Reports flaw, exploit path and fix; never edits. Keywords - security review, threat model, STRIDE, IDOR, RLS, OWASP, prompt injection, GDPR, مراجعة أمنية, ثغرة"
+description: "Read-only security review and threat modelling: auth, tenant isolation, injection, secrets, SSRF, webhooks, uploads, LLM security, personal data; reports flaw, exploit path and fix. Keywords - security review, IDOR, OWASP, مراجعة أمنية, ثغرة"
 disallowedTools:
   - Write
   - Edit

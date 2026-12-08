@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Insert the `Refunds` row (`Status = 'Requested'`, `IdempotencyKey` unique, amount in minor units, `PaymentAttemptId`) in a transaction that first looks up an existing row by `IdempotencyKey` (found → return it, no amount check), and only for a new key checks the refundable amount under lock (`domains/billing/refunds.md`, `backend/data/money.md`). Only then call the provider.
+- Insert the `Refunds` row (`Status = 'Requested'`, `IdempotencyKey` unique per tenant `(TenantId, IdempotencyKey)`, amount in minor units, `PaymentAttemptId`) in a transaction that first looks up an existing row by `IdempotencyKey` (found → return it, no amount check), and only for a new key checks the refundable amount under lock (`domains/billing/refunds.md`, `backend/data/money.md`). Only then call the provider.
 - Never call the provider inside the database transaction; commit, then call, then update the row.
 - The provider call carries our refund id as its idempotency key or merchant reference where the provider supports it (`backend/reliability/idempotency.md`). A retry without one is forbidden.
 - Void and refund are different calls: void cancels an authorised or same-day captured transaction before settlement; refund returns money after settlement. Choose by the provider's rule and the transaction's state, not by our guess.
@@ -24,10 +24,10 @@
 
 ### Standard — adds
 
-- Refund states: `Requested`, `Submitted`, `Succeeded`, `Failed`, `NeedsReview`. Transitions only forward; `Failed` may return to `Submitted` by a retry.
+- Refund states: `Requested`, `Submitted`, `Succeeded`, `Failed`, `NeedsReview`. Transitions only forward. `Failed` (a provider rejection, not a timeout) is terminal and drops out of the refunded sum; trying again is a new row through the cap check, so a failed row can never come back on top of a newer one.
 - Timeout, `5xx` or network error after the call: the outcome is unknown. Set `Submitted`, never `Failed`; an inquiry by our reference decides (`backend/reliability/outbound-calls.md`).
 - A job retries `Requested` and `Submitted` rows older than N minutes with backoff, with the same idempotency key; after the retry budget the row goes `NeedsReview` and alerts.
-- Refund callbacks are verified (HMAC or the provider's scheme), recorded in `ProcessedWebhooks`, matched to our row by our reference or the provider's refund id, and applied by the same conditional transition (`gateway-checkout.md`).
+- Refund callbacks are verified (HMAC or the provider's scheme), recorded in `ProcessedWebhooks` (unique on `(Provider, ConnectionId, EventId)` when tenants have their own merchant accounts, `security/incoming-webhook-verification.md`), matched to our row by our reference or the provider's refund id, and applied by the same conditional transition (`gateway-checkout.md`).
 - A refund callback with no row of ours (dashboard refund) is stored as an `ExternalRefund` and applied to the payment's refunded total so balances stay true.
 - Partial refund total across rows never exceeds the paid amount; the limit is checked again by the provider, and its rejection maps to `REFUND_EXCEEDS_PAID` without changing our totals.
 - Refunding to the original method only; the provider decides timing (days to weeks for cards). The customer-facing text says "initiated", not "received".
@@ -53,13 +53,15 @@
 | Wallet or cash-at-outlet payment | Often not refundable through the gateway; return through a manual bank transfer with audit (`wallets-instapay.md`) |
 | Currency or amount precision differs at the provider | The adapter converts; the core still holds integer minor units |
 | Customer disputes (chargeback) after we refunded | Dispute and refund both recorded; total returned never exceeds paid; staff resolve |
-| 100×: Mass refund after a cancelled event | Queue with bounded concurrency and a provider rate limit; each refund keeps its own row and key |
-| Twice / parallel: Staff clicks refund twice | Unique `IdempotencyKey` on the row (derived from payment id plus a per-action token): one row, one provider call |
+| 100×: 50k refunds after a cancelled event | Queue with bounded concurrency and a provider rate limit; each refund keeps its own row and key; the cap sum reads index `("TenantId", "PaymentAttemptId")`, a handful of rows per payment |
+| Staff of tenant B sends tenant A's payment id | The tenant-filtered lookup finds nothing: `404 PAYMENT_NOT_FOUND`, no row, no provider call |
+| Twice / parallel: Staff clicks refund twice | Unique `(TenantId, IdempotencyKey)` on the row (derived from payment id plus a per-action token): one row, one provider call |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
 export async function RequestRefund(Staff: AuthUser, PaymentId: string, AmountMinor: bigint, ActionToken: string) {
+  if (!Staff.Permissions.includes("payments.refund")) throw new AppError("FORBIDDEN", 403)
   const Refund = await db.transaction(async (Tx) => {
     const [Payment] = await Tx.select().from(PaymentAttempts)
       .where(and(eq(PaymentAttempts.Id, PaymentId), eq(PaymentAttempts.TenantId, Staff.TenantId), eq(PaymentAttempts.Status, "Paid")))
@@ -69,7 +71,7 @@ export async function RequestRefund(Staff: AuthUser, PaymentId: string, AmountMi
     const [Existing] = await Tx.select().from(Refunds).where(and(eq(Refunds.TenantId, Staff.TenantId), eq(Refunds.IdempotencyKey, Key)))
     if (Existing) return Existing
     const [Sum] = await Tx.select({ Total: sql<bigint>`COALESCE(SUM(${Refunds.AmountMinor}), 0)` }).from(Refunds)
-      .where(and(eq(Refunds.PaymentAttemptId, PaymentId), ne(Refunds.Status, "Failed")))
+      .where(and(eq(Refunds.TenantId, Staff.TenantId), eq(Refunds.PaymentAttemptId, PaymentId), ne(Refunds.Status, "Failed")))
     if (AmountMinor <= 0n || AmountMinor > Payment.AmountMinor - BigInt(Sum.Total)) throw new AppError("REFUND_EXCEEDS_PAID", 409)
     const [Row] = await Tx.insert(Refunds)
       .values({ TenantId: Staff.TenantId, PaymentAttemptId: PaymentId, AmountMinor, Currency: Payment.Currency, Status: "Requested", IdempotencyKey: Key, RequestedBy: Staff.Id })

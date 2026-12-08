@@ -1,0 +1,280 @@
+{
+ "files": [
+  {
+   "path": "frontend/notification-centre-ui.md",
+   "lines": 127,
+   "keywords": [
+    "notification bell",
+    "unread badge",
+    "notification centre",
+    "mark all as read",
+    "notification dropdown",
+    "99+ badge",
+    "in-app inbox ui",
+    "جرس الاشعارات",
+    "عداد الاشعارات",
+    "الاشعارات مش بتتحدث",
+    "تعليم الكل كمقروء"
+   ],
+   "situation": "Bell icon with unread badge, notification dropdown or page, mark as read, badge wrong after switching company"
+  },
+  {
+   "path": "frontend/chat-ui.md",
+   "lines": 125,
+   "keywords": [
+    "chat ui",
+    "message list",
+    "chat composer",
+    "pending message bubble",
+    "message sent twice",
+    "scroll to bottom chat",
+    "unread messages ui",
+    "read receipts ui",
+    "شاشه الشات",
+    "الرسايل بتتكرر",
+    "الرسايل متلخبطه",
+    "شات بين المستخدمين"
+   ],
+   "situation": "Chat screen between people: message list, composer, sending and failed bubbles, ordering, scroll, unread"
+  },
+  {
+   "path": "frontend/comments-ui.md",
+   "lines": 109,
+   "keywords": [
+    "comments box",
+    "comment composer",
+    "mention picker",
+    "@mention ui",
+    "edit comment",
+    "deleted comment placeholder",
+    "comment posted twice",
+    "تعليقات علي الطلب",
+    "منشن",
+    "اعمل منشن",
+    "التعليق اتكرر"
+   ],
+   "situation": "Comments under a task, order or ticket: composer, @mentions picker, edit, delete, rendering safely"
+  },
+  {
+   "path": "frontend/activity-timeline-ui.md",
+   "lines": 125,
+   "keywords": [
+    "activity timeline",
+    "history tab",
+    "activity feed ui",
+    "relative time",
+    "day headers timeline",
+    "new since last visit",
+    "سجل النشاط",
+    "تايم لاين",
+    "منذ ٥ دقائق",
+    "تاريخ التعديلات علي السجل"
+   ],
+   "situation": "History or activity tab on a record, project feed, customer timeline: day headers, relative times, load older"
+  },
+  {
+   "path": "frontend/dashboard-widgets-layout.md",
+   "lines": 123,
+   "keywords": [
+    "dashboard layout",
+    "customizable dashboard",
+    "drag widgets",
+    "reorder widgets",
+    "widget grid",
+    "reset dashboard",
+    "per user dashboard",
+    "ترتيب الداشبورد",
+    "تخصيص الداشبورد",
+    "كل مستخدم داشبورد خاص",
+    "سحب الويدجت"
+   ],
+   "situation": "Dashboard users can customise: add, remove, reorder and resize widgets, per-user layout, reset to default"
+  },
+  {
+   "path": "frontend/import-export-ui.md",
+   "lines": 118,
+   "keywords": [
+    "import excel screen",
+    "upload excel ui",
+    "import preview",
+    "import errors report",
+    "import progress",
+    "export button",
+    "export job download",
+    "رفع اكسيل",
+    "استيراد من اكسيل",
+    "تصدير اكسيل",
+    "تقرير اخطاء الاستيراد"
+   ],
+   "situation": "Screen to upload an Excel or CSV import with preview, row errors, confirm and progress; export button and download"
+  },
+  {
+   "path": "frontend/validation-messages-arabic.md",
+   "lines": 130,
+   "keywords": [
+    "arabic validation messages",
+    "error messages arabic",
+    "zod arabic",
+    "arabic plural",
+    "form error wording",
+    "server error codes messages",
+    "رسايل الخطا بالعربي",
+    "رساله الخطا انجليزي",
+    "صياغه رسايل التحقق",
+    "٣ حرف ولا ٣ احرف"
+   ],
+   "situation": "Wording of form and import error messages in Arabic: one catalog by code, plural forms, no raw server text"
+  },
+  {
+   "path": "frontend/keyboard-shortcuts.md",
+   "lines": 135,
+   "keywords": [
+    "keyboard shortcuts",
+    "hotkeys",
+    "shortcut arabic keyboard",
+    "shortcut help dialog",
+    "ctrl+s save",
+    "single key shortcuts",
+    "event.code",
+    "اختصارات الكيبورد",
+    "الاختصار مش شغال بالعربي",
+    "شورت كت"
+   ],
+   "situation": "Keyboard shortcuts for power users: N for new, Ctrl+S, sequences, help dialog, Arabic layout, not while typing"
+  },
+  {
+   "path": "frontend/analytics-tracking-client.md",
+   "lines": 157,
+   "keywords": [
+    "track events browser",
+    "page view tracking",
+    "analytics client",
+    "sendbeacon",
+    "event batching",
+    "tracking consent",
+    "ga4 pixel",
+    "track add to cart",
+    "تتبع الاحداث",
+    "تراكينج",
+    "جوجل اناليتكس",
+    "بكسل فيسبوك"
+   ],
+   "situation": "Sending analytics events from the web app: page views, add to cart, batching, flush on close, consent, no personal data"
+  },
+  {
+   "path": "frontend/error-reporting-client.md",
+   "lines": 137,
+   "keywords": [
+    "sentry nextjs",
+    "browser error reporting",
+    "frontend errors",
+    "source maps",
+    "session replay",
+    "sentry beforesend",
+    "chunkloaderror report",
+    "glitchtip",
+    "تتبع الاخطاء في المتصفح",
+    "سنتري",
+    "العميل بيقول الصفحه باظت"
+   ],
+   "situation": "Sentry or GlitchTip in the browser: init, scrubbing, noise filters, source maps, replay, reporting from error boundaries"
+  },
+  {
+   "path": "frontend/feature-flags-client.md",
+   "lines": 124,
+   "keywords": [
+    "feature flags frontend",
+    "flag flicker",
+    "usefeatureflag",
+    "beta feature ui",
+    "flag in layout",
+    "a/b variant ui",
+    "kill switch ui",
+    "فيتشر فلاج",
+    "اظهار الميزه لعميل واحد",
+    "تفعيل الميزه لبعض الشركات"
+   ],
+   "situation": "Showing features by flag in the UI without flicker, refresh after kill switch, stable during a flow, never the only protection"
+  },
+  {
+   "path": "frontend/checkout-ui.md",
+   "lines": 121,
+   "keywords": [
+    "checkout page",
+    "place order button",
+    "price changed dialog",
+    "order placed twice",
+    "checkout form",
+    "cash on delivery checkout",
+    "guest checkout",
+    "صفحه الدفع",
+    "اتمام الطلب",
+    "الطلب اتعمل مرتين",
+    "السعر اتغير"
+   ],
+   "situation": "Checkout page: address, delivery, payment choice, summary from the server, place order once, price-changed and out-of-stock handling"
+  },
+  {
+   "path": "frontend/cart-ui.md",
+   "lines": 118,
+   "keywords": [
+    "cart page",
+    "add to cart button",
+    "mini cart",
+    "quantity stepper",
+    "cart badge",
+    "out of stock in cart",
+    "guest cart",
+    "السله",
+    "زرار اضف للسله",
+    "الكميه بترجع",
+    "عداد السله"
+   ],
+   "situation": "Store cart: add to cart, badge, mini-cart, quantity steppers, removed or out-of-stock items, price shown from the server"
+  },
+  {
+   "path": "frontend/product-filters-ui.md",
+   "lines": 138,
+   "keywords": [
+    "product filters",
+    "faceted search",
+    "facet counts",
+    "filter by brand size color",
+    "price range filter",
+    "filter sheet mobile",
+    "noindex filters",
+    "فلاتر المنتجات",
+    "فلتر بالمقاس واللون",
+    "فلتر السعر",
+    "الفلاتر في المتجر"
+   ],
+   "situation": "Storefront category page with filters and counts (brand, size, colour, price), mobile filter sheet, sort, SEO of filter URLs"
+  },
+  {
+   "path": "frontend/pos-touch-ui.md",
+   "lines": 133,
+   "keywords": [
+    "pos screen",
+    "cashier screen",
+    "touch pos",
+    "barcode scanner web",
+    "cash change calculation",
+    "numeric keypad",
+    "cashier pin lock",
+    "شاشه الكاشير",
+    "الكاشير",
+    "باركود سكانر",
+    "الباقي للعميل",
+    "نقطه البيع"
+   ],
+   "situation": "Touch cashier screen: product tiles, order panel, keypad, barcode scanner, cash and change, PIN lock, manager approval"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Sentry JS SDK v11 (installed @sentry/nextjs 11.23.0) removed `sendDefaultPii` from the options type and replaced it with `dataCollection`, whose defaults collect user info, cookies, headers, bodies and query params; quality/observability/error-tracking.md still shows `sendDefaultPii: false` (fails typecheck on v11) and should be updated by its owner.",
+  "Server endpoints for chat history above the newest page (`BeforeSeq`), the notification 'mark all read' `UpTo` parameter and the cart `PriceChanged` / price-at-add flag are not in the backend playbooks; the UI files name them as defaults when the project has none.",
+  "Import status names `Applied` and `Failed` are assumed; backend/files/idempotent-imports.md names Validating, Previewed, NeedsFix, Applying, Reverted, Superseded only.",
+  "frontend/cookie-consent-ui.md (fe4) did not exist yet, so analytics-tracking-client.md links security/personal-data.md and quality/performance/third-party-scripts.md for consent instead."
+ ]
+}

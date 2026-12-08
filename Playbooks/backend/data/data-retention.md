@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Deletion requests are rows (`DeletionRequests`: `UserId`, `Status`, `RequestedAt`, `ScheduledFor`) with a 7–30 day grace period, cancellable by signing in; a job executes them.
+- Deletion requests are rows (`DeletionRequests`: `TenantId`, `UserId`, `Status`, `RequestedAt`, `ScheduledFor`) with a 7–30 day grace period, cancellable by signing in; a job executes them.
 - Purge jobs run in batches (e.g. 1,000 ids per transaction, ordered by id, loop until none), idempotent, with a per-run limit and a metric of deleted rows (`backend/reliability/background-jobs.md`).
 - Delete in dependency order or let `ON DELETE CASCADE`/`SET NULL` do it; decide per foreign key, and test with real data shapes.
 - Files and derived data are included: uploads by key prefix (`backend/files/uploads.md`), search index entries, caches, email-provider and analytics copies. A checklist table lists every place a user's data lands.
@@ -59,7 +59,7 @@
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function AnonymiseUser(Tx: TTx, UserId: string) {
+export async function AnonymiseUser(Tx: TTx, TenantId: string, UserId: string) {
   const Tag = UserId.slice(0, 4)
   const [User] = await Tx.update(Users).set({
     Name: `Deleted user ${Tag}`, Email: `deleted-${UserId}@invalid.local`, Phone: null,
@@ -68,11 +68,11 @@ export async function AnonymiseUser(Tx: TTx, UserId: string) {
   if (!User) return false
   await Tx.delete(Sessions).where(eq(Sessions.UserId, UserId))
   await Tx.delete(ApiKeys).where(eq(ApiKeys.UserId, UserId))
-  await Tx.delete(PushTokens).where(eq(PushTokens.UserId, UserId))
+  await Tx.delete(DeviceTokens).where(and(eq(DeviceTokens.TenantId, TenantId), eq(DeviceTokens.UserId, UserId)))
   await Tx.update(Invoices).set({ CustomerPhone: null, CustomerEmail: null }).where(eq(Invoices.CustomerId, UserId))
   await Tx.update(Invoices).set({ CustomerName: `Deleted customer ${Tag}` }).where(and(eq(Invoices.CustomerId, UserId), eq(Invoices.Status, "Draft")))
   await Tx.insert(DeletionLog).values({ UserId, DeletedAt: new Date() })
-  await WriteAudit(Tx, "User.Anonymised", { UserId })
+  await WriteAudit(Tx, { TenantId, ActorId: null, ActorType: "System", Action: "User.Anonymised", EntityType: "User", EntityId: UserId })
   return true
 }
 
@@ -80,13 +80,13 @@ export async function RunDeletionRequests() {
   let Count = 0
   do {
     Count = await db.transaction(async (Tx) => {
-      const Due = await Tx.select({ UserId: DeletionRequests.UserId }).from(DeletionRequests)
+      const Due = await Tx.select({ TenantId: DeletionRequests.TenantId, UserId: DeletionRequests.UserId }).from(DeletionRequests)
         .where(and(eq(DeletionRequests.Status, "Pending"), lte(DeletionRequests.ScheduledFor, new Date())))
         .orderBy(DeletionRequests.UserId).limit(100).for("update", { skipLocked: true })
-      for (const { UserId } of Due) {
-        await AnonymiseUser(Tx, UserId)
-        await Tx.update(DeletionRequests).set({ Status: "Done" }).where(eq(DeletionRequests.UserId, UserId))
-        await Tx.insert(Outbox).values({ Type: "PurgeUserFiles", Payload: { UserId } })
+      for (const { TenantId, UserId } of Due) {
+        await AnonymiseUser(Tx, TenantId, UserId)
+        await Tx.update(DeletionRequests).set({ Status: "Done" }).where(and(eq(DeletionRequests.TenantId, TenantId), eq(DeletionRequests.UserId, UserId)))
+        await Enqueue(Tx, TenantId, "PurgeUserFiles", { UserId })
       }
       return Due.length
     })
@@ -94,7 +94,7 @@ export async function RunDeletionRequests() {
 }
 ```
 
-Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued through the outbox so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe.
+Each batch is one transaction: `SKIP LOCKED` lets two workers take different users, and the file purge is queued with `Enqueue` (`backend/reliability/background-jobs.md`, an `Outbox` row) so it commits with the anonymisation. Anonymisation is idempotent (`AnonymisedAt IS NULL`), so a retry is safe. Push tokens are the `DeviceTokens` table of `domains/messaging/push.md`; the audit row is `ActorType: "System"` with no actor.
 
 Other stacks: Laravel scheduled command with `chunkById`; Prisma `updateMany` in id-range batches.
 

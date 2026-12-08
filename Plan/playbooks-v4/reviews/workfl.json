@@ -1,0 +1,94 @@
+{
+ "changed": [
+  "backend/workflows/reminders-escalations.md",
+  "backend/workflows/sla-timers.md",
+  "backend/workflows/trash-undo-restore.md",
+  "backend/workflows/activity-feed.md",
+  "backend/workflows/document-templates-merge.md",
+  "backend/workflows/checklists-tasks.md",
+  "backend/workflows/recurring-tasks.md",
+  "backend/workflows/out-of-office-delegation.md",
+  "backend/workflows/multi-step-submissions-review.md",
+  "backend/workflows/tagging-assignment-rules.md",
+  "backend/workflows/record-locking-checkout.md",
+  "backend/workflows/announcements-broadcasts.md",
+  "backend/workflows/user-preferences-settings.md"
+ ],
+ "fixes": [
+  {
+   "file": "backend/workflows/reminders-escalations.md",
+   "was": "JS Date interpolated in raw sql (${Now}::timestamptz) - postgres driver throws",
+   "now": "Now.toISOString() with ::timestamptz"
+  },
+  {
+   "file": "backend/workflows/reminders-escalations.md",
+   "was": "EscalationLevel bumped only for newly claimed rows; a due date moved and moved back re-selected the same conflicting rows every run, filling the 1,000 LIMIT",
+   "now": "level bumped from Due; ForDueAt kept as the raw timestamptz string (micros) and compared in SQL by the send handler"
+  },
+  {
+   "file": "backend/workflows/recurring-tasks.md",
+   "was": "after-completion next date = today + interval; completing the next occurrence early on the same day hit the unique key and stalled the series; MonthDay null gave day 00",
+   "now": "base = later of today and the completed OccurrenceDate; MonthDay falls back to the base day; new edge row"
+  },
+  {
+   "file": "backend/workflows/document-templates-merge.md",
+   "was": "{{Lines[].Description}} passed validation outside the loop (catalog key literal); mustache caches every parsed tenant template forever",
+   "now": "tags containing [ rejected; Mustache.templateCache = undefined; token shapes confirmed on mustache 4.2.0"
+  },
+  {
+   "file": "backend/workflows/tagging-assignment-rules.md",
+   "was": "forked tags-labels.md: caps 20/1,000, soft-deleted tags, unique (TenantId,TagId,TicketId), NotDeleted(Tags)",
+   "now": "tags-labels.md caps (20/request, 50/record, 500/scope, 409 TAG_LIMIT), hard delete by cascade, PK (TagId,TicketId), FOR KEY SHARE on rule-path tag lookup"
+  },
+  {
+   "file": "backend/workflows/checklists-tasks.md",
+   "was": "own Position ordering scheme",
+   "now": "defers to manual-ordering-positions.md: SortOrder, AfterId moves, ORDER BY SortOrder, Id"
+  },
+  {
+   "file": "backend/workflows/trash-undo-restore.md",
+   "was": "Outbox Topic project.deleted, IsUniqueViolation returning Constraint, handler re-check only IsDeleted",
+   "now": "Topic Projects.Deleted with TenantId in payload; PgCode (cause.code first) -> 409 RESTORE_CONFLICT {Field}; handler also matches DeleteBatchId so delete-undo-delete sends one webhook"
+  },
+  {
+   "file": "backend/workflows/sla-timers.md",
+   "was": "LocalToMs broke on HH:MM:SS from a PostgreSQL time column; breach row claimed UPDATE ... RETURNING of at most 1,000 rows (UPDATE has no LIMIT)",
+   "now": "Time.slice(0,5); UPDATE ... WHERE Id IN (SELECT ... LIMIT 1000 FOR UPDATE SKIP LOCKED); note reconciling the maintenance-requests column layout"
+  },
+  {
+   "file": "backend/workflows/user-preferences-settings.md",
+   "was": "TimeZone validated with Intl.supportedValuesOf, which differs Bun vs Node (Node lacks UTC)",
+   "now": "IsTimeZone via Intl.DateTimeFormat plus a name pattern that refuses +02:00 offsets"
+  },
+  {
+   "file": "backend/workflows/out-of-office-delegation.md",
+   "was": "revoke set EndsAt=now() also for future delegations (violates StartsAt<EndsAt CHECK); 23P01 read without cause",
+   "now": "EndsAt=now() only once started; cause.code first, raw error not returned; ApprovalDelegations mapped to Scope='Approvals'"
+  },
+  {
+   "file": "backend/workflows/announcements-broadcasts.md",
+   "was": "invented Cache.GetOrLoad helper",
+   "now": "Cached from quality/performance/cache-stampede.md"
+  },
+  {
+   "file": "backend/workflows/record-locking-checkout.md + activity-feed.md",
+   "was": "execute() rows typed Date",
+   "now": "typed string (drizzle postgres-js returns timestamptz text from execute); check-in defers to document-versions.md"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port/socket): reminders escalation CTE (claim, highest step, rerun, moved-back DueAt); Delegations exclusion constraint with btree_gist (overlap -> 23P01)",
+  "bun + drizzle-orm 0.45.4 + postgres 4.2.0: activity feed LATERAL query (keyset, Before cast); Date-in-sql throws (confirmed); checklist SetItemDone 100 parallel calls on 50 items -> DoneCount 50; recurring CompleteRecurringTask (parallel double complete, early completion, DueAt 09:00 Cairo); 20 parallel AcquireLock -> 1 token, 19 locked, expired lock retaken",
+  "bun: SLA calendar (Thu 15:00+4h=Sun 11:00, Friday start, holiday, pause 120 min, Cairo DST 2026-04-24 gap and 2026-10-29 overlap via zdump); mustache 4.2.0 ValidateTemplate on 15 templates and escaping; Zod 4.6.7 preference PatchSchema/Resolve; time zone validator in bun and node",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 OK",
+  "Not run: saved-filters LoadView (needs filters-sorting schema builder), submissions Decide, tagging EvaluateRules (pure, read only), trash Delete/Restore (straightforward drizzle)"
+ ],
+ "outside": [
+  "domains/real-estate/maintenance-requests.md and domains/support/helpdesk-tickets.md: should name backend/workflows/sla-timers.md as the shared clock (helpdesk points to maintenance-requests); maintenance-requests breach UPDATE claims batches of 1,000 without a LIMIT subquery",
+  "backend/workflows/approvals.md: ApprovalDelegations(Type) duplicates Delegations(Scope) of out-of-office-delegation.md; one table should own it",
+  "quality/TRAPS.md candidates: drizzle execute() returns timestamptz as text, not Date; Intl.supportedValuesOf('timeZone') differs Bun vs Node (Node 22 lacks UTC); mustache.js caches every parsed template unless templateCache = undefined",
+  "A shared PgCode helper is defined inline in several files (search-endpoints.md etc.); define it once (error-format.md)"
+ ],
+ "owner": [],
+ "routes": []
+}

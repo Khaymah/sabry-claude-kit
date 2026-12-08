@@ -20,6 +20,9 @@
 - Defaults are valid and unique: emails and slugs carry a random suffix (`user-${Id}@test.local`), so tests never collide.
 - A test overrides only what it asserts on (`CreateProduct({ Stock: 0 })`); everything else is the factory's business.
 - No production data in tests or seeds; no real emails, phones or names.
+- Every tenant-owned factory takes a `TenantId` (or creates a tenant when none is given), and children inherit their parent's tenant, so cross-tenant tests can seed two tenants in two lines.
+- Unique suffixes come from `crypto.randomUUID()`, not a timestamp plus a per-process counter: parallel test workers share the clock and each start the counter at 0.
+- Seed scripts refuse to run when `APP_ENV` is `production`; demo accounts use passwords generated per environment, never a fixed `123456`.
 
 ### Standard — adds
 
@@ -43,18 +46,19 @@
 | Soft-deleted rows | `CreateUser({ IsDeleted: true })` exists so filters are tested |
 | Time-dependent data (expired tokens, overdue invoices) | Created with dates relative to the test's `Now`, never `new Date()` at import time |
 | Unique constraint in a factory default | Random suffix per call; never a fixed value |
-| 100×: a test needs 10,000 rows | The bulk factory in chunks of 1,000, not a loop of single inserts |
+| 100×: a test needs 10,000 rows | The bulk factory in chunks of 1,000 (10 statements, well under a second), not a loop of single inserts; `seed:volume` uses `COPY` for millions |
+| Security test: tenant B's user requests tenant A's order | `CreateOrder({ TenantId: A })` and `CreateSignedInUser({ TenantId: B })` → the test asserts `404` |
 | Twice / parallel: two tests create "the admin" | Each creates its own admin; no global singleton user |
 
 ## Example — Standard, Bun + Drizzle
 
 ```ts
-let Seq = 0
-const Unique = () => `${Date.now().toString(36)}${(Seq++).toString(36)}`
+const Unique = () => crypto.randomUUID().slice(0, 12)
 
 export async function CreateUser(Over: Partial<typeof Users.$inferInsert> = {}) {
   const Key = Unique()
   const [Row] = await db.insert(Users).values({
+    TenantId: Over.TenantId ?? (await CreateTenant()).Id,
     Name: `User ${Key}`,
     Email: `user-${Key}@test.local`,
     PasswordHash: TEST_PASSWORD_HASH,
@@ -64,9 +68,10 @@ export async function CreateUser(Over: Partial<typeof Users.$inferInsert> = {}) 
   return Row
 }
 
-export async function CreateOrder(Over: Partial<typeof Orders.$inferInsert> & { Customer?: TUser } = {}) {
-  const Customer = Over.Customer ?? (await CreateUser())
+export async function CreateOrder({ Customer: Given, ...Over }: Partial<typeof Orders.$inferInsert> & { Customer?: TUser } = {}) {
+  const Customer = Given ?? (await CreateUser({ TenantId: Over.TenantId }))
   const [Row] = await db.insert(Orders).values({
+    TenantId: Customer.TenantId,
     CustomerId: Customer.Id,
     Currency: "EGP",
     SubtotalMinor: 10_000n,

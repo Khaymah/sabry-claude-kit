@@ -20,6 +20,8 @@
 - Many inserts → one multi-row `INSERT … VALUES (…), (…)`; many upserts → one `INSERT … ON CONFLICT DO UPDATE`. Never an insert per row in a loop.
 - `SystemSettings` and other reference data are loaded **all at once** at boot into memory (one query), then read from memory. A request never reads settings from the database, key by key or otherwise.
 - No unbounded `Promise.all` over user-sized lists: it opens N connections or N outbound requests at once.
+- Bulk writes carry the tenant in every row and in the conflict target (`(TenantId, Sku)`), so an import can never update another tenant's row; the input array is capped at the edge (for example 10,000 rows per upload) before any work.
+- In Drizzle, a list goes through `inArray(...)` (it handles the empty array); never `= ANY(${Arr})` inside `sql` (the array expands to `($1, $2, …)`).
 
 ### Standard — adds
 
@@ -47,6 +49,8 @@
 | Empty list | No query at all (`IN ()` is invalid SQL in some drivers) |
 | Setting changed while a request is running | The request keeps the snapshot it started with |
 | 100×: Settings or reference data 100× larger | Still one query at boot; if it no longer fits in memory, it is not reference data and moves to a cached lookup |
+| 100×: import of 500,000 products | 500 chunked upserts of 1,000 rows (each ~6,000 parameters), each its own short transaction, ~1 minute total; or `COPY` into a staging table then one `INSERT … SELECT … ON CONFLICT` |
+| Attacker: tenant A imports a file with SKUs that exist in tenant B | Conflict target `(TenantId, Sku)`: A gets new rows; B's products untouched |
 | Twice / parallel: The same import runs twice at once | The upsert on the natural key makes the second run a no-op; a Postgres advisory lock per import type when order matters |
 
 ## Example — Standard, Bun + Drizzle
@@ -56,13 +60,13 @@ import pLimit from "p-limit"
 
 const CHUNK = 1_000
 
-export async function UpsertProducts(Rows: TProductInput[]) {
-  const Unique = [...new Map(Rows.map((R) => [R.Sku, R])).values()]
+export async function UpsertProducts(TenantId: string, Rows: TProductInput[]) {
+  const Unique = [...new Map(Rows.map((R) => [R.Sku, { ...R, TenantId }])).values()]
   for (let I = 0; I < Unique.length; I += CHUNK) {
     // eslint-disable-next-line no-await-in-loop -- one bulk statement per chunk
     await db.insert(Products)
       .values(Unique.slice(I, I + CHUNK))
-      .onConflictDoUpdate({ target: Products.Sku, set: { Name: sql`excluded."Name"`, PriceMinor: sql`excluded."PriceMinor"` } })
+      .onConflictDoUpdate({ target: [Products.TenantId, Products.Sku], set: { Name: sql`excluded."Name"`, PriceMinor: sql`excluded."PriceMinor"` } })
   }
 }
 

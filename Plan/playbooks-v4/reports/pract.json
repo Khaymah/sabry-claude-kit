@@ -1,0 +1,312 @@
+{
+ "files": [
+  {
+   "path": "practices/estimation.md",
+   "lines": 91,
+   "keywords": [
+    "project estimate",
+    "how long will it take",
+    "fixed price quote",
+    "three-point estimate",
+    "estimate range assumptions",
+    "cut the estimate",
+    "quote in usd or egp",
+    "discovery phase",
+    "تقدير الوقت",
+    "هياخد قد ايه",
+    "تسعير المشروع",
+    "التكلفه كام"
+   ],
+   "situation": "Estimating time and price for a client project or feature: ranges, assumptions, buffers, unknowns"
+  },
+  {
+   "path": "practices/requirements-scoping.md",
+   "lines": 89,
+   "keywords": [
+    "requirements document",
+    "project scope",
+    "out of scope",
+    "acceptance criteria",
+    "scope document",
+    "like odoo but simpler",
+    "client deliverables",
+    "non-functional requirements",
+    "كتابه المتطلبات",
+    "نطاق المشروع",
+    "خارج النطاق",
+    "متطلبات العميل"
+   ],
+   "situation": "Writing the client's requirements and scope: numbered lines, acceptance criteria, out-of-scope list"
+  },
+  {
+   "path": "practices/project-kickoff.md",
+   "lines": 93,
+   "keywords": [
+    "project kickoff",
+    "kickoff meeting",
+    "deposit before work",
+    "decision maker",
+    "client owned accounts",
+    "apple developer account duns",
+    "status report cadence",
+    "kickoff note",
+    "بدايه المشروع",
+    "اجتماع البدايه",
+    "العربون",
+    "حسابات العميل"
+   ],
+   "situation": "Starting a signed client project: deposit, decision maker, channels, client-owned accounts, kickoff note"
+  },
+  {
+   "path": "practices/change-requests.md",
+   "lines": 85,
+   "keywords": [
+    "change request",
+    "scope creep",
+    "small change from client",
+    "not in scope",
+    "extra feature request",
+    "change budget hours",
+    "written approval",
+    "date effect",
+    "طلب تعديل",
+    "زياده في النطاق",
+    "العميل عايز حاجه زياده",
+    "تعديلات العميل"
+   ],
+   "situation": "Client asks for something not in the signed scope: logging, pricing and approving change requests"
+  },
+  {
+   "path": "practices/client-handover.md",
+   "lines": 95,
+   "keywords": [
+    "project handover",
+    "hand over to client",
+    "transfer repo",
+    "domain on my name",
+    "rotate credentials handover",
+    "warranty period",
+    "handover checklist",
+    "new vendor takeover",
+    "تسليم المشروع",
+    "تسليم للعميل",
+    "نقل الدومين",
+    "فتره الضمان"
+   ],
+   "situation": "Handing a finished project to the client or a new vendor: accounts, credentials, repo, restore, warranty"
+  },
+  {
+   "path": "practices/definition-of-done.md",
+   "lines": 81,
+   "keywords": [
+    "definition of done",
+    "is it done",
+    "90 percent done",
+    "milestone complete",
+    "ready to invoice",
+    "done on staging",
+    "feature done checklist",
+    "demo before invoice",
+    "تعريف الانتهاء",
+    "خلصت ولا لا",
+    "تسليم المرحله",
+    "جاهز للفاتوره"
+   ],
+   "situation": "Deciding when a client deliverable or milestone is really done and can be invoiced"
+  },
+  {
+   "path": "practices/bug-triage-severity.md",
+   "lines": 86,
+   "keywords": [
+    "bug triage",
+    "bug severity",
+    "s1 s2 s3 s4",
+    "how urgent is this bug",
+    "cannot reproduce",
+    "bug or feature",
+    "client bug report",
+    "duplicate bug reports",
+    "تصنيف الباج",
+    "اولويه المشكله",
+    "العميل بيقول السيستم بايظ",
+    "خطوره البج"
+   ],
+   "situation": "Client reports a bug: deciding type and severity S1–S4, reproducing, response clock"
+  },
+  {
+   "path": "practices/hotfix-process.md",
+   "lines": 98,
+   "keywords": [
+    "hotfix",
+    "urgent fix production",
+    "fix during freeze",
+    "friday hotfix",
+    "hotfix branch from tag",
+    "back-merge to main",
+    "emergency fix",
+    "mobile hotfix",
+    "هوت فيكس",
+    "اصلاح عاجل",
+    "تصليح علي البرودكشن",
+    "مشكله لازم تتصلح النهارده"
+   ],
+   "situation": "An S1 or S2 bug in production that cannot wait for the next release"
+  },
+  {
+   "path": "practices/solo-on-call.md",
+   "lines": 92,
+   "keywords": [
+    "on call",
+    "solo developer on call",
+    "alerts at night",
+    "weekend incident",
+    "out of hours support",
+    "backup developer",
+    "coverage hours",
+    "runbook card",
+    "مين يرد لو السيستم وقع",
+    "دعم بالليل",
+    "الطوارئ في الويك اند",
+    "اجازه العيد"
+   ],
+   "situation": "Freelancer running production alone: coverage hours, night and weekend alerts, travel and holidays"
+  },
+  {
+   "path": "practices/maintenance-contracts-sla.md",
+   "lines": 92,
+   "keywords": [
+    "maintenance contract",
+    "support retainer",
+    "support sla",
+    "hours bucket",
+    "after warranty support",
+    "response time severity",
+    "end of life upgrade",
+    "uptime guarantee",
+    "عقد صيانه",
+    "عقد دعم فني",
+    "الدعم بعد الضمان",
+    "اشتراك شهري للدعم"
+   ],
+   "situation": "Monthly support after the warranty: retainer hours, response times, inclusions and exclusions"
+  },
+  {
+   "path": "practices/developer-onboarding.md",
+   "lines": 95,
+   "keywords": [
+    "developer onboarding",
+    "new developer access",
+    "subcontractor access",
+    "offboarding checklist",
+    "remove ssh keys",
+    "nda ip assignment",
+    "production access for developer",
+    "access inventory",
+    "مطور جديد",
+    "تسليم صلاحيات",
+    "خروج مطور",
+    "مبرمج من الباطن"
+   ],
+   "situation": "Bringing a subcontractor or new developer onto a client project and removing their access when they leave"
+  },
+  {
+   "path": "practices/working-with-ai-agents.md",
+   "lines": 88,
+   "keywords": [
+    "ai coding agent",
+    "claude code on client project",
+    "review ai generated code",
+    "agent says tests pass",
+    "ai wrote the code",
+    "agent brief",
+    "hallucinated package",
+    "ai confidentiality client",
+    "الذكاء الاصطناعي يكتب الكود",
+    "مراجعه كود الايجنت",
+    "استخدام claude في المشروع",
+    "ايجنت"
+   ],
+   "situation": "Letting AI agents write client code: confidentiality, credentials, review, tests and dependency checks"
+  },
+  {
+   "path": "practices/prelaunch-security-checklist.md",
+   "lines": 106,
+   "keywords": [
+    "security checklist before launch",
+    "pre-launch security",
+    "is it safe to launch",
+    "exposed .env",
+    "open database port",
+    "default admin password",
+    "pentest before go-live",
+    "security scan script",
+    "فحص امني قبل الاطلاق",
+    "امان قبل الاطلاق",
+    "ثغرات قبل التشغيل",
+    "تشيك ليست امان"
+   ],
+   "situation": "The night before go-live: proving the site is safe to launch with a checklist and a scan"
+  },
+  {
+   "path": "practices/legacy-data-migration.md",
+   "lines": 96,
+   "keywords": [
+    "legacy data migration",
+    "import old system data",
+    "excel migration",
+    "data mapping",
+    "data profiling",
+    "reject report",
+    "data cleansing",
+    "history to migrate",
+    "نقل البيانات القديمه",
+    "ترحيل البيانات",
+    "بيانات الاكسل القديم",
+    "السيستم القديم"
+   ],
+   "situation": "Quoting and preparing a migration from an old system or Excel: profiling, mapping, cleansing, trial loads"
+  },
+  {
+   "path": "practices/open-source-licences.md",
+   "lines": 94,
+   "keywords": [
+    "open source license",
+    "licence check",
+    "agpl in saas",
+    "gpl mobile app",
+    "font license",
+    "who owns the code",
+    "third party notices",
+    "ip ownership contract",
+    "رخصه المكتبات",
+    "ملكيه الكود",
+    "رخصه الخط",
+    "حقوق الملكيه الفكريه"
+   ],
+   "situation": "Licences in what you deliver: dependency and asset licences, notices, and who owns the code"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "uat-signoff",
+   "why": "Covered by quality/testability/uat-checklists.md (UAT checklist, severity, client sign-off record); new files link it"
+  },
+  {
+   "topic": "go-live-checklist",
+   "why": "Covered by devops/go-live-cutover.md (go/no-go list, live keys, freeze, hypercare); the security part is the new practices/prelaunch-security-checklist.md"
+  },
+  {
+   "topic": "pull-request-size",
+   "why": "Covered by practices/git-workflow.md (~400-line limit, stacked PRs, flags) and practices/code-review.md (3,000-line PR split row)"
+  },
+  {
+   "topic": "changelog-versioning",
+   "why": "Covered by practices/release-rollback.md (date versions for apps, semver for libraries, client-language changelog) and backend/api/versioning.md"
+  }
+ ],
+ "unsure": [
+  "Coverage hours, response times (S1 1 h, S2 4 h), out-of-hours premiums (1.5x/2x), bucket sizes and warranty length (60 days) are my defaults, not owner rules",
+  "GPL vs App Store and AGPL network clause stated as owner/lawyer decisions; the license-checker@25.0.1 CLI flags were written from memory, not run here",
+  "Severity S1-S4 taken from Roles/Support-Triage.md and mapped to incident SEV1-3 and UAT Blocker/Major/Minor"
+ ]
+}

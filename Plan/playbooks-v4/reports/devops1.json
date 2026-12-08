@@ -1,0 +1,279 @@
+{
+ "files": [
+  {
+   "path": "devops/github-actions-pipelines.md",
+   "lines": 136,
+   "keywords": [
+    "github actions slow",
+    "ci takes too long",
+    "cache bun install",
+    "required status check pending",
+    "paths-ignore required check",
+    "composite action",
+    "merge queue",
+    "flaky tests ci",
+    "الـ ci بطيء",
+    "البايبلاين بياخد وقت",
+    "تسريع الـ ci",
+    "github actions بطيء"
+   ],
+   "situation": "CI is slow, cache bun install, docs-only PR stuck waiting for a required check, path filters, merge queue"
+  },
+  {
+   "path": "devops/ci-secrets.md",
+   "lines": 116,
+   "keywords": [
+    "github actions secrets",
+    "environment secrets",
+    "pull_request_target",
+    "secret in ci log",
+    "rotate deploy key",
+    "oidc github actions",
+    "dependabot secrets",
+    "persist-credentials",
+    "script injection workflow",
+    "اسرار الـ ci",
+    "مفتاح السيرفر في جيت هاب",
+    "سيكرت ظهر في اللوج"
+   ],
+   "situation": "Where to keep deploy keys and secrets in GitHub Actions, fork PRs and secrets, secret leaked in CI log, rotate the deploy key"
+  },
+  {
+   "path": "devops/preview-environments.md",
+   "lines": 119,
+   "keywords": [
+    "preview environment",
+    "preview per pr",
+    "pull request preview",
+    "review app",
+    "preview url",
+    "branch preview database",
+    "teardown preview",
+    "لينك لكل pr",
+    "بيئه معاينه",
+    "نسخه تجريبيه لكل برانش"
+   ],
+   "situation": "A preview link per pull request for the client, previews eating the staging server, preview database per branch"
+  },
+  {
+   "path": "devops/migrations-in-deploy.md",
+   "lines": 136,
+   "keywords": [
+    "run migrations in deploy",
+    "migration advisory lock",
+    "drizzle migrate deploy",
+    "create index concurrently transaction",
+    "migration skipped drizzle journal",
+    "migration role permissions",
+    "schema behind release",
+    "تشغيل المايجريشن في الديبلوي",
+    "المايجريشن مااتنفذتش",
+    "مايجريشن اتنفذ مرتين"
+   ],
+   "situation": "Where migrations run during the deploy, two servers migrated at once, CREATE INDEX CONCURRENTLY fails in a migration, merged migration never ran"
+  },
+  {
+   "path": "devops/cert-renewal.md",
+   "lines": 106,
+   "keywords": [
+    "certificate expired",
+    "ssl expired",
+    "certbot renew failed",
+    "wildcard certificate",
+    "dns-01 challenge",
+    "lets encrypt rate limit",
+    "caa record",
+    "certificate expiry alert",
+    "الشهاده انتهت",
+    "تجديد الشهاده",
+    "ssl خلص",
+    "شهاده wildcard"
+   ],
+   "situation": "Certificate expired or renewal failing, wildcard certificate, Let's Encrypt rate limit, renewal broke behind Cloudflare"
+  },
+  {
+   "path": "devops/dns-management.md",
+   "lines": 103,
+   "keywords": [
+    "dns records",
+    "domain expired",
+    "lower ttl before migration",
+    "subdomain takeover",
+    "dangling cname",
+    "registrar lock",
+    "dnssec",
+    "nameservers change",
+    "الدومين انتهي",
+    "نقل الدومين",
+    "اعدادات الدي ان اس",
+    "الدومين باسم مين"
+   ],
+   "situation": "Move the site to a new server via DNS, domain expired, who owns the client's domain, dangling subdomain, DNSSEC broke after changing DNS provider"
+  },
+  {
+   "path": "devops/email-deliverability-dns.md",
+   "lines": 100,
+   "keywords": [
+    "emails go to spam",
+    "spf dkim dmarc",
+    "spf permerror",
+    "dmarc policy",
+    "gmail bulk sender requirements",
+    "sending subdomain",
+    "email deliverability",
+    "return-path",
+    "الايميلات بتروح سبام",
+    "الايميل مش بيوصل",
+    "اعداد spf",
+    "dmarc للدومين"
+   ],
+   "situation": "Emails go to spam, set up SPF DKIM DMARC for a new email provider, SPF permerror, Gmail bulk sender rules"
+  },
+  {
+   "path": "devops/object-storage-s3.md",
+   "lines": 114,
+   "keywords": [
+    "s3 bucket setup",
+    "cloudflare r2 bucket",
+    "bucket cors error",
+    "presigned upload checksum error",
+    "bucket lifecycle rules",
+    "incomplete multipart upload",
+    "bucket access key scope",
+    "bucket public",
+    "باكت s3",
+    "اعداد r2",
+    "تخزين الملفات اونلاين",
+    "الباكت بابلك"
+   ],
+   "situation": "Set up an S3/R2 bucket for uploads, which keys the app gets, CORS error on direct upload, storage bill growing, is the bucket public"
+  },
+  {
+   "path": "devops/log-shipping.md",
+   "lines": 135,
+   "keywords": [
+    "ship logs",
+    "centralized logging",
+    "vector journald",
+    "grafana loki",
+    "better stack logs",
+    "log retention",
+    "loki labels cardinality",
+    "log shipping",
+    "تجميع اللوجز",
+    "ابعت اللوجز لسيرفر تاني",
+    "لوجز كل السيرفرات",
+    "البحث في اللوجز"
+   ],
+   "situation": "Search logs across servers, keep logs after the server dies, send logs to Loki or Better Stack, token visible in shipped logs"
+  },
+  {
+   "path": "devops/fail2ban-intrusion.md",
+   "lines": 119,
+   "keywords": [
+    "fail2ban",
+    "ban ip",
+    "ssh brute force",
+    "recidive jail",
+    "nginx-limit-req",
+    "ssh login alert",
+    "intrusion detection",
+    "server compromised",
+    "حظر الايبيهات",
+    "حد بيحاول يدخل السيرفر",
+    "تنبيه دخول ssh",
+    "السيرفر اتهكر"
+   ],
+   "situation": "Bots hammering SSH or Nginx, ban IPs that hit the rate limit, alert on SSH login, fail2ban useless behind Cloudflare, banned myself"
+  },
+  {
+   "path": "devops/os-patching.md",
+   "lines": 111,
+   "keywords": [
+    "os patching",
+    "unattended upgrades",
+    "reboot required",
+    "security updates server",
+    "needrestart",
+    "ubuntu end of life",
+    "kernel update reboot",
+    "patch window",
+    "تحديث السيرفر",
+    "تحديثات الامان",
+    "ريستارت السيرفر بعد التحديث",
+    "ابونتو انتهي دعمه"
+   ],
+   "situation": "Server updates, reboot required for weeks, critical OpenSSH/OpenSSL CVE, Postgres restarted by itself, Ubuntu end of life"
+  },
+  {
+   "path": "devops/scaling-out-multi-server.md",
+   "lines": 105,
+   "keywords": [
+    "scale out",
+    "second server",
+    "multiple servers",
+    "horizontal scaling",
+    "separate database server",
+    "private network postgres",
+    "stateless app",
+    "rolling deploy servers",
+    "سيرفر واحد مش كفايه",
+    "نضيف سيرفر تاني",
+    "نفصل الداتابيز علي سيرفر",
+    "اكتر من سيرفر"
+   ],
+   "situation": "One server is not enough, add a second app server, move the database to its own server, cron ran twice after adding a server"
+  },
+  {
+   "path": "devops/nginx-load-balancing.md",
+   "lines": 144,
+   "keywords": [
+    "load balancer nginx",
+    "nginx upstream",
+    "least_conn",
+    "proxy_next_upstream",
+    "drain server",
+    "max_fails",
+    "load balancing app servers",
+    "sticky sessions",
+    "لود بالانسر",
+    "توزيع الحمل",
+    "nginx قدام اكتر من سيرفر",
+    "سيرفر وقع والتاني شغال"
+   ],
+   "situation": "Nginx in front of several app servers, a server down sends errors to half the users, POST executed twice, drain a server before reboot"
+  },
+  {
+   "path": "devops/pgbouncer-setup.md",
+   "lines": 120,
+   "keywords": [
+    "pgbouncer setup",
+    "pgbouncer.ini",
+    "transaction pooling",
+    "too many clients already",
+    "prepared statement does not exist",
+    "pgbouncer userlist scram",
+    "query_wait_timeout",
+    "pgbouncer listen notify",
+    "تركيب pgbouncer",
+    "كونكشنز كتير علي الداتابيز",
+    "too many connections postgres",
+    "اعداد pgbouncer"
+   ],
+   "situation": "Install and configure PgBouncer, too many clients with several instances, prepared statement does not exist, LISTEN stopped after PgBouncer"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "blue-green-nginx",
+   "why": "devops/deploy-zero-downtime.md already is blue/green on Nginx (two systemd ports, live.inc switch, health check, rollback, canary); multi-server balancing is in the new devops/nginx-load-balancing.md"
+  }
+ ],
+ "unsure": [
+  "Drizzle migrate(): one transaction for all pending files and 'pending = journal when newer than newest applied created_at' is from drizzle-orm 0.x source; re-check on Drizzle v1",
+  "Let's Encrypt stopped expiry emails (2025) and lifetimes shrinking: stated without exact dates on purpose",
+  "needrestart override_rc syntax in conf.d and Ubuntu 24.04 apt postgres restart behaviour: verify on a staging box",
+  "Vector VRL remap (parse_json/merge/del) and loki sink keys written from Vector docs memory; run 'vector validate' (in the Verify list)",
+  "os-patching holds postgresql- packages from unattended runs, refining postgres-ops.md's line that minor updates come via unattended-upgrades"
+ ]
+}

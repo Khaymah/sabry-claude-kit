@@ -1,0 +1,297 @@
+{
+ "files": [
+  {
+   "path": "architecture/cqrs-read-models.md",
+   "lines": 125,
+   "keywords": [
+    "cqrs",
+    "read model",
+    "projection",
+    "denormalized table",
+    "list screen slow joins",
+    "rebuild projection",
+    "eventual consistency list",
+    "read side",
+    "جدول للقراءه",
+    "الليسته بطيئه",
+    "بيانات من كذا موديول"
+   ],
+   "situation": "A list screen joins many tables or modules and is slow; CQRS, read models, projections, rebuilding them"
+  },
+  {
+   "path": "architecture/event-sourcing-when-not.md",
+   "lines": 110,
+   "keywords": [
+    "event sourcing",
+    "event store",
+    "eventstoredb",
+    "store every change as events",
+    "rebuild state at any date",
+    "as of history",
+    "undo changes",
+    "نستخدم event sourcing",
+    "نخزن كل التغييرات",
+    "تاريخ كل تعديل"
+   ],
+   "situation": "Someone proposes event sourcing; full history, \"as of\" a date, undo, provable balances"
+  },
+  {
+   "path": "architecture/domain-events-catalog.md",
+   "lines": 122,
+   "keywords": [
+    "events registry",
+    "event naming",
+    "event payload schema",
+    "event versioning",
+    "schemaversion",
+    "who listens to which event",
+    "event catalog",
+    "breaking event change",
+    "قايمه الايفنتات",
+    "تسميه الايفنت",
+    "تغيير شكل الايفنت"
+   ],
+   "situation": "List and name all events, payload schemas, versioning an event without breaking consumers"
+  },
+  {
+   "path": "architecture/ports-adapters.md",
+   "lines": 117,
+   "keywords": [
+    "clean architecture",
+    "hexagonal",
+    "onion architecture",
+    "ports and adapters",
+    "use case classes",
+    "repository interface",
+    "fake provider in tests",
+    "ddd layers",
+    "كلين اركتكتشر",
+    "هيكساجونال",
+    "نفصل الدومين عن الفريم ورك"
+   ],
+   "situation": "Asked for Clean / Hexagonal architecture; where ports pay, faking providers in tests, thin routes and jobs"
+  },
+  {
+   "path": "architecture/extension-points-plugins.md",
+   "lines": 119,
+   "keywords": [
+    "plugin system",
+    "extension points",
+    "hooks before after",
+    "custom logic per client",
+    "tenant customization",
+    "install integration per tenant",
+    "user scripts",
+    "كل عميل عايز حاجه مخصوصه",
+    "بلجن",
+    "تخصيص لعميل واحد"
+   ],
+   "situation": "Every client wants custom behaviour; plugins, hooks, tenant-installed integrations, no tenant code"
+  },
+  {
+   "path": "architecture/data-residency-multi-region.md",
+   "lines": 106,
+   "keywords": [
+    "data residency",
+    "data must stay in egypt",
+    "multi-region",
+    "data localization",
+    "sub-processors region",
+    "cell deployment",
+    "cross-border transfer",
+    "gdpr region",
+    "الداتا لازم تفضل في مصر",
+    "استضافه محليه",
+    "جهه حكوميه",
+    "بنك عايز السيرفر في مصر"
+   ],
+   "situation": "Client requires data to stay in Egypt/KSA/EU, multi-region, which providers may receive the data"
+  },
+  {
+   "path": "architecture/monorepo-structure.md",
+   "lines": 126,
+   "keywords": [
+    "monorepo",
+    "bun workspaces",
+    "turborepo",
+    "nx",
+    "apps and packages folders",
+    "one repo or many",
+    "workspace:*",
+    "catalog versions",
+    "ريبو واحد ولا كذا ريبو",
+    "مونوريبو",
+    "الباك والفرونت في ريبو واحد"
+   ],
+   "situation": "One repo or several; Bun workspaces for api, web, admin, mobile; CI for many apps"
+  },
+  {
+   "path": "architecture/shared-packages.md",
+   "lines": 117,
+   "keywords": [
+    "shared package",
+    "common utils package",
+    "share zod schemas frontend backend",
+    "contracts package",
+    "ui kit package",
+    "private npm package",
+    "shared types",
+    "باكدج مشتركه",
+    "نشارك التايبس بين الفرونت والباك",
+    "كود مشترك"
+   ],
+   "situation": "Sharing schemas, types, UI or helpers between apps; what belongs in a shared package"
+  },
+  {
+   "path": "architecture/configuration-strategy.md",
+   "lines": 119,
+   "keywords": [
+    "where to put setting",
+    "env vs database config",
+    "tenant settings override",
+    "systemsettings",
+    "change without deploy",
+    "vat rate in code",
+    "config per environment",
+    "staging sends real sms",
+    "احط الاعداد فين",
+    "اعدادات لكل عميل",
+    "نغير من غير ديبلوي"
+   ],
+   "situation": "Where a setting lives: env, SystemSettings, tenant settings, dated rates, flags or code"
+  },
+  {
+   "path": "architecture/legacy-strangler-migration.md",
+   "lines": 126,
+   "keywords": [
+    "strangler",
+    "rewrite old system",
+    "legacy migration",
+    "migrate from old php system",
+    "run old and new together",
+    "legacy id mapping",
+    "import old database",
+    "excel to system",
+    "نغير السيستم القديم",
+    "نقل البيانات من السيستم القديم",
+    "نعيد كتابه البرنامج"
+   ],
+   "situation": "Replacing an old system gradually, importing its data, keeping old links and ids, rollback"
+  },
+  {
+   "path": "architecture/request-vs-background-work.md",
+   "lines": 114,
+   "keywords": [
+    "request or background job",
+    "send email after save",
+    "slow endpoint waits for provider",
+    "fire and forget",
+    "void promise",
+    "do it in a job",
+    "after commit",
+    "return 202",
+    "الريكويست بطيء",
+    "نبعت الايميل في الخلفيه",
+    "نخليها جوب"
+   ],
+   "situation": "Decide what runs in the request, in a job or as a 202 operation; slow endpoints sending email"
+  },
+  {
+   "path": "architecture/tenant-isolation-tiers.md",
+   "lines": 112,
+   "keywords": [
+    "dedicated database per tenant",
+    "schema per tenant",
+    "enterprise isolation",
+    "noisy neighbour",
+    "single tenant instance",
+    "tenant placement",
+    "restore one tenant",
+    "داتابيز منفصله لكل عميل",
+    "عميل كبير عايز سيرفر لوحده",
+    "عزل العملاء"
+   ],
+   "situation": "Enterprise client wants its own database; schema-per-tenant debate; noisy neighbour; restore one tenant"
+  },
+  {
+   "path": "architecture/build-vs-buy.md",
+   "lines": 99,
+   "keywords": [
+    "build vs buy",
+    "build or buy",
+    "use a service or build",
+    "saas vs self-hosted",
+    "vendor lock-in",
+    "3 year cost",
+    "monthly fees vendor",
+    "exit plan vendor",
+    "نبنيها ولا نشتري",
+    "نستخدم خدمه جاهزه",
+    "من غير اشتراك شهري"
+   ],
+   "situation": "Build it ourselves or use a service/library; vendor cost in dollars, lock-in, exit plan"
+  },
+  {
+   "path": "architecture/caching-layers.md",
+   "lines": 117,
+   "keywords": [
+    "cache layers",
+    "cdn and redis",
+    "nginx micro cache",
+    "stale price after update",
+    "staleness budget",
+    "purge cdn",
+    "in-process cache invalidation",
+    "cache wrong language",
+    "السعر القديم لسه ظاهر",
+    "الكاش",
+    "كاش على كذا مستوى"
+   ],
+   "situation": "Several caches stacked (CDN, Nginx, memory, Redis); stale data after updates, purge order"
+  },
+  {
+   "path": "architecture/single-source-of-truth.md",
+   "lines": 107,
+   "keywords": [
+    "single source of truth",
+    "data out of sync",
+    "order total mismatch lines",
+    "denormalized counter drift",
+    "erp and app disagree",
+    "which system owns the data",
+    "snapshot vs live value",
+    "reconciliation job",
+    "الارقام مش متطابقه",
+    "مين المصدر الصح",
+    "الداتا متكرره في مكانين"
+   ],
+   "situation": "Same data in two places disagrees; which system owns it, snapshots, counters, reconciliation"
+  },
+  {
+   "path": "architecture/anti-corruption-layer.md",
+   "lines": 117,
+   "keywords": [
+    "anti-corruption layer",
+    "erp integration mapping",
+    "odoo integration",
+    "sap integration",
+    "map external status codes",
+    "external ids mapping",
+    "translate foreign model",
+    "unknown status quarantine",
+    "ربط مع الاي ار بي",
+    "ربط مع اودو",
+    "تحويل اكواد سيستم تاني"
+   ],
+   "situation": "Integrating an ERP or legacy/partner system with a different model; mapping codes, ids, units"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "monorepo-structure: workspace folders are lowercase (apps/, packages/) because `bun run --filter` matched no PascalCase workspace folders in a local check with Bun 1.4.4; this departs from the kit's PascalCase-folder rule for those two levels only.",
+  "data-residency-multi-region: what counts as a cross-border transfer under Egypt Law 151/2020 and its executive regulation is left to the owner's lawyer; no article numbers or licence steps stated.",
+  "domain-events-catalog sets the default topic convention `<Module>.<PastTenseFact>` (matching Stacks/Bun-Hono EventBus examples); existing playbooks use mixed topic names (TenantCreated, order.status).",
+  "ports-adapters and caching-layers were narrowed to avoid overlap with solid-pragmatic/design-patterns and backend/reliability/caching.md respectively.",
+  "Error codes introduced: STREAM_CONFLICT 409, STREAM_NOT_FOUND 404, EXTENSION_ALREADY_INSTALLED 409, TENANT_MIGRATING 503 with Retry-After, FIELD_OWNED_EXTERNALLY 409."
+ ]
+}

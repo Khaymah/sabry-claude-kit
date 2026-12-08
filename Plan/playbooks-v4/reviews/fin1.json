@@ -1,0 +1,125 @@
+{
+ "changed": [
+  "domains/fintech/interest-schedules.md",
+  "domains/fintech/fee-pricing-engine.md",
+  "domains/fintech/end-of-day-cutoffs.md",
+  "domains/fintech/microfinance-loans.md",
+  "domains/fintech/loan-origination-scoring.md",
+  "domains/fintech/collections-delinquency.md",
+  "domains/fintech/p2p-transfer-limits.md",
+  "domains/fintech/agent-cash-in-out.md",
+  "domains/fintech/bill-payments.md",
+  "domains/fintech/prepaid-cards.md",
+  "domains/fintech/aml-sanctions-screening.md",
+  "domains/fintech/transaction-monitoring.md",
+  "domains/fintech/merchant-settlement.md",
+  "domains/fintech/cashback-rewards.md",
+  "domains/fintech/savings-groups-gameya.md",
+  "domains/fintech/crowdfunding.md",
+  "domains/fintech/remittances-fx.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/fintech/agent-cash-in-out.md",
+   "was": "AccountOf/DebitWallet/CreditWallet called in 6 files, defined nowhere; cash-out skipped limit consumption; Agents table lacked OwnerId/FeeShareBps; fee share netted into one line",
+   "now": "AccountOf, DebitWallet, CreditWallet defined once here (wallet found by owner, so no wallet-id IDOR; 404 vs 409; entry key per reference); ConsumeLimits added; agent float wallet owned by Agents.Id; fee share as its own Dr FeeRevenue / Cr AgentWallet pair; ran on PG"
+  },
+  {
+   "file": "domains/fintech/transaction-monitoring.md",
+   "was": "`${WindowEnd}::date - ${Days - 1}` untyped param failed on PostgreSQL (date >= integer); sliding window re-alerted the same deposits daily",
+   "now": "::int casts; HAVING requires evidence after the last alert's WindowEnd; ran on PG16"
+  },
+  {
+   "file": "domains/fintech/end-of-day-cutoffs.md",
+   "was": "CutOver had no date guard: an operator retry a minute later closed the day that had just opened; 'default 60 s' timeouts (PG default is off); snapshot index on a Postings column that does not exist",
+   "now": "CutOver(TenantId, ClosingDate, NextDate) guarded by BusinessDate; timeouts from long-transactions.md; Journals(TenantId,BusinessDate)+Postings(JournalId); Egyptian bank weekend as dated calendar row; ran parallel and retry on PG"
+  },
+  {
+   "file": "domains/fintech/aml-sanctions-screening.md",
+   "was": "Arabic-only subject never met a Latin-only entry (LatinKey from LatinName ?? ''); LIMIT 50 without ORDER BY; run 'reused on retry' but code just inserted",
+   "now": "LatinFold consonant skeleton for Arabic or Latin input, defined in the example; ORDER BY score (ordinal); prior run lookup by unique key (array literal param, not a Drizzle array); ran with pg_trgm over 200k rows"
+  },
+  {
+   "file": "domains/fintech/bill-payments.md",
+   "was": "PayBill took WalletId and FeeMinor from the caller (debit any wallet id, trust the fee); limits and quote not applied",
+   "now": "wallet by owner, fee from ConsumeQuote, ConsumeLimits BillPay scope, inquiry amount from BillInquiries; ran parallel quote use on PG"
+  },
+  {
+   "file": "domains/fintech/prepaid-cards.md",
+   "was": "limit consumption left out of Authorise; any throw would roll back the stored decision",
+   "now": "limits + hold in a savepoint; 61/51 declines stored and replayed; ran 20 parallel auths (10 approved) on PG"
+  },
+  {
+   "file": "domains/fintech/crowdfunding.md",
+   "was": "campaign row locked for the whole transaction (contradicted the 100x row); limit upsert left out; DebitWallet by wallet id; FRA licence stated as fact",
+   "now": "campaign update last; ConsumeLimits -> 409 INVESTOR_LIMIT_EXCEEDED; owner-based debit; licence softened; ran race for room on PG"
+  },
+  {
+   "file": "domains/fintech/cashback-rewards.md",
+   "was": "budget and identity cap consumed separately: a refusal of the second left the first consumed or aborted the payment",
+   "now": "ConsumeCaps runs both in one savepoint and returns 0 on refusal; ran on PG"
+  },
+  {
+   "file": "domains/fintech/merchant-settlement.md",
+   "was": "claim returned every claimed row to the app for summing",
+   "now": "one WITH UPDATE RETURNING + SUM statement; ran parallel claim on PG"
+  },
+  {
+   "file": "domains/fintech/collections-delinquency.md",
+   "was": "cursor from 'last returned id' (RETURNING has no order); sweep allowed Frozen wallets; 50,000-loan batches vs EOD 1,000; index (DueDate) did not serve the PlanId join",
+   "now": "largest LoanId cursor from nil UUID; Active wallets only; 1,000 batches; partial index (PlanId, DueDate); ageing SQL ran with untyped params (DPD 45, bucket 31-60)"
+  },
+  {
+   "file": "domains/fintech/loan-origination-scoring.md",
+   "was": "one-open-application partial index omitted Approved; affordability row had no figure",
+   "now": "Approved included; 31,700.00 max at 3,000.00 room (computed by the example)"
+  },
+  {
+   "file": "domains/fintech/interest-schedules.md",
+   "was": "unique (LoanId, Number) vs installments.md (PlanId, Number); broken period 'added to' first installment (ambiguous)",
+   "now": "(PlanId, Number); broken-period interest replaces one period's interest on the first row; all edge figures recomputed"
+  },
+  {
+   "file": "domains/fintech/remittances-fx.md",
+   "was": "FX quote consumable by any caller with its id",
+   "now": "FxQuotes.OwnerId and filter"
+  },
+  {
+   "file": "domains/fintech/microfinance-loans.md",
+   "was": "wallet credit called an Outbox job; replayed journal still credited wallet",
+   "now": "wallet credit in-transaction, bank/agent via Outbox; skip CreditWallet when PostJournal returns null"
+  },
+  {
+   "file": "domains/fintech/savings-groups-gameya.md",
+   "was": "CircleMembers lacked CustomerId used by code; contribution/payout serialisation claimed but no lock on contributions",
+   "now": "CustomerId column; contributions lock circle FOR SHARE; ran payout twice in parallel: one payout, escrow zero"
+  },
+  {
+   "file": "domains/fintech/p2p-transfer-limits.md",
+   "was": "localeCompare sort; delete by PeriodKey without an index; Direction type too narrow for Cashback/Invest callers",
+   "now": "byte-order sort; index on PeriodKey; Direction union widened"
+  },
+  {
+   "file": "domains/fintech/fee-pricing-engine.md",
+   "was": "free count per customer (attacker row said per identity)",
+   "now": "per identity via ConsumeLimits in a savepoint"
+  }
+ ],
+ "ran": [
+  "bun: interest DecliningAnnuity/Flat edge figures, 20,000 random schedules sum exactly, 41.7%/50.7% APR bisection, MaxAffordablePrincipal",
+  "PG16 psql: EOD trigger + one-open index + parallel and late cut-over; 20 parallel conditional limit upserts; ageing CTE with untyped params; structuring + facts SQL (found date - param bug); pg_trgm screening over 200k rows with EXPLAIN; merchant CTE claim parallel",
+  "bun + drizzle-orm 0.44.7 + postgres driver against PG16 (tsc clean for all 17 examples): RedeemCashOut parallel, PayBill quote race/replay/fail-twice, Pledge race and owner/limit refusals, PayCycle twice in parallel, Authorise 20 parallel + replay + limit decline, ConsumeCaps races, ScreenSubject Arabic->Latin + retry, ClaimForBatch parallel, CutOver parallel + retry, DebitWallet 404/409; deferred balance trigger held on every journal",
+  "not run on DB: DisburseGroup, SweepWallet, AcceptOffer, ConsumeFxQuote (typechecked only)"
+ ],
+ "outside": [
+  "domains/fintech/wallet-double-entry.md: list the new ledger kinds centrally (LoanReceivable, InterestIncome, InsurancePayable, InsuranceReceivable, OfficerCash, BranchCash, AgentWallet, CommissionExpense, BillerClearing, AggregatorReceivable, CommissionIncome, CardSettlement, CardholderReceivable, MerchantPending, MerchantReserve, MerchantCashbackReceivable, VatPayable, CashbackPending, CashbackExpense, CircleEscrow, CircleBonusExpense, GuaranteeFund, MemberReceivable, CampaignEscrow, PartnerPrefund, FxPosition, FxGainLoss, LoanLossAllowance, Recoveries)",
+  "domains/fintech/wallets.md or wallet-double-entry.md: consider moving AccountOf/DebitWallet/CreditWallet from agent-cash-in-out.md to its natural home and pointing callers there (payouts.md already calls CreditWallet with the same signature)",
+  "domains/fintech/p2p-transfer-limits.md ConsumeLimits now also serves Cashback and Invest directions; kyc-onboarding.md ConsumeDailyLimit remains a second limit helper that the consistency pass may fold into it"
+ ],
+ "owner": [
+  "Compliance officer: CBE wallet/P2P/card/agent limits, FRA microfinance ceilings and crowdfunding caps and licence per campaign type, EMLCU reporting thresholds and STR deadlines, list set for screening, bank calendar",
+  "Accountant: VAT on fees and MDR, provisioning rates, guarantee-fund presentation net of member receivables, cashback accounting",
+  "Owner + Sharia/legal adviser: interest vs fee vs margin, gameya position fees/bonuses, late charges, MDR returned on refund"
+ ],
+ "routes": []
+}

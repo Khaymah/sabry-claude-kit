@@ -67,6 +67,7 @@ def main():
             ('password = "changeme"', "placeholder"),
             ('const token = process.env.API_TOKEN', "env reference"),
             ('DATABASE_URL=postgres://user:${DB_PASS}@localhost/db', "interpolated password"),
+            ('token = "$' + 'COMPANY_NPM_TOKEN"', "bare env reference"),
             ('secret: "<your-secret-here>"', "angle placeholder"),
             ('api_key = "xxxxxxxxxxxxxxxx"', "masked value"),
             ('hash = "3f786850e387550fdab836ed7e6dc881de23001b"', "plain sha1"),

@@ -1,0 +1,122 @@
+{
+ "changed": [
+  "backend/data/large-table-migrations.md",
+  "backend/data/check-constraints-validation.md",
+  "backend/data/null-defaults-semantics.md",
+  "backend/data/bulk-upsert-copy.md",
+  "backend/data/read-your-writes.md",
+  "backend/data/advisory-locks.md",
+  "backend/data/queue-tables-skip-locked.md",
+  "backend/data/snapshots-point-in-time.md",
+  "backend/data/generated-columns.md",
+  "backend/data/ownership-transfer.md",
+  "backend/data/data-masking-nonprod.md",
+  "backend/data/attachments-model.md",
+  "backend/data/system-settings-table.md",
+  "backend/data/units-of-measure.md",
+  "backend/data/working-days-holidays-calendar.md"
+ ],
+ "fixes": [
+  {
+   "file": "backend/data/queue-tables-skip-locked.md",
+   "was": "fairness claim = window over the oldest Limit*20 due rows; with a 1M-row backlog of one tenant every poll returned 5 rows of that tenant and tenant B was never claimed (reproduced); lease-expired rows reclaimed forever (poison row loop); backoff started at 60 s",
+   "now": "recursive skip-scan over tenant heads + LATERAL per-tenant LIMIT k FOR UPDATE SKIP LOCKED (B claimed in first poll, 0.5 ms on 1M rows, 10 parallel claims disjoint); SweepExpiredLeases returns rows to Pending or Dead at the attempt limit; backoff 30 s x 2^(Attempts-1); index (Purpose, TenantId, AvailableAt, Id) WHERE Pending"
+  },
+  {
+   "file": "backend/data/snapshots-point-in-time.md",
+   "was": "backdated posting marked checkpoints stale without a lock; a rebuild that summed before the posting committed could write Stale=false over it with a wrong balance; 100x row said 'one month of entries' on a 30M-entry account",
+   "now": "backdated posting and rebuild take the same waiting per-account Lock (LockNs.BalanceRebuild); queue policy stately; 100x row = one checkpoint interval"
+  },
+  {
+   "file": "backend/data/data-masking-nonprod.md",
+   "was": "MaskMap built from Customers only (phones only in Orders stayed real); unique (TenantId, Phone) collided mid-run with real numbers in the fake range (23505, reproduced)",
+   "now": "map built from every Map:Phone column, unique Fake, NOT EXISTS completeness check must be 0, unique indexes on masked columns dropped and recreated"
+  },
+  {
+   "file": "backend/data/system-settings-table.md",
+   "was": "edit conflict check UPDATE ... WHERE UpdatedAt = $loaded never matches (µs vs JS ms), every save 409 (reproduced)",
+   "now": "date_trunc('milliseconds', UpdatedAt) = $loaded::timestamptz; onlisten-on-reconnect confirmed in postgres.js README"
+  },
+  {
+   "file": "backend/data/attachments-model.md",
+   "was": "parallel attach of the same FileId to two tickets hit the partial unique index -> 23505 -> 500; rule said pending files may be linked (contradicting Ready-only)",
+   "now": "onConflictDoNothing on (FileId) WHERE IsDeleted=false -> 404 (run on drizzle 0.45); attach only Ready files; Details keys aligned"
+  },
+  {
+   "file": "backend/data/bulk-upsert-copy.md",
+   "was": "COPY merge returned every Id (5M rows into the app at 100x); invented 100k rows/s",
+   "now": "merge returns Created/Updated/Loaded counts via xmax=0 CTE; COPY .writable() inside Pg.begin + pipeline ran on Bun 1.4.4 (200k rows ~2 s, quotes/newlines/Arabic intact)"
+  },
+  {
+   "file": "backend/data/ownership-transfer.md",
+   "was": "WriteAudit call missing TenantId/ActorId (NOT NULL in audit-log.md); permission name Records.Transfer vs Deals.Transfer",
+   "now": "TenantId, ActorId passed; Deals.Transfer; AssertCan/HasPermission named as project RBAC helpers"
+  },
+  {
+   "file": "backend/data/units-of-measure.md",
+   "was": "line CHECK QuantityBase = QuantityInUnit*Factor wrong for decimal units; twice row used OnHandBase and an impossible 1 kg/700 g story; Decimals missing from ProductUnits",
+   "now": "line stores Scale, CHECK QuantityInUnit*FactorToBase = QuantityBase*Scale (tested); twice row uses StockLevels.Quantity and OUT_OF_STOCK from stock-ledger.md"
+  },
+  {
+   "file": "backend/data/working-days-holidays-calendar.md",
+   "was": "'moves 23 July holiday to Thursday 24 July' (23 July 2026 is a Thursday); perf claim 1 ms/1000; holidays 'confirm with owner'",
+   "now": "6 October (Tuesday) -> Thursday 8 October; measured 0.3 s for 50k; official list confirmed by owner's lawyer/HR adviser"
+  },
+  {
+   "file": "backend/data/large-table-migrations.md",
+   "was": "PgCode referenced to a file that does not define it; twice row assumed the migrator holds a lock",
+   "now": "PgCode defined cause-first; runner pg_try_advisory_lock per devops/migrations-in-deploy.md; CONCURRENTLY outside transactions; composite FK needs unique target"
+  },
+  {
+   "file": "backend/data/advisory-locks.md",
+   "was": "PgCode undefined; no replica rule",
+   "now": "PgCode cause-first; locks never taken through ReportDb (PG docs: advisory locks relate only to the server that took them); LockNs.BalanceRebuild added"
+  },
+  {
+   "file": "backend/data/read-your-writes.md",
+   "was": "Cache.Delete and a 60 s TTL not matching caching.md",
+   "now": "Redis.del(ProductKey(...)) and TTL from caching.md"
+  },
+  {
+   "file": "backend/data/generated-columns.md",
+   "was": "PG18 virtual note lacked restriction",
+   "now": "PG18 VIRTUAL default confirmed in PG18 CREATE TABLE docs; virtual allows built-in functions only; drizzle 0.45 generatedAlwaysAs mode stored confirmed"
+  },
+  {
+   "file": "backend/data/null-defaults-semantics.md",
+   "was": "limit(Math.min(Limit,100)) accepted 0/negative",
+   "now": "clamped 1..100"
+  },
+  {
+   "file": "backend/data/check-constraints-validation.md",
+   "was": "invented throughput measurement; rethrown Drizzle error logging unstated",
+   "now": "softened; note that the global handler logs only code and constraint"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16.15 private (port 55472, scratch datadir, stopped): large-table FK/CHECK NOT VALID/VALIDATE/SET NOT NULL (debug confirms scan skipped), NOT VALID check fails on update of old row",
+  "drizzle-orm 0.45.4 + postgres.js on Bun 1.4.4: DrizzleQueryError.cause.code/constraint_name for 23514; null-defaults OpenOrdersExcept + DayTotal (bigint > 2^53 exact)",
+  "bulk-upsert COPY FROM STDIN .writable() inside begin with pipeline, 200k rows twice, counts CTE",
+  "advisory TryLock 10 parallel -> 1 run; Lock 55P03 -> 409 after 2 s",
+  "queue claim: old query starvation reproduced on 1M rows; new claim fairness, 0.5 ms EXPLAIN ANALYZE, 10 parallel claims disjoint; sweep SQL; backoff interval",
+  "snapshots BalanceAsOf SQL with stale/good/no checkpoint",
+  "generated columns: Cairo date, regexp key, bigint product, 428C9, concat and ::date rejected",
+  "data-masking MaskMap: 23505 collision reproduced, fixed flow verified",
+  "attachments onConflictDoNothing partial-index SQL and behaviour",
+  "system-settings UpdatedAt µs vs ms mismatch reproduced and date_trunc fix",
+  "units ToBaseQuantity/LineTotalMinor edge values and line CHECK",
+  "working-days AddWorkingDays dates and timing",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "backend/data/time-zones.md: SalesPerDay repeats the parameterised Day expression (with ${Zone}) in SELECT and GROUP BY; PostgreSQL treats them as different parameters (trap 19): group by ordinal or subquery",
+  "backend/workflows/sla-timers.md: names Holidays/WorkingHours but not WorkCalendars (Zone) or ExtraWorkingDays defined in working-days-holidays-calendar.md; zone 'from the tenant' vs WorkCalendars.Zone: align",
+  "devops/migrations-in-deploy.md: PgCode reads err.code before cause.code; harmless today but order should be cause first like the rest of the kit",
+  "backend/reporting/read-replicas-warehouse.md uses time-based (30 s) routing while read-your-writes.md Advanced uses LSN tokens: state LSN as the Advanced refinement there"
+ ],
+ "owner": [
+  "working-days-holidays-calendar.md: Egyptian official holiday list under Labour Law 14/2025 and the Friday/Saturday weekend defaults: confirm with the owner's lawyer/HR adviser",
+  "data-masking-nonprod.md: the fake phone range (010 + 8 digits) is a real mobile range; owner to pick the placeholder range and confirm provider test mode on staging"
+ ],
+ "routes": []
+}

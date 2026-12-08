@@ -1,0 +1,300 @@
+{
+ "files": [
+  {
+   "path": "mobile/crash-reporting.md",
+   "lines": 144,
+   "keywords": [
+    "crash reporting",
+    "app crashes",
+    "sentry react native",
+    "crashlytics",
+    "source maps hermes",
+    "dsym upload",
+    "anr",
+    "crash-free sessions",
+    "الابلكيشن بيقفل لوحده",
+    "كراش",
+    "التطبيق بيقع"
+   ],
+   "situation": "The mobile app crashes or freezes and we can't see why; Sentry or Crashlytics setup, unreadable traces, crashes after an OTA update"
+  },
+  {
+   "path": "mobile/analytics-mobile.md",
+   "lines": 132,
+   "keywords": [
+    "mobile analytics",
+    "track events in app",
+    "firebase analytics",
+    "screen views",
+    "offline events queue",
+    "app tracking transparency",
+    "privacy label",
+    "data safety form",
+    "تتبع الاحداث في الابلكيشن",
+    "تحليلات الموبايل"
+   ],
+   "situation": "Track what users do in the mobile app: events, screen views, offline queue, consent, ATT and store privacy forms"
+  },
+  {
+   "path": "mobile/rtl-localisation-mobile.md",
+   "lines": 126,
+   "keywords": [
+    "react native rtl",
+    "i18nmanager",
+    "forcertl",
+    "arabic app layout",
+    "language switch app",
+    "arabic plurals",
+    "arabic digits",
+    "expo-localization",
+    "الابلكيشن مش بيقلب عربي",
+    "اتجاه عربي",
+    "تغيير اللغه"
+   ],
+   "situation": "Arabic RTL in the React Native app: layout not flipping, language switch, numbers and phone codes scrambled, plurals, push language"
+  },
+  {
+   "path": "mobile/accessibility-mobile.md",
+   "lines": 143,
+   "keywords": [
+    "mobile accessibility",
+    "talkback",
+    "voiceover",
+    "accessibilitylabel",
+    "font scaling",
+    "touch target size",
+    "reduce motion",
+    "screen reader app",
+    "اتاحه الموبايل",
+    "قارئ الشاشه",
+    "ذوي الاعاقه"
+   ],
+   "situation": "Make the mobile app usable with TalkBack/VoiceOver, large fonts and reduce motion; labels, tap targets, announced errors"
+  },
+  {
+   "path": "mobile/background-tasks.md",
+   "lines": 126,
+   "keywords": [
+    "background task",
+    "expo-background-task",
+    "workmanager",
+    "bgtaskscheduler",
+    "sync when app closed",
+    "headless js",
+    "background fetch",
+    "task not running iphone",
+    "مهمه في الخلفيه",
+    "المزامنه والابلكيشن مقفول"
+   ],
+   "situation": "Run sync or uploads while the app is closed; background job never runs on iPhone or Xiaomi; ran twice or after logout"
+  },
+  {
+   "path": "mobile/local-notifications.md",
+   "lines": 129,
+   "keywords": [
+    "local notifications",
+    "scheduled notification",
+    "reminder notification",
+    "expo-notifications schedule",
+    "appointment reminder app",
+    "64 pending notifications",
+    "notification channel android",
+    "تذكير بالموعد",
+    "اشعار محلي",
+    "منبه في الابلكيشن"
+   ],
+   "situation": "On-device reminders for appointments, deliveries or habits: cancelled items still reminding, wrong time after travel, logout cleanup"
+  },
+  {
+   "path": "mobile/device-integrity-root.md",
+   "lines": 123,
+   "keywords": [
+    "root detection",
+    "jailbreak detection",
+    "play integrity",
+    "app attest",
+    "rooted phone",
+    "emulator bots",
+    "patched apk",
+    "device attestation",
+    "الموبايل عامل روت",
+    "كشف الروت",
+    "تطبيق معدل"
+   ],
+   "situation": "Block or step up rooted, emulated or patched clients on high-value actions; Play Integrity and App Attest verified on the server"
+  },
+  {
+   "path": "mobile/bluetooth-printers.md",
+   "lines": 120,
+   "keywords": [
+    "bluetooth printer",
+    "thermal printer app",
+    "ble printer",
+    "print receipt from phone",
+    "react-native-ble-plx",
+    "printer pairing",
+    "paper out",
+    "printed twice",
+    "طابعه بلوتوث",
+    "طباعه من الموبايل",
+    "الطابعه الحراريه"
+   ],
+   "situation": "Print receipts or kitchen tickets from a phone or tablet to a Bluetooth thermal printer; iPhone support, pairing, duplicates, paper out"
+  },
+  {
+   "path": "mobile/onboarding-screens.md",
+   "lines": 113,
+   "keywords": [
+    "onboarding screens",
+    "intro slides",
+    "welcome screens",
+    "first launch",
+    "accept terms version",
+    "complete profile step",
+    "permission priming",
+    "guest browse",
+    "شاشات الترحيب",
+    "اول مره يفتح الابلكيشن",
+    "الموافقه على الشروط"
+   ],
+   "situation": "First-run intro slides, required setup steps (terms, phone, branch) enforced by the server, permissions asked in context"
+  },
+  {
+   "path": "mobile/mobile-e2e-tests.md",
+   "lines": 122,
+   "keywords": [
+    "mobile e2e tests",
+    "maestro",
+    "detox",
+    "ui tests react native",
+    "test app on device",
+    "seeded test data",
+    "eas workflows",
+    "release test checklist",
+    "اختبار الابلكيشن",
+    "تست على الموبايل"
+   ],
+   "situation": "End-to-end tests for the mobile app with Maestro or Detox: money journeys, seeded data, Arabic and English, CI and release devices"
+  },
+  {
+   "path": "mobile/flutter-architecture.md",
+   "lines": 125,
+   "keywords": [
+    "flutter",
+    "flutter architecture",
+    "riverpod",
+    "bloc",
+    "go_router",
+    "dio interceptor",
+    "flutter_secure_storage",
+    "flutter flavors",
+    "dart-define secrets",
+    "فلاتر",
+    "هيكله تطبيق فلاتر"
+   ],
+   "situation": "Structure a Flutter app: feature folders, Riverpod or Bloc, go_router, dio auth refresh, secure tokens, flavors without secrets"
+  },
+  {
+   "path": "mobile/kiosk-tablets.md",
+   "lines": 138,
+   "keywords": [
+    "kiosk mode",
+    "self ordering kiosk",
+    "shared tablet",
+    "lock task mode",
+    "guided access",
+    "device enrollment",
+    "attendance tablet",
+    "kitchen display tablet",
+    "staff pin",
+    "تابلت كشك",
+    "جهاز البصمه تابلت",
+    "تابلت المطعم"
+   ],
+   "situation": "Kiosks and shared tablets: device enrolment instead of staff login, lock-down, idle reset, staff PIN, revoking a stolen tablet"
+  },
+  {
+   "path": "mobile/driver-app.md",
+   "lines": 120,
+   "keywords": [
+    "driver app",
+    "courier app",
+    "delivery app for drivers",
+    "mark delivered",
+    "navigation to customer",
+    "cod collection app",
+    "proof photo",
+    "offline driver",
+    "ابلكيشن المندوب",
+    "تطبيق السواق",
+    "الطيار",
+    "التوصيل"
+   ],
+   "situation": "The app our drivers use: job list, status buttons offline, proof, cash, navigation handoff, customer data privacy"
+  },
+  {
+   "path": "mobile/poor-network-handling.md",
+   "lines": 131,
+   "keywords": [
+    "slow network",
+    "weak signal",
+    "3g",
+    "captive portal",
+    "app spinning forever",
+    "lost form data",
+    "search race condition",
+    "metered data",
+    "reconnect storm",
+    "النت ضعيف",
+    "الشبكه وحشه",
+    "الابلكيشن بيلف"
+   ],
+   "situation": "The app on 3G, tunnels and café Wi-Fi: honest offline/slow states, keep input, cancel stale requests, small payloads, jittered reconnect"
+  },
+  {
+   "path": "mobile/huawei-no-gms.md",
+   "lines": 121,
+   "keywords": [
+    "huawei",
+    "no google services",
+    "hms push kit",
+    "appgallery",
+    "gms missing",
+    "huawei notifications not arriving",
+    "map blank huawei",
+    "play services",
+    "هواوي",
+    "الاشعارات مش بتوصل على هواوي",
+    "اب جاليري"
+   ],
+   "situation": "Support Huawei phones without Google services: HMS Push Kit, maps, sign-in and integrity fallbacks, AppGallery links"
+  },
+  {
+   "path": "mobile/app-size-startup.md",
+   "lines": 107,
+   "keywords": [
+    "app size",
+    "apk size",
+    "aab download size",
+    "bundletool",
+    "app startup time",
+    "splash screen slow",
+    "cold start budget",
+    "ota update size",
+    "r8 shrink",
+    "حجم الابلكيشن كبير",
+    "الابلكيشن تقيل في الفتح"
+   ],
+   "situation": "The app is too big or slow to open: size budget from release artifacts, fonts and assets, what may run before the first screen"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "huawei-no-gms: HMS Push Kit endpoints and result codes (80000000 success, 80300007 invalid token) are from memory of Huawei's docs; the file tells the reader to confirm them.",
+  "device-integrity-root: Play Integrity certificateSha256Digest format and the default daily quota were not verified; the file says to copy the digest from a decoded verdict and confirm the quota in Play Console.",
+  "mobile-e2e-tests: Maestro flow/CLI syntax and the Android non-ASCII inputText limitation were not executed here (no Maestro in this environment).",
+  "flutter-architecture: Dart example not compiled (no Flutter SDK); written against dio 5 and Riverpod 2/3 APIs.",
+  "rtl-localisation-mobile: Hermes support for ar-EG-u-nu-latn and Intl.PluralRules should be checked on a release build; the file says so.",
+  "app-size-startup narrowed against quality/performance/mobile-app-performance.md (size budget + pre-first-frame work only); poor-network-handling narrowed against mobile/api-client-mobile.md written in parallel by mob1. Size budgets (30 MB Android / 60 MB iOS / 2 MB OTA) are my defaults."
+ ]
+}

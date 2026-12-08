@@ -21,6 +21,7 @@
 - Every availability query filters by `TenantId` and by the resource; a slot from one tenant never reveals another's bookings.
 - Only `Held` (with `HoldExpiresAt > Now`) and `Confirmed` bookings block time; `Cancelled`, `Expired`, `NoShow` and `Completed` do not.
 - Never offer a slot in the past or inside the minimum notice (default 1 hour); compare with the injected `Now`.
+- The requested resource ids are loaded with the tenant filter first; an unknown or foreign id → `404`. Public slot endpoints return instants and resource ids only, never booking or customer data, and are rate-limited per IP.
 
 ### Standard — adds
 
@@ -29,7 +30,7 @@
 - Buffers belong to the service, applied to the booking's occupied range (`OccupiedFrom = StartsAt - BufferBefore`, `OccupiedUntil = EndsAt + BufferAfter`); the customer sees `StartsAt` only.
 - Holidays: official Egyptian holidays move yearly (lunar ones) so they are data rows per tenant, never hardcoded dates. Friday and weekly closures are rules, not holidays.
 - Returned slots are UTC instants plus the resource id; the client formats them. Cap the query window (default 31 days) and reject larger ranges with 400.
-- Slots for a range come from one query for bookings and one for rules, expanded in memory; never one query per day.
+- Slots for a range come from one query for bookings and one for rules across all requested resources (`inArray`, at most 50 ids), expanded in memory; never one query per day or per resource. Index `Bookings (TenantId, ResourceId, OccupiedFrom)`.
 
 ### Advanced — adds
 
@@ -49,7 +50,8 @@
 | Rule changed (new hours) with future bookings outside them | Old bookings stay valid; only new slots follow the new rule |
 | Customer's device in another zone | Slots are UTC instants; the tenant's local label is shown with the zone name |
 | Staff deleted or deactivated | Their future free slots disappear; bookings are reassigned or cancelled by an explicit action |
-| Data at 100×: 200 staff, 90-day window | One rules query and one bookings query per request, window capped, per-day cache; no loop of queries |
+| Data at 100×: 200 staff, 2M bookings, 31-day window | Requests take at most 50 resources; one rules query and one bookings query on `(TenantId, ResourceId, OccupiedFrom)` per request, per-day cache; no loop of queries |
+| Caller asks for another tenant's resource id, 51 ids or a 400-day range | `404` for the foreign id before any booking query; `400` for too many ids or a range over 31 days |
 | Twice / parallel: two customers click the same slot | Both see it free; the booking write (exclusion constraint) lets one win and the second gets 409 with fresh slots |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -79,11 +81,11 @@ export function CutSlots(Free: TInterval[], DurationMs: number, StepMs: number, 
   return Starts
 }
 
-export async function BusyIntervals(TenantId: string, ResourceId: string, From: Date, To: Date, Now: Date) {
-  const Rows = await db.select({ From: Bookings.OccupiedFrom, To: Bookings.OccupiedUntil })
+export async function BusyIntervals(TenantId: string, ResourceIds: string[], From: Date, To: Date, Now: Date) {
+  const Rows = await db.select({ ResourceId: Bookings.ResourceId, From: Bookings.OccupiedFrom, To: Bookings.OccupiedUntil })
     .from(Bookings)
-    .where(and(eq(Bookings.TenantId, TenantId), eq(Bookings.ResourceId, ResourceId), or(eq(Bookings.Status, "Confirmed"), and(eq(Bookings.Status, "Held"), gt(Bookings.HoldExpiresAt, Now))), lt(Bookings.OccupiedFrom, To), gt(Bookings.OccupiedUntil, From)))
-  return Rows.map((R) => ({ From: R.From.getTime(), To: R.To.getTime() }))
+    .where(and(eq(Bookings.TenantId, TenantId), inArray(Bookings.ResourceId, ResourceIds), or(eq(Bookings.Status, "Confirmed"), and(eq(Bookings.Status, "Held"), gt(Bookings.HoldExpiresAt, Now))), lt(Bookings.OccupiedFrom, To), gt(Bookings.OccupiedUntil, From)))
+  return Map.groupBy(Rows, (R) => R.ResourceId)
 }
 ```
 

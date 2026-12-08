@@ -1,0 +1,295 @@
+{
+ "files": [
+  {
+   "path": "frontend/kanban-boards.md",
+   "lines": 137,
+   "keywords": [
+    "kanban board",
+    "drag card between columns",
+    "pipeline board",
+    "dnd-kit",
+    "card order jumps back",
+    "move card keyboard",
+    "trello like board",
+    "بورد كانبان",
+    "اسحب الكارت",
+    "ترتيب الكروت",
+    "مراحل الطلب في اعمدة"
+   ],
+   "situation": "Kanban board: drag cards between columns, order that sticks, status columns, many users, keyboard and phone"
+  },
+  {
+   "path": "frontend/calendar-scheduler-ui.md",
+   "lines": 121,
+   "keywords": [
+    "calendar view",
+    "week view appointments",
+    "drag to reschedule",
+    "scheduler ui",
+    "appointment shows hour off",
+    "week starts saturday",
+    "resource calendar",
+    "fullcalendar",
+    "جدول المواعيد",
+    "تقويم الحجوزات",
+    "نقل الميعاد",
+    "الميعاد ظاهر بساعه غلط"
+   ],
+   "situation": "Calendar screen: day/week/month appointments, drag to reschedule, time zone and DST, doctors or rooms side by side"
+  },
+  {
+   "path": "frontend/maps-ui.md",
+   "lines": 125,
+   "keywords": [
+    "map screen",
+    "drop a pin",
+    "branches on map",
+    "maplibre",
+    "google maps key leaked",
+    "map slow many points",
+    "map clustering",
+    "pin picker checkout",
+    "خريطه الفروع",
+    "حدد مكانك على الخريطه",
+    "الدبوس",
+    "الخريطه تقيله"
+   ],
+   "situation": "Map in the web app: pin picker, branches or drivers on a map, many points, keys, Arabic labels, list alternative"
+  },
+  {
+   "path": "frontend/inline-editing-grid.md",
+   "lines": 116,
+   "keywords": [
+    "inline editing",
+    "edit cells like excel",
+    "editable grid",
+    "spreadsheet table",
+    "paste from excel into table",
+    "cell edit conflict",
+    "bulk price edit table",
+    "تعديل في الجدول مباشره",
+    "زي الاكسل",
+    "لصق من اكسل",
+    "تعديل الاسعار في الجدول"
+   ],
+   "situation": "Excel-like table where users edit cells in place, paste blocks, conflicts between editors"
+  },
+  {
+   "path": "frontend/filters-url-state.md",
+   "lines": 115,
+   "keywords": [
+    "filters in url",
+    "shareable filter link",
+    "filters reset on back",
+    "search params state",
+    "date range preset",
+    "filter chips",
+    "nuqs",
+    "clear all filters",
+    "الفلاتر بتضيع",
+    "لينك بنفس الفلتر",
+    "فلتر بالتاريخ",
+    "اخر 7 ايام"
+   ],
+   "situation": "Filter bar or panel whose state must survive reload, Back and shared links; presets, multi-select, chips"
+  },
+  {
+   "path": "frontend/bulk-selection-actions.md",
+   "lines": 118,
+   "keywords": [
+    "select all checkbox",
+    "bulk actions bar",
+    "select all matching",
+    "shift click select",
+    "bulk archive ui",
+    "partial failure result",
+    "header checkbox indeterminate",
+    "اختيار الكل",
+    "تحديد متعدد",
+    "حذف المحدد",
+    "تنفيذ على كذا صف"
+   ],
+   "situation": "Checkboxes and an action bar on a list: select all matching, bulk archive or assign, show which items failed"
+  },
+  {
+   "path": "frontend/permission-aware-ui.md",
+   "lines": 107,
+   "keywords": [
+    "hide button by permission",
+    "disabled with reason",
+    "field level visibility",
+    "allowed actions per record",
+    "show cost to managers only",
+    "can helper",
+    "ui by role",
+    "upgrade prompt plan",
+    "اخفي الزرار",
+    "الكاشير مايشوفش التكلفه",
+    "صلاحيات الشاشه",
+    "الزرار رمادي ليه"
+   ],
+   "situation": "Buttons, fields and columns that depend on the user's role, record state or plan; hidden vs disabled with a reason"
+  },
+  {
+   "path": "frontend/tenant-switcher.md",
+   "lines": 121,
+   "keywords": [
+    "switch company",
+    "switch workspace",
+    "tenant switcher",
+    "multi company user",
+    "other tab wrong company",
+    "deep link other tenant",
+    "accountant many companies",
+    "removed from company",
+    "تغيير الشركه",
+    "التبديل بين الشركات",
+    "محاسب لكذا شركه",
+    "فتحت لينك الشركه التانيه"
+   ],
+   "situation": "Switch company or workspace for users in several tenants: clean switch, other tabs, deep links, removed access"
+  },
+  {
+   "path": "frontend/settings-pages.md",
+   "lines": 119,
+   "keywords": [
+    "settings page",
+    "company settings screen",
+    "my preferences page",
+    "api key field masked",
+    "danger zone delete company",
+    "settings conflict two admins",
+    "integrations settings",
+    "reset to default",
+    "صفحه الاعدادات",
+    "اعدادات الشركه",
+    "المفتاح السري ظاهر",
+    "حذف الحساب نهائي"
+   ],
+   "situation": "Settings area: personal preferences, company settings, integration keys, danger zone, two admins editing"
+  },
+  {
+   "path": "frontend/onboarding-tours.md",
+   "lines": 114,
+   "keywords": [
+    "product tour",
+    "getting started checklist",
+    "onboarding tooltips",
+    "whats new tour",
+    "tour shows every login",
+    "sample data onboarding",
+    "first run guidance",
+    "react joyride",
+    "جوله تعريفيه",
+    "خطوات البدايه",
+    "شرح البرنامج اول مره",
+    "التور بيظهر كل مره"
+   ],
+   "situation": "First-run guidance: getting-started checklist, optional tour, what's new, sample data, seen state across devices"
+  },
+  {
+   "path": "frontend/theming-dark-mode.md",
+   "lines": 139,
+   "keywords": [
+    "dark mode",
+    "light dark system toggle",
+    "theme flash on load",
+    "color-scheme",
+    "dark mode contrast",
+    "theme cookie",
+    "next-themes",
+    "brand colour dark mode",
+    "الوضع الليلي",
+    "دارك مود",
+    "الصفحه بتنور ابيض",
+    "تغيير الثيم"
+   ],
+   "situation": "Add dark mode or a theme toggle without flash, readable in both themes, synced across devices"
+  },
+  {
+   "path": "frontend/design-tokens-tailwind.md",
+   "lines": 120,
+   "keywords": [
+    "design tokens",
+    "tailwind v4 theme",
+    "semantic colors",
+    "brand colour everywhere",
+    "@theme inline",
+    "tailwind-merge custom classes",
+    "logical spacing classes",
+    "arabic font next/font",
+    "dynamic class not working",
+    "الوان البراند",
+    "توكنز التصميم",
+    "تيلويند",
+    "ml-4 بايظ في العربي"
+   ],
+   "situation": "Colours, fonts, spacing tokens in Tailwind: semantic names, Arabic fonts, tenant brand colour, logical utilities"
+  },
+  {
+   "path": "frontend/component-library-structure.md",
+   "lines": 116,
+   "keywords": [
+    "component library",
+    "shadcn setup",
+    "ui components folder",
+    "button variants cva",
+    "five different buttons",
+    "shared ui package",
+    "radix wrapper",
+    "primitives vs composites",
+    "مكتبه المكونات",
+    "كومبوننتات مشتركه",
+    "زراير كتير مختلفه",
+    "تنظيم الكومبوننتس"
+   ],
+   "situation": "Organising the app's own UI components: primitives, shared composites, variants, wrapping Radix or shadcn"
+  },
+  {
+   "path": "frontend/responsive-layouts.md",
+   "lines": 108,
+   "keywords": [
+    "responsive layout",
+    "mobile first",
+    "page scrolls sideways on mobile",
+    "table on phone",
+    "container queries",
+    "100vh mobile bug",
+    "safe area inset",
+    "reflow 320px",
+    "الموقع على الموبايل",
+    "الصفحه بتتحرك يمين وشمال",
+    "الجدول على الموبايل",
+    "ريسبونسف"
+   ],
+   "situation": "Screens that must work from phone to wide monitor: tables on phones, sidebar to drawer, no sideways scroll"
+  },
+  {
+   "path": "frontend/touch-mobile-web.md",
+   "lines": 120,
+   "keywords": [
+    "touch targets",
+    "tap target size",
+    "ios zoom on input focus",
+    "swipe to delete web",
+    "long press",
+    "double tap submits twice",
+    "right keyboard for phone field",
+    "hover not working on mobile",
+    "الزراير صغيره على الموبايل",
+    "الكيبورد بيغطي الحقل",
+    "سحب للحذف",
+    "ضغطتين بيبعت مرتين"
+   ],
+   "situation": "Web app used with fingers: target size, right keyboard, gestures with button alternatives, double taps, iOS zoom"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "bulk-selection-actions: backend/workflows/bulk-operations.md has no exclusion list for filter mode while frontend/tables-large-data.md mentions 'filter plus exclusions'; I made unchecking a row in filter mode fall back to explicit ids unless the API supports exclusions.",
+  "tenant-switcher: with a shared httpOnly session cookie, a second tab's save after a switch in another tab goes to the new tenant (backend file assumes per-tab tokens); I added a BroadcastChannel block-and-ask rule on the client. A server-side 'expected tenant' check would need a cross-kit decision.",
+  "navigation-shell.md and auth-ui.md say other tabs reload on company switch; tenant-switcher.md narrows this to tabs without unsaved work.",
+  "Stacks/NextJS.md says theme in localStorage and shows a self-referencing @theme variable; theming-dark-mode.md uses a cookie read on the server (as client-state.md does) and @theme inline over separate variables.",
+  "Library APIs used without a local install to verify: dnd-kit sensors/announcements, react-map-gl/maplibre onMoveEnd/getBounds, tailwind-merge v3 extendTailwindMerge theme key 'text', Tailwind v4 '--color-*: initial' and @container variants, TanStack Query v5 mutation scope."
+ ]
+}

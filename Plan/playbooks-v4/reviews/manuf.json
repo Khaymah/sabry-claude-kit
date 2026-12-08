@@ -1,0 +1,99 @@
+{
+ "changed": [
+  "domains/manufacturing/production-orders.md",
+  "domains/manufacturing/material-requirements-planning.md",
+  "domains/manufacturing/work-centres-routing.md",
+  "domains/manufacturing/shop-floor-tracking.md",
+  "domains/manufacturing/quality-control-ncr.md",
+  "domains/manufacturing/production-costing.md",
+  "domains/manufacturing/scrap-rework-byproducts.md",
+  "domains/manufacturing/maintenance-cmms.md",
+  "domains/manufacturing/lot-traceability-recall.md",
+  "domains/manufacturing/subcontract-manufacturing.md",
+  "domains/manufacturing/production-scheduling-capacity.md",
+  "domains/manufacturing/batch-process-recipes.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/manufacturing/material-requirements-planning.md",
+   "was": "NetItem ignored open supply due later, so the 'open PO of 500 due in 3 weeks' row produced a new planned order; MinMultiple returned Min even when not a pack multiple; run lock had no tenant/plant scope or crash recovery",
+   "now": "NetItem pulls in later open supply first with RescheduleIn messages (tested with bun); lot = ceil(max(Min, Net)/Multiple)*Multiple; partial unique on (TenantId, BranchId) WHERE Running plus HeartbeatAt 10-min stale rule"
+  },
+  {
+   "file": "domains/manufacturing/production-scheduling-capacity.md",
+   "was": "raw JS Date interpolated in tstzrange sql template; 23P01 read from err.code only; DST row said a 00:30 shift is 30 min shorter",
+   "now": "toISOString()::timestamptz; cause?.code first; row says 7 real hours (verified on PG16: 00:30 read with pre-change offset)"
+  },
+  {
+   "file": "domains/manufacturing/quality-control-ncr.md",
+   "was": "lot-tracked output held by Batches.Status=Quarantine, which cannot split 940 accepted / 60 rejected, while the example transfers from a hold location",
+   "now": "all output needing inspection lands in the plant quarantine location (BatchId kept); batch status Quarantine only for whole-batch holds; validation error now has Details"
+  },
+  {
+   "file": "domains/manufacturing/subcontract-manufacturing.md",
+   "was": "GoodsReceivedNotInvoiced role; bill price difference all to PPV (contradicts inventory-valuation); replay returned no receipt; zero-value receipt posted a zero journal line",
+   "now": "GoodsReceivedNotBilled (inventory's name); on-hand share to ValueMinor by CostAdjustment, sold share to COGS variance (row recomputed 100.00/300.00); replay returns first receipt id or 422 IDEMPOTENCY_KEY_REUSED; zero receipts post no journal"
+  },
+  {
+   "file": "domains/manufacturing/production-orders.md",
+   "was": "replay returned {Replayed:true} without the receipt; rows promised OUT_OF_STOCK 'naming the component' which IssueAtAverage does not do",
+   "now": "replay returns first receipt id, key reuse with other order/quantity -> 422 IDEMPOTENCY_KEY_REUSED; OUT_OF_STOCK rows state the rollback only"
+  },
+  {
+   "file": "domains/manufacturing/shop-floor-tracking.md",
+   "was": "replay checked after the status check (a resend after completion got 409) and returned no stored result",
+   "now": "claim before status check; replay returns the first confirmation id; 422 when the event id was used for another operation"
+  },
+  {
+   "file": "domains/manufacturing/scrap-rework-byproducts.md",
+   "was": "twice row claimed the movement key 'absorbs' a retry (ReceiveAtCost throws MOVEMENT_CONFLICT); NRV-excess row ambiguous; co-product with zero output kept a cost share that was never received",
+   "now": "retry answered by the receipt IdempotencyKey, movement key gives 409 MOVEMENT_CONFLICT; row states 12,000 stock / 10,000 WIP / 2,000 variance credit; zero-output co-product share goes to main; final co-product receipt rule stated"
+  },
+  {
+   "file": "domains/manufacturing/batch-process-recipes.md",
+   "was": "output held by batch status (contradicted QC); two-lot assay row had no numbers",
+   "now": "output into quarantine location; row 6,092 g + 4,041 g, QS -133 g"
+  },
+  {
+   "file": "domains/manufacturing/lot-traceability-recall.md",
+   "was": "row promised statement_timeout 30 s, example never set it; stray '= ANY' sentence",
+   "now": "SET LOCAL statement_timeout = '30s' in the transaction; cycle note says UNION verified on a rework loop"
+  },
+  {
+   "file": "domains/manufacturing/production-costing.md",
+   "was": "parallel row described a receipt racing close, impossible since receipts need Released/InProgress",
+   "now": "row uses a material return or labour confirmation, both lock the order row"
+  },
+  {
+   "file": "domains/manufacturing/work-centres-routing.md",
+   "was": "partial unique for Active routing had no key columns",
+   "now": "(TenantId, ProductVariantId, BranchId) WHERE Active -> 409 ROUTING_ALREADY_ACTIVE"
+  },
+  {
+   "file": "domains/manufacturing/maintenance-cmms.md",
+   "was": "meter bound 10,000,000,000 tenths overflows int columns",
+   "now": "1,000,000,000 tenths"
+  }
+ ],
+ "ran": [
+  "PG16 private (port 55471): work-centres SnapshotOperations INSERT...SELECT with untyped params (10,001 s, rate 13,000)",
+  "PG16: maintenance partial unique index + ON CONFLICT (TenantId, PlanId) WHERE Status IN (...) DO NOTHING",
+  "PG16: recursive recall CTE + UPDATE with a rework cycle and a second tenant's same batch id",
+  "PG16: CapacityMinutes over Cairo DST nights 2026-04-23 (7 h) and 2026-10-29 (9 h), holiday and extra working day; exclusion constraint on tstzrange slot (23P01)",
+  "bun 1.4.4: MRP LotSize/NetItem/ExplodeDemand; AllocateJointCost (1,000 random splits exact); ScaleFormula (2,000 random no-QS formulas exact) and AdjustPotency",
+  "Not run: Drizzle-level handlers (RecordReceipt, ConfirmOperation, DecideLot, CloseProductionOrder, ReceiveFromSubcontractor, RecordMeterReading) — arithmetic recomputed by hand; drizzle 0.44.7 types confirm onConflictDoNothing({target, where})"
+ ],
+ "outside": [
+  "domains/inventory/stock-ledger.md: add reasons MaterialReturn and zero-quantity CostAdjustment (used by production-orders, production-costing, subcontract)",
+  "domains/inventory/assembly-bom.md: production order statuses InProgress and Closed added by production-orders.md",
+  "domains/accounting/chart-of-accounts.md: register roles WorkInProgress, RawMaterials, FinishedGoods, AbsorbedLabour, AbsorbedOverhead, ProductionVariance, ScrapLoss (GoodsReceivedNotBilled already in the inv followup)",
+  "domains/inventory/inventory-valuation.md: IssueAtAverage's OUT_OF_STOCK carries no variant id; adding Details {VariantId} would let production show which component is short"
+ ],
+ "owner": [
+  "Accountant: actual (planned-cost receipts + settlement at close) vs standard costing default for production",
+  "Accountant: withholding tax rate on subcontract services",
+  "Accountant: rename of the new production AccountMappings roles if the chart uses other names",
+  "Lawyer/QA: recall notification duties and mock-recall time targets"
+ ],
+ "routes": []
+}

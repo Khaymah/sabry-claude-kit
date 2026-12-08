@@ -1,0 +1,281 @@
+{
+ "files": [
+  {
+   "path": "mobile/expo-project-structure.md",
+   "lines": 131,
+   "keywords": [
+    "expo project structure",
+    "app.config.ts",
+    "expo_public secret",
+    "app variants dev preview production",
+    "expo router folders",
+    "prebuild android ios folders",
+    "white-label mobile app",
+    "bundle identifier per environment",
+    "هيكله مشروع اكسبو",
+    "فولدرات الابلكيشن",
+    "نسخه تجريبيه ونسخه انتاج"
+   ],
+   "situation": "Starting an Expo app: folders, app.config, dev/preview/production builds side by side, no secrets in EXPO_PUBLIC"
+  },
+  {
+   "path": "mobile/navigation.md",
+   "lines": 148,
+   "keywords": [
+    "expo router",
+    "stack.protected",
+    "back after logout",
+    "route params validation",
+    "double tap opens two screens",
+    "unsaved form leave guard",
+    "switch tenant reset stack",
+    "android back button",
+    "التنقل بين الشاشات",
+    "زرار الرجوع بعد تسجيل الخروج",
+    "شاشه اللوجين في الابلكيشن"
+   ],
+   "situation": "Screens, tabs and login gate in the app; Back after logout; route params; leaving a half-filled form"
+  },
+  {
+   "path": "mobile/token-storage-auth.md",
+   "lines": 160,
+   "keywords": [
+    "refresh token mobile",
+    "expo-secure-store",
+    "asyncstorage token",
+    "single flight refresh",
+    "logout clear cache mobile",
+    "keychain survives uninstall",
+    "401 refresh loop",
+    "shared phone logout",
+    "حفظ التوكن في الموبايل",
+    "بيعمل لوج اوت لوحده",
+    "تسجيل الدخول يفضل محفوظ"
+   ],
+   "situation": "Where the app keeps the login, refresh tokens, random logouts, logout on a shared phone, reinstall"
+  },
+  {
+   "path": "mobile/api-client-mobile.md",
+   "lines": 154,
+   "keywords": [
+    "mobile api client",
+    "idempotency key mobile",
+    "fetch timeout react native",
+    "tanstack query react native",
+    "426 upgrade required",
+    "retry-after 503 mobile",
+    "captive portal html response",
+    "x-app-build header",
+    "الاوردر اتعمل مرتين",
+    "الابلكيشن بيكلم الباك اند",
+    "رسايل الخطا من السيرفر"
+   ],
+   "situation": "How the app calls the API: timeouts, auth refresh, duplicate orders after a timeout, error codes, 426/503"
+  },
+  {
+   "path": "mobile/forms-keyboard.md",
+   "lines": 156,
+   "keywords": [
+    "keyboard covers input",
+    "react-native-keyboard-controller",
+    "keyboardawarescrollview",
+    "autofill textcontenttype",
+    "returnkeytype next",
+    "edge-to-edge adjustresize",
+    "arabic digits input mobile",
+    "server validation errors form mobile",
+    "الكيبورد مغطي الحقل",
+    "فورم في الابلكيشن",
+    "الارقام العربي في الفورم"
+   ],
+   "situation": "A form in the app: keyboard hiding fields or Save, Next between fields, Arabic digits, double submit, server errors"
+  },
+  {
+   "path": "mobile/list-performance.md",
+   "lines": 153,
+   "keywords": [
+    "flashlist v2",
+    "flatlist slow",
+    "getitemtype",
+    "userecyclingstate",
+    "wrong row selected after scroll",
+    "pull to refresh infinite query",
+    "search as you type mobile",
+    "chat list start from bottom",
+    "الليسته بطيئه",
+    "السكرول بيقطع",
+    "تكرار العناصر في الليسته"
+   ],
+   "situation": "Long lists in the app: FlashList, wrong row state after scrolling, duplicates, pull-to-refresh, search typing"
+  },
+  {
+   "path": "mobile/image-caching.md",
+   "lines": 125,
+   "keywords": [
+    "expo-image cache",
+    "cachekey signed url",
+    "image cache logout",
+    "old photo still shows",
+    "thumbhash placeholder",
+    "recyclingkey",
+    "private images mobile",
+    "image host allow-list",
+    "الصور بتتحمل كل مره",
+    "الصوره القديمه لسه ظاهره",
+    "صور البطاقه في الكاش"
+   ],
+   "situation": "Showing and caching images in the app: old photo after change, expiring signed URLs, private images after logout"
+  },
+  {
+   "path": "mobile/camera-barcode-scan.md",
+   "lines": 136,
+   "keywords": [
+    "barcode scanner app",
+    "qr code scan",
+    "expo-camera cameraview",
+    "scan same item twice",
+    "ean-13 check digit",
+    "zebra keyboard wedge",
+    "ticket check-in scanner",
+    "qr opens website",
+    "سكان باركود",
+    "قرايه الباركود بالكاميرا",
+    "مسح كيو ار"
+   ],
+   "situation": "Scanning barcodes or QR codes with the phone camera: counted twice, strange QR links, dark storeroom, handheld scanners"
+  },
+  {
+   "path": "mobile/file-upload-mobile.md",
+   "lines": 133,
+   "keywords": [
+    "upload photo from phone",
+    "expo-image-picker",
+    "heic to jpeg",
+    "exif gps strip",
+    "background upload",
+    "upload queue after app killed",
+    "presigned url expired mobile",
+    "proof of delivery photos",
+    "رفع صور من الموبايل",
+    "الرفع بيقف لما اقفل الابلكيشن",
+    "صور التسليم"
+   ],
+   "situation": "Uploading photos or documents from the app: big iPhone photos, GPS in EXIF, background upload, app killed mid-upload"
+  },
+  {
+   "path": "mobile/maps-mobile.md",
+   "lines": 139,
+   "keywords": [
+    "react-native-maps",
+    "map blank play store",
+    "google maps key restriction sha-1",
+    "pick location on map",
+    "pin picker address",
+    "open in google maps waze",
+    "branches near me map",
+    "map clustering mobile",
+    "خريطه في الابلكيشن",
+    "اختار مكاني علي الخريطه",
+    "الخريطه فاضيه"
+   ],
+   "situation": "A map in the app: pick delivery location, branches near me, blank map in store build, navigation to customer, key costs"
+  },
+  {
+   "path": "mobile/gateway-payments-webview.md",
+   "lines": 141,
+   "keywords": [
+    "payment webview",
+    "paymob webview",
+    "3d secure webview",
+    "hosted checkout react native",
+    "payment return url",
+    "customer paid app says failed",
+    "originwhitelist",
+    "wallet payment app",
+    "الدفع بالكارت في الابلكيشن",
+    "صفحه الدفع جوه الابلكيشن",
+    "العميل دفع والابلكيشن بيقول فشل"
+   ],
+   "situation": "Card payment through the gateway page inside the app: 3-D Secure, closing after OTP, return URL, paid but shown failed"
+  },
+  {
+   "path": "mobile/otp-autofill.md",
+   "lines": 147,
+   "keywords": [
+    "otp autofill",
+    "sms retriever app hash",
+    "one-time-code textcontenttype",
+    "sms-otp autocomplete",
+    "otp input boxes",
+    "resend code timer",
+    "read_sms permission",
+    "domain-bound code",
+    "الكود يتكتب لوحده",
+    "كود التحقق مش بيتملا",
+    "رساله الكود"
+   ],
+   "situation": "The code entry screen: SMS autofill on iOS and Android, app hash, pasting the code, Arabic digits, resend timer"
+  },
+  {
+   "path": "mobile/permission-prompts.md",
+   "lines": 140,
+   "keywords": [
+    "permission denied forever",
+    "canaskagain",
+    "open app settings",
+    "purpose string rejected",
+    "blockedpermissions",
+    "ns camera usage description arabic",
+    "post_notifications android 13",
+    "location while using",
+    "صلاحيه الكاميرا",
+    "المستخدم رفض الصلاحيه",
+    "طلب صلاحيه الموقع"
+   ],
+   "situation": "Camera, location, photos or notification permission: denied forever, settings, store rejection for purpose text, extra permissions"
+  },
+  {
+   "path": "mobile/store-release.md",
+   "lines": 102,
+   "keywords": [
+    "publish app store google play",
+    "eas build submit",
+    "staged rollout play",
+    "phased release ios",
+    "testflight",
+    "app review rejected demo account",
+    "build number collision",
+    "keystore lost",
+    "رفع الابلكيشن علي الستور",
+    "ابل رفضت الابلكيشن",
+    "نزول نسخه جديده"
+   ],
+   "situation": "Releasing the app to Google Play and the App Store: build numbers, signing keys, review rejection, staged rollout"
+  },
+  {
+   "path": "mobile/ota-updates.md",
+   "lines": 121,
+   "keywords": [
+    "ota update",
+    "eas update",
+    "expo-updates",
+    "runtime version fingerprint",
+    "rollback update",
+    "update crashed on open",
+    "channel branch eas",
+    "codepush alternative",
+    "تحديث من غير الستور",
+    "ابديت سريع للابلكيشن",
+    "الابديت عمل كراش"
+   ],
+   "situation": "Shipping a JS fix without store review: EAS Update channels, runtime versions, rollout and rollback of an update"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "otp-autofill: react-native-otp-verify 1.2 typings were typechecked, but its Android build on the New Architecture (RN 0.88 / Expo SDK 58) was not built here; confirm in a dev build or swap for another SMS Retriever module.",
+  "gateway-payments-webview: whether a given Egyptian gateway allows its hosted page inside a WebView, and which wallet hand-off schemes it uses, must be confirmed per gateway; the file defaults to an empty wallet allow-list.",
+  "store-release / ota-updates: store policy wording (what an OTA update may change, yearly target-SDK deadlines) is stated as a rule of thumb to confirm in Play Console and App Store Connect, not as a dated fact.",
+  "Versions verified: Expo SDK 58.1 module set, React Native 0.88, expo-router 58.0, FlashList 2.3, react-native-webview 14.0, react-native-maps 1.29, react-native-keyboard-controller 1.22, TanStack Query 5.108, zod 4.6, EAS CLI 27.11; all TS/TSX examples pass tsc --strict against them with stubs for app-owned modules."
+ ]
+}

@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- `ApiKeys`: `TenantId`, `Name`, `KeyPrefix`, `KeyHash`, `Scopes text[]`, `CreatedBy`, `LastUsedAt`, `ExpiresAt`, `RevokedAt`.
+- `ApiKeys`: `TenantId`, `Name`, `KeyPrefix`, `KeyHash`, `Scopes text[]`, `CreatedBy`, `PrincipalId` (nullable, the owning service account of `backend/auth/service-accounts.md`), `LastUsedAt`, `ExpiresAt`, `RevokedAt`. A key with `PrincipalId` acts as that service account and survives its creator leaving; a key without it acts for `CreatedBy` and is revoked when that user leaves the tenant.
 - Scopes map to the same permission strings as users (`backend/auth/rbac.md`); a key can't hold scopes its creator lacks.
 - Rotation: create a new key, both work until the old one is revoked (or auto-expires after the overlap period).
 - `LastUsedAt` updated at most once per minute per key (batched), not on every request.
@@ -47,6 +47,7 @@
 | Test key used against live data | Test keys only see test-mode data, enforced in the query scope |
 | Key without an expiry | Allowed at Standard; Advanced tenants can force max lifetimes |
 | 100×: 10,000 requests per second on one key | Hash lookup cached in an LRU for 60 s; `LastUsedAt` batched; rate limiter in Redis |
+| Attacker sprays random `sk_live_…` keys | Format check, then one indexed lookup per unique hash; per-IP failure limit (`backend/reliability/rate-limit.md`) trips; a miss is never cached as a hit |
 | Twice / parallel: key revoked while requests are in flight | Requests started before revocation finish; new ones fail within the cache TTL (≤ 60 s), or at once if revocation also evicts the cache via `NOTIFY` |
 
 ## Example — Standard, Bun + Hono
@@ -64,6 +65,7 @@ export const ApiKeyAuth = createMiddleware<AppEnv>(async (c, Next) => {
   const Header = c.req.header("Authorization") ?? ""
   const Key = Header.startsWith("Bearer sk_") ? Header.slice(7) : null
   if (!Key) throw new AppError("AUTH_REQUIRED", 401)
+  if (!/^sk_(live|test)_[0-9A-Za-z]{32}$/.test(Key)) throw new AppError("AUTH_INVALID", 401)
   const Hash = await Sha256Hex(Key)
   const Row = await ApiKeyCache.fetch(Hash)
   if (!Row || Row.RevokedAt || (Row.ExpiresAt && Row.ExpiresAt < new Date())) throw new AppError("AUTH_INVALID", 401)
@@ -73,7 +75,7 @@ export const ApiKeyAuth = createMiddleware<AppEnv>(async (c, Next) => {
 })
 ```
 
-`B % 62` over 256 values has a slight bias (256 is not a multiple of 62); it costs a fraction of a bit of entropy out of ~190, acceptable for keys. `ApiKeyCache` is an `LRUCache` with `fetchMethod` loading by hash and a 60 s TTL; `MarkKeyUsed` adds the id to a set flushed every minute in one `UPDATE … WHERE "Id" = ANY($1)`.
+`B % 62` over 256 values has a slight bias (256 is not a multiple of 62); it costs a fraction of a bit of entropy out of ~190, acceptable for keys. `ApiKeyCache` is an `LRUCache` with `fetchMethod` loading by hash and a 60 s TTL; Malformed keys are refused before hashing, so random strings never reach the cache loader. `MarkKeyUsed` adds the id to a set (at most 10,000 ids, extra ids dropped until the flush) flushed every minute in one `db.update(ApiKeys).set({ LastUsedAt: sql\`now()\` }).where(inArray(ApiKeys.Id, [...Pending]))`.
 
 ## Verify
 

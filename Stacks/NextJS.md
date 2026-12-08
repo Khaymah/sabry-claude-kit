@@ -174,11 +174,14 @@ Form state                 → React Hook Form
 /* ✅ صحيح — v4 */
 @import "tailwindcss";
 
-@theme {
-  --color-bg-primary: var(--color-bg-primary);
+@theme inline {
+  --color-bg-primary: var(--bg-primary);
   --color-accent-sky: #2176ae;
   --radius-md: 8px;
 }
+
+:root, [data-theme="light"] { --bg-primary: #ffffff; }
+[data-theme="dark-navy"] { --bg-primary: #0b1526; }
 
 /* ❌ ممنوع — v3 syntax */
 @tailwind base;
@@ -189,7 +192,8 @@ Form state                 → React Hook Form
 - لا `tailwind.config.ts` — v4 CSS-first
 - CSS custom properties لكل token — لا hardcoded colors
 - `data-theme` على `<html>` لتبديل الـ themes: `dark-navy` | `light` | `navy-branded`
-- Theme يُحفظ في `localStorage` — لا flash عند التحميل
+- Theme يُحفظ في cookie اسمه `Theme` ويقرأه الـ root layout على السيرفر ويحط `data-theme` على `<html>` من أول paint (مش `localStorage`: بيعمل flash)؛ التفاصيل في `Playbooks/frontend/theming-dark-mode.md`
+- الـ token في `@theme inline` يشاور على متغير تاني (`--bg-primary`) بيتغير مع `data-theme`؛ متغير بيشاور على نفسه (`--color-bg-primary: var(--color-bg-primary)`) قيمته invalid
 
 ---
 

@@ -1,0 +1,103 @@
+{
+ "changed": [
+  "domains/billing/payment-reminders.md",
+  "domains/billing/customer-credit-balance.md",
+  "domains/billing/tax-inclusive-exclusive-pricing.md",
+  "domains/billing/multi-currency-billing.md",
+  "domains/billing/usage-invoices.md",
+  "domains/billing/quote-to-invoice.md",
+  "domains/billing/prepaid-credits.md",
+  "domains/billing/mrr-revenue-reports.md",
+  "domains/billing/price-changes-grandfathering.md",
+  "domains/payments-egypt/card-present-pos-terminals.md",
+  "domains/payments-egypt/method-fees-surcharges.md",
+  "domains/payments-egypt/three-ds-failures-retries.md",
+  "domains/payments-egypt/webhook-ordering-races.md",
+  "domains/payments-egypt/multi-gateway-routing.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/billing/price-changes-grandfathering.md",
+   "was": "MarkNoticeDelivered interpolated a JS Date in a raw sql template (threw in postgres-js; NotBefore never set, so no price change could ever apply)",
+   "now": "toISOString() with ::timestamptz; ran: NotBefore = 1 April 00:00 Cairo for a 1 March notice, 15 Mar old price, 15 Apr new"
+  },
+  {
+   "file": "domains/billing/quote-to-invoice.md",
+   "was": "IsLastPending true for the highest pending step, so invoicing the final 70% step before the deposit billed 100%; Version.NetMinor does not exist in quotes-approvals.md",
+   "now": "remainder only when it is the only pending step; accepted net = SubtotalMinor - DiscountMinor; new edge row; ran on PG"
+  },
+  {
+   "file": "domains/payments-egypt/webhook-ordering-races.md",
+   "was": "Paid allowed only from Pending/Failed/Expired: a late real success on a CreateFailed attempt (failover) was dropped as Stale",
+   "now": "CreateFailed added to Paid's sources in the Decision, ladder rule and code; InquirePayment applies payment then refund total"
+  },
+  {
+   "file": "domains/billing/payment-reminders.md",
+   "was": "digest enqueued per claim batch with a per-day DedupeKey: claims from a later batch after the digest was sent stayed Claimed forever; DueDate+Offset predicate could not use the DueDate index; unique key lacked TenantId",
+   "now": "EnqueueDigests after the claim loop from all Claimed rows (leftovers ride the next day); DueDate range per step; (TenantId, InvoiceId, StepNo, ForDueDate); pause row corrected to what the code does"
+  },
+  {
+   "file": "domains/payments-egypt/three-ds-failures-retries.md",
+   "was": "provider inquiry ran before the order ownership check (another customer's order id triggered a provider call); called non-existent RouteConnection",
+   "now": "order loaded by tenant+customer first (404 before any inquiry); OrderConnections(RouteCandidates(...)) with 409 NO_ROUTE_FOR_METHOD"
+  },
+  {
+   "file": "domains/payments-egypt/card-present-pos-terminals.md",
+   "was": "onConflictDoNothing missing the partial-index where (text claimed it), slip allowed on integrated terminals, pending tenders not counted against due, RRN forced to 12 digits, Decision said 'exactly the remaining amount' while code allowed split tenders",
+   "now": "where: Rrn IS NOT NULL, 409 TERMINAL_NOT_STANDALONE, Approved+Pending summed, RRN 12 alphanumerics (confirm with acquirer), Decision 'at most the remaining due'; cross-tenant 404 in the attacker row"
+  },
+  {
+   "file": "domains/billing/usage-invoices.md",
+   "was": "per-line insert contradicting the 100x row; Version.IncludedQuantity vs MeterPrices.IncludedUnits; no period dates; unique without TenantId",
+   "now": "AddUsageLines one multi-row insert per batch, IncludedUnits, PeriodStart/End stored, unique (TenantId, InvoiceId, Meter)"
+  },
+  {
+   "file": "domains/billing/prepaid-credits.md",
+   "was": "OccurredAt = Now per call breaks usage-metering's retry key when partitioned",
+   "now": "OccurredAt is the fact's own time; expiry compared with now() in SQL"
+  },
+  {
+   "file": "domains/payments-egypt/multi-gateway-routing.md",
+   "was": "no named source for candidates (other files referenced a missing function)",
+   "now": "RouteCandidates(TenantId) from the cached ProviderRoutes snapshot defined in text"
+  },
+  {
+   "file": "domains/billing/tax-inclusive-exclusive-pricing.md",
+   "was": "100x row said INSERT...SELECT while the job reprices in TS; unique keys without TenantId",
+   "now": "keyset batches computed in memory, one multi-row insert; TenantId in unique and index (also in multi-currency PlanPrices, mrr snapshots, method fee rates)"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private socket + bun 1.4.4, drizzle-orm 0.45.4 + postgres 3.4.7 in rv4-bill-pay",
+  "payment-reminders claim INSERT..SELECT DISTINCT ON..ON CONFLICT (catch-up window, rerun claims nothing, Cairo date)",
+  "customer-credit-balance ApplyCreditBalance: 2 parallel invoices on 50.00 balance, USD not applied, foreign tenant 404",
+  "tax-inclusive LineAmounts/RepriceForRate: 3.68/4.20/12.60/14.87/115.00/99.87",
+  "multi-currency FunctionalLines with accounting ToFunctional: 969.76, KWD 200.15",
+  "usage-invoices RateUsage (217,500 / 172,500 / 438,248 / range 409) and parallel AddUsageLines -> one line",
+  "quote-to-invoice InvoiceQuoteStep: 3 parallel calls one invoice, final-first billing, foreign 404",
+  "prepaid-credits ConsumeCredits: 100 parallel sends vs 50 credits -> 50 ok / 50 409, retry key, expired grant skipped",
+  "mrr MonthlyMrr + MrrMovements on seeded snapshots (opening + movements = closing)",
+  "price-changes MarkNoticeDelivered (threw before fix) and PriceForNewPeriod",
+  "card-present RecordStandaloneSlip with partial unique index (exceeds due, duplicate RRN, bad RRN, foreign tenant)",
+  "method-fees ComputeFee from fee-pricing-engine: 30.50 + 4.27, surcharge min/max 2.00/50.00",
+  "three-ds StartRetry with mocked gateway: double click same attempt, 6th attempt 429, foreign order 404 without inquiry",
+  "webhook-ordering MoveAttempt/ApplyRefundTotal: refund before paid retry then inquiry, stale failed, GREATEST, late success on CreateFailed",
+  "multi-gateway OrderConnections + CreateWithFailover with mocked gateways (refuse->B, timeout+found no failover, both refuse 503)",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "domains/payments-egypt/gateway-checkout.md: add attempt statuses CreateFailed (and Expired) and FailureCategory column to PaymentAttempts, and note that a verified Paid may move from CreateFailed (followup 67)",
+  "domains/payments-egypt/gateway-checkout.md: Order.Status 'PendingPayment' (also used by three-ds-failures-retries.md) does not exist in commerce/order-state-machine.md (followup 88)",
+  "domains/saas/usage-alerts-overages.md: keep MeterPrices (IncludedUnits, UnitPriceMinor per PerUnits) in step with usage-invoices.md, which adds Mode and Tiers on top",
+  "domains/billing/subscriptions.md: PlanPrices shape (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom) is defined only in billing files; subscriptions.md mentions it without columns"
+ ],
+ "owner": [
+  "Must consumer prices be shown VAT-inclusive (default on)?",
+  "Are card surcharges allowed under the acquirer contracts and consumer law (default off)?",
+  "Notice period for subscription price increases (default 30 days from delivery)?",
+  "VAT on deposit/advance invoices and on goodwill credit: separate share per invoice or 'less advance' line?",
+  "Which EGP fields and rate source the ETA requires on foreign-currency e-invoices?",
+  "May paid prepaid credits expire, and may late fees be charged on overdue invoices?"
+ ],
+ "routes": []
+}
