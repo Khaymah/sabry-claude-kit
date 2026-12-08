@@ -66,7 +66,7 @@ SWITCH_LABELS = {
     "lessons": "lessons from the owner's corrections",
     "long_task_plans": "checkbox plans for long tasks",
     "turn_anchor": "the basics (language, questions, permission, attribution) with every message",
-    "attribution_guard": "GitHub workflow that strips AI attribution from PRs",
+    "attribution_guard": "Claude Code attribution off in project settings",
 }
 
 

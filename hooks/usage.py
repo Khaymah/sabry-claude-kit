@@ -2,7 +2,8 @@
 """
 Token meter: where a session's tokens actually went, measured from the transcript.
 
-    usage.py record              SessionEnd hook: append this session's detailed record to
+    usage.py record              SessionEnd hook, only when `usage_meter` is on (off by
+                                 default): append this session's detailed record to
                                  <project>/.agents/sessions/usage.jsonl (local, ignored) and a
                                  numbers-only line to <project>/.agents/usage.jsonl (committed,
                                  so cloud sessions are not lost with their container)

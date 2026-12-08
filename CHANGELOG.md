@@ -10,6 +10,8 @@ Plans: `Plan/2026-12-03-kit-v3-cost-and-playbooks-plan.md` · `Plan/playbooks-v4
 - **One Stop block per turn.** `verify-reminder` and the playbook edge-case reminder are merged in `stop-reminders`; the edge-case reminder fires only when the turn wrote no test, and asks for three lines at most.
 - **Shorter agent descriptions** (250 characters each, 8.4K to 5.3K of fixed context); adapters regenerated.
 - `scan-secrets` treats bare `$VAR` references as placeholders. `verify-reminder` counts only the file a Bash command writes.
+- **The `no-ai-attribution` workflow is gone.** It failed to start on GitHub (`startup_failure`) and spent Actions minutes on every PR, issue and comment. `attribution-guard` no longer installs it and deletes the kit's copy (the file with the kit marker) from any GitHub repository the owner opens; a workflow the owner wrote is never touched. It still turns Claude Code's own attribution off in `.claude/settings.json`. The platform's line at the end of a cloud session's PR body is no longer removed automatically. `Templates/no-ai-attribution.yml` and the `--after` hook were removed.
+- **Session usage recording is off by default.** `usage.py record` no longer writes `.agents/usage.jsonl` and `.agents/sessions/usage.jsonl` at the end of every session unless `"usage_meter": true` is set. `/sabry-kit:kit-stats` still measures the running session with `--current`.
 
 ## 0.4.3 — 2026-12-01
 
