@@ -34,7 +34,9 @@
 
 - Every external system sits behind a port in `Core/Ports/` (or the module's own folder) with one adapter per provider under `Adapters/`.
 - Variant selection by registry keyed from `SystemSettings` (`Payments.ActiveProvider`), never by `if (provider === …)` scattered in services.
-- Adapters map provider errors and units to the port's contract at the boundary.
+- Adapters map provider errors and units to the port's contract at the boundary; they never put the provider's raw error body (which can echo card data or keys) in our errors or logs.
+- A registry keyed by a setting or by input is read with `Object.hasOwn` (or is a `Map`), so `"constructor"` never resolves to an inherited value.
+- Ports carry the tenant: a service function that loads tenant data takes `TenantId` and filters by it before any adapter is called.
 
 ### Advanced — adds
 
@@ -50,6 +52,8 @@
 | Two adapters cannot honour the same contract (one has refunds, one doesn't) | The port exposes the capability (`SupportsRefund`); callers check it, adapters don't throw "not implemented" |
 | Existing codebase uses classes and DI (NestJS, .NET) | Follow it; the rule of no single-implementation interfaces still applies to new code |
 | 100×: Twenty providers instead of two | The registry stays one map; adapters are imported lazily so boot time does not grow |
+| 100×: 200 payments/s through one port | The provider is resolved from the in-memory settings snapshot (no query per call); adapters reuse one HTTP client with keep-alive and a timeout (`quality/reliability/timeouts-retries.md`) |
+| Attacker: pays an order id of another tenant | `GetPayable(TenantId, OrderId)` finds nothing → `404`; no provider call |
 | Twice / parallel: The active provider setting changes while requests run | Each request resolves the provider once, at its start, from the settings snapshot |
 
 ## Example — Standard, Bun + Hono
@@ -59,23 +63,25 @@ export interface IChargeCard {
   Charge(Input: { AmountMinor: bigint; Currency: string; OrderId: string; IdempotencyKey: string }): Promise<{ ProviderRef: string }>
 }
 
-export const PaymentProviders: Record<string, IChargeCard> = {
-  Paymob: PaymobAdapter,
-  Stripe: StripeAdapter,
-}
+export const PaymentProviders = new Map<string, IChargeCard>([
+  ["Paymob", PaymobAdapter],
+  ["Stripe", StripeAdapter],
+])
 
 export function ActivePaymentProvider(): IChargeCard {
   const Name = GetSetting("Payments.ActiveProvider")
-  const Provider = PaymentProviders[Name]
+  const Provider = PaymentProviders.get(Name)
   if (!Provider) throw new AppError("PAYMENTS_PROVIDER_UNKNOWN", 500)
   return Provider
 }
 
-export async function PayOrder(OrderId: string, IdempotencyKey: string, Charge: IChargeCard = ActivePaymentProvider()) {
-  const Order = await OrdersService.GetPayable(OrderId)
+export async function PayOrder(TenantId: string, OrderId: string, IdempotencyKey: string, Charge: IChargeCard = ActivePaymentProvider()) {
+  const Order = await OrdersService.GetPayable(TenantId, OrderId)
   return Charge.Charge({ AmountMinor: Order.TotalMinor, Currency: Order.Currency, OrderId, IdempotencyKey })
 }
 ```
+
+`GetPayable` filters by tenant and payable status and throws `404` otherwise; the charge runs outside any database transaction.
 
 Other stacks: NestJS/.NET keep their DI container and register adapters under the port token; Laravel binds the port in a service provider.
 

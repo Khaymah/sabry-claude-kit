@@ -1,0 +1,307 @@
+{
+ "files": [
+  {
+   "path": "quality/testability/unit-tests-pure-logic.md",
+   "lines": 114,
+   "keywords": [
+    "unit test",
+    "pure function",
+    "table-driven tests",
+    "test.each",
+    "boundary values",
+    "pricing rules test",
+    "eligibility rules",
+    "exhaustive switch",
+    "test without database",
+    "يونت تست",
+    "اختبار الدوال",
+    "اختبار قواعد التسعير"
+   ],
+   "situation": "Unit testing pricing, eligibility or parsing rules without the database; table-driven cases and boundaries"
+  },
+  {
+   "path": "quality/testability/mocking-providers.md",
+   "lines": 121,
+   "keywords": [
+    "mock payment gateway",
+    "fake provider",
+    "stub server",
+    "msw",
+    "test doubles",
+    "no network in tests",
+    "provider timeout test",
+    "mock paymob",
+    "sandbox in ci",
+    "موك للبوابه",
+    "تزييف مزود الدفع",
+    "اختبار بدون انترنت"
+   ],
+   "situation": "Faking Paymob, SMS, email or courier APIs in tests; stub servers, timeouts and failure modes, no real network"
+  },
+  {
+   "path": "quality/testability/golden-snapshot-tests.md",
+   "lines": 114,
+   "keywords": [
+    "snapshot test",
+    "golden file",
+    "approval test",
+    "toMatchSnapshot",
+    "invoice snapshot",
+    "update snapshots",
+    "eta json snapshot",
+    "export output test",
+    "سناب شوت تست",
+    "مقارنه الفاتوره",
+    "اختبار شكل الفاتوره"
+   ],
+   "situation": "Checking a whole generated invoice, e-invoice JSON, export or template against a reviewed golden file"
+  },
+  {
+   "path": "quality/testability/property-based-tests.md",
+   "lines": 111,
+   "keywords": [
+    "property-based testing",
+    "fast-check",
+    "fuzzing",
+    "generated inputs",
+    "counterexample",
+    "invariant test",
+    "model-based test",
+    "shrinking",
+    "اختبار بمدخلات عشوائيه",
+    "فز تست",
+    "اختبار الخصائص"
+   ],
+   "situation": "Testing laws that must hold for every input: allocations sum, parsers never crash, normalisers idempotent (fast-check)"
+  },
+  {
+   "path": "quality/testability/clock-time-tests.md",
+   "lines": 107,
+   "keywords": [
+    "fake clock",
+    "freeze time",
+    "setSystemTime",
+    "useFakeTimers",
+    "test at midnight",
+    "dst test",
+    "expiry test",
+    "timezone test",
+    "page.clock",
+    "اختبار الوقت",
+    "تجميد الوقت",
+    "التوقيت الصيفي",
+    "منتصف الليل"
+   ],
+   "situation": "Tests for expiry, today, daily reports and schedules: frozen clocks, Cairo midnight and DST days"
+  },
+  {
+   "path": "quality/testability/flaky-tests.md",
+   "lines": 103,
+   "keywords": [
+    "flaky test",
+    "intermittent failure",
+    "test passes locally fails in ci",
+    "quarantine test",
+    "retry failed tests",
+    "rerun-each",
+    "random test failure",
+    "order dependent tests",
+    "تست بيفشل احيانا",
+    "تست مش ثابت",
+    "الاختبار بيقع عشوائي"
+   ],
+   "situation": "Tests that fail randomly or only in CI; retries, quarantine with an owner, finding the cause"
+  },
+  {
+   "path": "quality/testability/auth-matrix-tests.md",
+   "lines": 118,
+   "keywords": [
+    "permission matrix test",
+    "role access test",
+    "authorization tests",
+    "route protection test",
+    "401 403 tests",
+    "cashier cannot refund",
+    "rbac test",
+    "missing role check",
+    "اختبار الصلاحيات",
+    "مصفوفه الصلاحيات",
+    "الكاشير ميقدرش"
+   ],
+   "situation": "Proving which roles can call which endpoint; every route in a role matrix test, denied writes change nothing"
+  },
+  {
+   "path": "quality/testability/tenant-isolation-tests.md",
+   "lines": 111,
+   "keywords": [
+    "tenant isolation test",
+    "cross-tenant test",
+    "data leak between tenants",
+    "idor test",
+    "multi-tenant security test",
+    "rls test",
+    "another company sees data",
+    "404 for other tenant",
+    "عزل بيانات العملاء",
+    "عميل شاف بيانات عميل تاني",
+    "اختبار التينانت"
+   ],
+   "situation": "Proving tenant A can never see or change tenant B's data: generated sweep over routes, lists, exports, jobs"
+  },
+  {
+   "path": "quality/testability/migration-tests.md",
+   "lines": 115,
+   "keywords": [
+    "migration test",
+    "test migration on real data",
+    "schema drift",
+    "drizzle-kit check",
+    "squawk",
+    "upgrade path test",
+    "migration failed in production",
+    "old code new schema",
+    "اختبار المايجريشن",
+    "المايجريشن وقع",
+    "تجربه الهجره على الداتا"
+   ],
+   "situation": "Testing a schema migration before production: old rows, drift, lint, old release on new schema, rehearsal"
+  },
+  {
+   "path": "quality/testability/component-tests-frontend.md",
+   "lines": 120,
+   "keywords": [
+    "component test",
+    "react testing library",
+    "vitest",
+    "user-event",
+    "msw component test",
+    "test loading error states",
+    "form test frontend",
+    "jsdom",
+    "اختبار الكومبوننت",
+    "تست الواجهه",
+    "اختبار الفورم"
+   ],
+   "situation": "Testing React/Next.js components and forms: four states, server validation errors, double submit, RTL"
+  },
+  {
+   "path": "quality/testability/visual-regression.md",
+   "lines": 103,
+   "keywords": [
+    "visual regression",
+    "screenshot test",
+    "toHaveScreenshot",
+    "pixel diff",
+    "rtl layout broke",
+    "baseline screenshots",
+    "print layout test",
+    "chromatic",
+    "اختبار شكل الصفحه",
+    "مقارنه سكرين شوت",
+    "التصميم باظ"
+   ],
+   "situation": "Catching layout and RTL breakage with screenshot comparison of key screens and printed invoices"
+  },
+  {
+   "path": "quality/testability/accessibility-tests.md",
+   "lines": 110,
+   "keywords": [
+    "accessibility testing",
+    "axe",
+    "axe-core playwright",
+    "wcag test",
+    "keyboard navigation test",
+    "focus trap test",
+    "screen reader test",
+    "a11y ci",
+    "jsx-a11y",
+    "اختبار اتاحه",
+    "سهوله الوصول",
+    "قارئ الشاشه"
+   ],
+   "situation": "Proving WCAG for a screen: axe scans per state and locale, keyboard journeys, screen-reader pass"
+  },
+  {
+   "path": "quality/testability/money-rounding-tests.md",
+   "lines": 108,
+   "keywords": [
+    "rounding test",
+    "money tests",
+    "vat rounding test",
+    "off by one piastre",
+    "half-up test",
+    "refund total test",
+    "provider amount mismatch",
+    "allocation test",
+    "اختبار التقريب",
+    "فرق قرش",
+    "اختبار حساب الضريبه",
+    "الفاتوره مش مظبوطه"
+   ],
+   "situation": "Testing money math: rounding rule, VAT per line, splits, refunds and provider amounts with exact expected values"
+  },
+  {
+   "path": "quality/testability/webhook-replay-tests.md",
+   "lines": 112,
+   "keywords": [
+    "webhook test",
+    "replay webhook",
+    "duplicate webhook",
+    "webhook sent twice",
+    "out of order webhook",
+    "forged callback test",
+    "reprocess webhooks",
+    "webhook signature test",
+    "اختبار الويب هوك",
+    "الكول باك اتبعت مرتين",
+    "اعاده تشغيل الويب هوك"
+   ],
+   "situation": "Testing payment and courier callbacks: duplicates, parallel deliveries, tampered, stale, out of order, replays"
+  },
+  {
+   "path": "quality/testability/smoke-tests-post-deploy.md",
+   "lines": 105,
+   "keywords": [
+    "smoke test",
+    "post-deploy check",
+    "test after deploy",
+    "release gate",
+    "deploy verification",
+    "synthetic tenant smoke",
+    "rollback on smoke failure",
+    "missing env var after deploy",
+    "اختبار بعد النشر",
+    "الموقع وقع بعد الديبلوي",
+    "تشييك بعد الرفع"
+   ],
+   "situation": "Checking the new release right after deploy, before and after switching traffic, with automatic switch back"
+  },
+  {
+   "path": "quality/testability/uat-checklists.md",
+   "lines": 91,
+   "keywords": [
+    "uat",
+    "user acceptance testing",
+    "client acceptance",
+    "uat checklist",
+    "sign-off",
+    "acceptance criteria",
+    "client testing before go-live",
+    "change request vs bug",
+    "اختبار قبول",
+    "تسليم للعميل",
+    "العميل يجرب قبل الاطلاق",
+    "توقيع الاستلام"
+   ],
+   "situation": "Client testing before go-live: scenarios from scope, severity rules, change requests and a signed acceptance"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Bun test APIs used conservatively (path filters, --rerun-each, setSystemTime, preload); Bun fake timers deliberately not relied on",
+  "Cairo DST dates in clock-time-tests (2026-04-24 23h, 2026-10-29 25h) follow tzdata rules since 2023; Verify asks to confirm with zdump",
+  "Smoke version step assumes /ready returns the release SHA to an operator token; health-checks.md does not define that, so the file says to use the project's internal version route otherwise",
+  "Drizzle migrator wraps pending migrations in a transaction, which conflicts with CONCURRENTLY; migration-tests links migrations.md rather than solving it",
+  "New mechanical traps (e.g. Number() on amounts in tests, missing matrix row) were not added to quality/TRAPS.md because existing files must not be edited"
+ ]
+}

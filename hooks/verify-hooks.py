@@ -188,8 +188,8 @@ def test_registration():
     check("enforce-commit-style مسجَّل (PreToolUse)", "enforce-commit-style" in blob)
     check("enforce-comment-discipline مسجَّل (PreToolUse)", "enforce-comment-discipline" in blob)
     check("enforce-commit-style على أدوات GitHub/GitLab في الـ MCP", "mcp__.*(github" in blob)
-    check("attribution-guard مسجَّل (SessionStart + PostToolUse)",
-          blob.count("attribution-guard.py") >= 2 and "--after" in blob)
+    check("attribution-guard مسجَّل (SessionStart)",
+          blob.count("attribution-guard.py") == 1 and "--after" not in blob)
     check("inject-rules --late مسجَّل (UserPromptSubmit)", " --late" in blob)
     check("code-review-graph update مسجَّل (PostToolUse)", "code-review-graph update" in blob)
     check("team-review-reminder مسجَّل (Stop)", "team-review-reminder" in blob)

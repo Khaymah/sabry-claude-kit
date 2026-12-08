@@ -1,0 +1,128 @@
+{
+ "changed": [
+  "domains/saas/signup-fraud-abuse.md",
+  "domains/saas/custom-domains-ssl.md",
+  "domains/saas/customer-facing-audit-log.md",
+  "domains/saas/customer-api-webhooks.md",
+  "domains/saas/billing-portal.md",
+  "domains/saas/usage-alerts-overages.md",
+  "domains/saas/enterprise-sso-scim.md",
+  "domains/saas/sandbox-test-mode.md",
+  "domains/saas/onboarding-import-wizards.md",
+  "domains/saas/health-scores.md",
+  "domains/saas/in-app-announcements.md",
+  "domains/saas/reseller-partner-hierarchies.md",
+  "domains/saas/branches-sub-accounts.md",
+  "domains/saas/plan-region-migration.md",
+  "domains/saas/support-access-consent.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/saas/customer-facing-audit-log.md",
+   "was": "keyset cursor carried CreatedAt as a JS Date; microseconds dropped, rows sharing now() skipped (test: page 2 returned 0 of 12)",
+   "now": "cursor keeps the timestamp as PostgreSQL text, row comparison (CreatedAt, Id) < ($1::timestamptz, $2::uuid); 12 of 12 returned"
+  },
+  {
+   "file": "domains/saas/customer-facing-audit-log.md",
+   "was": "export deduped by a permanent outbox DedupeKey on tenant+filter hash (blocks that export forever); 'via sign-in as Mona' not produced by code",
+   "now": "partial unique (TenantId, FilterHash) on queued/running exports; second Users alias join returns ViaSignInAs name"
+  },
+  {
+   "file": "domains/saas/usage-alerts-overages.md",
+   "was": "TakeMetered assumed the TenantUsage period row exists: every new month started with 402 SPEND_CAP_REACHED; EnqueueMany given Topic/AggregateId/Payload; CapMinor 0 fired 4 alerts at once",
+   "now": "insert ... on conflict do nothing first (as quotas-soft-limits), TJob shape {Name, Data, DedupeKey}, cap marks only when CapMinor > 0, CapUnits in bigint"
+  },
+  {
+   "file": "domains/saas/plan-region-migration.md",
+   "was": "JS Date interpolated in raw sql (postgres driver throws, confirmed); a price-locked subscription was marked 'skipped' forever; unique (MigrationId, TenantId)",
+   "now": "lte() with mapped Date, price lock checked first and item left 'notified'; unique (TenantId, MigrationId); invoice key carries TenantId"
+  },
+  {
+   "file": "domains/saas/custom-domains-ssl.md",
+   "was": "verified update and activation enqueue in separate transactions; Enqueue called with a non-existent object signature; IsUniqueViolation undefined; failed transition never enqueued Domain.Remove",
+   "now": "update + EnqueueMany in one transaction; IsUniqueViolation reads err.cause.code then err.code; RecheckBatch enqueues Domain.Remove; 422 DOMAIN_RESERVED -> 400 VALIDATION_FAILED reserved"
+  },
+  {
+   "file": "domains/saas/enterprise-sso-scim.md",
+   "was": "bumped Memberships.Version (multi-org-membership-switching uses Users.PermissionsVersion and 401 TENANT_ACCESS_ENDED); unique keys without TenantId; audit row had no ActorType",
+   "now": "bumps Users.PermissionsVersion, unique (TenantId, ConnectionId, ExternalId/UserId), ActorType System"
+  },
+  {
+   "file": "domains/saas/customer-api-webhooks.md",
+   "was": "'one endpoint, one unit taken' with no create code; branch ScopeIds in edge row but not in schema or fan-out query",
+   "now": "CreateEndpoint (insert first, on conflict return existing, TakeUnit after) and ScopeIds filter in EndpointsFor; ran double-click and limit tests"
+  },
+  {
+   "file": "domains/saas/billing-portal.md",
+   "was": "Enqueue with wrong signature; audit without ActorId; Subscriptions.Version/PendingPlanVersionId used but not defined in subscriptions.md",
+   "now": "EnqueueMany TJob, ActorId set, columns declared as added by this page"
+  },
+  {
+   "file": "domains/saas/onboarding-import-wizards.md",
+   "was": "TakeUnit with the whole batch (TakeUnit caps 10,000; 200k rows impossible) and counted updated rows; counter raised to highest+1 (DocumentCounters.Last is the last used); Validating->Applying guard",
+   "now": "preview compares new rows with Limit-Used, apply takes units per chunk of new rows; Last = GREATEST(Last, highest); Previewed->Applying 409 IMPORT_ALREADY_STARTED; duplicate ExternalId row"
+  },
+  {
+   "file": "domains/saas/sandbox-test-mode.md",
+   "was": "onConflictDoNothing() with no target: a slug clash returned undefined.Id",
+   "now": "target LiveTenantId where Kind='sandbox'"
+  },
+  {
+   "file": "domains/saas/in-app-announcements.md",
+   "was": "receipts PK (UserId, MessageId) without TenantId; cap count index missing; [] vs object return",
+   "now": "PK (TenantId, UserId, MessageId), index (UserId, SeenAt), ordered cache load, consistent return"
+  },
+  {
+   "file": "domains/saas/reseller-partner-hierarchies.md",
+   "was": "subtree listing claimed keyset pages but had no cursor",
+   "now": "After cursor bounded inside the subtree, ORDER BY Path COLLATE C; index range confirmed by EXPLAIN"
+  },
+  {
+   "file": "domains/saas/signup-fraud-abuse.md",
+   "was": "claim rows unsorted (deadlock between signups sharing two identifiers); global PK unexplained against the TenantId rule",
+   "now": "rows sorted by Kind:KeyHash; note that FreeTierClaims is a deliberate platform table"
+  },
+  {
+   "file": "domains/saas/health-scores.md",
+   "was": "Adoption uncapped; 'no baseline' note not produced",
+   "now": "LEAST(1, ...) and NoBaseline in Components"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private cluster (port 55491) + bun 1.4.4, drizzle-orm 0.45.4, postgres-js, hono 4.13: custom-domains VerifyClaim parallel race + RecheckBatch 3 misses + cause.code",
+  "signup ClaimFreeTier 10 parallel signups + CanonicalEmail",
+  "audit ListTenantAudit masking, staff label, keyset (bug found and fixed)",
+  "webhook CreateEndpoint double click + plan limit + ScopeIds fan-out",
+  "billing ConfirmPlanChange 4 parallel (ok, 3x QUOTE_EXPIRED)",
+  "usage TakeMetered 40 parallel sends, cap 3000, 4 alerts once; CapUnits/OverageMinor edge figures (2000, 3333)",
+  "SCIM ScimSetActive vs IssueSsoSession race, NO_SEATS rollback, cross-tenant 404",
+  "sandbox GetOrCreateSandbox x3 parallel",
+  "import ApplyCustomerChunk 1000 rows + corrected file",
+  "health INSERT..SELECT scores (67, 75) and rerun upsert",
+  "partner subtree keyset over 20k tenants + EXPLAIN index range",
+  "branch close vs invoice race both orders",
+  "plan migration ApplyAtRenewal applied/skipped/locked + raw Date trap",
+  "support ApproveRequest parallel + ActiveGrant + revoke",
+  "ResolveEntitlements pure merge (13, 50, unlimited, canceled product)",
+  "Hono C.header Retry-After survives onError",
+  "python3 -m unittest hooks/test_playbook_route.py OK"
+ ],
+ "outside": [
+  "backend/data/audit-log.md: AuditLogs has no OnBehalfOf or Reason columns, yet its own edge row and customer-facing-audit-log/support-access-consent/branches/reseller pass Reason; add both",
+  "backend/data/audit-log.md vs domains/saas/admin-console.md: staff ActorType Admin vs staff, pick one",
+  "domains/billing/subscriptions.md: add Version and PendingPlanVersionId (billing-portal), PlanVersionId and PriceLockedUntil (plan-region-migration)",
+  "backend/auth/api-keys.md: ApiKeys.PrincipalId missing from schema (service-accounts, enterprise-sso-scim)",
+  "domains/saas/white-label.md line 26/55: plain unique Host should be the partial unique on verified/active plus (TenantId, Host) from custom-domains-ssl",
+  "backend/auth/sso-saml-oidc.md: 409 SEATS_EXHAUSTED vs NO_SEATS in seats-licensing",
+  "backend/api/error-format.md: add SPEND_CAP_REACHED 402, QUOTE_EXPIRED 409, PAYMENT_METHOD_REQUIRED 409, ADDON_REQUIRES_PLAN 409, BRANCH_NOT_EMPTY 409, OWNER_NOT_SCIM_MANAGED 409, TENANT_INACTIVE 403, SUPPORT_ACCESS_REQUIRED 403, SEND_LIMIT_NEW_ACCOUNT 429",
+  "backend/reliability/background-jobs.md: Enqueue has no DedupeKey parameter, so writers keep inventing Enqueue(Tx, TenantId, {..., DedupeKey}); consider an optional DedupeKey or a TRAPS row",
+  "quality/TRAPS.md candidates: JS Date in keyset cursor drops microseconds; LIKE $1 || '%' seq scan vs COLLATE C range"
+ ],
+ "owner": [
+  "Notice period before moving existing clients to new prices (default 30 days) - lawyer and contracts",
+  "Tax registration number format and whether it is required on B2B invoices - accountant",
+  "Whether emergency support access may skip notifying the tenant under a legal order - lawyer",
+  "Show staff names to customers in the audit log or keep 'Support' only"
+ ],
+ "routes": []
+}

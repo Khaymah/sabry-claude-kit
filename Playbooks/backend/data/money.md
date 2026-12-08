@@ -25,7 +25,7 @@ A project at Minimum that takes real payments uses Standard here.
 
 ### Standard — adds
 
-- Minor-unit exponent from a table, not an assumption: `EGP`/`USD`/`SAR` = 2, `JPY` = 0, `KWD`/`BHD`/`OMR` = 3.
+- Minor-unit exponent from a table, not an assumption: `EGP`/`USD`/`SAR`/`AED`/`QAR` = 2, `JPY` = 0, `KWD`/`BHD`/`OMR` = 3.
 - Percentages are basis points (`1500` = 15%) unless the project stores them otherwise. One rounding rule, named in the code: the owner's rule when stated ("floor", "leftover on the last part"), else half-up per line, then sum lines. Compute with integers only (`Amount * Percent / 100` floored), never `Amount * 0.43`.
 - The order stores `SubtotalMinor`, `DiscountMinor`, `TaxMinor`, `TotalMinor`, with a `CHECK` that they add up.
 - Splits (installments, partial refunds) allocate the remainder so parts sum exactly to the total, on the part the owner named (default: the last).
@@ -45,6 +45,7 @@ A project at Minimum that takes real payments uses Standard here.
 |---|---|
 | Input `"1,000.50"`, `"١٥٠"` (Arabic-Indic digits), `"١٥٠٫٥٠"` (Arabic decimal `٫`, thousands `٬`), `" 150 "` | Normalised at the edge (digits mapped, separators per locale, trimmed); anything else is a 400 |
 | More decimals than the currency allows (`"10.999"` EGP) | 400, never silently rounded |
+| `"99999999999999999999"` or a 10,000-digit string | `400 VALIDATION_FAILED` (`Code: "invalid_amount"`): at most 15 integer digits, so the value always fits `bigint` (no database overflow surfacing as `500`) |
 | Discount larger than the subtotal | Discount is clamped to the subtotal; total never goes below zero |
 | 100% coupon, total zero | Order is paid without calling the provider (most reject zero) |
 | Tax-inclusive prices (VAT already in the shelf price) | `Tax = Total × Rate ÷ (1 + Rate)`, rounded once; subtotal = total − tax |
@@ -59,22 +60,31 @@ A project at Minimum that takes real payments uses Standard here.
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export const CURRENCY_EXPONENT: Record<string, number> = { EGP: 2, USD: 2, SAR: 2, AED: 2, EUR: 2, JPY: 0, KWD: 3, BHD: 3, OMR: 3 }
+export const CURRENCY_EXPONENT: Record<string, number> = { EGP: 2, USD: 2, SAR: 2, AED: 2, QAR: 2, EUR: 2, JPY: 0, KWD: 3, BHD: 3, OMR: 3 }
 
 const ARABIC_DIGITS = /[٠-٩]/g
 
-export function ToMinor(Input: string, Currency: string): bigint {
+export function ToMinor(Input: string, Currency: string, Field = "Amount"): bigint {
   const Exp = CURRENCY_EXPONENT[Currency]
   if (Exp === undefined) throw new AppError("MONEY_CURRENCY_UNSUPPORTED", 400)
   const Clean = Input.trim().replace(ARABIC_DIGITS, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/٫/g, ".").replace(/[,٬]/g, "")
-  const Match = /^(\d+)(?:\.(\d+))?$/.exec(Clean)
-  if (!Match || (Match[2]?.length ?? 0) > Exp) throw new AppError("MONEY_INVALID_AMOUNT", 400)
+  const Match = /^(\d{1,15})(?:\.(\d{1,3}))?$/.exec(Clean)
+  if (!Match || (Match[2]?.length ?? 0) > Exp) throw new AppError("VALIDATION_FAILED", 400, [{ Field, Code: "invalid_amount", Params: { MaxDecimals: Exp } }])
   return BigInt(Match[1] + (Match[2] ?? "").padEnd(Exp, "0"))
+}
+
+export function MinorToDecimalString(Minor: bigint, Currency: string) {
+  const Exp = CURRENCY_EXPONENT[Currency]
+  if (Exp === undefined) throw new AppError("MONEY_CURRENCY_UNSUPPORTED", 400)
+  const Digits = (Minor < 0n ? -Minor : Minor).toString().padStart(Exp + 1, "0")
+  const Body = Exp === 0 ? Digits : `${Digits.slice(0, -Exp)}.${Digits.slice(-Exp)}`
+  return Minor < 0n ? `-${Body}` : Body
 }
 
 export const ApplyBasisPoints = (Amount: bigint, Bps: bigint) => (Amount * Bps + 5_000n) / 10_000n
 
 export function Allocate(Total: bigint, Parts: number): bigint[] {
+  if (!Number.isInteger(Parts) || Parts < 1 || Parts > 1_000) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "Parts", Code: "out_of_range", Params: { Min: 1, Max: 1_000 } }])
   const Base = Total / BigInt(Parts)
   const Rest = Number(Total - Base * BigInt(Parts))
   return Array.from({ length: Parts }, (_, I) => Base + (I >= Parts - Rest ? 1n : 0n))
@@ -93,7 +103,7 @@ export const Orders = pgTable("Orders", {
 ])
 ```
 
-The `,` removal assumes `.` as the decimal separator; a locale that writes `1.000,50` needs the separator from the user's locale, not a guess.
+`MinorToDecimalString` is the one formatter back to a decimal string (`125050n` EGP → `"1250.50"`) for providers, files and feeds that want major units; never `Number(Minor) / 100`. The `,` removal assumes `.` as the decimal separator; a locale that writes `1.000,50` needs the separator from the user's locale, not a guess.
 
 Other stacks: `numeric(19,4)` is acceptable where the codebase already uses it, with a decimal library (`decimal.js`, Python `Decimal`, C# `decimal`), never native floats. Stripe and Paymob take minor units: pass the stored integer as is.
 

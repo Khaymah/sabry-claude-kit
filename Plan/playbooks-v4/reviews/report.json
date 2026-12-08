@@ -1,0 +1,107 @@
+{
+ "changed": [
+  "backend/reporting/event-tracking.md",
+  "backend/reporting/funnels.md",
+  "backend/reporting/pivot-tables.md",
+  "backend/reporting/drill-down.md",
+  "backend/reporting/report-snapshots.md",
+  "backend/reporting/embedded-analytics.md",
+  "backend/reporting/kpi-catalog.md",
+  "backend/reporting/time-series-rollups.md",
+  "backend/reporting/data-quality-checks.md",
+  "backend/reporting/etl-pipelines.md",
+  "backend/reporting/change-data-capture.md",
+  "backend/reporting/period-comparisons.md",
+  "backend/reporting/metric-anomaly-alerts.md"
+ ],
+ "fixes": [
+  {
+   "file": "backend/reporting/change-data-capture.md",
+   "was": "deletes hard-DELETE rows with an LSN guard, claimed a replayed older insert is guarded",
+   "now": "deletes become tombstones (DeletedAtSource, LSN stored, purged after 7 days); upsert resets the flag; verified create→delete→replayed create stays deleted"
+  },
+  {
+   "file": "backend/reporting/time-series-rollups.md",
+   "was": "JS Date interpolated as ${BucketStart}::timestamptz (driver throws); 100x row 5,000 pts/s contradicted Advanced level",
+   "now": "toISOString() with ::timestamptz; 100x = 500 pts/s, Advanced past a few thousand/s"
+  },
+  {
+   "file": "backend/reporting/period-comparisons.md",
+   "was": "${Now}::timestamptz with a JS Date (driver throws); 31 March row said base is whole February",
+   "now": "NowIso; row states base ends 28/29 Feb at the same local time, matching code"
+  },
+  {
+   "file": "backend/reporting/metric-anomaly-alerts.md",
+   "was": "${Bucket}::timestamptz with a JS Date; CTE named Tenants shadowing the table",
+   "now": "ISO string; CTE renamed Active; run on PG16 across Cairo DST start"
+  },
+  {
+   "file": "backend/reporting/etl-pipelines.md",
+   "was": "watermark update guarded by lt() only, so a NULL first watermark never advanced; bigint TotalMinor into JSON.stringify",
+   "now": "or(isNull, lt); amounts sent as strings; PipelineState carries TenantId; rule says watermark moves after last chunk commits"
+  },
+  {
+   "file": "backend/reporting/drill-down.md",
+   "was": "malformed cursor = 400 VALIDATION_FAILED; old NULL PaidAt rows 'appear' via fallback though keyset excludes them; ms vs µs cursor not addressed",
+   "now": "400 INVALID_CURSOR per pagination.md; NULL PaidAt excluded/backfilled; timestamptz(3) note; 'Other' excludes no-branch rows"
+  },
+  {
+   "file": "backend/reporting/pivot-tables.md",
+   "was": "prose claimed From<=To/366-day check not in schema; parallel row promised caching the code lacked; row used IsSubtotal flag",
+   "now": "refine added; CachedPivot (lru promise cache, single-flight, 60 s); row uses BranchTotal"
+  },
+  {
+   "file": "backend/reporting/report-snapshots.md",
+   "was": "Scope.AllBranches (not the TScope shape)",
+   "now": "Scope.All / Scope.BranchIds from scoped-access.md, ids sorted"
+  },
+  {
+   "file": "backend/reporting/event-tracking.md",
+   "was": "RateLimit('Events', 20) (wrong signature); 100x row 2,000/s while saying >1,000/s needs Advanced; IsInternal never written though funnels filter on it",
+   "now": "RateLimit(Name, KeyOf) per IP and tenant; 100x = 200/s avg, 2,000 peaks; IsInternal inserted"
+  },
+  {
+   "file": "backend/reporting/embedded-analytics.md",
+   "was": "RateLimit('EmbedMint', 30); Metabase `= ANY({{branch_ids}})`",
+   "now": "RateLimit keyed by UserId; field filters, Metabase payload marked 'check your version'"
+  },
+  {
+   "file": "backend/reporting/data-quality-checks.md",
+   "was": "insert of results with an empty array throws",
+   "now": "guarded; EXPLAIN-verified per-tenant index range"
+  },
+  {
+   "file": "backend/reporting/kpi-catalog.md",
+   "was": "Neutral direction got on-track colours",
+   "now": "Neutral returns Status Neutral"
+  },
+  {
+   "file": "backend/reporting/funnels.md",
+   "was": "100x row named only the Events index",
+   "now": "adds Orders (TenantId, PaidAt)"
+  }
+ ],
+ "ran": [
+  "PG16 private server: event ingest CTE (dedupe within batch + 2 parallel retries -> 1 row)",
+  "funnel RecomputeFunnelDay via drizzle, two parallel runs, Cairo day boundary",
+  "pivot ROLLUP x CUBE via drizzle subquery (distinct grand total, Cairo month)",
+  "time-series rollup + gap-filled daily series; Date-param failure reproduced; zdump Cairo 2026-10-29 25h",
+  "data-quality reconciliation query + EXPLAIN",
+  "ETL upsert with version guard and DISTINCT ON; JSON.stringify(bigint) throws",
+  "CDC apply with tombstones and replay",
+  "period-comparison base-end expression on 2026-04-24 DST",
+  "aging buckets query",
+  "fiscal generator 10x6 concurrent inserts with exclusion constraint + ON CONFLICT",
+  "anomaly baseline query across DST",
+  "Not run: report-snapshots build (needs Report.Query), drill-down, embedded-analytics (no Metabase), kpi-catalog TS (logic checked by hand)"
+ ],
+ "outside": [
+  "quality/performance/write-heavy-ingest.md: RateLimit('Pings', 0.2, 10) does not match RateLimit(Name, KeyOf, FailClosed) in backend/reliability/rate-limit.md",
+  "quality/TRAPS.md: add 'parameterised expression repeated in SELECT and GROUP BY' (pivot-tables uses a subquery)",
+  "backend/reporting/dashboards-kpis.md: DailySales has RefundsMinor but RecomputeDailySales never fills it (fiscal-calendars sums SalesMinor - RefundsMinor)"
+ ],
+ "owner": [
+  "fiscal-calendars: each tenant's fiscal year end and default week start (Saturday vs Sunday) to confirm with the accountant/owner"
+ ],
+ "routes": []
+}

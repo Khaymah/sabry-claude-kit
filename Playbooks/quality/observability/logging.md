@@ -19,8 +19,10 @@
 - One logger module (`Config/Logger.ts`); no `console.log` in server code.
 - JSON lines with `level`, `time`, `msg` and fields; the message is a stable sentence (`"order paid"`), values go in fields (`{ OrderId, AmountMinor }`), never interpolated into `msg`.
 - Levels: `error` = someone must act; `warn` = unexpected but handled; `info` = business events and lifecycle (start, stop, job done); `debug` = off in production.
-- Every caught error that is not rethrown is logged once with `err` (stack included) and the ids needed to find the case. Rethrown errors are logged by the error handler only, never at each layer.
-- Redact by config, not by memory: `password`, `token`, `authorization`, `cookie`, `secret`, `apiKey`, card numbers, full request bodies of auth routes.
+- Every caught error that is not rethrown is logged once through `ErrFields(Err)` (stack included) with the ids needed to find the case. Rethrown errors are logged by the error handler only, never at each layer.
+- A database error is never logged as `err`: Drizzle's `DrizzleQueryError` carries the SQL and every bound parameter in `message`, `stack`, `query` and `params`, and the driver's `detail` echoes the duplicate value. `ErrFields` logs `{ Db: { Code, Table, Constraint } }` for it (`DbErrorFields`, `quality/maintainability/error-messages.md`).
+- Redact by config, not by memory: `password`, `token`, `authorization`, `cookie`, `secret`, `apiKey`, `otp`, national id, card numbers, full request bodies of auth routes. pino's `*` matches exactly one level, so list each depth the project logs (`Password`, `*.Password`, `*.*.Password`) and never log whole request bodies; a test logs a nested sample and asserts the censor.
+- User input goes in fields, never in `msg`: JSON encoding escapes newlines, so a username containing `\n{"level":50}` cannot forge a log line.
 
 ### Standard — adds
 
@@ -40,36 +42,44 @@
 
 | Case | Expected behaviour |
 |---|---|
+| Unique violation on sign-up surfaces as a `DrizzleQueryError` | The line has `Db: { Code: "23505", Table: "Users", Constraint: "Users_Email_key" }`; no SQL, email or `detail` text |
 | Error object from a library with circular references or huge payloads | Logged through pino's `err` serializer; provider responses truncated to a size limit |
 | Error thrown inside a background job | Logged by the job runner with `JobId`, job name and attempt number |
 | Validation failures (400s) | `info` or not at all; they are the client's mistake, not an alert |
 | Expected business outcomes (card declined) | `info` with the reason code, not `error` |
 | A log line would include a whole user or order object | Log ids and the 2–3 fields that matter |
 | Logging inside a hot loop | Aggregate: one line with counts after the loop |
-| 100×: Traffic 100× higher | 2xx access lines sampled, errors and warnings always kept; retention by size and days |
+| 100×: Traffic 100× higher (2,000 requests/s) | pino writes asynchronously to stdout (`pino.destination({ sync: false })` or the platform's collector); 2xx access lines sampled (default 10%), errors and warnings always kept; retention by size and days; no `JSON.stringify` of large objects on the request path |
+| Attacker: sends `Authorization`, `?token=` or a nested `{ "User": { "Password": … } }` body that ends in an error | Header and nested keys redacted; the access line has the route pattern, not the query string |
 | Twice / parallel: Concurrent requests write at the same time | Every line carries `RequestId`; no multi-line messages, so lines never interleave into one another |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
 import pino from "pino"
+import { DrizzleQueryError } from "drizzle-orm"
+import { routePath } from "hono/route"
 import { version as AppVersion } from "../../package.json"
+
+const RedactKeys = ["password", "Password", "PasswordHash", "token", "Token", "RefreshToken", "authorization", "cookie", "ApiKey", "Secret", "Otp", "NationalId", "CardNumber"]
 
 export const Logger = pino({
   level: "info",
   base: { Service: "api", Version: AppVersion },
   redact: {
-    paths: ["*.password", "*.Password", "*.token", "*.Token", "*.authorization", "*.cookie", "*.ApiKey", "*.Secret", "req.headers.authorization", "req.headers.cookie"],
+    paths: RedactKeys.flatMap((K) => [K, `*.${K}`, `*.*.${K}`]).concat(["req.headers.authorization", "req.headers.cookie"]),
     censor: "[redacted]",
   },
   serializers: { err: pino.stdSerializers.err },
 })
 
+export const ErrFields = (Err: unknown) => (Err instanceof DrizzleQueryError ? { Db: DbErrorFields(Err) } : { err: Err })
+
 export const AccessLog = createMiddleware<AppEnv>(async (c, Next) => {
   const Start = performance.now()
   await Next()
-  if (c.req.path === "/health") return
-  c.get("Log").info({ Method: c.req.method, Route: c.req.routePath, Status: c.res.status, DurationMs: Math.round(performance.now() - Start) }, "request")
+  if (c.req.path === "/health" || c.req.path === "/ready") return
+  c.get("Log").info({ Method: c.req.method, Route: routePath(c, -1), Status: c.res.status, DurationMs: Math.round(performance.now() - Start) }, "request")
 })
 ```
 
@@ -82,7 +92,8 @@ Other stacks: Next.js server code uses the same pino logger; Laravel uses its `L
 - [ ] `[M]` `grep -rn "console\.\(log\|error\)" Src/` finds nothing outside scripts.
 - [ ] `[M]` Sign-in with a wrong password: the logs contain no password or token (`grep -i password` on the log output).
 - [ ] `[M]` A forced error produces exactly one `error` line with a stack.
-- [ ] `[S]` Every line of one request shares the same `RequestId`; `/health` produces no line.
+- [ ] `[M]` A forced duplicate insert logs the SQLSTATE and constraint, and `grep -c 'Failed query' ` on the log output is 0.
+- [ ] `[S]` Every line of one request shares the same `RequestId`; `/health` and `/ready` produce no line.
 - [ ] `[S]` Log files rotate (check `pm2 conf pm2-logrotate` or `/etc/logrotate.d/`).
 - [ ] `[A]` A query in the central store finds a request by `RequestId` within a minute.
 

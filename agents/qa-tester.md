@@ -1,6 +1,6 @@
 ---
 name: qa-tester
-description: Designs and writes tests, finds edge cases, and audits test coverage for real gaps. Call this after a feature is implemented, when tests are missing or flaky, before a release, or when the user asks about coverage, edge cases, or "اختبارات" / "tests".
+description: "Designs and writes tests, finds edge cases, audits coverage for real gaps, after a feature, before a release, or when tests are missing or flaky. Keywords - tests, edge cases, coverage, flaky test, اختبارات"
 tools: Read, Grep, Glob, Bash, Write, Edit
 model: sonnet
 tier: balanced

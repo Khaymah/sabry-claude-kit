@@ -1,0 +1,113 @@
+{
+ "changed": [
+  "ai/model-selection-routing.md",
+  "ai/tool-design.md",
+  "ai/multi-agent-orchestration.md",
+  "ai/conversation-memory.md",
+  "ai/context-window-management.md",
+  "ai/hybrid-search-rerank.md",
+  "ai/chunking.md",
+  "ai/citations-grounding.md",
+  "ai/hallucination-guards.md",
+  "ai/human-review-queue.md",
+  "ai/classification-tagging.md",
+  "ai/summarisation.md",
+  "ai/translation-ar-en.md",
+  "ai/voice-stt-tts.md"
+ ],
+ "fixes": [
+  {
+   "file": "ai/tool-design.md",
+   "was": "API does not enforce minLength/maxLength/minimum/maximum, so put them in the schema and re-check in Zod; names letters/digits/_ under 64",
+   "now": "strict schemas reject those keywords with 400 (structured-outputs limits): bounds go in the description and Zod; caps of 20 strict tools and 16 union params noted; names ^[a-zA-Z0-9_-]{1,128}$ per define-tools docs"
+  },
+  {
+   "file": "ai/context-window-management.md",
+   "was": "sliding window over turns replayed thinking blocks after dropping/summarising earlier turns; beta names unstated",
+   "now": "thinking blocks replayed only for an untouched append-only segment (Messages.SegmentSeq), stripped otherwise (avoids 400 on preserved-thinking check); new edge row; compaction compact-2026-01-12 and context-management-2025-06-27 named with 'check the docs'; 100x row no longer contradicts the per-message countTokens call"
+  },
+  {
+   "file": "ai/chunking.md",
+   "was": "overlap-only duplicate chunks when overlap+piece exceeded the cap; MergeTinyChunks left stale ContentHash; variable named Buffer",
+   "now": "Pending/Carried logic never emits an overlap-only chunk and drops overlap when it would pass the cap (run in bun); merged chunks re-hash; cap covers Content, embedding cap checks Context+Content"
+  },
+  {
+   "file": "ai/hallucination-guards.md",
+   "was": "number check also flagged allowlisted phones, URLs, emails and date years; dates only weekday-checked",
+   "now": "those spans cut out before the number check; dates must also appear in inputs (DateInInputs); FoldDigits/Numbers run in bun"
+  },
+  {
+   "file": "ai/human-review-queue.md",
+   "was": "late decision with an expired lease still succeeded if nobody re-claimed; CreatedBy used but not in the row; self-review 403 not in code",
+   "now": "decide requires ClaimedUntil > now(); CreatedBy added; SELF_REVIEW_FORBIDDEN 403 in Decide; claim SQL run on PG16"
+  },
+  {
+   "file": "ai/classification-tagging.md",
+   "was": "TagsTable/IsActive/TenantSettings.AutoApplyAt, a second shape of the Tags table; deleted tag made the job fail and re-pay",
+   "now": "uses Tags of backend/data/tags-labels.md (adds nullable Description, AutoApplyAt); FOR KEY SHARE re-check in the write tx drops deleted tags; custom_id format valid"
+  },
+  {
+   "file": "ai/voice-stt-tts.md",
+   "was": "two parallel jobs both called the STT provider; SpeakAnswer silently truncated to 2,000 chars",
+   "now": "Pending claim row via onConflictDoUpdate+setWhere (run on PG16 with drizzle 0.44.7: one claim wins, stale claim taken over after 5 min); over-long text returns null for parts/text fallback"
+  },
+  {
+   "file": "ai/translation-ar-en.md",
+   "was": "`const Map = new Map()` (TDZ crash); language check after restoring brand names/digits; custom_id = entity+field+hash (over 64 chars)",
+   "now": "Spans map (run in bun); check on tokenised text with AnswerMatchesLanguage; custom_id = draft row id"
+  },
+  {
+   "file": "ai/model-selection-routing.md",
+   "was": "PlanCap route field unused by code, no FallbackTo, retired model id → 503 LLM_UNAVAILABLE",
+   "now": "route schema has FallbackTo (provider-fallback.md); plan cap from Plan.MaxModelTier; 404 model → 500 LLM_REQUEST_REJECTED, no fallback; sampling-param claim softened"
+  },
+  {
+   "file": "ai/multi-agent-orchestration.md",
+   "was": "Sources[] in rule vs SourceId in code; custom_id = TaskKey (≤100 chars); AgentRuns extensions unstated",
+   "now": "Findings[{Claim, SourceId}]; custom_id = child run Id; AgentRuns gains ParentRunId, TaskKey, Feature, Result, statuses Queued/TimedOut/Skipped, NULL ConversationId for children"
+  },
+  {
+   "file": "ai/conversation-memory.md",
+   "was": "upsert did not refresh ExpiresAt; parse threw; 1,000-token cap and kind-priority ordering not in code; 100x index did not match query",
+   "now": "upsert sets Value/UpdatedAt/ExpiresAt; safeParse; 20 newest rows; 100x row uses the unique index plus the 100-row cap"
+  },
+  {
+   "file": "ai/citations-grounding.md",
+   "was": "'newer API versions' vague; 3-char quotes accepted",
+   "now": "API 2026-10-21 rejects user text blocks with citations (incl. inside search_result/tool_result), assistant-side kept; quotes 8–200 chars"
+  },
+  {
+   "file": "ai/summarisation.md",
+   "was": "limit(500) silently dropped messages past 500; custom_id format invalid",
+   "now": "limit 501 → map-reduce path; custom_id <SourceId>_<SourceVersion>"
+  },
+  {
+   "file": "ai/hybrid-search-rerank.md",
+   "was": "SearchVector column undefined; ExactCodeChunks filters unstated",
+   "now": "SearchVector = to_tsvector('simple', NameKeyV2(Content)) STORED + GIN, run on PG16 with Arabic and invoice queries and a cross-tenant miss; exact path filtered; reranker throws under 3 valid ids"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port/dir, stopped): hybrid-search keyword query with NameKeyV2 generated tsvector + GIN (Arabic hamza/tashkeel and INV code match, other tenant 0 rows)",
+  "PostgreSQL 16: human-review ClaimNext UPDATE ... FOR UPDATE SKIP LOCKED + partial unique enqueue dedupe",
+  "bun + drizzle-orm 0.44.7 + postgres.js on PG16: voice Transcripts Pending claim with onConflictDoUpdate setWhere (parallel claims, stale takeover)",
+  "bun: chunking ChunkDocument loop with stub helpers (cap, overlap, determinism)",
+  "bun: hallucination-guards FoldDigits/Numbers",
+  "bun: translation Tokenise/Untokenise",
+  "Docs checked: claude-api skill + platform.claude.com define-tools (name regex), structured-outputs (unsupported keywords 400, strict limits), citations (structured output 400), api-version-migration 2026-10-21 citations rule, batch-processing (custom_id regex), compaction/context-editing beta names, Opus 5.5/Haiku 5.5 effort/sampling",
+  "Not run: multi-agent fan-out SQL, classification transaction, summarisation insert, memory upsert (simple shapes, read only)",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "ai/llm-calls.md: adapter maps 400/401/404 to LLM_UNAVAILABLE; model-selection-routing now uses 500 LLM_REQUEST_REJECTED for a retired model id (as provider-fallback.md suggests): add that code to llm-calls.md and error-format.md (ai2 followup)",
+  "ai/agent-loops.md: AgentRuns definition should list ParentRunId, TaskKey, Feature, Result and statuses Queued/TimedOut/Skipped used by multi-agent-orchestration.md",
+  "backend/data/tags-labels.md: classification-tagging adds nullable Description and AutoApplyAt to Tags and an AppliedBy column on link tables: register there",
+  "backend/api/error-format.md: register SELF_REVIEW_FORBIDDEN (403), AI_ROUTE_MISSING",
+  "ai/rag.md: DocumentChunks needs SearchVector (generated from NameKeyV2(Content)), Context, PageFrom/PageTo, ChunkerVersion-in-hash columns used by hybrid-search-rerank.md and chunking.md",
+  "Any playbook using Message Batches custom_id should respect ^[a-zA-Z0-9_-]{1,64}$ (checked only my files)"
+ ],
+ "owner": [
+  "Default retention for voice audio (30 days) and whether voice notes need explicit consent text: confirm with the owner's lawyer (Law 151/2020)"
+ ],
+ "routes": []
+}

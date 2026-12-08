@@ -103,7 +103,7 @@ export function SafeMarkdown(Text: string) {
 
 `SafeMarkdown` parses with raw HTML off and walks the syntax tree, so reference-style images, autolinks and inline `<img>` are covered; only `https` links to allowlisted hosts survive, and an unparsable URL is dropped as text. When in doubt, render the answer as plain text.
 
-The confirmation endpoint loads the `PendingActions` row by id for this user and tenant, marks it used atomically (`UPDATE … WHERE "UsedAt" IS NULL RETURNING`), then runs the tool.
+The confirmation endpoint claims the row in one statement (`UPDATE "PendingActions" SET "UsedAt" = now() WHERE "Id" = $1 AND "TenantId" = $2 AND "UserId" = $3 AND "UsedAt" IS NULL AND "ExpiresAt" > now() RETURNING …`; no row → `404`), re-parses the stored `Args` with the tool schema, re-checks ownership with the user's current permissions, then runs the tool.
 
 Other stacks: the same rules; only the enforcement point (server-side tool router) matters.
 

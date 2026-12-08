@@ -56,7 +56,7 @@ ASSIGNMENT = re.compile(
 PLACEHOLDER = re.compile(
     r"(?i)(x{4,}|\*{3,}|<[^>]*>|\$\{|\{\{|process\.env|os\.environ|getenv|example|sample|"
     r"dummy|placeholder|changeme|change_me|your[_-]|redacted|test|fake|secret_here|"
-    r"password123|^\.+$)")
+    r"password123|^\.+$|^\$[A-Za-z_][A-Za-z0-9_]*$)")
 
 SENSITIVE_FILE = re.compile(
     r"(?i)(^|/)(\.env(\.[\w-]+)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|p12|pfx|key|keystore|jks)|"

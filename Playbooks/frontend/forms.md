@@ -27,7 +27,7 @@
 - Map the API's field errors with `setError(Field, { type: "server", message })`. An error with no matching field goes to a form-level alert at the top (`role="alert"`) and focus moves to it. Map by the API's field path, including arrays (`Lines.2.Quantity`).
 - Normalise before validating, in the schema (`z.preprocess`): Arabic-Indic digits `٠-٩` and `۰-۹` to ASCII, Arabic decimal `٫` to `.`, thousands `٬` removed and `,` removed only as grouping (`1,250`, never `12,50`, which fails validation instead of becoming `1250`), spaces trimmed. Show the user what you understood, not an error.
 - Phone: keep `type="tel"`, `inputMode="tel"`, `dir="ltr"`, normalise to E.164 (`+201012345678`) on submit; accept `010…`, `+20 10…`, `0020…`.
-- Money: `inputMode="decimal"`, `dir="ltr"`, text not `type="number"` (it drops Arabic digits and scrolls on wheel). Convert once to integer minor units at submit; the API gets integers (`backend/data/money.md`).
+- Money: `inputMode="decimal"`, `dir="ltr"`, text not `type="number"` (it drops Arabic digits and scrolls on wheel). Convert once to integer minor units at submit by splitting the string on `.` (at most 2 decimals), never `parseFloat(x) * 100` (`19.99 * 100` is `1998.9999…`); a value past `Number.MAX_SAFE_INTEGER` minor units is a field error, or travels as a string when the API takes `bigint`. The API gets integers (`backend/data/money.md`).
 - Never `type="number"` for phone, national id, card, postal code or anything with leading zeros.
 - Unsaved-changes guard when `formState.isDirty`: `beforeunload` for tab close, and a confirm dialog for in-app navigation. Remove the guard before the post-save redirect.
 - Map `409 EDIT_CONFLICT` to a dialog with the other person's values; never overwrite silently.
@@ -45,7 +45,7 @@
 |---|---|
 | User types `١٢٣٫٥٠` into an amount | Becomes `123.50`, then `12350` minor units at submit |
 | Phone pasted with spaces, dashes, `٠١٠…` | Normalised to `+2010…`; invalid length shows the field error |
-| Server returns 422 for a field the form does not render | Form-level alert lists it; never swallowed |
+| Server returns `400 VALIDATION_FAILED` for a field the form does not render | Form-level alert lists it; never swallowed |
 | Server error then user edits that field | The server error clears on change (`clearErrors`), the rest remain |
 | Browser autofill fills fields without `onChange` | Read values from the form on submit; do not rely on controlled state alone |
 | Offline or request times out | Form stays filled, submit re-enabled, message says nothing was saved; the retry reuses the same idempotency key |
@@ -69,8 +69,8 @@ export function CustomerForm() {
   const Save = useMutation({
     mutationFn: PostCustomer,
     onError: (Error: ApiError) => {
-      for (const Item of Error.Fields ?? []) Form.setError(Item.Path as keyof CreateCustomerInput, { type: "server", message: Item.Message })
-      if (!Error.Fields?.length) Form.setError("root", { message: Error.Message })
+      for (const Item of Error.FieldIssues) Form.setError(Item.Field as keyof CreateCustomerInput, { type: "server", message: FromServerDetail(Item) })
+      if (!Error.FieldIssues.length) Form.setError("root", { message: Error.Message })
     },
   })
   const OnSubmit = Form.handleSubmit((Values) => {
@@ -88,16 +88,16 @@ export function CustomerForm() {
 }
 
 export const ArabicToAscii = (Value: string) =>
-  Value.replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (D) => String(D.charCodeAt(0) - 0x06f0)).replace(/٫/g, ".").replace(/[٬\s]/g, "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
+  Value.replace(/[\u200e\u200f\u061c\u2066-\u2069]/g, "").replace(/[٠-٩]/g, (D) => String(D.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (D) => String(D.charCodeAt(0) - 0x06f0)).replace(/٫/g, ".").replace(/[٬\s]/g, "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "")
 ```
 
-The shared schema applies `z.preprocess(ArabicToAscii, …)` to phone and amount fields. Other stacks: Vue uses vee-validate with the same Zod schema; Angular reactive forms call the same schema in a validator.
+`ApiError.FieldIssues` is the parsed `400 VALIDATION_FAILED` `Details` (`[{ Field, Code, Params }]`, no message: `frontend/shared-api-types.md`, `backend/api/error-format.md`); `FromServerDetail` turns the code into Arabic text (`frontend/validation-messages-arabic.md`). `ArabicToAscii` first strips the bidi marks (U+200E, U+200F, U+061C, U+2066–U+2069) that `ar-EG` formatting and copy-paste add. The shared schema applies `z.preprocess(ArabicToAscii, …)` to phone and amount fields. Other stacks: Vue uses vee-validate with the same Zod schema; Angular reactive forms call the same schema in a validator.
 
 ## Verify
 
 - [ ] `[M]` Double-click and Enter+click send one request (network tab).
 - [ ] `[M]` Every input has a label that is read by a screen reader.
-- [ ] `[S]` A 422 with `Phone` puts the message under the phone field and focus on it.
+- [ ] `[S]` A `400 VALIDATION_FAILED` with `Phone` puts the message under the phone field and focus on it.
 - [ ] `[S]` Typing `٠١٠١٢٣٤٥٦٧٨` and `١٥٠٫٥٠` is accepted and sent as `+201012345678` and `15050`.
 - [ ] `[S]` Closing the tab on a dirty form prompts; after save it does not.
 - [ ] `[A]` Reload mid-wizard resumes at the same step with the draft.

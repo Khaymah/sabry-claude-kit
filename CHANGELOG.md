@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-08
+
+Plans: `Plan/2026-12-03-kit-v3-cost-and-playbooks-plan.md` · `Plan/playbooks-v4/plan.md`. Partial measurement (62 of 120 runs, kit `d2920ac`): Sonnet with the kit passes 93.7% of requests against 75.3% without it; Opus is level with and without the kit at slightly lower cost.
+
+- **Playbooks: 122 to 1,195.** Three expansions (v3, v3.1, v4) across API, data, auth, security, performance, frontend, mobile, AI, DevOps, integrations, practices and 41 business domains. Every file has an attack case and a load case with real numbers, and was reviewed by a reviewer other than its writer. A kit-wide consistency pass makes all files agree on the shared decisions (one error-code registry, `TenantId` in unique keys, one money formatter, one `ProcessedWebhooks` table, `Outbox` with `Topic` and `DedupeKey`, one Arabic name normaliser).
+- **Routing at scale.** `Playbooks/routes.json` has 1,194 routes; generic keywords were removed and overlapping pairs split, with no false matches on 91 unrelated requests. `playbook-route` skips a keyword regex when the keyword is not in the prompt (1.4 s to 0.05 s per prompt).
+- **Lean excerpts for every model.** The decision and edge cases come first, capped at 4K characters per request. `SABRY_KIT_PLAYBOOKS_LEAN=0` restores the full excerpt.
+- **One Stop block per turn.** `verify-reminder` and the playbook edge-case reminder are merged in `stop-reminders`; the edge-case reminder fires only when the turn wrote no test, and asks for three lines at most.
+- **Shorter agent descriptions** (250 characters each, 8.4K to 5.3K of fixed context); adapters regenerated.
+- `scan-secrets` treats bare `$VAR` references as placeholders. `verify-reminder` counts only the file a Bash command writes.
+- **The `no-ai-attribution` workflow is gone.** It failed to start on GitHub (`startup_failure`) and spent Actions minutes on every PR, issue and comment. `attribution-guard` no longer installs it and deletes the kit's copy (the file with the kit marker) from any GitHub repository the owner opens; a workflow the owner wrote is never touched. It still turns Claude Code's own attribution off in `.claude/settings.json`. The platform's line at the end of a cloud session's PR body is no longer removed automatically. `Templates/no-ai-attribution.yml` and the `--after` hook were removed.
+- **Session usage recording is off by default.** `usage.py record` no longer writes `.agents/usage.jsonl` and `.agents/sessions/usage.jsonl` at the end of every session unless `"usage_meter": true` is set. `/sabry-kit:kit-stats` still measures the running session with `--current`.
+
 ## 0.4.3 — 2026-12-01
 
 Plans: `Plan/2026-12-01-gap-unslop-logo-design.md` · `Plan/2026-12-01-seo-by-default.md`. First audit: `Plan/2026-12-01-seo-audit-4-sites.md`.

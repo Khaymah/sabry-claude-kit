@@ -1,0 +1,321 @@
+{
+ "files": [
+  {
+   "path": "domains/pharmacy/drug-catalog-substitutes.md",
+   "lines": 124,
+   "keywords": [
+    "drug catalog",
+    "drug database import",
+    "active ingredient",
+    "drug substitutes",
+    "generic equivalent",
+    "printed price on box",
+    "drug price increase",
+    "دليل الادويه",
+    "الماده الفعاله",
+    "بديل الدوا",
+    "مثيل الدوا",
+    "السعر علي العلبه",
+    "زياده سعر الدوا"
+   ],
+   "situation": "Drug list with active ingredients, finding exact substitutes, printed box price vs new price, importing a drug database"
+  },
+  {
+   "path": "domains/pharmacy/dispensing.md",
+   "lines": 111,
+   "keywords": [
+    "pharmacy dispensing",
+    "prescription only drug",
+    "outside prescription",
+    "pharmacist verification",
+    "chronic monthly prescription",
+    "prescription refill",
+    "pharmacy delivery order",
+    "صرف روشته",
+    "روشته من بره",
+    "الصيدلي يراجع",
+    "روشته شهري",
+    "امراض مزمنه",
+    "توصيل الصيدليه"
+   ],
+   "situation": "Pharmacy counter: Rx-only drugs need a prescription and the pharmacist's check, partial and monthly repeat fills, delivery orders"
+  },
+  {
+   "path": "domains/pharmacy/controlled-drugs-register.md",
+   "lines": 103,
+   "keywords": [
+    "controlled drugs register",
+    "narcotic drugs",
+    "psychotropic drugs",
+    "drug register balance",
+    "witness signature",
+    "pharmacy inspection",
+    "controlled drug count discrepancy",
+    "دفتر المخدرات",
+    "ادويه مخدره",
+    "ادويه الجداول",
+    "التفتيش الصيدلي",
+    "رصيد المخدرات"
+   ],
+   "situation": "Controlled/narcotic drug register: every box in and out with prescription and patient, running balance, witness, daily count"
+  },
+  {
+   "path": "domains/pharmacy/expiry-returns-to-supplier.md",
+   "lines": 107,
+   "keywords": [
+    "expiry returns",
+    "near expiry return",
+    "return to distributor",
+    "supplier return policy",
+    "expired medicine credit",
+    "credit note supplier",
+    "مرتجع الاكسباير",
+    "مرتجعات الصلاحيه",
+    "رجوع الدوا للموزع",
+    "الدوا قرب ينتهي",
+    "اشعار دائن من الموزع"
+   ],
+   "situation": "Returning expired or short-dated medicines to the distributor: return window, credit percentage, partial acceptance, credit note"
+  },
+  {
+   "path": "domains/pharmacy/insurance-copay.md",
+   "lines": 103,
+   "keywords": [
+    "pharmacy insurance",
+    "insurance copay",
+    "copay percentage",
+    "insurance formulary",
+    "insurer contract discount",
+    "pharmacy insurance claim",
+    "chronic medication limit",
+    "كارت التامين",
+    "نسبه التحمل في الصيدليه",
+    "مطالبه شركه التامين",
+    "دوا مش مغطي",
+    "موافقه التامين علي الدوا"
+   ],
+   "situation": "Insured customer at the pharmacy: copay at the counter, covered vs not covered drugs, contract discount, monthly limits, claims"
+  },
+  {
+   "path": "domains/pharmacy/strip-box-unit-sales.md",
+   "lines": 97,
+   "keywords": [
+    "sell strip from box",
+    "strip price",
+    "partial pack sale",
+    "box and strip pricing",
+    "split pack",
+    "ampoule from pack",
+    "بيع بالشريط",
+    "سعر الشريط",
+    "علبه وشريط",
+    "فك العلبه",
+    "بيع امبول لوحده"
+   ],
+   "situation": "Selling strips or single ampoules from a box: strip price from the box price, box-first pricing, non-splittable packs"
+  },
+  {
+   "path": "domains/pharmacy/interaction-warnings.md",
+   "lines": 102,
+   "keywords": [
+    "drug interaction",
+    "interaction warning",
+    "drug allergy alert",
+    "duplicate therapy",
+    "override warning reason",
+    "interaction database",
+    "تداخل دوائي",
+    "تعارض الادويه",
+    "حساسيه من دوا",
+    "تحذير الدوا",
+    "دوا مكرر"
+   ],
+   "situation": "Warn about drug interactions, allergies and duplicate ingredients from a licensed source, with pharmacist overrides and reasons"
+  },
+  {
+   "path": "domains/pharmacy/purchase-bonus-items.md",
+   "lines": 106,
+   "keywords": [
+    "supplier bonus",
+    "free goods",
+    "bonus units cost",
+    "10+1 offer",
+    "bonus quantity purchase",
+    "effective unit cost",
+    "البونص",
+    "بونص الموزع",
+    "عشره وواحد",
+    "تكلفه الوحده بعد البونص",
+    "بضاعه مجانيه من المورد"
+   ],
+   "situation": "Distributor bonus (10+1, free goods): receiving paid plus bonus units, real unit cost, missing bonus, returns with bonus"
+  },
+  {
+   "path": "domains/healthcare/patient-queue-triage.md",
+   "lines": 111,
+   "keywords": [
+    "emergency triage",
+    "er queue",
+    "triage level",
+    "urgent patient first",
+    "re-triage",
+    "waiting time target",
+    "emergency room",
+    "الطوارئ",
+    "فرز المرضي",
+    "الحاله الحرجه الاول",
+    "انتظار الطوارئ"
+   ],
+   "situation": "Emergency room queue by urgency: triage levels, re-triage, next patient for two doctors at once, wait-time escalation"
+  },
+  {
+   "path": "domains/healthcare/telemedicine.md",
+   "lines": 103,
+   "keywords": [
+    "telemedicine",
+    "video consultation",
+    "online doctor visit",
+    "join video call link",
+    "doctor no-show refund",
+    "video room token",
+    "كشف اونلاين",
+    "استشاره فيديو",
+    "دكتور اونلاين",
+    "لينك المكالمه"
+   ],
+   "situation": "Online video consultations: room per appointment, short-lived join tokens, join window, payment first, no-shows, recording consent"
+  },
+  {
+   "path": "domains/healthcare/admissions-beds.md",
+   "lines": 108,
+   "keywords": [
+    "hospital admission",
+    "bed assignment",
+    "bed transfer",
+    "bed board",
+    "daily room charge",
+    "admission deposit",
+    "patient discharge",
+    "دخول المستشفي",
+    "حجز سرير",
+    "نقل المريض لسرير",
+    "تامين الدخول",
+    "خروج المريض"
+   ],
+   "situation": "Inpatient admission, bed assignment and transfer without double-booking a bed, daily room charges, deposit, discharge"
+  },
+  {
+   "path": "domains/healthcare/dental-charts-treatment-plans.md",
+   "lines": 108,
+   "keywords": [
+    "dental chart",
+    "tooth chart",
+    "dental treatment plan",
+    "fdi tooth number",
+    "root canal sessions",
+    "dental lab crown",
+    "عياده اسنان",
+    "شارت الاسنان",
+    "خطه العلاج",
+    "حشو عصب",
+    "تركيبات الاسنان"
+   ],
+   "situation": "Dental clinic: tooth chart by FDI number, treatment plan with accepted prices, multi-session procedures, lab work"
+  },
+  {
+   "path": "domains/healthcare/radiology-orders.md",
+   "lines": 108,
+   "keywords": [
+    "radiology order",
+    "imaging request",
+    "x-ray report",
+    "mri safety screening",
+    "accession number",
+    "pacs images",
+    "amended radiology report",
+    "طلب اشعه",
+    "تقرير الاشعه",
+    "اشعه رنين",
+    "صور الاشعه"
+   ],
+   "situation": "Imaging orders: scheduling on a device, safety checklist before the scan, radiologist report and amendments, PACS image links"
+  },
+  {
+   "path": "domains/healthcare/vaccinations.md",
+   "lines": 105,
+   "keywords": [
+    "vaccination record",
+    "immunization schedule",
+    "vaccine due date",
+    "vaccine batch",
+    "multi-dose vial",
+    "vaccination certificate",
+    "dose too early",
+    "تطعيمات الاطفال",
+    "كارت التطعيم",
+    "ميعاد التطعيم",
+    "شهاده تطعيم"
+   ],
+   "situation": "Vaccination records with batch and expiry, schedule as data, due and too-early doses, multi-dose vials, reminders"
+  },
+  {
+   "path": "domains/healthcare/patient-portal.md",
+   "lines": 105,
+   "keywords": [
+    "patient portal",
+    "patient app",
+    "see my lab results",
+    "guardian access child",
+    "link patient account",
+    "result release delay",
+    "بوابه المريض",
+    "تطبيق المريض",
+    "نتيجه التحليل اونلاين",
+    "ملف ابني الطبي"
+   ],
+   "situation": "Patients and parents see their own results and records online: verified links, release delays, no clinical data in notifications"
+  },
+  {
+   "path": "domains/healthcare/doctor-revenue-share.md",
+   "lines": 100,
+   "keywords": [
+    "doctor revenue share",
+    "doctor percentage",
+    "doctor commission",
+    "doctor statement",
+    "share on collected",
+    "refund after doctor paid",
+    "نسبه الدكتور",
+    "حساب الدكتور",
+    "كشف حساب الدكتور",
+    "عموله الدكتور"
+   ],
+   "situation": "Doctor's percentage of collected fees: rules per service, discounts, insured visits, refunds after payout, monthly statement"
+  },
+  {
+   "path": "domains/healthcare/lab-sample-tracking.md",
+   "lines": 103,
+   "keywords": [
+    "lab sample tracking",
+    "specimen barcode",
+    "sample rejected",
+    "sample stability",
+    "recollection",
+    "aliquot",
+    "send-out reference lab",
+    "تتبع العينه",
+    "سحب العينه",
+    "عينه مرفوضه",
+    "اعاده سحب",
+    "باركود العينه"
+   ],
+   "situation": "Track each lab tube from collection to result: barcode, identity check, transit, rejection for stability, recollection, aliquots"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian regulatory facts left to the client (controlled-drug register fields/retention and whether an electronic register replaces the paper book, selling old-price stock at the printed vs current price, free emergency care period, age guardian portal access ends) are written as dated settings to confirm, not stated as law.",
+  "Default cost treatment of purchase bonus (cost spread over paid + bonus units) and default expiry-return credit basis (effective cost net of bonus) need the owner's accountant and each distributor's signed terms.",
+  "domains/healthcare/medical-inventory.md already covers in-house dispensing, CanSplit and a short controlled-drugs Advanced rule; the new pharmacy files narrow to retail counter dispensing, strip pricing and the full register and link back to it."
+ ]
+}

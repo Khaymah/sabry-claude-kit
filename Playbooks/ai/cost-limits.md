@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- Every call sets `max_tokens`, and user input has a hard limit in tokens (measured, not characters); over it → `413`, never silent truncation.
+- Every call sets `max_tokens`, and user input has a hard limit in tokens (measured, not characters); over it → `400 VALIDATION_FAILED` with the limit in `Details`, never silent truncation (`413` is only the raw body over `bodyLimit`).
 - Every call writes a usage row: tenant, user, feature, model, input tokens, output tokens, cached tokens, latency, status. Written by the adapter (`llm-calls.md`), never by feature code.
 - A spend cap is set at the provider account level as the last line of defence.
 - Do not hardcode prices in code or docs: check current pricing and keep rates in a table or config with an effective date.
@@ -42,7 +42,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| User pastes a 500-page PDF | Token count measured first; over the cap → `413` with the limit; or chunked job if the feature supports it |
+| User pastes a 500-page PDF | Token count measured first; over the cap → `400 VALIDATION_FAILED` with the limit; or chunked job if the feature supports it |
 | Budget has 100 tokens left, call needs more | Estimate reserved atomically; if it does not fit, `429` before calling; the overshoot after a call is bounded by `max_tokens` |
 | Two parallel requests race the last budget | Atomic conditional update: one passes, one gets `429` |
 | Retries after `529` | Failed attempts that returned no usage are not charged; successful ones are metered once per call id |
@@ -59,6 +59,7 @@
 
 ```ts
 export async function ReserveBudget(TenantId: string, Period: string, Estimate: number, PlanLimit: number) {
+  if (!Number.isInteger(Estimate) || Estimate < 1) throw new AppError("AI_ESTIMATE_INVALID", 500)
   await db.execute(sql`
     INSERT INTO "AiBudgets" ("TenantId", "Period", "Used", "Limit") VALUES (${TenantId}, ${Period}, 0, ${PlanLimit})
     ON CONFLICT ("TenantId", "Period") DO NOTHING`)
@@ -88,17 +89,24 @@ export async function MeteredCall<T>(TenantId: string, Period: string, Estimate:
 export const AiUsage = pgTable("AiUsage", {
   Id: uuid("Id").primaryKey().defaultRandom(),
   TenantId: uuid("TenantId").notNull(),
-  UserId: uuid("UserId").notNull(),
+  UserId: uuid("UserId"),
   Feature: text("Feature").notNull(),
   Model: text("Model").notNull(),
   InputTokens: integer("InputTokens").notNull(),
   OutputTokens: integer("OutputTokens").notNull(),
   CachedTokens: integer("CachedTokens").notNull().default(0),
+  CacheWriteTokens: integer("CacheWriteTokens").notNull().default(0),
   LatencyMs: integer("LatencyMs").notNull(),
+  FirstTokenMs: integer("FirstTokenMs"),
   Status: text("Status").notNull(),
   CreatedAt: timestamp("CreatedAt", { withTimezone: true }).notNull().defaultNow(),
 })
+
+export const RecordAiUsage = (TenantId: string, Feature: string, Model: string, Usage: Anthropic.Usage, LatencyMs = 0, FirstTokenMs?: number, UserId: string | null = null) =>
+  db.insert(AiUsage).values({ TenantId, UserId, Feature, Model, ...UsageTokenFields(Usage), LatencyMs, FirstTokenMs, Status: "Ok" })
 ```
+
+`RecordAiUsage` is the one usage writer every AI call uses (`UsageTokenFields` from `ai/prompt-caching.md`); it is named apart from the billing meter `RecordUsage` of `domains/saas/usage-metering.md`. `UserId` is `null` for jobs.
 
 Routing: `const Model = Confidence < 0.7 ? Env.LlmModelLarge : Env.LlmModelSmall`, ids from config (latest: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`). Add an index on `(TenantId, CreatedAt)`.
 

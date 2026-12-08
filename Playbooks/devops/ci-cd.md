@@ -61,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -79,8 +79,8 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:test@localhost:5432/app_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v4.2.2
+      - uses: oven-sh/setup-bun@v2.0.2
         with:
           bun-version: 1.2.0
       - run: bun install --frozen-lockfile
@@ -91,7 +91,7 @@ jobs:
       - run: bun run build
       - run: bun install --frozen-lockfile --production
       - run: tar czf release.tgz dist package.json bun.lock drizzle node_modules
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: release
           path: release.tgz
@@ -107,7 +107,7 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: release
       - run: mkdir stage && tar xzf release.tgz -C stage

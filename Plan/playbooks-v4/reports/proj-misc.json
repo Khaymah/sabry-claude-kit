@@ -1,0 +1,319 @@
+{
+ "files": [
+  {
+   "path": "domains/procurement/approval-limits.md",
+   "lines": 124,
+   "keywords": [
+    "purchase approval limits",
+    "delegation of authority",
+    "split purchase",
+    "approval matrix by amount",
+    "po approval levels",
+    "self approval purchase",
+    "صلاحيات الاعتماد",
+    "حدود الاعتماد",
+    "تقسيم امر الشراء",
+    "مين يعتمد امر الشراء",
+    "اعتماد المشتريات"
+   ],
+   "situation": "Approval limits per role for purchase orders, split orders to stay under a limit, buyer approving his own PO"
+  },
+  {
+   "path": "domains/procurement/purchase-requisitions.md",
+   "lines": 106,
+   "keywords": [
+    "purchase requisition",
+    "purchase request",
+    "convert requisition to po",
+    "requisition approval",
+    "requisition ordered twice",
+    "طلب شراء",
+    "طلبات الشراء",
+    "تحويل طلب الشراء لامر شراء",
+    "اعتماد طلب الشراء"
+   ],
+   "situation": "Employees request purchases, manager approves, buyer turns approved requests into purchase orders without ordering twice"
+  },
+  {
+   "path": "domains/procurement/rfq-tendering.md",
+   "lines": 116,
+   "keywords": [
+    "request for quotation",
+    "rfq suppliers",
+    "three quotes",
+    "sealed tender",
+    "bid opening committee",
+    "sealed bids",
+    "طلب عروض اسعار",
+    "مناقصه",
+    "مظاريف مغلقه",
+    "فتح المظاريف",
+    "لجنه البت",
+    "تلات عروض اسعار"
+   ],
+   "situation": "Our purchasing asks suppliers for quotes or runs a sealed tender with an opening committee and awards"
+  },
+  {
+   "path": "domains/procurement/vendor-management.md",
+   "lines": 104,
+   "keywords": [
+    "supplier master",
+    "vendor bank details change",
+    "approved vendor list",
+    "conflict of interest supplier",
+    "supplier blocked",
+    "duplicate supplier",
+    "ملف الموردين",
+    "تغيير حساب بنك المورد",
+    "تعارض مصالح",
+    "مورد محظور",
+    "تسجيل مورد جديد"
+   ],
+   "situation": "Supplier list, approving and blocking suppliers, bank-account change fraud, employees related to suppliers"
+  },
+  {
+   "path": "domains/procurement/three-way-match.md",
+   "lines": 135,
+   "keywords": [
+    "three-way match",
+    "3-way match",
+    "po receipt invoice match",
+    "price tolerance",
+    "match exception",
+    "pay only received",
+    "مطابقه ثلاثيه",
+    "مطابقه الفاتوره مع امر الشراء",
+    "مطابقه الاستلام والفاتوره",
+    "فاتوره المورد اكتر من المستلم"
+   ],
+   "situation": "Pay a supplier bill only when it matches the purchase order and what was received, within tolerance"
+  },
+  {
+   "path": "domains/procurement/contract-lifecycle.md",
+   "lines": 115,
+   "keywords": [
+    "contract lifecycle",
+    "contract renewal",
+    "auto-renewal notice period",
+    "framework agreement cap",
+    "contract expiry alerts",
+    "call-off orders",
+    "ادارة العقود",
+    "تجديد العقد",
+    "العقد اتجدد لوحده",
+    "مهله الاخطار",
+    "عقد اطاري",
+    "انتهاء العقد"
+   ],
+   "situation": "Supplier or service contracts: approval, signing, terms, auto-renewal notice deadlines, framework caps"
+  },
+  {
+   "path": "domains/projects/tasks-boards.md",
+   "lines": 110,
+   "keywords": [
+    "project task board",
+    "project tasks",
+    "task keys",
+    "wip limit",
+    "project members",
+    "client visible tasks",
+    "board columns",
+    "مهام المشروع",
+    "بورد المهام",
+    "ادارة المشاريع",
+    "تاسكات المشروع",
+    "تيكتات المشروع"
+   ],
+   "situation": "Projects with members and tasks on a board, task keys, WIP limits, client-visible tasks"
+  },
+  {
+   "path": "domains/projects/time-tracking-billing.md",
+   "lines": 106,
+   "keywords": [
+    "time tracking",
+    "start stop timer",
+    "billable hours invoice",
+    "hourly billing",
+    "rounding 6 minutes",
+    "not to exceed cap",
+    "retainer hours",
+    "تايمر",
+    "حساب الساعات",
+    "فوتره بالساعه",
+    "الساعات المفوتره",
+    "ساعات العميل"
+   ],
+   "situation": "Timers on tasks and billing clients from tracked hours with rounding, caps and retainers"
+  },
+  {
+   "path": "domains/projects/resource-planning.md",
+   "lines": 106,
+   "keywords": [
+    "resource planning",
+    "resource allocation",
+    "over-allocated",
+    "capacity planning people",
+    "tentative booking staff",
+    "heatmap allocation",
+    "توزيع الموارد",
+    "تخطيط الموارد",
+    "مين فاضي",
+    "تحميل الموظفين على المشاريع",
+    "الموظف محمل اكتر من طاقته"
+   ],
+   "situation": "Allocating people to projects by percent, capacity with holidays and leave, over-allocation"
+  },
+  {
+   "path": "domains/projects/milestone-billing.md",
+   "lines": 114,
+   "keywords": [
+    "milestone billing",
+    "fixed fee project",
+    "payment milestones",
+    "milestone acceptance",
+    "advance recovery",
+    "retention release",
+    "دفعات المشروع",
+    "فوتره حسب المراحل",
+    "دفعه مقدمه",
+    "استلام مرحله",
+    "مستخلص مرحله"
+   ],
+   "situation": "Fixed-price projects billed in milestones after client acceptance, advance recovery and retention"
+  },
+  {
+   "path": "domains/projects/gantt-dependencies.md",
+   "lines": 138,
+   "keywords": [
+    "gantt chart",
+    "task dependencies",
+    "finish to start",
+    "critical path",
+    "dependency cycle",
+    "baseline schedule",
+    "جانت",
+    "الجدول الزمني للمشروع",
+    "ربط المهام",
+    "المسار الحرج",
+    "تاخير المهام"
+   ],
+   "situation": "Gantt plans with dependencies and lag, working days, auto-push, cycles and critical path"
+  },
+  {
+   "path": "domains/projects/document-management.md",
+   "lines": 98,
+   "keywords": [
+    "document management system",
+    "controlled documents",
+    "iso documents",
+    "read and acknowledge",
+    "document approval effective version",
+    "periodic document review",
+    "ادارة المستندات",
+    "الوثائق المعتمده",
+    "اجراءات الجوده",
+    "اقرار بالاطلاع",
+    "ايزو"
+   ],
+   "situation": "Controlled policies and procedures: approval, one effective version, read-and-acknowledge, periodic review"
+  },
+  {
+   "path": "domains/projects/e-signature.md",
+   "lines": 110,
+   "keywords": [
+    "e-signature",
+    "electronic signature",
+    "signing envelope",
+    "multiple signers",
+    "sign by link otp",
+    "docusign",
+    "signature audit trail",
+    "توقيع الكتروني",
+    "توقيع العقد اونلاين",
+    "امضاء الكتروني",
+    "توقيع اكتر من طرف"
+   ],
+   "situation": "Sending a document for electronic signature by several signers with OTP, audit trail and final PDF"
+  },
+  {
+   "path": "domains/projects/meeting-rooms.md",
+   "lines": 120,
+   "keywords": [
+    "meeting room booking",
+    "room booking",
+    "boardroom booking",
+    "recurring meeting room",
+    "room check-in no-show",
+    "desk booking",
+    "حجز قاعه اجتماعات",
+    "حجز غرفه اجتماعات",
+    "حجز القاعه",
+    "قاعه الاجتماعات محجوزه"
+   ],
+   "situation": "Booking meeting rooms without overlaps, weekly meetings, no-show release, approval rooms"
+  },
+  {
+   "path": "domains/projects/asset-custody-tracking.md",
+   "lines": 108,
+   "keywords": [
+    "asset custody",
+    "laptop assigned to employee",
+    "custody receipt",
+    "asset handover",
+    "return company assets",
+    "asset tracking tags",
+    "عهده",
+    "عهده شخصيه",
+    "اقرار استلام عهده",
+    "اخلاء طرف",
+    "تسليم العهده",
+    "عهده الموظف"
+   ],
+   "situation": "Company laptops, phones and tools handed to employees, custody receipts, returns at clearance"
+  },
+  {
+   "path": "domains/projects/visitor-management.md",
+   "lines": 102,
+   "keywords": [
+    "visitor management",
+    "visitor check-in",
+    "guest pre-registration",
+    "visitor qr invite",
+    "visitor watchlist",
+    "evacuation list",
+    "الزوار",
+    "تسجيل الزوار",
+    "دخول زائر",
+    "بوابه الامن",
+    "تصريح زياره"
+   ],
+   "situation": "Pre-registering visitors, QR invites, kiosk or reception check-in, watchlist, who is on site"
+  },
+  {
+   "path": "domains/projects/internal-request-forms.md",
+   "lines": 104,
+   "keywords": [
+    "internal service requests",
+    "request catalogue",
+    "it access request",
+    "facilities request",
+    "service catalog forms",
+    "request on behalf",
+    "طلبات داخليه",
+    "طلب صلاحيه",
+    "طلب لابتوب",
+    "طلبات الموظفين للاقسام",
+    "فورم طلب داخلي"
+   ],
+   "situation": "Employees request things from internal teams through typed forms with approvals, fulfilment tasks and SLA"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Bun SQL via Drizzle 0.45 puts the SQLSTATE in Err.cause.errno (verified on PG16): playbooks that test (Err as {code}).code === '23P01' directly (e.g. booking/double-booking.md) would miss the exclusion violation under Bun SQL; meeting-rooms.md uses a SqlState helper reading cause.errno ?? cause.code.",
+  "Drizzle 0.45 bun-sql types Tx.execute<T>() rows as Record<string, any>[] (the generic is ignored); spreading a row into a typed object fails typecheck. Code compiles, but row types are effectively any.",
+  "approval-limits.md adds ApprovalRequests.ExcludedUserIds (buyer and requisitioners barred) and SplitSuspected/RelatedSubjectIds on top of approvals.md; three-way-match.md adds PurchaseOrderLines.AcceptedQuantity and BilledQuantity. These are additions to existing tables, not parallel designs.",
+  "checklists-tasks.md calls its order column Position while manual-ordering-positions.md uses SortOrder; tasks-boards.md follows SortOrder.",
+  "Default values (2%/500 EGP match tolerance, 20,000/500,000 EGP quote and tender bands, 72h bank cooling, 30-day split window) are owner-configurable defaults, not facts; Egyptian law references (Law 182/2018 procurement, Law 15/2004 e-signature, Law 151/2020 data) are flagged for the owner's lawyer."
+ ]
+}

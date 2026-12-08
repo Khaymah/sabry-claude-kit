@@ -1,0 +1,110 @@
+{
+ "changed": [
+  "domains/logistics/delivery-attempts-rescheduling.md",
+  "domains/logistics/hubs-line-haul-manifests.md",
+  "domains/logistics/volumetric-weight-pricing.md",
+  "domains/logistics/driver-cash-wallets.md",
+  "domains/logistics/route-optimisation.md",
+  "domains/logistics/delivery-time-slots.md",
+  "domains/logistics/pickup-points-lockers.md",
+  "domains/logistics/shipment-insurance-claims.md",
+  "domains/logistics/bulk-shipment-upload.md",
+  "domains/logistics/courier-performance-kpis.md",
+  "domains/logistics/ride-hailing-dispatch.md",
+  "domains/logistics/food-delivery-dispatch.md",
+  "domains/logistics/freight-forwarding.md",
+  "domains/logistics/international-customs.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/logistics/delivery-attempts-rescheduling.md",
+   "was": "LocalToday(Cal.Zone, OccurredAt) (takes one arg, so NextAttemptOn came from the sync day, contradicting the 23:40/00:20 row); Next = AddWorkingDays(...) (returns {DueOn, Provisional}, an object); NDR via Enqueue without DedupeKey",
+   "now": "Cairo date of OccurredAt via Intl; AddWorkingDays(...).DueOn; EnqueueMany with DedupeKey Attempt:<DeliveryId>:<AttemptNo>; NotCollected/QualityRejected listed as going straight to ReturnDue; upheld dispute also clears ReturnDue"
+  },
+  {
+   "file": "domains/logistics/hubs-line-haul-manifests.md",
+   "was": "${Now}::timestamptz with a JS Date in raw sql (postgres driver throws, confirmed); unique (DeliveryId, Kind) without TenantId; ParcelScans partitioned with ScannedAt in the dedupe key (clamped times break resend dedupe); escalation enqueued with no delay",
+   "now": "Now.toISOString()::timestamptz; (TenantId, DeliveryId, Kind) partial unique; one table with plain unique (DeviceId, ClientScanId) + BRIN; EnqueueMany with StartAfterSeconds 86400 and DedupeKey"
+  },
+  {
+   "file": "domains/logistics/pickup-points-lockers.md",
+   "was": "\"ReservedUntil\" = ${Until} (JS Date in raw sql, throws); unique (DeliveryId); parallel same-delivery race unexplained",
+   "now": "${Until.toISOString()}::timestamptz; (TenantId, DeliveryId); 23505 on err.cause.code mapped to re-read"
+  },
+  {
+   "file": "domains/logistics/route-optimisation.md",
+   "was": "publish took only Status='Unassigned', silently dropping the failed-parcel re-attempts the rules add to the snapshot",
+   "now": "takes Unassigned or Failed with no driver and NextAttemptOn <= Today; Failed keeps its status (CASE); Set lookup instead of O(n^2)"
+  },
+  {
+   "file": "domains/logistics/driver-cash-wallets.md",
+   "was": "claimed netting and payout both lock the driver row (payouts.md locks only the wallet)",
+   "now": "driver then wallet vs wallet only: no cycle, serialise on the wallet; payout skips drivers without today's netting row"
+  },
+  {
+   "file": "domains/logistics/volumetric-weight-pricing.md",
+   "was": "one live adjustment per (DeliveryId, PieceNo) while each adjustment re-prices the whole delivery (double charge on multi-piece)",
+   "now": "one live adjustment per (TenantId, DeliveryId), written once all pieces are measured"
+  },
+  {
+   "file": "domains/logistics/ride-hailing-dispatch.md",
+   "was": "accept of an offer that is not the driver's returned 409 OFFER_EXPIRED; GiST (TenantId, Location) without btree_gist",
+   "now": "404 OFFER_NOT_FOUND; btree_gist noted"
+  },
+  {
+   "file": "domains/logistics/international-customs.md",
+   "was": "unknown or other-tenant entry returned 409 (lookup filtered on status)",
+   "now": "404 CUSTOMS_ENTRY_NOT_FOUND, 409 only for a known entry in another status"
+  },
+  {
+   "file": "domains/logistics/courier-performance-kpis.md",
+   "was": "summary rows lacked ZoneId although peer groups and the rule use it",
+   "now": "ZoneId inserted and grouped; TenantId cast"
+  },
+  {
+   "file": "domains/logistics/food-delivery-dispatch.md",
+   "was": "food non-delivery closed as ReturnedToHub awaiting a hub scan that never happens",
+   "now": "rider disposition tap closes it in ReturnedToHub with FoodDisposition, labelled Not delivered"
+  },
+  {
+   "file": "domains/logistics/shipment-insurance-claims.md",
+   "was": "'Approved | Rejected → Paid' reads as Rejected→Paid; VALIDATION_FAILED without Details",
+   "now": "explicit transitions; Details per field"
+  },
+  {
+   "file": "domains/logistics/bulk-shipment-upload.md",
+   "was": "blank Pieces cell → Number('')=0 → row error; Arabic digits in weight rejected",
+   "now": "blank means 1; Arabic digits folded for weight and pieces"
+  },
+  {
+   "file": "domains/logistics/delivery-time-slots.md",
+   "was": "23505 mapping without saying where drizzle 0.44+ puts the code",
+   "now": "err.cause.code"
+  },
+  {
+   "file": "domains/logistics/freight-forwarding.md",
+   "was": "demurrage row assumed discharge day counts",
+   "now": "convention stated as the carrier contract's"
+  }
+ ],
+ "ran": [
+  "Bun: volumetric ChargeableGrams/NeedsAdjustment (1,500 g, 19,500 g, tolerance rows), ISO 6346/AWB/air/LCL functions, ClaimPayout, cold-chain EvaluateExcursion (10/40-min and 25-min gap rows), bulk NormaliseShipmentRow with NameKeyV2, ToMinor and a stub NormalizePhone",
+  "PostgreSQL 16 (private port 55491) through drizzle-orm 0.45 + postgres-js: hubs Missing/Extra reconciliation twice (Date param throws, ISO works, rerun inserts 0), locker SKIP LOCKED reservation (Date throws; M, L, none), KPI RebuildCourierDay twice incl. Cairo day boundary, customs requirement checklist with dated and HS-prefix rows",
+  "tsc 5.9 with drizzle 0.45 stubs: attempts, hubs, cash netting, route publish, slots, lockers, claims, KPI, ride accept, customs examples",
+  "python3 -m unittest hooks/test_playbook_route.py (15 OK)"
+ ],
+ "outside": [
+  "domains/logistics/tracking-status.md vs delivery-assignment.md: Created/Assigned vs Unassigned pre-assignment status still unreconciled (my files now say 'Created (or the project's Unassigned)')",
+  "domains/logistics/proof-of-delivery.md: failure reason list should add NotAttempted, CustomerRescheduled, NotCollected, QualityRejected (used by attempts, lockers, cold-chain)",
+  "domains/logistics/tracking-status.md: terminal ReturnedToHub is also used for undelivered food with FoodDisposition; consider a neutral name",
+  "quality/TRAPS.md: add 'untyped parameter under SELECT DISTINCT/UNION becomes text' (confirmed: UNION text vs uuid fails 42804)",
+  "domains/fintech/payouts.md: payout run should skip netting drivers until that day's DriverNettings row exists (driver-cash-wallets relies on it)"
+ ],
+ "owner": [
+  "Customs broker: ACID/ACI scope for air shipments, NTRA/EDA/NFSA permit rows, storage and abandonment deadlines",
+  "Lawyer: whether selling shipment 'insurance' needs a licensed insurer; current ride-hailing licensing and fare rules",
+  "Pharmacist/QA and EDA rules: cold-chain record retention, excursion allowances",
+  "Owner/carrier: volumetric divisors and increments per service, free-day counting for demurrage"
+ ],
+ "routes": []
+}

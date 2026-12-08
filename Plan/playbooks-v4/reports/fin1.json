@@ -1,0 +1,338 @@
+{
+ "files": [
+  {
+   "path": "domains/fintech/interest-schedules.md",
+   "lines": 128,
+   "keywords": [
+    "loan interest schedule",
+    "amortization schedule",
+    "declining balance interest",
+    "flat interest rate",
+    "emi calculation",
+    "effective annual rate apr",
+    "early settlement amount",
+    "broken period interest",
+    "daily interest accrual",
+    "فايده ثابته ولا متناقصه",
+    "جدول سداد القرض",
+    "حساب القسط الشهري",
+    "سعر الفايده الفعلي"
+   ],
+   "situation": "Repayment table for a loan: flat vs declining interest, monthly or weekly installments, effective rate to disclose, early settlement, a piaster off"
+  },
+  {
+   "path": "domains/fintech/fee-pricing-engine.md",
+   "lines": 123,
+   "keywords": [
+    "transaction fee schedule",
+    "fixed plus percentage fee",
+    "minimum and maximum fee",
+    "fee tiers by amount",
+    "fee quote",
+    "vat on fees",
+    "free transfers per month",
+    "who pays the fee",
+    "رسوم التحويل",
+    "حساب الرسوم",
+    "اول تحويلات مجانا",
+    "الرسوم اتحسبت غلط"
+   ],
+   "situation": "Fees on transfers, cash-out or bill payment: fixed plus %, min/max, tiers, free first transfers, VAT on the fee, price list changes"
+  },
+  {
+   "path": "domains/fintech/end-of-day-cutoffs.md",
+   "lines": 128,
+   "keywords": [
+    "end of day processing",
+    "eod batch",
+    "business date",
+    "cutoff time",
+    "daily close",
+    "interest accrual job",
+    "closed business day",
+    "late event after close",
+    "اقفال اليوم",
+    "العمليات بعد الساعه تتحسب بكره",
+    "الـ eod وقف",
+    "تاريخ العمل"
+   ],
+   "situation": "Daily close of a wallet or lending platform: business date, cutoff, nightly accrual and ageing steps, EOD failed halfway, events after the close"
+  },
+  {
+   "path": "domains/fintech/microfinance-loans.md",
+   "lines": 126,
+   "keywords": [
+    "microfinance loan",
+    "group loan solidarity",
+    "loan officer cash collection",
+    "loan disbursement",
+    "loan cycle",
+    "credit life insurance",
+    "field collection receipt",
+    "تمويل متناهي الصغر",
+    "قرض جماعي",
+    "مندوب التحصيل",
+    "صرف القرض",
+    "المندوب استلم الفلوس ومسجلهاش"
+   ],
+   "situation": "Microfinance lending: individual or group loans, disbursement with fees and insurance, loan officers collecting cash, next cycle"
+  },
+  {
+   "path": "domains/fintech/loan-origination-scoring.md",
+   "lines": 114,
+   "keywords": [
+    "loan application",
+    "credit scoring",
+    "credit decision",
+    "debt burden ratio",
+    "affordability check",
+    "i-score bureau",
+    "loan offer acceptance",
+    "credit officer override",
+    "referred application",
+    "طلب قرض",
+    "نسبه عبء الدين",
+    "ليه اترفضت",
+    "الاستعلام الائتماني"
+   ],
+   "situation": "Customers apply for a loan or limit: scoring, bureau pull, auto approve or refer, affordability, offer and acceptance, one person with several accounts"
+  },
+  {
+   "path": "domains/fintech/collections-delinquency.md",
+   "lines": 132,
+   "keywords": [
+    "days past due",
+    "dpd buckets",
+    "portfolio at risk par30",
+    "collections queue",
+    "promise to pay",
+    "loan write off",
+    "recoveries after write off",
+    "wallet sweep due date",
+    "fee waiver",
+    "العميل متاخر",
+    "تحصيل المتاخرات",
+    "اعدام الدين",
+    "وعد بالسداد"
+   ],
+   "situation": "Borrowers late on installments: DPD buckets, collector queues, promises to pay, reminders within allowed hours, waivers, write-off and recoveries"
+  },
+  {
+   "path": "domains/fintech/p2p-transfer-limits.md",
+   "lines": 120,
+   "keywords": [
+    "p2p transfer limit",
+    "daily transfer limit",
+    "monthly transfer limit",
+    "receiver limit",
+    "max wallet balance",
+    "limits per national id",
+    "remaining limit",
+    "send money to phone number",
+    "temporary limit increase",
+    "الحد اليومي للتحويل",
+    "المستلم وصل للحد",
+    "حد التحويل الشهري",
+    "تحويل لرقم موبايل"
+   ],
+   "situation": "Wallet-to-wallet transfer limits per day and month for sender and receiver by KYC level, one person with several accounts, remaining limit"
+  },
+  {
+   "path": "domains/fintech/agent-cash-in-out.md",
+   "lines": 115,
+   "keywords": [
+    "agent cash in",
+    "agent cash out",
+    "agent float",
+    "withdrawal code",
+    "agent commission",
+    "retail agent network",
+    "cash out otp",
+    "commission farming",
+    "ايداع كاش في المحفظه",
+    "سحب كاش من المحل",
+    "كود السحب",
+    "عموله الوكيل"
+   ],
+   "situation": "Retail agents depositing and withdrawing cash for wallet customers: agent float, cash-out codes, commissions, wrong number, agent fraud"
+  },
+  {
+   "path": "domains/fintech/bill-payments.md",
+   "lines": 129,
+   "keywords": [
+    "bill payment aggregator",
+    "pay electricity bill",
+    "mobile recharge",
+    "prepaid meter token",
+    "bill inquiry",
+    "unknown payment status",
+    "biller settlement",
+    "fawry masary aman api",
+    "ادفع فاتوره الكهربا",
+    "شحن رصيد موبايل",
+    "الفاتوره اتدفعت مرتين",
+    "كارت الكهربا"
+   ],
+   "situation": "Paying utility bills and mobile recharges from the wallet through an aggregator, timeouts with unknown status, tokens, duplicates, settlement"
+  },
+  {
+   "path": "domains/fintech/prepaid-cards.md",
+   "lines": 110,
+   "keywords": [
+    "prepaid card issuing",
+    "virtual card",
+    "card authorization webhook",
+    "card clearing presentment",
+    "card hold release",
+    "force post",
+    "freeze card",
+    "issuer processor",
+    "meeza prepaid",
+    "الكارت اتخصم مرتين",
+    "كارت مسبق الدفع",
+    "تجميد الكارت"
+   ],
+   "situation": "Issuing prepaid or virtual cards on the wallet: real-time authorisations, holds, clearing with a different amount, reversals, freeze, foreign spend"
+  },
+  {
+   "path": "domains/fintech/aml-sanctions-screening.md",
+   "lines": 104,
+   "keywords": [
+    "sanctions screening",
+    "pep screening",
+    "name matching arabic latin",
+    "watchlist screening",
+    "false positive",
+    "list update rescreening",
+    "true match",
+    "tipping off",
+    "فحص قوائم العقوبات",
+    "غسل الاموال",
+    "اسم شبه اسم في القايمه",
+    "قوائم الارهاب"
+   ],
+   "situation": "Screening customers and beneficiaries against sanctions and PEP lists, Arabic and Latin spellings, list updates, false positives, true match"
+  },
+  {
+   "path": "domains/fintech/transaction-monitoring.md",
+   "lines": 120,
+   "keywords": [
+    "aml transaction monitoring",
+    "structuring detection",
+    "money mule",
+    "suspicious transaction report",
+    "str",
+    "aml alerts",
+    "aml case management",
+    "rapid in and out",
+    "اخطار معامله مشبوهه",
+    "مراقبه المعاملات",
+    "تنبيهات غسل الاموال",
+    "تجزئه الايداعات"
+   ],
+   "situation": "After-the-fact AML monitoring: structuring, mules, fan-in, dormant accounts, alerts and cases, suspicious transaction reports"
+  },
+  {
+   "path": "domains/fintech/merchant-settlement.md",
+   "lines": 105,
+   "keywords": [
+    "merchant settlement",
+    "merchant discount rate",
+    "mdr fee",
+    "settlement batch",
+    "rolling reserve",
+    "t+1 settlement",
+    "negative settlement carry forward",
+    "vat on mdr",
+    "تسويه التاجر",
+    "عموله التاجر",
+    "التسويه ناقصه",
+    "احتياطي التاجر"
+   ],
+   "situation": "Settling to merchants we accept payments for: MDR and VAT on fees, T+1 batches, refunds and chargebacks deducted, rolling reserve, negative days"
+  },
+  {
+   "path": "domains/fintech/cashback-rewards.md",
+   "lines": 104,
+   "keywords": [
+    "cashback",
+    "cashback campaign",
+    "cashback budget",
+    "cashback cap per month",
+    "pending cashback",
+    "cashback clawback",
+    "merchant funded cashback",
+    "cashback abuse",
+    "كاش باك",
+    "استرداد نقدي",
+    "الكاش باك منزلش",
+    "حمله كاش باك"
+   ],
+   "situation": "Real-money cashback into the wallet: campaigns, caps and budget, pending until no refund, clawback after refund, people farming it"
+  },
+  {
+   "path": "domains/fintech/savings-groups-gameya.md",
+   "lines": 115,
+   "keywords": [
+    "savings circle",
+    "rosca",
+    "gameya",
+    "rotating savings",
+    "circle payout order",
+    "guarantee fund",
+    "member default after payout",
+    "position swap",
+    "جمعيه",
+    "الجمعيه الشهريه",
+    "قبضت الجمعيه",
+    "دور في الجمعيه"
+   ],
+   "situation": "Digital gameya: members pay monthly, one takes the pot by position, fees and bonuses, a member who stops paying after taking the pot"
+  },
+  {
+   "path": "domains/fintech/crowdfunding.md",
+   "lines": 108,
+   "keywords": [
+    "crowdfunding campaign",
+    "all or nothing",
+    "hard cap",
+    "campaign pledges",
+    "refund backers",
+    "investor limit",
+    "cooling off withdrawal",
+    "campaign escrow",
+    "تمويل جماعي",
+    "حمله تبرعات",
+    "الحمله وصلت للهدف",
+    "استرداد التبرعات"
+   ],
+   "situation": "Crowdfunding campaigns: pledges into escrow, goal and deadline, hard cap, investor limits, cooling-off, refunds on failure, platform fee"
+  },
+  {
+   "path": "domains/fintech/remittances-fx.md",
+   "lines": 102,
+   "keywords": [
+    "inbound remittance",
+    "international money transfer",
+    "exchange rate quote",
+    "fx spread",
+    "fx conversion integer",
+    "partner prefunding",
+    "cash pickup remittance",
+    "fx rate stale",
+    "تحويلات من الخارج",
+    "سعر الصرف",
+    "تحويل من السعوديه",
+    "حواله دوليه"
+   ],
+   "situation": "Money sent from abroad paid in EGP to wallets: exchange-rate quotes, spread and fee, partner prefunding, screening, returns"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Regulatory values (CBE wallet and P2P limits, FRA microfinance ceilings and crowdfunding caps, reporting thresholds and STR deadlines, VAT on fees and MDR, provisioning rates, whether a gameya or crowdfunding operation needs a licence) are written only as dated configuration rows to confirm with the compliance officer or lawyer; no figure is stated as fact.",
+  "Several files add ledger account kinds to wallet-double-entry.md's Kind list (LoanReceivable, InterestIncome, InsurancePayable, OfficerCash, BranchCash, AgentWallet, CommissionExpense, BillerClearing, CardSettlement, CardholderReceivable, MerchantPending, MerchantReserve, VatPayable, CashbackPending, CashbackExpense, CircleEscrow, GuaranteeFund, MemberReceivable, CampaignEscrow, PartnerPrefund, FxPosition, FxGainLoss, LoanLossAllowance, Recoveries); the INDEX or wallet-double-entry owner may want to list them centrally.",
+  "Examples reuse helpers declared elsewhere and not defined in these files: PostJournal and AccountOf (lookup by LedgerAccounts unique key, implied by wallet-double-entry.md but not defined there by that name), DebitWallet and CreditWallet (CreditWallet as used in payouts.md; DebitWallet is the wallets.md conditional debit named here).",
+  "Interest vs fee vs profit margin, position fees in gameya and late charges are flagged as product decisions for the owner and a Sharia or legal adviser; the effective-rate figures in interest-schedules.md (flat 24% over 12 months is about 41.7% nominal APR, 50.7% compounded) were computed by bisection in the scratch test."
+ ]
+}

@@ -1,0 +1,364 @@
+{
+ "files": [
+  {
+   "path": "ai/vision-inputs.md",
+   "lines": 127,
+   "keywords": [
+    "image to ai",
+    "photo analysis ai",
+    "vision model",
+    "damage photo ai",
+    "product photo ai",
+    "screenshot to claude",
+    "exif strip",
+    "image tokens",
+    "تحليل صوره بالذكاء الاصطناعي",
+    "العميل يرفع صوره",
+    "صوره المرتجع",
+    "الذكاء الاصطناعي يشوف الصوره"
+   ],
+   "situation": "The customer uploads a photo and AI checks or classifies it (damage, product, screenshot)"
+  },
+  {
+   "path": "ai/ocr-arabic-documents.md",
+   "lines": 126,
+   "keywords": [
+    "arabic ocr",
+    "scanned pdf arabic",
+    "ocr scanned documents",
+    "pdf text reversed arabic",
+    "searchable scans",
+    "tesseract arabic",
+    "pdftotext arabic",
+    "presentation forms arabic",
+    "تحويل الاسكان لنص",
+    "ملفات متصوره",
+    "الحروف بتطلع معكوسه",
+    "البحث جوه ملفات pdf"
+   ],
+   "situation": "Make scanned Arabic PDFs and archives searchable text (OCR), reversed letters from PDFs"
+  },
+  {
+   "path": "ai/recommendations-basic.md",
+   "lines": 122,
+   "keywords": [
+    "customers also bought",
+    "frequently bought together",
+    "product recommendations",
+    "related products",
+    "you may also like",
+    "recommended for you",
+    "cross sell",
+    "منتجات مشابهه",
+    "العملاء اشتروا كمان",
+    "ترشيحات منتجات",
+    "اقتراحات للعميل"
+   ],
+   "situation": "Customers-also-bought, related products and recommended-for-you lists"
+  },
+  {
+   "path": "ai/text-to-sql.md",
+   "lines": 122,
+   "keywords": [
+    "text to sql",
+    "ask data in arabic",
+    "chat with database",
+    "natural language query",
+    "ai analyst",
+    "nl2sql",
+    "ask the system questions",
+    "اسال السيستم بالعربي",
+    "استعلام بالكلام",
+    "عايز اعرف مبيعات الشهر اللي فات",
+    "شات مع الداتا"
+   ],
+   "situation": "Managers ask questions about their data in plain Arabic or English (text to SQL)"
+  },
+  {
+   "path": "ai/report-narratives.md",
+   "lines": 111,
+   "keywords": [
+    "ai report summary",
+    "explain the numbers",
+    "management summary ai",
+    "ai insights dashboard",
+    "monthly digest ai",
+    "narrative report",
+    "ملخص التقرير بالذكاء الاصطناعي",
+    "اشرح الارقام",
+    "ملخص شهري للمدير",
+    "تعليق على التقرير"
+   ],
+   "situation": "AI writes a paragraph explaining a report's numbers or a monthly digest"
+  },
+  {
+   "path": "ai/ai-rollout-flags.md",
+   "lines": 109,
+   "keywords": [
+    "ai rollout",
+    "prompt version rollout",
+    "shadow mode ai",
+    "ai kill switch",
+    "gradual ai launch",
+    "model upgrade rollout",
+    "ai feature flag",
+    "canary prompt",
+    "نزل الذكاء الاصطناعي لعملاء معينين",
+    "اقفل الذكاء الاصطناعي",
+    "نسخه البرومبت",
+    "تجربه البرومبت الجديد"
+   ],
+   "situation": "Roll out an AI feature, prompt or model change gradually, shadow test it, or switch it off fast"
+  },
+  {
+   "path": "ai/latency-budgets.md",
+   "lines": 112,
+   "keywords": [
+    "ai slow",
+    "time to first token",
+    "llm latency",
+    "ai response time",
+    "streaming vs job",
+    "ai timeout",
+    "p95 ai",
+    "faster ai answer",
+    "الذكاء الاصطناعي بطيء",
+    "الرد بياخد وقت",
+    "سرعه رد البوت",
+    "الاجابه بتتاخر"
+   ],
+   "situation": "AI answers are slow; time-to-first-token and latency targets for AI routes"
+  },
+  {
+   "path": "ai/provider-fallback.md",
+   "lines": 122,
+   "keywords": [
+    "claude down",
+    "llm outage",
+    "529 overloaded",
+    "backup ai provider",
+    "circuit breaker ai",
+    "fallback model",
+    "second llm provider",
+    "model retired",
+    "الذكاء الاصطناعي واقع",
+    "بديل لو claude وقع",
+    "مزود احتياطي",
+    "البوت وقف"
+   ],
+   "situation": "The AI provider is down or overloaded; fallback model, second provider, circuit breaker"
+  },
+  {
+   "path": "ai/batch-processing.md",
+   "lines": 122,
+   "keywords": [
+    "batch api",
+    "message batches",
+    "bulk ai processing",
+    "overnight ai job",
+    "tag all products ai",
+    "backfill with ai",
+    "custom_id",
+    "half price ai",
+    "معالجه بالجمله بالذكاء الاصطناعي",
+    "تصنيف كل المنتجات",
+    "شغل الليل",
+    "باتش"
+   ],
+   "situation": "Run AI over thousands of records overnight at lower cost (batch API)"
+  },
+  {
+   "path": "ai/fine-tuning-when-not.md",
+   "lines": 103,
+   "keywords": [
+    "fine tuning",
+    "fine-tune model",
+    "train ai on our data",
+    "custom model",
+    "train our own model",
+    "few shot examples",
+    "classifier on embeddings",
+    "when to fine tune",
+    "ندرب الموديل على الداتا بتاعتنا",
+    "موديل خاص بينا",
+    "تدريب الذكاء الاصطناعي",
+    "فاين تيون"
+   ],
+   "situation": "Someone asks to fine-tune or train a model on our data"
+  },
+  {
+   "path": "ai/output-guardrails.md",
+   "lines": 125,
+   "keywords": [
+    "output guardrails",
+    "check ai answer",
+    "bot promised refund",
+    "prompt leak",
+    "block bad answers",
+    "guard streaming output",
+    "ai leaked phone",
+    "canary string",
+    "البوت وعد العميل",
+    "راجع رد الذكاء الاصطناعي",
+    "البوت طلع بيانات",
+    "فلتر رد البوت"
+   ],
+   "situation": "Check every AI answer before customers see it (promises, leaks, personal data)"
+  },
+  {
+   "path": "ai/per-tenant-ai-billing.md",
+   "lines": 108,
+   "keywords": [
+    "ai credits",
+    "charge tenants for ai",
+    "ai usage billing",
+    "ai overage",
+    "credit packs",
+    "resell claude",
+    "ai usage page",
+    "token pricing tenants",
+    "نحاسب العملاء على الذكاء الاصطناعي",
+    "رصيد الذكاء الاصطناعي",
+    "باقه ai",
+    "استهلاك الذكاء الاصطناعي للعميل"
+   ],
+   "situation": "Charge tenants for AI usage with credits, overage and invoices"
+  },
+  {
+   "path": "ai/feedback-loops.md",
+   "lines": 117,
+   "keywords": [
+    "thumbs up down",
+    "ai feedback",
+    "report wrong answer",
+    "learn from mistakes ai",
+    "user feedback ai",
+    "edit ratio draft",
+    "triage ai failures",
+    "تقييم رد البوت",
+    "لايك ديسلايك",
+    "العميل يبلغ عن رد غلط",
+    "نتعلم من غلطات البوت"
+   ],
+   "situation": "Users rate AI answers and the team turns failures into fixes"
+  },
+  {
+   "path": "ai/golden-datasets.md",
+   "lines": 112,
+   "keywords": [
+    "golden dataset",
+    "eval dataset",
+    "test set ai",
+    "label ai answers",
+    "test cases for model upgrade",
+    "dev test split",
+    "de-identified test data",
+    "dialect coverage tests",
+    "داتا اختبار الذكاء الاصطناعي",
+    "حالات اختبار البوت",
+    "تصنيف الاجابات"
+   ],
+   "situation": "Build and maintain the test set of real cases for an AI feature"
+  },
+  {
+   "path": "ai/whatsapp-ai-agent.md",
+   "lines": 123,
+   "keywords": [
+    "whatsapp ai bot",
+    "whatsapp chatbot",
+    "ai replies on whatsapp",
+    "24 hour window ai",
+    "voice notes bot",
+    "whatsapp burst messages",
+    "بوت واتساب",
+    "رد الي على الواتساب بالذكاء الاصطناعي",
+    "البوت يرد على الواتساب",
+    "الفويس على الواتساب"
+   ],
+   "situation": "An AI bot answering customers on WhatsApp"
+  },
+  {
+   "path": "ai/support-ai-agent.md",
+   "lines": 113,
+   "keywords": [
+    "agent copilot",
+    "ai reply suggestions",
+    "suggested reply helpdesk",
+    "ticket summary ai",
+    "ai triage tickets",
+    "similar tickets",
+    "internal note leak",
+    "اقتراح رد للموظف",
+    "مساعد خدمه العملاء",
+    "تلخيص التذكره",
+    "الذكاء الاصطناعي يساعد الدعم الفني"
+   ],
+   "situation": "AI drafts replies, summaries and triage for human support agents in the helpdesk"
+  },
+  {
+   "path": "ai/egyptian-dialect.md",
+   "lines": 110,
+   "keywords": [
+    "egyptian dialect",
+    "egyptian arabic bot",
+    "masri",
+    "bokra tomorrow parsing",
+    "relative dates arabic",
+    "confirmation words arabic",
+    "franco numbers",
+    "العاميه المصريه",
+    "البوت يفهم المصري",
+    "بكره الصبح",
+    "ان شاء الله مش تاكيد",
+    "ماشي يعني موافق"
+   ],
+   "situation": "The bot must understand Egyptian expressions (bokra, amounts in words, yes/no) and reply in Egyptian"
+  },
+  {
+   "path": "ai/mcp-servers.md",
+   "lines": 123,
+   "keywords": [
+    "mcp server",
+    "model context protocol",
+    "connect claude to our system",
+    "mcp oauth",
+    "mcp tools",
+    "streamable http mcp",
+    "ai assistant integration",
+    "third party mcp",
+    "ام سي بي",
+    "نربط claude بالسيستم",
+    "العميل يستخدم السيستم من claude",
+    "سيرفر mcp"
+   ],
+   "situation": "Expose our product to AI assistants through an MCP server, or use a third-party MCP server"
+  },
+  {
+   "path": "ai/vendor-data-privacy.md",
+   "lines": 101,
+   "keywords": [
+    "ai vendor privacy",
+    "send data to claude",
+    "dpa ai provider",
+    "sub-processors ai",
+    "data residency ai",
+    "zero data retention",
+    "do they train on our data",
+    "bedrock vertex privacy",
+    "ينفع نبعت داتا العملاء لclaude",
+    "خصوصيه بيانات الذكاء الاصطناعي",
+    "الداتا بتتخزن فين",
+    "استبيان امان العميل"
+   ],
+   "situation": "Is it OK to send client data to the AI provider: terms, region, retention, tenant opt-out"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Batch API limits (100,000 requests / 256 MB, 24 h window, 29-day results, half price) are quoted as at-the-time-of-writing values in batch-processing.md with 'check the docs'.",
+  "mcp-servers.md: the MCP TypeScript SDK's Streamable HTTP transport takes Node req/res; whether a Web-standard transport exists for Bun/Hono depends on the SDK version, stated as 'check the SDK version'.",
+  "provider-fallback.md asks to split the llm-calls.md adapter's LLM_UNAVAILABLE into a separate non-retryable code (e.g. LLM_REQUEST_REJECTED); llm-calls.md example currently maps 400s to LLM_UNAVAILABLE.",
+  "egyptian-dialect.md: the 00:00-04:00 'bokra' ambiguity window, day-part slot hours and explicit-yes word list are defaults to confirm with the owner.",
+  "WhatsApp text body limit not asserted; whatsapp-ai-agent.md uses a 1,000-char default and says to check the Cloud API docs."
+ ]
+}

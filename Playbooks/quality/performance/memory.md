@@ -19,6 +19,8 @@
 - Request body size limited at Nginx (`client_max_body_size`) and in the app (`bodyLimit`), per route: small for JSON, larger only on upload routes.
 - No endpoint or job loads a whole table into memory. Large reads go in keyset batches (`WHERE "Id" > $last ORDER BY "Id" LIMIT 1000`).
 - No module-level `Map`, array or object that grows per request or per user without eviction.
+- Exports and batch reads carry the same tenant and scope filter as the list endpoint; the keyset index leads with the tenant (`(TenantId, Id)`), so each batch is an index range, not a scan.
+- CSV cells that start with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` and every text cell is quoted (`backend/files/import-export.md`), so an exported customer name cannot run a formula in Excel.
 
 ### Standard — adds
 
@@ -44,7 +46,9 @@
 | Cache keyed by user input (search terms) | LRU with a max, otherwise an attacker fills memory |
 | Closure captures a large object in a long-lived callback | Capture only the ids needed |
 | Process memory grows slowly over days | Heap snapshot diff; common causes: listeners not removed, unbounded maps, retained request objects in a global |
-| 100×: Ten users export at the same moment | Exports run as jobs with a concurrency of 1–2; extra requests wait in the queue |
+| 100×: Ten users export at the same moment, 5M orders per tenant | Exports run as jobs with a concurrency of 1–2; extra requests wait in the queue; each batch of 1,000 is an index range on `(TenantId, Id)`, ~5,000 short queries, no long transaction, RSS flat |
+| Client disconnects halfway through a streamed export | The loop checks `S.aborted` and stops; no further batches are read |
+| Attacker: downloads `/orders.csv` while signed in to tenant A | Only tenant A's rows; the filter comes from the session, never a query param |
 | Twice / parallel: The same export requested twice | The second request returns the running job's id instead of starting another |
 
 ## Example — Standard, Bun + Hono
@@ -57,15 +61,16 @@ import { LRUCache } from "lru-cache"
 App.use("/api/*", bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json(ErrorBody("PAYLOAD_TOO_LARGE"), 413) }))
 
 ReportsRoutes.get("/orders.csv", Auth, async (c) => {
+  const TenantId = c.get("User").TenantId
   c.header("Content-Type", "text/csv; charset=utf-8")
   c.header("Content-Disposition", 'attachment; filename="orders.csv"')
   return stream(c, async (S) => {
     await S.write("﻿Id,CreatedAt,TotalMinor,Currency\n")
     let LastId: string | null = null
-    while (true) {
+    while (!S.aborted) {
       const Batch = await db.select({ Id: Orders.Id, CreatedAt: Orders.CreatedAt, TotalMinor: Orders.TotalMinor, Currency: Orders.Currency })
         .from(Orders)
-        .where(and(NotDeleted(Orders), LastId ? gt(Orders.Id, LastId) : undefined))
+        .where(and(eq(Orders.TenantId, TenantId), NotDeleted(Orders), LastId ? gt(Orders.Id, LastId) : undefined))
         .orderBy(Orders.Id)
         .limit(1_000)
       if (Batch.length === 0) break

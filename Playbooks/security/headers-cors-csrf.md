@@ -19,7 +19,7 @@
 - CORS: `Access-Control-Allow-Origin` comes from a list in config, matched by exact string. Never echo the request `Origin` back, never `*` together with credentials, never `null`.
 - Cookies carrying a session: `HttpOnly; Secure; SameSite=Lax; Path=/`, with the `__Host-` prefix when no `Domain` is needed. `SameSite=None` only for a documented cross-site embed.
 - State-changing methods (`POST`, `PUT`, `PATCH`, `DELETE`) never run on `GET`. A `GET` that changes data is a CSRF hole.
-- On cookie-authenticated state-changing requests, reject when `Origin` (or `Sec-Fetch-Site`) is not our own origin or an allowlisted one; a missing `Origin` is allowed only when `Sec-Fetch-Site` is `same-origin` or `none`.
+- On cookie-authenticated state-changing requests, reject when `Origin` (or `Sec-Fetch-Site`) is not our own origin or an allowlisted one; a missing `Origin` is allowed only when `Sec-Fetch-Site` is `same-origin` or `none`. The check also covers the routes that create a session (sign-in, sign-up, OAuth callback start), which have no session cookie yet: otherwise a hostile page can sign the victim into the attacker's account (login CSRF).
 - API responses set `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cache-Control: no-store` on authenticated responses.
 - Pages are not framable: `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`), with `X-Frame-Options: DENY` for old browsers.
 - Preflight `Access-Control-Allow-Methods` and `-Headers` list only what the API uses; `Access-Control-Max-Age` is set so browsers cache it.
@@ -49,7 +49,8 @@
 | Sibling subdomain (`blog.example.com`) can set cookies on the parent | Session cookie uses `__Host-` (no `Domain`), so a sibling cannot overwrite it |
 | Old sessions issued without `SameSite` or `Secure` | On next request the server reissues the cookie with the right flags; old cookies are not trusted to be fixed by the client |
 | Staging and local origins in the production allowlist | Allowlist comes from per-environment config; production holds production origins only |
-| Data at 100×: thousands of tenant custom domains | Allowed origins are looked up from the `Domains` table with a short in-memory cache and an index, not a giant regex or env list |
+| Data at 100×: thousands of tenant custom domains, 2,000 requests/s | Allowed origins are looked up from the `Domains` table by its unique index on `Host`, cached in memory (LRU, 60 s, negative results cached too), so a check is a `Set`/`Map` lookup, not a query per request, a giant regex or an env list |
+| Attacker: a hidden form on `evil.com` posts the attacker's credentials to `/api/v1/auth/sign-in` | No session cookie yet, but the auth route is covered: `Origin: https://evil.com` → `403 CSRF_REJECTED` |
 | Twice / parallel: a form submitted twice with the same CSRF token | The token stays valid for the session (not single-use); duplicate effects are stopped by idempotency (`backend/reliability/idempotency.md`), not by the token |
 
 ## Example — Standard, Bun + Hono
@@ -77,7 +78,8 @@ export const Cors = cors({
 const Unsafe = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
 export const OriginCheck = createMiddleware(async (C, Next) => {
-  if (!Unsafe.has(C.req.method) || !getCookie(C, "__Host-Session")) return Next()
+  const IsAuthRoute = C.req.path.startsWith("/api/v1/auth/")
+  if (!Unsafe.has(C.req.method) || (!getCookie(C, "__Host-Session") && !IsAuthRoute)) return Next()
   const Origin = C.req.header("Origin")
   const Site = C.req.header("Sec-Fetch-Site")
   const Ok = Origin ? AllowedOrigins.has(Origin) : Site === "same-origin" || Site === "none"

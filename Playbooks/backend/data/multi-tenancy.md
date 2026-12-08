@@ -24,7 +24,7 @@
 
 ### Standard — adds
 
-- RLS on every tenant table: `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `USING ("TenantId" = current_setting('app.tenant_id')::uuid)`; the app connects with a role that is not the table owner; each request's transaction runs `SELECT set_config('app.tenant_id', $1, true)`.
+- RLS on every tenant table: `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `USING ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))` (a reused pooled connection holds `''`, which a bare `::uuid` cast rejects); the app connects with a role that is not the table owner; each request's transaction runs `SELECT set_config('app.tenant_id', $1, true)`.
 - Every cache key, file path, queue job and search index entry includes the tenant id.
 - Background jobs carry `TenantId` in their payload and set the same context before touching data.
 - Tests: for every endpoint, a request with tenant A's session for tenant B's resource returns 404.
@@ -45,7 +45,8 @@
 | Unique email across the platform vs per tenant | Users global (unique email), memberships per tenant `(TenantId, UserId)` |
 | Report across all tenants (owner's dashboard) | Runs with a separate reporting role that bypasses RLS, read-only, never from tenant endpoints |
 | Connection pooling with RLS | `set_config(…, true)` is transaction-local, so pooled connections never carry another request's tenant |
-| 100×: 5,000 tenants | Same schema; indexes start with `TenantId`; the biggest tenants watched for noisy-neighbour load |
+| Tenant A's user sends tenant B's `ProjectId`, or an `X-Tenant-Id: B` header | `404`; the header is honoured only as a switch request after a membership check, never as the scope itself |
+| 100×: 5,000 tenants, 200M rows, one tenant with 40% of them | Same schema; every index starts with `TenantId` and the RLS predicate equals the explicit filter, so the planner keeps one index range per tenant; the biggest tenants watched for noisy-neighbour load with Advanced per-tenant limits |
 | Twice / parallel: two requests from different tenants on one pooled connection | Each sets its own tenant inside its own transaction; nothing persists on the connection |
 
 ## Example — Standard, Drizzle
@@ -71,8 +72,8 @@ export const ListProjects = (Limit: number) =>
 ALTER TABLE "Projects" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Projects" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "TenantIsolation" ON "Projects"
-  USING ("TenantId" = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK ("TenantId" = current_setting('app.tenant_id', true)::uuid);
+  USING ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid))
+  WITH CHECK ("TenantId" = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid));
 ```
 
 The explicit `ForTenant` condition stays even with RLS: it uses the index and keeps behaviour correct if a policy is ever missing.

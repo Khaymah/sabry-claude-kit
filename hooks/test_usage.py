@@ -56,7 +56,7 @@ class UsageTest(unittest.TestCase):
         with open(os.path.join(sub, "agent-a.jsonl"), "w") as fh:
             fh.write(json.dumps(assistant("s1", U)) + "\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("SABRY_KIT_")}
-        self.env.update(HOME=self.home, USERPROFILE=self.home)
+        self.env.update(HOME=self.home, USERPROFILE=self.home, SABRY_KIT_USAGE_METER="1")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -112,6 +112,12 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]["rereads"], 1)
         self.assertIn("| s1 |", self.run_usage("report").stdout)
+
+    def test_off_by_default(self):
+        del self.env["SABRY_KIT_USAGE_METER"]
+        self.record()
+        self.assertEqual(self.sessions(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".agents", "usage.jsonl")))
 
     def test_switch_off_records_nothing(self):
         self.env["SABRY_KIT_USAGE_METER"] = "0"

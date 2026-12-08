@@ -1,0 +1,110 @@
+{
+ "changed": [
+  "integrations/per-tenant-connections-credentials.md",
+  "integrations/facebook-lead-ads.md",
+  "integrations/meta-conversions-api.md",
+  "integrations/ga4-server-events.md",
+  "integrations/tiktok-ads-events.md",
+  "integrations/zkteco-attendance-devices.md",
+  "integrations/escpos-receipt-printers.md",
+  "integrations/scales-barcode-scanners.md",
+  "integrations/bank-statement-formats.md",
+  "integrations/corporate-bank-payment-files.md",
+  "integrations/generic-erp-adapter.md",
+  "integrations/sftp-file-drops.md",
+  "integrations/marketplace-channels-amazon-noon-jumia.md",
+  "integrations/video-meeting-links.md",
+  "integrations/provider-sandbox-testing.md",
+  "integrations/provider-switching.md",
+  "integrations/provider-quotas.md"
+ ],
+ "fixes": [
+  {
+   "file": "integrations/meta-conversions-api.md",
+   "was": "MinorToDecimalString used by CAPI, GA4, TikTok and bank files but defined nowhere",
+   "now": "defined once in the CAPI example (bigint, exponent table, negatives), tested in bun; others point to it"
+  },
+  {
+   "file": "integrations/meta-conversions-api.md",
+   "was": "redelivery row claimed an Outbox DedupeKey the code never set; invalid-param batch handling invented; dedup window unstated",
+   "now": "dedupe by unique ConversionDeliveries key; Meta keeps valid events with event_id (docs); first-received kept within 48 h (docs)"
+  },
+  {
+   "file": "integrations/sftp-file-drops.md",
+   "was": "host-key compare used Node base64 with '=' padding vs OpenSSH unpadded fingerprint (never matches); lease WHERE LeaseUntil < now() never matched a NULL lease; release cleared other workers' leases",
+   "now": "padding stripped; NULL-safe lease with Holder token, renewal per file, release matches Holder; NamePattern anchored/validated"
+  },
+  {
+   "file": "integrations/bank-statement-formats.md",
+   "was": "MT940 :61: regex dotall let the bank ref swallow the supplementary line; '1250,' (valid MT940) rejected by ToMinor; S type codes missing",
+   "now": "refs exclude newlines, trailing comma stripped, [NFS]; regex run in bun on 5 lines"
+  },
+  {
+   "file": "integrations/escpos-receipt-printers.md",
+   "was": "stale claims re-claimable by any agent (duplicate kitchen tickets); unique (TenantId, DocumentRef, Kind) WHERE Kind='Original' blocked multi-station kitchen tickets and mismatched Kind",
+   "now": "stale claim only back to the same agent then NeedsDecision; IsReprint column, partial unique (TenantId, DocumentRef, Kind, PrinterId) WHERE NOT IsReprint (run on PG16)"
+  },
+  {
+   "file": "integrations/marketplace-channels-amazon-noon-jumia.md",
+   "was": "StockLevels joined on VariantId/WarehouseId (columns that do not exist in stock-ledger)",
+   "now": "(TenantId, BranchId, ProductId=variant) per stock-ledger.md; unique keys include TenantId; partial index for due listings (SQL run on PG16)"
+  },
+  {
+   "file": "integrations/provider-switching.md",
+   "was": "RouteFor threw when a tenant had only a future rule (no fallback to global); concurrent saves with the same EffectiveFrom mixed into 200%",
+   "now": "falls back to global; latest group by (EffectiveFrom, CreatedAt); tested in bun (894/106 split at 90/10)"
+  },
+  {
+   "file": "integrations/video-meeting-links.md",
+   "was": "Google idempotency via conferenceData requestId (only dedupes the conference, not the event insert)",
+   "now": "client-chosen event id (base32hex, checked in Google's reference), GET then insert"
+  },
+  {
+   "file": "integrations/per-tenant-connections-credentials.md",
+   "was": "reconnect upsert could keep the old Id while secrets were encrypted with the new Id's AAD (undecryptable)",
+   "now": "encrypt with the stored row's Id after upsert; null expiry returns the static token"
+  },
+  {
+   "file": "integrations/scales-barcode-scanners.md",
+   "was": "edge example 2100123012508 has an invalid check digit",
+   "now": "2100123012503 (verified with the example GtinValid)"
+  },
+  {
+   "file": "integrations/facebook-lead-ads.md",
+   "was": "handler only inserted; leads waited for the 1-minute sweeper; edge rows said EnqueueMany/Pending",
+   "now": "returning + Boss.insert (pg-boss 12.40.1 signature checked), statuses consistent, 36 h / 1,000 batch confirmed in Meta docs"
+  },
+  {
+   "file": "integrations/zkteco-attendance-devices.md",
+   "was": "60,000-line upload exceeded the 2 MB limit; unknown serials could flood PendingDevices",
+   "now": "4 MB limit; PendingDevices upsert, per-IP cap, 30-day cleanup, attacker row; Cairo 2026-04-24 gap confirmed with zdump"
+  },
+  {
+   "file": "integrations/corporate-bank-payment-files.md",
+   "was": "Returned lines stayed in the live-batch unique index (could never be re-paid); 'Friday' only",
+   "now": "Returned excluded, cancel frees lines; bank weekends; IBAN check tested in bun"
+  },
+  {
+   "file": "integrations/provider-quotas.md",
+   "was": "TakeTokens duplicated the name in broadcast-throttling.md with another signature; Retries wording",
+   "now": "renamed TakeProviderTokens, points to SendBuckets for broadcasts; bucket SQL run on PG16"
+  }
+ ],
+ "ran": [
+  "PG16 private cluster (port 55472): ProviderBuckets token take/pause SQL, ChannelListings jsonb_to_recordset update and due-listing SELECT, PrintJobs claim with FOR UPDATE SKIP LOCKED and partial unique",
+  "bun: MinorToDecimalString, GtinValid, ParseScan weighed path, IbanValid, MT940 Line61 regex + ToMinor, SHA-256 base64 padding, RouteFor",
+  "zdump Africa/Cairo 2026",
+  "Docs checked: Meta webhooks (1,000 batch, 36 h, X-Hub-Signature-256 app secret), Meta CAPI dedup (first received, 48 h), event_time 7 days, 1,000 events/request, 62 days physical_store; GA4 MP limits/72 h/48 h; TikTok help dedup (48 h, first received); Zoom webhook signature/3 s/url_validation; Google Calendar event id rules; pg-boss 12.40.1 insert()",
+  "Not run: Drizzle code against a DB (Connections refresh, ERP, talabat, meeting examples), ssh2-sftp-client under Bun"
+ ],
+ "outside": [
+  "domains/messaging/broadcast-throttling.md: defines TakeTokens/SendBuckets, a second token bucket next to integrations/provider-quotas.md ProviderBuckets; decide whether broadcasts use ProviderBuckets or keep their own",
+  "backend/data/money.md: has ToMinor but no minor-to-decimal formatter; MinorToDecimalString now lives in integrations/meta-conversions-api.md and could move to money.md",
+  "quality/reliability/timeouts-retries.md: OutboundFetch 'Retries' means attempts (Retries: 1 = no retry); naming is misleading"
+ ],
+ "owner": [
+  "provider-switching.md: default 180-day card chargeback window before retiring a gateway: confirm with the acquirer contract",
+  "corporate-bank-payment-files.md: bank weekend days and cut-off times per bank"
+ ],
+ "routes": []
+}

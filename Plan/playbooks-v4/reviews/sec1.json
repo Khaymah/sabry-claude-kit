@@ -1,0 +1,108 @@
+{
+ "changed": [
+  "security/ssrf.md",
+  "security/session-hijack-fixation.md",
+  "security/account-takeover-signals.md",
+  "security/admin-panel-hardening.md",
+  "security/scraping-bot-abuse.md",
+  "security/captcha-bot-defence.md",
+  "security/csv-formula-injection.md",
+  "security/xml-xxe.md",
+  "security/prototype-pollution-deserialisation.md",
+  "security/regex-dos.md",
+  "security/race-condition-exploits.md",
+  "security/business-logic-abuse.md",
+  "security/promo-coupon-abuse.md",
+  "security/payment-tampering.md"
+ ],
+ "fixes": [
+  {
+   "file": "security/captcha-bot-defence.md",
+   "was": "parallel reuse of one Turnstile token relied on the provider accepting it once; JSON parse failure was a 500",
+   "now": "own SET NX on the token hash before siteverify (Cloudflare docs: duplicate detection is eventually consistent); bad provider body -> 503 CAPTCHA_UNAVAILABLE"
+  },
+  {
+   "file": "security/account-takeover-signals.md",
+   "was": "parallel AccountChanges email-change design, KnownDevices, 401 AUTH_STEP_UP_REQUIRED 10 min, 48h PAYOUT_HOLD, RevertUntil never set, revert and lockdown in separate transactions",
+   "now": "defers to email-phone-change, step-up-auth, trusted-devices (UserDevices), payouts cooling; owns HeldChanges hold after risky sign-in and LockdownTokens + LockDownAccount in one transaction"
+  },
+  {
+   "file": "security/session-hijack-fixation.md",
+   "was": "AuthAt claim, own RequireRecentAuth, 401 AUTH_STEP_UP_REQUIRED, Sid = ChainId, RefreshTokens.TenantId",
+   "now": "AuthTime/Amr/Sid and RequireRecentAuth from step-up-auth.md (403 STEP_UP_REQUIRED, 5 min); separate RequireLiveSession; ActiveTenantId"
+  },
+  {
+   "file": "security/ssrf.md",
+   "was": "FetchPreview rethrew DNS/connection/timeout errors (blocked vs dead distinguishable, job failure); parallel row not produced by code",
+   "now": "catches every error -> null, event only for FETCH_TARGET_FORBIDDEN; RequestPreview upsert claims one job per URL per 24h (run: 200 parallel -> 1 job)"
+  },
+  {
+   "file": "security/xml-xxe.md",
+   "was": "processEntities:false, so A &amp; B stored literally",
+   "now": "processEntities:true (safe after DOCTYPE rejection), htmlEntities:false; numeric refs noted as literal (tested fast-xml-parser 4.5 and 5.12)"
+  },
+  {
+   "file": "security/csv-formula-injection.md",
+   "was": "second CsvCell with different semantics and SafeText name; '=x round trip lost the apostrophe",
+   "now": "SafeCell/CsvCell same names and shapes as import-export.md, wider triggers; apostrophe-aware escape and unescape (round trip tested)"
+  },
+  {
+   "file": "security/race-condition-exploits.md",
+   "was": "own RedeemGiftCard (second version of gift-cards redemption, wrong codes, no amount>0 guard)",
+   "now": "uses HoldGiftCard + GIFT_CARD_INSUFFICIENT_BALANCE, wallets INSUFFICIENT_FUNDS, LikePost example run 50x parallel; negative-amount row"
+  },
+  {
+   "file": "security/business-logic-abuse.md",
+   "was": "own locked-read return flow with 404 ORDER_LINE_NOT_FOUND, DAILY_LIMIT, TRIAL_USED",
+   "now": "returns.md guarded update per line (sorted), RETURN_WINDOW_CLOSED, TRANSFER_LIMIT_EXCEEDED via ConsumeLimits, TRIAL_ALREADY_USED; run in parallel"
+  },
+  {
+   "file": "security/promo-coupon-abuse.md",
+   "was": "IsLinkedParty used kit-wide but undefined; redemption unique without TenantId",
+   "now": "IsLinkedParty + IdentitySignals defined and run on PG16; unique (TenantId, CouponId, IdentityKey); budget test 50 parallel -> 6 of 150 EGP within 1000 EGP"
+  },
+  {
+   "file": "security/scraping-bot-abuse.md",
+   "was": "reveal quota SET NX + INCR (crash window, non-atomic); own SMS budget rules",
+   "now": "SADD+SCARD in one MULTI (run: 3 of 20 parallel pass), fail closed; SMS through GuardSms of sms-pumping-otp-fraud.md"
+  },
+  {
+   "file": "security/prototype-pollution-deserialisation.md",
+   "was": "jsonb_set on NULL Settings wipes them; __proto__ custom key claimed 400; 200-key cap ran after per-key parsing",
+   "now": "coalesce; __proto__ silently skipped by Zod 4.6 record (documented); count check piped before z.record"
+  },
+  {
+   "file": "security/admin-panel-hardening.md",
+   "was": "step-up 10 min 401 from session-hijack file",
+   "now": "RequireRecentAuth({MaxAgeSeconds:300,Factors:2}) from step-up-auth.md, 403 STEP_UP_REQUIRED; Hono routes behaviour confirmed"
+  },
+  {
+   "file": "security/payment-tampering.md",
+   "was": "Twice/parallel row was a price change; ApplyDiscountsAndTax claimed to be defined in promotions-pricing-rules.md",
+   "now": "double-submit row with Idempotency-Key and unique MerchantOrderId; helper described as the pipeline of EvaluateItemPromotions + tax; schema run on Zod 4.6"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16.15 (private port, stopped): jsonb_set settings patch 2 parallel; coupon redemption partial-unique ON CONFLICT + budget 10/50 parallel; IsLinkedParty with EXPLAIN; returns guarded update 3 parallel; LikePost 50 parallel; LinkPreviews claim upsert 200 parallel + expiry",
+  "Redis 7 (private port, stopped): reveal SADD/SCARD MULTI 20 parallel; INCR+EXPIRE NX",
+  "Bun 1.4.4: Hono 4.13 app.routes shape and header kept through onError; Zod 4.6 max/pipe/abort chain, record __proto__, payment schema; email regex adversarial timing; fast-xml-parser 4.5 and 5.12 options; exceljs 4.4 string cells; CSV escape round trip",
+  "WebFetch Cloudflare Turnstile server-side validation docs",
+  "Not run: Playwright RenderPdf, re2 under Bun, SAML library, captcha live siteverify"
+ ],
+ "outside": [
+  "backend/auth/sessions.md: add RefreshTokens columns UaFamily, RiskyUntil (with step-up's AuthTime/Amr and ActiveTenantId); Refresh must sign the new row id as Sid, copy AuthTime/Amr/UaFamily/RiskyUntil, and RevokeChain must set RevokedAt on all chain rows",
+  "backend/auth/step-up-auth.md vs multi-org: Sid = refresh row id changes on each rotation; confirm the refresh handler re-signs it",
+  "backend/auth/email-phone-change.md: reads E.code === '23505' (drizzle 0.44+ puts it on cause.code); Advanced says 24h payout hold while payouts.md says 72h cooling",
+  "security/security-events.md: closed list lacks Fetch.TargetForbidden, Listing.PhoneRevealed, Account.TakeoverReported, Session.BindingMismatch, Payment.AmountMismatch, Xml.DtdRejected; name the no-request variant (used here as LogJobSecurityEvent)",
+  "backend/files/import-export.md: adopt the wider FORMULA_START from csv-formula-injection.md; security/INDEX.md formula-injection row -> csv-formula-injection.md (followup, INDEX not mine)",
+  "domains/commerce/returns.md: foreign line gives 409 RETURN_QUANTITY_EXCEEDED while idor rule prefers 404; kept returns.md behaviour",
+  "domains/fintech/payouts.md uses BankDetails while domains/egypt/mobile-wallet-numbers.md uses PayoutDestinations: unify",
+  "domains/payments-egypt/gateway-checkout.md: PaymentAttempts Mode column assumed by payment-tampering.md",
+  "domains/billing/coupons.md: CouponRedemptions columns TenantId, OrderId, IdentityKey, PerIdentity, DiscountMinor and Coupons Status/BudgetMinor/DiscountUsedMinor added by promo-coupon-abuse.md",
+  "marketplace files calling IsLinkedParty: link security/promo-coupon-abuse.md (some already do)"
+ ],
+ "owner": [
+  "Default hold after a risky sign-in (24h), lockdown link validity (7 days), reveal quota (30/day), admin idle 30 min / absolute 12 h: confirm"
+ ],
+ "routes": []
+}

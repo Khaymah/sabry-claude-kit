@@ -2,7 +2,7 @@
 
 - **Situation:** one event ("order shipped", "invoice paid", "new comment") must reach the user in the app, by push, email and SMS; user preferences, quiet hours, unread badge, "الاشعار وصل مرتين".
 - **Skip when:** one channel only and no preferences (call the channel playbook directly), or a managed service (OneSignal, Knock, Novu) already owns fan-out.
-- **Decision:** the business transaction writes the event and its notification rows to an outbox; a job fans out per channel; each delivery has a dedupe key `(UserId, EventId, Channel)` with a unique index, so a retried job never notifies twice. Concrete names and defaults below apply when the project has none; the owner's rules and existing code win. Tenant filter, idempotent handlers and validation at the edge stay absolute.
+- **Decision:** the business transaction writes the event and its notification rows to an outbox; a job fans out per channel; each delivery has a dedupe key `(TenantId, recipient, DedupeKey, Channel)` with a unique index, so a retried job never notifies twice. Concrete names and defaults below apply when the project has none; the owner's rules and existing code win. Tenant filter, idempotent handlers and validation at the edge stay absolute.
 
 ## Levels
 
@@ -17,7 +17,8 @@
 ### Minimum — always, never cut
 
 - Insert the `Notifications` row in the same transaction as the business change (`backend/reliability/background-jobs.md` outbox). Never notify from the request after commit "best effort". The job is enqueued after the commit (or by a sweeper that picks `Pending` rows), never by a queue call on another connection inside the business transaction.
-- Unique index `(UserId, DedupeKey, Channel)`; the DedupeKey is derived from the event (`Order:123:Shipped`), never from a random id or the job id. Insert with `ON CONFLICT DO NOTHING` and send only when a row was inserted.
+- The recipient is a user (`UserId`) or a guest with no account (`GuestRef`, for example `Order:<OrderId>`, whose phone and email are read from the owning record at send time); exactly one is set (`CHECK (num_nonnulls("UserId", "GuestRef") = 1)`). Never put an order id in `UserId`.
+- Unique `(TenantId, UserId, GuestRef, DedupeKey, Channel) NULLS NOT DISTINCT` (PostgreSQL 15+); the DedupeKey is derived from the event (`Order:123:Shipped`), never from a random id or the job id. Insert with `ON CONFLICT DO NOTHING` and send only when a row was inserted.
 - Every query carries the tenant filter and `UserId` from the session (`backend/data/multi-tenancy.md`). A notification id from the client never reads another user's row.
 - Sending happens in a job, never inside the request; the job carries ids only.
 - Claim before the provider call: `UPDATE … SET "Status" = 'Sending' WHERE "Id" = $1 AND "Status" = 'Pending' RETURNING`; no row back → another worker has it, return. A sweeper returns stale `Sending` rows to `Pending`.
@@ -27,7 +28,7 @@
 
 - `NotificationPreferences(UserId, Category, Channel, Enabled)`; missing row means the category default. Security and billing categories cannot be turned off for email.
 - Quiet hours stored as local times plus `Africa/Cairo` (or the user's zone), evaluated at send time, not at event time. Push and SMS in quiet hours are deferred to the window end via `startAfter`; in-app is never deferred (`backend/data/time-zones.md`).
-- Unread count is a counter query on a partial index `WHERE "ReadAt" IS NULL`, or a cached counter changed in the same transaction as the row; "mark all read" is one `UPDATE … WHERE "UserId" = $1 AND "ReadAt" IS NULL`.
+- `GET /notifications/unread-count` counts on the partial index `WHERE "ReadAt" IS NULL` with `LIMIT 100` in a subquery (the badge shows "99+"), or reads a cached counter changed in the same transaction as the row. "Mark all read" sends `UpTo` (the `CreatedAt` of the newest notification the user saw) and is one `UPDATE … WHERE "TenantId" = $t AND "UserId" = $1 AND "ReadAt" IS NULL AND "CreatedAt" <= $UpTo`, so one arriving during the click stays unread. Marking an id that is not the user's → `404 NOTIFICATION_NOT_FOUND`.
 - Render in the user's locale (`ar` default for Egypt) at send time with the template version stored on the row.
 - Channel order per category: in-app first, then push, email only if push has no valid token, SMS only for the categories the owner listed (cost).
 - A user with no verified phone or no push token skips that channel without an error.
@@ -50,7 +51,7 @@
 | User turns a channel off after the event but before the send | Preferences are read at send time; the row is marked `Skipped` |
 | Mark as read from two devices | Idempotent `UPDATE … WHERE "ReadAt" IS NULL`; the unread count never goes negative |
 | Tenant admin sends to "all users" | Fan-out job enqueues chunks of 1,000 ids; each chunk is idempotent |
-| Data at 100×: 50M notification rows | Unread count uses the partial index; the list is keyset-paged on `(CreatedAt, Id)`; old read rows archived after 90 days |
+| Data at 100×: 50M notification rows, 2k list requests/s | Unread count is an index-only count on the partial index; the list is keyset-paged with index `("TenantId", "UserId", "CreatedAt" DESC, "Id" DESC)`, page size capped at 50; old read rows archived after 90 days |
 | Twice / parallel: the same event delivered by two workers | Unique index lets one insert win; the other gets zero rows and stops |
 | Old rows with no `DedupeKey` (before this rule) | Backfill with the row id; new code never treats NULL as "unique" |
 
@@ -60,7 +61,8 @@
 export const Notifications = pgTable("Notifications", {
   ...BaseColumns,
   TenantId: uuid("TenantId").notNull(),
-  UserId: uuid("UserId").notNull(),
+  UserId: uuid("UserId"),
+  GuestRef: text("GuestRef"),
   Channel: text("Channel").notNull(),
   Category: text("Category").notNull(),
   DedupeKey: text("DedupeKey").notNull(),
@@ -68,8 +70,10 @@ export const Notifications = pgTable("Notifications", {
   Status: text("Status").notNull().default("Pending"),
   ReadAt: timestamp("ReadAt", { withTimezone: true }),
 }, (T) => [
-  uniqueIndex("NotificationsDedupe").on(T.UserId, T.DedupeKey, T.Channel),
+  unique("NotificationsDedupe").on(T.TenantId, T.UserId, T.GuestRef, T.DedupeKey, T.Channel).nullsNotDistinct(),
+  check("NotificationsRecipient", sql`num_nonnulls(${T.UserId}, ${T.GuestRef}) = 1`),
   index("NotificationsUnread").on(T.TenantId, T.UserId).where(sql`${T.ReadAt} IS NULL`),
+  index("NotificationsList").on(T.TenantId, T.UserId, T.CreatedAt.desc(), T.Id.desc()),
 ])
 
 export async function Notify(Tx: Transaction, Event: DomainEvent, Users: string[]): Promise<string[]> {
@@ -86,30 +90,33 @@ export async function Notify(Tx: Transaction, Event: DomainEvent, Users: string[
   return Inserted.map((R) => R.Id)
 }
 
-export async function EnqueueDeliveries(Ids: string[]) {
-  for (const Id of Ids) await Boss.send("DeliverNotification", { NotificationId: Id }, { singletonKey: Id })
+export async function EnqueueDeliveries(TenantId: string, Ids: string[]) {
+  if (Ids.length > 0) await Boss.insert("DeliverNotification", Ids.map((Id) => ({ data: { TenantId, NotificationId: Id } })))
 }
 
-export async function DeliverNotification(Job: { data: { NotificationId: string } }) {
-  const Row = await LoadNotification(Job.data.NotificationId)
+export async function DeliverNotification(Job: { data: { TenantId: string; NotificationId: string } }) {
+  const Row = await LoadNotification(Job.data.TenantId, Job.data.NotificationId)
   if (!Row || Row.Status !== "Pending") return
   const Pref = await LoadPreference(Row.UserId, Row.Category, Row.Channel)
-  if (Pref && !Pref.Enabled) return MarkStatus(Row.Id, "Skipped")
+  if (Pref && !Pref.Enabled) return MarkStatus(Row.TenantId, Row.Id, "Skipped")
   const Resume = NextAllowedTime(Row, Pref)
   if (Resume) return Boss.send("DeliverNotification", Job.data, { startAfter: Resume })
-  const [Claimed] = await Db.update(Notifications).set({ Status: "Sending" }).where(and(eq(Notifications.Id, Row.Id), eq(Notifications.Status, "Pending"))).returning()
+  const [Claimed] = await Db.update(Notifications).set({ Status: "Sending" })
+    .where(and(eq(Notifications.TenantId, Row.TenantId), eq(Notifications.Id, Row.Id), eq(Notifications.Status, "Pending"))).returning({ Id: Notifications.Id })
   if (!Claimed) return
   try {
     await Adapters[Row.Channel].Send(Row)
   } catch (Error) {
-    await MarkStatus(Row.Id, "Failed")
-    throw Error
+    const Permanent = IsPermanentFailure(Error)
+    await MarkStatus(Row.TenantId, Row.Id, Permanent ? "Failed" : "Pending")
+    if (!Permanent) throw Error
+    return
   }
-  await MarkStatus(Row.Id, "Sent")
+  await MarkStatus(Row.TenantId, Row.Id, "Sent")
 }
 ```
 
-Call order: `const Ids = await Db.transaction((Tx) => Notify(Tx, Event, Users))`, then `EnqueueDeliveries(Ids)` after it returns.
+Call order: `const Ids = await Db.transaction((Tx) => Notify(Tx, Event, Users))`, then `EnqueueDeliveries(Event.TenantId, Ids)` after it returns: one batched `Boss.insert`, not one `send` per id. The unique index and the `Pending` claim are the dedupe; pg-boss `singletonKey` does nothing on a default `standard` queue. A transient failure goes back to `Pending` so the retry can send; only a permanent one is `Failed`.
 
 Other stacks: Laravel notifications with `ShouldQueue` and a unique key, Django with Celery plus a unique constraint; the same dedupe index applies.
 
@@ -117,7 +124,8 @@ Other stacks: Laravel notifications with `ShouldQueue` and a unique key, Django 
 
 - [ ] `[M]` Rolling back the business transaction leaves no `Notifications` row and no job.
 - [ ] `[M]` Running the delivery job twice for one row sends once (provider mock called once).
-- [ ] `[M]` User B requesting user A's notification id gets 404.
+- [ ] `[M]` User B requesting or marking user A's notification id gets `404 NOTIFICATION_NOT_FOUND`.
+- [ ] `[M]` The same order event for a guest (`GuestRef`) inserted twice leaves one row.
 - [ ] `[S]` Event at 23:30 Cairo sends push at 08:00 Cairo, in-app immediately.
 - [ ] `[S]` Disabling email for a category skips it; security category email still sends.
 - [ ] `[S]` Mark-all-read from two parallel requests leaves unread count 0.
@@ -130,6 +138,7 @@ Other stacks: Laravel notifications with `ShouldQueue` and a unique key, Django 
 - **Counting unread with `COUNT(*)` on the full table** → slow at scale → partial index or cached counter.
 - **Quiet hours with a fixed UTC+2** → wrong after DST → use the IANA zone.
 - **One job per user for a broadcast** → queue floods → chunked fan-out.
+- **Marking `Failed` then rethrowing** → the retry sees `Failed`, skips, and the message is lost → transient errors go back to `Pending`.
 
 ## Related
 

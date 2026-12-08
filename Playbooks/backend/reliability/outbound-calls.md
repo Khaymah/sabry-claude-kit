@@ -26,7 +26,7 @@
 
 - Responses parsed with a Zod schema; unexpected shapes become `PROVIDER_BAD_RESPONSE` with the raw body logged (redacted), not a crash deep in our code.
 - Provider errors mapped to our codes at the adapter boundary (`PAYMENT_DECLINED`, `PROVIDER_UNAVAILABLE`).
-- Webhook handler: verify → insert `ProcessedWebhooks(Provider, EventId)` (unique) → enqueue a job with the event id → `200` within a second. Duplicates answer `200` and stop.
+- Webhook handler: verify → insert `ProcessedWebhooks` unique on `(Provider, EventId)`, or on `(Provider, ConnectionId, EventId)` when one provider serves several tenants' connections (`security/incoming-webhook-verification.md`) → enqueue a job with the event id → `200` within a second. Duplicates answer `200` and stop.
 - Store provider references (`ProviderRef`) and the raw request/response of money calls in an append-only `ProviderCalls` table for disputes (secrets and card data redacted).
 - Sandbox and live are separate settings sets; the active mode is visible in the admin and in logs.
 - Contract test per adapter against recorded fixtures of real responses.
@@ -46,19 +46,20 @@
 | Provider sends amounts in major units as strings | Converted in the adapter (`backend/data/money.md`); the core sees minor units |
 | Provider adds new fields or enum values | Schemas use `.passthrough()` where harmless; unknown enum values mapped to an `Unknown` state and alerted |
 | Signature uses specific field order (Paymob HMAC) | Implemented exactly per the provider docs, with a test using a documented sample payload |
-| 100×: webhook bursts | Handler only records and enqueues; processing concurrency bounded |
+| Forged webhook, or a genuine one replayed a day later | Bad signature → `401`; Stripe's timestamp tolerance (5 min) rejects the replay, and the unique `(Provider, EventId)` stops any repeat inside the window |
+| 100×: 500 webhooks/s in a burst | Handler does one indexed insert and one enqueue (a few ms) and answers `200`; processing concurrency bounded by the worker |
 | Twice / parallel: the same webhook twice, in parallel | `ProcessedWebhooks` unique constraint: processed once |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
-WebhooksRoutes.post("/stripe", async (c) => {
+WebhooksRoutes.post("/stripe", bodyLimit({ maxSize: 256 * 1024 }), async (c) => {
   const Raw = await c.req.text()
   const Signature = c.req.header("Stripe-Signature") ?? ""
   const Event = await VerifyStripeEvent(Raw, Signature, GetSetting("Payments.Stripe.WebhookSecret"))
   if (!Event) throw new AppError("WEBHOOK_SIGNATURE_INVALID", 401)
   const [Recorded] = await db.insert(ProcessedWebhooks)
-    .values({ Provider: "Stripe", EventId: Event.id, Type: Event.type })
+    .values({ Provider: "Stripe", EventId: Event.id, Type: Event.type, Status: "Received" })
     .onConflictDoNothing()
     .returning({ Id: ProcessedWebhooks.Id })
   if (Recorded) await Boss.send("Payments.StripeEvent", { EventId: Event.id }, { singletonKey: `stripe:${Event.id}` })
@@ -74,7 +75,7 @@ const PaymobTransaction = z.object({
 }).passthrough()
 ```
 
-The webhook route is mounted before any body-parsing middleware so the raw body is intact. `VerifyStripeEvent` wraps `stripe.webhooks.constructEventAsync` (which also checks the timestamp tolerance); the job re-reads the event from the provider before changing an order.
+The webhook route is mounted before any body-parsing middleware so the raw body is intact, and `bodyLimit` (`hono/body-limit`) caps it before reading. The `ProcessedWebhooks` row is the dedupe guard; `singletonKey` helps only because the queue was created with policy `stately`. If the process dies between the insert and `Boss.send`, a sweeper job re-enqueues rows still `Received` after a minute (the handler sets `Processed`). Providers with a plain HMAC (Paymob) compare with `timingSafeEqual` after checking both buffers have the same length. `VerifyStripeEvent` wraps `stripe.webhooks.constructEventAsync` (which also checks the timestamp tolerance); the job re-reads the event from the provider before changing an order.
 
 ## Verify
 

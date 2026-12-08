@@ -9,20 +9,21 @@ remembering to open Playbooks/INDEX.md (it did in 3 of 18 benchmark runs).
                                  for its brief, or else for the session
     playbook-route.py --compact  SessionStart after a compaction: the session's latest playbooks
                                  come back in full (a compaction drops the earlier excerpts)
-    playbook-route.py --stop     Stop: code was edited for a request that matched playbooks →
-                                 once per change set, the model turns the playbooks' edge-case
-                                 rows into tests, runs them and fixes what fails before it stops
+    playbook-route.py --stop     Stop (through stop-reminders.py): code was edited for a request
+                                 that matched playbooks and no test file was written → once per
+                                 change set, the model turns the edge-case rows into tests, runs
+                                 them and fixes what fails, then adds at most three lines
 
 Matching: `Playbooks/routes.json` maps each playbook to keywords (English and Arabic; Arabic
 compared after normalising alef, ya, ta marbuta, tatweel and diacritics). Up to three files with
-the most keyword hits. Each one is injected as an excerpt (Decision, Minimum and Standard rules,
-Pitfalls) of at most 2,500 characters, with its path for the rest. A playbook already given in
+the most keyword hits. Each one is injected as an excerpt (Decision, edge-case rows, then Minimum
+and Standard rules and Pitfalls while room is left), all files together at most 4,000
+characters, with the path for the rest. A playbook already given in
 this session is named, not repeated. No match, no output.
 
-Strong models (Opus, Fable; read from the payload, `ANTHROPIC_MODEL`, the transcript, the
-`--model` flag of the parent process on Linux, or `model` in settings.json) get a lean excerpt: the
-Decision and the edge-case rows only, since they already follow the rules and a long rule list
-pushed them to override the project's own conventions. `SABRY_KIT_PLAYBOOKS_LEAN=0|1` forces it.
+The excerpt is lean by default: the Decision and the edge-case rows only. Measured on Sonnet and
+Opus, it scored higher than the full rule list, which pushed models to override the project's own
+conventions. `SABRY_KIT_PLAYBOOKS_LEAN=0` brings back the full excerpt.
 
 Switch: `playbooks` (on by default). Any failure exits 0 with no output.
 """
@@ -43,7 +44,7 @@ except Exception:
 PLAYBOOKS = os.path.join(KIT, "Playbooks")
 ROUTES = os.path.join(PLAYBOOKS, "routes.json")
 MAX_FILES = 3
-MAX_CHARS = 2500
+MAX_CHARS = 4000
 CODING_AGENTS = {"senior-engineer", "backend-architect", "frontend-developer", "mobile-developer", "ai-engineer",
                  "integration-engineer", "Database-Optimizer", "devops-sre", "qa-tester", "security-reviewer",
                  "code-reviewer", "cto", "general-purpose"}
@@ -54,8 +55,8 @@ CODE_EXT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py",
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit")
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_EDGE_ROWS = 6
-STRONG_MODEL = re.compile(r"opus|fable", re.I)
 REQUIRED_ROW = re.compile(r"100\s*[×x]|twice|parallel|same action", re.I)
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec)/|\.(test|spec)\.[a-z]+$|_test\.[a-z]+$|(^|/)test_[^/]+$", re.I)
 
 
 def normalise(text):
@@ -77,6 +78,8 @@ AR_SUFFIX = "(?:ه|ها|هم|ات|ين|ون|ي|ك|كم|نا)?"
 
 
 def hits(text, keyword):
+    if keyword not in text:
+        return 0
     if ARABIC.search(keyword):
         pattern = f"(?<![{AR}]){AR_PREFIX}{re.escape(keyword)}{AR_SUFFIX}(?![{AR}])"
     else:
@@ -85,6 +88,7 @@ def hits(text, keyword):
 
 
 FENCED = re.compile(r"```.*?```", re.S)
+NOT_A_REQUEST = re.compile(r"^\s*(<(agent-message|task-notification|system-reminder|teammate-message)\b|\[(Subagent hand-back|SYSTEM NOTIFICATION)\b)")
 
 
 def match(text, routes):
@@ -98,7 +102,7 @@ def match(text, routes):
     return [p for _, p in scored[:MAX_FILES]]
 
 
-def excerpt(rel, lean=False):
+def excerpt(rel, lean=False, budget=MAX_CHARS):
     with open(os.path.join(PLAYBOOKS, *rel.split("/")), encoding="utf-8") as fh:
         text = fh.read()
     title = next((l[2:].strip() for l in text.splitlines() if l.startswith("# ")), rel)
@@ -106,22 +110,21 @@ def excerpt(rel, lean=False):
     parts = [f"### {title} (`Playbooks/{rel}`)"]
     if decision:
         parts.append(decision.group(0))
-    if lean:
-        rows = edge_rows(rel)
-        if rows:
-            parts.append("Cases to cover:\n" + "\n".join(f"- {r[:220]}" for r in rows))
-        return "\n\n".join(parts) + f"\n(Rules and Verify: read `Playbooks/{rel}` only if a case is unclear.)"
-    for level in KEEP_SECTIONS:
-        m = re.search(r"^### " + level + r"\b.*?$(.*?)(?=^### |^## )", text, re.M | re.S)
+    rows = edge_rows(rel)
+    if rows:
+        parts.append("Cases to cover:\n" + "\n".join(f"- {r[:220]}" for r in rows))
+    if not lean:
+        for level in KEEP_SECTIONS:
+            m = re.search(r"^### " + level + r"\b.*?$(.*?)(?=^### |^## )", text, re.M | re.S)
+            if m and m.group(1).strip():
+                parts.append(f"{level}:" + "\n" + m.group(1).strip())
+        m = re.search(r"^## Pitfalls\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
         if m and m.group(1).strip():
-            parts.append(f"{level}:" + "\n" + m.group(1).strip())
-    m = re.search(r"^## Pitfalls\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    if m and m.group(1).strip():
-        parts.append("Pitfalls:\n" + m.group(1).strip())
+            parts.append("Pitfalls:\n" + m.group(1).strip())
     body = "\n\n".join(parts)
-    if len(body) > MAX_CHARS:
-        body = body[:MAX_CHARS].rsplit("\n", 1)[0] + "\n…"
-    return body + f"\n(Edge cases and Verify: read `Playbooks/{rel}`.)"
+    if len(body) > budget:
+        body = body[:budget].rsplit("\n", 1)[0] + "\n…"
+    return body + f"\n(The rest: `Playbooks/{rel}`, only if a case is unclear.)"
 
 
 def state_path(session_id, name):
@@ -184,8 +187,19 @@ def tail_entries(path):
     return out
 
 
+def bash_writes(command):
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("verify_reminder", os.path.join(HOOKS, "verify-reminder.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.bash_writes(command)
+    except Exception:
+        return []
+
+
 def turn_edits(path):
-    """Code files edited after the owner's last message."""
+    """Code files edited after the owner's last message, through the edit tools or Bash."""
     edited = []
     for entry in tail_entries(path):
         content = (entry.get("message") or {}).get("content")
@@ -197,10 +211,15 @@ def turn_edits(path):
         if entry.get("type") != "assistant" or entry.get("isSidechain"):
             continue
         for c in content or []:
-            if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") in EDIT_TOOLS:
+            if not isinstance(c, dict) or c.get("type") != "tool_use":
+                continue
+            if c.get("name") in EDIT_TOOLS:
                 f = str((c.get("input") or {}).get("file_path") or "")
                 if f.lower().endswith(CODE_EXT):
                     edited.append(f)
+            elif c.get("name") == "Bash":
+                edited += [f for f in bash_writes(str((c.get("input") or {}).get("command") or ""))
+                           if f.lower().endswith(CODE_EXT)]
     return sorted(set(edited))
 
 
@@ -211,16 +230,15 @@ def stop_check(payload, session):
     if not files:
         return ""
     edited = turn_edits(payload.get("transcript_path") or "")
-    if not edited:
+    if not edited or any(TEST_FILE.search(f.replace("\\", "/")) for f in edited):
         return ""
     key = hashlib.sha1(json.dumps([files, edited]).encode()).hexdigest()
     done = state_path(session, "stopped")
     if key in read_state(done):
         return ""
     write_state(done, read_state(done) + [key])
-    lines = ["[playbooks] Before you stop: the playbooks for this request list these cases. For each one this "
-             "change can meet, add a test (or point to an existing one), run the tests, and fix what fails. "
-             "The 100x-data and same-action-twice-or-in-parallel rows apply to almost every change."]
+    lines = ["[playbooks] Code changed and no test was written for it. The playbooks for this request list these "
+             "cases: add tests for the ones this change can meet, run the tests, and fix what fails."]
     for rel in files:
         try:
             rows = edge_rows(rel)
@@ -228,59 +246,13 @@ def stop_check(payload, session):
             continue
         if rows:
             lines.append(f"`Playbooks/{rel}`:\n" + "\n".join(f"- {r[:220]}" for r in rows))
-    lines.append("Then end with one line per case: covered by which test, or why it does not apply. No new "
-                 "report; this is an addition to the one you gave.")
+    lines.append("Then add at most three lines to your reply: the tests added and their result. Do not list the "
+                 "cases one by one or repeat the report.")
     return "\n\n".join(lines) if len(lines) > 2 else ""
 
 
-def model_of(payload, session):
-    model = payload.get("model")
-    if isinstance(model, dict):
-        model = model.get("id") or model.get("display_name")
-    if not model:
-        for entry in reversed(tail_entries(payload.get("transcript_path") or "")):
-            if entry.get("type") == "assistant" and not entry.get("isSidechain"):
-                model = (entry.get("message") or {}).get("model")
-                if model:
-                    break
-    model = model or os.environ.get("ANTHROPIC_MODEL") or cli_model() or settings_model()
-    saved = state_path(session, "model")
-    if model:
-        write_state(saved, [str(model)])
-        return str(model)
-    known = read_state(saved)
-    return str(known[-1]) if known else ""
-
-
-def cli_model():
-    pid = os.getppid()
-    for _ in range(4):
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as fh:
-                argv = fh.read().split(b"\0")
-            if b"--model" in argv:
-                return argv[argv.index(b"--model") + 1].decode("utf-8", "replace")
-            with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
-                pid = int(fh.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            return ""
-    return ""
-
-
-def settings_model():
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    try:
-        with open(os.path.join(base, "settings.json"), encoding="utf-8") as fh:
-            return str(json.load(fh).get("model") or "")
-    except Exception:
-        return ""
-
-
-def lean_for(payload, session):
-    forced = os.environ.get("SABRY_KIT_PLAYBOOKS_LEAN")
-    if forced in ("0", "1"):
-        return forced == "1"
-    return bool(STRONG_MODEL.search(model_of(payload, session)))
+def lean_for():
+    return os.environ.get("SABRY_KIT_PLAYBOOKS_LEAN") != "0"
 
 
 def render(files, seen, header, lean=False):
@@ -289,9 +261,10 @@ def render(files, seen, header, lean=False):
     if not fresh and not again:
         return ""
     lines = [header, PRECEDENCE]
+    budget = MAX_CHARS // max(1, len(fresh))
     for rel in fresh:
         try:
-            lines.append(excerpt(rel, lean))
+            lines.append(excerpt(rel, lean, budget))
         except OSError:
             continue
     if again:
@@ -340,7 +313,7 @@ def main():
                 print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
             return 0
         if "--compact" in args:
-            lean = lean_for(payload, session)
+            lean = lean_for()
             if payload.get("source") != "compact":
                 return 0
             files = read_state(given)[-MAX_FILES:]
@@ -355,10 +328,12 @@ def main():
             emit("SubagentStart", render(files[:MAX_FILES], set(),
                                          "[playbooks] The kit's playbooks for this brief. Apply them:"))
             return 0
+        if NOT_A_REQUEST.match(str(payload.get("prompt") or "")):
+            return 0
         files = match(payload.get("prompt"), routes)
         earlier = read_state(given)
         text = render(files, set(earlier), "[playbooks] This request matches the kit's playbooks. Apply them, and "
-                                           "say which ones you used in the report:", lean_for(payload, session))
+                                           "say which ones you used in the report:", lean_for())
         write_state(given, [f for f in earlier if f not in files] + files)
         write_state(state_path(session, "turn"), files)
         emit("UserPromptSubmit", text)

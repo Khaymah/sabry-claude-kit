@@ -45,10 +45,14 @@ CHECKER = re.compile(
     r"python3?\s+-m\s+(pytest|unittest|mypy)|go\s+(test|vet|build)|cargo\s+(test|check|build|clippy)|"
     r"dotnet\s+(test|build))\b", re.I)
 EXT = "|".join(e.lstrip(".") for e in CODE_EXT)
-BASH_WRITE = re.compile(
-    r"(>>?|\btee\s+(-a\s+)?)\s*['\"]?[^\s'\"<>|;&]+\.(" + EXT + r")\b|\bsed\s+(-\w*\s+)*-i|"
-    r"\bperl\s+-\w*i|open\([^)]*['\"][wa]\+?['\"]|\.write_text\(|writeFileSync|Bun\.write", re.I)
-CODE_PATH = re.compile(r"[^\s'\"<>|;&]+\.(" + EXT + r")\b", re.I)
+FILE = r"[^\s'\"<>|;&()]+\.(?:" + EXT + r")\b"
+REDIRECT = re.compile(r"(?:(?<![0-9&])>>?|\btee\s+(?:-a\s+)?)\s*['\"]?(" + FILE + ")", re.I)
+IN_PLACE = re.compile(r"\b(?:sed|perl)\s+(?:-[\w.]*\s+)*-[\w.]*i[\w.]*\b[^\n;&|]*", re.I)
+ASSIGN = re.compile(r"\b(\w+)\s*=\s*['\"]([^'\"]+)['\"]")
+WRITE_TARGET = re.compile(r"open\(\s*(?:['\"]([^'\"]+)['\"]|(\w+))\s*,\s*['\"][wa]\+?['\"]|"
+                          r"(?:Path\(\s*)?['\"]([^'\"]+)['\"]\)?\.write_text\(|(?:\w+)\s*\.write_text\(|"
+                          r"(?:writeFileSync|Bun\.write)\(\s*(?:['\"]([^'\"]+)['\"]|(\w+))", re.I)
+CODE_PATH = re.compile(FILE, re.I)
 REFUSED = re.compile(r"Permission to use Bash has been denied|has been denied because", re.I)
 ADMITTED = re.compile(r"(ما\s*اتحقق|ماتحقق|لم\s*(أ|ا)تحقق|ما\s*شغّلت|ما\s*اتشغل|not\s+verified|didn'?t\s+(run|verify|test)|"
                       r"could\s*n[o']t\s+(run|verify|test)|untested)", re.I)
@@ -63,12 +67,22 @@ def is_check(command):
 
 
 def bash_writes(command):
-    return [m.group(0) for m in CODE_PATH.finditer(command)] if BASH_WRITE.search(command) else []
+    written = [m.group(1) for m in REDIRECT.finditer(command)]
+    for m in IN_PLACE.finditer(command):
+        written += [p.group(0) for p in CODE_PATH.finditer(m.group(0))]
+    names = dict(ASSIGN.findall(command))
+    for m in WRITE_TARGET.finditer(command):
+        literal = m.group(1) or m.group(3) or m.group(4)
+        name = m.group(2) or m.group(5)
+        target = literal or names.get(name or "", "")
+        if CODE_PATH.fullmatch(target or ""):
+            written.append(target)
+    return written
 
 
 def edits_and_checks(transcript):
     last_edit, last_check, files, refused = -1, -1, [], False
-    bash, before = set(), {}
+    bash, before, seq = set(), {}, 0
     with open(transcript, encoding="utf-8") as fh:
         for i, line in enumerate(fh):
             try:
@@ -90,22 +104,23 @@ def edits_and_checks(transcript):
                     continue
                 if d.get("type") != "assistant" or c.get("type") != "tool_use":
                     continue
+                seq += 1
                 name, inp = c.get("name"), c.get("input") or {}
                 if name in EDIT_TOOLS:
                     path = str(inp.get("file_path") or inp.get("notebook_path") or "")
                     if path.lower().endswith(CODE_EXT):
-                        last_edit = i
+                        last_edit = seq
                         files.append(path)
                 elif name == "Bash":
                     bash.add(c.get("id"))
                     command = str(inp.get("command") or "")
                     written = bash_writes(command)
                     if written:
-                        last_edit = i
+                        last_edit = seq
                         files += written
                     if is_check(command):
                         before[c.get("id")] = last_check
-                        last_check = i
+                        last_check = seq + 0.5
     return last_edit, last_check, files, refused
 
 

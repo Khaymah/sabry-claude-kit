@@ -38,7 +38,7 @@ DEFAULTS = {
     "playbooks": True,
     "team_review_reminder": True,
     "deal_economics": False,
-    "usage_meter": True,
+    "usage_meter": False,
     "read_budget": True,
     "verify_reminder": True,
     "project_brief": True,

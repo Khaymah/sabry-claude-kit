@@ -23,7 +23,9 @@
 ### Standard — adds
 
 - Each module has an `index.ts` that exports its public functions and types; other modules import only from it (`@/Modules/Users`, never `@/Modules/Users/Users.Service`).
-- Cross-module reads go through the owner's service (`UsersService.GetPublicProfile(Id)`), not its tables.
+- Cross-module reads go through the owner's service (`UsersService.GetPublicProfile(TenantId, Id)`), not its tables. Every public service function takes the tenant (or the caller's context) as an argument and filters by it; a module never trusts that its caller already checked.
+- A caller that needs data for a list calls a batch function (`GetPublicProfiles(TenantId, Ids)`, one `inArray` query, at most the page size), never the single-item function in a loop.
+- Event payloads carry `TenantId` next to the ids, and listeners filter every query and update by it.
 - Side effects in another module (send email after order, update stock after payment) go through events (`EventBus.Emit("Orders.Paid", …)`), so the emitter does not import the listener.
 - An enforced rule: a lint rule or a test that fails on deep imports and on cycles (`eslint-plugin-boundaries`, `dependency-cruiser`, or `madge --circular`).
 
@@ -43,19 +45,21 @@
 | A transaction must span two modules | The owning module's service accepts the `Tx`; or redesign with an event plus an outbox at Advanced |
 | A helper used by only one module "might be reused" | Stays inside that module until a second module needs it |
 | 100×: Thirty modules instead of five | The dependency-cruiser rules still enforce direction; an events registry lists every emitter and listener |
+| 100×: an order list of 50 rows showing customer names from `Users` | One `GetPublicProfiles(TenantId, Ids)` call with an index on `(TenantId, Id)`: 2 queries per page, not 51 |
+| Attacker: an order id of tenant B reaches `GetPublicProfile` through a module that forgot its own check | The Users service filters by the `TenantId` it was given and returns nothing → `404` |
 | Twice / parallel: Two listeners of one event change the same rows | Not allowed: each listener writes only its own module's tables, and no listener relies on running before another |
 
 ## Example — Standard, Bun + Hono
 
 ```ts
-export { GetPublicProfile, GetById } from "./Users.Service"
+export { GetPublicProfile, GetPublicProfiles, GetById } from "./Users.Service"
 export type { IPublicProfile } from "./Users.Types"
 ```
 
 ```ts
 import { GetPublicProfile } from "@/Modules/Users"
 
-EventBus.On("Orders.Paid", async ({ OrderId }) => InventoryService.CommitReservation(OrderId))
+EventBus.On("Orders.Paid", async ({ TenantId, OrderId }) => InventoryService.CommitReservation(TenantId, OrderId))
 ```
 
 ```json
@@ -82,6 +86,7 @@ Other stacks: Next.js features under `src/features/<name>` with the same `index.
 
 - **`Utils/` that imports from modules** → hidden cycles → utilities depend on nothing above `Core`.
 - **Service calling another module's model directly** → schema changes break distant code → call its service.
+- **Calling another module's single-item function inside a `map`** → N+1 queries across the boundary → export a batch function.
 - **Event for everything** → logic impossible to follow → events only for side effects in other modules; direct calls inside a module.
 
 ## Related

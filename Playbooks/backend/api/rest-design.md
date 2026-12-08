@@ -43,9 +43,11 @@
 | Client sends a field the schema doesn't know (`IsAdmin: true`) | Stripped silently; never mass-assigned |
 | Status transition through `PATCH { Status: "Paid" }` | Refused: transitions are actions (`/orders/:Id/pay`) with their own rules |
 | Resource exists but is soft-deleted | `404` |
+| `GET /orders/:Id` with another tenant's id | `404 ORDER_NOT_FOUND`, the same body as a missing id; never `403` |
+| `Limit=` (empty) or `Limit=1e9` | `400`: the coerced value fails `min(1)` / `max(100)` |
 | Same filter param twice (`?Status=A&Status=B`) | Either supported as a list by the schema or `400`, never "last one wins" by accident |
 | Very long query string | `414` from Nginx limit; filters that need more go in a `POST /search` |
-| 100×: list endpoints under 100× traffic | Filters and sorts all hit indexes; page size capped; heavy lists cached |
+| 100×: 2,000 list requests/s, 5M orders per tenant | Every allowed sort has a `(TenantId, SortCol, Id)` index, keyset cursors, `Limit ≤ 100`, no `COUNT(*)` |
 | Twice / parallel: the same `POST` twice | Natural unique key or idempotency key (`backend/reliability/idempotency.md`) |
 
 ## Example — Standard, Bun + Hono

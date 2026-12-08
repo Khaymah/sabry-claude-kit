@@ -1,0 +1,108 @@
+{
+ "changed": [
+  "domains/marketplace/service-bookings-marketplace.md",
+  "domains/marketplace/freelance-escrow-milestones.md",
+  "domains/marketplace/classifieds.md",
+  "domains/marketplace/auctions-bidding.md",
+  "domains/marketplace/rfq-b2b.md",
+  "domains/marketplace/promoted-listings-ads.md",
+  "domains/marketplace/vendor-performance-penalties.md",
+  "domains/marketplace/buyer-protection.md",
+  "domains/marketplace/multi-vendor-shipping.md",
+  "domains/marketplace/job-boards.md",
+  "domains/marketplace/cross-vendor-cart-promotions.md",
+  "domains/marketplace/marketplace-tax-invoicing.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/marketplace/service-bookings-marketplace.md",
+   "was": "auto-complete WHERE \"EndsAt\" + interval '48 hours' <= now() with a claimed partial index on EndsAt (EXPLAIN: whole-index filter, no Index Cond)",
+   "now": "\"EndsAt\" <= now() - interval '48 hours' (Index Cond), pages of 500; Sale amount defined as PriceMinor without the customer fee"
+  },
+  {
+   "file": "domains/marketplace/classifieds.md",
+   "was": "BumpedAt nullable: bump guard BumpedAt < now()-24h never passes for a never-bumped ad (reproduced: BUMP_TOO_SOON) and NULLs sort first under DESC",
+   "now": "BumpedAt NOT NULL, set at publish"
+  },
+  {
+   "file": "domains/marketplace/classifieds.md",
+   "was": "edge row: NameKeyV2 folds emoji to the same duplicate fingerprint (it does not strip emoji)",
+   "now": "hamza/tatweel/Arabic-digit variant folds to the same fingerprint; featured slots a separate capped indexed query; 'ad stays draft' (no such status) -> not published"
+  },
+  {
+   "file": "domains/marketplace/buyer-protection.md",
+   "was": "edge row: 1,200 claim leaves vendor at -1,000 (full amount) though the rule debits only the vendor share; abuse threshold '3 claims and 20%' contradicted the 5-in-40 edge row and the code (count >= 3)",
+   "now": "recovery 1,080 with 120 commission reversed, vendor -880; threshold is 3 earlier claims OR 20%; ProtectedUntil defined as exclusive start of next Cairo day; TenantId on ProtectionPolicies"
+  },
+  {
+   "file": "domains/marketplace/multi-vendor-shipping.md",
+   "was": "own volumetric formula (cm, /5 divisor hard-coded, per-line max summed) and edge bounds (70 kg, 300 cm, 20 parcels) conflicting with volumetric-weight-pricing.md (mm, grams, 50 pieces)",
+   "now": "uses ChargeableGrams/TWeightRule and bounds of volumetric-weight-pricing.md; TenantId in tracking-number and pickup unique keys"
+  },
+  {
+   "file": "domains/marketplace/vendor-performance-penalties.md",
+   "was": "Defect metric in rules but example Counts had only two metrics (a Defect policy would crash on undefined); PerformancePolicies without TenantId",
+   "now": "DisputesLost/Delivered summed and Defect counted; TenantId added"
+  },
+  {
+   "file": "domains/marketplace/marketplace-tax-invoicing.md",
+   "was": "per-vendor numbers would collide with ids-and-numbers UNIQUE (TenantId, Number); edge row 'paid on the 9th, invoiced at delivery' mixed prepaid and COD tax points; 'legal deadline' as fact",
+   "now": "unique (TenantId, VendorId, Number); row split into prepaid (old name) and COD (new name); deadline is a dated setting confirmed with the accountant"
+  },
+  {
+   "file": "domains/marketplace/rfq-b2b.md",
+   "was": "LinkedVendorIds called but never defined; tables and unique keys without TenantId; CategoryId used by the index but absent from Rfqs",
+   "now": "LinkedVendorIds defined as the vendor-to-vendor IdentitySignals self-join of promo-coupon-abuse.md (run on PG16); TenantId in tables and unique keys; partial-quantity awards drop the unique and cap under the RFQ lock"
+  },
+  {
+   "file": "domains/marketplace/auctions-bidding.md",
+   "was": "buy-it-now set Won without a leader; BuyNowMinor not in the table; strike unique without TenantId; '1 ms row lock' at 300 bids/s",
+   "now": "buy-now sets LeaderBidderId, column listed; (TenantId, AuctionId, BidderId); lock held for one short transaction, 300/s ceiling before the queue"
+  },
+  {
+   "file": "domains/marketplace/job-boards.md",
+   "was": "unique keys without TenantId (and onConflict target); 'unverified-employer' unlock limits contradicting 'unverified cannot search'; retention periods as fact",
+   "now": "TenantId in keys and target; per-employer caps; retention marked as defaults to confirm with the lawyer"
+  },
+  {
+   "file": "domains/marketplace/freelance-escrow-milestones.md",
+   "was": "30-day hold edge row omitted the first-contract condition; Escrow account kind not in wallet-double-entry Kind list; loser of approve/auto-release race described as silent",
+   "now": "row matches rule; Escrow kind flagged as an addition; client gets 409, job skips; IsLinkedParty linked"
+  },
+  {
+   "file": "domains/marketplace/cross-vendor-cart-promotions.md",
+   "was": "CampaignEnrolments without TenantId or unique key",
+   "now": "TenantId + unique (TenantId, CampaignId, VendorId)"
+  },
+  {
+   "file": "domains/marketplace/promoted-listings-ads.md",
+   "was": "IsLinkedParty without link; promo bucket rule absent from example silently",
+   "now": "linked to promo-coupon-abuse.md; prose states the promo bucket is spent first by the same guarded update"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private socket, port 55497) + drizzle-orm 0.45.4 + postgres.js 4.2.0 on bun: auctions PlaceBid 50 parallel equal bids -> 1 accepted, BidCount 1, soft close extended to +120 s; duplicate ClientBidId returns same bid",
+  "classifieds BumpListing (reproduced NULL BumpedAt bug) and RevealPhone quota upsert (limit 3: 3 ok, 4th 429, repeat free)",
+  "promoted-listings ChargeClick with savepoint rollback: 5 clicks at 40 on budget 100 -> 2 charged, spend 80, wallet 920, replays not charged",
+  "job-boards UnlockCandidate: 30 candidates + 10 parallel on one, 10 credits -> exactly 10 charged, 10 rows",
+  "vendor-catalog-bulk-upload ApplyDirectChunk UPDATE FROM VALUES self-join: returns old values, skips below-reserved and unchanged rows",
+  "service-bookings auto-complete EXPLAIN on 200k rows (old predicate = filter only, new = Index Cond)",
+  "rfq LinkedVendorIds IdentitySignals self-join",
+  "multi-vendor-shipping QuoteVendorParcels with ChargeableGrams copied from volumetric-weight-pricing.md (bun)",
+  "drizzle toSQL check: column refs inside sql`` in UPDATE WHERE are table-qualified (auction NOT EXISTS subquery is correct)",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 OK",
+  "Not run: freelance SettleMilestone, vendor-subscriptions IssueFeeInvoice, tax-invoicing IssueVendorOrderInvoice, buyer-protection CheckProtection, vendor-performance EvaluateVendor (read and arithmetic checked only)"
+ ],
+ "outside": [
+  "domains/fintech/wallet-double-entry.md: add Kind 'Escrow' to LedgerAccounts.Kind (used by freelance-escrow-milestones.md Advanced)",
+  "domains/marketplace/disputes.md: Disputes has only VendorOrderId; service-bookings uses a BookingId on disputes - add a nullable BookingId (one of the two required) or a generic subject",
+  "security/promo-coupon-abuse.md: IsLinkedParty is user-vs-vendor only; rfq-b2b now describes LinkedVendorIds (vendor-vs-vendor self-join on IdentitySignals) - consider defining it there as code",
+  "domains/booking/double-booking.md: reads (Err as {code}).code === '23P01'; drizzle 0.44+ puts it on err.cause.code"
+ ],
+ "owner": [
+  "Accountant/lawyer: VAT on penalty fees, promo ad credits, platform-funded discount on vendor invoice, withholding on vendor payouts, agent (vendor-as-invoicer) default, e-invoice submission deadline for vendor documents",
+  "Lawyer: job ad age/gender requirements in Egypt; CV/profile retention periods (24 months inactive, 12 months after job close)",
+  "Owner: buyer-protection review threshold (3 earlier claims OR 20%) - previously ambiguous 'and'"
+ ],
+ "routes": []
+}

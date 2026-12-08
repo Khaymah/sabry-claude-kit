@@ -1,0 +1,281 @@
+{
+ "files": [
+  {
+   "path": "domains/education/lms-courses-lessons.md",
+   "lines": 120,
+   "keywords": [
+    "lms",
+    "online course lessons",
+    "lesson progress tracking",
+    "drip content release",
+    "course completion",
+    "video watched percentage",
+    "كورس اونلاين",
+    "دروس مسجله",
+    "نسبه اتمام الكورس",
+    "فتح الدروس بالتدريج",
+    "منصه تعليميه"
+   ],
+   "situation": "Online course with modules and lessons, drip release, video progress, completion that triggers a certificate"
+  },
+  {
+   "path": "domains/education/assignments-submissions.md",
+   "lines": 124,
+   "keywords": [
+    "homework submission",
+    "assignment deadline",
+    "late submission penalty",
+    "assignment extension",
+    "resubmit assignment",
+    "grade assignment",
+    "واجب",
+    "تسليم الواجب",
+    "تكليفات",
+    "رفع الواجب",
+    "تسليم متاخر"
+   ],
+   "situation": "Homework and assignments: student uploads, deadline and late penalty, extensions, resubmission, teacher grading"
+  },
+  {
+   "path": "domains/education/live-classes.md",
+   "lines": 114,
+   "keywords": [
+    "live class",
+    "online class zoom",
+    "join link leaked",
+    "live session attendance",
+    "class recording",
+    "zoom webinar students",
+    "حصه لايف",
+    "حصص اونلاين",
+    "لينك الزوم",
+    "حضور الحصه الاونلاين",
+    "تسجيل الحصه"
+   ],
+   "situation": "Live online classes on Zoom or Meet: per-student join, attendance from who joined, recordings for enrolled students"
+  },
+  {
+   "path": "domains/education/admissions-applications.md",
+   "lines": 105,
+   "keywords": [
+    "school admissions",
+    "new student application",
+    "kg1 age cutoff",
+    "seat deposit",
+    "admission offer",
+    "application fee",
+    "تقديم المدارس",
+    "قبول الطلاب",
+    "طلب التحاق",
+    "حجز مقعد",
+    "سن القبول",
+    "كي جي 1"
+   ],
+   "situation": "New-student applications: age rule, application fee, assessment, seat offers with deposit and expiry, converting to a student"
+  },
+  {
+   "path": "domains/education/bus-transport.md",
+   "lines": 120,
+   "keywords": [
+    "school bus",
+    "bus route stops",
+    "bus supervisor app",
+    "child boarded notification",
+    "bus tracking parents",
+    "bus subscription",
+    "باص المدرسه",
+    "اشتراك الباص",
+    "مشرفه الباص",
+    "خط الباص",
+    "تتبع الباص"
+   ],
+   "situation": "School buses: routes, boarding and drop-off events, parent notices, child left on the bus, authorised pickup adults"
+  },
+  {
+   "path": "domains/education/library-loans.md",
+   "lines": 105,
+   "keywords": [
+    "library loans",
+    "borrow book",
+    "book copies barcode",
+    "overdue fine",
+    "book reservation hold",
+    "lost book",
+    "مكتبه المدرسه",
+    "استعاره كتاب",
+    "استعاره الكتب",
+    "غرامه تاخير الكتاب",
+    "حجز كتاب"
+   ],
+   "situation": "School or university library: lending copies by barcode, limits, due dates in school days, holds, fines, lost books"
+  },
+  {
+   "path": "domains/education/teacher-session-payroll.md",
+   "lines": 104,
+   "keywords": [
+    "teacher pay per session",
+    "per hour teacher pay",
+    "teacher revenue share",
+    "substitute teacher pay",
+    "teacher statement",
+    "حساب المدرس",
+    "المدرس بالحصه",
+    "نسبه المدرس",
+    "كشف حساب المدرس",
+    "مرتب المدرس بالساعه"
+   ],
+   "situation": "Paying teachers per session, per hour, per student or by revenue share; substitutes; monthly teacher statements"
+  },
+  {
+   "path": "domains/education/tutoring-centres-groups.md",
+   "lines": 117,
+   "keywords": [
+    "tutoring centre",
+    "study groups per teacher",
+    "pay per session",
+    "monthly group subscription",
+    "makeup session",
+    "student code scan",
+    "سنتر دروس",
+    "مجموعات",
+    "ثمن الحصه",
+    "حصه تعويض",
+    "اشتراك الشهر",
+    "اجل الطلبه"
+   ],
+   "situation": "Tutoring centre with teachers' groups, pay per session or monthly at the door, makeups, debt limits, parent messages"
+  },
+  {
+   "path": "domains/education/question-banks.md",
+   "lines": 119,
+   "keywords": [
+    "question bank",
+    "exam blueprint",
+    "random questions per student",
+    "answer key fix regrade",
+    "question versions",
+    "import questions excel",
+    "بنك الاسئله",
+    "بنك اسئله",
+    "توليد امتحانات",
+    "اسئله عشوائيه",
+    "مستوي صعوبه السؤال"
+   ],
+   "situation": "Question bank: tagged versioned questions, review, blueprints drawing different exams per student, key fixes and regrade"
+  },
+  {
+   "path": "domains/education/report-cards.md",
+   "lines": 110,
+   "keywords": [
+    "report card",
+    "term results",
+    "report card pdf",
+    "class rank",
+    "release results",
+    "second round results",
+    "الشهاده",
+    "نتيجه الترم",
+    "كشف الدرجات",
+    "الترتيب علي الفصل",
+    "دور تاني"
+   ],
+   "situation": "Term report cards: snapshot of published grades and attendance, class release, PDFs for parents, corrections as versions"
+  },
+  {
+   "path": "domains/education/student-wallet-canteen.md",
+   "lines": 120,
+   "keywords": [
+    "student wallet",
+    "school canteen",
+    "canteen card",
+    "daily spending limit",
+    "blocked food items",
+    "parent top up",
+    "محفظه الطالب",
+    "كانتين المدرسه",
+    "كارت الكانتين",
+    "حد الصرف اليومي",
+    "شحن رصيد الطالب"
+   ],
+   "situation": "Prepaid student wallet for the canteen: guardian top-ups, card payments, daily limit, blocked items, refunds on leaving"
+  },
+  {
+   "path": "domains/education/instructor-payouts-course-marketplace.md",
+   "lines": 102,
+   "keywords": [
+    "instructor payouts",
+    "course marketplace",
+    "instructor revenue share",
+    "co-instructor split",
+    "course refund window",
+    "platform commission courses",
+    "منصه كورسات",
+    "نسبه المدرس من الكورس",
+    "ارباح المدرس",
+    "تحويل ارباح المدرسين"
+   ],
+   "situation": "Course marketplace: platform share by sale channel, co-instructors, bundles, refund window, instructor payouts and negative balances"
+  },
+  {
+   "path": "domains/education/video-content-protection.md",
+   "lines": 108,
+   "keywords": [
+    "video piracy protection",
+    "encrypted hls",
+    "drm widevine",
+    "video watermark student",
+    "account sharing limit",
+    "device limit",
+    "حمايه الفيديوهات",
+    "تسريب الفيديوهات",
+    "علامه مائيه",
+    "منع تحميل الفيديو",
+    "تيليجرام تسريب"
+   ],
+   "situation": "Paid course videos leaking or shared: encrypted HLS keys, one active session, device limits, watermark, DRM"
+  },
+  {
+   "path": "domains/education/student-behaviour-notes.md",
+   "lines": 101,
+   "keywords": [
+    "behaviour notes",
+    "student discipline",
+    "incident several students",
+    "bullying report",
+    "behaviour points escalation",
+    "confidential counselling note",
+    "ملاحظات سلوكيه",
+    "سلوك الطالب",
+    "استدعاء ولي الامر",
+    "الاخصائي الاجتماعي",
+    "تنمر"
+   ],
+   "situation": "Behaviour and discipline notes: incidents with several students, what each parent may see, confidential notes, escalation"
+  },
+  {
+   "path": "domains/education/academic-years-promotion.md",
+   "lines": 108,
+   "keywords": [
+    "academic year rollover",
+    "student promotion",
+    "retained students",
+    "second round exams",
+    "carry forward fees",
+    "close school year",
+    "السنه الدراسيه الجديده",
+    "ترحيل الطلاب",
+    "نقل للصف التالي",
+    "باقي للاعاده",
+    "دور تاني"
+   ],
+   "situation": "Closing the school year: promotion decisions from results, retention, second round, applying to next year, carried-forward fees"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egypt KG1/Primary 1 age cutoffs (4 and 6 years on 1 October) are written as example dated rows for the owner to confirm",
+  "Withholding report cards for unpaid fees: left as a policy flag default off, lawfulness for the owner's lawyer",
+  "Closed-loop student wallet vs Central Bank e-money rules and dormant balances: marked for the owner's lawyer",
+  "Recording minors' faces in live classes needs a consent process; marked for the owner's lawyer"
+ ]
+}

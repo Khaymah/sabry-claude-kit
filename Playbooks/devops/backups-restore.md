@@ -22,7 +22,7 @@
 - The job fails loudly: non-zero exit sends a message, and a heartbeat check (healthchecks.io-style ping on success) alerts when no backup arrived within 26 hours.
 - Verify on the server before encrypting: size above a floor (e.g. 50% of yesterday) and `pg_restore --list` on the plaintext dump (it needs the unencrypted file, which lives only in a `postgres`-owned `700` directory until encrypted). After upload, compare the remote size via `rclone lsf`; the write-only key cannot read the object back. Prune old backups only after both pass.
 - Restore tested before launch and then every month (below). The restore procedure is written down where the owner can find it without the server.
-- Bucket credentials are write-only plus list (no delete) for the backup user; deletion is done by lifecycle rules.
+- Bucket credentials are write-only plus list (no delete) for the backup user; deletion is done by lifecycle rules. The one exception is pgBackRest's own path (Standard): it needs read and delete there (restore, `expire`), so that path sits in a versioned bucket keeping noncurrent versions 30 days, and this age-encrypted dump stays the copy the server cannot erase (`devops/postgres-pitr.md`).
 
 ### Standard — adds
 
@@ -44,18 +44,20 @@
 |---|---|
 | Dump runs while data changes | `pg_dump` is a consistent snapshot; parallel `-j` dumps use `--snapshot` from a single export, never separate connections without it |
 | Restore says success but a table is empty | The drill compares counts; mismatch above tolerance fails the drill and alerts |
-| Data at 100×: the dump takes 6 hours and locks nothing but slows queries | Switch to base backup plus WAL, run on a replica or off-peak, `nice` and `ionice` |
+| Data at 100×: 500 GB database, the dump takes 6 hours and slows queries | Switch to base backup plus WAL, run on a replica or off-peak, `nice` and `ionice` |
 | Twice / parallel: two backup jobs overlap | `flock` on the script; the second exits quietly and logs |
 | "Undo the delete we made at 3 pm" | PITR to 14:59 UTC-converted time into a new instance, export the rows, apply to production; never overwrite production in place |
 | Disk full from WAL because the bucket is unreachable | `archive_command` fails and WAL piles up; alert on `pg_wal` size and on `pg_stat_archiver.failed_count` rising |
-| Bucket key is leaked | Backup user cannot delete or read; rotate and keep the age private key elsewhere |
+| Drill machine shared with other users | `umask 077` and a private `mktemp -d` keep the decrypted dump unreadable to them; it is removed on exit, even on failure |
+| Bucket key is leaked | The dump key cannot delete or read; the pgBackRest key can delete, but versioning keeps noncurrent objects 30 days; rotate both and keep the age private key elsewhere |
 | User asks to delete their data (GDPR-style) | Live data deleted now; backups expire by retention, documented in the privacy answer |
-| Cairo midnight vs UTC | Cron runs in UTC; the file name carries the UTC timestamp, the drill logs both |
+| Cairo midnight vs UTC | The timer runs in UTC (`OnCalendar=*-*-* 01:15:00 UTC`); the file name carries the UTC timestamp, the drill logs both |
 
-## Example — Standard, bash and cron
+## Example — Standard, bash and a systemd timer
 
 ```bash
 set -euo pipefail
+umask 077
 exec 9>/var/lock/pg-backup.lock
 flock -n 9 || exit 0
 
@@ -77,29 +79,40 @@ rclone copyto "$File" "backup:app-backups/daily/$(basename "$File")"
 [ "$(rclone lsf --format s "backup:app-backups/daily/$(basename "$File")")" = "$(stat -c %s "$File")" ]
 
 find /var/backups/db -name '*.age' -mtime +2 -delete
-curl -fsS -m 10 --retry 3 "$(cat /etc/app/heartbeat.url)" >/dev/null
+printf 'url = "%s"\n' "$(cat "$CREDENTIALS_DIRECTORY/heartbeat")" | curl -fsS -m 10 --retry 3 -o /dev/null -K -
 ```
 
 ```bash
 set -euo pipefail
+umask 077
+Dir=$(mktemp -d)
+trap 'rm -rf "$Dir"' EXIT
 Latest=$(rclone lsf backup:app-backups/daily/ | sort | tail -1)
-rclone copyto "backup:app-backups/daily/$Latest" /tmp/drill.dump.age
-age -d -i /root/restore.key /tmp/drill.dump.age > /tmp/drill.dump
+rclone copyto "backup:app-backups/daily/$Latest" "$Dir/drill.dump.age"
+age -d -i /root/restore.key "$Dir/drill.dump.age" > "$Dir/drill.dump"
 dropdb --if-exists app_drill
 createdb app_drill
-pg_restore --no-owner -d app_drill /tmp/drill.dump
+pg_restore --no-owner -j 4 -d app_drill "$Dir/drill.dump"
 for T in "Users" "Orders" "Invoices"; do
   psql -At -d app_drill -c "select '$T', count(*) from \"$T\""
 done
 dropdb app_drill
-rm -f /tmp/drill.dump /tmp/drill.dump.age
 ```
 
-```
-15 1 * * * postgres /usr/local/bin/pg-backup.sh
+```ini
+[Service]
+Type=oneshot
+User=postgres
+TimeoutStartSec=4h
+LoadCredential=heartbeat:/etc/app/heartbeat-backup.url
+ExecStart=/usr/local/sbin/pg-backup
+
+[Timer]
+OnCalendar=*-*-* 01:15:00 UTC
+Persistent=true
 ```
 
-Provisioning creates the directory once: `install -d -o postgres -g postgres -m 700 /var/backups/db` (the job runs as `postgres` and cannot create it under `/var/backups`). The private key `restore.key` is on the drill machine only for the drill. Other stacks: managed Postgres (RDS, Supabase) has PITR in settings; still run the drill with a logical dump copy.
+The two sections are `pg-backup.service` (with `OnFailure=notify-failure@%n.service` in its `[Unit]`) and `pg-backup.timer` (`devops/cron-systemd-timers.md`; no crontab lines). The heartbeat URL is fed to `curl -K -` on stdin, never as an argument (`ps` shows arguments). Provisioning creates the directory once: `install -d -o postgres -g postgres -m 700 /var/backups/db` (the job runs as `postgres` and cannot create it under `/var/backups`). The private key `restore.key` is on the drill machine only for the drill. Other stacks: managed Postgres (RDS, Supabase) has PITR in settings; still run the drill with a logical dump copy.
 
 ## Verify
 

@@ -1,0 +1,586 @@
+# Follow-ups for the review phase (found by writers, existing files not yet edited)
+
+## Bugs in existing files
+- `mobile/offline-sync.md`: pull cursor uses `ChangeSeq` alone with `TxId < xmin`; a late-committing older transaction can be skipped forever (reproduced on PG16). Fix: `(TxId, ChangeSeq)` cursor as in `backend/api/delta-sync-endpoints.md`.
+- `backend/api/versioning.md`: `Deprecation: true` is the pre-RFC form; RFC 9745 uses `@<unix seconds>`. Align with `api-deprecation-sunset.md`.
+- `backend/data/i18n-content.md`: `ResolveLocale` ignores q-values in `Accept-Language`. Align with `locale-content-negotiation.md`.
+- `Stacks/GraphQL.md`: DataLoader example has no tenant filter.
+- `domains/crm/contacts-dedup.md` returns `422 INVALID_MERGE` for self-merge; `record-merge-dedup.md` returns `400 VALIDATION_FAILED`. Unify.
+- `security/INDEX.md` formula-injection row should point to `security/csv-formula-injection.md`.
+
+## Designs to unify
+- Auth: new fields on `RefreshTokens` (`AuthTime`, `Amr`, `ActiveTenantId`), claims `Sid`/`Tid`, `SubjectUserId` on security events, event `Auth.ContactChanged`: add to `backend/auth/sessions.md` and `security/security-events.md`.
+- `SlaClocks` (`workflows/sla-timers.md`) vs `real-estate/maintenance-requests.md` column layout.
+- Event names: `<Module>.<PastTenseFact>` (`architecture/domain-events-catalog.md`) vs mixed topic names in older files.
+- New error codes to register in `error-format.md`: `STREAM_CONFLICT`, `STREAM_NOT_FOUND`, `EXTENSION_ALREADY_INSTALLED`, `TENANT_MIGRATING`, `FIELD_OWNED_EXTERNALLY`.
+- `architecture/monorepo-structure.md` uses lowercase `apps/` `packages/` (Bun `--filter` failed with PascalCase once): confirm and state the exception.
+- Inbox reuses `ProcessedWebhooks` with added columns; `Leases` table shared by locks and leader.
+
+## Claims to verify against real versions
+- PostgreSQL: `DETACH PARTITION CONCURRENTLY` with a DEFAULT partition; PG18 `VIRTUAL` generated columns default; PG17 failover slots.
+- postgres.js: listener after reconnect; `COPY ... .writable()` inside a transaction.
+- `re2` under Bun; fast-xml-parser v4 option names; Turnstile siteverify fields; Zod 4 `abort`; Hono `app.routes`; `hono/bun` vs `@hono/bun`.
+- pg-boss `offWork` and concurrency; csv-parse `info.error`; ClamAV socket path; GS1 prefixes (Egypt 622).
+- Metabase/Superset embedding tokens; Debezium settings; mustache.js parse tokens.
+- `@simplewebauthn/server` v11, `openid-client` v6, `@node-saml/node-saml` v5; GeoLite2 licence.
+
+## TRAPS.md candidates
+- Postgres rejects a parameterised expression repeated in `SELECT` and `GROUP BY` (use a subquery).
+- (test) Cairo DST dates in `clock-time-tests.md` (2026-04-24 23 h, 2026-10-29 25 h): confirm with `zdump`. `/ready` returning the release SHA is not defined in `health-checks.md`. Drizzle migrator single transaction vs `CREATE INDEX CONCURRENTLY`: state the answer in `migrations.md`.
+- (sec2) Law 151/2020 deadlines and sensitive-data list in `security/privacy-law-egypt.md`, `breach-response-runbook.md`: dated rows, counsel to confirm. Gmail/Yahoo bulk-sender thresholds. Microsoft `xms_edov`, Apple `email_verified` as string in `oauth-flow-attacks.md`.
+- (devops1) Drizzle migrator: one transaction for all pending migrations; an older-timestamp migration is silently skipped (re-check on Drizzle v1). Vector config, needrestart `override_rc`, PgBouncer userlist script written from memory: test on staging. `os-patching.md` holds Postgres/PgBouncer packages out of unattended-upgrades; `postgres-ops.md` says minor updates come through them: unify.
+- (fe2) Tenant switch across tabs: one cookie, backend file assumes a token per tab: needs a server-side decision (`multi-org-membership-switching.md`). "Select all matching" exclusions: `bulk-operations.md` has none, `tables-large-data.md` mentions them. `Stacks/NextJS.md` theme in `localStorage` with self-referencing `@theme` variable vs cookie in `theming-dark-mode.md`. Unverified: dnd-kit, react-map-gl/maplibre, tailwind-merge v3, Tailwind v4 `--color-*: initial`, TanStack Query v5 mutation `scope`.
+- (fe1) Verify: Next.js middleware runtime (Edge before 15.5, Node for Next 16 `proxy.ts`); TipTap 3 package layout; CVE-2024-4367 fixed in pdfjs-dist 4.2.67.
+- (perf1) Verify: `transaction_timeout` (PG17) ends the whole session; advisory locks on a hot standby; `show_trgm` with Arabic under `LC_CTYPE=C`. pg-boss names checked against 12.40.1 types only.
+- (perf2) Verify Next.js option names for React Compiler and `next/font`; PCI DSS v4 rules on payment-page scripts; Ramadan quiet hours default (owner). Bun `pipeline()` into a file stream hung in a test (Bun 1.4.4): candidate for TRAPS.md. `mobile-app-performance.md` should link mob1's list and image files.
+- (devops2) `postgres-pitr.md` gives pgBackRest read+delete on its bucket (exception to the write-only bucket rule of `backups-restore.md`): confirm and state in both. `backups-restore.md` uses a crontab line while `cron-systemd-timers.md` forbids crontabs. `/health` runs `SELECT 1` in `deploy-zero-downtime.md` but `health-checks.md` says it touches nothing. Verify: pgBackRest `--archive-mode=off`, healthchecks.io ping paths, Next.js shutdown and ISR cache.
+- **HIGH (obsrel): Drizzle 0.45 `DrizzleQueryError` message contains the SQL and every bound parameter (emails, phones, hashes).** `quality/observability/logging.md` and `quality/reliability/error-handling.md` log the error object as is: change them to log code, constraint and table only (as `maintainability/error-messages.md`), and add a TRAPS.md row.
+- (obsrel) typescript-eslint 8.74 throws on TypeScript 7: `typescript-strictness.md` keeps `typescript@6` for the linter; re-check. `/health` DB touch: `monitoring-logs.md` vs `health-checks.md`. Queue age targets differ between `queue-monitoring.md` and `queue-throughput.md`. `Provider` column on `PaymentAttempts` assumed by `business-metrics-monitoring.md`, not in `gateway-checkout.md`.
+- **HIGH (fe3): `@sentry/nextjs` 11 replaced `sendDefaultPii` with `dataCollection` (defaults collect user info, cookies, headers, bodies, query params).** `quality/observability/error-tracking.md` still uses `sendDefaultPii`: update it to turn each off explicitly.
+- (fe3) Zod 4 built-in Arabic messages are machine text: any file relying on the `ar` locale should point to `frontend/validation-messages-arabic.md`. Backend fields named as defaults with no backend definition: `BeforeSeq` (chat history), `UpTo` (mark all read), cart price-at-add flag, import statuses `Applied`/`Failed`. `analytics-tracking-client.md` should link `cookie-consent-ui.md` once it exists.
+- (pract) Owner to confirm defaults in `maintenance-contracts-sla.md`, `solo-on-call.md`, `estimation.md` (coverage hours, response times, out-of-hours premium, 60-day warranty). `license-checker` flags and the profiling SQL in `legacy-data-migration.md` not run.
+- (ai1) Reviewer loads the `claude-api` reference and confirms: citations block shapes, beta names for compaction / context editing, audio input support, tool-name charset (API also accepts `-`).
+- (mob2) Verify: HMS Push Kit result codes, Play Integrity digest format and quota, Maestro Arabic typing on Android, Hermes `ar-EG-u-nu-latn` and `Intl.PluralRules` on a release build. Size budgets (30 MB Android, 60 MB iOS, 2 MB OTA) are writer defaults. Flutter example not compiled.
+- (hr) Labour Law 14/2025 replacing 12/2003: every value is a dated `LabourRules` row for the lawyer; existing HR files that cite Law 12/2003 need the same treatment. New tables `CompensationItems`/`CompensationChanges`, `LabourRules`; new `PayrollAdjustments` columns `SourceType`, `SourceId`, `SourcePeriod` not in `payroll-runs.md` (which uses `Amount`): unify in `payroll-runs.md`. HR examples not compiled.
+- (ai2) `ai/llm-calls.md` adapter returns `LLM_UNAVAILABLE` for 400s too: split a never-retried code (`LLM_REQUEST_REJECTED`) so `provider-fallback.md` works. Verify: MCP Streamable HTTP transport on Bun/Hono; batch limits; WhatsApp text limit. Owner defaults in `egyptian-dialect.md` (00:00–04:00 "بكرة" window, day-part hours, explicit-yes words).
+- (integ1) Unconfirmed, hedged in the files: Aramex ClientInfo field names, DHL tracking auth header, Bosta lookup by businessReference, PayTabs IPN retries, Shopify throttle error code, Paymob regional hosts, Zapier 410 behaviour, Odoo RPC removal version, Teams connector retirement. Egyptian SMS provider APIs not publicly checkable: `sms-providers-egypt.md` names no endpoint.
+- (integ2) Unconfirmed, hedged: TikTok `Access-Token` header and `CompletePayment` event; ZKTeco push paths and "OK" reply; talabat details (from Delivery Hero POS docs); noon and Jumia APIs (no endpoints named); 180-day chargeback window in `provider-switching.md`. `Connections` table is defined in `integrations/per-tenant-connections-credentials.md`: every other file with per-tenant credentials should link it.
+- (fe4) `frontend/file-previewers.md` tells readers to pass `isEvalSupported`, removed in pdfjs-dist 6.x: say it only exists in 4.x/5.x. `frontend/forms.md` reads `ApiError.Fields` but `error-format.md` names it `Details`: align. No backend playbook defines an idle session timeout: `session-expiry-ui.md` sets a default contract (`GET /api/session`, keep-alive, `X-Background: 1`); add it to `backend/auth/sessions.md`. Lawyer: e-signature Law 15/2004, `Sec-GPC` handling. Next.js `next.config` `env` keys are all inlined into the browser bundle: TRAPS.md candidate.
+- (acct) New helpers not defined in an existing file: `MappedAccounts`, `PostCompanyDocument`, `CreateDraftEntry`, `LockVatPeriod`, new `AccountMappings` roles: define once (in `journal-entries.md` / `general-ledger.md`). Multi-company inside one tenant (`CompanyId` on ledger tables) assumed by `intercompany.md` and `consolidation.md`: state it in `general-ledger.md`. `trial-balance-reports.md` should say that closing/opening entries are excluded from movements. Cheque policy option (reduce balance on receipt vs clearance). Accountant: 22.5% CIT, 5% legal reserve, VAT return deadline.
+- (mob1) react-native-webview opens any URL outside `originWhitelist` with `Linking.openURL` without calling the handler: TRAPS.md candidate. Verify: react-native-otp-verify on the New Architecture; per-gateway WebView permission and wallet app links. `quality/performance/mobile-app-performance.md` to link `mobile/list-performance.md` and `image-caching.md`.
+- (comm1) `commerce/order-state-machine.md` only allows `Pending` → `Paid`/`Cancelled`; split shipments and order invoices rely on the COD path (`Pending` → `Processing`) added by `cod-order-confirmation.md`: add the COD transition to the state machine. `StockLevels.ProductId` holds the variant id: state it once. Accountant: tax timing, VAT on shipping/COD fee/gift cards. Lawyer: store-credit expiry, notice before subscription price change.
+- (inv) Register in `accounting/chart-of-accounts.md` the roles InventoryWriteOff, InventoryShrinkage, InventoryAdjustment, ConsignmentPayable, GoodsReturnedNotCredited, PurchasePriceVariance, GoodsReceivedNotBilled, InventoryProvision; and in `inventory/stock-ledger.md` the reasons RepackOut/RepackIn, ConsignmentIn/ConsignmentReturn, SupplierReturn and zero-quantity CostAdjustment (which `MoveStock` rejects today). Over-receipt guard in `purchase-orders-receiving.md` must count `ReceivedQuantity − RejectedQuantity` when inspection is on. Accountant: repack loss, write-off tax and VAT, consignment VAT, provision, Incoterm title.
+- (comm2) Add to `commerce/order-state-machine.md`: `Pending → Processing` (confirmed COD) and `ReadyForPickup → Completed`. `Refunds.BranchId` column. Guest order messages keyed by order id in `Notifications.UserId` (NOT NULL): decide a proper guest-recipient column in `messaging/notifications.md`. Lawyer/accountant: VAT-inclusive shelf prices, "was" price rule, layaway deposit forfeit, VAT on deposits.
+- (pharm-health) Pharmacist/lawyer/medical director: controlled-register fields and retention, old-price stock pricing, free emergency care, age at which guardian access ends. Accountant + distributor terms: bonus-unit cost spread, expiry-return credit net of bonus.
+- (manuf) New account roles `WorkInProgress`, `RawMaterials`, `FinishedGoods`, `AbsorbedLabour`, `AbsorbedOverhead`, `ProductionVariance`, `ScrapLoss`, `GoodsReceivedNotInvoiced` — **name clash with inventory's `GoodsReceivedNotBilled`: pick one**. New stock reasons `MaterialReturn`, `CostAdjustment` (zero quantity); order statuses `InProgress`, `Closed` extend `assembly-bom.md`. Accountant: actual vs standard costing default, WHT on subcontract services.
+- (auto-insur) Lawyer/accountant: stamp duty, FRA fees, VAT on brokerage, commission caps, cancellation notice, consumer-finance licence for in-house car installments. Owner defaults flagged: taxes with first installment, cancellation at end of grace, motor settlement order, total-loss test. Gap: back-dated endorsement before a later one is refused (409); re-pricing only sketched.
+- (edu) Owner/lawyer: KG1/Primary 1 age cutoffs (example rows), withholding report cards for unpaid fees (flag off by default), e-money rules for the closed-loop student wallet and dormant balances, consent for recording students in live classes.
+- (market) `IsLinkedParty` helper (shared verified phone, card, device, payout account) is called by several files but defined nowhere as code: define it once in `security/promo-coupon-abuse.md` or `domains/fintech/fraud-velocity-rules.md`. Not run on a DB: RFQ quote submission, buyer-protection eligibility, tax-invoice issuing, penalty evaluation. Accountant/lawyer: platform-paid discount on vendor invoice, VAT on penalties and ad credits, WHT on payouts, vendor-as-invoicer default, age/gender in job ads.
+- (realest-constr) Cheque naming differs between `real-estate/payment-plans.md` and `accounting/cheques-post-dated.md`; `developer-sales-cheques.md` declares one register: reconcile names. Construction uses `WorkContracts` (not `Contracts`). Accountant/lawyer: contracting VAT, stamp tax, social insurance on contracts, WHT, bond percentages, cheque time limits, old-rent law.
+- (logi) **Existing files disagree on the pre-assignment status:** `logistics/tracking-status.md` uses `Created`/`Assigned`, `delivery-assignment.md` guards on `Status = 'Unassigned'`: unify. New failure reasons `NotAttempted`, `CustomerRescheduled`, `NotCollected`, `QualityRejected`; food deliveries end in `ReturnedToHub` (rename or add a food-specific end state). TRAPS.md candidate: under `SELECT DISTINCT` an untyped parameter becomes `text` (cast `::uuid`, `::timestamptz`). Broker/lawyer: ACID number scope, NTRA/EDA/NFSA permits, ride-hailing rules, insurance licence, cold-chain retention, volumetric divisors.
+- (hotel-travel) Accountant/lawyer: hotel tax stack (12% service, 14% VAT on net plus service, city tax; VAT on service unverified), foreign-currency payment rules for foreign guests and Hajj fees, guest report format and deadline, Hajj/Umrah requirement values.
+- (member-field) HIGH, kit-wide: drizzle-orm 0.44+ wraps driver errors, the PostgreSQL code is on `err.cause.code`; every older example that reads `err.code` never catches a constraint violation. Sweep all playbooks.
+- (member-field) Kit-wide: the postgres driver throws when a `Date` is interpolated in a raw `sql` template; pass `toISOString()` with `::timestamptz`. Sweep examples.
+- (member-field) Owner/lawyer: warranty periods, abandonment period, cap on deductions from a technician's pay for missing van stock, club family-member rules. Defaults used are guesses (90-day warranty, 100 EGP diagnosis fee, 10% cap, 30-day storage grace).
+- (fin1) New ledger account kinds added by the fintech files are not listed in the double-entry playbook: list them centrally. Helpers `AccountOf` (ledger account by unique key) and `DebitWallet` are called but defined nowhere: define once or rename to the existing helpers. Limit consumption is left out of the agent cash-out and card authorisation examples (stated in text): add it. No SQL in this group was run against a database (triggers, ageing queries, pg_trgm screening, conditional upserts): the reviewer must run it.
+- (fin1) Compliance officer/lawyer: CBE/FRA limits, licences, reporting thresholds, STR deadlines, VAT on fees, provisioning rates. Owner + Sharia/legal adviser: interest vs fee, gameya position fees, late charges.
+- (bill-pay) `three-ds-failures-retries.md` and `multi-gateway-routing.md` add attempt status `CreateFailed` and a `FailureCategory` column on `PaymentAttempts`; `gateway-checkout.md` lists neither: add them there. `billing/usage-invoices.md` follows the pricing model of `saas/usage-alerts-overages.md` (price per N units, tiers on top): keep the two in step.
+- (bill-pay) Accountant/lawyer: must consumer prices show VAT included, are card surcharges allowed (default off), notice period for price increases (default 30 days), VAT on deposit invoices and goodwill credit, EGP fields on foreign-currency e-invoices.
+- (saas) Conflicts to settle kit-wide: `409 NO_SEATS` (seats-licensing, used by the new files) vs `409 SEATS_EXHAUSTED` (sso-saml-oidc); staff `ActorType` is `Admin` in audit-log.md but `staff` in admin-console.md; `custom-domains-ssl.md` uses a partial unique index on verified/active hosts while `white-label.md` still says plain unique `Host` (update white-label). New error codes are listed in `reports/saas.json` under `unsure`: add to `error-format.md`. Perf fact verified on PG16: `Path COLLATE "C"` range uses the index with bound parameters, `LIKE $1 || '%'` falls back to a seq scan (TRAPS candidate).
+- (saas) Lawyer/accountant: notice period, tax registration number format; Let's Encrypt limits to re-check.
+
+## From reviewers
+- (rv:auth) backend/auth/sessions.md: RefreshTokens needs AuthTime, Amr, ActiveTenantId, DeviceId; refresh must copy AuthTime/Amr/ActiveTenantId into the rotated row; access token claims Sid (= ChainId, stable across rotation) and Tid; refresh response returns TenantId (followup 'Designs to unify' Auth line)
+- (rv:auth) security/security-events.md: add SubjectUserId column (set on every event about an account) with index (SubjectUserId, At DESC, Id DESC); add Auth.ContactChanged to the closed list
+- (rv:auth) backend/data/audit-log.md: ActorType list lacks 'Service' used by service-accounts.md; OnBehalfOf column used by delegated-access/impersonation is not in the table definition
+- (rv:auth) backend/auth/api-keys.md: ApiKeys.PrincipalId (service account owner) used by service-accounts.md and domains/saas/enterprise-sso-scim.md is not in its schema
+- (rv:auth) backend/data/data-retention.md: deletes from PushTokens; push.md defines DeviceTokens
+- (rv:auth) frontend/tenant-switcher.md: consistent with the backend decision now; it should read the TenantId returned by refresh to detect the mismatch (fe2 followup can be closed)
+- (rv:auth) OWNER: GeoLite2 licence terms (attribution, MaxMind account key) before shipping login-history locations
+- (rv:auth) OWNER: Apple in-app deletion and Google Play web deletion link: confirm current store policy before quoting to a client
+- (rv:auth) OWNER: Wallet balance forfeiture on account deletion: lawyer to confirm the terms
+- (rv:workfl) domains/real-estate/maintenance-requests.md and domains/support/helpdesk-tickets.md: should name backend/workflows/sla-timers.md as the shared clock (helpdesk points to maintenance-requests); maintenance-requests breach UPDATE claims batches of 1,000 without a LIMIT subquery
+- (rv:workfl) backend/workflows/approvals.md: ApprovalDelegations(Type) duplicates Delegations(Scope) of out-of-office-delegation.md; one table should own it
+- (rv:workfl) quality/TRAPS.md candidates: drizzle execute() returns timestamptz as text, not Date; Intl.supportedValuesOf('timeZone') differs Bun vs Node (Node 22 lacks UTC); mustache.js caches every parsed template unless templateCache = undefined
+- (rv:workfl) A shared PgCode helper is defined inline in several files (search-endpoints.md etc.); define it once (error-format.md)
+- (rv:arch) backend/api/error-format.md: register STREAM_CONFLICT 409, STREAM_NOT_FOUND 404, EXTENSION_ALREADY_INSTALLED 409, EXTENSION_NOT_FOUND 404, TENANT_MIGRATING 503, FIELD_OWNED_EXTERNALLY 409, WORKSPACE_NOT_FOUND 404
+- (rv:arch) Kit-wide: AppError Retry-After key is split ~11 `RetryAfter` vs ~11 `RetryAfterSeconds` (tenant-isolation-tiers uses RetryAfterSeconds); pick one in error-format.md
+- (rv:arch) domains/payments-egypt/gateway-checkout.md checks Order.Status 'PendingPayment' but commerce/order-state-machine.md has no such status (starts at 'Pending')
+- (rv:arch) architecture/events-side-effects.md names events `OrderCreated`/`PaymentCaptured`; domain-events-catalog default is `Orders.Created`: align the example names (followup 'Event names' stays for the consistency pass)
+- (rv:arch) OWNER: data-residency: what counts as a cross-border transfer (backups, support access, foreign SMS/LLM) under Law 151/2020 / PDPL / GDPR is for the owner's lawyer
+- (rv:data2) backend/data/time-zones.md: SalesPerDay repeats the parameterised Day expression (with ${Zone}) in SELECT and GROUP BY; PostgreSQL treats them as different parameters (trap 19): group by ordinal or subquery
+- (rv:data2) backend/workflows/sla-timers.md: names Holidays/WorkingHours but not WorkCalendars (Zone) or ExtraWorkingDays defined in working-days-holidays-calendar.md; zone 'from the tenant' vs WorkCalendars.Zone: align
+- (rv:data2) devops/migrations-in-deploy.md: PgCode reads err.code before cause.code; harmless today but order should be cause first like the rest of the kit
+- (rv:data2) backend/reporting/read-replicas-warehouse.md uses time-based (30 s) routing while read-your-writes.md Advanced uses LSN tokens: state LSN as the Advanced refinement there
+- (rv:data2) OWNER: working-days-holidays-calendar.md: Egyptian official holiday list under Labour Law 14/2025 and the Friday/Saturday weekend defaults: confirm with the owner's lawyer/HR adviser
+- (rv:data2) OWNER: data-masking-nonprod.md: the fake phone range (010 + 8 digits) is a real mobile range; owner to pick the placeholder range and confirm provider test mode on staging
+- (egypt-mena) Shared tables missing entries the new files need: `ValidIban` lacks Qatar, Bahrain and Oman; the currency exponent table lacks QAR. Add them in the owning files. TRAPS candidates: bare `islamic` calendar gives a different day in Bun than in Node and `islamic-rgsa` silently falls back to Gregorian in Bun (name `islamic-umalqura` and check at startup); a minus sign or "+20" phone displays reversed in Arabic text without `<bdi>` or U+2066/U+2069.
+- (egypt-mena) UNVERIFIED, reviewer must check against official sources or soften: Egypt 9-digit tax number length; commercial register format; Gulf ID rules (length/prefix only); InstaPay address characters; ZATCA QR sample, hash-chain start value, whether rejected invoices stay in the chain, duplicate resubmission answer, rollout dates; UAE e-invoicing dates; VAT rates for Bahrain/Oman/Kuwait/Qatar (accountant).
+- (crm-sup) `crm/consent-unsubscribes.md` adds five columns to the `Consents` table of `messaging/consent-quiet-hours.md` (`IdentifierValue`, `Source`, `Evidence`, `RecordedBy`, `CreatedAt`): list them in the owning file; its SQL was not run on Postgres. Out-of-scope ids return 404 in the new CRM files but `crm/sales-targets.md` uses 403: unify on 404. `Tickets.ContactId` is used next to `RequesterId`: pick one. Policy claims to confirm: Google Play call-log permission, Meta WhatsApp coexistence, Messenger human-agent window. Lawyer: sector complaint deadlines, renewal reminder rules.
+- (rv:data1) domains/crm/contacts-dedup.md: self-merge returns 422 INVALID_MERGE; cross-kit rule and record-merge-dedup use 400 VALIDATION_FAILED: change contacts-dedup
+- (rv:data1) backend/api/error-format.md: example Details code invalid_string is Zod 3; Zod 4 emits invalid_format (enum: invalid_value)
+- (content) No example in this group ran against PostgreSQL: the reviewer must run the locking and ordering cases (follow vs block, reactions counters, poll votes, feed fan-out). New shared names later files must reuse: `UserBlocks`/`NotBlocked`, `ReactionCounts`, `FeedItems`, `Handles`, `ReputationEvents` (full list in `reports/content.json`). Owner/lawyer: minimum signup age and adult age for minors' profiles; whether Google sees full paywalled text (default: same preview as visitors).
+- (rv:sec1) backend/auth/sessions.md: add RefreshTokens columns UaFamily, RiskyUntil (with step-up's AuthTime/Amr and ActiveTenantId); Refresh must sign the new row id as Sid, copy AuthTime/Amr/UaFamily/RiskyUntil, and RevokeChain must set RevokedAt on all chain rows
+- (rv:sec1) backend/auth/step-up-auth.md vs multi-org: Sid = refresh row id changes on each rotation; confirm the refresh handler re-signs it
+- (rv:sec1) backend/auth/email-phone-change.md: reads E.code === '23505' (drizzle 0.44+ puts it on cause.code); Advanced says 24h payout hold while payouts.md says 72h cooling
+- (rv:sec1) security/security-events.md: closed list lacks Fetch.TargetForbidden, Listing.PhoneRevealed, Account.TakeoverReported, Session.BindingMismatch, Payment.AmountMismatch, Xml.DtdRejected; name the no-request variant (used here as LogJobSecurityEvent)
+- (rv:sec1) backend/files/import-export.md: adopt the wider FORMULA_START from csv-formula-injection.md; security/INDEX.md formula-injection row -> csv-formula-injection.md (followup, INDEX not mine)
+- (rv:sec1) domains/commerce/returns.md: foreign line gives 409 RETURN_QUANTITY_EXCEEDED while idor rule prefers 404; kept returns.md behaviour
+- (rv:sec1) domains/fintech/payouts.md uses BankDetails while domains/egypt/mobile-wallet-numbers.md uses PayoutDestinations: unify
+- (rv:sec1) domains/payments-egypt/gateway-checkout.md: PaymentAttempts Mode column assumed by payment-tampering.md
+- (rv:sec1) domains/billing/coupons.md: CouponRedemptions columns TenantId, OrderId, IdentityKey, PerIdentity, DiscountMinor and Coupons Status/BudgetMinor/DiscountUsedMinor added by promo-coupon-abuse.md
+- (rv:sec1) marketplace files calling IsLinkedParty: link security/promo-coupon-abuse.md (some already do)
+- (rv:sec1) OWNER: Default hold after a risky sign-in (24h), lockdown link validity (7 days), reveal quota (30/day), admin idle 30 min / absolute 12 h: confirm
+- (rv:test) backend/data/time-zones.md: SalesPerDay repeats the ${Zone} parameter in SELECT and GROUP BY -> PG error 42803 (reproduced); group by ordinal 1 or a subquery. clock-time-tests.md's day-boundary test calls it.
+- (rv:test) quality/observability/health-checks.md: no internal version route; smoke-tests-post-deploy.md now uses GET /internal/version (operator token, Nginx 404s /internal/) - define it there.
+- (rv:test) devops/deploy-zero-downtime.md: script polls /health on the idle port while health-checks.md says deploys wait for /ready; it should poll /ready.
+- (rv:test) backend/data/migrations.md: says CREATE INDEX CONCURRENTLY runs 'in its own migration, outside a transaction', but drizzle-kit migrate wraps all pending files in one transaction (drizzle-orm 0.45 source) - state the separate post-migrate script (followup line 29, third item).
+- (rv:test) quality/TRAPS.md: candidates - fast-check v4 fc.string() is ASCII-only; comparing error bodies including RequestId; Drizzle migrator never re-checks edited migration files.
+- (rv:test) OWNER: Tax point for a rate change (invoice tax date vs issue date) - confirm with the accountant (money-rounding-tests.md row).
+- (proj-misc) HIGH, existing file: `domains/booking/double-booking.md` checks `Err.code === "23P01"` directly; under Drizzle 0.45 the code is on `cause` (with Bun SQL: `cause.errno`), so the overlap error is missed. One shared `PgCode` helper must read `cause.code ?? cause.errno ?? code`. TRAPS candidate: with Bun SQL, `Tx.execute<T>()` rows are `Record<string, any>[]`, the type argument does nothing.
+- (proj-misc) Columns added to existing tables, list in the owning files: `ApprovalRequests` (`ExcludedUserIds`, `SplitSuspected`, `RelatedSubjectIds`), `PurchaseOrderLines` (`AcceptedQuantity`, `BilledQuantity`), `Documents` (`EffectiveVersionNo`). Lawyer: Law 182/2018 (public tenders), Law 15/2004 (e-signature), Law 151/2020 (visitor ID retention).
+- (rv:report) quality/performance/write-heavy-ingest.md: RateLimit('Pings', 0.2, 10) does not match RateLimit(Name, KeyOf, FailClosed) in backend/reliability/rate-limit.md
+- (rv:report) quality/TRAPS.md: add 'parameterised expression repeated in SELECT and GROUP BY' (pivot-tables uses a subquery)
+- (rv:report) backend/reporting/dashboards-kpis.md: DailySales has RefundsMinor but RecomputeDailySales never fills it (fiscal-calendars sums SalesMinor - RefundsMinor)
+- (rv:report) OWNER: fiscal-calendars: each tenant's fiscal year end and default week start (Saturday vs Sunday) to confirm with the accountant/owner
+- (book-rest) Existing mismatch: `billing/refunds.md` `CreateRefund` works on `Payments` rows with status `captured`, `gateway-checkout.md` uses `PaymentAttempts` with status `Paid`: unify. Design choices to confirm in review: kitchen waste posts to stock at entry with manager review after (differs from `scrap-write-offs`); walk-in queue ticket numbers use a per-location-per-day counter row, not `NextNumber`. Accountant/lawyer: VAT on deposits and service charge, staff tax on tips, who issues e-receipts for app orders and split shares, how peak prices must be displayed.
+- (npo-legal-agri) `payments-egypt/recurring-card-payments.md` does not exist (skipped by bill-pay as covered): recurring donations build on `saved-cards-tokenization.md`; confirm that file really covers scheduled charges. Client trust accounts add account kinds to `wallet-double-entry.md` tables: list centrally. Queue counters create one row per branch, service and day (~180k rows/year at 100 branches): add a cleanup rule. UNVERIFIED for lawyers/sharia board/accountant: court deadlines (civil appeal 40 days, cassation 60 days; 2025 criminal procedure changes not checked), zakat uses and admin share, zakat al-fitr amount, donation tax deductibility, client-money rules, kg per ardeb (150 wheat, 140 maize).
+- (rv:api) backend/workflows/state-machines.md: Transition() throws generic 404 NOT_FOUND; error-format.md wants <ENTITY>_NOT_FOUND (rpc-style-actions rows now say only '404, same body as a random id')
+- (rv:api) backend/api/versioning.md: Deprecation: true (already in followups)
+- (rv:api) backend/data/i18n-content.md: ResolveLocale ignores q-values (already in followups)
+- (rv:api) mobile/offline-sync.md: ChangeSeq-only cursor (already in followups)
+- (rv:api) Stacks/GraphQL.md: DataLoader batch query without tenant filter, and any Yoga setup there should not rely on the default logger (it prints raw error messages)
+- (rv:api) quality/TRAPS.md candidates: GraphQL Yoga default logger prints raw resolver error messages (Drizzle SQL+params); an exception thrown in a Bun/Hono WebSocket onMessage is an unhandled rejection; text_pattern_ops index does not serve ORDER BY under a non-C collation (use COLLATE "C" btree)
+- (rv:api) backend/data/search.md: if it relies on text_pattern_ops for ordered prefix queries, same collation issue
+- (rv:fe2) Stacks/NextJS.md §Styling line 192: theme saved in localStorage 'no flash'; theming-dark-mode.md and client-state.md use a cookie read on the server (localStorage flashes)
+- (rv:fe2) frontend/navigation-shell.md line 30/48 and frontend/auth-ui.md line 30: 'other tabs reload' on company switch; tenant-switcher.md: tabs with unsaved work block Save and ask instead
+- (rv:fe2) frontend/tables-large-data.md line 40: 'filter plus an exclusion list' for select all; backend/workflows/bulk-operations.md has no exclusions (bulk-selection-actions.md falls back to explicit ids)
+- (rv:fe2) domains/booking/double-booking.md line 86: reads only Err.code for 23P01; drizzle-orm 0.44+ puts it on err.cause.code (trap 19)
+- (msg-growth) UNVERIFIED, reviewer must confirm from official docs or soften: WhatsApp messaging tiers and template-edit rules, the Flows signature header name, SES Message-ID rewriting, Gmail handling of X-Entity-Ref-ID. Owner/lawyer: Egyptian promo-SMS hours and sender registration, whether review requests count as marketing.
+- (rv:fe3) quality/observability/error-tracking.md: still uses sendDefaultPii; on @sentry/* v11 it must set dataCollection { userInfo:false, cookies:false, httpHeaders:false, httpBodies:[], urlQueryParams:false } (followup HIGH fe3, still open)
+- (rv:fe3) domains/messaging/notifications.md: define GET /notifications/unread-count capped at 100, mark-all-read with an UpTo bound (its UPDATE has none, so a notification arriving during the click is marked read), and 404 NOTIFICATION_NOT_FOUND
+- (rv:fe3) domains/messaging/in-app-chat.md: define BeforeSeq for older history (validated like AfterSeq)
+- (rv:fe3) backend/files/idempotent-imports.md: name the final statuses (Applied, Failed) the UI shows
+- (rv:fe3) domains/commerce/cart-checkout.md: price-at-add field for the cart PriceChanged line state; 409 PRICE_CHANGED Details carry only Totals while checkout-ui's dialog lists per-line old → new: return the changed lines
+- (rv:sec2) backend/auth/oauth.md: Standard linking rule auto-links any existing user when the provider email is verified, even if our local email was never verified (pre-hijacking); should defer to security/oauth-flow-attacks.md
+- (rv:sec2) domains/saas/white-label.md: says unique Host; custom-domains-ssl.md replaced it with partial unique on verified/active plus (TenantId, Host); white-label line 26 should match
+- (rv:sec2) IsUniqueViolation helper is used in custom-domains-ssl.md and domains/accounting/budgets.md but defined nowhere; should check err.cause.code (drizzle 0.44+)
+- (rv:sec2) OWNER: Law 151/2020 values (regulator hours, subject-notice days, DSR working days, sensitive list, exemptions, executive regulation status) stay as dated LegalRules rows for the owner's lawyer to confirm
+- (rv:fe1) backend/data/soft-delete.md: toasts-feedback.md assumes restore of an already-restored row answers success (idempotent Undo); soft-delete.md only defines the 409 on unique clash: state the idempotent restore
+- (rv:fe1) frontend/server-actions-rsc.md and mobile/kiosk-tablets.md use UNAUTHENTICATED while backend/auth/rbac.md and api-keys.md use 401 AUTH_REQUIRED: pick one in error-format.md (route-protection-middleware now uses AUTH_REQUIRED for API 401s and keeps the server-action result code UNAUTHENTICATED)
+- (rv:fe1) frontend/auth-ui.md: its middleware sample has no public /api/auth, so RefreshOnce gets 401 once the session cookie expires; add /api/auth to its PublicPaths
+- (rv:fe1) backend/data/manual-ordering-positions.md: no route shape in an example; drag-and-drop now assumes POST …/{ItemId}/move with { ListId, AfterId }
+- (rv:fe1) domains/egypt/phone-numbers.md: no error code for a foreign number in an Egypt-only field; phone-input uses PHONE_COUNTRY_NOT_ALLOWED as the client message key
+- (rv:fe1) quality/TRAPS.md candidates: next.config env inlines into the client bundle; TipTap 3 useEditor no longer re-renders per transaction (isActive in render is stale); libphonenumber-js/min isValidPhoneNumber accepts old 10-digit Egyptian mobiles and any +country number even with default EG
+- (rv:fe4) frontend/server-actions-rsc.md: Action wrapper returns only { Ok:false, Code } for AppError; it should pass Details (admin-crud and partial-updates rely on Details.Current for the conflict dialog)
+- (rv:fe4) frontend/forms.md: ApiError.Fields should be FieldIssues/Details per error-format.md and shared-api-types.md (followup fe4)
+- (rv:fe4) frontend/file-previewers.md: isEvalSupported exists only in pdfjs-dist 4.x/5.x, not 6.x (confirmed absent in 6.5.438) (followup fe4)
+- (rv:fe4) backend/auth/sessions.md: define the idle-timeout contract used by session-expiry-ui (GET /api/session, POST /api/session/keep-alive, X-Background: 1, LastActivityAt) (followup fe4)
+- (rv:fe4) quality/TRAPS.md: candidates: next.config env keys are inlined into client code; a server module importing a value from a "use client" file gets a client reference; Tailwind v4 resets inside @layer base lose to utilities; literal Arabic ranges U+064B-U+0670 include the Arabic-Indic digits
+- (rv:fe4) frontend/forms.md: ArabicToAscii does not strip bidi marks (U+200F, U+061C from ar-EG output); amount inputs need AsciiDigits first
+- (rv:fe4) OWNER: Lawyer: status of drawn signatures vs Egypt's e-signature Law 15 of 2004 per document type
+- (rv:fe4) OWNER: Lawyer: treating Sec-GPC: 1 as reject-marketing for Egyptian/EU visitors, and the 180-day consent cookie lifetime
+- (rv:pract) backend/data/migrations.md: still says CREATE INDEX CONCURRENTLY 'in its own migration, outside a transaction' although drizzle-kit migrate wraps pending files in one transaction (existing followup); hotfix-process.md now states the separate script
+- (rv:pract) practices/incident-postmortem.md: SEV1 'money wrong for many users' vs bug-triage S1 for any single-customer money error; consider saying a single-customer money error is SEV2 for cadence
+- (rv:pract) practices/dependency-management.md: licence line should point to the licence gate in practices/open-source-licences.md (license-checker --onlyAllow is a substring test)
+- (rv:pract) quality/TRAPS.md candidate: license-checker 25.0.1 --onlyAllow substring match passes '(MIT AND GPL-3.0)' and non-SPDX strings reported as 'MIT*'; systemd Restart=on-failure does not restart after SIGTERM
+- (rv:pract) OWNER: Confirm defaults: coverage Sun-Thu 09:00-18:00 Cairo, response S1 1 h / S2 4 h / S3 2 working days, out-of-hours 1.5x weekdays and 2x Fri/Sat/holidays, retainer 8-16 h with one-month rollover, 60-day warranty from sign-off, 14-day quote validity, change bucket 10% of build hours, deposit 30-50% of first milestone (solo-on-call, maintenance-contracts-sla, estimation, change-requests, project-kickoff, client-handover)
+- (rv:pract) OWNER: Lawyer: GPL libraries in App Store apps, AGPL/SSPL in client SaaS, and the IP-assignment/pre-existing-components contract wording (open-source-licences)
+- (rv:reliab) backend/data/advisory-locks.md: its leader election (session lock on a reserved connection) should point to backend/reliability/single-runner-leader.md for leaders whose writes need fencing; its Skip-when lease pointer could also name distributed-locks.md Leases
+- (rv:reliab) security/security-events.md: LogSecurityEvent needs a job-side entry point (no Hono Context) and TSecurityEvent lacks File.Infected (used by virus-scanning.md)
+- (rv:reliab) security/incoming-webhook-verification.md: receiver insert should store Payload (and Attempts/Outcome columns) that inbox-exactly-once-consumers.md adds to ProcessedWebhooks (followup 'Inbox reuses ProcessedWebhooks')
+- (rv:reliab) backend/api/long-running-operations.md: Operations row lacks the Cursor jsonb column that long-jobs-progress-resume.md adds
+- (rv:reliab) Stacks/Database.md SystemSettings has no Version column while security/secrets.md edge row uses a 'Version check' on settings; kill-switches/maintenance now use UpdatedAt
+- (rv:reliab) backend/reliability/rate-limit.md: add the per-tenant bucket that tenant-fairness requires (same 429 RATE_LIMITED)
+- (rv:reliab) Three tenant-transaction helpers exist (InTenant in multi-tenancy.md, WithTenant in connection-pooling.md and row-level-security-postgres.md): unify
+- (rv:reliab) mobile/offline-sync.md: adopt ClientNow sent at sync with server-computed offset (clock-skew.md) next to ClientCreatedAt
+- (rv:reliab) routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' now belong to backend/data/advisory-locks.md
+- (rv:reliab) OWNER: barcode-qr-generation.md: which EAN-13 prefix (20-29) the store's scales use, so internal codes avoid it (default 20)
+- (rv:reliab) OWNER: maintenance-mode.md: default maintenance window 02:00-05:00 Cairo
+- (rv:reliab) OWNER: inbox-exactly-once-consumers.md: retention 30 days must exceed each provider's redelivery window (confirm per provider)
+- (rv:perf2) devops/local-disk-file-storage.md: no directory fsync after rename (a power loss can lose the rename while the Files row is committed); ENOSPC check reads err.code which is right for fs errors
+- (rv:perf2) quality/TRAPS.md: candidate rows - Bun 1.4.4 pipeline() into a FileHandle write stream hung (perf2 writer); pg-boss default job expiry 15 min retries long chunked jobs while they run; a permanent Outbox DedupeKey on a repeatable job (Reindex:<Entity>) blocks it forever
+- (rv:perf2) backend/workflows/scheduled-jobs.md: JobRuns statuses could document Paused for window-limited jobs (cron-batch-windows adds it)
+- (rv:perf2) frontend/web-performance.md: WebVitals should skip INP when core-web-vitals-inp attribution reporting is on
+- (rv:perf2) OWNER: Ramadan quiet-hours window default (09:00-12:00 Cairo) in cron-batch-windows: confirm with the owner each year
+- (rv:perf2) OWNER: Egypt PDPL consent rules for marketing pixels (third-party-scripts): confirm with the owner's lawyer
+- (rv:perf2) OWNER: PCI DSS v4 script requirements on payment pages depend on the gateway integration: confirm with the provider or assessor
+- (rv:ai1) ai/llm-calls.md: adapter maps 400/401/404 to LLM_UNAVAILABLE; model-selection-routing now uses 500 LLM_REQUEST_REJECTED for a retired model id (as provider-fallback.md suggests): add that code to llm-calls.md and error-format.md (ai2 followup)
+- (rv:ai1) ai/agent-loops.md: AgentRuns definition should list ParentRunId, TaskKey, Feature, Result and statuses Queued/TimedOut/Skipped used by multi-agent-orchestration.md
+- (rv:ai1) backend/data/tags-labels.md: classification-tagging adds nullable Description and AutoApplyAt to Tags and an AppliedBy column on link tables: register there
+- (rv:ai1) backend/api/error-format.md: register SELF_REVIEW_FORBIDDEN (403), AI_ROUTE_MISSING
+- (rv:ai1) ai/rag.md: DocumentChunks needs SearchVector (generated from NameKeyV2(Content)), Context, PageFrom/PageTo, ChunkerVersion-in-hash columns used by hybrid-search-rerank.md and chunking.md
+- (rv:ai1) Any playbook using Message Batches custom_id should respect ^[a-zA-Z0-9_-]{1,64}$ (checked only my files)
+- (rv:ai1) OWNER: Default retention for voice audio (30 days) and whether voice notes need explicit consent text: confirm with the owner's lawyer (Law 151/2020)
+- (rv:ai2) ai/llm-calls.md: adapter maps non-retryable 400/401/404 to LLM_UNAVAILABLE 503; split a never-retried code (e.g. LLM_REQUEST_REJECTED) so provider-fallback breaker/fallback logic is correct
+- (rv:ai2) backend/api/error-format.md: register QUERY_TOO_HEAVY (422), LLM_SLOW_START (503), AI_VENDOR_NOT_APPROVED, AI_DATA_CLASS_NOT_APPROVED, AI_DISABLED_FOR_TENANT, DRAFT_STALE, WHATSAPP_WINDOW_CLOSED, FEATURE_PAUSED
+- (rv:ai2) ai/cost-limits.md vs domains/saas/usage-metering.md: both define a function named RecordUsage with different signatures
+- (rv:ai2) ai/arabic-text.md UnknownNumbers skips numbers under 3 digits (percentages like 12 vs 11.6 pass); report-narratives now uses a stricter local check, consider documenting the limit where UnknownNumbers is used for facts (output-guardrails, hallucination-guards)
+- (rv:ai2) OWNER: egyptian-dialect.md defaults: 00:00-04:00 'بكرة' ambiguity window, day-part slot hours (09-12, 12-15, 15-18, 18-20, 20-23), explicit-yes word list (does a bare 'اه' count as yes?)
+- (rv:devops1) devops/postgres-ops.md: line 34 says Postgres minor updates come through unattended-upgrades; os-patching.md holds postgresql-/pgbouncer for the monthly window: align to the window
+- (rv:devops1) devops/postgres-ops.md: edge row 'SET TIME ZONE leaks through pgbouncer' is wrong (PgBouncer restores TimeZone per client); use statement_timeout or a custom GUC as the leaking example
+- (rv:devops1) devops/ci-cd.md: CI concurrency group ci-${{ github.ref }} with cancel only on PRs still cancels pending main runs when a third push queues; use PR number or github.sha as in github-actions-pipelines.md
+- (rv:devops1) backend/files/uploads.md: declare a unique index on Files.StorageKey (object-storage-s3.md's orphan sweep looks keys up by it)
+- (rv:obsrel) quality/observability/logging.md, quality/reliability/error-handling.md: log DB errors via code/constraint/table (DbErrorFields in maintainability/error-messages.md), never the DrizzleQueryError object; add a TRAPS.md row (followup line 37)
+- (rv:obsrel) domains/payments-egypt/gateway-checkout.md: add closed-set `Provider` column to PaymentAttempts (used by business-metrics-monitoring.md and dependency-outage.md)
+- (rv:obsrel) domains/saas/feature-flags.md: FeatureFlags lacks `UpdatedAt` (flag-cleanup.md report needs it); overrides only indexed (TenantId, Key)
+- (rv:obsrel) devops/monitoring-logs.md vs quality/observability/health-checks.md: /health with or without SELECT 1 still disagree (synthetic-uptime-checks.md follows health-checks.md: no DB)
+- (rv:obsrel) security/incoming-webhook-verification.md: ProcessedWebhooks schema never lists CreatedAt; business-metrics-monitoring.md relies on it with an index
+- (rv:obsrel) OWNER: slo-error-budgets.md: SLA wording (maintenance cap, credits) is marked for the owner's lawyer; confirm default SLO 99.5% / SLA 99% for single-VPS clients
+- (rv:obsrel) OWNER: log-retention-cost.md: retention periods vs any client contract or legal requirement (lawyer)
+- (rv:mob1) quality/TRAPS.md: react-native-webview hands URLs outside originWhitelist to Linking.openURL without calling onShouldStartLoadWithRequest (confirmed in 14.0.1 source)
+- (rv:mob1) quality/performance/mobile-app-performance.md: link mobile/list-performance.md and mobile/image-caching.md (followup, not my file)
+- (rv:mob1) frontend/forms.md reads ApiError.Fields; error-format.md Details items have no Message (same trap I fixed in forms-keyboard.md)
+- (rv:mob1) OWNER: Per gateway (Paymob, Kashier, Geidea, Fawry): is the hosted page allowed inside a WebView, and which wallet hand-off schemes/hosts go in IsAllowedWalletLink
+- (rv:mob1) OWNER: Store policy wording on what an OTA update may change and yearly target-SDK deadlines: confirm in Play Console / App Store Connect before each release
+- (rv:comm2) domains/commerce/order-state-machine.md: add Pending -> Processing for COD with ConfirmationStatus IN ('Confirmed','Auto'), Processing -> ReadyForPickup and ReadyForPickup -> Completed (and a path for pay-at-pickup orders that stay unpaid until the till) to the Transitions map
+- (rv:comm2) domains/messaging/notifications.md: guest recipients are keyed by OrderId in the NOT NULL UserId (order-notifications.md); add a proper guest recipient column; also its unique (UserId, DedupeKey, Channel) lacks TenantId
+- (rv:comm2) domains/inventory/reservations.md: Reserve() takes no OwnerType although the table has it (layaway and exchanges use OwnerType 'Layaway'/'Exchange'); define ConvertReservation as code; ReleaseExpiredFor/ExpireHolds interpolate a JS Date in raw sql (postgres driver trap)
+- (rv:comm2) domains/restaurants/cash-drawer-shifts.md: PostCash conflict target (ReferenceType, ReferenceId, Kind) lacks TenantId
+- (rv:comm2) domains/restaurants/pos-orders.md vs retail: change stored on the payment there, ChangeMinor on the order in retail; OrderLines active filter ne Voided vs Status = 'Active'
+- (rv:comm2) OWNER: Lawyer: must shelf prices include VAT (pos-sale-flow), the 30-day reference ('was') price rule (sale-price-display), whether an expired layaway deposit may be forfeited
+- (rv:comm2) OWNER: Accountant: VAT tax point on layaway deposits (advance vs pickup)
+- (rv:mob2) domains/restaurants/kitchen-tickets.md: printer jobs 'retry' generally; a Bluetooth job that failed after bytes were sent must not auto-retry (bluetooth-printers.md) - consider a pointer
+- (util-iot) UNVERIFIED: Google Places request fields and storage terms (route tested with a mocked provider only); MQTT broker auth follows EMQX 5; RADIUS handling checked in SQL only. Table changes to list in owning files: `TariffClass` on the utility tariffs table; `CollectorCashEntries` copies the cash ledger of `cod-settlement.md` (decide: reuse one ledger or keep the copy). Regulator: tariff tiers and fees are placeholders.
+- (rv:integ2) domains/messaging/broadcast-throttling.md: defines TakeTokens/SendBuckets, a second token bucket next to integrations/provider-quotas.md ProviderBuckets; decide whether broadcasts use ProviderBuckets or keep their own
+- (rv:integ2) backend/data/money.md: has ToMinor but no minor-to-decimal formatter; MinorToDecimalString now lives in integrations/meta-conversions-api.md and could move to money.md
+- (rv:integ2) quality/reliability/timeouts-retries.md: OutboundFetch 'Retries' means attempts (Retries: 1 = no retry); naming is misleading
+- (rv:integ2) OWNER: provider-switching.md: default 180-day card chargeback window before retiring a gateway: confirm with the acquirer contract
+- (rv:integ2) OWNER: corporate-bank-payment-files.md: bank weekend days and cut-off times per bank
+- (rv:hr) domains/hr/payroll-runs.md: define PayrollAdjustments source columns SourceType, SourceId, SourcePeriod (NOT NULL) and unique (TenantId, EmployeeId, SourceType, SourceId, PayItemCode, SourcePeriod); state Amount is bigint minor units signed in the pay item's direction; add PayGroupId to the run unique key for weekly/daily pay groups (followup hr line 44)
+- (rv:hr) domains/hr/overtime.md: say the Holiday category multiplier is the premium on top of a monthly salary that already pays the holiday (double pay = 10,000 bps), full rate for daily/hourly workers; HolidayWorkLine/OvertimeAmount should divide once from monthly base / divisor minutes instead of rounding an hourly rate first
+- (rv:hr) domains/egypt/bank-accounts-iban.md: uses 400 IBAN_INVALID while the cross-kit rule and payroll-bank-files use 400 VALIDATION_FAILED; its note that ValidIban holds only EG/SA/AE/KW is now outdated (QA, BH, OM added)
+- (rv:hr) domains/hr/payroll-loans.md: MaxDeductionBps cap is now also used by commission clawback; consider one shared deduction-cap policy name
+- (rv:hr) Existing HR files citing Law 12/2003 (followup hr line 44) are outside this group
+- (rv:hr) OWNER: Labour Law 14/2025 values: maximum probation, repeat probation, penalty cap per month and time bar, holiday work premium, minimum wage and which items count, fixed-term continuation meaning: lawyer to confirm each LabourRules/OvertimeRates row
+- (rv:hr) OWNER: Whether recovering paid commission (clawback) and training-bond repayment are lawful and their caps: lawyer
+- (rv:hr) OWNER: Tax and social insurance on retro pay differences and on weekly daily-worker pay (month of pay date vs annualised): accountant
+- (rv:hr) OWNER: Universal Health Insurance contribution rows and whether medical benefits are taxable in kind: accountant
+- (rv:comm1) domains/commerce/order-state-machine.md: add Pending -> Processing for confirmed COD (followup comm1/comm2, still open); split-shipments and order-invoices depend on it
+- (rv:comm1) domains/inventory/reservations.md: state once that StockLevels.ProductId holds the variant id, and that Reserved also includes Backorders.AllocatedQuantity (pre-orders) for any job that recomputes Reserved
+- (rv:comm1) domains/commerce/order-editing.md: say cancellation of unshipped units after Processing is split-shipments-fulfilment.md, not an edit
+- (rv:comm1) domains/saas/white-label.md: TenantDomains could carry a nullable StoreId so multi-store does not need its own host table
+- (rv:comm1) cart-checkout.md / order-state-machine.md Orders schema: list ShippingTaxMinor (stored by checkout totals, read by order-invoices)
+- (rv:comm1) No playbook defines a product image table (product-feeds-seo uses ProductImages as a placeholder)
+- (rv:comm1) OWNER: Accountant: tax point for prepaid pre-orders and COD invoices (InvoiceAt), VAT on shipping and COD fees, VAT on gift card sale vs redemption, VAT on promotional store credit, length/format of B2B tax registration numbers
+- (rv:comm1) OWNER: Accountant: on a refused second COD parcel, the shipping share not collected — write off or charge; invoice bills shipping as charged
+- (rv:comm1) OWNER: Lawyer: whether refund store credit may expire; notice period before a subscription price change; consumer-protection wording for late pre-orders and cancel-with-refund
+- (rv:comm1) OWNER: Owner: per-customer flash-sale limit keyed on phone (also for logged-in customers) — confirm
+- (rv:integ1) domains/payments-egypt/gateway-checkout.md: PaymentAttempts status list lacks 'Submitted' (wallet token claimed, used by apple-google-pay.md)
+- (rv:integ1) backend/api/error-format.md: register PAYMENT_ATTEMPT_ALREADY_SUBMITTED (409), WOO_BACKFILL_TOO_LARGE, PAYMENT_ATTEMPT_STALE, PROVIDER_CONFIG_INVALID, CONNECTION_INSECURE_STORE, SHEET_HEADER_MISSING
+- (rv:integ1) security/incoming-webhook-verification.md or backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks Type and ObjectId columns used by stripe.md and shopify-sync.md are not in the shared definition
+- (rv:devops2) devops/backups-restore.md: state the pgBackRest read+delete exception to the write-only bucket rule (postgres-pitr.md states it); still uses a crontab line
+- (rv:devops2) devops/cron-systemd-timers.md line ~98: heartbeat URL passed as a curl argument (visible in ps), contradicting cron-heartbeat-monitoring.md; use printf 'url = ...' | curl -K -
+- (rv:devops2) Stacks/Database.md says NOTIFY "SystemSettings" while backend/reliability/kill-switches.md listens on system_settings; provider-migration.md follows kill-switches: unify
+- (rv:devops2) devops/deploy-zero-downtime.md: /health runs SELECT 1 vs health-checks.md (already in followups)
+- (rv:devops2) OWNER: pgBackRest needs read+delete on its bucket path: accept versioned bucket (30-day noncurrent) + age dump as the unreadable copy, or pay for object lock?
+- (rv:devops2) OWNER: PITR window promised to clients: '3 weeks' with 4 weekly fulls - confirm or change retention
+- (rv:perf1) backend/reliability/job-priorities.md: says batchSize 1 gives 'exactly that concurrency per process'; in pg-boss 12.40.1 a worker waits max(handler, pollingIntervalSeconds) between fetches (measured 7 workers, 0.3 s handler, 1 s poll = 7 jobs/s), so throughput per class is workers / poll seconds unless a burst option is set
+- (rv:perf1) backend/data/search.md and domains/egypt/arabic-text-search.md: if they offer typo tolerance with whole-string % on full names, it misses single-word typos (similarity 0.27); word similarity <% is the working operator
+- (rv:perf1) Key format: count-estimates/report-query use Cached keys 'v1:t:<TenantId>:...' while redis-caching-patterns defines CacheKey '<Env>:<Version>:t:<TenantId>:...'; a consistency pass should pick one
+- (rv:perf1) TRAPS.md candidates: pg-boss poll-bound worker throughput; GIN bitmap scan ignores LIMIT (reads every match); JS Date keyset cursor on microsecond timestamptz loops
+- (rv:perf1) TRAPS candidates: pg-boss worker throughput is capped by `pollingIntervalSeconds`; a GIN bitmap scan reads every match before `LIMIT`; a JS `Date` keyset cursor on a microsecond `timestamptz` never advances (use `timestamptz(3)`). Two cache key formats in use (`v1:t:…` vs `<Env>:<Version>:t:…`): pick one.
+- (rv:devops2) `Stacks/Database.md` and `backend/reliability/kill-switches.md` disagree on the NOTIFY channel (`"SystemSettings"` vs `system_settings`). TRAPS candidates: Next.js exits 143 on SIGTERM (`SuccessExitStatus=143`); `live-restore` does not keep systemd-supervised containers up.
+- (rv:manuf) domains/inventory/stock-ledger.md: add reasons MaterialReturn and zero-quantity CostAdjustment (used by production-orders, production-costing, subcontract)
+- (rv:manuf) domains/inventory/assembly-bom.md: production order statuses InProgress and Closed added by production-orders.md
+- (rv:manuf) domains/accounting/chart-of-accounts.md: register roles WorkInProgress, RawMaterials, FinishedGoods, AbsorbedLabour, AbsorbedOverhead, ProductionVariance, ScrapLoss (GoodsReceivedNotBilled already in the inv followup)
+- (rv:manuf) domains/inventory/inventory-valuation.md: IssueAtAverage's OUT_OF_STOCK carries no variant id; adding Details {VariantId} would let production show which component is short
+- (rv:manuf) OWNER: Accountant: actual (planned-cost receipts + settlement at close) vs standard costing default for production
+- (rv:manuf) OWNER: Accountant: withholding tax rate on subcontract services
+- (rv:manuf) OWNER: Accountant: rename of the new production AccountMappings roles if the chart uses other names
+- (rv:manuf) OWNER: Lawyer/QA: recall notification duties and mock-recall time targets
+- (rv:acct) domains/accounting/chart-of-accounts.md: define MappedAccounts(Tx, TenantId, Roles) once (reads AccountMappings with tenant filter, 422 ACCOUNT_MAPPING_MISSING) and register roles used by acct files: ChequesReceivable, ChequesUnderCollection, ChequesPayable, SupplierAdvances, EmployeeAdvances, EmployeeReimbursements, VatPayable, VatCredit, AccruedExpenses, DeferredRevenue, CogsVariance, BankCharges, SmallDifferences, HistoricalClearing, OpeningSuspense
+- (rv:acct) domains/accounting/general-ledger.md: state multi-company inside one tenant (CompanyId on Accounts, FiscalPeriods, JournalEntries, AccountMappings) and define PostCompanyDocument / LockOpenCompanyPeriod there; note AccountPeriodBalances includes YearClose lines
+- (rv:acct) domains/accounting/journal-entries.md: define CreateDraftEntry (Draft header+lines under the same unique source key, no number); note the YearClose reversal exception (dated year end, not first open period)
+- (rv:acct) domains/accounting/period-close.md: define LockVatPeriod / the filed-VAT lock column (Advanced mentions it only in prose)
+- (rv:acct) domains/accounting/trial-balance-reports.md: P&L and movement figures exclude YearClose and Opening entries; consumers of AccountPeriodBalances must subtract YearClose lines
+- (rv:acct) domains/real-estate/payment-plans.md: name the column mapping to accounting ChequesReceived (Received=InHand, Number=ChequeNo, DueDate=MaturityDate) so both files describe one register
+- (rv:acct) domains/inventory/stock-ledger.md: zero-quantity CostAdjustment used by landed-cost.md (already in followups, inv)
+- (rv:acct) backend/api/error-format.md: new codes BUDGET_NOT_SUBMITTED, PETTY_CASH_FLOAT_BELOW_SPENT, IC_STATE_CONFLICT, BANK_ACCOUNT_NOT_FOUND, BILL_NOT_FOUND
+- (rv:acct) OWNER: Accountant: corporate income tax 22.5% and legal reserve 5% until 50% of issued capital (dated rows)
+- (rv:acct) OWNER: Accountant: monthly VAT return due within the following month; input-VAT deductibility per category; VAT and withholding on supplier advances
+- (rv:acct) OWNER: Accountant: cheque policy default OnClearance vs OnReceipt (notes receivable on receipt)
+- (rv:acct) OWNER: Lawyer: presenting a post-dated cheque before its date (Egyptian Commercial Law treats cheques as payable on sight)
+- (rv:acct) OWNER: Owner: petty-cash receipt threshold 200.00 EGP, expense-claim window 90 days and receipt threshold 100.00 EGP, small-difference tolerance 5.00 EGP
+- (rv:inv) domains/accounting/chart-of-accounts.md: register roles Inventory, CostOfSales, InventoryWriteOff, InventoryShrinkage, InventoryAdjustment, ConsignmentPayable, GoodsReturnedNotCredited, PurchasePriceVariance, GoodsReceivedNotBilled, InventoryProvision(Expense); define MappedAccounts (used by many playbooks, defined nowhere)
+- (rv:inv) domains/inventory/stock-ledger.md: add reasons RepackOut/RepackIn, ConsignmentIn/ConsignmentReturn, SupplierReturn, CostAdjustment (zero-quantity, direct insert since MoveStock rejects Delta 0)
+- (rv:inv) domains/inventory/purchase-orders-receiving.md: over-receipt guard counts ReceivedQuantity - RejectedQuantity when inspection is on; supplier-return section should defer to supplier-returns.md (approval hold, GoodsReceiptLines.ReturnedQuantity)
+- (rv:inv) domains/inventory/inventory-valuation.md: IssueAtAverage relies on callers converting holds first; mention the convert-then-issue order
+- (rv:inv) OWNER: Consignment: VAT on consignment sales and commission; who bears shrinkage by default
+- (rv:inv) OWNER: Repack normal-loss absorbed into output cost: accountant to confirm
+- (rv:inv) OWNER: Write-off tax deductibility, input-VAT treatment and destruction-minutes requirements
+- (rv:inv) OWNER: Obsolescence provision rates and tax treatment
+- (rv:inv) OWNER: Supplier return credit notes VAT treatment
+- (rv:inv) OWNER: Title passage per Incoterm per shipment
+- (rv:inv) OWNER: Shelf-price vs till-price display rule (consumer protection) and GS1 Egypt GTIN reuse rule
+- (rv:edu) backend/reliability/background-jobs.md: EnqueueMany is one multi-row INSERT; above ~13,000 jobs postgres.js throws MAX_PARAMETERS_EXCEEDED: chunk inside the helper (TRAPS.md candidate)
+- (rv:edu) domains/education/enrollment.md:69 and domains/education/timetables.md:76 read err.code for 23505/23P01: use cause.code (drizzle 0.44+)
+- (rv:edu) domains/education/attendance.md: Attendance needs Source (Manual | Auto) used by live-classes.md; manual upserts set Manual; optionally define the TermAttendance view used by report-cards.md
+- (rv:edu) domains/marketplace/vendor-payouts.md: ledger unique key should include VendorId (co-instructors in instructor-payouts-course-marketplace.md)
+- (rv:edu) domains/fintech/wallets.md: LedgerEntries.Kind (CanteenSale/CanteenVoid) used by student-wallet-canteen.md is not in its table
+- (rv:edu) domains/education/fees-installments.md: Payments.ApplicationId used by admissions-applications.md for deposits before a student exists
+- (rv:edu) domains/education/grading.md: PublishedGrades schema has Letter but its publish INSERT does not write it
+- (rv:edu) backend/data/time-zones.md: no 'local today' helper; education files use LocalToday from working-days-holidays-calendar.md
+- (rv:edu) OWNER: KG1 / Primary 1 age cutoffs per year (example 4 and 6 years on 1 October) against the current ministry decree (lawyer)
+- (rv:edu) OWNER: Withholding report cards for unpaid fees: lawful? (flag default off)
+- (rv:edu) OWNER: Closed-loop student wallet vs Central Bank e-money rules; dormant balances (lawyer)
+- (rv:edu) OWNER: Consent process for recording students in live classes (lawyer)
+- (rv:edu) OWNER: Retention of rejected applicants' documents (default 12 months) and of behaviour records (lawyer)
+- (rv:auto-insur) backend/api/conditional-requests.md: uses PRECONDITION_FAILED with 412 while backend/workflows/state-machines.md (and these domain files) use 409 PRECONDITION_FAILED for business preconditions; one code name should not carry two statuses (rename the 412 one, e.g. ETAG_MISMATCH, or document both)
+- (rv:auto-insur) domains/real-estate/broker-commissions.md: CommissionEntries has contract-specific columns (ShareId, ContractId); insurance now writes the same table with PolicyId/SourceType/SourceId. A shared ledger shape (DocumentType, DocumentId) would let both domains share one table
+- (rv:auto-insur) OWNER: Stamp duty, FRA/supervision fees and which charges are refundable on cancellation (accountant)
+- (rv:auto-insur) OWNER: VAT on brokerage fees and withholding on commission payouts (accountant)
+- (rv:auto-insur) OWNER: Regulatory caps on broker commission rates (lawyer)
+- (rv:auto-insur) OWNER: Legal minimum notice before cancelling for non-payment, and whether cancellation is effective at end of grace (lawyer)
+- (rv:auto-insur) OWNER: Whether a car dealer's in-house installments need a consumer-finance licence (lawyer)
+- (rv:auto-insur) OWNER: Whether a safety recall may ignore marketing opt-outs (lawyer)
+- (rv:auto-insur) OWNER: Defaults to confirm: all charges on installment 1; motor settlement order depreciation -> average -> deductible -> unpaid premium; total loss on the gross estimate vs market value; depreciation and co-insurance floored; pro-rata rounded half away from zero
+- (rv:market) domains/fintech/wallet-double-entry.md: add Kind 'Escrow' to LedgerAccounts.Kind (used by freelance-escrow-milestones.md Advanced)
+- (rv:market) domains/marketplace/disputes.md: Disputes has only VendorOrderId; service-bookings uses a BookingId on disputes - add a nullable BookingId (one of the two required) or a generic subject
+- (rv:market) security/promo-coupon-abuse.md: IsLinkedParty is user-vs-vendor only; rfq-b2b now describes LinkedVendorIds (vendor-vs-vendor self-join on IdentitySignals) - consider defining it there as code
+- (rv:market) domains/booking/double-booking.md: reads (Err as {code}).code === '23P01'; drizzle 0.44+ puts it on err.cause.code
+- (rv:market) OWNER: Accountant/lawyer: VAT on penalty fees, promo ad credits, platform-funded discount on vendor invoice, withholding on vendor payouts, agent (vendor-as-invoicer) default, e-invoice submission deadline for vendor documents
+- (rv:market) OWNER: Lawyer: job ad age/gender requirements in Egypt; CV/profile retention periods (24 months inactive, 12 months after job close)
+- (rv:market) OWNER: Owner: buyer-protection review threshold (3 earlier claims OR 20%) - previously ambiguous 'and'
+- (rv:realest-constr) domains/real-estate/units-inventory.md: Units has no ProjectId/Bedrooms columns although lead-unit-matching (and its 100x index) relies on them; partial unique on UnitClaims.UnitId and lease exclusion in rent-collection.md lack TenantId
+- (rv:realest-constr) domains/real-estate/payment-plans.md: PlanTemplates has Version+EffectiveFrom but no stated way to retire a template; lead-unit-matching assumes 'current = highest effective Version per Name'
+- (rv:realest-constr) domains/accounting/cheques-post-dated.md: allowed moves lack Received(InHand) -> Replaced that payment-plans.md has; otherwise names already reconciled (it maps Received=InHand, Number=ChequeNo, DueDate=MaturityDate)
+- (rv:realest-constr) domains/accounting/cost-centres.md vs construction: COST_CODE_REQUIRED (422) mirrors COST_CENTRE_REQUIRED; consider registering in error-format.md
+- (rv:realest-constr) OWNER: Accountant/lawyer (dated rows, no defaults in code): VAT rate for contracting works, contracting social-insurance holdback, stamp tax on certificates, WHT rates, public-procurement bond percentages and variation limits, cheque presentation and bounced-cheque legal time limits, forfeiture limits on reservation deposits, old-rent law schedule, legality of reselling utilities, owners' association deposit transfer, VAT on service charges and coworking
+- (rv:realest-constr) OWNER: Owner: whether early cheque deposit (CollectsOnMaturity) is used with their banks; meter-mismatch tolerance should compare working or working+idle minutes
+- (rv:pharm-health) domains/inventory/purchase-orders-receiving.md: pharmacy files now rely on GoodsReceiptLines.BatchId (one receipt line per batch) and SupplierId/BranchId reachable from the line; state it there
+- (rv:pharm-health) domains/inventory/supplier-returns.md: allow Kind = 'Expiry' whose dispatch difference posts to ExpiryLoss instead of PurchasePriceVariance (used by pharmacy/expiry-returns-to-supplier.md)
+- (rv:pharm-health) backend/reliability/background-jobs.md: Enqueue's 5th argument is SingletonKey, not DedupeKey; healthcare files describe DedupeKey jobs, which need EnqueueMany
+- (rv:pharm-health) OWNER: Pharmacist/lawyer: controlled-register required fields, prescription validity, max quantity, retention years, and whether an electronic register replaces the paper book (LegalRules rows)
+- (rv:pharm-health) OWNER: Pharmacist/lawyer: old-price stock sold at printed vs current price (PackPriceRule) and strip-price rounding (SubUnitRounding)
+- (rv:pharm-health) OWNER: Lawyer: free emergency care rules; age at which guardian portal access ends (GuardianAccessEndsAtAge)
+- (rv:pharm-health) OWNER: Accountant + distributor terms: bonus cost spread by quantity; expiry-return claim at cost net of bonus; ExpiryLoss account for credit-percentage gaps
+- (rv:logi) domains/logistics/tracking-status.md vs delivery-assignment.md: Created/Assigned vs Unassigned pre-assignment status still unreconciled (my files now say 'Created (or the project's Unassigned)')
+- (rv:logi) domains/logistics/proof-of-delivery.md: failure reason list should add NotAttempted, CustomerRescheduled, NotCollected, QualityRejected (used by attempts, lockers, cold-chain)
+- (rv:logi) domains/logistics/tracking-status.md: terminal ReturnedToHub is also used for undelivered food with FoodDisposition; consider a neutral name
+- (rv:logi) quality/TRAPS.md: add 'untyped parameter under SELECT DISTINCT/UNION becomes text' (confirmed: UNION text vs uuid fails 42804)
+- (rv:logi) domains/fintech/payouts.md: payout run should skip netting drivers until that day's DriverNettings row exists (driver-cash-wallets relies on it)
+- (rv:logi) OWNER: Customs broker: ACID/ACI scope for air shipments, NTRA/EDA/NFSA permit rows, storage and abandonment deadlines
+- (rv:logi) OWNER: Lawyer: whether selling shipment 'insurance' needs a licensed insurer; current ride-hailing licensing and fare rules
+- (rv:logi) OWNER: Pharmacist/QA and EDA rules: cold-chain record retention, excursion allowances
+- (rv:logi) OWNER: Owner/carrier: volumetric divisors and increments per service, free-day counting for demurrage
+- (rv:hotel-travel) domains/booking/double-booking.md: catches 23P01 via err.code only (line ~86); must read err.cause.code first
+- (rv:hotel-travel) quality/reliability/error-handling.md: ToAppError reads err.code only; same drizzle 0.44 wrapping problem
+- (rv:hotel-travel) security/encryption-at-rest-key-rotation.md defines EncryptField(TenantId, Field, RowId, Plain) while security/personal-data.md defines EncryptField(Plain, Context): two helpers with one name
+- (rv:hotel-travel) backend/data/audit-log.md: WriteAudit is named but has no code signature; callers guess field names
+- (rv:hotel-travel) OWNER: Accountant: hotel tax stack (service 12% on net? VAT 14% on net + service? any city/municipality tax) and which charge groups carry service
+- (rv:hotel-travel) OWNER: Accountant: must foreign guests pay hotels in foreign currency; must part of Hajj fees be paid in USD
+- (rv:hotel-travel) OWNER: Lawyer: authority guest-report fields, format, deadline, channel; retention period for passport scans and visa documents
+- (rv:hotel-travel) OWNER: Ministry of Tourism / Saudi partner: current Hajj/Umrah requirement values (passport months, vaccination, age, mahram) per season
+- (rv:hotel-travel) OWNER: Owner: MinLOS convention (arrival-based vs stay-through) per property and walk compensation policy
+- (rv:egypt-mena) backend/data/money.md: CURRENCY_EXPONENT lacks QAR (2)
+- (rv:egypt-mena) backend/data/working-days-holidays-calendar.md: TDayCalendar type is not exported but weekend-business-days imports it
+- (rv:egypt-mena) domains/egypt/arabic-text-search.md: NAME_INVALID should be 400 VALIDATION_FAILED with Details
+- (rv:egypt-mena) domains/egypt/national-id.md: NATIONAL_ID_INVALID with Part should be 400 VALIDATION_FAILED with Details
+- (rv:egypt-mena) domains/egypt/phone-numbers.md + frontend/phone-input.md: PHONE_INVALID / PHONE_NOT_MOBILE as bespoke 400 codes vs VALIDATION_FAILED decision
+- (rv:egypt-mena) quality/TRAPS.md: add bare 'islamic' calendar (Bun islamic-tbla vs Node) and islamic-rgsa silently Gregorian in Bun; unisolated minus/+20 phone reversed in Arabic text
+- (rv:egypt-mena) OWNER: Egyptian tax registration number length (9 digits per guides, not stated by ETA SDK): accountant to confirm
+- (rv:egypt-mena) OWNER: ETA threshold above which a P receiver needs a national id: accountant
+- (rv:egypt-mena) OWNER: ZATCA: initial PIH encoding, whether rejected standard invoices stay in the ICV/PIH chain, duplicate-resubmission response, tenant's wave date: confirm with ZATCA SDK/accountant
+- (rv:egypt-mena) OWNER: UAE e-invoicing phase dates (MD 243/244 of 2025) and B2C scope; Bahrain 10%, Oman 5%, no VAT in Kuwait/Qatar: accountant
+- (rv:egypt-mena) OWNER: Gulf ID lengths/prefixes (Emirates ID 784, Oman length): KYC provider or authority
+- (rv:egypt-mena) OWNER: InstaPay address characters and wallet limits/fees: bank/provider
+- (rv:member-field) domains/booking/double-booking.md: CreateBooking catches (Err as {code}).code === '23P01' -> never matches under drizzle-orm 0.44+ (code is on err.cause.code); court-rentals and training-packages rely on it
+- (rv:member-field) domains/inventory/stock-ledger.md: 'Partition StockMovements by month' conflicts with its global unique index (TenantId, ReferenceType, ReferenceId, ProductId, BranchId, Reason): PostgreSQL refuses a unique index on a partitioned table without the partition column; either drop partitioning or add the partition column and accept per-month dedupe
+- (rv:member-field) backend/workflows/sla-timers.md: SlaClocks columns EntityType/EntityId are used by field-service and others but not listed in the table definition; sla-response-times adds StopVerified
+- (rv:member-field) OWNER: Workmanship warranty default 90 days and diagnosis fee 100 EGP (repair shop, field service): confirm defaults; legal minimum warranty and repair periods under consumer protection rules: lawyer
+- (rv:member-field) OWNER: Abandonment period and notice procedure for uncollected devices; storage grace 30 days: lawyer
+- (rv:member-field) OWNER: Monthly cap on custody deductions from a technician's pay for missing van stock (LabourRules row): labour lawyer
+- (rv:member-field) OWNER: Sporting-club bylaws for family members (adult sons, dependants, conversion fees): club legal office
+- (rv:member-field) OWNER: SLA penalty default cap 10% of the monthly fee: owner/contract
+- (rv:member-field) OWNER: Tax treatment of card tips in salons: accountant
+- (rv:member-field) TRAPS candidate: a unique index on a partitioned table must include the partition key; `stock-ledger.md` "partition `StockMovements` by month" conflicts with its unique index. An exclusion constraint over nullable columns never matches NULL with NULL (use `COALESCE`).
+- (rv:egypt-mena) `money.md` `CURRENCY_EXPONENT` lacks QAR; `working-days-holidays-calendar.md` does not export `TDayCalendar`; `arabic-text-search.md`, `national-id.md`, `phone-numbers.md`, `phone-input.md` use one-off validation codes instead of `400 VALIDATION_FAILED` with `Details`. TRAPS candidates: bare `islamic` / `islamic-rgsa` calendar in Bun; a minus sign or `+20` phone shown reversed in Arabic text without isolation.
+- (rv:logi) TRAPS candidate: an untyped parameter under `UNION` or `SELECT DISTINCT` becomes `text` (42804). `tracking-status.md` vs `delivery-assignment.md`: `Created` vs `Unassigned`.
+- (rv:edu) `EnqueueMany` should chunk inside the helper (20,000 jobs exceed the bind-parameter limit); `enrollment.md` and `timetables.md` read `err.code`.
+- (rv:bill-pay) domains/payments-egypt/gateway-checkout.md: add attempt statuses CreateFailed (and Expired) and FailureCategory column to PaymentAttempts, and note that a verified Paid may move from CreateFailed (followup 67)
+- (rv:bill-pay) domains/payments-egypt/gateway-checkout.md: Order.Status 'PendingPayment' (also used by three-ds-failures-retries.md) does not exist in commerce/order-state-machine.md (followup 88)
+- (rv:bill-pay) domains/saas/usage-alerts-overages.md: keep MeterPrices (IncludedUnits, UnitPriceMinor per PerUnits) in step with usage-invoices.md, which adds Mode and Tiers on top
+- (rv:bill-pay) domains/billing/subscriptions.md: PlanPrices shape (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom) is defined only in billing files; subscriptions.md mentions it without columns
+- (rv:bill-pay) OWNER: Must consumer prices be shown VAT-inclusive (default on)?
+- (rv:bill-pay) OWNER: Are card surcharges allowed under the acquirer contracts and consumer law (default off)?
+- (rv:bill-pay) OWNER: Notice period for subscription price increases (default 30 days from delivery)?
+- (rv:bill-pay) OWNER: VAT on deposit/advance invoices and on goodwill credit: separate share per invoice or 'less advance' line?
+- (rv:bill-pay) OWNER: Which EGP fields and rate source the ETA requires on foreign-currency e-invoices?
+- (rv:bill-pay) OWNER: May paid prepaid credits expire, and may late fees be charged on overdue invoices?
+- (rv:saas) backend/data/audit-log.md: AuditLogs has no OnBehalfOf or Reason columns, yet its own edge row and customer-facing-audit-log/support-access-consent/branches/reseller pass Reason; add both
+- (rv:saas) backend/data/audit-log.md vs domains/saas/admin-console.md: staff ActorType Admin vs staff, pick one
+- (rv:saas) domains/billing/subscriptions.md: add Version and PendingPlanVersionId (billing-portal), PlanVersionId and PriceLockedUntil (plan-region-migration)
+- (rv:saas) backend/auth/api-keys.md: ApiKeys.PrincipalId missing from schema (service-accounts, enterprise-sso-scim)
+- (rv:saas) domains/saas/white-label.md line 26/55: plain unique Host should be the partial unique on verified/active plus (TenantId, Host) from custom-domains-ssl
+- (rv:saas) backend/auth/sso-saml-oidc.md: 409 SEATS_EXHAUSTED vs NO_SEATS in seats-licensing
+- (rv:saas) backend/api/error-format.md: add SPEND_CAP_REACHED 402, QUOTE_EXPIRED 409, PAYMENT_METHOD_REQUIRED 409, ADDON_REQUIRES_PLAN 409, BRANCH_NOT_EMPTY 409, OWNER_NOT_SCIM_MANAGED 409, TENANT_INACTIVE 403, SUPPORT_ACCESS_REQUIRED 403, SEND_LIMIT_NEW_ACCOUNT 429
+- (rv:saas) backend/reliability/background-jobs.md: Enqueue has no DedupeKey parameter, so writers keep inventing Enqueue(Tx, TenantId, {..., DedupeKey}); consider an optional DedupeKey or a TRAPS row
+- (rv:saas) quality/TRAPS.md candidates: JS Date in keyset cursor drops microseconds; LIKE $1 || '%' seq scan vs COLLATE C range
+- (rv:saas) OWNER: Notice period before moving existing clients to new prices (default 30 days) - lawyer and contracts
+- (rv:saas) OWNER: Tax registration number format and whether it is required on B2B invoices - accountant
+- (rv:saas) OWNER: Whether emergency support access may skip notifying the tenant under a legal order - lawyer
+- (rv:saas) OWNER: Show staff names to customers in the audit log or keep 'Support' only
+- (rv:content) backend/data/full-text-search-postgres.md: example table is "Articles"; cms-publishing.md and this group now use Posts/PostRevisions
+- (rv:content) domains/content/cms-publishing.md: should state the PostRevisions columns other files read (TenantId, PostId, BodyHtml) and that newsroom columns (TakenDownAt, ModifiedAt, AccessLevel, TranslationGroupId) live on Posts
+- (rv:content) backend/api/error-format.md: example Details code invalid_string is Zod 3; kit examples are Zod 4 (invalid_format)
+- (rv:content) domains/egypt/mobile-wallet-numbers.md: invalid_enum_value is Zod 3; Zod 4 is invalid_value
+- (rv:content) OWNER: Minimum signup age and adult age for minors' profiles (dated LegalRules rows, owner's lawyer)
+- (rv:content) OWNER: Whether verified Googlebot may receive full paywalled text (default: same preview as visitors)
+- (rv:content) OWNER: Cairo summer-time transition dates are read from tzdata at run time; confirm nothing in the product hard-codes them
+- (rv:npo-legal-agri) domains/fintech/wallet-double-entry.md: LedgerAccounts Kind list should add TrustBank, ClientTrust, TrustUnallocated, FirmOperatingBank, AccountsReceivable (used by legal/client-trust-accounts.md)
+- (rv:npo-legal-agri) backend/data/working-days-holidays-calendar.md: AddWorkingDays treats provisional holidays as days off (later date); for statutory deadlines that is the unsafe direction; consider an option to count them as working days
+- (rv:npo-legal-agri) domains/inventory/stock-ledger.md: Reason enum could list Distribution (in-kind-distribution.md) beside the other domain reasons
+- (rv:npo-legal-agri) OWNER: Egyptian civil appeal 40 days / cassation 60 days, trigger event (pronouncement vs notification) and last-day extension: firm's lawyer confirms each rule row; criminal deadlines under the new criminal procedure law not given
+- (rv:npo-legal-agri) OWNER: Zakat allowed uses, any admin (amil) share and zakat al-fitr amount and late-fitr handling: the organisation's sharia board
+- (rv:npo-legal-agri) OWNER: Donation tax deductibility and statement wording: accountant
+- (rv:npo-legal-agri) OWNER: Client-money rules (invoice before transfer, two signatories, interest on pooled trust money): firm's lawyers and accountant
+- (rv:npo-legal-agri) OWNER: Kg per ardeb per commodity and season (150 wheat / 140 maize often quoted): buyer or official season announcement
+- (rv:fin1) domains/fintech/wallet-double-entry.md: list the new ledger kinds centrally (LoanReceivable, InterestIncome, InsurancePayable, InsuranceReceivable, OfficerCash, BranchCash, AgentWallet, CommissionExpense, BillerClearing, AggregatorReceivable, CommissionIncome, CardSettlement, CardholderReceivable, MerchantPending, MerchantReserve, MerchantCashbackReceivable, VatPayable, CashbackPending, CashbackExpense, CircleEscrow, CircleBonusExpense, GuaranteeFund, MemberReceivable, CampaignEscrow, PartnerPrefund, FxPosition, FxGainLoss, LoanLossAllowance, Recoveries)
+- (rv:fin1) domains/fintech/wallets.md or wallet-double-entry.md: consider moving AccountOf/DebitWallet/CreditWallet from agent-cash-in-out.md to its natural home and pointing callers there (payouts.md already calls CreditWallet with the same signature)
+- (rv:fin1) domains/fintech/p2p-transfer-limits.md ConsumeLimits now also serves Cashback and Invest directions; kyc-onboarding.md ConsumeDailyLimit remains a second limit helper that the consistency pass may fold into it
+- (rv:fin1) OWNER: Compliance officer: CBE wallet/P2P/card/agent limits, FRA microfinance ceilings and crowdfunding caps and licence per campaign type, EMLCU reporting thresholds and STR deadlines, list set for screening, bank calendar
+- (rv:fin1) OWNER: Accountant: VAT on fees and MDR, provisioning rates, guarantee-fund presentation net of member receivables, cashback accounting
+- (rv:fin1) OWNER: Owner + Sharia/legal adviser: interest vs fee vs margin, gameya position fees/bonuses, late charges, MDR returned on refund
+- (rv:book-rest) domains/booking/cancellations.md: no-show 'after EndsAt + grace' and its 100x row index (Status, EndsAt) contradict no-show-policies.md (StartsAt + GraceMinutes from the snapshot); also add GraceMinutes to its PolicySnapshot field list
+- (rv:book-rest) domains/booking/double-booking.md: reads err.code for 23P01 (drizzle 0.44+ puts it on err.cause.code)
+- (rv:book-rest) integrations/delivery-aggregators-talabat.md: should link to an existing hand-typed Orders row with the same (TenantId, ConnectionId, AggregatorOrderId) instead of creating a second order
+- (rv:book-rest) domains/billing/refunds.md vs domains/payments-egypt/gateway-checkout.md: Payments 'captured' vs PaymentAttempts 'Paid' (followup item, not in this group)
+- (rv:book-rest) OWNER: VAT treatment of booking deposits and forfeited deposits, VAT on service charge and tips, staff income tax on tips/service, who issues e-receipts for aggregator orders and per split share (accountant)
+- (rv:book-rest) OWNER: Consumer-protection display rules for peak prices (lawyer)
+- (rv:msg-growth) security/sms-pumping-otp-fraud.md: GuardSms takes tenant/range/global caps but no per-destination cap, while backend/auth/otp.md requires 5/h per destination; otp-channel-fallback adds TakeDestinationCap locally
+- (rv:msg-growth) domains/crm/consent-unsubscribes.md: inserts NoticeVersion NULL into Consents, but security/privacy-law-egypt.md declares NoticeVersion and Channel NOT NULL; it also omits Channel
+- (rv:msg-growth) security/privacy-law-egypt.md: Consents schema lacks the CRM columns IdentifierValue, Source, Evidence, RecordedBy
+- (rv:msg-growth) domains/messaging/notifications.md: unique (UserId, DedupeKey, Channel) lacks TenantId (already in followups)
+- (rv:msg-growth) domains/messaging/whatsapp.md and others: any text saying the WhatsApp messaging limit is per phone number or reading messaging_limit_tier should follow Meta's portfolio-level limit and whatsapp_business_manager_messaging_limit
+- (rv:msg-growth) OWNER: Egyptian promotional SMS sending hours and sender-name registration: confirm with the SMS provider and the lawyer (kept as LegalRules/settings rows)
+- (rv:msg-growth) OWNER: Whether review requests count as marketing under Egyptian rules (treated as marketing until the lawyer says otherwise)
+- (rv:msg-growth) OWNER: Price-point tests on the pricing page: lawyer sign-off on consumer rules
+- (rv:proj-misc) backend/data/advisory-locks.md (and every copy of PgCode): under Bun SQL via drizzle the SQLSTATE is cause.errno and cause.code is ERR_POSTGRES_SERVER_ERROR (verified Bun 1.4.4 + drizzle 0.45.4): PgCode must read cause.errno before cause.code, else every 23505/23P01/40001 check misses under Bun SQL; same for domains/booking/double-booking.md which reads Err.code directly (followup line 120, confirmed)
+- (rv:proj-misc) backend/workflows/approvals.md: list ApprovalRequests.ExcludedUserIds, SplitSuspected, RelatedSubjectIds and make ResolveApprover/Decide check ExcludedUserIds; domains/inventory/purchase-orders-receiving.md: PurchaseOrderLines.AcceptedQuantity, BilledQuantity and PurchaseOrders.BaseTotalMinor, RequisitionerIds; backend/files/document-versions.md: Documents.EffectiveVersionNo (followup line 121, unchanged)
+- (rv:proj-misc) domains/hr/project-timesheets.md: AddEntry opens its own db.transaction, so callers inside a transaction (time-tracking StopTimer) cannot reuse it; consider AddEntry(Tx, ...)
+- (rv:proj-misc) domains/marketplace/rfq-b2b.md: QuoteLines has no RfqId; comparison index wording elsewhere should use (TenantId, QuoteId)
+- (rv:proj-misc) OWNER: Split-purchase flag fires from the 2nd small PO to one supplier inside 30 days when the lowest band is crossed by the sum (e.g. 2 x 1,900 vs a 2,000 band): keep it routed, or flag only (no extra step) below the second band?
+- (rv:proj-misc) OWNER: Default 2%/500 EGP match tolerance, 10% requisition-to-PO tolerance, 20,000/500,000 EGP quote and tender bands, 72h bank cooling, 30-day split window, 30-day visitor ID photo retention: confirm
+- (rv:proj-misc) OWNER: Lawyer: Law 182/2018 (public tenders), Law 15/2004 and ITIDA-licensed certified signatures, Law 151/2020 for visitor ID retention and consent wording; enforceability of auto-renewal and notice clauses; deducting lost custody items from pay
+- (rv:proj-misc) OWNER: Accountant: VAT base before or after retention on milestone invoices; retention target on contract value minus advance
+- (rv:util-iot) domains/real-estate/utility-meter-billing.md: add TariffClass to UtilityTariffs and ReaderId to MeterReadings (used by meter-readings-tariffs.md)
+- (rv:util-iot) domains/logistics/cod-settlement.md: field-collectors keeps CollectorCashEntries as a copy keyed by CollectorId; consistency pass may generalise the ledger (DriverCashEntries unique (DeliveryId, Kind) also lacks TenantId)
+- (rv:util-iot) domains/maps/geocoding-distance.md / store-locator: the (TenantId, Location) GiST index needs btree_gist; confirm it is stated in geocoding-distance.md
+- (rv:util-iot) OWNER: Regulator/accountant: tariff tiers, late fees, reconnection fees, notice periods, protected customers remain placeholders in dated rows
+- (rv:util-iot) OWNER: Lawyer: voucher expiry/refund rules; NTRA licensing for ISP resale; whether a Google-provided pin kept unchanged may be stored beyond 30 days
+- (rv:proj-misc) HIGH: under Bun SQL the PostgreSQL code is on `cause.errno` and `cause.code` is `ERR_POSTGRES_SERVER_ERROR`; the shared `PgCode` in `backend/data/advisory-locks.md` and every copy must read `cause.errno` first, then `cause.code`, then `code`.
+- (rv:msg-growth) `sms-pumping-otp-fraud.md` `GuardSms` has no per-destination cap although `otp.md` requires one; `whatsapp.md` should treat the messaging limit as per business portfolio.
+- (rv:util-iot) TRAPS candidates: EMQX HTTP auth treats 4xx/5xx as `ignore` (answer 200 with `deny`); a `(TenantId, Location)` GiST index needs `btree_gist`.
+- (rv:crm-sup) domains/crm/sales-targets.md: answers 403 for a same-tenant peer's numbers; the CRM files use 404 for out-of-scope ids (followup line 99)
+- (rv:crm-sup) domains/support/helpdesk-tickets.md: should list Tickets.ContactId (CRM contact) next to RequesterId (portal login), as omnichannel-inbox now states
+- (rv:crm-sup) security/privacy-law-egypt.md: Drizzle Consents table lacks the nullable IdentifierValue, Source, Evidence, RecordedBy that consent-quiet-hours.md says the CRM adds
+- (rv:crm-sup) domains/crm/leads-pipeline.md: NextRep has no Excluded/cap parameters; lead-assignment describes the extension
+- (rv:crm-sup) domains/crm/contacts-dedup.md: only partial unique indexes on PhoneE164/EmailNormalized; consent withdrawal also needs plain (TenantId, PhoneE164) and (TenantId, EmailNormalized) indexes to find deleted/shared holders
+- (rv:crm-sup) OWNER: Lawyer: sector complaint deadlines (consumer protection, CBE, NTRA, FRA) as dated LegalRules rows
+- (rv:crm-sup) OWNER: Lawyer: whether a reminder before auto-renewal is required and how long before (default 30 days before the notice deadline)
+- (rv:crm-sup) OWNER: Lawyer: whether callers must hear a recording notice
+- (rv:crm-sup) OWNER: Confirm current platform policy: Google Play call-log permission, Meta WhatsApp coexistence (app + Cloud API on one number), Messenger/Instagram human-agent window
+
+## Consistency pass: backend-api-auth
+- (cp:backend-api-auth:left) followup 'Designs to unify' event names in older files outside my scope (only my scope aligned)
+- (cp:backend-api-auth:left) rv:api TRAPS candidates, rv:workfl TRAPS candidates, rv:pract TRAPS candidate: TRAPS.md owner
+- (cp:backend-api-auth:left) Unique keys without TenantId kept where the table has no TenantId by design: UserIdentities (Provider, Subject), PasswordResetTokens, ActionChallenges, ImpersonationSessions (platform staff), ProcessedEvents, TenantDirectory slug
+- (cp:backend-api-auth:left) INVALID_CURSOR (pagination, delta-sync) vs VALIDATION_FAILED Cursor/invalid (login-history) left as is: not a field one-off of decision 8; worth one choice later
+- (cp:backend-api-auth:left) Sid design: sessions.md picked ChainId; outside files that use the row id need the change listed under outside
+- (cp:backend-api-auth:outside) security/session-hijack-fixation.md and security/account-takeover-signals.md: Sid is the ChainId (sessions.md), look up the live row by ChainId AND ReplacedById IS NULL, not RefreshTokens.Id = Sid; sign Sid: ChainId
+- (cp:backend-api-auth:outside) security/security-events.md: SubjectUserId column + index, Auth.ContactChanged (followups 12/74)
+- (cp:backend-api-auth:outside) frontend/server-actions-rsc.md, frontend/route-protection-middleware.md: server-action result code UNAUTHENTICATED -> AUTH_REQUIRED (decision 8); Stacks/GraphQL.md extensions code UNAUTHENTICATED
+- (cp:backend-api-auth:outside) RetryAfterSeconds -> RetryAfter in domains/payments-egypt/three-ds-failures-retries.md, domains/messaging/broadcast-throttling.md, domains/messaging/otp-channel-fallback.md, mobile/api-client-mobile.md, security/sms-pumping-otp-fraud.md
+- (cp:backend-api-auth:outside) backend/reliability/sagas-compensation.md: WithTenant -> InTenant
+- (cp:backend-api-auth:outside) frontend/forms.md: ApiError.Fields -> Details (rv:fe4, rv:mob1)
+- (cp:backend-api-auth:outside) frontend/tables-large-data.md / bulk-selection-actions.md: exclusions now exist (ExcludedIds, max 1,000) in bulk-operations.md
+- (cp:backend-api-auth:outside) frontend/tenant-switcher.md: read TenantId from the refresh response (rv:auth 78)
+- (cp:backend-api-auth:outside) domains/support/sla-policies.md: SlaClocks unique keys include EntityType (TenantId, EntityType, EntityId, Metric, Cycle)
+- (cp:backend-api-auth:outside) domains/real-estate/maintenance-requests.md, domains/support/helpdesk-tickets.md: name sla-timers.md as the shared clock; LIMIT subquery (rv:workfl 82)
+- (cp:backend-api-auth:outside) domains/procurement/approval-limits.md note: ResolveApprover now checks ExcludedUserIds in approvals.md (consistent)
+- (cp:backend-api-auth:outside) domains/saas/enterprise-sso-scim.md: consistent with ApiKeys.PrincipalId, no change
+- (cp:backend-api-auth:outside) backend/data/audit-log.md: ActorType Service, OnBehalfOf column (rv:auth 75)
+
+## Consistency pass: sec-fe-mob-ai
+- (cp:sec-fe-mob-ai:left) security/INDEX.md formula-injection row: INDEX files are off-limits
+- (cp:sec-fe-mob-ai:left) mobile/in-app-purchases.md StorePurchases (Store, TransactionId) and StoreNotifications (Store, NotificationId) keep no TenantId on purpose (a store receipt must be granted once system-wide; adding TenantId would allow cross-tenant replay); reason stated in the file
+- (cp:sec-fe-mob-ai:left) ai/fine-tuning-when-not.md run registry (DatasetVersion, BaseModel) is platform data, not tenant data
+- (cp:sec-fe-mob-ai:left) PHONE_INVALID / PHONE_NOT_MOBILE remain as Details item codes (field-level message keys), not as top-level error codes
+- (cp:sec-fe-mob-ai:left) XML_INVALID, FETCH_URL_INVALID, LINK_TARGET_INVALID, LINK_SIGNATURE_INVALID, BARCODE_INVALID kept as specific codes (body/format/signature/policy errors, not field validation); registry owner to list them
+- (cp:sec-fe-mob-ai:left) incoming-webhook-verification.md prose keeps the cross-kit name '(Provider, ConnectionId, EventId)'; the definition puts TenantId first
+- (cp:sec-fe-mob-ai:left) Verify-only items (react-native-otp-verify New Architecture, gateway WebView links, MCP transport, batch limits, WhatsApp limit, TikTok/ZKTeco/talabat/noon/Jumia details): already hedged in files, not verifiable here
+- (cp:sec-fe-mob-ai:left) OWNER items in scope (egyptian-dialect defaults, Sec-GPC, e-signature law) not mine
+- (cp:sec-fe-mob-ai:outside) backend/auth/email-phone-change.md (named in my assignment as security/ but lives in backend/auth): E.code === '23505' must use PgCode; 24h vs 72h payout hold vs payouts.md
+- (cp:sec-fe-mob-ai:outside) backend/auth/passkeys-webauthn.md: LogSecurityEventSystem(...) -> LogJobSecurityEvent(TenantId, Event, Details, SubjectUserId) from security/security-events.md
+- (cp:sec-fe-mob-ai:outside) domains/messaging/otp-channel-fallback.md: remove local TakeDestinationCap; GuardSms now takes the same Dest:<TenantId>:<sha256> scope first (keeping both counts each send twice)
+- (cp:sec-fe-mob-ai:outside) domains/hospitality/guest-registration-id.md: EncryptField(D.Number, Context) -> EncryptField(TenantId, Field, RowId, Plain) of security/encryption-at-rest-key-rotation.md
+- (cp:sec-fe-mob-ai:outside) backend/reliability/inbox-exactly-once-consumers.md: ProcessedWebhooks receive time column is CreatedAt (it lists ReceivedAt); columns now defined in security/incoming-webhook-verification.md
+- (cp:sec-fe-mob-ai:outside) backend/api/error-format.md registry: LLM_REQUEST_REJECTED 500, LLM_UNAVAILABLE 503, AUTH_REQUIRED/AUTH_INVALID, XML_INVALID, FETCH_*, LINK_*, BARCODE_INVALID, WEBHOOK_SIGNATURE_INVALID, ENROLLMENT_INVALID, BIOMETRIC_INVALID
+- (cp:sec-fe-mob-ai:outside) domains/egypt/phone-numbers.md: NormalizePhone still throws 400 PHONE_INVALID; should be 400 VALIDATION_FAILED with Details code PHONE_INVALID (phone-input and sms-pumping now say so)
+- (cp:sec-fe-mob-ai:outside) quality/performance/mobile-app-performance.md: link mobile/list-performance.md and mobile/image-caching.md
+- (cp:sec-fe-mob-ai:outside) backend/money.md: MinorToDecimalString (now in integrations/meta-conversions-api.md) could move there
+- (cp:sec-fe-mob-ai:outside) domains/messaging/whatsapp.md: messaging limit per business portfolio
+- (cp:sec-fe-mob-ai:outside) quality/TRAPS.md: react-native-webview originWhitelist/Linking.openURL; next.config env inlined; TipTap 3 useEditor; libphonenumber-js/min old Egyptian mobiles
+
+## Consistency pass: backend-data-rel
+- (cp:backend-data-rel:left) OWNER fu 95, 96, 178, 179, 180: owner/lawyer questions, not ours
+- (cp:backend-data-rel:left) working-days Holidays/ExtraWorkingDays/WorkingHours unique (CalendarId, Day) without TenantId (d7): child tables of a tenant-checked calendar shared with sla-timers; adding TenantId changes sla-timers schema too, needs the workflows owner
+- (cp:backend-data-rel:left) retries-dead-letters unique MessageId and ProcessedWebhooks (Provider, ConnectionId, EventId) without TenantId: global provider/job ids by the cross-kit decision (TenantId nullable on DeadLetters)
+- (cp:backend-data-rel:left) Users email partial unique in soft-delete has no TenantId: Users is platform-wide in that example (multi-tenancy covers per-tenant email as its own edge row)
+- (cp:backend-data-rel:left) money.md MONEY_CURRENCY_UNSUPPORTED kept: server-side currency config error, also copied in billing and integrations
+- (cp:backend-data-rel:left) dashboards-kpis: SalesMinor is net of tax while RefundsMinor is gross refunded amount (stated in prose); a net refund needs refund tax shares from billing/refunds.md
+- (cp:backend-data-rel:left) ownership-transfer TRANSFER_TARGET_INVALID 400 kept: deliberate same-as-unknown masking response, not a field-format error
+- (cp:backend-data-rel:outside) quality/testability/property-based-tests.md lines 44/85 and money-rounding-tests.md line 21: ToMinor now throws VALIDATION_FAILED (Details Code invalid_amount), not MONEY_INVALID_AMOUNT
+- (cp:backend-data-rel:outside) integrations/meta-conversions-api.md: import MinorToDecimalString from backend/data/money.md and drop its copy; ga4/tiktok/corporate-bank-payment-files point to money.md
+- (cp:backend-data-rel:outside) domains/commerce/product-feeds-seo.md, integrations/kashier-paytabs-tap.md, apple-google-pay.md FormatMajor and quality/performance hydration-cost/react-render FormatMinor: use MinorToDecimalString (or keep display formatter distinct)
+- (cp:backend-data-rel:outside) domains/saas/admin-console.md: ActorType 'staff' -> 'Admin'; customer-facing-audit-log.md drop the Staff alias
+- (cp:backend-data-rel:outside) domains/crm/contacts-dedup.md: self-merge 422 INVALID_MERGE -> 400 VALIDATION_FAILED as record-merge-dedup
+- (cp:backend-data-rel:outside) domains/inventory/barcode-labels.md, domains/retail/weighted-barcode-items.md: BARCODE_INVALID -> 400 VALIDATION_FAILED; domains/saas/usage-alerts-overages.md QUOTA_AMOUNT_INVALID likewise
+- (cp:backend-data-rel:outside) backend/api/graphql-api.md maskError reads (Original.cause).code: use PgCode
+- (cp:backend-data-rel:outside) backend/workflows/sla-timers.md: name WorkCalendars (Zone) and ExtraWorkingDays from working-days-holidays-calendar.md; pass ProvisionalAs where deadlines are statutory
+- (cp:backend-data-rel:outside) security/secrets.md: settings edit check is UpdatedAt (no Version column), as Stacks/Database.md now states
+- (cp:backend-data-rel:outside) devops/object-storage-s3.md line 51: unique index is (TenantId, StorageKey)
+- (cp:backend-data-rel:outside) Stacks-dependent: frontend drag-and-drop uses /api/list-items/{ItemId}/move; manual-ordering-positions example says /cards/{CardId}/move (same shape, entity-named path)
+- (cp:backend-data-rel:outside) WithTenant in quality/performance/connection-pooling.md and security/row-level-security-postgres.md -> InTenant (fu 175)
+- (cp:backend-data-rel:outside) security/security-events.md (fu 170), security/incoming-webhook-verification.md (fu 171, 251 shared definition), backend/api/long-running-operations.md Cursor column (fu 172), mobile/offline-sync.md (fu 176), quality/performance/write-heavy-ingest.md RateLimit signature (fu 122), quality/performance/mobile-app-performance.md links (fu 50, 212), domains/egypt/arabic-text-search.md NAME_INVALID (fu 358), devops/migrations-in-deploy.md PgCode order (fu 93)
+- (cp:backend-data-rel:outside) routes.json: distributed-locks keywords 'advisory lock' and 'pg_try_advisory_xact_lock' to backend/data/advisory-locks.md (fu 177)
+- (cp:backend-data-rel:outside) quality/TRAPS.md candidate: pg-boss worker throughput = workers / poll seconds; EnqueueMany MAX_PARAMETERS_EXCEEDED above ~13,000 rows; JS Date in a keyset cursor drops microseconds and repeats rows
+
+## Consistency pass: domains-money
+- (cp:domains-money:left) commerce/returns.md foreign line stays 409: kept by sec1 review, order already tenant-filtered
+- (cp:domains-money:left) billing/usage-invoices.md USAGE_RATING_INVALID 400: internal config guard, not request validation
+- (cp:domains-money:left) shared kit codes MONEY_CURRENCY_UNSUPPORTED, FILE_NOT_ALLOWED, TREE_TOO_DEEP, CONNECTION_MODE_MISMATCH, REASON_REQUIRED, BARCODE_INVALID, QUOTA_AMOUNT_INVALID, WEBHOOK_URL_INVALID kept: defined outside scope
+- (cp:domains-money:left) commerce/order-notifications.md unique (UserId, DedupeKey, Channel) is messaging/notifications.md key
+- (cp:domains-money:left) payments-egypt ProcessedWebhooks (Provider, EventId): global webhook dedupe allowed by brief
+- (cp:domains-money:left) saas/signup-fraud-abuse.md PK and Tenants.Slug: platform-level, not tenant data
+- (cp:domains-money:left) billing-portal.md PendingPayment: plan-change quote status, not order status
+- (cp:domains-money:left) accounting LockVatPeriod tenant-wide: per-company VAT not modelled
+- (cp:domains-money:left) OWNER / accountant / lawyer / sharia items not mine
+- (cp:domains-money:outside) backend/api/error-format.md: register CONFIRMATION_REQUIRED, RESERVATION_MISMATCH, PERIOD_VAT_FILED, ACCOUNT_MAPPING_MISSING, WALLET_CLOSED and Details codes same_wallet, currency_mismatch, empty_side, duplicate, check_digit
+- (cp:domains-money:outside) BARCODE_INVALID is 400 in backend/files/barcode-qr-generation.md but 422 in integrations/scales-barcode-scanners.md
+- (cp:domains-money:outside) messaging/notifications.md unique key needs TenantId
+- (cp:domains-money:outside) domains/egypt/mobile-wallet-numbers.md should be the single PayoutDestinations source used by fintech/payouts.md
+- (cp:domains-money:outside) quality/TRAPS.md partition row (decision 6)
+- (cp:domains-money:outside) healthcare/doctor-revenue-share.md ALLOCATION_INVALID -> VALIDATION_FAILED
+- (cp:domains-money:outside) domains/education/student-wallet-canteen.md and domains/legal: point wallet helper links to fintech/wallet-double-entry.md
+- (cp:domains-money:outside) deviation: private PG16 ran in /dev/shm/cp4-domains-money (disk full), socket-only port 55873
+
+## Consistency pass: quality-devops
+- (cp:quality-devops:left) TRAPS: Bun 1.4.4 pipeline() into a FileHandle write stream hang (35/182): not reproduced with a simple Readable->FileHandle.createWriteStream pipeline on Bun 1.4.4; no row
+- (cp:quality-devops:left) TRAPS: Docker live-restore does not keep systemd-supervised containers up (263): not confirmed; no row
+- (cp:quality-devops:left) TRAPS: EMQX HTTP auth treats 4xx/5xx as ignore (454): EMQX docs not reachable here; no row
+- (cp:quality-devops:left) TRAPS: Tailwind v4 'resets inside @layer base lose to utilities' (159): added the precise cascade-layer fact instead (unlayered CSS beats every utility), not the reviewer's wording
+- (cp:quality-devops:left) 31 (devops1): Vector config, needrestart override_rc and the PgBouncer userlist script were written from memory: no systemd/Vector/PgBouncer here to test; needs a staging run
+- (cp:quality-devops:left) 36 (devops2): pgBackRest --archive-mode=off and Next.js ISR cache on shutdown not verified (no pgBackRest/Next build here); Next.js exit 143 on SIGTERM verified in next@16.5.0 start-server source
+- (cp:quality-devops:left) 256/257/209/210/119 OWNER items: not ours
+- (cp:quality-devops:left) synthetic-uptime-checks keeps a /health step next to DB-backed steps (the other steps prove the database), deliberately unchanged
+- (cp:quality-devops:outside) backend/reliability/caching.md is the source of the chosen key format v<N>:t:<TenantId>:<Kind>:<Id>; if the owner wants environment isolation in a shared Redis, it should mention the client keyPrefix app:<env>: as redis-caching-patterns now does
+- (cp:quality-devops:outside) Stacks/Database.md NOTIFY channel (254) and gateway-checkout PendingPayment/Provider column (88/205): other scopes; dependency-outage.md now cites gateway-checkout with Status 'Pending', which needs decision 12 applied there
+- (cp:quality-devops:outside) backend/api/error-format.md: no new codes from this scope (INVALID_JSON and MONEY_INVALID_AMOUNT were removed in favour of VALIDATION_FAILED)
+- (cp:quality-devops:outside) timeouts-retries Retries->MaxAttempts: no other playbook passes Retries to OutboundFetch (grep), so nothing outside changes
+- (cp:quality-devops:outside) devops/process-manager-systemd.md could add one line: a stray kill (SIGTERM) leaves a Restart=on-failure service down (TRAPS row points there)
+- (cp:quality-devops:outside) Stacks/GraphQL.md (if it uses GraphQL Yoga): pass logging with the project logger, Yoga logs unmasked resolver errors (TRAPS row points there)
+
+## Consistency pass: domains-rest
+- (cp:domains-rest:left) 225 messaging/broadcast-throttling own TakeTokens/SendBuckets vs integrations/provider-quotas ProviderBuckets: not a listed decision; choosing needs the integrations owner (outside scope), left for the lead
+- (cp:domains-rest:left) 220 restaurants/pos-orders vs retail ChangeMinor / OrderLines filter: retail is outside scope; restaurants file is internally consistent
+- (cp:domains-rest:left) 233 hr/payroll-loans shared deduction-cap policy name: needs a cross-domain naming decision (commission clawback lives elsewhere)
+- (cp:domains-rest:left) 310 real-estate/broker-commissions shared ledger (DocumentType, DocumentId) with insurance: design change across two domains, not a smallest change
+- (cp:domains-rest:left) 224/448 CollectorCashEntries vs DriverCashEntries generalisation: design change across logistics and utilities, not a listed decision
+- (cp:domains-rest:left) 109 PayoutDestinations vs BankDetails: fintech/payouts is outside scope; egypt/mobile-wallet-numbers unchanged
+- (cp:domains-rest:left) Items marked OWNER/accountant/lawyer/pharmacist/sharia board in scope not touched
+- (cp:domains-rest:left) memberships and real-estate PendingPayment kept: these are membership/reservation statuses, decision 12 covers commerce order status only
+- (cp:domains-rest:outside) frontend/phone-input.md: Details codes invalid_format / country_not_supported / phone_not_mobile instead of PHONE_INVALID / PHONE_COUNTRY_NOT_ALLOWED
+- (cp:domains-rest:outside) commerce/order-notifications.md: write GuestRef 'Order:<Id>' (and UserId only for a customer), never the order id in UserId, per messaging/notifications.md
+- (cp:domains-rest:outside) fintech/payouts.md: skip netting drivers until that day's DriverNettings row exists
+- (cp:domains-rest:outside) billing/refunds.md: follow PaymentAttempts / Paid (decision 12)
+- (cp:domains-rest:outside) integrations/provider-quotas.md: decide whether broadcasts use ProviderBuckets (followup 225)
+- (cp:domains-rest:outside) retail POS: ChangeMinor placement and OrderLines active filter vs restaurants/pos-orders (followup 220)
+- (cp:domains-rest:outside) commerce and payments RetryAfter field rename items from followup 474
+- (cp:domains-rest:outside) any file outside scope still using a 'Created' delivery status: logistics now uses Unassigned as the pre-assignment status
+
+## Consistency pass: round2
+- (cp:round2:left) retail vs restaurants POS (fu 220): ChangeMinor on the order in retail vs change on the payment in restaurants/pos-orders, and OrderLines Status = 'Active' vs ne 'Voided': two domain schemas, unifying them is an owner design choice, not a consistency fix
+- (cp:round2:left) Not in the work list, seen while checking: about 10 files still describe ProcessedWebhooks as unique on (Provider, EventId) or (Provider, ConnectionId, EventId) in prose (idempotency.md, outbound-calls.md, gateway-checkout.md, gateway-refunds-voids.md, fawry-reference-pay.md, delivery-status.md, omnichannel-inbox.md, facebook-lead-ads.md, voice-stt-tts.md) while the shared definition is (TenantId, Provider, ConnectionId, EventId); left for a sweep
+- (cp:round2:left) Not in the work list: other one-off 400 codes remain (AUTH_RESET_INVALID, WAITLIST_TOKEN_INVALID, TRANSFER_TARGET_INVALID, USAGE_RATING_INVALID, LINK_TARGET_INVALID) and MONEY_CURRENCY_UNSUPPORTED is unregistered

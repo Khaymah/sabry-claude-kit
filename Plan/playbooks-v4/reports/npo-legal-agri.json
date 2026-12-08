@@ -1,0 +1,341 @@
+{
+ "files": [
+  {
+   "path": "domains/nonprofit/recurring-donations.md",
+   "lines": 117,
+   "keywords": [
+    "recurring donation",
+    "monthly donation",
+    "donor pledge",
+    "donation receipt",
+    "cancel donation",
+    "collector cash donation",
+    "تبرع شهري",
+    "تبرع متكرر",
+    "ايصال تبرع",
+    "اوقف التبرع",
+    "مندوب تحصيل التبرعات",
+    "اتخصم مني مرتين"
+   ],
+   "situation": "Monthly or weekly donations by card, Fawry, standing order or collector: one charge per period, no back-charging missed months, receipts, donor cancels"
+  },
+  {
+   "path": "domains/nonprofit/zakat-campaigns.md",
+   "lines": 113,
+   "keywords": [
+    "zakat",
+    "zakat al-fitr",
+    "restricted funds",
+    "fundraising campaign",
+    "campaign progress bar",
+    "sharia board",
+    "fund accounting ngo",
+    "زكاه",
+    "زكاه الفطر",
+    "صدقه",
+    "حمله تبرعات",
+    "فلوس الزكاه",
+    "جمعيه خيريه"
+   ],
+   "situation": "Charity collecting zakat, sadaqa and campaign donations: keep each fund separate, spend only on allowed uses, no zakat for admin costs, campaign targets"
+  },
+  {
+   "path": "domains/nonprofit/beneficiary-cases.md",
+   "lines": 109,
+   "keywords": [
+    "beneficiary case",
+    "social research visit",
+    "needy families register",
+    "case committee approval",
+    "beneficiary data privacy",
+    "case access log",
+    "الحالات",
+    "بحث اجتماعي",
+    "الاسر المستحقه",
+    "ملف الحاله",
+    "لجنه الحالات",
+    "بيانات المستفيدين"
+   ],
+   "situation": "Charity case files for families in need: research visits, committee approval, re-assessment, who may read a case, audited access, nothing identifying in messages or exports"
+  },
+  {
+   "path": "domains/nonprofit/sponsorships.md",
+   "lines": 102,
+   "keywords": [
+    "orphan sponsorship",
+    "child sponsorship",
+    "student sponsorship",
+    "sponsor a child",
+    "sponsorship lapse",
+    "sponsor progress report",
+    "كفاله يتيم",
+    "كفاله طالب",
+    "كفاله اسره",
+    "الكافل",
+    "كفاله شهريه"
+   ],
+   "situation": "Donors sponsoring a specific orphan, student or family monthly: no over-sponsoring, stipend from the fund, lapses and endings, minimal child profile for sponsors"
+  },
+  {
+   "path": "domains/nonprofit/in-kind-distribution.md",
+   "lines": 110,
+   "keywords": [
+    "in-kind distribution",
+    "food boxes distribution",
+    "ramadan bags",
+    "distribution voucher",
+    "collect twice",
+    "aid distribution point",
+    "شنطه رمضان",
+    "كراتين",
+    "توزيع مساعدات عينيه",
+    "توزيع اللحوم",
+    "الاسره استلمت مرتين",
+    "كوبون استلام"
+   ],
+   "situation": "Handing out food boxes, Ramadan bags or Eid meat to approved households: stock through the ledger, one collection per household per round, vouchers, offline points"
+  },
+  {
+   "path": "domains/legal/case-management.md",
+   "lines": 100,
+   "keywords": [
+    "law firm",
+    "matter management",
+    "case file",
+    "conflict of interest check",
+    "power of attorney",
+    "privileged documents",
+    "ethical wall",
+    "مكتب محاماه",
+    "قضايا المكتب",
+    "ملف القضيه",
+    "توكيل",
+    "تعارض مصالح",
+    "رقم الدعوي"
+   ],
+   "situation": "Law firm matters and case files: per-matter access for the team only, conflict check before opening, privileged documents with logged access, powers of attorney"
+  },
+  {
+   "path": "domains/legal/court-sessions-deadlines.md",
+   "lines": 131,
+   "keywords": [
+    "court hearings",
+    "hearing roll",
+    "appeal deadline",
+    "legal deadline calculation",
+    "missed deadline",
+    "court adjournment",
+    "جلسات",
+    "رول الجلسات",
+    "ميعاد الاستئناف",
+    "ميعاد الطعن",
+    "تاجيل الجلسه",
+    "مواعيد قانونيه"
+   ],
+   "situation": "Court sessions and legal deadlines: record each hearing outcome, compute appeal deadlines from confirmed rule rows and the court calendar, escalate until filed"
+  },
+  {
+   "path": "domains/legal/client-trust-accounts.md",
+   "lines": 110,
+   "keywords": [
+    "client trust account",
+    "client money",
+    "trust ledger",
+    "three-way reconciliation",
+    "expense advance",
+    "settlement proceeds",
+    "escrow law firm",
+    "امانات العملاء",
+    "امانه مصاريف",
+    "امانه خبير",
+    "فلوس الموكل",
+    "حساب الامانات"
+   ],
+   "situation": "Law firm holding client money: separate trust ledger per client and matter, never use one client's money for another, fees only after invoicing, monthly three-way reconciliation"
+  },
+  {
+   "path": "domains/legal/legal-billing.md",
+   "lines": 103,
+   "keywords": [
+    "legal fees",
+    "fee agreement",
+    "success fee",
+    "retainer",
+    "hourly billing lawyer",
+    "disbursements court fees",
+    "اتعاب المحاماه",
+    "عقد اتعاب",
+    "اتعاب شهريه",
+    "نسبه من المحكوم به",
+    "مصاريف الدعوي",
+    "فاتوره اتعاب"
+   ],
+   "situation": "Billing legal fees: fixed stages, retainers, hourly time, success fee on what is collected, court fees passed through at cost, nothing billed twice"
+  },
+  {
+   "path": "domains/government/e-service-applications-fees.md",
+   "lines": 119,
+   "keywords": [
+    "e-government service",
+    "online application",
+    "application fees",
+    "certificate request",
+    "rejection reason",
+    "appeal decision",
+    "service processing time",
+    "خدمات حكوميه",
+    "طلب خدمه",
+    "رسوم الطلب",
+    "سبب الرفض",
+    "تظلم",
+    "استخراج شهاده"
+   ],
+   "situation": "Online government-style service applications: state machine, fees frozen at submit and paid before review, every decision with a reason code and legal reference, appeals"
+  },
+  {
+   "path": "domains/government/licences-permits-renewals.md",
+   "lines": 106,
+   "keywords": [
+    "licence renewal",
+    "permit",
+    "licence expiry",
+    "late renewal penalty",
+    "licence suspension",
+    "licence verification qr",
+    "رخصه",
+    "تجديد الرخصه",
+    "تصريح",
+    "غرامه تاخير التجديد",
+    "ايقاف الرخصه",
+    "ترخيص محل"
+   ],
+   "situation": "Licence and permit register: renewal terms that continue from the old expiry, late penalties from dated rows, suspension and revocation, public QR verification"
+  },
+  {
+   "path": "domains/government/citizen-complaints.md",
+   "lines": 100,
+   "keywords": [
+    "citizen complaints",
+    "complaint tracking number",
+    "complaint against employee",
+    "anonymous complaint",
+    "complaint escalation",
+    "complaint response deadline",
+    "شكاوي المواطنين",
+    "شكوي",
+    "رقم الشكوي",
+    "شكوي ضد موظف",
+    "الرد علي الشكوي",
+    "منظومه الشكاوي"
+   ],
+   "situation": "Citizen complaints for a government body: tracking number plus token, identity hidden from the department, the accused employee and managers cannot see it, statutory reply deadline"
+  },
+  {
+   "path": "domains/government/branch-queue-management.md",
+   "lines": 115,
+   "keywords": [
+    "queue ticket",
+    "queue management system",
+    "take a number kiosk",
+    "call next customer",
+    "priority queue elderly",
+    "queue display screen",
+    "رقم الدور",
+    "تذكره الانتظار",
+    "ماكينه الدور",
+    "نظام طوابير",
+    "النداء علي الرقم",
+    "شباك الخدمه"
+   ],
+   "situation": "Service hall queue: ticket numbers per branch, service and day from an atomic counter, counters call next without collisions, priority interleave, closing cut-off"
+  },
+  {
+   "path": "domains/agriculture/crop-cycles.md",
+   "lines": 106,
+   "keywords": [
+    "crop cycle",
+    "farm plots",
+    "feddan qirat sahm",
+    "harvest records",
+    "pre-harvest interval",
+    "field operations",
+    "yield per feddan",
+    "فدان",
+    "قيراط",
+    "الحصاد",
+    "الموسم الزراعي",
+    "رش المبيدات",
+    "قطعه الارض"
+   ],
+   "situation": "Farm crop cycles: plots in feddan and qirat, no overlapping cycles, field operations with inputs from the store, harvest blocked inside the spray interval, corrections as new rows"
+  },
+  {
+   "path": "domains/agriculture/livestock.md",
+   "lines": 105,
+   "keywords": [
+    "livestock",
+    "poultry flock",
+    "head count",
+    "mortality",
+    "milk withdrawal period",
+    "ear tag",
+    "dairy herd",
+    "مزرعه مواشي",
+    "دواجن",
+    "النافق",
+    "عدد الراس",
+    "فتره سحب الدواء",
+    "تحصين"
+   ],
+   "situation": "Livestock and poultry records: append-only events for births, deaths, sales and treatments, head count never negative, withdrawal periods block milk and slaughter sales"
+  },
+  {
+   "path": "domains/agriculture/weighbridge-trading.md",
+   "lines": 111,
+   "keywords": [
+    "weighbridge",
+    "truck weighing",
+    "gross tare net",
+    "moisture deduction",
+    "ardeb price",
+    "weigh ticket",
+    "crop collection centre",
+    "البسكول",
+    "ميزان بسكول",
+    "خصم الرطوبه",
+    "الاردب",
+    "تذكره وزن",
+    "الوزن القائم والفارغ"
+   ],
+   "situation": "Weighbridge tickets for crop trading: readings from the indicator, net weight, moisture and impurity deductions, price per tonne or ardeb, void and replace instead of editing"
+  },
+  {
+   "path": "domains/agriculture/farmer-input-credit.md",
+   "lines": 108,
+   "keywords": [
+    "farmer input credit",
+    "seeds fertiliser on credit",
+    "contract farming",
+    "credit limit per feddan",
+    "recover from harvest",
+    "season rollover",
+    "farmer statement",
+    "اسمده علي الحساب",
+    "تقاوي اجل",
+    "سلف المزارعين",
+    "خصم من المحصول",
+    "حساب المزارع",
+    "الزراعه التعاقديه"
+   ],
+   "situation": "Seeds and fertiliser on credit to farmers: limit by contracted area, guarded issue, recovery from crop settlements oldest first with a cap, season roll-over"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian procedure deadlines (civil appeal 40 days, cassation 60 days, trigger day not counted, last-day holiday extension) are given only as unconfirmed example rule rows for the firm's lawyer to confirm; the 2025 criminal procedure changes were not checked.",
+  "Kg per ardeb (150 wheat, 140 maize) is stated as 'often quoted, confirm per season'; 1 feddan = 4,200.83 m2 and 24 qirat x 24 sahm are standard but area of record is kept in integer sahm.",
+  "Zakat allowed uses, admin share, zakat al-fitr amount and late-fitr handling are all left to the organisation's sharia board as dated rows; donation tax deductibility left to the accountant.",
+  "Branch queue uses DocumentCounters with Kind 'Queue:<BranchId>:<ServiceCode>:<Day>', which creates one counter row per branch, service and day (about 180k rows a year for 100 branches); acceptable but a cleanup of old rows may be wanted.",
+  "Legal trust accounts reuse wallet-double-entry LedgerAccounts with new kinds (TrustBank, ClientTrust, TrustUnallocated, FirmOperatingBank, AccountsReceivable); professional-conduct rules on client money in Egypt were not verified and are deferred to the firm's lawyers."
+ ]
+}

@@ -2,7 +2,7 @@
 
 - **Situation:** "search box", search products, customers or orders by name or phone, Arabic search that misses results, autocomplete, "search is slow", "should we add Elasticsearch".
 - **Skip when:** the list is under a few hundred rows and a plain filter is enough; or a managed search service is already part of the project.
-- **Decision:** Postgres first. Search a stored, normalised copy of the text: trigram index (`pg_trgm`) for names, codes and partial matches; full-text (`simple` config) for long text. Leave Postgres for Meilisearch or Typesense only when measured results or features say so, fed through an outbox.
+- **Decision:** Postgres first. Search a stored, normalised copy of the text, folded by the project's one Arabic fold `NameKeyV2` (`domains/egypt/arabic-text-search.md`) on both the stored text and the query: trigram index (`pg_trgm`) for names, codes and partial matches; full-text (`simple` config) for long text. Leave Postgres for Meilisearch or Typesense only when measured results or features say so, fed through an outbox. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -23,7 +23,7 @@
 - Escape `%`, `_` and `\` in user input before building an `ILIKE` pattern; the query is a bound parameter.
 - Minimum query length 3 characters for trigram contains (a 2-character `ILIKE '%ab%'` cannot use the index); shorter input is rejected (`400`/empty) or served only by prefix lookup on the code and phone columns, never a full scan; cap length at 100.
 - Results are always paginated with a stable order (`backend/api/pagination.md`); no unbounded `LIMIT`.
-- Phones and codes are searched on a separate normalised digits-only column (`01012345678`, `+20 10…` both match) with a btree prefix index.
+- Phones and codes are searched on their own normalised column (phones as E.164 from `NormalizePhone` of `domains/egypt/phone-numbers.md`, so `01012345678` and `+20 10…` both match) with a btree index, never folded with `NameKeyV2` or mixed into the name's search text.
 
 ### Standard — adds
 
@@ -51,47 +51,40 @@
 | Query typed with Arabic digits `٠١٠١٢٣` | Converted to Latin digits before the phone search |
 | Query `%` or `_` | Escaped; matches those characters literally, not everything |
 | One-character query | Rejected with an empty result and a hint, no table scan |
-| Normalisation function changed | Column regenerated and indexes rebuilt by a migration (`backend/data/migrations.md`); external index fully reindexed |
+| Arabic fold changes (`NameKeyV2` → `NameKeyV3`) | New plain column filled in batches, trigram index built `CONCURRENTLY`, reads switched, old column dropped (`domains/egypt/arabic-text-search.md`); external index fully reindexed |
 | Row edited then searched immediately | Postgres: visible at once; external engine: lag is documented and the list reads from Postgres |
 | Tenant removed or user loses access | Outbox delete events purge the engine; search results are rechecked against Postgres permissions |
-| 100×: 5 million rows | GIN trigram contains on short terms degrades; require 3+ characters, cap results, move to Advanced if p95 > 300 ms on the measured query |
+| 100×: 5 million rows, 50 searches/s | GIN trigram contains on short terms degrades; require 3+ characters, cap offset at 200 and page size at 50, move to Advanced if p95 > 300 ms on the measured query |
 | Twice / parallel: update and delete of one row reach the engine out of order | Outbox is processed in order per row id with a version; a stale event is skipped |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE OR REPLACE FUNCTION "NormalizeArabic"(T text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT btrim(regexp_replace(lower(translate(
-    regexp_replace(T, '[ً-ْـ]', '', 'g'),
-    'أإآٱىة٠١٢٣٤٥٦٧٨٩', 'اااايه0123456789')), '\s+', ' ', 'g'))
-$$;
 ALTER TABLE "Customers" ADD COLUMN "SearchText" text
-  GENERATED ALWAYS AS ("NormalizeArabic"("Name" || ' ' || coalesce("Phone", ''))) STORED;
+  GENERATED ALWAYS AS ("NameKeyV2"("Name")) STORED;
 CREATE INDEX "IdxCustomersSearch" ON "Customers" USING gin ("SearchText" gin_trgm_ops);
+CREATE INDEX "IdxCustomersPhone" ON "Customers" ("TenantId", "Phone");
 ```
 
 ```ts
-export const NormalizeArabic = (Text: string) =>
-  Text.replace(/[ً-ْـ]/g, "")
-    .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
-    .replace(/[٠-٩]/g, (D) => String("٠١٢٣٤٥٦٧٨٩".indexOf(D)))
-    .toLowerCase().replace(/\s+/g, " ").trim()
-
 const EscapeLike = (S: string) => S.replace(/[\\%_]/g, "\\$&")
 
 export async function SearchCustomers(TenantId: string, Raw: string, Limit = 20, Offset = 0) {
-  const Q = NormalizeArabic(Raw).slice(0, 100)
-  if (Q.length < 3) return []
+  const Q = NameKeyV2(Raw.slice(0, 200)).slice(0, 100)
+  const Phone = (Raw.match(/[0-9٠-٩۰-۹]/g)?.length ?? 0) >= 8 ? TryNormalizePhone(Raw.slice(0, 30)) : null
+  if (Q.length < 3 && !Phone) return []
   return db.select({ Id: Customers.Id, Name: Customers.Name })
     .from(Customers)
-    .where(and(eq(Customers.TenantId, TenantId), isNull(Customers.DeletedAt), sql`${Customers.SearchText} ILIKE ${"%" + EscapeLike(Q) + "%"}`))
-    .orderBy(sql`similarity(${Customers.SearchText}, ${Q}) DESC`, Customers.Id)
-    .limit(Math.min(Limit, 50)).offset(Offset)
+    .where(and(eq(Customers.TenantId, TenantId), isNull(Customers.DeletedAt), or(
+      Phone ? eq(Customers.Phone, Phone) : undefined,
+      Q.length >= 3 ? sql`${Customers.SearchText} ILIKE ${"%" + EscapeLike(Q) + "%"}` : undefined)))
+    .orderBy(sql`coalesce(${Customers.Phone} = ${Phone ?? ""}, false) DESC`, sql`similarity(${Customers.SearchText}, ${Q}) DESC`, Customers.Id)
+    .limit(Math.min(Math.max(Limit, 1), 50)).offset(Math.min(Math.max(Offset, 0), 200))
 }
 ```
 
-The SQL goes in a migration; the SQL function and the TS function share a test table of inputs and outputs, so they cannot drift. Folding `ة` to `ه` trades a few false matches for finding what users type.
+`TryNormalizePhone` returns `NormalizePhone(Raw).Phone` (`domains/egypt/phone-numbers.md`) or `null` when it throws; the name and the phone are searched separately and an exact phone match ranks first. Search is ranked, so it pages by offset over a bounded window (at most 250 rows); deeper browsing uses the list endpoint's keyset cursor with filters. `NameKeyV2` (SQL and its TS twin, with their shared fixture list) is defined once in `domains/egypt/arabic-text-search.md`; this file defines no fold of its own. The SQL goes in a migration; on a table that already has rows, the two indexes are built with `CREATE INDEX CONCURRENTLY` in the post-migrate script instead (`backend/data/migrations.md`). Folding `ة` to `ه` trades a few false matches for finding what users type.
 
 Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('"SearchText" ILIKE ?', …)`.
 
@@ -112,4 +105,4 @@ Other stacks: Prisma with `$queryRaw` for the trigram query; Laravel `whereRaw('
 
 ## Related
 
-`backend/data/multi-tenancy.md` · `backend/auth/scoped-access.md` · `backend/api/pagination.md` · `backend/reliability/background-jobs.md` · `backend/data/migrations.md` · `backend/data/soft-delete.md`
+`backend/data/multi-tenancy.md` · `backend/auth/scoped-access.md` · `backend/api/pagination.md` · `backend/reliability/background-jobs.md` · `backend/data/migrations.md` · `backend/data/soft-delete.md` · `domains/egypt/arabic-text-search.md`

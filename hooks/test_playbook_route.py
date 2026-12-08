@@ -51,10 +51,17 @@ class RouteTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.prompt(text), "")
 
+    def test_agent_reports_and_notifications_get_nothing(self):
+        for text in ("<agent-message from=\"a1\">\n[Subagent hand-back] wrote the inventory and refund playbooks",
+                     "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification>المخزون بيتباع أكتر</task-notification>",
+                     "<task-notification><summary>payment webhook agent finished</summary></task-notification>"):
+            with self.subTest(text[:30]):
+                self.assertEqual(self.prompt(text), "")
+
     def test_injection_stays_small(self):
         text = self.prompt("webhook الدفع من Paymob بيخصم مرتين والسعر والكوبون والضريبة غلط")
         self.assertLessEqual(text.count("### "), 3)
-        self.assertLess(len(text), 3 * 2700 + 800)
+        self.assertLess(len(text), 4000 + 1600)
 
     def test_repeated_playbook_is_named_not_repeated(self):
         first = self.prompt("المخزون بيتباع أكتر من الموجود")
@@ -99,6 +106,23 @@ class RouteTest(unittest.TestCase):
         self.assertIsNone(self.stop(path))
         self.assertIsNone(self.stop(path, stop_hook_active=True))
 
+    def test_stop_is_quiet_when_a_test_was_written(self):
+        self.prompt("المخزون بيتباع أكتر من الموجود")
+        steps = [{"type": "user", "message": {"content": "صلح المخزون"}}]
+        for path in ("/p/Src/Shop.Service.ts", "/p/Tests/Shop.test.ts"):
+            steps.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit",
+                                                                       "input": {"file_path": path}}]}})
+        self.assertIsNone(self.stop(self.transcript(*steps)))
+
+    def test_stop_counts_bash_writes_and_asks_for_a_short_answer(self):
+        self.prompt("المخزون بيتباع أكتر من الموجود")
+        write = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {
+            "command": "cat > Src/Shop.Service.ts <<'EOF'\nexport const A = 1\nEOF"}}]}}
+        out = self.stop(self.transcript({"type": "user", "message": {"content": "صلح المخزون"}}, write))
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("at most three lines", out["reason"])
+        self.assertNotIn("one line per case", out["reason"])
+
     def test_stop_is_quiet_without_code_edits_or_playbooks(self):
         self.prompt("المخزون بيتباع أكتر من الموجود")
         doc = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write",
@@ -125,22 +149,53 @@ class RouteTest(unittest.TestCase):
             if not rel.startswith("_"):
                 self.assertTrue(os.path.isfile(os.path.join(KIT, "Playbooks", rel)), rel)
 
+    def test_routing_stays_fast_with_every_route(self):
+        import time
+        started = time.monotonic()
+        self.prompt("add pagination to the products list with a date filter and a loyalty points balance")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_substring_shortcut_keeps_the_same_matches(self):
+        import importlib.util
+        import re
+        spec = importlib.util.spec_from_file_location("playbook_route", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def slow(text, keyword):
+            if mod.ARABIC.search(keyword):
+                pattern = f"(?<![{mod.AR}]){mod.AR_PREFIX}{re.escape(keyword)}{mod.AR_SUFFIX}(?![{mod.AR}])"
+            else:
+                pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?:s|es)?(?![a-z0-9])"
+            return len(re.findall(pattern, text))
+
+        text = mod.normalise("عايز فاتورة ضريبية والفواتير بالتقسيط، add pagination, refunds and two invoices for orders")
+        for keyword in ("فاتوره", "تقسيط", "pagination", "refund", "invoice", "order", "voice", "طلب", "cart"):
+            self.assertEqual(mod.hits(text, keyword), slow(text, keyword), keyword)
+
     def test_switch_off_and_bad_input(self):
         self.assertEqual(self.prompt("المخزون بيتباع أكتر", SABRY_KIT_PLAYBOOKS="0"), "")
         p = subprocess.run([sys.executable, SCRIPT], input="not json", capture_output=True, text=True, timeout=30)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
-    def test_strong_models_get_the_lean_excerpt(self):
+    def test_lean_excerpt_by_default_for_every_model(self):
         text = "المخزون بيتباع أكتر من الموجود"
         full = self.prompt(text, SABRY_KIT_PLAYBOOKS_LEAN="0")
         self.tmp.cleanup()
         self.setUp()
-        lean = self.run_hook({"hook_event_name": "UserPromptSubmit", "prompt": text, "model": "claude-opus-5-5"})
+        lean = self.run_hook({"hook_event_name": "UserPromptSubmit", "prompt": text, "model": "claude-sonnet-5-5"})
         self.assertIn("Playbooks/backend/data/concurrency.md", lean)
         self.assertIn("Cases to cover:", lean)
         self.assertIn("Precedence:", lean)
         self.assertLess(len(lean), len(full))
-        self.assertNotIn("Cases to cover:", full)
+        self.assertIn("Cases to cover:", full)
+        self.assertIn("Minimum:", full)
+        self.assertNotIn("Minimum:", lean)
+
+    def test_three_playbooks_share_one_budget(self):
+        text = self.prompt("webhook الدفع من Paymob بيخصم مرتين والمخزون بيتباع أكتر والكوبون غلط")
+        body = text.split("Always, whatever the playbook")[0]
+        self.assertLessEqual(len(body), 4000 + 1200)
 
 
 if __name__ == "__main__":

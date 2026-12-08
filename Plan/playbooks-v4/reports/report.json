@@ -1,0 +1,290 @@
+{
+ "files": [
+  {
+   "path": "backend/reporting/event-tracking.md",
+   "lines": 135,
+   "keywords": [
+    "event tracking",
+    "track user events",
+    "analytics events",
+    "page views tracking",
+    "clickstream",
+    "duplicate events",
+    "offline events mobile",
+    "product analytics",
+    "تتبع الاحداث",
+    "تتبع سلوك المستخدم",
+    "احداث الاناليتكس",
+    "بنسجل كل ضغطه"
+   ],
+   "situation": "Track what users do (page views, clicks, add to cart) in our own events table; offline mobile events, duplicates, no personal data"
+  },
+  {
+   "path": "backend/reporting/funnels.md",
+   "lines": 115,
+   "keywords": [
+    "conversion funnel",
+    "funnel report",
+    "drop off",
+    "checkout funnel",
+    "signup funnel",
+    "step conversion",
+    "time to convert",
+    "قمع التحويل",
+    "الناس بتقع فين",
+    "نسبه التحويل",
+    "فانل"
+   ],
+   "situation": "Where do users drop off: visit → cart → checkout → paid, step conversion and time to convert"
+  },
+  {
+   "path": "backend/reporting/pivot-tables.md",
+   "lines": 129,
+   "keywords": [
+    "pivot table",
+    "pivot report",
+    "excel like pivot",
+    "subtotals",
+    "rows and columns report",
+    "grouping sets",
+    "rollup cube",
+    "جدول محوري",
+    "بيفوت",
+    "مجاميع فرعيه",
+    "تقرير زي الاكسيل"
+   ],
+   "situation": "Users build their own pivot (rows, columns, values) with subtotals; subtotals not matching, huge pivots freezing the page"
+  },
+  {
+   "path": "backend/reporting/drill-down.md",
+   "lines": 109,
+   "keywords": [
+    "drill down",
+    "drill-down",
+    "click number see orders",
+    "drill into chart",
+    "rows behind the total",
+    "drill list doesn't add up",
+    "other slice drill",
+    "ادخل علي الرقم",
+    "تفاصيل الرقم",
+    "اضغط علي الرقم يطلعلي الطلبات",
+    "دريل داون"
+   ],
+   "situation": "Click a number in a report or chart and see the rows behind it; the list doesn't add up to the number"
+  },
+  {
+   "path": "backend/reporting/report-snapshots.md",
+   "lines": 113,
+   "keywords": [
+    "report snapshot",
+    "freeze report",
+    "month end pack",
+    "board pack",
+    "published figures",
+    "report revision",
+    "number changed in pdf",
+    "تجميد التقرير",
+    "تقرير اخر الشهر اتغير",
+    "نسخه معتمده من التقرير",
+    "الرقم اتغير بعد ما بعتناه"
+   ],
+   "situation": "Freeze last month's report as published; the number in the sent PDF changed; corrections as revisions"
+  },
+  {
+   "path": "backend/reporting/embedded-analytics.md",
+   "lines": 108,
+   "keywords": [
+    "embedded analytics",
+    "embed metabase",
+    "embed dashboard iframe",
+    "metabase embedding",
+    "superset guest token",
+    "power bi embedded",
+    "bi for clients",
+    "customer facing bi",
+    "تضمين داشبورد",
+    "ميتابيس",
+    "داشبورد للعملاء جوه السيستم"
+   ],
+   "situation": "Embed Metabase, Superset or Power BI dashboards for each client inside our app without leaking other tenants"
+  },
+  {
+   "path": "backend/reporting/kpi-catalog.md",
+   "lines": 106,
+   "keywords": [
+    "kpi catalog",
+    "kpi definitions",
+    "kpi targets",
+    "red amber green",
+    "month to date target",
+    "target achievement",
+    "higher is better",
+    "قائمه المؤشرات",
+    "تعريف المؤشرات",
+    "تارجت المؤشر",
+    "نسبه تحقيق التارجت"
+   ],
+   "situation": "A list of our KPIs with definitions, units, owners and targets; on-track status for month-to-date against a monthly target"
+  },
+  {
+   "path": "backend/reporting/time-series-rollups.md",
+   "lines": 103,
+   "keywords": [
+    "time series",
+    "hourly rollup",
+    "daily rollup",
+    "downsampling",
+    "raw data retention",
+    "sensor readings",
+    "metrics over time",
+    "gap filling",
+    "partition by time",
+    "تجميع بالساعه",
+    "تجميع يومي",
+    "قراءات الحساسات",
+    "الجدول الخام كبير"
+   ],
+   "situation": "Counts or readings over time: hourly, daily, monthly rollups, raw table too big, wrong averages, gaps in charts"
+  },
+  {
+   "path": "backend/reporting/data-quality-checks.md",
+   "lines": 110,
+   "keywords": [
+    "data quality",
+    "data quality checks",
+    "report shows zero sales",
+    "reconcile summary with source",
+    "duplicate rows report",
+    "stale data check",
+    "freshness check",
+    "dbt tests",
+    "جوده البيانات",
+    "التقرير طالع صفر",
+    "الارقام مش مظبوطه في التقرير",
+    "تكرار في البيانات"
+   ],
+   "situation": "The report says zero sales but we had sales; check reporting data (freshness, duplicates, reconciliation) before reports go out"
+  },
+  {
+   "path": "backend/reporting/etl-pipelines.md",
+   "lines": 112,
+   "keywords": [
+    "etl pipeline",
+    "nightly sync",
+    "sync from pos",
+    "sync from erp",
+    "marketplace api sync",
+    "shopify orders sync",
+    "incremental sync watermark",
+    "staging table",
+    "مزامنه البيانات",
+    "سحب البيانات من سيستم تاني",
+    "السينك كرر الطلبات",
+    "ربط مع الايه ار بي"
+   ],
+   "situation": "Pull data every night from a POS, ERP, Shopify or marketplace API into our reports; the sync duplicated or missed rows"
+  },
+  {
+   "path": "backend/reporting/change-data-capture.md",
+   "lines": 112,
+   "keywords": [
+    "change data capture",
+    "cdc",
+    "debezium",
+    "logical replication",
+    "replication slot",
+    "wal disk full slot",
+    "peerdb",
+    "stream database changes",
+    "تغييرات الداتابيز لحظيا",
+    "السلوت ملا الهارد",
+    "نقل التغييرات للوير هاوس"
+   ],
+   "situation": "Stream database changes to a warehouse or search index in near real time; replication slot filling the disk; missed deletes"
+  },
+  {
+   "path": "backend/reporting/period-comparisons.md",
+   "lines": 120,
+   "keywords": [
+    "period comparison",
+    "vs last month",
+    "vs last year",
+    "year over year",
+    "month over month",
+    "month to date comparison",
+    "growth percent",
+    "like for like",
+    "مقارنه بالشهر اللي فات",
+    "مقارنه بالسنه اللي فاتت",
+    "نسبه النمو",
+    "مقارنه رمضان"
+   ],
+   "situation": "Compare with last month or last year, month-to-date vs last month, growth % with zero or negative bases, Ramadan shifts"
+  },
+  {
+   "path": "backend/reporting/aging-buckets.md",
+   "lines": 103,
+   "keywords": [
+    "aging report",
+    "aging buckets",
+    "stock aging",
+    "dead stock",
+    "slow moving stock",
+    "ticket aging",
+    "overdue buckets",
+    "as of date aging",
+    "0-30 31-60",
+    "اعمار المخزون",
+    "مخزون راكد",
+    "اعمار التذاكر",
+    "تقادم"
+   ],
+   "situation": "How old is it: stock aging, open tickets by age, overdue items in 0–30/31–60/90+ buckets as of a date"
+  },
+  {
+   "path": "backend/reporting/fiscal-calendars.md",
+   "lines": 113,
+   "keywords": [
+    "fiscal year",
+    "fiscal calendar",
+    "fiscal quarter",
+    "fiscal period",
+    "4-4-5 calendar",
+    "53 week year",
+    "fy label",
+    "year starts in july",
+    "السنه الماليه",
+    "الربع المالي",
+    "سنتنا الماليه بتبدا في يوليو"
+   ],
+   "situation": "Reports by fiscal year, quarter or period; our year starts in July; 4-4-5 calendars; changing the fiscal year start"
+  },
+  {
+   "path": "backend/reporting/metric-anomaly-alerts.md",
+   "lines": 120,
+   "keywords": [
+    "anomaly alert",
+    "sales drop alert",
+    "no orders alert",
+    "metric anomaly",
+    "unusual drop",
+    "spike in refunds",
+    "business alerts",
+    "baseline same weekday",
+    "تنبيه لو المبيعات وقعت",
+    "مفيش طلبات من ساعه",
+    "تنبيه غير طبيعي"
+   ],
+   "situation": "Alert me when sales drop suddenly or no orders arrive; no false alarms on Fridays, Eid, or when a job is stuck"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "aging-buckets narrowed: receivables/payables aging is already in domains/accounting/accounts-receivable.md and accounts-payable.md; this file covers the shared bucket mechanics plus stock and ticket aging and links them.",
+  "fiscal-calendars: reports read accounting FiscalPeriods when it exists, else a new FiscalCalendar table; the Egypt year-end fact is a dated row to confirm with the accountant.",
+  "embedded-analytics: Metabase static-embedding payload (resource/params/exp, HS256, Locked params) and Superset guest_token rls are from documentation knowledge, not tested here; Metabase sandboxing is a paid-plan feature.",
+  "change-data-capture: Debezium placeholder __debezium_unavailable_value, heartbeat.action.query and PG17 failover slots are stated from knowledge; verify against the deployed versions.",
+  "pivot-tables: the zone-dependent Month dimension sits in a subquery because a parameterised expression repeated in SELECT and GROUP BY is rejected by Postgres (different parameter numbers); worth a TRAPS.md row."
+ ]
+}

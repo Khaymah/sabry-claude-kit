@@ -16,7 +16,7 @@
 
 ### Minimum — always, never cut
 
-- An uptime check runs from outside the server and the provider's network (UptimeRobot, Better Stack, healthchecks.io): `GET https://domain/health` every 1 minute, alert after 2 failures, checking a body string, not just status `200`.
+- An uptime check runs from outside the server and the provider's network (UptimeRobot, Better Stack, healthchecks.io): `GET https://domain/ready` every 1 minute (it runs `SELECT 1`; `/health` touches nothing, `quality/observability/health-checks.md`), alert after 2 failures, checking a body string, not just status `200`.
 - Cap logs: `/etc/systemd/journald.conf.d/size.conf` with `SystemMaxUse=500M`, `MaxRetentionSec=30day`, `Storage=persistent`. Nginx logs rotated by logrotate weekly, 8 kept, compressed.
 - Disk alert at 80% (warning, same day) and 90% (page). Disk full stops Postgres writes, the commonest self-inflicted outage on a small VPS.
 - The alert goes to one place the owner reads on a phone (Telegram, WhatsApp-capable webhook, push app), not an inbox.
@@ -47,7 +47,7 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Server is up but Postgres is down | Outside check hits `/health` that runs `SELECT 1`, so it fails and alerts; a plain `200` homepage would stay green |
+| Server is up but Postgres is down | Outside check hits `/ready`, which runs `SELECT 1`, so it gets `503` and alerts; `/health` and a plain `200` homepage would stay green |
 | The monitor itself lives on the broken server | Alerts depend on an external service; the backup heartbeat is also external |
 | Data at 100×: 100× log volume in a bug loop | journald cap drops oldest, disk stays under the cap; the same error is rate-limited in the app (`RateLimitBurst` in journald) and grouped by error tracking |
 | Twice / parallel: a flapping check pages 40 times | Alert after 2 consecutive failures, repeat only every 4 hours, one message per incident |
@@ -74,7 +74,7 @@ set -euo pipefail
 State=/var/lib/app-monitor
 RepeatSeconds=14400
 mkdir -p "$State"
-Notify() { curl -fsS -m 10 --data-urlencode "text=$1" "https://api.telegram.org/bot$(cat /etc/app/tg.token)/sendMessage?chat_id=$(cat /etc/app/tg.chat)" >/dev/null; }
+Notify() { printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$(cat /etc/app/tg.token)" | curl -fsS -m 10 -K - --data-urlencode "chat_id=$(cat /etc/app/tg.chat)" --data-urlencode "text=$1" >/dev/null; }
 Check() {
   local Name="$1" Failing="$2" Message="$3" Flag="$State/$1" Now
   Now=$(date +%s)
@@ -95,10 +95,10 @@ systemctl is-active --quiet postgresql && Down=0 || Down=1
 Check postgresql "$Down" "$(hostname): postgresql is not active"
 [ -f /var/run/reboot-required ] && Reboot=1 || Reboot=0
 Check reboot "$Reboot" "$(hostname): reboot needed"
-curl -fsS -m 10 "$(cat /etc/app/heartbeat-monitor.url)" >/dev/null
+printf 'url = "%s"\n' "$(cat /etc/app/heartbeat-monitor.url)" | curl -fsS -m 10 -K - >/dev/null
 ```
 
-Run with a systemd timer every 5 minutes; `Check` notifies when a condition starts, repeats after 4 hours, and says "resolved" once, so a stuck disk does not message every 5 minutes. Log rotation for Nginx is already in `/etc/logrotate.d/nginx` (installed with the package): edit that file's `rotate` and `weekly` lines instead of adding a second stanza for the same logs, because two stanzas make `logrotate` fail with a duplicate-log error. The final heartbeat means the external service alerts when the monitor script itself stops running. Other stacks: Netdata or Uptime Kuma (self-hosted) work, but host Kuma on a different server than the app.
+Run with a systemd timer every 5 minutes; `Check` notifies when a condition starts, repeats after 4 hours, and says "resolved" once, so a stuck disk does not message every 5 minutes. Log rotation for Nginx is already in `/etc/logrotate.d/nginx` (installed with the package): edit that file's `rotate` and `weekly` lines instead of adding a second stanza for the same logs, because two stanzas make `logrotate` fail with a duplicate-log error. The bot token and heartbeat URL reach `curl` through `-K -` (stdin), never its arguments, so they do not show in `ps` or the process list of other users. The final heartbeat means the external service alerts when the monitor script itself stops running. Other stacks: Netdata or Uptime Kuma (self-hosted) work, but host Kuma on a different server than the app.
 
 ## Verify
 
@@ -112,7 +112,7 @@ Run with a systemd timer every 5 minutes; `Check` notifies when a condition star
 ## Pitfalls
 
 - **Alerting on every metric** → alert fatigue, the real one ignored → five symptom alerts.
-- **Uptime check against `/` served by Nginx cache** → green while the app is dead → hit `/health` through the proxy.
+- **Uptime check against `/` served by Nginx cache** → green while the app is dead → hit `/ready` through the proxy.
 - **Unbounded journal and Nginx logs** → disk fills, Postgres stops → size caps and logrotate.
 - **Monitoring on the same server it watches** → silent when the server dies → external check plus heartbeat.
 - **Logging request bodies** → passwords and tokens in logs → log ids and metadata only.

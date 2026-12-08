@@ -23,12 +23,12 @@
 
 ### Standard — adds
 
-- Policy rows: `FreeUntilHours`, `LateFeePercentBps`, `NoShowFeePercentBps`, `MaxReschedules`. Copy the applicable values into the booking at creation (`PolicySnapshot jsonb`), so a later policy change never rewrites what the customer agreed to.
-- Refund amount = deposit or paid amount per the snapshot, computed in integer minor units with basis points and the project's rounding rule; the refund is a row, created in the same transaction as the cancellation through the locked `CreateRefund` of `domains/billing/refunds.md` (keyed by the payment, the booking as `ReferenceType`/`ReferenceId`), and the provider call happens after commit through a job with an idempotency key (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`).
+- Policy rows: `FreeUntilHours`, `LateFeePercentBps`, `NoShowFeePercentBps`, `GraceMinutes` (default 15), `MaxReschedules`. Copy the applicable values into the booking at creation (`PolicySnapshot jsonb`), so a later policy change never rewrites what the customer agreed to.
+- Refund amount = deposit or paid amount per the snapshot, computed in integer minor units with basis points and the project's rounding rule; the refund is a row, created in the same transaction as the cancellation through the locked `CreateRefund(Tx, …)` of `domains/billing/refunds.md` (keyed by the payment, the booking as `ReferenceType`/`ReferenceId`), and the provider call happens after commit through a job with an idempotency key (`backend/reliability/idempotency.md`, `backend/reliability/background-jobs.md`).
 - Reschedule keeps the booking id and re-uses the double-booking write (one `UPDATE` of the range, see `domains/booking/double-booking.md`); it counts against `MaxReschedules` with a conditional increment.
-- No-show is set by staff or by a job after `EndsAt + grace` (default 15 min), only from `Confirmed`; it applies the no-show fee from the snapshot, never deletes the booking.
+- No-show is set by staff or by a job after `StartsAt + GraceMinutes` from the snapshot (15 when the snapshot has none), only from `Confirmed`; it applies the no-show fee from the snapshot, never deletes the booking (`domains/booking/no-show-policies.md`).
 - Notifications (customer, staff) are enqueued in the same transaction as the status change (outbox row), sent after commit; a failed SMS or WhatsApp never rolls back a cancellation.
-- Reminders are scheduled jobs keyed by `(BookingId, Kind)`; cancelling or rescheduling cancels or re-keys them.
+- Reminders follow `domains/booking/reminders-confirmations.md`: a periodic job claims `(BookingId, Kind, ForStartsAt)` and re-checks status and `StartsAt` at send time, so cancelling or rescheduling needs no reminder clean-up.
 - Write the change to the audit log with actor, old and new status (`backend/data/audit-log.md`).
 
 ### Advanced — adds
@@ -47,10 +47,11 @@
 | Cancel after the hold expired | The row is `Expired`; return 409 with the state, no refund logic runs |
 | Deposit paid by Fawry that settles two days later | Cancel marks the booking; the refund waits for a `Paid` payment row, then runs once |
 | Refund provider call fails | The cancellation stands; the refund row stays `Pending` and the job retries with the same idempotency key |
+| Customer posts another customer's or another tenant's booking id | `404 BOOKING_NOT_FOUND`; the owner condition is in the `WHERE`, nothing changes, no refund |
 | Reschedule into a taken slot | 409 `SLOT_TAKEN`; the original booking is untouched |
 | Customer cancels and staff marks no-show at the same moment | Both are conditional on the current status; the first wins, the second affects 0 rows and reports the current state |
-| Data at 100×: end-of-day no-show job over millions of bookings | One `UPDATE … WHERE "Status" = 'Confirmed' AND "EndsAt" < $cutoff` in batches by id range, index on `("Status", "EndsAt")`; notifications are enqueued per row, not sent in the loop |
-| Twice / parallel: cancel pressed twice or the request retried | The conditional update affects one row once; the second returns the same final state (200 with `Cancelled`, or 409; one choice, tested), and exactly one refund row exists thanks to a unique `(PaymentId, ReferenceType, ReferenceId)` |
+| Data at 100×: end-of-day no-show job over millions of bookings | A job every 5 minutes reads `Confirmed` rows past `StartsAt` through the partial index `("StartsAt") WHERE "Status" = 'Confirmed'`, 1,000 per batch, and calls the guarded no-show update; notifications are enqueued per row, not sent in the loop |
+| Twice / parallel: cancel pressed twice or the request retried | The conditional update affects one row once; the second returns the same final state (200 with `Cancelled`, or 409; one choice, tested), and exactly one refund row exists thanks to a unique `(TenantId, PaymentId, ReferenceType, ReferenceId)` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -62,7 +63,11 @@ export async function CancelBooking(Input: { TenantId: string; BookingId: string
       .set({ Status: "Cancelled", CancelledAt: Now, CancelledBy: Input.ActorId })
       .where(and(eq(Bookings.TenantId, Input.TenantId), eq(Bookings.Id, Input.BookingId), inArray(Bookings.Status, ["Held", "Confirmed"]), gt(Bookings.StartsAt, Now), Input.IsStaff ? undefined : eq(Bookings.CustomerId, Input.ActorId)))
       .returning()
-    if (!Row) throw new AppError("BOOKING_NOT_CANCELLABLE", 409)
+    if (!Row) {
+      const [Seen] = await Tx.select({ Id: Bookings.Id }).from(Bookings)
+        .where(and(eq(Bookings.TenantId, Input.TenantId), eq(Bookings.Id, Input.BookingId), Input.IsStaff ? undefined : eq(Bookings.CustomerId, Input.ActorId)))
+      throw Seen ? new AppError("BOOKING_NOT_CANCELLABLE", 409) : new AppError("BOOKING_NOT_FOUND", 404)
+    }
     const Hours = (Row.StartsAt.getTime() - Now.getTime()) / 3_600_000
     const Policy = Row.PolicySnapshot
     const FeeBps = Hours >= Policy.FreeUntilHours ? 0n : BigInt(Policy.LateFeePercentBps)
@@ -72,7 +77,7 @@ export async function CancelBooking(Input: { TenantId: string; BookingId: string
     if (RefundMinor > 0n) {
       await CreateRefund(Tx, Input.TenantId, Row.PaymentId, RefundMinor, { Type: "Booking", Id: Row.Id })
     }
-    await Tx.insert(Outbox).values({ TenantId: Input.TenantId, Kind: "BookingCancelled", Payload: { BookingId: Row.Id } })
+    await Tx.insert(Outbox).values({ TenantId: Input.TenantId, AggregateId: Row.Id, Topic: "BookingCancelled", Payload: { BookingId: Row.Id } })
     await WriteAudit(Tx, { TenantId: Input.TenantId, ActorId: Input.ActorId, Action: "BookingCancelled", EntityId: Row.Id })
     return Row
   })
@@ -85,7 +90,7 @@ Other stacks: the same shape with a single `UPDATE … WHERE` and a transactiona
 
 ## Verify
 
-- [ ] `[M]` Cancelling a booking of another tenant or another customer changes nothing and returns 404/403 by the project's rule.
+- [ ] `[M]` Cancelling a booking of another tenant or another customer changes nothing and returns `404 BOOKING_NOT_FOUND`.
 - [ ] `[M]` After cancel, the same slot can be booked again immediately.
 - [ ] `[S]` Cancel 24h00m00s before is free and 23h59m59s before charges the late fee; the amounts are exact integers.
 - [ ] `[S]` Sending the cancel request twice in parallel creates exactly one refund row and one notification.

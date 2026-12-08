@@ -20,7 +20,7 @@
 - `PointsLedger(Id, TenantId, UserId, Delta, Reason, ReferenceType, ReferenceId, CreatedAt)` is append-only. A unique `(TenantId, ReferenceType, ReferenceId, Reason)` makes each award and each reversal happen once. `ReferenceId` is the order id for `Earn` and the refund id for `Reversal` and `Restore`, so a second partial refund is a new row, not a no-op.
 - `PointsBalances.Balance` with `CHECK (Balance >= 0)`, changed only by `SET Balance = Balance + $d WHERE UserId = $u AND Balance + $d >= 0 RETURNING`, in the same transaction as the ledger row. Never read the balance and write an absolute value.
 - Burning needs a stated exchange rate (default 100 points = 1 EGP, stored as data), converted to a discount in minor units at checkout and snapshotted on the order.
-- A redemption never exceeds the order total, and never the user's balance.
+- A redemption never exceeds the order total, and never the user's balance. The requested points are validated at the edge as an integer from 1 to 10,000,000 and negated on the server; a client never sends a signed `Delta`, and the user id comes from the session.
 
 ### Standard — adds
 
@@ -49,7 +49,8 @@
 | Points expire at midnight while a checkout is in flight | The lot is read inside the transaction; expired lots are skipped; the discount is recomputed or `409 PRICE_CHANGED` |
 | Rate changed from 100 to 50 points per EGP | Applies to new redemptions; old orders keep their snapshot; ledger rows are untouched |
 | Account merged or deleted | Ledger rows move or are anonymised with the user; balance transferred by a pair of rows, never an edit |
-| Data at 100×: 200M ledger rows | Balance read from the cached row; ledger indexed `(UserId, CreatedAt)`; expiry job scans only lots with `ExpiresAt <= $Now` (the job's injected clock) by index, in batches |
+| Data at 100×: 200M ledger rows | Balance read from the cached row; ledger indexed `(TenantId, UserId, CreatedAt)` and read by keyset; expiry job scans a partial index `PointsLots (ExpiresAt) WHERE "RemainingPoints" > 0` for `ExpiresAt <= $Now` (the job's injected clock), 1,000 lots per batch |
+| Customer posts `Points: -500`, `1.5` or `1e12` to redeem, or another user's id | `400` at the edge; a negative value would otherwise credit points. The user id in the body is ignored |
 | Twice / parallel: redeem button pressed twice | The order's idempotency key returns the first result; with different keys the balance guard still stops the second |
 
 ## Example — Standard, Bun + Hono + Drizzle

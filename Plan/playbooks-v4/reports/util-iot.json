@@ -1,0 +1,262 @@
+{
+ "files": [
+  {
+   "path": "domains/utilities/prepaid-recharge-vouchers.md",
+   "lines": 123,
+   "keywords": [
+    "recharge voucher",
+    "scratch card pin",
+    "prepaid top-up",
+    "voucher redemption",
+    "voucher batch",
+    "serial range block",
+    "pin brute force",
+    "كارت شحن",
+    "كروت الشحن",
+    "شحن الرصيد",
+    "كود الشحن",
+    "الكارت اتشحن قبل كده"
+   ],
+   "situation": "Prepaid recharge vouchers or scratch-card PINs: batch generation, hashed PINs, one atomic redemption, blocking stolen serial ranges, brute-force limits."
+  },
+  {
+   "path": "domains/utilities/postpaid-billing-cycles.md",
+   "lines": 111,
+   "keywords": [
+    "postpaid billing cycle",
+    "monthly statement",
+    "billing cut-off",
+    "statement run",
+    "dunning disconnection",
+    "late payment fee",
+    "utility statement",
+    "فاتوره شهريه",
+    "دوره الفاتوره",
+    "الفاتوره نزلت غلط",
+    "قطع الخدمه",
+    "غرامه تاخير"
+   ],
+   "situation": "Postpaid utility or service accounts billed on a cycle: half-open statement periods, cut-off instant, numbered statements, reruns, late fees and disconnection notices."
+  },
+  {
+   "path": "domains/utilities/meter-readings-tariffs.md",
+   "lines": 116,
+   "keywords": [
+    "meter reading",
+    "tiered tariff",
+    "consumption slabs",
+    "meter rollover",
+    "meter replacement",
+    "estimated reading",
+    "electricity tariff",
+    "قرايه العداد",
+    "شرائح الكهربا",
+    "العداد اتغير",
+    "فاتوره الكهربا",
+    "استهلاك المايه"
+   ],
+   "situation": "Meter readings and tiered utility tariffs: forward-only readings, rollover and replacement rows, suspect jumps, dated tier rows confirmed with the regulator."
+  },
+  {
+   "path": "domains/utilities/isp-subscriptions-quota.md",
+   "lines": 107,
+   "keywords": [
+    "isp subscription",
+    "data quota",
+    "radius accounting",
+    "fair usage policy",
+    "speed throttle",
+    "coa disconnect",
+    "bandwidth package",
+    "باقه النت",
+    "الباقه خلصت",
+    "النت بقي بطيء",
+    "شحن باقه",
+    "استهلاك الجيجات"
+   ],
+   "situation": "ISP or internet package subscriptions with data quotas: RADIUS accounting counters, forward-only usage deltas, throttling on quota end, renewals and CoA."
+  },
+  {
+   "path": "domains/utilities/field-collectors.md",
+   "lines": 115,
+   "keywords": [
+    "field collector",
+    "door to door collection",
+    "receipt book",
+    "collector cash handover",
+    "offline collection app",
+    "collection reconciliation",
+    "المحصل",
+    "تحصيل ميداني",
+    "دفتر الوصولات",
+    "تسليم العهده",
+    "فلوس التحصيل",
+    "المحصل مسلمش"
+   ],
+   "situation": "Field collectors taking cash at the door: issued receipt ranges, offline sync, collector cash ledger reconciled to the piaster, handovers and shortages."
+  },
+  {
+   "path": "domains/iot/device-registry-provisioning.md",
+   "lines": 115,
+   "keywords": [
+    "device provisioning",
+    "device registry",
+    "per-device credentials",
+    "mqtt authentication",
+    "device claim code",
+    "device revocation",
+    "iot onboarding",
+    "تسجيل الجهاز",
+    "ربط الجهاز بالحساب",
+    "كود تفعيل الجهاز",
+    "جهاز مسروق",
+    "الجهاز مش بيتصل"
+   ],
+   "situation": "Registering and provisioning IoT devices: per-device revocable credentials, MQTT broker auth and topic ACL, claim codes, transfer and revocation."
+  },
+  {
+   "path": "domains/iot/telemetry-ingest.md",
+   "lines": 120,
+   "keywords": [
+    "telemetry ingest",
+    "sensor readings",
+    "mqtt bridge",
+    "time series partitioning",
+    "duplicate samples",
+    "sensor fault values",
+    "gateway buffer upload",
+    "قراءات الحساسات",
+    "بيانات الاجهزه",
+    "الحساس بيبعت قيم غلط",
+    "تخزين القراءات"
+   ],
+   "situation": "Ingesting device telemetry: batched validated samples, idempotent by device and timestamp, time-partitioned storage, forward-only latest values."
+  },
+  {
+   "path": "domains/iot/device-commands-ota.md",
+   "lines": 125,
+   "keywords": [
+    "device commands",
+    "remote command",
+    "command acknowledgement",
+    "command expiry",
+    "ota firmware update",
+    "staged rollout",
+    "firmware rollback",
+    "امر للجهاز",
+    "تشغيل الجهاز عن بعد",
+    "تحديث السوفت وير",
+    "الجهاز مستلمش الامر"
+   ],
+   "situation": "Sending commands and OTA firmware to devices: acknowledged commands with expiry, superseding setpoints, late results, signed staged firmware rollouts."
+  },
+  {
+   "path": "domains/iot/threshold-alerts.md",
+   "lines": 121,
+   "keywords": [
+    "threshold alert",
+    "sensor alarm",
+    "hysteresis",
+    "alert flapping",
+    "no data alert",
+    "alert acknowledgement",
+    "alert escalation",
+    "temperature alert",
+    "تنبيه الحراره",
+    "التنبيه بيوصل كل دقيقه",
+    "انذار الحساس",
+    "التلاجه سخنت"
+   ],
+   "situation": "Threshold alerts on device readings: trigger and clear values with hysteresis, hold durations, one open alert per rule and series, no-data alerts, notification caps."
+  },
+  {
+   "path": "domains/iot/gps-geofences.md",
+   "lines": 113,
+   "keywords": [
+    "gps tracker",
+    "geofence",
+    "enter exit alert",
+    "dwell time",
+    "geofence hysteresis",
+    "vehicle tracking",
+    "location retention",
+    "تتبع العربيات",
+    "السياره خرجت من المكان",
+    "جهاز تتبع",
+    "السياج الجغرافي",
+    "تنبيه دخول وخروج"
+   ],
+   "situation": "GPS trackers and geofences: band plus two-fix hysteresis, enter, exit and dwell events, device-time order, retention and audited location history."
+  },
+  {
+   "path": "domains/maps/store-locator-nearby.md",
+   "lines": 121,
+   "keywords": [
+    "store locator",
+    "branches near me",
+    "nearest branch",
+    "open now",
+    "opening hours after midnight",
+    "ramadan hours",
+    "branch finder",
+    "اقرب فرع",
+    "الفروع القريبه",
+    "مواعيد الفرع",
+    "الفرع فاتح دلوقتي",
+    "فروعنا علي الخريطه"
+   ],
+   "situation": "Public branch or store locator: nearest branches by point, open-now with after-midnight and Ramadan hours in the branch zone, no stored visitor location."
+  },
+  {
+   "path": "domains/maps/address-autocomplete.md",
+   "lines": 124,
+   "keywords": [
+    "address autocomplete",
+    "places autocomplete",
+    "google places session token",
+    "places api cost",
+    "address suggestions",
+    "place details",
+    "autocomplete proxy",
+    "اكتب العنوان وهيطلعلك",
+    "اقتراحات العنوان",
+    "البحث عن العنوان",
+    "تكلفه جوجل ماب"
+   ],
+   "situation": "Address autocomplete through a places provider: server proxy with session tokens, per-tenant budget, degraded manual entry, confirmed pin stored instead of provider text."
+  },
+  {
+   "path": "domains/maps/live-tracking-map.md",
+   "lines": 124,
+   "keywords": [
+    "live fleet map",
+    "dispatcher map",
+    "live driver tracking",
+    "trip replay",
+    "route history",
+    "stale location",
+    "driver positions",
+    "الخريطه مش بتتحرك",
+    "مكان السواق",
+    "السواق كان فين",
+    "تتبع المندوبين",
+    "خريطه العربيات"
+   ],
+   "situation": "Dispatcher live map of drivers or vehicles and trip replay: viewport reads of latest positions, coalesced SSE hints, staleness, downsampled audited replay."
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "domains/maps/delivery-zone-polygons",
+   "why": "Covered by domains/restaurants/delivery-orders-zones.md (BranchDeliveryZones: serving branch by polygon, minimum order, busy/spill-over) plus backend/data/geo-postgis.md and domains/logistics/zones-pricing.md; links point there instead."
+  }
+ ],
+ "unsure": [
+  "address-autocomplete: Google Places API (New) request fields and storage/caching terms written from knowledge, not checked against current docs; the example was tested with a mocked provider only.",
+  "meter-readings-tariffs and postpaid-billing-cycles: tariff tiers and fees are dated rows to confirm with the regulator/owner; no real EgyptERA values are given.",
+  "meter-readings-tariffs adds a TariffClass column to the UtilityTariffs table of real-estate/utility-meter-billing.md.",
+  "field-collectors mirrors cod-settlement's DriverCashEntries/CashHandovers as CollectorCashEntries keyed by CollectorId rather than reusing the driver tables.",
+  "device-registry-provisioning: broker auth shape follows EMQX 5 HTTP auth; other brokers differ. telemetry/commands: ack-after-commit depends on the MQTT client library.",
+  "isp-subscriptions-quota: RADIUS attribute handling (Gigawords, CoA) verified in SQL logic only, not against a real FreeRADIUS server."
+ ]
+}

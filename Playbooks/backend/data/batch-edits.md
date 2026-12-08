@@ -18,7 +18,7 @@
 
 - Parse and validate the whole payload before the first write: ids are integers in range (a 20-digit id is a `400`, never a `500`), quantities and prices within bounds, no duplicate line ids, every referenced row exists and belongs to the same tenant and document.
 - One transaction for all writes of the request (`db.transaction(async (Tx) => …)`); any line that fails throws, and nothing is committed. No write happens before the last check.
-- Errors name the line: `{ Code: "LINE_INVALID", Details: [{ Line: 3, Field: "Quantity", Code: "OUT_OF_RANGE" }] }`, all invalid lines at once, not only the first.
+- Errors name the line: `400 VALIDATION_FAILED` with `Details: [{ Field: "Lines.2.Quantity", Code: "too_big" }]` (zero-based path into the request body), all invalid lines at once, not only the first.
 - Totals, stock and other derived values are recomputed inside the same transaction from the final lines, never adjusted line by line from values read before it started.
 
 ### Standard — adds
@@ -42,28 +42,28 @@
 | Id `"99999999999999999999"` or `1e30` | `400` at validation; never a database overflow surfacing as `500` |
 | The same line id twice in one payload | `400 DUPLICATE_LINE`, nothing applied |
 | A line that points at another company's product | `404` or `400` like a missing row; nothing applied, nothing revealed |
-| 100×: 2,000 lines in one request | Rejected over the cap, or applied with set-based statements in one transaction within the time budget |
+| 100×: 2,000 lines in one request, 50 saves/s | Rejected over the cap (default 500 lines), or applied with set-based statements in one transaction: one product lookup with `inArray`, one delete, one multi-row insert; the order row lock is held for milliseconds, not per line |
 | Twice / parallel: the user presses Save twice, or two staff save the same document | The resubmit applies once (idempotency key or version); the parallel save waits on the lock or gets `409`, never a mix of both |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
 ```ts
-export async function SaveOrderLines(CompanyId: number, OrderId: number, Input: TSaveLines) {
+export async function SaveOrderLines(TenantId: number, OrderId: number, Input: TSaveLines) {
   const Lines = SaveLinesSchema.parse(Input).Lines
   if (new Set(Lines.map((L) => L.ProductId)).size !== Lines.length) throw new AppError("DUPLICATE_LINE", 400)
   return Db.transaction(async (Tx) => {
-    const [Order] = await Tx.select().from(Orders)
-      .where(and(eq(Orders.Id, OrderId), eq(Orders.CompanyId, CompanyId))).for("update")
+    const [Order] = await Tx.select({ Id: Orders.Id }).from(Orders)
+      .where(and(eq(Orders.Id, OrderId), eq(Orders.TenantId, TenantId))).for("update")
     if (!Order) throw new AppError("ORDER_NOT_FOUND", 404)
     const Found = await Tx.select({ Id: Products.Id, Price: Products.Price }).from(Products)
-      .where(and(eq(Products.CompanyId, CompanyId), inArray(Products.Id, Lines.map((L) => L.ProductId))))
+      .where(and(eq(Products.TenantId, TenantId), inArray(Products.Id, Lines.map((L) => L.ProductId))))
     const PriceOf = new Map(Found.map((P) => [P.Id, P.Price]))
-    const Bad = Lines.flatMap((L, I) => (PriceOf.has(L.ProductId) ? [] : [{ Line: I + 1, Code: "PRODUCT_NOT_FOUND" }]))
-    if (Bad.length) throw new AppError("LINE_INVALID", 400, Bad)
-    await Tx.delete(OrderLines).where(eq(OrderLines.OrderId, OrderId))
-    await Tx.insert(OrderLines).values(Lines.map((L) => ({ OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
+    const Bad = Lines.flatMap((L, I) => (PriceOf.has(L.ProductId) ? [] : [{ Field: `Lines.${I}.ProductId`, Code: "not_found" }]))
+    if (Bad.length) throw new AppError("VALIDATION_FAILED", 400, Bad)
+    await Tx.delete(OrderLines).where(and(eq(OrderLines.TenantId, TenantId), eq(OrderLines.OrderId, OrderId)))
+    await Tx.insert(OrderLines).values(Lines.map((L) => ({ TenantId, OrderId, ProductId: L.ProductId, Quantity: L.Quantity,
       UnitPriceMinor: PriceOf.get(L.ProductId)! })))
-    return RecalculateTotals(Tx, OrderId)
+    return RecalculateTotals(Tx, TenantId, OrderId)
   })
 }
 ```

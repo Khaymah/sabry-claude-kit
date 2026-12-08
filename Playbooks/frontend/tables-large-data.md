@@ -17,7 +17,9 @@
 ### Minimum — always, never cut
 
 - Never fetch "all rows" to filter, sort or count in the browser. Page size is a fixed set (`20`, `50`, `100`); the server rejects more.
-- Sort keys and filter fields come from an allow-list shared with the API; never send a raw column name typed by the user.
+- Sort keys and filter fields come from an allow-list shared with the API; never send a raw column name typed by the user. The server maps each allowed key to a column object, never interpolates it into SQL.
+- The server scopes every list, count and export to the caller's tenant (and branch, if the project has one) from the session, never from a URL param; an export or download id from another tenant is 404.
+- `Page` has an upper bound (for example 500) and offset is used only where users jump to page N on tables with an index matching the sort; deeper pages are refused or switched to keyset.
 - Every table has the four states (`four-states.md`) and a visible total or "more" indicator.
 - Row actions that change data are mutations with confirmation for destructive ones, never links that `GET` and mutate.
 
@@ -35,7 +37,7 @@
 
 ### Advanced — adds
 
-- "Select all" means all rows matching the filter: send the filter plus an exclusion list to a bulk endpoint (`backend/data/batch-edits.md`), never 50,000 ids.
+- "Select all" means all rows matching the filter: the server counts the filter and returns `{ Count, ConfirmToken }`, and the confirm call starts a job (`backend/workflows/bulk-operations.md`, UI in `frontend/bulk-selection-actions.md`); never 50,000 ids; rows unchecked after "select all" go as `ExcludedIds` (at most 1,000).
 - Saved views store the validated param object per user and scope.
 - Column visibility and widths persist per user; RTL reverses column order automatically (`rtl-i18n.md`); never hard-code left or right.
 
@@ -49,8 +51,10 @@
 | URL has `Size=100000` or `Sort=Password` | Zod falls back to defaults; the server also rejects (400) |
 | Search term with Arabic variants (`أ`, `ا`, `ة`, `ه`, diacritics) | The server normalises (`backend/data/search.md`); the client sends the raw text |
 | Filter by date range crossing midnight Cairo | Boundaries computed in `Africa/Cairo`; rows near 00:00 land on the correct day |
-| Data at 100×: 5 million rows | Pages stay at 50 rows; count may be an estimate ("about 5M") and skipped on huge tables; filters hit indexed columns; virtualisation if one page can exceed 100 rows |
-| Twice / parallel: export clicked twice | One job per filter snapshot while one is running; the second click shows the existing job |
+| Data at 100×: 5 million rows | Pages stay at 50 rows via keyset on an index `(TenantId, CreatedAt DESC, Id DESC)` matching each allowed sort; count is an estimate ("about 5M") above ~100,000; filters hit indexed columns; virtualisation if one page can exceed 100 rows |
+| URL has `Page=999999` on an offset table | Above the cap → falls back to 1 on the client, 400 on the server; never an `OFFSET 49,999,950` scan |
+| Attacker: opens `/exports/<id>` of another tenant or user | 404; the download checks owner and tenant, and the file URL is short-lived and signed |
+| Twice / parallel: export clicked twice | One job per filter snapshot while one is running, guarded by a partial unique index on `(TenantId, UserId, FilterHash) WHERE Status IN ('Queued','Running')`; the second click gets the existing job |
 | Export of 1 million rows | A job writes a streamed file server-side; the browser only downloads the finished file |
 | Selection then page change | Selection survives by id across pages, or is cleared with a visible message; never silently half-kept |
 
@@ -58,7 +62,7 @@
 
 ```tsx
 export const TableParamsSchema = z.object({
-  Page: z.coerce.number().int().min(1).catch(1),
+  Page: z.coerce.number().int().min(1).max(500).catch(1),
   Size: z.coerce.number().refine((V) => [20, 50, 100].includes(V)).catch(50),
   Sort: z.enum(["CreatedAt:desc", "CreatedAt:asc", "TotalMinor:desc", "TotalMinor:asc"]).catch("CreatedAt:desc"),
   Status: z.enum(["Paid", "Pending", "Cancelled"]).optional().catch(undefined),
@@ -85,7 +89,7 @@ export function ExportButton({ Params }: { Params: TableParams }) {
 }
 ```
 
-`Update` with a `Page` patch keeps that page; every other patch resets to 1. The export posts the parsed params, not the rows.
+`Update` with a `Page` patch keeps that page; every other patch resets to 1. The export posts the parsed params, not the rows; the server re-parses them with the same schema and adds the tenant from the session.
 
 Other stacks: TanStack Table with `manualPagination`, `manualSorting`, `manualFiltering` follows the same rules.
 

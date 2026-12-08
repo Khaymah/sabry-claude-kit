@@ -1,0 +1,235 @@
+{
+ "files": [
+  {
+   "path": "domains/manufacturing/production-orders.md",
+   "lines": 123,
+   "keywords": [
+    "production order",
+    "work order",
+    "backflush",
+    "manual issue",
+    "partial completion",
+    "over-completion",
+    "material return",
+    "bom snapshot",
+    "امر تشغيل",
+    "امر انتاج",
+    "صرف خامات",
+    "استلام انتاج جزئي"
+   ],
+   "situation": "Production or work orders in a factory: release, issuing materials, backflush, partial receipts, over-production, cancelling after material went out"
+  },
+  {
+   "path": "domains/manufacturing/material-requirements-planning.md",
+   "lines": 117,
+   "keywords": [
+    "mrp",
+    "material requirements planning",
+    "planned orders",
+    "low-level code",
+    "lot sizing",
+    "lead time offset",
+    "pegging",
+    "expedite message",
+    "firm planned order",
+    "تخطيط احتياجات المواد",
+    "نحتاج نشتري ونصنع ايه"
+   ],
+   "situation": "What to make and buy for upcoming orders: MRP run, multi-level BOM explosion, lot sizes, lead times, planned orders and expedite messages"
+  },
+  {
+   "path": "domains/manufacturing/work-centres-routing.md",
+   "lines": 109,
+   "keywords": [
+    "work centre",
+    "work center",
+    "routing",
+    "operations sequence",
+    "setup time",
+    "run time",
+    "machine hour rate",
+    "routing version",
+    "مركز عمل",
+    "خط سير",
+    "مراحل التصنيع",
+    "سعر ساعه المكنه"
+   ],
+   "situation": "Defining machines and lines, the steps a product goes through, setup vs run time, hourly machine and labour rates, routing versions"
+  },
+  {
+   "path": "domains/manufacturing/shop-floor-tracking.md",
+   "lines": 119,
+   "keywords": [
+    "shop floor",
+    "operation confirmation",
+    "production reporting tablet",
+    "good and scrap count",
+    "night shift report",
+    "downtime reason",
+    "oee",
+    "machine counter",
+    "تقفيل مرحله",
+    "تسجيل انتاج الورديه",
+    "تابلت المصنع"
+   ],
+   "situation": "Operators reporting good and scrap per step on tablets, offline shifts, night shifts, downtime, live production boards, OEE"
+  },
+  {
+   "path": "domains/manufacturing/quality-control-ncr.md",
+   "lines": 110,
+   "keywords": [
+    "quality control",
+    "in-process inspection",
+    "final inspection",
+    "ncr",
+    "non-conformance",
+    "usage decision",
+    "disposition",
+    "capa",
+    "certificate of analysis",
+    "مراقبه الجوده",
+    "تقرير عدم مطابقه",
+    "فحص التشغيله"
+   ],
+   "situation": "Inspecting produced batches before release, holding stock in quarantine, partial accept/reject, non-conformance reports and dispositions, CAPA"
+  },
+  {
+   "path": "domains/manufacturing/production-costing.md",
+   "lines": 127,
+   "keywords": [
+    "production costing",
+    "wip",
+    "work in progress",
+    "order settlement",
+    "production variance",
+    "standard cost",
+    "overhead absorption",
+    "cost roll-up",
+    "تكلفه الانتاج",
+    "انتاج تحت التشغيل",
+    "انحرافات التكلفه"
+   ],
+   "situation": "Cost of a manufactured unit, WIP account, labour and overhead from confirmations, closing an order whose cost differs from plan, variances"
+  },
+  {
+   "path": "domains/manufacturing/scrap-rework-byproducts.md",
+   "lines": 114,
+   "keywords": [
+    "production scrap",
+    "abnormal scrap",
+    "rework",
+    "by-product",
+    "co-product",
+    "joint cost allocation",
+    "net realisable value",
+    "yield loss",
+    "هالك التصنيع",
+    "فاقد",
+    "اعاده تشغيل",
+    "منتج ثانوي"
+   ],
+   "situation": "Normal vs abnormal production scrap, sellable scrap, rework loops, by-products at NRV and splitting joint cost between co-products"
+  },
+  {
+   "path": "domains/manufacturing/maintenance-cmms.md",
+   "lines": 114,
+   "keywords": [
+    "cmms",
+    "preventive maintenance",
+    "maintenance work order",
+    "breakdown",
+    "meter reading",
+    "run hours",
+    "spare parts issue",
+    "mtbf mttr",
+    "صيانه وقائيه",
+    "المكنه عطلت",
+    "امر صيانه",
+    "قطع غيار الصيانه"
+   ],
+   "situation": "Preventive maintenance by calendar or running hours, breakdown work orders, meter readings, spare parts, downtime that reduces capacity"
+  },
+  {
+   "path": "domains/manufacturing/lot-traceability-recall.md",
+   "lines": 111,
+   "keywords": [
+    "lot genealogy",
+    "traceability",
+    "where used",
+    "where from",
+    "product recall",
+    "mock recall",
+    "mass balance",
+    "forward trace",
+    "سحب تشغيله",
+    "تتبع اللوت",
+    "التشغيله دي اتعملت من ايه"
+   ],
+   "situation": "Which finished batches used a supplier lot and who received them: multi-level genealogy, forward and backward trace, recall, mock recall drills"
+  },
+  {
+   "path": "domains/manufacturing/subcontract-manufacturing.md",
+   "lines": 121,
+   "keywords": [
+    "subcontract manufacturing",
+    "outsourced operation",
+    "toll processing",
+    "material at vendor",
+    "subcontractor stock",
+    "job work",
+    "service po",
+    "تشغيل لدي الغير",
+    "مشغل خارجي",
+    "تشغيل للغير",
+    "خامات عند الورشه"
+   ],
+   "situation": "Sending material to an outside workshop to be made or processed, stock held at the vendor, per-piece service cost, shortages at the vendor, toll processing"
+  },
+  {
+   "path": "domains/manufacturing/production-scheduling-capacity.md",
+   "lines": 116,
+   "keywords": [
+    "production scheduling",
+    "capacity planning",
+    "shift calendar",
+    "finite scheduling",
+    "gantt",
+    "machine load",
+    "bottleneck",
+    "night shift dst",
+    "ورديات",
+    "جدوله الانتاج",
+    "طاقه المكن",
+    "تحميل المكن"
+   ],
+   "situation": "Load vs capacity per machine and day, shifts including night shifts, holidays, Gantt moves, finite slots without overlap, breakdowns pushing the plan"
+  },
+  {
+   "path": "domains/manufacturing/batch-process-recipes.md",
+   "lines": 120,
+   "keywords": [
+    "batch process",
+    "formula",
+    "recipe scaling",
+    "quantum satis",
+    "potency assay",
+    "weighing tolerance",
+    "batch record",
+    "yield range",
+    "تركيبه",
+    "فورميولا",
+    "تشغيله خلط",
+    "وزن الخامات"
+   ],
+   "situation": "Process manufacturing by weight: formulas, scaling to the tank size, assay-adjusted actives, weighing tolerances, yield, QA release of the batch"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "New AccountMappings roles introduced for production (WorkInProgress, RawMaterials, FinishedGoods, AbsorbedLabour, AbsorbedOverhead, ProductionVariance, ScrapLoss, GoodsReceivedNotInvoiced): the kit had no GRNI/WIP role names yet; accountant may rename.",
+  "Settlement default (receipts at planned unit cost, residual split by on-hand share at close) is a practitioner default; standard costing alternative left to the accountant.",
+  "New stock-ledger reasons used: MaterialReturn, CostAdjustment (zero-quantity, as in inventory-valuation); ProductionOrders statuses add InProgress and Closed to assembly-bom's Draft/Released/Completed.",
+  "Recall duties and mock-recall time targets marked 'confirm with the owner's lawyer/QA'; withholding tax on subcontract services deferred to withholding-tax-egypt.md and the accountant.",
+  "Overlap noted and narrowed: incoming inspection of purchased goods is domains/inventory/receiving-quality-inspection.md (written concurrently); quality-control-ncr.md covers produced goods and NCRs only."
+ ]
+}

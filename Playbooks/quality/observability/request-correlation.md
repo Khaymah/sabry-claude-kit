@@ -16,8 +16,9 @@
 
 ### Minimum — always, never cut
 
-- Default names when the project has none (else keep its header and field): Nginx sets `X-Request-Id` from `$request_id` when absent; the app accepts it only if it matches `^[A-Za-z0-9-]{8,64}$`, otherwise generates one.
+- Default names when the project has none (else keep its header and field): Nginx always overwrites `X-Request-Id` with its own `$request_id` (`proxy_set_header` replaces the client's value); the app accepts it only if it matches `^[A-Za-z0-9-]{8,64}$`, otherwise generates one.
 - The response carries `X-Request-Id`; error responses include it in the body (`Error.RequestId`) so users and support can quote it.
+- The request id is a correlation handle, never an authorization or idempotency key: knowing someone's id grants nothing, and support tools that look up a request by id still check the operator's role and tenant.
 
 ### Standard — adds
 
@@ -39,7 +40,8 @@
 | Event listener runs after the response was sent | Still inside the same async context; carries the request id |
 | Webhook from a provider | Its delivery or event id is logged as `ProviderEventId`, alongside our request id |
 | Retry of a failed job | Same `ParentRequestId`, new attempt number |
-| 100×: Logs at 100× volume | The log store indexes `RequestId`; queries by id stay fast |
+| 100×: Logs at 100× volume (2,000 requests/s, ~20M lines a day) | The log store indexes `RequestId` as a field (Loki: a structured-metadata or line filter, never a label, since a label per request explodes streams); queries by id stay under seconds |
+| Attacker: sends `X-Request-Id: ../../etc` or a value with CR/LF behind a proxy that does not overwrite | Fails `^[A-Za-z0-9-]{8,64}$`; replaced by a fresh UUID; nothing reflected into headers or logs raw |
 | Twice / parallel: Many concurrent requests in one process | `AsyncLocalStorage` keeps each id separate; no module-level "current request" variable |
 
 ## Example — Standard, Bun + Hono
@@ -74,6 +76,7 @@ proxy_set_header X-Request-Id $request_id;
 - [ ] `[M]` A 200-character incoming id is replaced.
 - [ ] `[S]` `grep <id>` on the logs returns the request line, the service lines and the job lines it caused.
 - [ ] `[S]` The error tracker event for a forced error shows the same id.
+- [ ] `[M]` A request id with CR/LF or `../` is replaced, and the response header carries the generated one.
 
 ## Pitfalls
 

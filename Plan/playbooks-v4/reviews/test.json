@@ -1,0 +1,109 @@
+{
+ "changed": [
+  "quality/testability/unit-tests-pure-logic.md",
+  "quality/testability/mocking-providers.md",
+  "quality/testability/property-based-tests.md",
+  "quality/testability/flaky-tests.md",
+  "quality/testability/auth-matrix-tests.md",
+  "quality/testability/tenant-isolation-tests.md",
+  "quality/testability/migration-tests.md",
+  "quality/testability/component-tests-frontend.md",
+  "quality/testability/accessibility-tests.md",
+  "quality/testability/money-rounding-tests.md",
+  "quality/testability/webhook-replay-tests.md",
+  "quality/testability/smoke-tests-post-deploy.md",
+  "quality/testability/uat-checklists.md"
+ ],
+ "fixes": [
+  {
+   "file": "quality/testability/property-based-tests.md",
+   "was": "parser property used fc.string({maxLength:40}); in fast-check v4 that yields ASCII only, so Arabic digits/emoji were never generated",
+   "now": "fc.oneof(fc.string({unit:'grapheme'}), fc.stringMatching(digits+separators)); note explains why"
+  },
+  {
+   "file": "quality/testability/tenant-isolation-tests.md",
+   "was": "sweep compared foreign vs random-id JSON bodies with toEqual; a per-request RequestId makes it fail always",
+   "now": "Comparable() drops RequestId only; edge row says so; first row labelled Attacker with X-Tenant-Id: A"
+  },
+  {
+   "file": "quality/testability/smoke-tests-post-deploy.md",
+   "was": "version step read the SHA from /ready (health-checks.md never exposes a version, and the public run could never pass); IDOR step passed vacuously when SMOKE_FOREIGN_ORDER_ID was unset (404 on empty path); z used without import",
+   "now": "GET /internal/version with operator token on the idle port only (Nginx 404s /internal/); public run relies on asset check; foreign id required as a UUID; zod imported"
+  },
+  {
+   "file": "quality/testability/migration-tests.md",
+   "was": "'journal hash mismatch fails CI' (Drizzle never re-checks applied files) and CONCURRENTLY assumed to work under drizzle-kit migrate",
+   "now": "CI fails on modified/deleted drizzle/*.sql (--diff-filter=MD); note that the migrator wraps all pending files in one transaction (verified in drizzle-orm 0.45 source), so CONCURRENTLY steps run in a separate script after migrate"
+  },
+  {
+   "file": "quality/testability/component-tests-frontend.md",
+   "was": "findByLabelText on a field that already exists resolved before the delayed 400, so aria-invalid assertion raced",
+   "now": "waitFor(() => expect(Field).toHaveAttribute('aria-invalid','true'))"
+  },
+  {
+   "file": "quality/testability/flaky-tests.md",
+   "was": "quarantine check ignored the 14-day Until cap; changed files passed to bun test without ./ (treated as name filters)",
+   "now": "MaxUntil check added; sed prefixes ./; Bun --retry noted (confirmed in bun 1.4.4 --help)"
+  },
+  {
+   "file": "quality/testability/mocking-providers.md",
+   "was": "fetch guard missed [::1] and silently missed SDKs using node:http",
+   "now": "[::1] allowed; note: inject SDK base URLs and run CI test job without outbound network"
+  },
+  {
+   "file": "quality/testability/accessibility-tests.md",
+   "was": "100x row claimed scans limited with include() that the example does not do; toast row contradictory",
+   "now": "100x row: 160 scans, 4 workers, ~2 min, lists seeded with 20 rows; toast row asserts still visible after 5 s via page.clock"
+  },
+  {
+   "file": "quality/testability/money-rounding-tests.md",
+   "was": "tax-point date (tax date vs issue date) stated as fact",
+   "now": "project's tax-point rule, default tax date, confirmed with the accountant"
+  },
+  {
+   "file": "quality/testability/webhook-replay-tests.md",
+   "was": "payment dedupe on a global unique ProviderRef",
+   "now": "(TenantId, Provider, ProviderTransactionId) per gateway-checkout.md naming"
+  },
+  {
+   "file": "quality/testability/unit-tests-pure-logic.md",
+   "was": "Verify grep searched 'Database', which never matches an import of db",
+   "now": "greps \\bdb\\b, Bun.env, GetSetting, new Date(), Date.now, fetch(, Math.random"
+  },
+  {
+   "file": "quality/testability/uat-checklists.md",
+   "was": "VAT arithmetic shown as 307.0; 14% rate unsourced",
+   "now": "307.02 rounded half-up to 307; rate from the dated tax settings"
+  },
+  {
+   "file": "quality/testability/auth-matrix-tests.md",
+   "was": "'byte-identical' 404 body",
+   "now": "same body, only RequestId differs"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private (port 55471, rv4-test/pg): DayBounds DST seconds query from clock-time-tests (23/24/25 h OK)",
+  "PG: tenant-isolation unique-key catalogue query (flags global Slug and lower(Name) indexes, passes (TenantId,Sku))",
+  "PG+drizzle 0.45.4: time-zones.md SalesPerDay -> fails 42803 (GROUP BY parameter trap)",
+  "bun 1.4.4: unit-tests-pure-logic example (5 pass)",
+  "bun + fast-check 4.11: property examples (Allocate, ToMinor exact, any-string) and broken-Allocate detection; confirmed fc.string() is ASCII-only",
+  "bun: mocking-providers guard + stub server retry/timeout (3 pass)",
+  "bun: smoke script against a local fake server (all steps ok, missing foreign id refused)",
+  "hono: App.routes shape for sub-apps and middleware (ALL entries, duplicates)",
+  "zdump -v -c 2026,2027 Africa/Cairo: 2026-04-24 23 h, 2026-10-29 25 h confirmed",
+  "bun test --help: --rerun-each, --retry, --randomize, --parallel exist in 1.4.4",
+  "drizzle-orm 0.45 pg-core/dialect.js migrate(): one transaction for all pending, timestamp compare only, no hash check",
+  "not run: Playwright/axe, Vitest+RTL+MSW component test, GitHub Actions YAML, migration upgrade job"
+ ],
+ "outside": [
+  "backend/data/time-zones.md: SalesPerDay repeats the ${Zone} parameter in SELECT and GROUP BY -> PG error 42803 (reproduced); group by ordinal 1 or a subquery. clock-time-tests.md's day-boundary test calls it.",
+  "quality/observability/health-checks.md: no internal version route; smoke-tests-post-deploy.md now uses GET /internal/version (operator token, Nginx 404s /internal/) - define it there.",
+  "devops/deploy-zero-downtime.md: script polls /health on the idle port while health-checks.md says deploys wait for /ready; it should poll /ready.",
+  "backend/data/migrations.md: says CREATE INDEX CONCURRENTLY runs 'in its own migration, outside a transaction', but drizzle-kit migrate wraps all pending files in one transaction (drizzle-orm 0.45 source) - state the separate post-migrate script (followup line 29, third item).",
+  "quality/TRAPS.md: candidates - fast-check v4 fc.string() is ASCII-only; comparing error bodies including RequestId; Drizzle migrator never re-checks edited migration files."
+ ],
+ "owner": [
+  "Tax point for a rate change (invoice tax date vs issue date) - confirm with the accountant (money-rounding-tests.md row)."
+ ],
+ "routes": []
+}

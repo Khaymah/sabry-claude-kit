@@ -41,9 +41,9 @@
 | Rows inserted while a user scrolls | Keyset: no duplicates or skips; new rows appear on refresh |
 | Sorting by a nullable column | `NULLS LAST` and the null case handled in the cursor comparison, or the column made `NOT NULL` with a default |
 | Sort changed between requests with an old cursor | `400 INVALID_CURSOR`; the client restarts from the first page |
-| Cursor from another user or tenant | Harmless: the query is still scoped by owner or tenant |
+| Cursor from another user or tenant, or hand-crafted | Harmless: the query is still scoped by tenant and owner; a cursor that fails the schema is `400 INVALID_CURSOR` |
 | Deep offset (`Page=5000`) on admin table | Capped (e.g. 100 pages) with a message to filter instead |
-| 100×: 50M rows | Keyset stays O(log n) per page with the index; offset would scan |
+| 100×: 50M orders, 500 list requests/s | Keyset with the `(TenantId, CustomerId, CreatedAt DESC, Id DESC)` index reads `Limit + 1` index entries per page, no sort node; offset would scan |
 | Twice / parallel: two clients page the same list | Cursors are stateless, nothing shared on the server |
 
 ## Example — Standard, Drizzle
@@ -66,11 +66,11 @@ function Decode(Raw: string, Sort: string) {
   return Parsed.data.Values
 }
 
-export async function ListOrders(Q: z.infer<typeof ListOrdersQuery>, CustomerId: string) {
+export async function ListOrders(Q: z.infer<typeof ListOrdersQuery>, TenantId: string, CustomerId: string) {
   const After = Q.Cursor ? Decode(Q.Cursor, "-CreatedAt") : null
   const Rows = await db.select({ Id: Orders.Id, Status: Orders.Status, TotalMinor: Orders.TotalMinor, CreatedAt: Orders.CreatedAt })
     .from(Orders)
-    .where(and(eq(Orders.CustomerId, CustomerId), NotDeleted(Orders),
+    .where(and(eq(Orders.TenantId, TenantId), eq(Orders.CustomerId, CustomerId), NotDeleted(Orders),
       After ? sql`(${Orders.CreatedAt}, ${Orders.Id}) < (${After[0]}::timestamptz, ${After[1]}::uuid)` : undefined))
     .orderBy(desc(Orders.CreatedAt), desc(Orders.Id))
     .limit(Q.Limit + 1)
@@ -84,7 +84,7 @@ export async function ListOrders(Q: z.infer<typeof ListOrdersQuery>, CustomerId:
 }
 ```
 
-A malformed or tampered cursor parses to `null`, fails the schema and becomes `INVALID_CURSOR`. Index: `CREATE INDEX ON "Orders" ("CustomerId", "CreatedAt" DESC, "Id" DESC) WHERE "IsDeleted" = false`.
+A malformed or tampered cursor parses to `null`, fails the schema and becomes `INVALID_CURSOR`; `ListOrdersQuery` caps `Cursor` at 200 characters. `CreatedAt` is `timestamptz(3)` (millisecond precision) so the JS `Date` in the cursor round-trips exactly; with microsecond columns, rows inside the last millisecond would be skipped. Index: `CREATE INDEX ON "Orders" ("TenantId", "CustomerId", "CreatedAt" DESC, "Id" DESC) WHERE "IsDeleted" = false`.
 
 ## Verify
 

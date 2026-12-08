@@ -220,16 +220,6 @@
         ]
       },
       {
-        "matcher": "Bash|mcp__.*(pull_request|issue|comment|review|release).*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/attribution-guard.py\" --after",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "hooks": [
           {
             "type": "command",
@@ -264,15 +254,6 @@
           {
             "type": "command",
             "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/turn-anchor.py\" --stop",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/playbook-route.py\" --stop",
             "timeout": 10
           }
         ]

@@ -23,11 +23,12 @@
 
 ### Standard — adds
 
-- Webhook endpoint verifies the courier's signature or secret first, on the raw body, with a constant-time compare (`timingSafeEqual` after checking both buffers have the same byte length), then stores the event in `ShipmentEvents(Provider, ExternalEventId, ShipmentId, RawStatus, OccurredAt, Payload)` with unique `(Provider, ExternalEventId)`; duplicate → 200, no effect.
+- Webhook endpoint caps the body (default 64 KB), verifies the courier's signature or secret first, on the raw body, with a constant-time compare (`timingSafeEqual` after checking both buffers have the same byte length), rejects a signed timestamp older than 5 minutes when the courier sends one, then stores the event in `ShipmentEvents(Provider, ExternalEventId, ShipmentId, RawStatus, OccurredAt, Payload)` with unique `(TenantId, Provider, ExternalEventId)`; duplicate → 200, no effect.
 - Map each courier status to an internal status in one table per provider; an unknown raw status is stored and logged, never an error to the courier.
 - Apply events by status rank, not arrival: `Delivered` (rank 5) is never overwritten by a late `OutForDelivery` (rank 4). Application goes through `ChangeStatus` (`domains/commerce/order-state-machine.md`), and the order status is reconciled from the stored shipment status, so a failed `ChangeStatus` is repaired by the job retry.
 - Respond 200 within the courier's timeout; heavy work goes to a job (`backend/reliability/background-jobs.md`). Outbound calls to the courier use timeouts and retries (`backend/reliability/outbound-calls.md`).
 - Creating a courier shipment is idempotent: store the courier's tracking id in a unique column, and send our `OrderId` as the courier's reference so a retry finds the existing shipment.
+- `(Provider, ExternalEventId)` and `(Provider, TrackingId)` are global on purpose: the courier issues them across all its accounts, the platform-level webhook carries no tenant, and the tenant is read from the matched shipment. When each tenant connects its own courier account with its own webhook secret, the tenant comes from that connection's route and both keys start with `TenantId`; a tracking id typed in by staff is always keyed `(TenantId, Provider, TrackingId)`.
 - COD: the order stores `CodAmountMinor` (the total to collect, zero when prepaid). A COD order is never marked `Paid` at placement; it becomes paid when the courier reports delivery with collection.
 
 ### Advanced — adds
@@ -49,7 +50,8 @@
 | COD customer refuses delivery | `Delivered` never fires; courier status maps to `ReturnToSender`; stock returns when the parcel is received back |
 | Courier collected 500.00, order says 499.50 | Reconciliation flags the difference; neither side is auto-corrected |
 | Event timestamps in the courier's local time without zone | Parsed as `Africa/Cairo` explicitly, stored as `timestamptz` |
-| Data at 100×: 10M shipment events | Unique and `(ShipmentId, OccurredAt)` indexes; timeline paginated; raw payloads older than 90 days archived |
+| Data at 100×: 10M shipment events, 300 webhooks/s at peak | The request does one unique insert and one enqueue (under 50 ms); shipments found by unique `(TenantId, Provider, TrackingId)`; timeline by `(ShipmentId, OccurredAt)`, keyset-paginated; raw payloads older than 90 days archived |
+| Attacker posts a forged "Delivered" for a COD order, or replays an old signed event | Bad signature → `401 INVALID_SIGNATURE`, no row; a stale timestamp → `401`; a replayed event id → duplicate, 200, no effect |
 | Twice / parallel: courier retries a webhook while the first is still processing | The unique insert serialises them; the second gets the conflict and returns 200 |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,8 +75,9 @@ export async function ApplyShipmentEvent(EventId: string, Now: Date) {
   const Internal = MapStatus(Event.Provider, Event.RawStatus)
   if (!Internal) return
   await db.update(Shipments).set({ Status: Internal, StatusRank: StatusRank[Internal] })
-    .where(and(eq(Shipments.TrackingId, Event.TrackingId), lt(Shipments.StatusRank, StatusRank[Internal])))
-  const [Shipment] = await db.select().from(Shipments).where(eq(Shipments.TrackingId, Event.TrackingId))
+    .where(and(eq(Shipments.Provider, Event.Provider), eq(Shipments.TrackingId, Event.TrackingId), lt(Shipments.StatusRank, StatusRank[Internal])))
+  const [Shipment] = await db.select().from(Shipments).where(and(eq(Shipments.Provider, Event.Provider), eq(Shipments.TrackingId, Event.TrackingId)))
+  if (!Shipment) return
   const Target = ToOrderStatus(Shipment.Status)
   const [Order] = await db.select({ Status: Orders.Status }).from(Orders).where(and(eq(Orders.Id, Shipment.OrderId), eq(Orders.TenantId, Shipment.TenantId)))
   if (Order.Status !== Target) await db.transaction((Tx) => ChangeStatus(Tx, Shipment.TenantId, Shipment.OrderId, Target, "system:courier", Now))
@@ -102,4 +105,4 @@ Other stacks: any queue works; the points that matter are the unique event id an
 
 ## Related
 
-`domains/commerce/order-state-machine.md` · `backend/data/money.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/reliability/background-jobs.md`
+`domains/commerce/order-state-machine.md` · `backend/data/money.md` · `backend/reliability/idempotency.md` · `backend/reliability/outbound-calls.md` · `backend/reliability/background-jobs.md` · `domains/logistics/carrier-labels.md` (per-package shipment reference)

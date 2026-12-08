@@ -20,7 +20,7 @@
 - Connection budget: `max_connections = 100` default is fine. App pool size × app instances (two during blue/green, `devops/deploy-zero-downtime.md`) + 10 for admin and migrations must stay under it. Pool size is 10–20, not 100.
 - Memory for a VPS with RAM `R` shared with the app: `shared_buffers = R/4`, `effective_cache_size = R/2`, `work_mem = 16MB` (not 256MB: it is per sort per connection), `maintenance_work_mem = 256MB`.
 - SSD settings: `random_page_cost = 1.1`, `effective_io_concurrency = 200`.
-- `log_min_duration_statement = 500` (ms) so slow queries are written to the log; `log_lock_waits = on`; `idle_in_transaction_session_timeout = '60s'`.
+- `log_min_duration_statement = 500` (ms) so slow queries are written to the log, with `log_parameter_max_length = 0` and `log_parameter_max_length_on_error = 0` so bind values (OTPs, tokens, national ids) never reach it; `log_lock_waits = on`; `idle_in_transaction_session_timeout = '60s'`.
 - Set the database time zone to UTC and store `timestamptz` (`backend/data/time-zones.md`).
 - Backups and WAL are set up before the first real data (`devops/backups-restore.md`).
 
@@ -31,7 +31,7 @@
 - Autovacuum stays on. Check monthly: tables with `n_dead_tup` above 20% of `n_live_tup`, and the age of the oldest transaction (`age(datfrozenxid)` below 1 billion). Lower `autovacuum_vacuum_scale_factor` to `0.02` on big hot tables with `ALTER TABLE … SET`.
 - Long transactions and forgotten `idle in transaction` sessions are the usual cause of bloat; kill them with the timeout above.
 - Add pgbouncer (transaction mode, `default_pool_size = 20`) only when `max_connections` is hit or several instances connect. In transaction mode, prepared statements and session-level `SET`, advisory session locks, and `LISTEN` do not work: disable the driver's prepared statements (postgres.js `prepare: false`) and take advisory locks as `pg_advisory_xact_lock`.
-- Upgrades: rehearse on a restored copy of the latest backup (`pg_upgrade --check`, then real run), timing it; do it in a planned window with a fresh backup and snapshot taken first. Minor updates come through `unattended-upgrades` and need a Postgres restart you schedule.
+- Upgrades: rehearse on a restored copy of the latest backup (`pg_upgrade --check`, then real run), timing it; do it in a planned window with a fresh backup and snapshot taken first. Minor updates are held out of `unattended-upgrades` and installed in the monthly patch window, with the restart scheduled there (`devops/os-patching.md`).
 - Extensions list recorded (`pg_trgm`, `unaccent`, `pgcrypto`) so a restore or upgrade host installs the same.
 
 ### Advanced — adds
@@ -47,10 +47,11 @@
 | `FATAL: too many clients already` during a deploy | Two app instances overlapped, doubling the pool; the budget counts both, or the new instance starts after the old drains |
 | `idle in transaction` holds a lock and blocks a migration | `idle_in_transaction_session_timeout` kills it; migration has `lock_timeout` and retries |
 | Data at 100×: a 50 GB table | Autovacuum scale factor per table, indexes `CONCURRENTLY`, no full-table `ALTER` with rewrite; check `pg_stat_statements` for the top query first |
+| A slow sign-in query runs with an OTP or token as a parameter | Logged with its statement text only; parameter values are cut to zero length, so the log holds no secret |
 | Twice / parallel: two migrations at once | An advisory lock in the migration runner; the second waits or exits |
 | Slow query appears only at month end | `log_min_duration_statement` and `auto_explain` (min duration 1 s) capture the plan at the time, not later |
 | Disk fills because of WAL | Archiving failing or an abandoned replication slot; alert on `pg_wal` size (`devops/monitoring-logs.md`) |
-| App sets `SET TIME ZONE 'Africa/Cairo'` through pgbouncer | The setting leaks to the next client in transaction mode; set zone per query or in `AT TIME ZONE` |
+| App runs a session-level `SET statement_timeout = '60s'` through pgbouncer in transaction mode | The setting stays on that server connection and leaks to the next client; use `SET LOCAL` / `set_config(…, true)` inside the transaction or a per-role default. (`TimeZone`, `DateStyle`, `client_encoding` and `application_name` are tracked and restored per client by PgBouncer; zones still go in `AT TIME ZONE`) |
 | Major upgrade finds an extension without a build for the new version | Rehearsal catches it; stay on the old version until the extension supports the new one |
 | Integer ids near 2 billion | Monitor max id on big tables; convert to `bigint` before, not after |
 
@@ -67,6 +68,8 @@ random_page_cost = 1.1
 effective_io_concurrency = 200
 wal_compression = on
 log_min_duration_statement = 500
+log_parameter_max_length = 0
+log_parameter_max_length_on_error = 0
 log_lock_waits = on
 idle_in_transaction_session_timeout = '60s'
 shared_preload_libraries = 'pg_stat_statements'

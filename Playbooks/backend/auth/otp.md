@@ -2,7 +2,7 @@
 
 - **Situation:** phone verification, sign-in by code, "send me a code on WhatsApp", two-factor authentication, authenticator apps, recovery codes.
 - **Skip when:** a link works better (email verification and password reset use links: `backend/auth/password-reset.md`).
-- **Decision:** 6-digit codes from a CSPRNG, stored hashed, valid 5 minutes, at most 5 attempts per code, resend cooldown, and hard rate limits per destination, per IP and per country because SMS costs money and attackers abuse it (SMS pumping). 2FA uses TOTP (authenticator apps) with hashed recovery codes; SMS is a fallback, not the default.
+- **Decision:** 6-digit codes from a CSPRNG, stored hashed, valid 5 minutes, at most 5 attempts per code, resend cooldown, and hard rate limits per destination, per IP and per country because SMS costs money and attackers abuse it (SMS pumping). 2FA uses TOTP (authenticator apps) with hashed recovery codes; SMS is a fallback, not the default. The project's existing convention wins where it already decides this.
 
 ## Levels
 
@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - Code: 6 digits from `crypto.getRandomValues` (no `Math.random`), stored as HMAC-SHA256 with a server secret (6 digits are guessable offline, so a plain hash is not enough).
-- One active code per `(Destination, Purpose)`; a new code replaces the old.
+- One active code per `(TenantId, Destination, Purpose)` (drop `TenantId` only when users are global, not per tenant); a new code replaces the old. Without the tenant, one phone signing up at two tenants would replace or consume the other tenant's code.
 - Expires in 5 minutes; 5 wrong attempts invalidate it.
 - Verification is one conditional update (`… AND "Attempts" < 5 AND "ExpiresAt" > now() AND "UsedAt" IS NULL`), like password reset tokens.
 - Resend cooldown 60 s; rate limit per destination (e.g. 5 per hour) and per IP.
@@ -46,8 +46,9 @@
 | User requests 3 codes, enters the first | Invalid: only the newest is active |
 | Attacker tries 1,000 numbers from one IP | IP limit and country allow-list stop it; budget alert fires |
 | User loses the authenticator phone | Recovery code, or support flow with identity checks, audit-logged |
-| 100×: SMS volume 100× | Budget per day enforced; provider failover; costs reviewed weekly |
-| Twice / parallel: the same code submitted twice at once | The conditional update lets one succeed; the other is invalid |
+| Same phone verifies at tenant A and tenant B within a minute | Two rows under `(TenantId, Destination, Purpose)`; each code works only at its own tenant, neither replaces the other |
+| 100×: 50 code requests/s, 5M code rows a month | Unique `(TenantId, Destination, Purpose)` index keeps one row per destination and tenant; a daily job deletes expired rows; budget per day enforced; provider failover |
+| Twice / parallel: the same code submitted twice at once, or 100 guesses fired in parallel | The single conditional update lets one succeed and the other is invalid; parallel guesses serialise on the row, so at most 5 are evaluated |
 
 ## Example — Standard, Bun + Drizzle
 
@@ -58,22 +59,21 @@ const HmacCode = async (Code: string, Destination: string) => {
   return Buffer.from(Sig).toString("hex")
 }
 
-export async function VerifyOtp(Destination: string, Purpose: string, Code: string) {
+export const NewOtpCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0")
+
+export async function VerifyOtp(TenantId: string, Destination: string, Purpose: string, Code: string) {
+  if (!/^\d{6}$/.test(Code)) return false
   const Candidate = await HmacCode(Code, Destination)
-  const [Hit] = await db.update(OtpCodes)
-    .set({ UsedAt: sql`now()` })
-    .where(and(eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose), eq(OtpCodes.CodeHash, Candidate),
+  const [Row] = await db.update(OtpCodes)
+    .set({ Attempts: sql`${OtpCodes.Attempts} + 1`, UsedAt: sql`CASE WHEN ${OtpCodes.CodeHash} = ${Candidate} THEN now() END` })
+    .where(and(eq(OtpCodes.TenantId, TenantId), eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose),
       isNull(OtpCodes.UsedAt), gt(OtpCodes.ExpiresAt, sql`now()`), lt(OtpCodes.Attempts, 5)))
-    .returning({ Id: OtpCodes.Id })
-  if (Hit) return true
-  await db.update(OtpCodes)
-    .set({ Attempts: sql`${OtpCodes.Attempts} + 1` })
-    .where(and(eq(OtpCodes.Destination, Destination), eq(OtpCodes.Purpose, Purpose), isNull(OtpCodes.UsedAt)))
-  return false
+    .returning({ UsedAt: OtpCodes.UsedAt })
+  return Boolean(Row?.UsedAt)
 }
 ```
 
-`Destination` is the E.164 phone or the lowercased email; a unique index on `(Destination, Purpose)` keeps one code row, replaced with an upsert on resend.
+`randomInt` (`node:crypto`) is a CSPRNG without modulo bias. One `UPDATE` counts the attempt and consumes the code together: the row lock makes parallel guesses queue and re-check `Attempts < 5`, so 100 parallel guesses get at most 5 evaluations. `Destination` is the E.164 phone or the lowercased email; a unique index on `(TenantId, Destination, Purpose)` keeps one code row per tenant, replaced with an upsert on resend (which resets `Attempts`).
 
 ## Verify
 

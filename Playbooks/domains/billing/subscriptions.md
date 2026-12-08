@@ -16,15 +16,16 @@
 
 ### Minimum — always, never cut
 
-- `Subscriptions` carries `TenantId`, `PlanId`, `Status`, `CurrentPeriodStart`, `CurrentPeriodEnd`, `CancelAtPeriodEnd boolean`. Every query filters by tenant (`backend/data/multi-tenancy.md`).
+- `Subscriptions` carries `TenantId`, `PlanId`, `Status`, `CurrentPeriodStart`, `CurrentPeriodEnd`, `CancelAtPeriodEnd boolean`, `Version integer` (bumped by every change, the guard of `domains/saas/billing-portal.md` quotes); with versioned plans also `PlanVersionId`, `PendingPlanVersionId` (a downgrade or change waiting for period end) and `PriceLockedUntil` (`domains/saas/plan-region-migration.md`). Every query filters by tenant (`backend/data/multi-tenancy.md`).
 - Plan price is copied onto the subscription (`PriceMinor`, `Currency`) at subscribe time; changing the plan later never changes existing subscriptions silently.
 - Status changes only through one function that checks the allowed transition and writes it with `UPDATE … WHERE "Status" = $from RETURNING`, never read-then-write.
 - Unique index `Invoices (SubscriptionId, PeriodStart)` where the invoice is a subscription invoice. This is the guard, not an `if`.
-- A tenant has at most one live subscription per plan: partial unique index on `(TenantId, PlanId) WHERE "Status" IN ('trialing','active','past_due')`.
+- A tenant has at most one live subscription per plan: partial unique index on `(TenantId, PlanId) WHERE "Status" IN ('trialing','active','past_due','suspended')`, the same set the reactivation path can bring back.
+- Subscribe loads the plan by id from the plans the caller may buy (active, not archived); an unknown or foreign plan id → `404 PLAN_NOT_FOUND`.
 
 ### Standard — adds
 
-- Default statuses: `trialing → active → past_due → suspended → canceled`, plus `active → canceled` at period end. Anything else is rejected.
+- Default statuses: `trialing → active → past_due → suspended → canceled`, plus `active → canceled` at period end, and `trialing → expired → active` for a trial that ended unpaid (`domains/saas/trials.md`). Anything else is rejected.
 - Cancel sets `CancelAtPeriodEnd = true`; access continues to `CurrentPeriodEnd`; the billing run flips it to `canceled` instead of renewing. Immediate cancel is a separate, explicit action.
 - Billing run lists due ids in batches, then each per-subscription transaction re-selects its row with `FOR UPDATE SKIP LOCKED`, re-checks status and due time, and reads `CancelAtPeriodEnd` only after the lock; one transaction per subscription so one failure does not roll back the rest (`backend/reliability/background-jobs.md`).
 - Period end is computed from the previous `CurrentPeriodEnd`, never from `now()`, so a late run does not shift the cycle. Month math clamps the day (Jan 31 + 1 month = Feb 28/29) and keeps an `AnchorDay` so March goes back to 31.
@@ -34,7 +35,7 @@
 ### Advanced — adds
 
 - Run is sharded by `Id` hash across workers; a Postgres advisory lock per shard prevents two runs overlapping.
-- Price changes are versioned (`PlanPrices` with `EffectiveFrom`); the invoice records the price version it used.
+- Price changes are versioned: `PlanPrices (TenantId, PlanId, Currency, PriceMinor, EffectiveFrom)` unique `(TenantId, PlanId, Currency, EffectiveFrom)` (`domains/billing/multi-currency-billing.md`); the invoice records the price version it used.
 
 ## Edge cases
 
@@ -45,10 +46,11 @@
 | Cairo midnight: `CurrentPeriodEnd` stored as `timestamptz` UTC | "Due today" is computed in `Africa/Cairo`, so a 23:30 Cairo renewal is not billed a day early or late |
 | Customer cancels one second before renewal | Renewal row locked; the cancel flag is read after the lock, so the run sees it and does not bill |
 | Cancel then resubscribe the same plan before period end | Clears `CancelAtPeriodEnd` on the live row; no second subscription (partial unique index) |
+| Customer posts another tenant's private plan id, or an archived one | `404 PLAN_NOT_FOUND`; no subscription row |
 | Plan archived while subscribers exist | Existing subscriptions keep renewing at their stored price; new subscribes are refused |
 | Old subscriptions without `AnchorDay` | Migration backfills it from `CurrentPeriodStart`; the run never crashes on null |
 | Data at 100×: 500k subscriptions due in one night | Batches of a few hundred with `SKIP LOCKED` on index `(Status, NextBillingAt)`; run is resumable, memory flat |
-| Twice / parallel: two workers (or a rerun) hit the same period | The second insert fails on the unique `(SubscriptionId, PeriodStart)`; it logs and moves on, no second invoice, no second charge |
+| Twice / parallel: two workers (or a rerun) hit the same period | The second insert fails on the unique `(TenantId, SubscriptionId, PeriodStart)`; it logs and moves on, no second invoice, no second charge |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -60,7 +62,7 @@ export const Invoices = pgTable("Invoices", {
   PeriodStart: timestamp("PeriodStart", { withTimezone: true }),
   TotalMinor: bigint("TotalMinor", { mode: "bigint" }).notNull(),
 }, (T) => [
-  uniqueIndex("InvoicesSubscriptionPeriod").on(T.SubscriptionId, T.PeriodStart).where(sql`${T.SubscriptionId} IS NOT NULL`),
+  uniqueIndex("InvoicesSubscriptionPeriod").on(T.TenantId, T.SubscriptionId, T.PeriodStart).where(sql`${T.SubscriptionId} IS NOT NULL`),
 ])
 
 export async function BillDue(Db: TDb, Now: Date) {

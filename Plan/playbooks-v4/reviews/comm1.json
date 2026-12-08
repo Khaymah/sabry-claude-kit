@@ -1,0 +1,129 @@
+{
+ "changed": [
+  "domains/commerce/catalog-categories-attributes.md",
+  "domains/commerce/product-search-facets.md",
+  "domains/commerce/channel-inventory-sync.md",
+  "domains/commerce/pre-orders-backorders.md",
+  "domains/commerce/bundles-kits.md",
+  "domains/commerce/flash-sales.md",
+  "domains/commerce/checkout-tax-shipping-totals.md",
+  "domains/commerce/guest-checkout.md",
+  "domains/commerce/split-shipments-fulfilment.md",
+  "domains/commerce/order-invoices.md",
+  "domains/commerce/customer-accounts.md",
+  "domains/commerce/store-credit.md",
+  "domains/commerce/subscription-boxes.md",
+  "domains/commerce/multi-store-multi-currency.md",
+  "domains/commerce/product-feeds-seo.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/commerce/order-invoices.md",
+   "was": "invoice copied full OrderLines.Quantity and the order totals, so units cancelled before issue (refused COD parcel, unshipped cancel) were billed; InvoiceAt setting ignored by the example",
+   "now": "bills Quantity - CancelledQuantity per line, discount share floored, VAT recomputed with the checkout Vat helper, header totals from the billed lines + stored shipping VAT; InvoiceAt parameter, COD issuable only from Delivered; new edge row; ran on PG (3 parallel calls -> 1 invoice, totals 564.30 = order)"
+  },
+  {
+   "file": "domains/commerce/channel-inventory-sync.md",
+   "was": "raw sql compared SyncLeaseUntil with a JS Date (postgres driver throws); pushed qty summed warehouses before flooring, so one over-reserved warehouse hid another's stock; NeedsAttention looked like an order status",
+   "now": "toISOString()::timestamptz; per-warehouse GREATEST(0, ...) before the sum (ran: 6+0-2=4 instead of 2); ChannelOrders import status named; StockLevels.ProductId = variant id stated"
+  },
+  {
+   "file": "domains/commerce/catalog-categories-attributes.md",
+   "was": "option merge = one UPDATE OptionId from->to, which violates the unique key for multi-enum products carrying both (reproduced on PG)",
+   "now": "delete the from-rows of products that already have to, then UPDATE, then deactivate; new edge row"
+  },
+  {
+   "file": "domains/commerce/pre-orders-backorders.md",
+   "was": "JS Date in raw sql window check; cancel only from Waiting although the edge row cancels allocated units; cancel could deadlock with AllocateIncoming (opposite lock order); twice row claimed the stock-row lock serialises receipts in different warehouses",
+   "now": "timestamptz param; cancel from Waiting or Allocated with the stock row locked first; twice row explains backorder row locks; note that Reserved includes allocated backorders"
+  },
+  {
+   "file": "domains/commerce/flash-sales.md",
+   "was": "JS Date in raw sql (two places); BuyerKey = customer id for members but the edge row/verify expect the same key across accounts and guest checkouts with one phone",
+   "now": "timestamptz params; BuyerKey always UUIDv5(tenant + NormalizePhone(phone)); ran 300 parallel claims on cap 100 -> exactly 100 units, per-buyer limit, overlap -> 23P01"
+  },
+  {
+   "file": "domains/commerce/subscription-boxes.md",
+   "was": "advance was NextShipDate + IntervalDays only (NULL for monthly plans, anchor-31 row not produced); missed cycles were not recorded Skipped(Missed) as the rule says",
+   "now": "CASE weekly/monthly anchor-day math in SQL (ran: Jan31->Feb28->Mar31->Apr30), OldestShippable parameter records Skipped with Reason Missed/Customer; parallel runs -> one cycle each"
+  },
+  {
+   "file": "domains/commerce/bundles-kits.md",
+   "was": "example only did exclusive VAT; inclusive edge row not produced and had no numbers",
+   "now": "AllocateBundleAmount(Amount, Components, PricesIncludeVat) using vat-egypt VatInclusive; inclusive row 300/200 -> VAT 36.84 not 61.40; 1,000.00 split 525/225/250 recomputed"
+  },
+  {
+   "file": "domains/commerce/split-shipments-fulfilment.md",
+   "was": "unshipped-unit cancellation sent to order-editing, which refuses after Processing; COD split row had no numbers",
+   "now": "cancellation lowers CodAmountMinor or writes a refund row itself; COD row 636.00 + 424.00 = 1,060.00 (ran CreateShipment on PG)"
+  },
+  {
+   "file": "domains/commerce/customer-accounts.md",
+   "was": "JS Date in raw sql CASE for CodBlockedAt",
+   "now": "toISOString()::timestamptz; ran threshold 2"
+  },
+  {
+   "file": "domains/commerce/checkout-tax-shipping-totals.md",
+   "was": "another tenant's coupon or zone 'treated as not found, total recomputed without it' (no zone = no shipping)",
+   "now": "404 COUPON_NOT_FOUND (coupons.md) / 409 SHIPPING_UNAVAILABLE (shipping.md); Vat exported for order-invoices; 564.30 and 12.28 rows recomputed by running ComputeTotals"
+  },
+  {
+   "file": "domains/commerce/product-feeds-seo.md",
+   "was": "second currency-exponent table; price 0 and imageless variants not excluded although rule/edge row say so; title slice could split an emoji",
+   "now": "CURRENCY_EXPONENT from money.md; PriceMinor > 0 and image EXISTS filters; code-point cut with control chars stripped; store price list note"
+  },
+  {
+   "file": "domains/commerce/product-search-facets.md",
+   "was": "twice row promised single-flight cache at Standard, which the example has no cache for",
+   "now": "Standard: 500 read-only queries; Advanced: single-flight (facet query ran on PG with disjunctive counts verified)"
+  },
+  {
+   "file": "domains/commerce/guest-checkout.md",
+   "was": "100x row named index (TenantId, Phone) missing from the table; order-number regex broke past 999,999",
+   "now": "index in the example; \\d{6,9}"
+  },
+  {
+   "file": "domains/commerce/store-credit.md",
+   "was": "attacker row used a wallet id the spend route never takes",
+   "now": "spend uses session CustomerId; foreign wallet id on balance routes -> 404"
+  },
+  {
+   "file": "domains/commerce/multi-store-multi-currency.md",
+   "was": "second host-resolution table beside white-label TenantDomains; trailing dot not stripped",
+   "now": "defers to TenantDomains (StoreId on that row) when present, negative cache, trailing dot stripped"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 private port 55437 + bun + drizzle-orm 0.45 + postgres 3.4/4.2 driver in rv4-comm1/tc",
+  "catalog: SetProductAttributes (version guard, ancestor inheritance, error Details), partial unique primary, merge duplicate repro",
+  "facets: CategoryFacets disjunctive counts with drafts and unknown ids",
+  "channel: MarkChannelsDirty + PushDirtyStock (lease with 2 parallel pushers, per-warehouse floor)",
+  "pre-orders: TakeBackorderUnits 60 parallel on cap 100, AllocateIncoming 60 units over 40 orders",
+  "bundles: AllocateBundleAmount exclusive and inclusive",
+  "flash: ClaimFlashUnits 300 parallel, per-buyer limit, window, exclusion constraint 23P01",
+  "checkout: ComputeTotals rows 564.30, 12.28, clamped coupon",
+  "split: CreateShipment two parcels + over-ship",
+  "invoices: IssueOrderInvoice 3 parallel, partial cancel",
+  "customer: RecordCodRefusal",
+  "store-credit: SpendStoreCredit 2 parallel",
+  "subscriptions: GenerateDueCycles parallel runs, monthly anchor, missed and skipped",
+  "feeds: FormatMajor and title cut",
+  "confirmed: JS Date in raw drizzle sql template throws with postgres driver",
+  "not run: FeedRows query, ResolveStore/PriceLinesForStore, FindGuestOrder/ClaimGuestOrders, ExplodeBundleLine (straight selects/inserts)"
+ ],
+ "outside": [
+  "domains/commerce/order-state-machine.md: add Pending -> Processing for confirmed COD (followup comm1/comm2, still open); split-shipments and order-invoices depend on it",
+  "domains/inventory/reservations.md: state once that StockLevels.ProductId holds the variant id, and that Reserved also includes Backorders.AllocatedQuantity (pre-orders) for any job that recomputes Reserved",
+  "domains/commerce/order-editing.md: say cancellation of unshipped units after Processing is split-shipments-fulfilment.md, not an edit",
+  "domains/saas/white-label.md: TenantDomains could carry a nullable StoreId so multi-store does not need its own host table",
+  "cart-checkout.md / order-state-machine.md Orders schema: list ShippingTaxMinor (stored by checkout totals, read by order-invoices)",
+  "No playbook defines a product image table (product-feeds-seo uses ProductImages as a placeholder)"
+ ],
+ "owner": [
+  "Accountant: tax point for prepaid pre-orders and COD invoices (InvoiceAt), VAT on shipping and COD fees, VAT on gift card sale vs redemption, VAT on promotional store credit, length/format of B2B tax registration numbers",
+  "Accountant: on a refused second COD parcel, the shipping share not collected — write off or charge; invoice bills shipping as charged",
+  "Lawyer: whether refund store credit may expire; notice period before a subscription price change; consumer-protection wording for late pre-orders and cancel-with-refund",
+  "Owner: per-customer flash-sale limit keyed on phone (also for logged-in customers) — confirm"
+ ],
+ "routes": []
+}

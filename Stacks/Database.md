@@ -53,7 +53,7 @@ Keys are namespaced PascalCase: `Smtp.Host`, `Payments.Paymob.ApiKey`, `Orders.M
 3. **Reads come from memory.** One cache per process: load all settings at boot, refresh on change through Postgres `LISTEN/NOTIFY` (or Redis pub/sub when there is Redis), with a 60-second TTL as a safety net. A request never queries the table.
 4. **Secrets:** AES-256-GCM, a random 12-byte IV per value, stored as `base64(iv | authTag | ciphertext)` in `SecretValue`, with `KeyVersion`. Key rotation: add the new key, re-encrypt in a job, bump `KeyVersion`. Losing `SETTINGS_ENCRYPTION_KEY` means re-entering the secrets: keep it in the server's secret store and in the owner's password manager.
 5. **Secrets are write-only.** The API never returns them: it returns `IsSet: true` and at most the last four characters. Never log a setting's value; log the key and who changed it.
-6. **Writes:** validate with the registry schema, update inside a transaction together with the history row, then `NOTIFY` so every instance reloads. Only users with the key's permission can write it.
+6. **Writes:** validate with the registry schema, update inside a transaction together with the history row and `SELECT pg_notify('system_settings', Key)` (channel `system_settings`, payload the key, never the value), so every instance reloads after commit. An admin edit is conditional on the `UpdatedAt` it loaded (no `Version` column): no row → `409 EDIT_CONFLICT` (`Playbooks/backend/data/system-settings-table.md`). Only users with the key's permission can write it.
 7. **Per environment:** each environment has its own database, so its own settings. A copy of production into staging scrubs the secrets.
 8. **The browser never reads settings directly.** A frontend gets the public subset through an API endpoint; build-time public variables are only for values that truly cannot wait for the API.
 9. **Tests:** encryption round trip, an unknown key rejected, a missing required secret failing boot, a change reaching a second instance through `NOTIFY`.
@@ -95,7 +95,7 @@ export function Decrypt(Stored: string, Key: Buffer): string {
 }
 ```
 
-`GetSetting("Orders.MaxItemsPerOrder")` returns the typed value from the cache; `SetSetting(Key, Value, UserId)` validates, encrypts when secret, writes setting and history in one transaction, then `NOTIFY "SystemSettings"`.
+`GetSetting("Orders.MaxItemsPerOrder")` returns the typed value from the cache; `SetSetting(Key, Value, UserId)` validates, encrypts when secret, writes setting, history and `pg_notify('system_settings', Key)` in one transaction.
 
 ---
 
@@ -117,7 +117,7 @@ export function Decrypt(Stored: string, Key: Buffer): string {
 - Composite order: equality columns first, then the range or sort column (`("TenantId", "Status", "CreatedAt" DESC)`).
 - Partial indexes for the common filter (`WHERE "IsDeleted" = false`); `INCLUDE` columns for hot read paths that can be index-only.
 - Prove an index with `EXPLAIN (ANALYZE, BUFFERS)` on realistic data; find slow queries with `pg_stat_statements`; drop indexes whose `idx_scan` stays 0 in `pg_stat_user_indexes`.
-- In production: `CREATE INDEX CONCURRENTLY` (outside a transaction).
+- In production: `CREATE INDEX CONCURRENTLY` in a separate post-migrate script, never a migration file (`drizzle-kit migrate` runs all pending files in one transaction, where it fails); the script then checks `pg_index.indisvalid` and rebuilds an `INVALID` leftover (`Playbooks/backend/data/migrations.md`).
 
 ## 4. Queries
 

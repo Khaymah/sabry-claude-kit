@@ -1,0 +1,282 @@
+{
+ "files": [
+  {
+   "path": "domains/egypt/tax-registration-validation.md",
+   "lines": 104,
+   "keywords": [
+    "egyptian tax registration number",
+    "tax card number",
+    "receiver tax id e-invoice",
+    "validate tax number",
+    "رقم التسجيل الضريبي",
+    "البطاقه الضريبيه",
+    "الرقم الضريبي غلط",
+    "foreign buyer vat id",
+    "receiver type b p f",
+    "رقم ضريبي 9 ارقام"
+   ],
+   "situation": "Validate an Egyptian tax registration number on customers, suppliers or e-invoice receivers, individuals and foreign buyers without one"
+  },
+  {
+   "path": "domains/egypt/commercial-register.md",
+   "lines": 109,
+   "keywords": [
+    "commercial register",
+    "سجل تجاري",
+    "رقم السجل التجاري",
+    "مستخرج سجل تجاري",
+    "السجل منتهي",
+    "commercial register expiry",
+    "register extract age",
+    "register office number",
+    "legal form vendor documents"
+   ],
+   "situation": "Collect a company's commercial register (number, office, extract date, expiry) and suspend when it expires"
+  },
+  {
+   "path": "domains/egypt/holidays-ramadan-hours.md",
+   "lines": 112,
+   "keywords": [
+    "ramadan opening hours",
+    "مواعيد رمضان",
+    "iftar closing time",
+    "suhoor overnight hours",
+    "eid eve short hours",
+    "وقفه العيد",
+    "open now badge",
+    "branch special hours",
+    "مفتوح دلوقتي",
+    "business date after midnight"
+   ],
+   "situation": "Branch opening hours for Ramadan (iftar break, open until suhoor), Eid and holiday closures, \"open now\" and orders after midnight"
+  },
+  {
+   "path": "domains/egypt/arabic-name-matching.md",
+   "lines": 106,
+   "keywords": [
+    "arabic name matching",
+    "fuzzy name match",
+    "عبد الرحمن عبدالرحمن",
+    "الاسم مش مطابق",
+    "payee name check",
+    "sender name matching transfer",
+    "name similarity score",
+    "transliteration mohamed",
+    "screening name hit",
+    "name on id vs typed"
+   ],
+   "situation": "Match Arabic person names across sources (عبد الرحمن vs عبدالرحمن, short vs full name, bank sender name, payee check) without auto-merging"
+  },
+  {
+   "path": "domains/egypt/hijri-dates.md",
+   "lines": 107,
+   "keywords": [
+    "hijri date",
+    "التاريخ الهجري",
+    "umm al-qura",
+    "islamic-umalqura",
+    "convert hijri to gregorian",
+    "هجري ميلادي",
+    "ramadan start date",
+    "hijri expiry iqama",
+    "hijri off by one day"
+   ],
+   "situation": "Show or accept Hijri dates, convert Hijri to Gregorian, Ramadan and Eid dates that differ by a day"
+  },
+  {
+   "path": "domains/egypt/amount-in-words-arabic.md",
+   "lines": 138,
+   "keywords": [
+    "amount in words arabic",
+    "تفقيط",
+    "المبلغ بالحروف",
+    "فقط لا غير",
+    "tafqeet",
+    "number to arabic words",
+    "piasters in words",
+    "قروش بالحروف",
+    "cheque amount words",
+    "halalas fils in words"
+   ],
+   "situation": "Write invoice, cheque or contract amounts in Arabic words with piasters (فقط ... لا غير), correct number agreement, SAR/AED/KWD"
+  },
+  {
+   "path": "domains/egypt/bank-accounts-iban.md",
+   "lines": 115,
+   "keywords": [
+    "iban validation",
+    "رقم الايبان",
+    "egyptian iban",
+    "iban checksum mod 97",
+    "bank code from iban",
+    "swift bic",
+    "bank account details change",
+    "الايبان غلط",
+    "saudi iban uae iban",
+    "mask iban"
+   ],
+   "situation": "Collect and validate bank accounts as IBANs (Egypt and Gulf), bank from IBAN, SWIFT, masking, approving account changes"
+  },
+  {
+   "path": "domains/egypt/mobile-wallet-numbers.md",
+   "lines": 104,
+   "keywords": [
+    "mobile wallet payout",
+    "رقم المحفظه",
+    "vodafone cash payout",
+    "instapay address",
+    "ipa instapay",
+    "wallet disbursement",
+    "فودافون كاش",
+    "orange cash etisalat cash",
+    "wallet limit exceeded"
+   ],
+   "situation": "Pay out or refund to Vodafone Cash and other wallets or an InstaPay address, wallet number validation, limits and failures"
+  },
+  {
+   "path": "domains/egypt/arabic-pdf-printing.md",
+   "lines": 88,
+   "keywords": [
+    "arabic pdf numbers reversed",
+    "الارقام بتتقلب",
+    "negative amount rtl",
+    "bidi isolate pdf",
+    "phone reversed in arabic",
+    "bdi ltr",
+    "arabic pdf form filling",
+    "pdftotext arabic test",
+    "cheque printing overlay",
+    "missing glyph boxes arabic"
+   ],
+   "situation": "Arabic PDF or printout shows numbers, minus signs or phones reversed, broken letters in filled forms, testing PDF text"
+  },
+  {
+   "path": "domains/egypt/arabic-sms-length.md",
+   "lines": 102,
+   "keywords": [
+    "arabic sms length",
+    "sms segments arabic",
+    "ucs-2 70 characters",
+    "الرساله اتحسبت 3",
+    "sms template budget",
+    "name too long sms",
+    "arabic comma unicode sms",
+    "sms cost arabic",
+    "عدد حروف الرساله"
+   ],
+   "situation": "Arabic SMS costing two or three segments, keeping templates inside one segment, long customer names, Arabic punctuation turning SMS into Unicode"
+  },
+  {
+   "path": "domains/egypt/weekend-business-days.md",
+   "lines": 107,
+   "keywords": [
+    "banking days",
+    "settlement date t+2",
+    "value date",
+    "bank cut-off time",
+    "bank holiday egypt",
+    "payout on friday",
+    "uae weekend saturday sunday",
+    "modified following",
+    "الفلوس مانزلتش",
+    "ايام عمل البنوك"
+   ],
+   "situation": "When money arrives: banking days, gateway settlement T+N, bank cut-off, payouts falling on weekends or bank holidays, Gulf weekends"
+  },
+  {
+   "path": "domains/mena/saudi-zatca-e-invoicing.md",
+   "lines": 109,
+   "keywords": [
+    "zatca",
+    "fatoora",
+    "saudi e-invoicing",
+    "zatca phase 2",
+    "clearance reporting api",
+    "zatca qr code tlv",
+    "csid onboarding otp",
+    "invoice counter icv pih",
+    "الفوتره الالكترونيه السعوديه",
+    "هيئه الزكاه"
+   ],
+   "situation": "Integrate with ZATCA Fatoora: onboarding, clearance of B2B invoices, reporting simplified invoices in 24 hours, QR, hash chain"
+  },
+  {
+   "path": "domains/mena/saudi-vat.md",
+   "lines": 107,
+   "keywords": [
+    "saudi vat",
+    "ضريبه القيمه المضافه السعوديه",
+    "vat 15 percent",
+    "simplified tax invoice",
+    "saudi vat number 15 digits",
+    "zero rated exempt saudi",
+    "tax category s z e o",
+    "sar halalas vat"
+   ],
+   "situation": "Saudi 15% VAT on invoices: tax vs simplified invoice, inclusive prices, zero-rated and exempt lines, VAT number, foreign currency"
+  },
+  {
+   "path": "domains/mena/uae-vat.md",
+   "lines": 108,
+   "keywords": [
+    "uae vat",
+    "vat 5 percent uae",
+    "trn 15 digits",
+    "tax registration number uae",
+    "simplified tax invoice uae",
+    "reverse charge",
+    "designated zone",
+    "uae e-invoicing asp",
+    "ضريبه الامارات",
+    "fta tax invoice"
+   ],
+   "situation": "UAE 5% VAT invoices: TRN, full vs simplified tax invoice, VAT in AED for foreign currency, reverse charge, coming e-invoicing via ASP"
+  },
+  {
+   "path": "domains/mena/gulf-phone-id-formats.md",
+   "lines": 121,
+   "keywords": [
+    "saudi phone number",
+    "uae phone number",
+    "+966 +971",
+    "gulf mobile validation",
+    "iqama number",
+    "emirates id 784",
+    "kuwait civil id",
+    "qatar qid",
+    "bahrain cpr",
+    "الرقم السعودي مش بيتقبل"
+   ],
+   "situation": "Gulf customers' phone numbers (Saudi, UAE, Kuwait, Qatar, Bahrain, Oman) and national ID or iqama formats"
+  },
+  {
+   "path": "domains/mena/multi-country-localisation.md",
+   "lines": 100,
+   "keywords": [
+    "multi country",
+    "expand to saudi",
+    "gulf expansion",
+    "kwd 3 decimals",
+    "ar-sa ar-ae digits",
+    "country settings tax currency",
+    "legal entity per country",
+    "وسع للسعوديه",
+    "فرع في دبي",
+    "multi currency entities"
+   ],
+   "situation": "Opening the product in Saudi, UAE or other Gulf countries: currency decimals, tax per entity, digits per country, zones, weekends, addresses"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian tax registration length (9 digits) is from third-party guides; the ETA SDK pages checked do not state a length, so it is one constant to confirm.",
+  "No official format or check digit found for Egyptian commercial register numbers; only a 1-12 digit cap is enforced. Saudi CR reform (unified 7xxxxxxxxx numbers, no renewal) noted as unconfirmed.",
+  "Gulf ID rules enforce length/prefix only: Emirates ID '784' prefix commonly seen but not confirmed by the authority (warn only); Oman civil number length not confirmed; no check digits enforced anywhere.",
+  "InstaPay IPA allowed characters not published; loose rule used. Wallet limits/fees left as dated rows.",
+  "ZATCA: the phase-1 QR sample string and the initial PIH value are recalled values that the tested encoder reproduces; the rule that rejected cleared documents stay in the ICV/PIH chain and the duplicate-resubmission response need confirming with the ZATCA SDK. Later wave dates conflict between sources and are left to tenant settings.",
+  "UAE e-invoicing phase dates come from MoF/KPMG summaries of Ministerial Decisions 243/244 of 2025; Bahrain 10%, Oman 5%, no VAT in Kuwait and Qatar are stated as rows to confirm.",
+  "amount-in-words uses the commercial convention 'الف وواحد جنيه' for 1/2 after hundreds/thousands; classical alternatives differ.",
+  "weekend-business-days overlaps backend/data/working-days-holidays-calendar.md, so it was narrowed to banking/settlement days, cut-offs, roll rules and cross-country weekends; arabic-pdf-printing narrowed to bidi/glyph traps on top of backend/files/pdf-generation.md; arabic-sms-length narrowed to budgeting on top of messaging/sms.md CountSegments.",
+  "Bank-accounts-iban relies on ValidIban from domains/hr/payroll-bank-files.md whose length table lacks QA, BH, OM (noted as a reviewed addition); multi-country relies on CURRENCY_EXPONENT in backend/data/money.md which lacks QAR."
+ ]
+}

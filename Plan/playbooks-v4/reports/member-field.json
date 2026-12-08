@@ -1,0 +1,334 @@
+{
+ "files": [
+  {
+   "path": "domains/memberships/plans-freezes.md",
+   "lines": 125,
+   "keywords": [
+    "gym membership",
+    "membership plan",
+    "freeze membership",
+    "membership freeze",
+    "upgrade plan",
+    "اشتراك جيم",
+    "تجميد الاشتراك",
+    "جمد اشتراكي",
+    "باقه شهريه",
+    "اشتراك 3 شهور",
+    "ترقيه الاشتراك"
+   ],
+   "situation": "Gym or club memberships with start and end dates, freezing for travel or injury, freeze limits, early return from a freeze, upgrading mid-term"
+  },
+  {
+   "path": "domains/memberships/access-check-in.md",
+   "lines": 120,
+   "keywords": [
+    "check-in",
+    "turnstile",
+    "rfid card",
+    "member qr",
+    "anti-passback",
+    "gym access",
+    "fingerprint gate",
+    "دخول الجيم",
+    "البوابه",
+    "الكارت مش بيفتح",
+    "تسجيل حضور",
+    "بصمه الدخول"
+   ],
+   "situation": "Members entering through a turnstile, card, QR, fingerprint or reception; expired or frozen members, passing the card back, gate working offline"
+  },
+  {
+   "path": "domains/memberships/session-credit-packages.md",
+   "lines": 115,
+   "keywords": [
+    "session pack",
+    "prepaid sessions",
+    "credits",
+    "pack expiry",
+    "buy 10 get 2",
+    "باقه حصص",
+    "كارنيه زيارات",
+    "رصيد الحصص",
+    "10 جلسات",
+    "الرصيد نقص مرتين"
+   ],
+   "situation": "Prepaid packs of sessions or visits, which pack is used first, expiry, refunding a credit for a cancelled session, unused-part refunds"
+  },
+  {
+   "path": "domains/memberships/class-bookings.md",
+   "lines": 116,
+   "keywords": [
+    "class booking",
+    "group classes",
+    "waitlist",
+    "no-show penalty",
+    "class capacity",
+    "late cancellation",
+    "حجز كلاس",
+    "الكلاس اتملي",
+    "قائمه انتظار",
+    "كلاسات جماعيه"
+   ],
+   "situation": "Gym or studio group classes with limited spots, booking windows, waitlist, late cancellation and no-show penalties, attendance, cancelled classes"
+  },
+  {
+   "path": "domains/memberships/training-packages-sessions.md",
+   "lines": 107,
+   "keywords": [
+    "personal training",
+    "pt package",
+    "trainer sessions",
+    "trainer pay",
+    "session completion",
+    "برايفت",
+    "كوتش خاص",
+    "حصص المدرب",
+    "باقه برايفت",
+    "حصص مااتعملتش"
+   ],
+   "situation": "Personal-training packages with one trainer, booking and confirming sessions, trainer paid per delivered session, trainer leaving mid-package"
+  },
+  {
+   "path": "domains/memberships/salon-services-commissions.md",
+   "lines": 127,
+   "keywords": [
+    "salon",
+    "barber",
+    "spa",
+    "staff commission",
+    "service commission",
+    "tips",
+    "كوافير",
+    "صالون",
+    "عموله الاسطي",
+    "عموله الموظف",
+    "بقشيش"
+   ],
+   "situation": "Salon or spa visits with several services by different staff, commission per service, discounts split across lines, tips, product sales, payouts"
+  },
+  {
+   "path": "domains/memberships/family-memberships.md",
+   "lines": 119,
+   "keywords": [
+    "family membership",
+    "family plan",
+    "spouse",
+    "children age limit",
+    "dependents",
+    "shared pack",
+    "اشتراك عائلي",
+    "عضويه الاسره",
+    "الزوجه والاولاد",
+    "سن الاطفال",
+    "تحويل عضويه"
+   ],
+   "situation": "One subscription for a family: primary plus spouse and children, prices per relation, age limits, adding or removing members mid-term"
+  },
+  {
+   "path": "domains/memberships/renewal-dunning.md",
+   "lines": 119,
+   "keywords": [
+    "membership renewal",
+    "renewal reminder",
+    "grace days",
+    "cash renewal",
+    "deposit",
+    "lapsed members",
+    "تجديد الاشتراك",
+    "تذكير التجديد",
+    "عربون",
+    "الدفع كاش",
+    "انستاباي",
+    "اشتراك منتهي"
+   ],
+   "situation": "Renewals paid in cash or InstaPay at reception, reminders before expiry, grace days, early or late renewal start, deposits and balances"
+  },
+  {
+   "path": "domains/memberships/sports-academies.md",
+   "lines": 99,
+   "keywords": [
+    "sports academy",
+    "kids academy",
+    "monthly fees",
+    "sibling discount",
+    "make-up session",
+    "age groups",
+    "اكاديميه كوره",
+    "اكاديميه سباحه",
+    "تعويض الحصه",
+    "خصم الاخوات",
+    "اشتراك شهري للاطفال"
+   ],
+   "situation": "Kids' football, swimming or martial-arts academies: groups by age and level, monthly fees, sibling discount, make-up sessions, cancellations"
+  },
+  {
+   "path": "domains/memberships/court-rentals.md",
+   "lines": 109,
+   "keywords": [
+    "court booking",
+    "padel",
+    "football pitch",
+    "peak pricing",
+    "split payment",
+    "lights fee",
+    "حجز ملعب",
+    "ملعب بادل",
+    "ملعب خماسي",
+    "تقسيم الحساب",
+    "سعر الساعه"
+   ],
+   "situation": "Renting padel, tennis or football courts by the hour with peak prices, member and guest prices, lights fee, players splitting, fixed weekly bookings"
+  },
+  {
+   "path": "domains/field-service/work-orders-dispatch.md",
+   "lines": 114,
+   "keywords": [
+    "work order",
+    "dispatch",
+    "field technician",
+    "technician app",
+    "on the way",
+    "offline visit",
+    "امر شغل",
+    "صيانه تكييفات",
+    "توزيع الفنيين",
+    "الفني في الطريق",
+    "زياره صيانه"
+   ],
+   "situation": "Field service companies opening work orders from calls, dispatching technicians, the app sending on-the-way and arrived offline, second visits"
+  },
+  {
+   "path": "domains/field-service/technician-scheduling.md",
+   "lines": 117,
+   "keywords": [
+    "technician scheduling",
+    "visit window",
+    "zone capacity",
+    "technician skills",
+    "travel time",
+    "double booked technician",
+    "مواعيد الفنيين",
+    "ميعاد الزياره",
+    "من 9 ل 12",
+    "جدول الفنيين",
+    "مهارات الفني"
+   ],
+   "situation": "Planning technicians' days: customer visit windows, zone capacity, skills and certificates, travel time, leave, urgent jobs, double-booking"
+  },
+  {
+   "path": "domains/field-service/service-contracts-amc.md",
+   "lines": 111,
+   "keywords": [
+    "amc",
+    "maintenance contract",
+    "service contract",
+    "preventive maintenance",
+    "breakdown calls",
+    "parts cap",
+    "عقد صيانه",
+    "عقد صيانه سنوي",
+    "صيانه دوريه",
+    "زيارات وقائيه",
+    "مشمول ولا بفلوس"
+   ],
+   "situation": "Annual maintenance contracts: covered assets, contract types, preventive visits, breakdown-call limits, parts caps, exclusions, renewals"
+  },
+  {
+   "path": "domains/field-service/van-stock-parts.md",
+   "lines": 111,
+   "keywords": [
+    "van stock",
+    "spare parts",
+    "technician custody",
+    "parts consumption",
+    "van count",
+    "defective parts",
+    "عربيه الفني",
+    "عهده قطع الغيار",
+    "قطع غيار",
+    "جرد العربيه",
+    "عهده الفني"
+   ],
+   "situation": "Spare parts carried in technicians' vans: use at the site offline, negative van stock, refills from the store, returns, van counts, custody shortages"
+  },
+  {
+   "path": "domains/field-service/warranty-claims.md",
+   "lines": 114,
+   "keywords": [
+    "warranty coverage",
+    "manufacturer claim",
+    "workmanship warranty",
+    "warranty exclusion",
+    "defective part return",
+    "service centre",
+    "ضمان",
+    "مركز خدمه معتمد",
+    "توكيل",
+    "نفس العطل رجع",
+    "مطالبه ضمان"
+   ],
+   "situation": "Deciding if a call is free under manufacturer or workmanship warranty, exclusions, then claiming labour and parts back from the brand"
+  },
+  {
+   "path": "domains/field-service/service-reports-signature.md",
+   "lines": 118,
+   "keywords": [
+    "service report",
+    "job sheet",
+    "customer signature",
+    "sign on tablet",
+    "refused to sign",
+    "report pdf",
+    "تقرير الزياره",
+    "استماره الصيانه",
+    "توقيع العميل",
+    "العميل رفض يوقع"
+   ],
+   "situation": "The technician's end-of-visit report: work done, parts, photos, customer signature, refusal or absent customer, signing by link, PDF on WhatsApp"
+  },
+  {
+   "path": "domains/field-service/sla-response-times.md",
+   "lines": 101,
+   "keywords": [
+    "sla",
+    "response time",
+    "resolution time",
+    "on-site within 4 hours",
+    "sla penalty",
+    "sla breach",
+    "geofence arrival",
+    "زمن الاستجابه",
+    "غرامه التاخير",
+    "وصول الفني",
+    "مده الاصلاح"
+   ],
+   "situation": "Contracts promising on-site arrival or fix times: when clocks start and stop, GPS-verified arrival, customer-caused pauses, compliance reports, penalties"
+  },
+  {
+   "path": "domains/field-service/repair-shop-intake.md",
+   "lines": 131,
+   "keywords": [
+    "repair shop",
+    "device intake",
+    "phone repair",
+    "laptop repair",
+    "claim code",
+    "screen passcode",
+    "uncollected device",
+    "صيانه موبايلات",
+    "ايصال استلام",
+    "استلام جهاز",
+    "باسورد الموبايل",
+    "الجهاز متساب"
+   ],
+   "situation": "Walk-in phone, laptop or appliance repair: receiving the device, accessories and photos, lock code, diagnosis fee, estimate approval, pickup, uncollected devices"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "drizzle-orm 0.44+ wraps driver errors in DrizzleQueryError, so SQLSTATE is on err.cause.code; existing kit playbooks that read (err as {code}).code never match a constraint violation (my files use a PgCode helper checking cause first) - worth a kit-wide fix.",
+  "postgres-js throws ERR_INVALID_ARG_TYPE for a Date inside a raw sql template; existing examples that interpolate Date into sql`` should pass At.toISOString() with ::timestamptz.",
+  "Legal values left as dated config for the owner's lawyer: consumer warranty and repair periods, abandonment period for uncollected devices, custody deduction caps for technicians, sporting-club bylaws for family members.",
+  "Default numbers (90-day workmanship warranty, 100 EGP diagnosis fee, 150 m/100 m geofence, 10% SLA penalty cap, 30-day storage grace) are market-typical defaults, not verified market data."
+ ]
+}

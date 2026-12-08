@@ -1,0 +1,110 @@
+{
+ "changed": [
+  "domains/automotive/workshop-job-cards.md",
+  "domains/automotive/vehicle-history.md",
+  "domains/automotive/car-sales-installments.md",
+  "domains/automotive/parts-compatibility.md",
+  "domains/automotive/insurance-repair-claims.md",
+  "domains/automotive/service-reminders-mileage.md",
+  "domains/insurance/policies-quotes.md",
+  "domains/insurance/underwriting-rules.md",
+  "domains/insurance/premium-installments.md",
+  "domains/insurance/claims-workflow.md",
+  "domains/insurance/broker-commissions.md",
+  "domains/insurance/renewals-endorsements.md",
+  "domains/insurance/medical-network-approvals.md",
+  "domains/insurance/motor-claims-surveys.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/automotive/workshop-job-cards.md",
+   "was": "replayed IssueId returned Replayed without comparing; approved-qty guard IssuedQty+Q<=Approved ignored returns",
+   "now": "replay with another line/qty/job -> 422 IDEMPOTENCY_KEY_REUSED; guard nets ReturnedQty"
+  },
+  {
+   "file": "domains/automotive/vehicle-history.md",
+   "was": "retried odometer reading re-enqueued the alert; index without TenantId; Persian digits not mapped; ownerships without TenantId",
+   "now": "insert ... returning, alert only on a new row; (TenantId, VehicleId, EffectiveKm); Persian digits; tenant + partial unique on ownerships"
+  },
+  {
+   "file": "domains/automotive/car-sales-installments.md",
+   "was": "MarkDelivered had no branch filter or licensing precondition; ExpiresAt vs ReservedUntil; double delivery row vague",
+   "now": "branch filter, LicensingStatus in (Done,Waived), one name ReservedUntil, second click 200 no write; consumer-finance licence as a lawyer row"
+  },
+  {
+   "file": "domains/automotive/parts-compatibility.md",
+   "was": "cycle check claimed to use CurrentPart which returned only the last part; keyset by PartId repeated parts with two fitment rows; one-way supersession said old stock unsellable",
+   "now": "CTE returns Path (run on PG16 with a cycle) and 409 SUPERSESSION_CYCLE when Old in Path; selectDistinctOn; correct one-way/two-way meaning; Universal parts skip the fitment check"
+  },
+  {
+   "file": "domains/automotive/service-reminders-mileage.md",
+   "was": "claim matched EstimatedDueDate = day exactly (missed run or moved estimate = never sent), no batch limit, unique keys without TenantId",
+   "now": "7-day look-back window, NOT EXISTS + LIMIT 1000 loop (run on PG16), tenant in both unique keys"
+  },
+  {
+   "file": "domains/automotive/insurance-repair-claims.md",
+   "was": "Decision implied depreciation needs the customer's agreement; version unique without TenantId",
+   "now": "depreciation always on the customer, only excess needs agreement; (TenantId, JobCardId, InsurerId, VersionNo)"
+  },
+  {
+   "file": "domains/insurance/broker-commissions.md",
+   "was": "SyncCommission computed the whole policy target per party (shares ignored); Kind column differed from the shared CommissionEntries ledger",
+   "now": "one call computes the policy target, splits by CommissionShares with remainder on the lead, writes all deltas in one insert (typechecked); ReferenceType like real-estate ledger"
+  },
+  {
+   "file": "domains/insurance/medical-network-approvals.md",
+   "was": "only the category row was locked; an overall annual limit could be overspent",
+   "now": "category + Overall rows locked ORDER BY Category, smaller room granted, both held (typechecked); waiting-period row with real dates"
+  },
+  {
+   "file": "domains/insurance/claims-workflow.md",
+   "was": "payment job retry threw 409 ALREADY_DECIDED; foreign id 409",
+   "now": "retry returns Replayed, missing id 404, other state 409 INVALID_TRANSITION; movement unique (TenantId, ClaimPaymentId, Kind)"
+  },
+  {
+   "file": "domains/insurance/motor-claims-surveys.md",
+   "was": "salvage kept by insured not deducted in code; double approve 409 against state-machines' 200 rule; unknown survey 404 CLAIM_NOT_FOUND",
+   "now": "SalvageKeptMinor deducted with a worked row 339,000.00; second approve 200 no write; SURVEY_NOT_FOUND"
+  },
+  {
+   "file": "domains/insurance/underwriting-rules.md",
+   "was": "Additive loadings could sum below -10,000 bps (negative premium) while the text said impossible; 'in' operator on Inputs; decline override note unreachable",
+   "now": "Additive total floored at -5,000; Object.hasOwn; override of a Declined quote is a separate action needing CanOverrideDecline"
+  },
+  {
+   "file": "domains/insurance/policies-quotes.md",
+   "was": "CHECK on ChargesMinor 'when kept' but example never wrote it; unknown Basis fell back to sum insured",
+   "now": "ChargesMinor written, CHECK unconditional, unknown Basis -> 409 CHARGE_RATE_MISSING; exclusion constraint run on PG16"
+  },
+  {
+   "file": "domains/insurance/premium-installments.md",
+   "was": "payment locks did not take the policy row the cancellation locks; CancelNotBefore source unstated; one index for two jobs",
+   "now": "policy row first then installments; NoticeDays snapshotted with a lawyer-confirmed dated minimum; two partial indexes"
+  },
+  {
+   "file": "domains/insurance/renewals-endorsements.md",
+   "was": "out-of-sequence 409 gave no path forward (followup gap)",
+   "now": "409 carries CurrentEffectiveDate; Standard path: effective on/after the current version plus an underwriter-approved manual adjustment version"
+  }
+ ],
+ "ran": [
+  "PostgreSQL 16 (private port 55471, stopped): supersession recursive CTE with a cycle and Path, reminder claim query (2,500 rows, 2,000 claimed, rerun claims 0), ChargeRates btree_gist exclusion constraint, 366-day leap term, Cairo date->instant (UTC+3 in Sep 2026)",
+  "bun: VIN check digits, schedule clamp and splits (4,850.75 / 3,333.35), pro-rata 148,767 and -595,068, half-away rounding, SplitRepairLine/Invoice, MotorSettlement 9,500/7,400/total loss boundary/339,000, PayerShare 10,800, Evaluate multiplicative 13,200 additive 13,000, labour 675.00, daily km 118 -> 5 Apr 2026, commission share split 499.99=166.64+333.35",
+  "tsc (TypeScript 7.0.2, drizzle-orm 0.45.4, strict) on IssuePart, SyncCommission, HoldBenefit, ExecuteClaimPayment, PartsForVehicle, RecordOdometer against stub tables: clean",
+  "python3 -m unittest hooks/test_playbook_route.py: 15 tests OK"
+ ],
+ "outside": [
+  "backend/api/conditional-requests.md: uses PRECONDITION_FAILED with 412 while backend/workflows/state-machines.md (and these domain files) use 409 PRECONDITION_FAILED for business preconditions; one code name should not carry two statuses (rename the 412 one, e.g. ETAG_MISMATCH, or document both)",
+  "domains/real-estate/broker-commissions.md: CommissionEntries has contract-specific columns (ShareId, ContractId); insurance now writes the same table with PolicyId/SourceType/SourceId. A shared ledger shape (DocumentType, DocumentId) would let both domains share one table"
+ ],
+ "owner": [
+  "Stamp duty, FRA/supervision fees and which charges are refundable on cancellation (accountant)",
+  "VAT on brokerage fees and withholding on commission payouts (accountant)",
+  "Regulatory caps on broker commission rates (lawyer)",
+  "Legal minimum notice before cancelling for non-payment, and whether cancellation is effective at end of grace (lawyer)",
+  "Whether a car dealer's in-house installments need a consumer-finance licence (lawyer)",
+  "Whether a safety recall may ignore marketing opt-outs (lawyer)",
+  "Defaults to confirm: all charges on installment 1; motor settlement order depreciation -> average -> deductible -> unpaid premium; total loss on the gross estimate vs market value; depreciation and co-insurance floored; pro-rata rounded half away from zero"
+ ],
+ "routes": []
+}

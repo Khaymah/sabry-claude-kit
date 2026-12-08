@@ -19,7 +19,8 @@
 - No `*Sync` APIs on request paths (`readFileSync`, `pbkdf2Sync`, `execSync`, `bcrypt.hashSync`); use the async ones. `Bun.password.hash` is async and correct.
 - No nested scans over lists: `A.map(X => B.find(Y => Y.Id === X.Id))` is O(n×m); build `new Map(B.map(Y => [Y.Id, Y]))` once. `includes` inside a loop becomes a `Set`.
 - Input sizes are capped before work starts (body limit, array length in the Zod schema, string `.max()`), so cost per request is bounded.
-- Regexes applied to user input have no nested quantifiers (`(a+)+`, `(.*)*`, `(\w+\s?)*`) and run on length-capped strings.
+- Regexes applied to user input have no nested quantifiers (`(a+)+`, `(.*)*`, `(\w+\s?)*`) and run on length-capped strings. A regex built from user input (`new RegExp(Search)`) is forbidden; escape it or use `includes`.
+- Password hashing (argon2id or bcrypt cost 10–12) is the one CPU-heavy step allowed on a request path, and only behind a per-IP and per-account rate limit, so a login flood cannot pin the CPU.
 
 ### Standard — adds
 
@@ -45,8 +46,9 @@
 | Generating a 200-page PDF on request | Job + "we'll email it" or a progress endpoint |
 | `Array.prototype.sort` on 1M items in a job | Fine in a job; never in a request handler |
 | Deep recursion on user-provided nested JSON | Depth limit in validation |
-| 100×: Many heavy requests at once (PDFs, images) | Job queue concurrency of cores − 1; requests return a job id immediately |
-| Twice / parallel: The same heavy job requested twice | Deduplicated by a job key (e.g. `Report:<Id>:<Date>`), so the work runs once |
+| 100×: Many heavy requests at once (200 PDF requests in a minute on a 4-core server) | Job queue concurrency of cores − 1 (3); requests return a job id in < 50 ms; p95 of other endpoints unchanged |
+| Attacker: 10 KB string of `a`s followed by `!` against a vulnerable pattern | Length capped by the schema first; the pattern passes `regexp/no-super-linear-backtracking`, so matching is linear |
+| Twice / parallel: The same heavy job requested twice | Deduplicated by a unique key on our own row (`Reports (TenantId, Kind, Period) WHERE Status IN ('Queued','Running')`); a pg-boss `singletonKey` alone dedupes only on a queue created with policy `singleton`, `stately`, `short` or `exclusive` |
 
 ## Example — Standard, TypeScript
 
@@ -88,4 +90,4 @@ setInterval(() => {
 
 ## Related
 
-`quality/performance/memory.md` · `backend/reliability/background-jobs.md` · `quality/performance/profiling.md` · `quality/TRAPS.md`
+`quality/performance/memory.md` · `backend/reliability/background-jobs.md` · `quality/performance/slow-query-triage.md` · `quality/TRAPS.md`

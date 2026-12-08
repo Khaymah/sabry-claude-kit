@@ -1,0 +1,272 @@
+{
+ "files": [
+  {
+   "path": "ai/model-selection-routing.md",
+   "lines": 111,
+   "keywords": [
+    "which model",
+    "model routing",
+    "haiku or sonnet or opus",
+    "cheap model first",
+    "escalate to bigger model",
+    "effort level",
+    "model retired",
+    "fallback model",
+    "route per feature",
+    "انهي موديل",
+    "موديل ارخص",
+    "نغير الموديل"
+   ],
+   "situation": "Pick the Claude model and effort per feature, cheap first, escalate once, plan caps, retired model ids"
+  },
+  {
+   "path": "ai/tool-design.md",
+   "lines": 124,
+   "keywords": [
+    "tool definition",
+    "tool schema",
+    "tool description",
+    "strict tool",
+    "model never calls the tool",
+    "invented order id",
+    "tool result too big",
+    "too many tools",
+    "function calling design",
+    "ادوات للذكاء الاصطناعي",
+    "الموديل بيخترع رقم الطلب",
+    "تعريف tool"
+   ],
+   "situation": "Design the tools the AI can call: names, descriptions, strict schemas, ids from lookups, bounded results"
+  },
+  {
+   "path": "ai/multi-agent-orchestration.md",
+   "lines": 113,
+   "keywords": [
+    "multi-agent",
+    "sub-agents",
+    "orchestrator",
+    "lead agent with helpers",
+    "fan out to agents",
+    "parallel agents",
+    "agents talking to each other",
+    "agent team",
+    "كذا agent",
+    "وكلاء ذكاء اصطناعي",
+    "نقسم الشغل على agents"
+   ],
+   "situation": "Split one AI job across several agents: code-owned fan-out, read-only children, shared budget, partial results"
+  },
+  {
+   "path": "ai/conversation-memory.md",
+   "lines": 113,
+   "keywords": [
+    "long-term memory",
+    "remember my preferences",
+    "memory across conversations",
+    "memory tool",
+    "forget what i told you",
+    "assistant memory",
+    "memory poisoning",
+    "يفتكر تفضيلاتي",
+    "البوت يفتكر",
+    "انسى اللي قلتهولك",
+    "ذاكره البوت"
+   ],
+   "situation": "The assistant should remember a user's preferences across conversations, safely and deletably"
+  },
+  {
+   "path": "ai/context-window-management.md",
+   "lines": 111,
+   "keywords": [
+    "context window",
+    "prompt is too long",
+    "chat history too long",
+    "summarise old messages",
+    "token budget per request",
+    "compaction",
+    "context editing",
+    "long agent run context",
+    "trim history",
+    "الشات بقى بطيء وغالي",
+    "البوت نسي اول الكلام",
+    "التاريخ طويل"
+   ],
+   "situation": "Long chats or agent runs: what history to send, running summaries, token budgets, never truncating silently"
+  },
+  {
+   "path": "ai/hybrid-search-rerank.md",
+   "lines": 111,
+   "keywords": [
+    "hybrid search",
+    "reciprocal rank fusion",
+    "reranker",
+    "rerank top results",
+    "vector search misses codes",
+    "keyword plus semantic",
+    "cross-encoder",
+    "retrieval quality",
+    "البحث مش بيجيب الكود",
+    "ترتيب النتايج",
+    "بحث هجين"
+   ],
+   "situation": "Combine keyword and vector retrieval, fuse with RRF, rerank the top candidates with a fallback"
+  },
+  {
+   "path": "ai/chunking.md",
+   "lines": 114,
+   "keywords": [
+    "chunking",
+    "chunk size",
+    "chunk overlap",
+    "split documents for rag",
+    "tables in pdf chunks",
+    "heading path prefix",
+    "chunker version",
+    "page numbers for citations",
+    "تقسيم المستندات",
+    "تقطيع الملفات للبحث",
+    "حجم الchunk"
+   ],
+   "situation": "Split documents into chunks for RAG: structure first, size caps, headings, pages, versioned hashing"
+  },
+  {
+   "path": "ai/citations-grounding.md",
+   "lines": 105,
+   "keywords": [
+    "citations",
+    "cite sources",
+    "show the source",
+    "answer only from documents",
+    "grounded answer",
+    "quote verification",
+    "source link",
+    "wrong citation",
+    "المصدر فين",
+    "يجيب المصدر",
+    "الاجابه من المستندات بس"
+   ],
+   "situation": "AI answers that cite the exact document and page, with quotes verified and access-checked links"
+  },
+  {
+   "path": "ai/hallucination-guards.md",
+   "lines": 119,
+   "keywords": [
+    "hallucination",
+    "invented price",
+    "made up phone number",
+    "wrong numbers in ai answer",
+    "fact check ai output",
+    "verify ai answer",
+    "wrong weekday",
+    "ai made up order number",
+    "البوت اخترع سعر",
+    "الذكاء الاصطناعي بيالف",
+    "ارقام غلط في الرد"
+   ],
+   "situation": "Stop the AI from inventing prices, numbers, ids, dates, phones or links before anyone sees them"
+  },
+  {
+   "path": "ai/human-review-queue.md",
+   "lines": 114,
+   "keywords": [
+    "human review",
+    "review queue",
+    "approve ai output",
+    "human in the loop",
+    "reviewer inbox",
+    "two reviewers approved",
+    "review sla",
+    "sample auto approved",
+    "مراجعه بشريه",
+    "حد يراجع قبل ما يتبعت",
+    "طابور المراجعه"
+   ],
+   "situation": "A person must approve AI output: one shared review queue with claims, versions, SLA and escalation"
+  },
+  {
+   "path": "ai/classification-tagging.md",
+   "lines": 111,
+   "keywords": [
+    "auto tagging",
+    "ai categorise tickets",
+    "classify leads",
+    "detect intent",
+    "route email to department",
+    "suggest tags",
+    "taxonomy change retag",
+    "multi-label classification",
+    "تصنيف التذاكر",
+    "الذكاء الاصطناعي يحط تاجات",
+    "تصنيف تلقائي"
+   ],
+   "situation": "Let AI tag or categorise records from the tenant's own tag list, with suggestions, thresholds and backfills"
+  },
+  {
+   "path": "ai/summarisation.md",
+   "lines": 111,
+   "keywords": [
+    "summarise thread",
+    "summary of ticket",
+    "tldr document",
+    "meeting notes summary",
+    "summarise long pdf",
+    "map reduce summary",
+    "daily digest",
+    "summary is wrong",
+    "لخص المحادثه",
+    "ملخص التذكره",
+    "تلخيص المستند"
+   ],
+   "situation": "Summarise tickets, threads, documents or calls with attribution, audience filtering and fact checks"
+  },
+  {
+   "path": "ai/translation-ar-en.md",
+   "lines": 120,
+   "keywords": [
+    "translate arabic to english",
+    "machine translation",
+    "translate product descriptions",
+    "bilingual catalogue",
+    "glossary do not translate",
+    "translated price changed",
+    "live chat translation",
+    "ترجمه عربي انجليزي",
+    "ترجم الوصف",
+    "ترجمه المنتجات"
+   ],
+   "situation": "Translate content or chat between Arabic and English with protected numbers, glossary and approval"
+  },
+  {
+   "path": "ai/voice-stt-tts.md",
+   "lines": 111,
+   "keywords": [
+    "voice notes",
+    "speech to text",
+    "transcribe audio",
+    "text to speech",
+    "read answer aloud",
+    "egyptian arabic transcription",
+    "whatsapp voice note",
+    "call recording transcript",
+    "فويس نوت",
+    "تحويل الصوت لكلام",
+    "البوت يتكلم",
+    "تفريغ المكالمات"
+   ],
+   "situation": "Transcribe voice notes or speak answers aloud, with confirmations, consent and retention"
+  }
+ ],
+ "skipped": [
+  {
+   "topic": "ai/embedding-pipeline-reindex",
+   "why": "Covered by ai/semantic-search.md (hash-based re-embed, background batching, stale-job guard via SourceUpdatedAt, model switch by backfill then config switch) and ai/rag.md (re-index on change, one-transaction chunk replace, advisory lock, shadow re-embed); chunker-version re-chunking is in the new ai/chunking.md."
+  }
+ ],
+ "unsure": [
+  "Provider citations: block shapes (document vs search_result content) and the newer API version rejecting user-turn text blocks with citations are described without exact field lists; files say 'check the SDK version'.",
+  "Compaction and context editing are named as beta without beta header strings in the playbook text; refusal fallbacks are mentioned only as 'beta on some models'.",
+  "voice-stt-tts states the Claude Messages API takes no audio (true per current skill docs); speech providers are left provider-neutral behind a SpeechClient adapter.",
+  "Tool names: rule says letters, digits and underscore, under 64 characters; the API also allows hyphens.",
+  "Links to ai/report-narratives.md and ai/ocr-arabic-documents.md point to files another writer created during this run; they exist now."
+ ]
+}

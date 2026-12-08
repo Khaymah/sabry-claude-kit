@@ -54,17 +54,22 @@ export interface PaymentGateway {
   Refund(Input: { PaymentRef: string; AmountMinor: bigint; IdempotencyKey: string }): Promise<TRefundResult>
 }
 
+const ToProviderNumber = (Minor: bigint) => {
+  if (Minor < 0n || Minor > BigInt(Number.MAX_SAFE_INTEGER)) throw new AppError("VALIDATION_FAILED", 400, [{ Field: "AmountMinor", Code: "out_of_range" }])
+  return Number(Minor)
+}
+
 export const PaymobAdapter: PaymentGateway = {
   async Charge(Input) {
     const Res = await PaymobClient.CreateIntention({
-      amount: Number(Input.AmountMinor),
+      amount: ToProviderNumber(Input.AmountMinor),
       currency: Input.Currency,
       merchant_order_id: Input.OrderId,
     }, Input.IdempotencyKey)
     return { Ref: Res.id, Status: MapPaymobStatus(Res.status) }
   },
   async Refund(Input) {
-    const Res = await PaymobClient.Refund(Input.PaymentRef, Number(Input.AmountMinor), Input.IdempotencyKey)
+    const Res = await PaymobClient.Refund(Input.PaymentRef, ToProviderNumber(Input.AmountMinor), Input.IdempotencyKey)
     return { Ref: Res.id, Status: MapPaymobStatus(Res.status) }
   },
 }
@@ -79,7 +84,7 @@ export const GetGateway = (Name: string): PaymentGateway => {
 
 ```ts
 const PercentSchema = z.object({ Bps: z.number().int().min(0).max(10_000) })
-const FixedSchema = z.object({ AmountMinor: z.number().int().min(0) })
+const FixedSchema = z.object({ AmountMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })
 
 export const DiscountRules = new Map<string, (Subtotal: bigint, Params: unknown) => bigint>([
   ["PercentBps", (Subtotal, Params) => (Subtotal * BigInt(PercentSchema.parse(Params).Bps) + 5_000n) / 10_000n],
@@ -94,7 +99,7 @@ export const ComputeDiscount = (Subtotal: bigint, Rule: string, Params: unknown)
 }
 ```
 
-Rule params are validated per rule with Zod (integers only, so `BigInt` never sees a fraction), the result is clamped to `[0, Subtotal]`, and rules and gateways live in a `Map`, so a name like `constructor` is unknown instead of resolving through the prototype. `Number(Input.AmountMinor)` is safe only for a provider that takes a JSON number below 2^53; the adapter owns that conversion.
+Rule params are validated per rule with Zod (integers only, so `BigInt` never sees a fraction), the result is clamped to `[0, Subtotal]`, and rules and gateways live in a `Map`, so a name like `constructor` is unknown instead of resolving through the prototype. `ToProviderNumber` refuses amounts past 2^53 instead of silently losing precision; the adapter owns that conversion.
 
 Other stacks: the same shape in C# (interface plus DI registration) or Laravel (contract plus service provider binding).
 

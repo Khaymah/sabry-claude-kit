@@ -1,0 +1,277 @@
+{
+ "files": [
+  {
+   "path": "backend/data/large-table-migrations.md",
+   "lines": 116,
+   "keywords": [
+    "large table migration",
+    "alter table locked",
+    "table rewrite",
+    "not valid validate",
+    "int to bigint",
+    "sequence overflow",
+    "add foreign key big table",
+    "create index concurrently invalid",
+    "lock_timeout",
+    "partition existing table",
+    "الميجريشن قفل الجدول",
+    "جدول كبير ميجريشن"
+   ],
+   "situation": "Schema change on a table with millions of rows: the migration locked the site, int id near overflow, add FK or NOT NULL online"
+  },
+  {
+   "path": "backend/data/check-constraints-validation.md",
+   "lines": 110,
+   "keywords": [
+    "check constraint",
+    "database validation",
+    "23514",
+    "constraint violation 500",
+    "negative quantity in table",
+    "status requires date",
+    "composite foreign key tenant",
+    "not valid check",
+    "validation in database",
+    "قيود الداتابيز",
+    "داتا غلط دخلت الجدول"
+   ],
+   "situation": "Bad data got in through a script or old endpoint; enforce rules with CHECK constraints and map violations to clean errors"
+  },
+  {
+   "path": "backend/data/null-defaults-semantics.md",
+   "lines": 105,
+   "keywords": [
+    "null vs empty string",
+    "is distinct from",
+    "not in null",
+    "sum returns null",
+    "nullable boolean",
+    "column default old rows",
+    "nulls last",
+    "three-valued logic",
+    "drizzle ne null",
+    "الفلتر بيخفي صفوف",
+    "null ولا فاضي"
+   ],
+   "situation": "Filters hide rows with NULL, report shows blank instead of 0, new column default marked old rows wrong, should this column allow NULL"
+  },
+  {
+   "path": "backend/data/bulk-upsert-copy.md",
+   "lines": 122,
+   "keywords": [
+    "bulk upsert",
+    "copy from stdin",
+    "on conflict do update",
+    "cannot affect row a second time",
+    "too many bind parameters",
+    "staging table import",
+    "nightly sync file",
+    "merge vs on conflict",
+    "is distinct from update",
+    "رفع الاف الصفوف",
+    "مزامنة يومية للمنتجات"
+   ],
+   "situation": "Load or sync tens of thousands to millions of rows: COPY or INSERT, upsert errors, rewriting unchanged rows"
+  },
+  {
+   "path": "backend/data/read-your-writes.md",
+   "lines": 99,
+   "keywords": [
+    "read your writes",
+    "saved but still old value",
+    "stale after save",
+    "new record missing from list",
+    "returning after update",
+    "cache invalidation after commit",
+    "job ran before commit",
+    "wal lsn replica",
+    "حفظت ومش ظاهر",
+    "البيانات القديمة لسه ظاهره"
+   ],
+   "situation": "I saved it and the screen still shows the old value; new record missing from the list; job finds no row"
+  },
+  {
+   "path": "backend/data/advisory-locks.md",
+   "lines": 107,
+   "keywords": [
+    "advisory lock",
+    "pg_advisory_xact_lock",
+    "pg_try_advisory_xact_lock",
+    "only one at a time",
+    "job must not overlap",
+    "leader election",
+    "advisory lock pgbouncer",
+    "lock key hashtext",
+    "out of shared memory locks",
+    "ميمشيش مرتين في نفس الوقت",
+    "قفل في البوستجرس"
+   ],
+   "situation": "Only one of these may run at a time and there is no row to lock: per-tenant recompute, sync, cap check, leader among servers"
+  },
+  {
+   "path": "backend/data/queue-tables-skip-locked.md",
+   "lines": 120,
+   "keywords": [
+    "skip locked",
+    "for update skip locked",
+    "work queue table",
+    "claim rows workers",
+    "lease expired rows stuck",
+    "worker crashed rows stuck",
+    "tenant fairness queue",
+    "sync queue erp",
+    "طابور شغل في الداتابيز",
+    "الصفوف علقت في running"
+   ],
+   "situation": "Rows that are the work (sync to ERP, e-invoice queue) split between workers without double processing or stuck rows"
+  },
+  {
+   "path": "backend/data/snapshots-point-in-time.md",
+   "lines": 103,
+   "keywords": [
+    "balance as of date",
+    "stock on date",
+    "as-of query",
+    "balance checkpoints",
+    "backdated entry balance",
+    "document snapshot columns",
+    "old invoice shows new address",
+    "statement past date",
+    "الرصيد في تاريخ معين",
+    "الفاتوره القديمه اتغيرت"
+   ],
+   "situation": "Balance or stock as of a past date, slow as-of queries, backdated entries, old invoices changing after master data edits"
+  },
+  {
+   "path": "backend/data/generated-columns.md",
+   "lines": 99,
+   "keywords": [
+    "generated column",
+    "generated always as stored",
+    "generation expression is not immutable",
+    "virtual generated column",
+    "computed column",
+    "expression index vs column",
+    "cannot insert non-default value",
+    "line total column",
+    "عمود محسوب",
+    "عمود بيتحسب لوحده"
+   ],
+   "situation": "A value computed from the same row (key, line total, JSON field): generated column, expression index or app-written column"
+  },
+  {
+   "path": "backend/data/ownership-transfer.md",
+   "lines": 104,
+   "keywords": [
+    "ownership transfer",
+    "transfer records to another user",
+    "employee left reassign",
+    "change owner",
+    "account owner handover",
+    "last owner",
+    "move project to another workspace",
+    "bulk reassign",
+    "نقل الملكيه",
+    "الموظف مشي ونقل عملاؤه",
+    "تحويل الحساب لمالك جديد"
+   ],
+   "situation": "Employee leaves and their records move to someone else; transfer a record or the account owner role safely"
+  },
+  {
+   "path": "backend/data/data-masking-nonprod.md",
+   "lines": 112,
+   "keywords": [
+    "data masking",
+    "anonymize production dump",
+    "copy production to staging",
+    "mask personal data",
+    "scrub database",
+    "pg_anonymizer",
+    "fake data from production",
+    "staging sent real sms",
+    "نسخه من البرودكشن",
+    "اخفاء بيانات العملاء"
+   ],
+   "situation": "Give developers or staging a copy of production data without real personal data, secrets or outbound destinations"
+  },
+  {
+   "path": "backend/data/attachments-model.md",
+   "lines": 106,
+   "keywords": [
+    "attachments",
+    "attach files to record",
+    "required documents",
+    "attachment limit",
+    "replace document version",
+    "download attachment permission",
+    "files per ticket",
+    "attachment of issued invoice",
+    "مرفقات",
+    "مستندات مطلوبه",
+    "ارفاق ملف للطلب"
+   ],
+   "situation": "Files attached to orders, tickets or contracts: required documents, limits, replace, who may download"
+  },
+  {
+   "path": "backend/data/system-settings-table.md",
+   "lines": 110,
+   "keywords": [
+    "systemsettings",
+    "settings not applied on server",
+    "settings reload notify",
+    "listen notify settings",
+    "admin settings screen",
+    "secret setting api",
+    "restore previous setting",
+    "settings cache",
+    "الاعدادات مش بتتطبق",
+    "شاشه الاعدادات"
+   ],
+   "situation": "Building the SystemSettings machinery: changes not reaching all servers, secrets in the admin API, restoring a value"
+  },
+  {
+   "path": "backend/data/units-of-measure.md",
+   "lines": 103,
+   "keywords": [
+    "units of measure",
+    "uom",
+    "carton to pieces",
+    "sell by weight",
+    "price per kilo",
+    "conversion factor",
+    "catch weight",
+    "quantity decimals",
+    "كرتونه فيها كام قطعه",
+    "بيع بالكيلو",
+    "وحدات القياس"
+   ],
+   "situation": "Buy in cartons, sell in pieces or by weight; price per kilo; quantities without float errors; factor changes"
+  },
+  {
+   "path": "backend/data/working-days-holidays-calendar.md",
+   "lines": 120,
+   "keywords": [
+    "working days",
+    "business days",
+    "holiday calendar",
+    "egypt official holidays",
+    "eid holiday",
+    "friday saturday weekend",
+    "add working days",
+    "due in working days",
+    "ايام العمل",
+    "الاجازات الرسميه",
+    "ايام الشغل"
+   ],
+   "situation": "Due in N working days, Friday/Saturday off, Egyptian official and lunar holidays, holidays moved by decree"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "snapshots-point-in-time narrowed to as-of checkpoints and document snapshot columns, because effective-dating.md, versioned-records-history.md and report-snapshots.md (written in parallel) cover dated rows, versions and frozen reports.",
+  "system-settings-table narrowed to runtime operation (reload, LISTEN reconnect, invalid values, write-only secrets) because architecture/configuration-strategy.md and Stacks/Database.md §1 cover placement and schema.",
+  "attachments-model follows polymorphic-associations.md (one FK column per parent type) rather than a generic ParentType pair.",
+  "PostgreSQL 18 makes VIRTUAL the default generated-column kind (generated-columns.md); postgres.js listen onlisten callback on reconnect and COPY .writable() inside begin() are from driver docs, not tested here.",
+  "Egyptian holiday list in working-days-holidays-calendar.md is 'as known in 2026, confirm yearly with the owner'."
+ ]
+}

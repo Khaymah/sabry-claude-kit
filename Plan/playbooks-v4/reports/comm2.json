@@ -1,0 +1,304 @@
+{
+ "files": [
+  {
+   "path": "domains/retail/pos-sale-flow.md",
+   "lines": 121,
+   "keywords": [
+    "retail pos",
+    "supermarket cashier",
+    "scan barcode",
+    "split tender",
+    "park basket",
+    "suspended sale",
+    "card terminal timeout",
+    "pos close sale",
+    "كاشير سوبر ماركت",
+    "علق الفاتورة",
+    "سيستم كاشير محل",
+    "دفع كاش وفيزا"
+   ],
+   "situation": "Shop or supermarket cashier: scan barcodes, split cash and card, park a basket, close the sale with stock and drawer"
+  },
+  {
+   "path": "domains/retail/weighted-barcode-items.md",
+   "lines": 112,
+   "keywords": [
+    "weighed items",
+    "scale barcode",
+    "price embedded barcode",
+    "weight embedded barcode",
+    "plu",
+    "sold by kg",
+    "ean-13 prefix 2",
+    "بالوزن",
+    "ميزان باركود",
+    "بيع بالكيلو",
+    "استيكر الميزان"
+   ],
+   "situation": "Items sold by weight: scale labels with barcodes starting with 2, weight or price in the barcode, stock in grams"
+  },
+  {
+   "path": "domains/retail/price-override-permissions.md",
+   "lines": 111,
+   "keywords": [
+    "price override",
+    "manual discount",
+    "manager pin",
+    "override limit",
+    "sell below cost",
+    "open price item",
+    "shelf price mismatch",
+    "تعديل سعر",
+    "خصم يدوي",
+    "موافقة المدير",
+    "باسورد المدير",
+    "الكاشير بيعمل خصم"
+   ],
+   "situation": "Cashier changes a price or gives a manual discount: limits per role, manager PIN, below-cost guard, override report"
+  },
+  {
+   "path": "domains/retail/layaway-deposits.md",
+   "lines": 107,
+   "keywords": [
+    "layaway",
+    "deposit hold",
+    "pay in parts",
+    "reserve item deposit",
+    "cancellation fee deposit",
+    "customer deposit liability",
+    "عربون",
+    "حجز بعربون",
+    "دفع على دفعات",
+    "حجز المنتج لحد ما يكمل"
+   ],
+   "situation": "Customer pays a deposit and the shop holds the goods until the rest is paid; part payments, cancel, expiry"
+  },
+  {
+   "path": "domains/retail/cashier-shift-z-report.md",
+   "lines": 119,
+   "keywords": [
+    "z report",
+    "x report",
+    "end of day close",
+    "day close report",
+    "z number",
+    "late offline sales",
+    "reprint z",
+    "تقفيلة اليوم",
+    "تقرير z",
+    "تقفيل الكاشير",
+    "تقرير اخر اليوم"
+   ],
+   "situation": "Closing the day: X and Z reports, Z numbers, reprints, late offline sales after the Z"
+  },
+  {
+   "path": "domains/retail/customer-credit-ledger.md",
+   "lines": 119,
+   "keywords": [
+    "sell on account",
+    "customer credit limit",
+    "customer balance",
+    "account statement",
+    "shop credit customers",
+    "freeze account no payment",
+    "شكك",
+    "على الحساب",
+    "اكتبه عليا",
+    "حساب العميل في المحل",
+    "كشف حساب واتساب"
+   ],
+   "situation": "Regular customers buy on account at the shop: credit limit, pay at any branch, statement, freeze, charge notifications"
+  },
+  {
+   "path": "domains/retail/pos-returns-exchanges.md",
+   "lines": 110,
+   "keywords": [
+    "pos return",
+    "return at counter",
+    "exchange size in store",
+    "refund original tender",
+    "no receipt return",
+    "return receipt",
+    "promo item return",
+    "مرتجع الكاشير",
+    "استبدال في الفرع",
+    "ترجيع بالفاتورة",
+    "مرتجع بدون فاتورة"
+   ],
+   "situation": "Customer returns or swaps goods at the shop counter: by receipt, refund to the original tender, exchange difference"
+  },
+  {
+   "path": "domains/retail/branch-pricing.md",
+   "lines": 106,
+   "keywords": [
+    "branch prices",
+    "price per branch",
+    "price zones",
+    "scheduled price change",
+    "bulk price increase",
+    "shelf labels reprint",
+    "price effective date",
+    "سعر الفرع",
+    "اسعار مختلفة للفروع",
+    "الاسعار الجديدة من بكرة",
+    "زيادة الاسعار"
+   ],
+   "situation": "Different prices per branch or area, scheduled price changes, bulk rises, branch managers setting prices"
+  },
+  {
+   "path": "domains/retail/pos-promotions.md",
+   "lines": 105,
+   "keywords": [
+    "pos promotions",
+    "3 for 100",
+    "mix and match",
+    "buy 2 get 1 cashier",
+    "happy hour offer",
+    "branch only offer",
+    "member price pos",
+    "receipt savings",
+    "عروض الكاشير",
+    "عرض 3 ب 100",
+    "اشتري 2 والتالت ببلاش",
+    "عرض على الفرع"
+   ],
+   "situation": "Offers applied at the till: multi-buy, mix and match, time and branch windows, member prices, returns of promo items"
+  },
+  {
+   "path": "domains/commerce/cod-order-confirmation.md",
+   "lines": 114,
+   "keywords": [
+    "cod confirmation",
+    "confirm cod order",
+    "whatsapp confirm button",
+    "call center confirmation",
+    "fake cod orders",
+    "auto confirm trusted",
+    "unconfirmed order cancel",
+    "تاكيد الاوردر",
+    "تاكيد الطلب واتساب",
+    "اوردرات وهمية",
+    "كول سنتر تاكيد"
+   ],
+   "situation": "Confirming cash-on-delivery orders before shipping: WhatsApp buttons, agent calls, auto-confirm, deadline cancel"
+  },
+  {
+   "path": "domains/commerce/order-fraud-risk.md",
+   "lines": 115,
+   "keywords": [
+    "order fraud",
+    "order risk review",
+    "cod refusal history",
+    "order velocity",
+    "coupon abuse multiple accounts",
+    "reseller abuse sale",
+    "manual review queue",
+    "block cod",
+    "اوردرات وهمية",
+    "احتيال الطلبات",
+    "العميل بيرفض الاستلام",
+    "مراجعة الطلبات المشبوهة"
+   ],
+   "situation": "Fake or abusive online orders: refusal history, velocity per phone and address, coupon abuse, review before shipping"
+  },
+  {
+   "path": "domains/commerce/order-notifications.md",
+   "lines": 107,
+   "keywords": [
+    "order notifications",
+    "order status sms",
+    "order shipped whatsapp",
+    "out for delivery message",
+    "tracking link sms",
+    "duplicate order sms",
+    "stale status message",
+    "رسايل الاوردر",
+    "رسالة الشحن",
+    "اشعار الطلب واتساب",
+    "رسالة اتبعتت مرتين"
+   ],
+   "situation": "Telling customers about their order by WhatsApp, SMS and email: shipped, out for delivery with COD amount, no duplicates"
+  },
+  {
+   "path": "domains/commerce/sale-price-display.md",
+   "lines": 105,
+   "keywords": [
+    "sale price display",
+    "compare at price",
+    "was now price",
+    "strikethrough price",
+    "discount badge percent",
+    "fake discount",
+    "sale countdown",
+    "price valid until",
+    "السعر قبل الخصم",
+    "السعر بعد الخصم",
+    "نسبة الخصم",
+    "خصم وهمي"
+   ],
+   "situation": "Showing was/now prices, percent badges and 'from' prices that match checkout and a real previous price"
+  },
+  {
+   "path": "domains/commerce/customer-groups.md",
+   "lines": 113,
+   "keywords": [
+    "customer groups",
+    "vip customers",
+    "member price",
+    "staff discount cap",
+    "customer tiers",
+    "tier upgrade by spend",
+    "group pricing",
+    "فئات العملاء",
+    "عملاء vip",
+    "خصم الموظفين",
+    "سعر الاعضاء"
+   ],
+   "situation": "Customer tiers that change prices: VIP, members, staff discount with a monthly cap, automatic tiers by spend"
+  },
+  {
+   "path": "domains/commerce/exchanges.md",
+   "lines": 103,
+   "keywords": [
+    "online exchange",
+    "exchange size",
+    "swap colour",
+    "replacement order",
+    "exchange price difference",
+    "door swap courier",
+    "exchange out of stock",
+    "استبدال اونلاين",
+    "تغيير المقاس",
+    "استبدال المنتج",
+    "فرق السعر في الاستبدال"
+   ],
+   "situation": "Online customer swaps size, colour or product: reserve the replacement, price difference, ship after the return arrives"
+  },
+  {
+   "path": "domains/commerce/unified-pos-ecommerce.md",
+   "lines": 102,
+   "keywords": [
+    "unified commerce",
+    "pos and online store",
+    "omnichannel stock",
+    "click and collect",
+    "pay at pickup",
+    "return online order in store",
+    "ship from store",
+    "اونلاين والفروع",
+    "استلام من الفرع",
+    "مخزون الموقع والفروع",
+    "ترجيع اوردر الموقع في الفرع"
+   ],
+   "situation": "Shops and the online store on one system: shared stock and customers, click and collect, in-store returns of online orders"
+  }
+ ],
+ "skipped": [],
+ "unsure": [
+  "Egyptian consumer rules: VAT-inclusive shelf prices, the reference ('was') price rule, and forfeiting layaway deposits are written as 'confirm with the owner's lawyer' with tenant settings, not as legal facts.",
+  "Tax point of layaway deposits (VAT on advance vs at pickup) left as a dated tenant policy for the accountant.",
+  "cod-order-confirmation and unified-pos-ecommerce each add one row to the order-state-machine transition map (Pending -> Processing for confirmed COD; ReadyForPickup -> Completed); the existing playbook was not edited.",
+  "cashier-shift-z-report adds Refunds.BranchId (refunding branch) beside the voids-refunds columns; order-notifications keys guest recipients by OrderId in Notifications.UserId because that table's UserId is NOT NULL.",
+  "I accidentally overwrote package.json in the shared scratchpad folder 'tc' (another writer's typecheck dir) while setting up; I restored it from its package-lock.json plus npm install, but packages that were installed outside that lock (e.g. graphql-yoga) may be missing there."
+ ]
+}

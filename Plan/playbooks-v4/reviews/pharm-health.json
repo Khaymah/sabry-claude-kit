@@ -1,0 +1,115 @@
+{
+ "changed": [
+  "domains/pharmacy/drug-catalog-substitutes.md",
+  "domains/pharmacy/dispensing.md",
+  "domains/pharmacy/controlled-drugs-register.md",
+  "domains/pharmacy/expiry-returns-to-supplier.md",
+  "domains/pharmacy/insurance-copay.md",
+  "domains/pharmacy/strip-box-unit-sales.md",
+  "domains/pharmacy/interaction-warnings.md",
+  "domains/pharmacy/purchase-bonus-items.md",
+  "domains/healthcare/patient-queue-triage.md",
+  "domains/healthcare/admissions-beds.md",
+  "domains/healthcare/dental-charts-treatment-plans.md",
+  "domains/healthcare/radiology-orders.md",
+  "domains/healthcare/vaccinations.md",
+  "domains/healthcare/patient-portal.md",
+  "domains/healthcare/doctor-revenue-share.md"
+ ],
+ "fixes": [
+  {
+   "file": "domains/pharmacy/dispensing.md",
+   "was": "fill consumed at VerifyDispense: a re-verify after a basket edit or an abandoned sale used another fill; a one-fill prescription sold in two parts hit FILLS_EXHAUSTED/contradicted the partial-dispense row",
+   "now": "fill consumed in CloseSale under FOR UPDATE of the prescription (FillPrescription); a sale continues the current fill while lines are incomplete, else starts a new one; validity/repeat limits are dated LegalRules rows; run against PG 16"
+  },
+  {
+   "file": "domains/pharmacy/expiry-returns-to-supplier.md",
+   "was": "forked supplier-returns.md: own SupplierBatchReceipts counter, own statuses (PartiallyCredited/Rejected/Closed), issue on Draft->Dispatched",
+   "now": "Kind='Expiry' supplier return reusing SupplierReturns states, the GoodsReceiptLines.ReturnedQuantity cap at approval, reserve/issue, GoodsReturnedNotCredited; adds quarantine-only, window, CreditBps claim, ExpiryLoss; 100x index fixed to (TenantId, ExpiryDate, Id) per tenant"
+  },
+  {
+   "file": "domains/pharmacy/purchase-bonus-items.md",
+   "was": "PurchaseOrderLines.OrderedPaid/ReceivedPaid (fork of OrderedQuantity/ReceivedQuantity) and a SupplierBatchReceipts table",
+   "now": "OrderedQuantity/ReceivedQuantity for paid units + OrderedBonus/ReceivedBonus; one GoodsReceiptLines row per batch with TotalCostMinor and UnitCostMinor = effective cost net of bonus"
+  },
+  {
+   "file": "domains/pharmacy/insurance-copay.md",
+   "was": "another tenant's policy id -> 409 POLICY_NOT_VALID (not 404); monthly chronic limit rows not in code",
+   "now": "404 for unknown policy, self-pay with Reason for expired card/uncovered drug; ApplyMonthlyLimit then ApplyAnnualCap with ReleaseMonthlyLimit for the difference"
+  },
+  {
+   "file": "domains/pharmacy/interaction-warnings.md",
+   "was": "DrugIds to check came from the request (client could omit drugs); duplicates also flagged between two old active medicines",
+   "now": "drugs read from the order's own lines in the transaction, >50 -> 409 BASKET_TOO_LARGE; duplicates only for ingredients in the basket; lookback/blocking severities dated pharmacist settings"
+  },
+  {
+   "file": "domains/pharmacy/controlled-drugs-register.md",
+   "was": "missing prescriber/patient fields only checked as !E.Rx; regulatory values 'dated settings' without a home",
+   "now": "Missing field list -> 409 PRESCRIPTION_REQUIRED {Missing}; required fields, validity, max qty, RetentionYears, paper-book rule are dated LegalRules rows (confirm with pharmacist/lawyer), missing row -> 409 REGISTER_RULES_MISSING; gapless numbering run with 50 parallel dispenses"
+  },
+  {
+   "file": "domains/pharmacy/drug-catalog-substitutes.md",
+   "was": "pg_try_advisory_lock through the pool; PackPriceRule in SystemSettings",
+   "now": "session lock on the import's own direct connection per advisory-locks.md, 1,000-row transactions; PackPriceRule a dated LegalRules row (confirm with pharmacist/lawyer)"
+  },
+  {
+   "file": "domains/healthcare/patient-queue-triage.md",
+   "was": "order by (CurrentLevel, CurrentTriagedAt): a same-level re-triage sent the patient to the back; NextNumber called without the day/year",
+   "now": "order by (CurrentLevel, ArrivedAt, Id), index to match; NextNumber(Tx, TenantId, 'EdTicket:<BranchId>:<CairoDate>', Year); free emergency care a LegalRules row"
+  },
+  {
+   "file": "domains/healthcare/admissions-beds.md",
+   "was": "ICU transfer row and Verify said the night after a 15:00 transfer is charged at the old rate",
+   "now": "next 00:00 census charges ICU; DST row states 00:00 does not exist on spring-forward day and PG gives 01:00 EEST (checked with zdump + PG)"
+  },
+  {
+   "file": "domains/healthcare/patient-portal.md",
+   "was": "stated 'civil majority in Egypt is 21' as fact; ValidUntil IS NULL (Self links) never resolved",
+   "now": "GuardianAccessEndsAtAge dated LegalRules row (confirm with lawyer); or(isNull, gte) on ValidUntil; index text matches the partial unique index"
+  },
+  {
+   "file": "domains/healthcare/vaccinations.md",
+   "was": "ConsumeDose 'decrements an open vial or opens a new one' contradicted the parallel row (409 VIAL_DISCARDED)",
+   "now": "OpenedVialId names the vial; guarded decrement -> 409 VIAL_DISCARDED; without it a new unit/vial is issued"
+  },
+  {
+   "file": "domains/healthcare/radiology-orders.md",
+   "was": "claim timeout hard-coded 30 minutes while the rule said owner's timeout",
+   "now": "ClaimMinutes parameter via make_interval, tenant setting default 30"
+  },
+  {
+   "file": "domains/healthcare/doctor-revenue-share.md",
+   "was": "AllocationId unique blocks Advanced split shares",
+   "now": "unique (TenantId, AllocationId, DoctorId)"
+  },
+  {
+   "file": "domains/healthcare/dental-charts-treatment-plans.md",
+   "was": "PlanItems schema missing Id, TenantId, NeedsLabCase used by the code",
+   "now": "added"
+  },
+  {
+   "file": "domains/pharmacy/strip-box-unit-sales.md",
+   "was": "two-batch row had no amounts; SubUnitRounding a plain setting",
+   "now": "13.33 + 16.00 = 29.33; SubUnitRounding and PackPriceRule dated LegalRules rows"
+  }
+ ],
+ "ran": [
+  "bun: CompositionKey (500 mg = 0.5 g, 250 mg/5 ml = 50 mg/ml, 0.0001/1e3 rejected), PriceBaseQuantity (all strip rows), AllocateByQuantity(23750,[15,7]), SplitPharmacyLine (two copay rows), doctor share 9000+15000, vaccine 31 Jan + 60 days = 1 Apr, expiry claim 30000",
+  "PostgreSQL 16 (private port 55437, stopped): FillPrescription via drizzle-orm 0.44.7 (one-fill partial, monthly early/override/exhausted, 3 parallel closes), controlled register head with 50 parallel dispenses (gapless 2..46, 5 OUT_OF_STOCK), BedStays exclusion + census INSERT..SELECT incl. Cairo DST dates, ER claim with SKIP LOCKED (20 parallel), vaccination partial-unique ON CONFLICT, make_interval param",
+  "tsc 5.9 + drizzle-orm 0.44.7 typecheck with stub tables: dispensing, expiry-returns, insurance-copay, interaction-warnings examples",
+  "not run: telemedicine, lab-sample-tracking, patient-portal, radiology, dental, doctor-share, purchase-bonus TS examples (reviewed by hand)",
+  "python3 -m unittest hooks/test_playbook_route.py: OK"
+ ],
+ "outside": [
+  "domains/inventory/purchase-orders-receiving.md: pharmacy files now rely on GoodsReceiptLines.BatchId (one receipt line per batch) and SupplierId/BranchId reachable from the line; state it there",
+  "domains/inventory/supplier-returns.md: allow Kind = 'Expiry' whose dispatch difference posts to ExpiryLoss instead of PurchasePriceVariance (used by pharmacy/expiry-returns-to-supplier.md)",
+  "backend/reliability/background-jobs.md: Enqueue's 5th argument is SingletonKey, not DedupeKey; healthcare files describe DedupeKey jobs, which need EnqueueMany"
+ ],
+ "owner": [
+  "Pharmacist/lawyer: controlled-register required fields, prescription validity, max quantity, retention years, and whether an electronic register replaces the paper book (LegalRules rows)",
+  "Pharmacist/lawyer: old-price stock sold at printed vs current price (PackPriceRule) and strip-price rounding (SubUnitRounding)",
+  "Lawyer: free emergency care rules; age at which guardian portal access ends (GuardianAccessEndsAtAge)",
+  "Accountant + distributor terms: bonus cost spread by quantity; expiry-return claim at cost net of bonus; ExpiryLoss account for credit-percentage gaps"
+ ],
+ "routes": []
+}

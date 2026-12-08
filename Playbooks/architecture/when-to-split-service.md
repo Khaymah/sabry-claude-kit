@@ -34,6 +34,7 @@ Before extracting:
 - The module already passes the monolith boundary rules: its own tables, public service only, no cross-module joins. If it does not, fix that first; it is cheaper and the split then becomes a deployment change.
 - Decide sync (HTTP with timeout, retry, breaker: `backend/reliability/outbound-calls.md`) or async (events: `events-side-effects.md`) per call, not "everything over HTTP".
 - Every call across the new boundary can fail, time out, or run twice, so each has an idempotency key and a stated fallback.
+- The new service authenticates every caller (a short-lived service token or mTLS; "internal network" is not authentication), takes the tenant id from the verified caller context, and still filters every query by it.
 
 ### Advanced — adds
 
@@ -62,6 +63,7 @@ Before extracting:
 | Payment provider certification requires isolation | Extract only the card-touching code; the rest stays in the monolith |
 | The monolith has cross-module joins | Not split-ready; replace the joins with public service calls first |
 | Data at 100×: the extracted service's table is read by the monolith "for speed" | Forbidden; expose a batch endpoint or replicate through events, never share the table |
+| A request reaches the new service directly, or with a valid token and another tenant's id | No or bad token → `401`; tenant mismatch → `404`, never data |
 | Twice / parallel: the monolith retries a call to the new service after a timeout | The service treats the request id as an idempotency key; the second call returns the first result |
 
 ## Example — Minimum, a worker of the same app

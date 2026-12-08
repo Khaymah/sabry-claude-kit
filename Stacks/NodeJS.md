@@ -63,17 +63,17 @@ Node 20.6+ reads a `.env` file with `node --env-file=.env` (no `dotenv` package)
 ## Error Handling
 
 ```typescript
-// Global error handler — يجب أن يكون آخر middleware
 app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-    console.error(err);
-    res.status(500).json({ Success: false, Error: { Message: err.message } });
+    logger.error({ Name: err.name, Code: PgCode(err), RequestId: req.id }, 'unhandled error');
+    res.status(500).json({ Success: false, Error: { Code: 'INTERNAL_ERROR', Message: 'Unexpected error' } });
 });
 
-// Async errors — wrap أو استخدم express-async-errors
 app.get('/route', async (req, res, next) => {
     try { ... } catch (err) { next(err); }
 });
 ```
+
+The handler is the last middleware. It never logs or returns `err.message`: a Drizzle error's message holds the SQL and every bound value. `PgCode` is the SQLSTATE reader of `Playbooks/backend/data/advisory-locks.md`; known errors map to their own codes before they reach this handler (`Playbooks/backend/api/error-format.md`).
 
 ## Database
 
