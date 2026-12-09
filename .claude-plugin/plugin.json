@@ -5,5 +5,7 @@
   "author": {
     "name": "Sabry Dawood"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://khaymah.github.io/sabry-claude-kit/",
+  "repository": "https://github.com/Khaymah/sabry-claude-kit"
 }

@@ -1,6 +1,6 @@
 # sabry-kit
 
-[العربية](README.md) · **English**
+[العربية](README.md) · **English** · [Website](https://khaymah.github.io/sabry-claude-kit/)
 
 One portable brain for your coding agent. It asks how you work once and keeps the answers as top-priority settings. It keeps each project's memory inside that project, stops secrets from being committed, and finds plugins or settings that fight it, then fixes them with your consent.
 
