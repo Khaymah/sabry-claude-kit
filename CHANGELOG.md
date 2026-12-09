@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **MIT license** (`LICENSE`, © 2026 Khaymah), declared in `.claude-plugin/plugin.json` and both READMEs.
+- **`moonflower-design-system` removed.** It was a client's brand design system; its skill and trigger eval are gone, and the brand example in `Playbooks/ai/translation-ar-en.md` is now a neutral one.
+
 ## 0.5.0 — 2026-12-08
 
 Plans: `Plan/2026-12-03-kit-v3-cost-and-playbooks-plan.md` · `Plan/playbooks-v4/plan.md`. Partial measurement (62 of 120 runs, kit `d2920ac`): Sonnet with the kit passes 93.7% of requests against 75.3% without it; Opus is level with and without the kit at slightly lower cost.

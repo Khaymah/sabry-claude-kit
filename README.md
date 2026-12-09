@@ -93,7 +93,7 @@
 | `/sabry-kit:project-audit` | تدقيق شامل لمشروع: أمان وجودة وأداء ومعمارية، وتقرير بالعربي |
 | `/sabry-kit:self-maintain` | صيانة الكيت نفسه: بيفتح PR بالتحسينات، ومن غير دمج تلقائي |
 | `/sabry-kit:brag-slim` | فيديو إطلاق قصير لمشروع أو موقع |
-| `aurora-dark-ui` · `moonflower-design-system` | design systems بتتحمّل تلقائياً لما الشغل يكون واجهة بالستايل ده |
+| `aurora-dark-ui` | design system بيتحمّل تلقائياً لما الشغل يكون واجهة بالستايل ده |
 
 > الأسامي اتختارت عشان ماتتصادمش مع أوامر Claude Code المدمجة (زي `/doctor`) أو مع plugins تانية، و`kit-doctor` بينبّهك لو حصل تصادم بعد كده.
 
@@ -440,5 +440,9 @@ python3 hooks/verify-hooks.py
 - **`kit-doctor`:** مابيغيّرش أي حاجة من غير موافقتك، وكل تغيير ليه backup في `~/.agents/doctor/runs/` ورجوع بـ `doctor.py undo`.
 
 الـ Issues والـ Pull Requests مرحّب بيها.
+
+## الرخصة
+
+[MIT](LICENSE) © 2026 Khaymah
 
 </div>

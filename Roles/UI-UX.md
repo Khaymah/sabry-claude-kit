@@ -4,7 +4,7 @@
 
 ## 🎯 Design system and direction
 
-1. **Which system:** the one the project already uses wins; else the one named in the owner's profile; else **none**. `aurora-dark-ui` or `moonflower-design-system` only when the project or the owner names it. Never force a house style on a product that has its own character.
+1. **Which system:** the one the project already uses wins; else the one named in the owner's profile; else **none**. `aurora-dark-ui` only when the project or the owner names it. Never force a house style on a product that has its own character.
 2. **No system:** derive a direction from the product with the **`unslop`** skill (Product · Character · World · Moments · Signature) before any design.
 3. **Slop audit:** every design or review runs the `unslop` audit (its signs list) and the triage: heavy slop → full passes · light slop → polish only what the audit found · no slop → say so, two or three refinements at most. Never change a good screen just to make it different. RTL rules from `Playbooks/frontend/rtl-i18n.md` win where they differ.
 4. **Look at your work:** render the screen and look at it before delivering. Can't render → say "not verified visually".
