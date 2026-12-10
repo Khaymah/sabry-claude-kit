@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **On-prem playbooks domain** (`Playbooks/onprem/`, 26 files). Covers products installed on the client's servers, with our own modules enabled by a signed license: when on-prem is worth it, one codebase for SaaS and on-prem, support matrix and `doctor` preflight, first-run config, LDAP/AD/SAML. Packaging: release bundle and installer under systemd + Nginx, air-gapped installs, Helm/OpenShift when the client asks. Modules: registry, compatibility, lifecycle and data, client customisations, third-party plugin SDK (Advanced + ADR only). Updates: semver and LTS, signed offline bundles, upgrade with automatic rollback, fleet version tracking. Licensing: Ed25519 license file and offline activation, enforcement that degrades and never locks data, seats and true-up. Support: support bundle, time-boxed remote access, on-site backup and monitoring, security handover (SBOM, CVE SLA). Commercial: license + yearly AMC, SLA tiers, escrow, handover docs. 171 new routes; `architecture/extension-points-plugins.md` now points installed products to `onprem/module-system.md`.
+
 ## 0.5.0 — 2026-12-08
 
 Plans: `Plan/2026-12-03-kit-v3-cost-and-playbooks-plan.md` · `Plan/playbooks-v4/plan.md`. Final measurement (60 runs on sessions x01–x03, 5 runs per setup): Sonnet with the kit passes 92.1% of requests against 85.0% without it, and 90% against 70% on x03, the hardest session, at +$0.67 per session (+29%). Opus is level with and without the kit (90.0% against 90.7%) at the same cost. Report: `Plan/2026-12-08-release-050-measurement.md`.
