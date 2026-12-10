@@ -2,7 +2,7 @@
 
 - **Situation:** "what servers do we support", "the client's RHEL 7 box", "their DBA installed PostgreSQL 12", "will it run on Windows Server", "the install failed and nobody knows why", sizing a server for 200 users.
 - **Skip when:** we host the product ourselves (SaaS); the client runs a container platform (`onprem/client-container-platforms.md`) where the image fixes the userland, though the sizing table still applies.
-- **Decision:** a published support matrix is part of the contract, and `<product>ctl doctor` enforces it before install and before every upgrade, failing with explicit numeric codes and one fix line each. Outside the matrix we sell a paid assessment, not a promise. Windows Server is not supported; the answer is a Linux VM (or our container) on their hypervisor. Versions and sizes below are defaults when the project has none.
+- **Decision:** a published support matrix is part of the contract, and `<product>ctl doctor` enforces it before install and before every upgrade, failing with explicit numeric check codes and one fix line each. Outside the matrix we sell a paid assessment, not a promise. Windows Server is not supported; the answer is a Linux VM (or our container) on their hypervisor. Versions and sizes below are defaults when the project has none.
 
 ## Levels
 
@@ -27,12 +27,13 @@
 | up to 1,000 | 8 vCPU | 16 GB | 400 GB |
 | above 1,000 | separate database host | sized in a paid assessment | |
 
-- `<product>ctl doctor` runs before `install` and `upgrade`, never skipped by a flag in production, prints one line per check (`OK`, `WARN`, `FAIL`) and exits with the code of the first `FAIL`.
+- `<product>ctl doctor` runs before `install` and `upgrade`, never skipped by a flag in production, prints one line per check (`OK`, `WARN`, `FAIL`), runs every check, and exits `1` if any check is `FAIL`, else `0`. `WARN` never changes the exit code. A command that finds `/run/<product>/ops.lock` held exits `75`, not `doctor` itself.
 - Doctor makes no change to the system and sends nothing outside it.
 
 ### Standard — adds
 
-- Exit codes are stable and documented: 10 OS unsupported, 11 architecture, 12 CPU or RAM below the row, 13 disk free below 2x the DB size plus 20 GB, 20 PostgreSQL missing or major unsupported, 21 database unreachable or role lacks `CREATE`, 22 database encoding not `UTF8`, 30 Nginx missing or too old, 31 listen port busy, 40 clock skew above 5 s (`backend/reliability/clock-skew.md`), 41 systemd missing, 50 `/etc/<product>` or `/var/lib/<product>` not writable, 60 SELinux enforcing without the shipped policy.
+- Check codes are stable, documented and printed on each line and in `doctor --json` (the process exit code stays `0`, `1` or `75`): 10 OS unsupported, 11 architecture, 12 CPU or RAM below the row, 13 disk rule failed, 20 PostgreSQL missing or major unsupported, 21 database unreachable or role lacks `CREATE`, 22 database encoding not `UTF8`, 30 Nginx missing or too old, 31 listen port busy, 40 clock skew above 5 s (`backend/reliability/clock-skew.md`), 41 systemd missing, 50 `/etc/<product>` or `/var/lib/<product>` not writable, 60 SELinux enforcing without the shipped policy.
+- Disk rule, the single formula every on-prem file points to: free space on the `/var/lib` volume is at least 2 × the DB size + 2 × the bundle size. Below it is `FAIL`.
 - `doctor --json` returns every check with its code so the support bundle and the fleet record carry it.
 - Unsupported means, in the contract: we do not diagnose faults on it, SLA response times do not apply, and an incident reproduced only there is billed at the day rate. It does not void the licence and never blocks data export.
 - The matrix is a page in the handover pack (`onprem/handover-docs-training.md`) and a section of the contract; changes need 6 months' notice.
@@ -47,11 +48,11 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Client's RHEL 7 server | Exit 10 with the supported list; offer a new VM or a paid assessment |
-| PostgreSQL 15 managed by their DBA | Exit 20 naming 16 and 17; upgrading the database is their task, guided by `devops/postgres-major-upgrade.md` |
-| Disk has 30 GB free, database is 25 GB | Exit 13: free space must be at least 2x DB size plus 20 GB |
-| Doctor run twice at once | Second run exits 2 `DOCTOR_ALREADY_RUNNING` (lock file in `/run/<product>/`); no duplicate output |
-| Data at 100× (1,000 users now, 100,000 rows become 10 M) | Doctor row for the user band is a floor; sizing review at each licence renewal, exit 12 raised only for new installs |
+| Client's RHEL 7 server | `FAIL 10` with the supported list, exit `1`; offer a new VM or a paid assessment |
+| PostgreSQL 15 managed by their DBA | `FAIL 20` naming 16 and 17; upgrading the database is their task, guided by `devops/postgres-major-upgrade.md` |
+| Disk has 30 GB free, database is 25 GB, bundle 1 GB | `FAIL 13` (needs 52 GB), exit `1`; the other checks still print |
+| Twice / parallel: doctor run twice at once, or `upgrade` started while another holds the lock | Doctor is read-only, so both runs complete independently; the second `upgrade` or `install` exits `75` on the ops lock |
+| Data at 100× (1,000 users now, 100,000 rows become 10 M) | Doctor row for the user band is a floor; sizing review at each licence renewal, `FAIL 12` raised only for new installs |
 | Client's admin sets `--force` on a failed check | Not offered in production; the only override is a signed waiver file from us, recorded in the support bundle |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -87,19 +88,21 @@ export const Checks: TCheck[] = [
 ]
 
 export async function RunDoctor() {
+  let Failed = 0
   for (const C of Checks) {
-    const R = await C.Run()
+    const R = await C.Run().catch(() => ({ Ok: false, Fix: "check could not run" }))
     console.log(`${R.Ok ? "OK  " : "FAIL"} ${C.Code} ${C.Name}${R.Ok ? "" : ` - ${R.Fix}`}`)
-    if (!R.Ok) process.exit(C.Code)
+    if (!R.Ok) Failed++
   }
+  process.exit(Failed > 0 ? 1 : 0)
 }
 ```
 
 ## Verify
 
-- [ ] `[M]` On an unsupported OS image, `<product>ctl doctor` exits 10 and `install` refuses to continue.
-- [ ] `[M]` Doctor on a healthy host exits 0 and changes nothing (`find /etc /var/lib -newer` shows no writes).
-- [ ] `[S]` Each documented exit code is produced by a test fixture; `doctor --json` lists all checks.
+- [ ] `[M]` On an unsupported OS image, `<product>ctl doctor` prints `FAIL 10`, exits `1` and `install` refuses to continue.
+- [ ] `[M]` With two failing checks, doctor prints both lines and exits `1` once; on a healthy host it exits 0 and changes nothing (`find /etc /var/lib -newer` shows no writes).
+- [ ] `[S]` Each documented check code is produced by a test fixture; `doctor --json` lists all checks.
 - [ ] `[S]` The contract's matrix and the doctor's list are generated from one file.
 - [ ] `[A]` The release CI job installs and upgrades on every supported OS image.
 

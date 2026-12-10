@@ -2,7 +2,7 @@
 
 - **Situation:** "who backs up the client's server", "what if their disk dies", restore test in the contract, "how does our Zabbix see your app", disk, certificate or license expiry alerts, "does it send data to you?".
 - **Skip when:** we host the system (`devops/backups-restore.md`, `devops/monitoring-logs.md`); the client's platform team owns backup of the whole VM and the database is not ours to dump.
-- **Decision:** the product ships its own backup and restore (`<product>ctl backup` and `restore`), scheduled by a systemd timer, encrypted with a client-held key, copied to a target the client provides, and proven by a quarterly restore test written into the contract. Monitoring is pull-based: `/healthz` and `/metrics` in Prometheus format for the client's Zabbix or Prometheus, plus email or syslog alerts from the product itself. Telemetry to the vendor is opt-in, aggregate only, and absent when air-gapped.
+- **Decision:** the product ships its own backup and restore (`<product>ctl backup` and `restore`), scheduled by a systemd timer, encrypted with a client-held key, copied to a target the client provides, and proven by a quarterly restore test written into the contract. Monitoring is pull-based: `/healthz` and `/metrics` in Prometheus format for the client's Zabbix or Prometheus, plus email or syslog alerts from the product itself. Telemetry to the vendor is opt-in, aggregate only, and absent when `Network.Mode` is `AirGapped`.
 
 ## Levels
 
@@ -17,6 +17,7 @@
 ### Minimum — always, never cut
 
 - `<product>ctl backup` produces one archive: `pg_dump -Fc --no-owner` of core and every `mod_*` schema, the data dir files (`/var/lib/<product>/files`), and `/etc/<product>` config. The license file and `manifest.json` version are included so a restore knows which release it needs.
+- `backup` and `restore` take `flock /run/<product>/ops.lock`; if another operation (an upgrade, a manual run) holds it they skip with exit `75` and log "operation in progress", and the timer's next run retries. Backup never runs during an upgrade.
 - Encrypt with `age` to the client's public key (`/etc/<product>/backup.pub`). The server can write backups but cannot read them; the private key is the client's (`security/backup-security.md`, `security/encryption-at-rest-key-rotation.md`).
 - A backup on the same disk is not a backup: the job copies to a client-provided target and fails if none is configured or reachable. The first-run wizard (`onprem/config-first-run.md`) asks for it.
 - The job fails loudly: non-zero exit logs `Level: error`, emails the admin address and raises a failing check in `doctor`; no backup in 26 hours shows `fail` on `/admin/system`.
@@ -26,7 +27,7 @@
 
 ### Standard — adds
 
-- A systemd timer, not cron: `<product>-backup.timer` with `OnCalendar=*-*-* 02:00`, `RandomizedDelaySec=20min`, `Persistent=true` so a missed run happens after boot (`devops/cron-systemd-timers.md`).
+- A systemd timer, not cron: `<product>-backup.timer` (the only unit enabled: `systemctl enable --now <product>-backup.timer`; the oneshot service has no `[Install]`) with `OnCalendar=*-*-* 02:00`, `RandomizedDelaySec=20min`, `Persistent=true` so a missed run happens after boot (`devops/cron-systemd-timers.md`).
 - Retention defaults 14 daily, 8 weekly, 12 monthly, configurable in `SystemSettings.BackupRetention`; pruning runs on the target through the same command.
 - Targets, configured in settings and validated at save: a mounted NFS/SMB path, an S3-compatible bucket (MinIO, Ceph, cloud), or another server over SFTP. The target credential is write plus list only when the target supports it.
 - Contract clause: a restore test every quarter on a scratch server, performed by the client with our help, ending in a signed one-page record (date, archive, restore time, row counts of key tables). No record, no RPO/RTO promise (`onprem/pricing-contracts-sla.md`).
@@ -43,7 +44,7 @@
 
 ## Telemetry
 
-- Off by default and off always when `Deployment=airgapped` (`onprem/air-gapped-offline.md`). Enabling needs a client admin and shows exactly what is sent.
+- Off by default (opt-in) and off always when `Network.Mode=AirGapped` (`onprem/air-gapped-offline.md`). Enabling needs a client admin and shows exactly what is sent. Reporting to our control plane (hybrid) exists only by contract plus the `Hybrid.Enabled` setting; license, upgrades and support work fully offline without it.
 - Aggregate only: version, edition, enabled module names, seat count, counts bucketed, error-rate class. No hostnames, IPs, user ids, emails, content, license-private data (`onprem/fleet-version-tracking.md`).
 - Sent over HTTPS to one documented host; failure is silent and never queues indefinitely.
 
@@ -54,8 +55,8 @@
 | Target unreachable at 02:00 | Backup kept locally (up to 2 archives), job exits `1`, alert emailed; the next run retries the pending upload first |
 | Restore into a newer or older release | `restore` reads the manifest version; refuses an incompatible release with the required `<product>ctl upgrade` path |
 | Backup key lost by the client | Backups are unrecoverable; the wizard and handover doc say so, and we keep no copy |
-| Data at 100x: 800 GB database | `pg_dump -Fc -j 4` to a temp dir with space check first; above 200 GB the wizard recommends WAL archiving and refuses to promise a nightly dump window |
-| Twice / parallel: timer fires while a manual backup runs | A `flock` on `/run/<product>/backup.lock`; the second exits `75` and logs "backup in progress", no overlap |
+| Data at 100x: 800 GB database | `pg_dump -Fc` (no `-j`; parallel needs `-Fd`) to a temp dir with space check first; above 200 GB the wizard recommends WAL archiving and refuses to promise a nightly dump window |
+| Twice / parallel: timer fires while a manual backup or an upgrade runs | The ops lock `/run/<product>/ops.lock`; the second exits `75` and logs "operation in progress", no overlap |
 | `/metrics` scraped every 5 s by two tools | Metrics served from in-memory counters; no query per scrape; slow gauges (disk, license) cached 30 s |
 | Client's Zabbix cannot parse Prometheus | Use Zabbix's Prometheus preprocessing, or the shipped template using HTTP agent items on `/metrics` |
 
@@ -71,9 +72,6 @@ User=product
 ExecStart=/usr/local/bin/productctl backup --encrypt-to /etc/product/backup.pub --copy-to-configured-target
 Nice=10
 IOSchedulingClass=idle
-
-[Install]
-WantedBy=multi-user.target
 ```
 
 ```ini
@@ -107,7 +105,7 @@ Other stacks: backup and metrics contracts are the same for any runtime.
 - [ ] `[M]` `productctl backup` then `productctl restore` into an empty scratch database on another machine gives matching row counts.
 - [ ] `[M]` With the target unplugged the command exits non-zero and `/admin/system` shows backup `fail`.
 - [ ] `[M]` The archive cannot be opened on the server without the client's private key.
-- [ ] `[S]` `systemctl list-timers` shows the timer; a second concurrent run exits `75`.
+- [ ] `[S]` `systemctl list-timers` shows the timer; a second concurrent run, or a run during an upgrade, exits `75`; `systemctl is-enabled <product>-backup.service` reports `static`.
 - [ ] `[S]` `curl -H "Authorization: Bearer ..." /metrics` returns the listed series; without the token, `401`.
 - [ ] `[S]` The quarterly restore record exists for the last quarter.
 - [ ] `[A]` Restore to a chosen timestamp matches expected data and its duration is within RTO.
@@ -115,6 +113,7 @@ Other stacks: backup and metrics contracts are the same for any runtime.
 ## Pitfalls
 
 - **Backup target mounted on the same disk or volume** → one failure takes both → refuse a target on the same filesystem as the data dir.
+- **`[Install] WantedBy=multi-user.target` on the oneshot backup service** → a backup runs at every boot → enable only the timer.
 - **Cron job with no failure signal** → silent for months, found at the first disaster → timer plus a staleness check.
 - **Dump of core only** → module schemas and uploaded files missing at restore → one archive covering every `mod_*` schema and the files dir.
 - **`/metrics` public** → versions and sizes exposed → token or internal interface.

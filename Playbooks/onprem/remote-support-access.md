@@ -17,10 +17,10 @@
 ### Minimum — always, never cut
 
 - No backdoor: no hardcoded user, no vendor master password, no license-derived password, no debug endpoint that skips auth. A CI check greps for known patterns and a code review item guards it.
-- No reverse tunnel, phone-home agent or remote-management tool is installed or enabled by the product. Remote tools are the client's choice and run on their schedule.
+- No reverse tunnel, phone-home agent or remote-management tool is installed or enabled by the product. This holds in Hybrid mode too: the Hybrid opt-in (`Hybrid.Enabled`, `onprem/air-gapped-offline.md`) covers license and update exchange only, never standing support access; a support login still needs a client-created grant. Remote tools are the client's choice and run on their schedule.
 - Default support is client-driven: we send commands, the client runs them and pastes output, or shares the screen and watches. Say this in the contract.
 - A support account is created by a client admin as a normal named user (`vendor.jane`, role `support`), never shared between our staff, with `ExpiresAt` required at creation (default 8 hours, max 14 days). An expired account cannot sign in and its sessions end.
-- The `support` role cannot read business data by default; it sees `/admin/system`, logs and settings with secrets masked. Reading customer records is a separate explicit toggle the client sets per grant.
+- The `support` role cannot read business data by default; it sees `/admin/system`, `/api/v1/system/status`, logs and settings with secrets masked. Reading customer records is a separate explicit toggle the client sets per grant.
 - Every action by a support account is audit-logged with actor, time, source IP and target (`security/tamper-evident-audit.md`). The client can view and export the log; we cannot delete or edit it.
 - OS-level access, when granted, is a named Unix user with a time-limited `sudo` rule or `chage -E` expiry; at end of the window it is locked, not just forgotten.
 
@@ -28,20 +28,20 @@
 
 - MFA is required for support accounts (TOTP, `backend/auth/two-factor-totp.md`); the client's VPN or jump host adds its own.
 - While any support account is active or signed in, the UI shows a banner "Support session: vendor.jane until 16:00" to all admins (`SystemSettings.SupportMode`). Turning it off ends sessions.
-- The client admin can revoke at any time with one button and one CLI command: `<product>ctl support revoke --all`.
+- The client admin can revoke at any time with one admin-UI button (`RevokedAt` on every open grant; it also ends the sessions).
 - OS commands run on the host by support are logged by the host: `auditd` or `sudo` I/O logging, shipped to the client's syslog (`devops/log-shipping.md`).
-- Each grant has a ticket id: `SupportGrants (Id, TicketId, GrantedBy, VendorUserId, ExpiresAt, DataAccess, RevokedAt)`. A sign-in without an active grant is refused with `403 SUPPORT_GRANT_REQUIRED`.
+- Each grant has a ticket id: `SupportGrants (Id, TicketId, GrantedBy, VendorUserId, ExpiresAt, DataAccess, RevokedAt)` (Advanced adds `ApprovedBy`). A sign-in without an active grant is refused with `403 SUPPORT_GRANT_REQUIRED`.
 - After the session, we send a summary: what we ran, what changed, which settings were touched; the client compares it with the audit log.
 
 ### Advanced — adds
 
-- Granting needs two client admins (`GrantedBy`, `ApprovedBy`) and a reason.
+- Granting needs two different client admins: `GrantedBy` and a second `ApprovedBy` column (not null, not equal to `GrantedBy`), plus a reason. A grant with `ApprovedBy` null is pending and does not authorise sign-in.
 - The jump host records sessions (`script` or a PAM recorder); recordings stay with the client.
 - A quarterly review lists grants, durations and actions; unused roles are removed.
 
 ## Emergency procedure
 
-- Client calls the support number; we ask for the ticket, not a password. The client admin opens a grant for 4 hours (`<product>ctl support grant --user vendor.jane --for 4h --ticket T-123`).
+- Client calls the support number; we ask for the ticket, not a password. The client admin opens a grant for 4 hours (admin UI: user `vendor.jane`, 4 hours, ticket `T-123`).
 - If the admin is unreachable, the client's designated emergency contact (named in the contract) does it through their own break-glass path (`devops/break-glass-access.md`). We never have a path of our own.
 - After the window: confirm revoke, review audit, rotate anything we saw in plaintext (`security/secret-rotation-runbook.md`).
 
@@ -66,6 +66,7 @@ export const SupportGrants = pgTable("SupportGrants", {
   TicketId: text("TicketId").notNull(),
   VendorUserId: uuid("VendorUserId").notNull().references(() => Users.Id),
   GrantedBy: uuid("GrantedBy").notNull().references(() => Users.Id),
+  ApprovedBy: uuid("ApprovedBy").references(() => Users.Id),
   DataAccess: boolean("DataAccess").notNull().default(false),
   ExpiresAt: timestamp("ExpiresAt", { withTimezone: true }).notNull(),
   RevokedAt: timestamp("RevokedAt", { withTimezone: true }),
@@ -75,9 +76,9 @@ export const RequireSupportGrant = async (C: Context, Next: Next) => {
   const User = C.get("User");
   if (User.Role !== "support") return Next();
   const Grant = await Db.query.SupportGrants.findFirst({
-    where: and(eq(SupportGrants.VendorUserId, User.Id), isNull(SupportGrants.RevokedAt), gt(SupportGrants.ExpiresAt, new Date())),
+    where: and(eq(SupportGrants.VendorUserId, User.Id), isNull(SupportGrants.RevokedAt), isNotNull(SupportGrants.ApprovedBy), gt(SupportGrants.ExpiresAt, new Date())),
   });
-  if (!Grant) throw new AppError(403, "SUPPORT_GRANT_REQUIRED");
+  if (!Grant) throw new AppError("SUPPORT_GRANT_REQUIRED", 403);
   C.set("SupportGrant", Grant);
   await Audit(C, { Action: "support.request", Path: C.req.path, GrantId: Grant.Id });
   return Next();
@@ -91,7 +92,7 @@ Other stacks: the same three parts apply: expiry enforced on the server, a named
 - [ ] `[M]` Search the repo and a built release for hardcoded vendor users, tunnels and agents: none.
 - [ ] `[M]` A support account past `ExpiresAt` cannot sign in; an open session is rejected on its next request.
 - [ ] `[M]` The client admin can list and export all support actions without our help.
-- [ ] `[S]` Banner shows while a grant is active; `support revoke --all` clears it and ends sessions.
+- [ ] `[S]` Banner shows while a grant is active; the revoke-all button clears it and ends sessions.
 - [ ] `[S]` Support role without `DataAccess` gets `403` on a customer record endpoint.
 - [ ] `[A]` A grant without a second approver stays pending.
 

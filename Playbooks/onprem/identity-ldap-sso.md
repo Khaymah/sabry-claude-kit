@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - LDAPS only (port 636) or StartTLS with certificate verification on. Plain `ldap://` is refused at save with `400 LDAP_TLS_REQUIRED`. The client's CA certificate is uploaded in settings and trusted for this connection only, never disabling verification globally.
-- Bind with a read-only service account; its password is stored encrypted in `SystemSettings` (`onprem/config-first-run.md`), write-only in the API.
+- Bind with a read-only service account; a failed service bind (wrong password, unreachable, TLS error) returns `503 LDAP_UNAVAILABLE`, never the raw library error, and is not counted as a user failure; its password is stored encrypted in `SystemSettings` (`onprem/config-first-run.md`), write-only in the API.
 - Search-then-bind: find the user DN with the service account (filter built with escaped input, RFC 4515, never string-concatenated), then bind as that DN with the password the user typed. An empty password is rejected before the bind, because many servers treat an empty bind as anonymous success.
 - Never store, hash or log a directory user's password. `Users.PasswordHash` is null for `AuthSource = "Ldap"`.
 - A local admin with `AuthSource = "Local"` always exists, with TOTP, and is never touched by sync. The directory being down must not lock the client out (`devops/break-glass-access.md`).
@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- JIT provisioning on first successful login: create `Users` row with `TenantId` of the install's tenant, `ExternalId` (`objectGUID` or IdP `sub`, never email), email and display name from mapped attributes. Match by `ExternalId`, so a renamed user keeps their account.
+- JIT provisioning on first successful login: create the `Users` row with the install's `TenantId` and a `DirectoryIdentities` row keyed `(ConnectionId, Subject)` (`Subject` is `objectGUID` as a GUID string, or the IdP `sub`; never email), as in `backend/auth/sso-saml-oidc.md`. Email and display name come from mapped attributes. Match by `(ConnectionId, Subject)`, so a renamed user keeps their account.
 - Role is re-evaluated at every login; a removed group removes the role on the next login.
 - Sync job every 15 minutes (`backend/reliability/background-jobs.md`): list members of the mapped groups, disable any `Ldap` user not found or whose account is disabled (`userAccountControl` bit 2), revoke their sessions at once. Disabled, never deleted (audit history stays). If the directory returns zero users, the sync aborts and alerts instead of disabling everyone.
 - LDAP timeouts: connect 5 s, search 10 s; two consecutive failures show "directory unreachable" and local login stays available.
@@ -43,13 +43,15 @@
 | Case | Expected behaviour |
 |---|---|
 | Login with empty password | `401 INVALID_CREDENTIALS` before any bind; never an anonymous bind |
-| Username `*)(uid=*` | Escaped; matches nothing; `401`, same timing as unknown user |
-| Two users share one email in AD | Matching is by `ExternalId`; the second JIT creates its own account |
-| User is renamed in AD | Same `ExternalId`, same account, email and name refreshed at login |
+| Username `*)(uid=*` | Escaped; matches nothing; `401 INVALID_CREDENTIALS`, the same body as a wrong password. Timing is not equalised (an unknown user skips the second bind); the per-username and per-IP login rate limit is the control |
+| Service account password wrong or directory down | `503 LDAP_UNAVAILABLE`; local login still works |
+| Two users share one email in AD | Matching is by `(ConnectionId, Subject)`; the second JIT creates its own account |
+| User is renamed in AD | Same `Subject`, same account, email and name refreshed at login |
 | Sync finds 0 users or the directory errors | No deprovisioning; alert; next run retries |
 | Admin deletes the group mapping of their own role | Blocked with `409 LAST_ADMIN_PATH`; at least one mapping or local admin must remain |
-| Data at 100× (50,000 directory users) | Sync pages with the LDAP paged-results control (1,000 per page), diffs by `ExternalId` in one set query, never one query per user |
-| Twice / in parallel: same user logs in twice at first login | Unique `(TenantId, ExternalId)`; `INSERT ... ON CONFLICT DO NOTHING` then select; one row |
+| Data at 100× (50,000 directory users) | Sync pages with the LDAP paged-results control (1,000 per page), diffs by `Subject` in one set query, never one query per user |
+| Twice / in parallel: same user logs in twice at first login | Unique `(ConnectionId, Subject)`; `INSERT ... ON CONFLICT DO NOTHING` then select; one row |
+| Two directories contain the same `objectGUID` or `sub` | Different `ConnectionId`, so two identities; never merged |
 | Client IdP certificate rotated | Metadata refreshed daily; the old and new signing cert both accepted during overlap |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -58,16 +60,22 @@
 export const EscapeLdapFilter = (S: string) =>
   S.replace(/[\\*()\0]/g, (C) => "\\" + C.charCodeAt(0).toString(16).padStart(2, "0"))
 
+export function GuidToString(B: Buffer) {
+  const H = Buffer.from([B[3], B[2], B[1], B[0], B[5], B[4], B[7], B[6], ...B.subarray(8)]).toString("hex")
+  return `${H.slice(0, 8)}-${H.slice(8, 12)}-${H.slice(12, 16)}-${H.slice(16, 20)}-${H.slice(20)}`
+}
+
 export async function LdapLogin(Username: string, Password: string) {
   if (Password.length === 0) throw new AppError("INVALID_CREDENTIALS", 401)
   const Cfg = await GetLdapSettings()
   const Svc = new Client({ url: Cfg.Url, tlsOptions: { ca: Cfg.CaPem, rejectUnauthorized: true }, timeout: 10_000, connectTimeout: 5_000 })
   try {
-    await Svc.bind(Cfg.BindDn, Cfg.BindPassword)
+    try { await Svc.bind(Cfg.BindDn, Cfg.BindPassword) } catch { throw new AppError("LDAP_UNAVAILABLE", 503) }
     const { searchEntries } = await Svc.search(Cfg.BaseDn, {
       scope: "sub",
       filter: `(&(objectClass=user)(sAMAccountName=${EscapeLdapFilter(Username)}))`,
       attributes: ["objectGUID", "mail", "displayName", "memberOf", "userAccountControl"],
+      explicitBufferAttributes: ["objectGUID"],
       sizeLimit: 2,
     })
     if (searchEntries.length !== 1) throw new AppError("INVALID_CREDENTIALS", 401)
@@ -76,19 +84,19 @@ export async function LdapLogin(Username: string, Password: string) {
     try { await User.bind(Entry.dn, Password) } catch { throw new AppError("INVALID_CREDENTIALS", 401) } finally { await User.unbind() }
     const Role = await MapGroupsToRole(Entry.memberOf)
     if (!Role) throw new AppError("NO_ROLE_MAPPED", 403)
-    return UpsertDirectoryUser({ ExternalId: String(Entry.objectGUID), Entry, Role })
+    return UpsertDirectoryUser({ ConnectionId: Cfg.ConnectionId, Subject: GuidToString(Entry.objectGUID as Buffer), Entry, Role })
   } finally {
     await Svc.unbind()
   }
 }
 ```
 
-`UpsertDirectoryUser` inserts with `onConflictDoUpdate` on `(TenantId, ExternalId)` and starts a normal session (`backend/auth/sessions.md`).
+`objectGUID` is binary: it is requested as a buffer attribute and formatted as a GUID, never `String(...)`. `UpsertDirectoryUser` inserts into `DirectoryIdentities` with `onConflictDoNothing` on `(ConnectionId, Subject)`, re-reads, and starts a normal session (`backend/auth/sessions.md`).
 
 ## Verify
 
 - [ ] `[M]` Saving `ldap://` fails with `LDAP_TLS_REQUIRED`; with a wrong CA the test-connection fails, not silently passes.
-- [ ] `[M]` Empty password and `*)(` usernames return 401; the local admin still logs in with the directory unplugged.
+- [ ] `[M]` Empty password and `*)(` usernames return 401; a wrong service password returns `503 LDAP_UNAVAILABLE`; the local admin still logs in with the directory unplugged.
 - [ ] `[M]` `PasswordHash` is null for directory users; no password appears in logs.
 - [ ] `[S]` Removing a user from the group disables them within one sync and kills their sessions.
 - [ ] `[S]` Parallel first logins create one row; sync with 0 results disables nobody.
@@ -98,7 +106,8 @@ export async function LdapLogin(Username: string, Password: string) {
 
 - **Anonymous bind accepted on empty password** → anyone logs in as anyone → reject empty password first.
 - **Filter built by string concat** → LDAP injection → escape every value.
-- **Matching users by email** → rename or reuse hijacks an account → `ExternalId`.
+- **Matching users by email** → rename or reuse hijacks an account → `(ConnectionId, Subject)`.
+- **`String(objectGUID)` on a binary attribute** → mangled key, duplicate users → buffer attribute and GUID format.
 - **Deleting users on sync** → audit trail and ownership lost → disable.
 - **`rejectUnauthorized: false` "to make it work"** → credentials sniffed on the client LAN → upload their CA.
 - **No local admin** → directory outage locks the client out → keep break-glass.

@@ -16,18 +16,18 @@
 
 ### Minimum — always, never cut
 
-- One `Modules` registry (`Modules/Registry.ts`) is the only list of modules; no module is imported by name from core code outside it.
+- One `Modules` registry (`Modules/Registry.ts`) is the only list of modules; no module is imported by name from core code outside it. Names match `^[a-z][a-z0-9_]{1,40}$` (canonical; every other file points here), validated at registry build and before any name reaches SQL or a path.
 - A manifest has `Name`, `Version` (semver), `Requires` (core range), `DependsOn`, `Permissions`, `Routes`, `Jobs`, `Menu`, `SettingsSchema`.
-- Active = in the license `Modules[]` AND `IsEnabled` in `ModuleStates`; either missing → inactive. Check at request time, never cache past 60 s.
-- A request to an inactive module returns `404 MODULE_NOT_ENABLED`; the body names the module, never says "license".
+- Active = in the license `Modules[]` AND `ModuleStates.Status = 'Enabled'` (no `IsEnabled` column). Check at request time, never cache past 60 s.
+- One `RequireModule` composes every gate: not in the license → `403 MODULE_NOT_LICENSED`; licensed but `Status` is not `Enabled` → `404 MODULE_NOT_ENABLED`; subscription `Expired` → `GET`/`HEAD` pass, other methods `403 LICENSE_EXPIRED`. No other guard checks modules.
 - A module's tables live in schema `mod_<name>` (`mod_inventory`); core tables stay in `public`.
 - No module reads or writes another module's or core's tables; it calls an exported service or listens to an event.
 - Module settings live in `SystemSettings` under `Module.<Name>.*`, validated by the manifest's schema at save.
 
 ### Standard — adds
 
-- Routes mount from the registry at boot under `/api/<name>`; a guard middleware re-checks the active state on each request so enabling needs no restart.
-- The UI menu comes from `GET /api/modules/menu`: only active modules whose `Permissions` the user holds; the client never hard-codes module links.
+- Routes mount from the registry at boot under `/api/v1/<name>`; a guard middleware re-checks the active state on each request so enabling needs no restart.
+- The UI menu comes from `GET /api/v1/modules/menu`: only active modules whose `Permissions` the user holds; the client never hard-codes module links.
 - Jobs register through the manifest; the scheduler skips jobs of inactive modules (`onprem/module-lifecycle-data.md`).
 - Cross-module calls use the other module's `index.ts` service; the importer must list it in `DependsOn`, enforced by lint (`no-restricted-imports`).
 - Module permissions are namespaced `inventory.items.write` and merged into the core role editor.
@@ -43,13 +43,14 @@
 
 | Case | Expected behaviour |
 |---|---|
-| License lists HR but the admin never enabled it | Inactive: `404 MODULE_NOT_ENABLED`, hidden from the menu, jobs idle |
-| Admin enabled Accounting, then the license expired | Inactive after the grace period; data stays, export still works (`onprem/license-enforcement.md`) |
+| License lists HR but the admin never enabled it | `404 MODULE_NOT_ENABLED`, hidden from the menu, jobs idle |
+| Module not in the license | `403 MODULE_NOT_LICENSED`, hidden from the menu |
+| Admin enabled Accounting, then the subscription expired | After `Grace`, reads still pass, writes `403 LICENSE_EXPIRED`; data stays, export works (`onprem/license-enforcement.md`) |
 | Module code needs a core table (e.g. users) | Calls `CoreApi.Users.GetByIds`; never selects from `public.Users` |
 | Inventory needs a customer name from Sales | Sales exports `GetCustomerNames(Ids)`; Inventory lists `sales` in `DependsOn` |
 | A module throws at boot | That module is marked `Failed` with the error; core and other modules start |
 | Data at 100×: 50 modules, 5,000 routes | Registry built once at boot into a `Map`; the active check is one in-memory lookup refreshed by `NOTIFY`, no query per request |
-| Twice / parallel: two admins enable the same module | Unique `ModuleStates.Name`; one `UPDATE ... WHERE IsEnabled = false` wins, the other gets the same final state, no double init |
+| Twice / parallel: two admins enable the same module | Enable takes the global `pg_advisory_xact_lock(hashtext('modules'))`; the second waits, sees `Status = 'Enabled'`, returns the same final state, no double init |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -71,12 +72,18 @@ export const Modules: Record<string, TModuleManifest> = {
   accounting: AccountingManifest,
 }
 
-export const IsActive = (Name: string) =>
-  ActiveSnapshot.Licensed.has(Name) && ActiveSnapshot.Enabled.has(Name)
+export const ModuleNameRe = /^[a-z][a-z0-9_]{1,40}$/
 
 export const RequireModule = (Name: string): MiddlewareHandler => async (C, Next) => {
-  if (!IsActive(Name)) {
-    throw new AppError(404, "MODULE_NOT_ENABLED", `Module ${Name} is not enabled`)
+  if (!ActiveSnapshot.Licensed.has(Name)) {
+    throw new AppError("MODULE_NOT_LICENSED", 403, { Module: Name })
+  }
+  if (ActiveSnapshot.Status.get(Name) !== "Enabled") {
+    throw new AppError("MODULE_NOT_ENABLED", 404, { Module: Name })
+  }
+  const IsRead = C.req.method === "GET" || C.req.method === "HEAD"
+  if (ActiveSnapshot.SubscriptionExpired && !IsRead) {
+    throw new AppError("LICENSE_EXPIRED", 403, { Module: Name })
   }
   await Next()
 }
@@ -87,7 +94,7 @@ export const MountModules = (App: Hono) => {
     const Router = new Hono()
     Router.use("*", RequireModule(Name))
     Router.route("/", Manifest.Routes())
-    App.route(`/api/${Name}`, Router)
+    App.route(`/api/v1/${Name}`, Router)
   }
 }
 ```
@@ -95,8 +102,7 @@ export const MountModules = (App: Hono) => {
 ```ts
 export const ModuleStates = pgTable("ModuleStates", {
   Name: text("Name").primaryKey(),
-  IsEnabled: boolean("IsEnabled").notNull().default(false),
-  Status: text("Status").notNull().default("Disabled"),
+  Status: text("Status", { enum: ["Enabled", "Disabled", "Uninstalling", "Uninstalled"] }).notNull().default("Disabled"),
   InstalledVersion: text("InstalledVersion").notNull(),
   UpdatedAt: timestamp("UpdatedAt").notNull().defaultNow(),
 })
@@ -106,7 +112,8 @@ Other stacks: NestJS dynamic modules with a guard on the module token; Laravel s
 
 ## Verify
 
-- [ ] `[M]` A module in the license but not enabled returns `404 MODULE_NOT_ENABLED` on its routes.
+- [ ] `[M]` A module in the license but not enabled returns `404 MODULE_NOT_ENABLED`; one not in the license returns `403 MODULE_NOT_LICENSED`.
+- [ ] `[M]` With an `Expired` subscription a `GET` on a module route passes and a `POST` returns `403 LICENSE_EXPIRED`.
 - [ ] `[M]` `grep -rn "mod_" src/Modules/*/` shows each module touching only its own schema.
 - [ ] `[S]` Enabling a module shows its menu entry without a restart.
 - [ ] `[S]` Importing another module's inner file fails lint.
@@ -114,7 +121,7 @@ Other stacks: NestJS dynamic modules with a guard on the module token; Laravel s
 
 ## Pitfalls
 
-- **Enabled flag without the license check** → a client unlocks paid modules from the database → active = licensed AND enabled, every request.
+- **Enabled status without the license check** → a client unlocks paid modules from the database → active = licensed AND enabled, every request.
 - **Routes mounted only when active at boot** → enabling needs a restart → mount all, guard per request.
 - **Menu hard-coded in the frontend** → disabled modules leak links → serve the menu from the registry.
 - **Module joins a core table "just once"** → core migrations break the module → use `CoreApi`.

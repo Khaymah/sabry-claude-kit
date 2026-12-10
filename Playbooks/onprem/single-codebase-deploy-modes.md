@@ -10,7 +10,7 @@
 |---|---|
 | Minimum | First on-prem client; two or three differences (billing off, local storage, no telemetry) |
 | Standard | Several on-prem clients; all five ports with adapters per mode and tests running in both modes |
-| Advanced | Air-gapped or regulated clients: a third mode flag for offline, CI matrix over every port combination |
+| Advanced | Air-gapped or regulated clients: `Network.Mode = AirGapped` and `Hybrid.Enabled` as settings (never a third deploy flag), CI matrix over every port combination |
 
 ## Rules
 
@@ -20,14 +20,14 @@
 - Mode-specific behaviour exists only as a port implementation selected in `Composition.ts`. A grep for `DeployMode` outside that file and the config loader finds nothing.
 - Never create a branch, tag or repository per client. A client-only need becomes a licence module, a setting or a port adapter available to all (`architecture/extension-points-plugins.md`).
 - Keep `TenantId` columns, filters and tests unchanged in on-prem; the install seeds one tenant. Removing them blocks a later merge into SaaS and breaks every shared query.
-- On-prem adapters never call a host outside the client network unless the setting for it is on and the client allowed the host.
+- On-prem adapters never call a host outside the client network unless the setting for it is on and the client allowed the host. Offline behaviour is the `SystemSettings` key `Network.Mode` (`Online|AirGapped`) and the opt-in `Hybrid.Enabled`; there are only two deploy values (`Saas|OnPrem`) and no third mode flag.
 
 ### Standard — adds
 
-- Ports and their on-prem adapter: `Billing` (none: licence file instead of Stripe), `Email` (client SMTP relay), `Storage` (local disk under `/var/lib/<product>/files`, `devops/local-disk-file-storage.md`), `Auth` (local plus LDAP and SSO, `onprem/identity-ldap-sso.md`), `Telemetry` (off by default, opt-in support bundle).
+- Ports and their on-prem adapter: `Billing` (none: the signed licence stored in the `Licenses` table instead of Stripe), `Email` (client SMTP relay), `Storage` (local disk under `/var/lib/<product>/files`, `devops/local-disk-file-storage.md`), `Auth` (local plus LDAP and SSO, `onprem/identity-ldap-sso.md`), `Telemetry` (off by default, opt-in support bundle).
 - CI runs the whole test suite twice, `DeployMode=Saas` and `DeployMode=OnPrem`, against the same migrations. A test that passes in one mode only fails the build.
 - Features unavailable in a mode return `404 FEATURE_NOT_AVAILABLE`, hidden in the UI through the capabilities endpoint, never a half-working screen.
-- The web build is identical in both modes; the UI asks `GET /api/Capabilities` at load instead of baking a mode at build time.
+- The web build is identical in both modes; the UI asks `GET /api/v1/capabilities` at load instead of baking a mode at build time.
 - Background jobs that need our cloud (usage push, release check) are registered only when their adapter is enabled.
 
 ### Advanced — adds
@@ -70,7 +70,7 @@ export function Compose(Mode: TDeployMode, Config: TBootConfig) {
     }
   }
   return {
-    Billing: new LicenseBilling(Config.LicensePath),
+    Billing: new LicenseBilling(LicenseRepository),
     Storage: new LocalDiskStorage(Config.DataDir),
     Telemetry: new NoTelemetry(),
   }
@@ -82,7 +82,7 @@ export const Capabilities = (Ports: ReturnType<typeof Compose>) => ({
 })
 ```
 
-Boot calls `DeployMode.parse(Config.DeployMode)` then `Compose` once and passes the result to Hono through `c.var`. Lint rule: `no-restricted-syntax` selecting `Identifier[name="DeployMode"]` outside `Composition.ts` and `Config/Boot.ts`.
+`LicenseRepository` reads the active row of the `Licenses` table (`onprem/license-file-activation.md`); `Network.Mode` is read from `SystemSettings` by the adapters that could call out, not by `Compose`. Boot calls `DeployMode.parse(Config.DeployMode)` then `Compose` once and passes the result to Hono through `c.var`. Lint rule: `no-restricted-syntax` selecting `Identifier[name="DeployMode"]` outside `Composition.ts` and `Config/Boot.ts`.
 
 ## Verify
 
@@ -90,7 +90,7 @@ Boot calls `DeployMode.parse(Config.DeployMode)` then `Compose` once and passes 
 - [ ] `[M]` Starting with an unknown mode exits 78 and prints the allowed values.
 - [ ] `[M]` On-prem install has a tenant row and every query filters by `TenantId`.
 - [ ] `[S]` CI runs the suite under both modes and both pass.
-- [ ] `[S]` `GET /api/Capabilities` in `OnPrem` shows billing and telemetry as false.
+- [ ] `[S]` `GET /api/v1/capabilities` in `OnPrem` shows billing and telemetry as false.
 - [ ] `[A]` Adapter contract tests pass for every adapter of every port.
 
 ## Pitfalls

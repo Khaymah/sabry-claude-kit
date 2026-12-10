@@ -34,7 +34,7 @@ A product the client installs on their own servers (on-prem, self-hosted, air-ga
 
 | Situation | File |
 |---|---|
-| Version numbers, LTS vs current, support window, changelog and deprecation | `versioning-release-channels.md` |
+| Version numbers, which versions we still patch (last two minors), changelog and deprecation | `versioning-release-channels.md` |
 | Getting updates to clients: offline bundle, optional update server, signatures, refusing downgrades | `update-delivery-signing.md` |
 | Running an upgrade at the client: preflight, backup, migrations, health check, automatic rollback | `upgrade-migrations-rollback.md` |
 | Which client runs which version; backports, hotfixes across installs, end of life | `fleet-version-tracking.md` |
@@ -62,3 +62,28 @@ A product the client installs on their own servers (on-prem, self-hosted, air-ga
 |---|---|
 | Pricing on-prem: license, annual maintenance (AMC), implementation fee, SLA tiers, escrow | `pricing-contracts-sla.md` |
 | What ships with every install: install, admin and upgrade guides, runbooks, acceptance, training | `handover-docs-training.md` |
+
+## Shared conventions
+
+Every file in this folder follows these. A file that needs something else says why.
+
+| Topic | Convention |
+|---|---|
+| Layout | Releases in `/opt/<product>/releases/<version>/` with a `current` symlink · data in `/var/lib/<product>/` · logs in `/var/log/<product>/` · `/etc/<product>/` is `0750 root:<product>`, `config.toml` is `0640`, `secrets/` holds `session.key`, `encryption.key`, `db.pass` and `instance.key` at `0600 <product>:<product>`. The only env var is `PRODUCT_CONFIG` (path to `config.toml`). The DB connection is built from `config.toml` plus `secrets/db.pass` and is never passed on argv |
+| Postgres roles | The installer creates `<product>_migrator` (owns the schemas, runs migrations) and `<product>_app` (DML only) |
+| Units | `<product>-api.service` and `<product>-worker.service` under `<product>.target`; `ctl` starts and stops the target |
+| CLI | `<product>ctl`, compiled in the release under `bin/` and symlinked to `/usr/local/bin`. Commands: `install` · `upgrade` · `rollback` · `backup` · `restore` · `doctor` · `status` · `support-bundle` · `license request\|install\|show` · `module enable\|disable\|uninstall` · `version` |
+| Operation lock | `install`, `upgrade`, `rollback`, `backup`, `restore` and `module uninstall` take `flock /run/<product>/ops.lock`; if another one holds it they exit `75`. Other exit codes: `0` OK, `1` a failed check or error |
+| `doctor` | Prints one line per check (`OK` / `WARN` / `FAIL`), runs every check, and exits `1` if any `FAIL`. The upgrade runs it as preflight. Disk rule (the only formula): free space on the `/var/lib` volume is ≥ 2 × the DB size + 2 × the bundle size |
+| Bundle integrity | CI builds an **unsigned** bundle. `manifest.json` lists the sha256 of every file, including the SBOM, which is generated before the manifest. The owner signs `manifest.json` on their own machine (`bun scripts/sign-release.ts`); the private key is never in CI. Trusted public keys are compiled into the binary. Verify the signature, then every hash, and reject any file not in the manifest. There is no `SHA256SUMS` |
+| Versions | semver. A client-specific build uses build metadata: `4.2.1+acme.1`. Patches go to the **last two minor lines** only; there is no LTS |
+| License | Signed JSON (Ed25519 over the raw payload bytes): `LicenseId`, `Type` (`Perpetual\|Subscription`), `Customer`, `InstanceId`, `InstancePublicKey`, `Environment` (`Production\|Staging`; staging gets its own license), `Edition` (`Standard\|Enterprise`), `Modules[]`, `Seats`, `IssuedAt`, `ExpiresAt` (null for Perpetual), `SupportUntil`. Stored in the `Licenses` table, installed through the UI or `ctl license install` |
+| License states | `Valid` · `Expiring` (30 days) · `Grace` (14 days) · `Expired`, written exactly so in the API, the UI and logs. **Perpetual never expires**: `SupportUntil` only blocks bundles built after it (`SUPPORT_EXPIRED`) and support. Subscription `Expired` makes licensed modules read-only (writes `403 LICENSE_EXPIRED`); login, export and backup always work |
+| Lapsed AMC | The product keeps running. No updates and no fixes; one notice per critical CVE; renewing after a lapse carries a reinstatement fee |
+| Modules | Name `^[a-z][a-z0-9_]{1,40}$`, schema `mod_<name>`, client modules `client_<code>`. One `ModuleStates.Status` column (`Enabled\|Disabled\|Uninstalling\|Uninstalled`); there is no `IsEnabled`. Enable, disable and uninstall take `pg_advisory_xact_lock(hashtext('modules'))` and re-check dependencies inside it. One `RequireModule` (in `module-system.md`): not in the license → `403 MODULE_NOT_LICENSED`; licensed but not enabled → `404 MODULE_NOT_ENABLED`; subscription expired → reads OK, writes `403 LICENSE_EXPIRED` |
+| Errors | `AppError("CODE", status, details?)`. Bundle errors: `BUNDLE_SIGNATURE_INVALID` · `BUNDLE_HASH_MISMATCH` · `DOWNGRADE_REFUSED` (the same version needs `--reinstall`) · `UPGRADE_PATH_UNSUPPORTED` · `UPGRADE_IN_PROGRESS` · `SUPPORT_EXPIRED` |
+| HTTP | The API lives under `/api/v1/…` (`/api/v1/system/…`, `/api/v1/modules`, `/api/v1/<module>/…`); admin screens are under `/admin/…`. Anonymous `GET /healthz` returns `{ "status": "ok" \| "fail" }` only; the detail is at `GET /api/v1/system/status` (admin) and in `ctl status` |
+| Network | `DeployMode` (`Saas\|OnPrem`) is a boot value. `SystemSettings` key `Network.Mode` is `Online` or `AirGapped`. No outbound call by default. **Hybrid** (our control plane) is opt-in by contract and the `Hybrid.Enabled` setting; license, upgrades and support still work fully offline |
+| Upgrade order | verify → extract → `doctor` → maintenance on → stop → backup (`pg_dump -Fc` after stop; a failed backup aborts) → migrate (core, then modules by dependency) → switch `current` → start → `/healthz` plus a version check → on failure: stop, switch `current` back, restore into a recreated database, start |
+| Vendor side | Tables `Installations` and `Releases` |
+| `pg_dump` | `-Fc` with no `-j`; parallel dumps only with `-Fd` |

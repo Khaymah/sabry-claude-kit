@@ -2,13 +2,13 @@
 
 - **Situation:** "what happens when the license expires", "block users over the seat limit", "client set the clock back", "can they crack it", "kill switch if they don't pay".
 - **Skip when:** the product is unlicensed; or a single custom build where the contract alone covers use.
-- **Decision:** enforcement is a state machine computed from the signed license and a trusted clock, checked at boot, daily and when a licensed module is used. States run `Valid → Expiring → Grace → Expired`; degradation is read-only for licensed modules, and core login, export and backup always work. Data is never deleted or locked, existing users are never locked out, and there is no phone-home kill switch. The real enforcement is the contract, the audit clause and the client's need for our support and updates, not code that fights the client.
+- **Decision:** enforcement is a state machine computed from the signed license and a trusted clock, checked at boot, daily and when a licensed module is used. States run `Valid → Expiring → Grace → Expired`, and only a `Subscription` license moves through them: a `Perpetual` license (`ExpiresAt` null) is always `Valid` and never expires, and its `SupportUntil` only gates updates and support (`SUPPORT_EXPIRED` on newer bundles). A lapsed AMC keeps the product running with no updates. Degradation is read-only for licensed modules, and core login, export and backup always work. Data is never deleted or locked, existing users are never locked out, and there is no phone-home kill switch. The real enforcement is the contract, the audit clause and the client's need for our support and updates, not code that fights the client.
 
 ## Levels
 
 | Level | Pick when |
 |---|---|
-| Minimum | One licensed product, expiry only, banner plus read-only after grace |
+| Minimum | One licensed product, subscription expiry only, banner plus read-only after grace |
 | Standard | Licensed modules and seats: state machine, module gate, seat limit on user creation, clock-rollback detection |
 | Advanced | Concurrent-session licensing, or per-module metering sold by volume: ADR first (`architecture-decision` skill) |
 
@@ -18,15 +18,16 @@
 
 - Never delete, truncate, encrypt or hide data because of a license state. Never block `login`, `GET` exports, `<product>ctl backup` or `restore`, or the license upload route itself.
 - No network call to us for enforcement; no remote kill switch, remote disable or telemetry-gated feature (`onprem/air-gapped-offline.md`).
-- State is computed, not stored: `StateOf(License, Now)` is a pure function; no `IsExpired` column that can drift.
-- Thresholds (defaults): `Expiring` from 30 days before `ExpiresAt`; `Grace` for 14 days after; then `Expired`.
-- Expired: licensed modules reject writes with `403 LICENSE_EXPIRED` (reads work); core data screens stay readable and exportable.
+- State is computed, not stored: `StateOf(License, Now)` is a pure function (a `Perpetual` license is always `Valid`); no `IsExpired` column that can drift.
+- Thresholds (defaults), `Subscription` only: `Expiring` from 30 days before `ExpiresAt`; `Grace` for 14 days after; then `Expired`. `Perpetual` has no `ExpiresAt` and is always `Valid`; a passed `SupportUntil` never changes the state.
+- Subscription `Expired`: licensed modules reject writes with `403 LICENSE_EXPIRED` (reads work); core data screens stay readable and exportable.
+- State names are written exactly `Valid`, `Expiring`, `Grace`, `Expired` in the API, the UI and logs.
 - No license at all (fresh install): core runs, licensed modules are off, and the install page shows the `InstanceId` and how to activate.
 
 ### Standard — adds
 
 - Check points: at boot, once a day (`Timers` entry in the process manager, `devops/process-manager-systemd.md`), and in the module gate middleware reading an in-memory snapshot refreshed on license install and at 00:05.
-- The gate is one middleware per module: `RequireModule("inventory", { Write: true })`; write methods fail in `Expired`, reads pass; the module's own cron jobs skip writes the same way.
+- The gate is the single `RequireModule` owned by `onprem/module-system.md`; this file does not redefine it. Behaviour: not in the license → `403 MODULE_NOT_LICENSED`; licensed but disabled → `404 MODULE_NOT_ENABLED`; subscription `Expired` → reads pass, writes `403 LICENSE_EXPIRED`; login, export and backup always work. The module's own cron jobs skip writes the same way. The gate reads the snapshot from `LicenseSnapshot()`.
 - Banner copy by state: Expiring (days left, link to renewal request), Grace (days left before read-only), Expired (what still works). Shown to admins always, to other users only in Grace and Expired.
 - Seat overuse (active named users above `Seats`, definition in `onprem/seats-usage-reporting.md`): warn admins at 90% and at 100%; at over 100% block only creating or reactivating users (`409 SEATS_EXCEEDED`); existing users keep working, the owner can deactivate someone to free a seat.
 - Clock rollback: store `MaxSeenAt` in `SystemSettings` (updated at boot, daily, and on every license check, only ever increasing). If `Now < MaxSeenAt - 24h`, use `MaxSeenAt` as `Now` and show a "system clock is behind" banner; never block on it.
@@ -42,7 +43,8 @@
 
 | Case | Expected behaviour |
 |---|---|
-| License expires Friday night, nobody renews | Grace Saturday to 14 days later: full function, red banner for admins; then read-only for licensed modules; core still works |
+| Perpetual license, AMC lapsed, client keeps running | State stays `Valid`; modules keep full function; no updates (`SUPPORT_EXPIRED` on a newer bundle); nothing is read-only |
+| Subscription expires Friday night, nobody renews | Grace Saturday to 14 days later: full function, red banner for admins; then read-only for licensed modules; core still works |
 | Expired and a worker is mid-write | The write finishes its transaction; the next request gets `403 LICENSE_EXPIRED` |
 | Admin deactivates users to get under `Seats` | New creation allowed again immediately after the count drops; the count query is live |
 | Client sets the OS clock back a year | `MaxSeenAt` wins; banner says clock is behind; license state follows `MaxSeenAt` |
@@ -59,8 +61,9 @@ export type TLicenseState = "None" | "Valid" | "Expiring" | "Grace" | "Expired"
 
 const DayMs = 86_400_000
 
-export function StateOf(License: { ExpiresAt: Date } | null, Now: Date): TLicenseState {
+export function StateOf(License: { Type: "Perpetual" | "Subscription"; ExpiresAt: Date | null } | null, Now: Date): TLicenseState {
   if (!License) return "None"
+  if (License.Type === "Perpetual" || !License.ExpiresAt) return "Valid"
   const Left = License.ExpiresAt.getTime() - Now.getTime()
   if (Left > 30 * DayMs) return "Valid"
   if (Left > 0) return "Expiring"
@@ -79,20 +82,14 @@ export async function TrustedNow(Tx = db) {
   }
   return { Now, ClockBehind: Now !== Real && Real.getTime() < Max.getTime() - DayMs }
 }
-
-export const RequireModule = (Name: string, Opts: { Write: boolean }) => createMiddleware(async (C, Next) => {
-  const Snap = LicenseSnapshot()
-  if (!Snap.License?.Modules.includes(Name)) throw new AppError("MODULE_NOT_LICENSED", 403)
-  if (Opts.Write && Snap.State === "Expired") throw new AppError("LICENSE_EXPIRED", 403)
-  await Next()
-})
 ```
 
-`LicenseSnapshot()` returns the cached `{ License, State }`; the cache refreshes on install and at 00:05, and only `TrustedNow` is called from the refresher.
+`LicenseSnapshot()` returns the cached `{ License, State }`; the cache refreshes on install and at 00:05, and only `TrustedNow` is called from the refresher. The `RequireModule` middleware that consumes it is in `onprem/module-system.md`.
 
 ## Verify
 
-- [ ] `[M]` With `ExpiresAt` 30 days ago: login, `GET /export`, `ctl backup` work; a licensed write returns `403 LICENSE_EXPIRED`.
+- [ ] `[M]` A `Perpetual` license with `SupportUntil` 2 years ago is `Valid`, modules write normally, and a newer bundle fails `SUPPORT_EXPIRED`.
+- [ ] `[M]` A `Subscription` with `ExpiresAt` 30 days ago: login, `GET /export`, `ctl backup` work; a licensed write returns `403 LICENSE_EXPIRED`.
 - [ ] `[M]` `grep -rnE "fetch\(.*(license|vendor)" Src/` finds nothing; the app runs with outbound network blocked.
 - [ ] `[S]` Day -31, -29, +1, +15 give `Valid`, `Expiring`, `Grace`, `Expired` (table test of `StateOf`).
 - [ ] `[S]` At 101% seats, creating a user returns `409 SEATS_EXCEEDED` while every existing user can still log in.
@@ -102,6 +99,8 @@ export const RequireModule = (Name: string, Opts: { Write: boolean }) => createM
 ## Pitfalls
 
 - **Disabling login when the license expires** → the client can't even renew or export, support call at 2 am → login, export, backup, license upload always work.
+- **Setting `ExpiresAt` = `SupportUntil` for a perpetual license** → modules go read-only when the AMC lapses, against the contract → `ExpiresAt` null; `SupportUntil` gates updates only.
+- **A second `RequireModule` here** → two gates drift on codes and status → one in `onprem/module-system.md`.
 - **Stored `IsExpired` flag** → stale after restore or clock change → compute from the signed `ExpiresAt`.
 - **Phone-home check that disables on failure** → an internet outage or a client firewall stops a paying client, and air-gapped sites break → offline only.
 - **Heavy obfuscation or anti-debug tricks** → build and support cost, breaks `bun build --compile` stack traces, still cracked → signature checks plus contract.

@@ -17,8 +17,8 @@
 ### Minimum — always, never cut
 
 - The package is one folder `docs/` in the bundle and a PDF copy handed over: `install-record`, `admin-guide`, `runbooks/`, `support`, `acceptance-checklist`. Docs are built in the release job, so the version in them equals the installed version.
-- Install record: instance name and `InstanceId`, version, install date, server names and OS, paths (`/opt`, `/etc`, `/var/lib`), ports, Postgres location, Nginx site, certificate expiry, license `LicenseId` and `SupportUntil`, who installed it. No passwords in it.
-- Runbooks, each one page with numbered commands and the expected output: restart services, check health (`<product>ctl doctor`), backup and restore, rotate TLS certificate, renew the license, add the first admin back (break-glass, `devops/break-glass-access.md`), disk full, create a support bundle.
+- Install record: instance name and `InstanceId`, version, install date, server names and OS, paths (`/opt/<product>/releases/<version>/` and `current`, `/etc/<product>/`, `/var/lib/<product>/`, `/var/log/<product>/`; `PRODUCT_CONFIG` value), ports, Postgres location, Nginx site, certificate expiry, license `LicenseId` and `SupportUntil`, who installed it. No passwords in it.
+- Runbooks, each one page with numbered commands and the expected output: restart services (`systemctl restart <product>.target`), check health (`<product>ctl doctor`, `<product>ctl status`; `/healthz` answers only `ok` or `fail`, the detail is `/api/v1/system/status` for an admin), backup and restore (`<product>ctl backup`, `<product>ctl restore`), rotate TLS certificate, renew the license (`<product>ctl license request`, `install`, `show`; states `Valid`, `Expiring`, `Grace`, `Expired`), add the first admin back (break-glass, `devops/break-glass-access.md`), disk full, create a support bundle (`<product>ctl support-bundle`).
 - Support channel documented on the first page: email address and phone with coverage hours, what to include (the support bundle, version, time), severity table from the contract, and how to reach us for S1.
 - Acceptance checklist is signed by the client's named person and by us, dated, with open items listed; the warranty and AMC start dates come from this date (`onprem/pricing-contracts-sla.md`).
 - A restore from a real backup to a scratch database is done during the handover, in front of the client's admin, and its time is written in the record (`devops/backups-restore.md`).
@@ -26,11 +26,11 @@
 ### Standard — adds
 
 - Admin guide sections: first run and users, roles, settings by name, modules and how a license enables them, backups and where they go, monitoring, logs, audit trail, what is safe to change and what needs us.
-- Upgrade guide: verify the bundle, preflight, take a backup, run `<product>ctl upgrade`, check, roll back; includes the failure messages seen in practice (`onprem/upgrade-migrations-rollback.md`).
+- Upgrade guide: verify the bundle, preflight, take a backup, run `<product>ctl upgrade`, check, `<product>ctl rollback` on failure; it states the support window: patches go to the last two minor lines only, so a client more than two minors behind upgrades before a fix is offered; includes the failure messages seen in practice (`onprem/upgrade-migrations-rollback.md`).
 - Architecture diagram on one page: the services, Postgres, Nginx, storage, ports and flows, what talks to the outside (nothing, for air-gapped), where data lives, trust boundaries; built from the same source as the release docs.
 - Runbooks tested by someone who did not write them (the client's admin runs the restore and the certificate rotation on staging or a copy before sign-off).
-- Admin training: one 2-hour session (remote or onsite), recorded with the client's consent, in the client's language; covers daily tasks, the runbooks, how to read `doctor`, how to open a support request; ends with the admin doing a restart and a license check alone.
-- Acceptance checklist covers: install verified by hash and signature, `doctor` green, login by the client's identity source (`onprem/identity-ldap-sso.md`), backup and restore proven, monitoring on, license active, TLS valid, time sync checked, security handover items delivered (`onprem/security-handover.md`), docs delivered, training done, support channel tested by a real ticket.
+- Admin training: one 2-hour session (remote or onsite), recorded with the client's consent, in the client's language; covers daily tasks, the runbooks, how to read `doctor` (`OK`, `WARN`, `FAIL`), how to open a support request; ends with the admin doing a restart and a license check alone.
+- Acceptance checklist covers: install verified by hash and signature, `doctor` with no `FAIL`, login by the client's identity source (`onprem/identity-ldap-sso.md`), backup and restore proven, monitoring on, license active, TLS valid, time sync checked, security handover items delivered (`onprem/security-handover.md`), docs delivered, training done, support channel tested by a real ticket.
 - A second named admin is trained or listed by the client; the doc says who it is.
 - Handover documents are updated with each upgrade; the upgrade closes with the changed pages and release notes.
 
@@ -58,12 +58,12 @@
 Acceptance checklist, instance: <InstanceId>, version: <version>, date: <date>
 
 [ ] Bundle verified: sha256 and signature match
-[ ] <product>ctl doctor: all checks pass
+[ ] <product>ctl doctor: no FAIL; GET /healthz returns ok
 [ ] Login works through the client's directory (LDAP or SSO)
 [ ] Backup taken; restore to scratch database done in front of the client, time: ___ min
 [ ] Monitoring and alert email received (test alert)
 [ ] TLS certificate valid until: ___; time sync offset: ___ s
-[ ] License active: LicenseId ___, SupportUntil ___
+[ ] License state Valid: LicenseId ___, SupportUntil ___ (<product>ctl license show)
 [ ] Security handover items delivered (list attached)
 [ ] Docs delivered: install record, admin guide, upgrade guide, runbooks, diagram
 [ ] Admin training done and recorded; second admin: ___

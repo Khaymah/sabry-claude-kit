@@ -20,7 +20,7 @@
 - `manifest.json` lists every file with its sha256 and size; `manifest.json.sig` is the Ed25519 signature over the exact bytes of `manifest.json`. Files not listed in the manifest are an error.
 - `<product>ctl` order: read `manifest.json` and `.sig` first, verify with a trusted public key, then stream the tarball to a staging directory, hash each file against the manifest, and only then touch `/opt/<product>/releases/`. A failure deletes the staging directory and exits non-zero with the reason.
 - The public keys are compiled into `<product>ctl`, never read from the bundle or from a config file the admin edits.
-- Refuse an unsigned bundle, a bad signature, an unlisted or altered file, a manifest `product` that is not this product, and a version lower than or equal to the installed one (`409 DOWNGRADE_REFUSED`); a rollback uses the already-installed previous release (`onprem/upgrade-migrations-rollback.md`), not an older bundle.
+- Refuse an unsigned bundle, a bad signature (`BUNDLE_SIGNATURE_INVALID`), an unlisted or altered file (`BUNDLE_HASH_MISMATCH`), a manifest `product` that is not this product, and a version lower than the installed one, or equal to it without `--reinstall` (`409 DOWNGRADE_REFUSED`; `--reinstall` re-applies the same version and never allows a lower one); a bundle built after the license `SupportUntil` (`SUPPORT_EXPIRED`); a rollback uses the already-installed previous release (`onprem/upgrade-migrations-rollback.md`), not an older bundle.
 - No update is applied without an admin running the command or approving a scheduled run; the server never installs by itself.
 - The tarball is never extracted with paths from the archive trusted blindly: reject `..`, absolute paths and symlinks pointing outside the staging directory.
 
@@ -29,7 +29,7 @@
 - Two trusted public keys in the binary (`Current`, `Next`); rotation: ship a release signed with `Current` that adds `Next` as trusted, wait until supported lines carry both, then sign with `Next` and drop the old key in the following MAJOR. A compromised key is replaced by an out-of-band hotfix bundle and a notice to every client.
 - The optional online check is off by default; an admin turns it on in `SystemSettings` (`Updates.CheckEnabled`, `Updates.Channel`). The check is `GET https://updates.<vendor>/v1/latest?channel=lts&license=<LicenseId>` once a day with a 10 s timeout, sending only `LicenseId`, `InstanceId`, channel and current version; the answer is `{ Version, ReleasedAt, Notes, Sha256, DownloadUrl }`. A failed check is logged at `info` and never blocks anything.
 - The check shows "version 4.2.1 available" in the admin console; it never downloads without a click. `DownloadUrl` is a signed, expiring (15 minutes) portal link bound to the license and returns the same bundle everyone gets, so the signature check does not depend on the channel.
-- The portal shows each customer only the lines their license and contract allow (`Edition`, `SupportUntil`); a lapsed contract sees security fixes for the line they run, but no new MINOR.
+- The portal shows each customer only the lines their license and contract allow (`Edition`, `SupportUntil`); after `SupportUntil` there are no updates and no fixes, and a bundle built after it is refused with `SUPPORT_EXPIRED`; a lapsed client gets one notice per critical CVE and the product keeps running.
 - Scheduling: `<product>ctl upgrade <bundle> --at "2026-12-18 02:00"` stages and verifies now and applies at that time through a systemd timer; the admin can cancel it, and a preflight failure at that time aborts instead of continuing.
 - Every verify, apply and refusal writes a row to the audit log (`security/tamper-evident-audit.md`) with the version, key id and outcome.
 
@@ -43,35 +43,39 @@
 
 | Case | Expected behaviour |
 |---|---|
+| Same version bundle with `--reinstall` | Allowed after full verification; without the flag, `DOWNGRADE_REFUSED` |
 | Air-gapped client | Bundle carried by USB; verify works fully offline; the update check is never needed |
 | One file flipped in the tarball | Hash mismatch at staging; nothing in `/opt/<product>/releases/`, error names the file |
 | Bundle signed with the old key after rotation | Accepted while that key is trusted; refused once removed, with a message to fetch the new bundle |
 | Client asks for auto-update | Offer the scheduled apply with a maintenance window; never an unattended install without a backup step |
 | Update server unreachable | Check logs `info`, the product runs normally; no retry storm (once a day plus jitter of 60 minutes) |
 | Data at 100× (2,000 installations checking daily) | The `latest` endpoint is a static JSON per channel behind a CDN or Nginx cache (60 s); the server never queries a DB per check, and license validity is checked at download only |
-| Twice / parallel: two admins run `upgrade` at once | A lock file `/var/lib/<product>/upgrade.lock` taken with `flock`; the second exits `UPGRADE_IN_PROGRESS` |
+| Twice / parallel: two admins run `upgrade` at once | `flock /run/<product>/ops.lock`; the second exits `75` (`UPGRADE_IN_PROGRESS`) |
 
 ## Example — Standard, Bun
 
 ```ts
 import { createPublicKey, verify, createHash } from "node:crypto"
 
-const TrustedKeys = [Bun.env.PRODUCT_KEY_CURRENT!, Bun.env.PRODUCT_KEY_NEXT].filter(Boolean).map((K) => createPublicKey(K!))
+import { TrustedPublicKeys } from "./trusted-keys.generated"
 
-export async function VerifyBundleManifest(ManifestBytes: Uint8Array, Signature: Uint8Array) {
+const TrustedKeys = TrustedPublicKeys.map((K) => createPublicKey(K))
+
+export async function VerifyBundleManifest(ManifestBytes: Uint8Array, Signature: Uint8Array, Reinstall = false) {
   const Ok = TrustedKeys.some((Key) => verify(null, ManifestBytes, Key, Signature))
   if (!Ok) throw new AppError("BUNDLE_SIGNATURE_INVALID", 400)
   const Manifest = JSON.parse(new TextDecoder().decode(ManifestBytes)) as TManifest
   if (Manifest.Product !== ProductName) throw new AppError("BUNDLE_WRONG_PRODUCT", 400)
-  if (CompareVersions(Manifest.Version, BuildInfo.Version) <= 0) throw new AppError("DOWNGRADE_REFUSED", 409)
+  const Cmp = CompareVersions(Manifest.Version, BuildInfo.Version)
+  if (Cmp < 0 || (Cmp === 0 && !Reinstall)) throw new AppError("DOWNGRADE_REFUSED", 409)
   return Manifest
 }
 
 export async function VerifyFile(Path: string, Entry: { Sha256: string; Size: number }) {
   const File = Bun.file(Path)
-  if (File.size !== Entry.Size) throw new AppError("BUNDLE_FILE_MISMATCH", 400, [{ Field: Path, Code: "size" }])
+  if (File.size !== Entry.Size) throw new AppError("BUNDLE_HASH_MISMATCH", 400, [{ Field: Path, Code: "size" }])
   const Hash = createHash("sha256").update(new Uint8Array(await File.arrayBuffer())).digest("hex")
-  if (Hash !== Entry.Sha256) throw new AppError("BUNDLE_FILE_MISMATCH", 400, [{ Field: Path, Code: "sha256" }])
+  if (Hash !== Entry.Sha256) throw new AppError("BUNDLE_HASH_MISMATCH", 400, [{ Field: Path, Code: "sha256" }])
 }
 ```
 
@@ -81,7 +85,7 @@ Signing is `bun sign-release.ts` on the owner's machine: `crypto.sign(null, Mani
 
 - [ ] `[M]` Flip one byte in any bundle file: `<product>ctl upgrade` fails before `/opt/<product>/releases/` changes.
 - [ ] `[M]` Remove `manifest.json.sig`, or sign with a different key: refused with `BUNDLE_SIGNATURE_INVALID`.
-- [ ] `[M]` Upgrade to the installed or an older version returns `DOWNGRADE_REFUSED`.
+- [ ] `[M]` Upgrade to an older version returns `DOWNGRADE_REFUSED`; the installed version needs `--reinstall`.
 - [ ] `[S]` With `Next` only trusted and a bundle signed by `Current`, the result matches the rotation plan; both keys work during the overlap.
 - [ ] `[S]` With `Updates.CheckEnabled` false, `ss -tnp` shows no connection to `updates.<vendor>`.
 - [ ] `[A]` A manifest past `ExpiresAt` is refused.

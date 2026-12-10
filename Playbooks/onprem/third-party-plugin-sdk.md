@@ -30,7 +30,7 @@
 
 - A plugin is a package `<name>-<version>.plugin.tar.gz` with `plugin.json` (`Name`, `Version`, `Requires` SDK range, `Scopes`, `Entry`, `Sha256`) and `plugin.json.sig`; the app verifies the signature with a configured publisher public key before storing it. Unsigned or unknown-publisher packages are refused: `400 PLUGIN_SIGNATURE_INVALID`.
 - Scopes are fine-grained (`orders.read`, `invoices.write`), declared in the manifest and shown to the admin to approve at install; the plugin's token carries exactly the approved scopes; adding a scope in an update needs a new approval.
-- Execution is out of process: either the plugin runs as its own service (the client hosts it) calling our API with its token, or a sandbox worker we run as a separate systemd unit under a dedicated user, no network except our API on loopback, no DB role, CPU and memory caps (`MemoryMax=256M`, `CPUQuota=50%`), and a 10 s wall-clock limit per call.
+- Execution is out of process: either the plugin runs as its own service (the client hosts it) calling our API with its token, or a sandbox worker we run as a separate systemd unit under a dedicated user, no IP network at all (loopback included, since Postgres listens there); it reaches our API only through a dedicated unix socket `/run/<product>/plugin-api.sock` that serves `/api/v1/…` with the plugin token, no DB role, CPU and memory caps (`MemoryMax=256M`, `CPUQuota=50%`), and a 10 s wall-clock limit per call.
 - Plugins receive events by webhook or a queue pull API; their failure never undoes the core action (`architecture/events-side-effects.md`).
 - Per-plugin rate limits (default 600 requests/min), an audit log of every call by token, and a kill switch that revokes the token and stops the unit.
 - Plugin data lives in a key-value store behind our API (`PluginData (PluginId, Key, Value)`), never in our schemas.
@@ -63,11 +63,11 @@ export const PluginManifest = z.object({
 
 export const InstallPlugin = async (Package: Uint8Array, Signature: Uint8Array, ActorId: string) => {
   const Valid = await VerifyEd25519(PublisherPublicKey, Package, Signature)
-  if (!Valid) throw new AppError(400, "PLUGIN_SIGNATURE_INVALID", "Signature does not match")
+  if (!Valid) throw new AppError("PLUGIN_SIGNATURE_INVALID", 400, "Signature does not match")
   const Manifest = PluginManifest.parse(await ReadManifest(Package))
   const [Row] = await Db.insert(Plugins).values({ Name: Manifest.Name, Version: Manifest.Version, Scopes: Manifest.Scopes, Status: "PendingApproval" })
     .onConflictDoNothing().returning()
-  if (!Row) throw new AppError(409, "PLUGIN_ALREADY_INSTALLED", Manifest.Name)
+  if (!Row) throw new AppError("PLUGIN_ALREADY_INSTALLED", 409, { Name: Manifest.Name })
   await WriteAudit(Db, ActorId, "Plugin.Installed", { Name: Manifest.Name, Scopes: Manifest.Scopes })
   return Row
 }
@@ -82,7 +82,9 @@ NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
 IPAddressDeny=any
-IPAddressAllow=127.0.0.1
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/etc/<product> /var/lib/<product>
+BindReadOnlyPaths=/run/<product>/plugin-api.sock
 ```
 
 Other stacks: any language works for out-of-process plugins because the contract is HTTP plus the signed webhook; only the SDK package differs.
@@ -92,7 +94,7 @@ Other stacks: any language works for out-of-process plugins because the contract
 - [ ] `[M]` `grep -rn "import(" src/` shows no dynamic import of a path outside the build.
 - [ ] `[S]` The SDK's types fail to compile after a breaking API change.
 - [ ] `[A]` A plugin with a flipped byte is refused with `PLUGIN_SIGNATURE_INVALID`.
-- [ ] `[A]` From the sandbox user, connecting to Postgres fails and an outside host is unreachable.
+- [ ] `[A]` From the sandbox unit, connecting to Postgres on `127.0.0.1:5432` fails, any TCP connect fails, and `GET /api/v1/…` through the unix socket works with the plugin token.
 - [ ] `[A]` Approving fewer scopes than requested makes calls beyond them return `403 SCOPE_DENIED`.
 
 ## Pitfalls

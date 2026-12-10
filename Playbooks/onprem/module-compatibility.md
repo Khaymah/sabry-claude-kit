@@ -29,7 +29,7 @@
 - Cross-module imports are limited to the dependency's `index.ts`; undeclared imports fail lint.
 - Contract tests per exported service and per `CoreApi` function run in CI against every module in the release.
 - Breaking `CoreApi` change rules: deprecate in a minor release (keep the old function, log a `Deprecated` warning once per module), remove only in the next major; a removal in a minor fails the contract tests.
-- `GET /api/modules` returns `{ Name, Version, Status, Error }` per module for support (`onprem/diagnostics-support-bundle.md`).
+- `GET /api/v1/modules` returns `{ Name, Version, Status, Error }` per module for support (`onprem/diagnostics-support-bundle.md`).
 
 ### Advanced — adds
 
@@ -42,11 +42,11 @@
 |---|---|
 | Accounting needs `inventory >=2.0 <3`, release has 3.0 | Accounting `Incompatible` with `DEPENDENCY_VERSION_MISMATCH: inventory 3.0.0 not in >=2.0 <3`; core starts |
 | HR depends on `payroll`, which is not in the release | `DEPENDENCY_MISSING: payroll`; HR not started |
-| A needs B, B needs A | Both `CycleDetected` with the cycle path `a -> b -> a`; neither starts |
+| A needs B, B needs A | Both `CycleDetected` with the cycle path `a -> b -> a`; neither starts. A module that only leads into a cycle is not marked cyclic |
 | Admin enables Accounting while Inventory is disabled | `409 MODULE_DEPENDENCY_DISABLED`, body lists `inventory` |
 | Core removes `CoreApi.Users.GetById` in 3.3 | Contract test fails; keep it deprecated until 4.0 |
 | Data at 100×: 100 modules, 400 dependency edges | One topological sort at boot, O(modules + edges); result cached, no per-request graph work |
-| Twice / parallel: two admins enable A and B (B needs A) at once | Dependency check runs inside the same transaction as the state update with `SELECT ... FOR UPDATE` on the rows; one order wins, the other gets `409` |
+| Twice / parallel: two admins enable A and B (B needs A) at once | Enable and disable both take the global `pg_advisory_xact_lock(hashtext('modules'))` and re-check dependencies and dependents inside it; the orders serialise, so enable B / disable A cannot both pass; the loser gets `409` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -77,7 +77,9 @@ export const ValidateGraph = (Manifests: TModuleManifest[], CoreApiVersion: stri
   const Visit = (Name: string, Path: string[]): void => {
     if (State.get(Name) === 2) return
     if (State.get(Name) === 1) {
-      for (const N of Path) Errors.set(N, { Code: "CYCLE_DETECTED", Detail: [...Path, Name].join(" -> ") })
+      const Cycle = Path.slice(Path.indexOf(Name))
+      const Detail = [...Cycle, Name].join(" -> ")
+      for (const N of Cycle) Errors.set(N, { Code: "CYCLE_DETECTED", Detail })
       return
     }
     State.set(Name, 1)
@@ -95,7 +97,7 @@ Other stacks: Gradle or npm-style resolution for the same ranges; the boot check
 
 ## Verify
 
-- [ ] `[M]` A module with `Requires: ">=9"` is `Incompatible` and the core still serves `/health`.
+- [ ] `[M]` A module with `Requires: ">=9"` is `Incompatible` and the core still serves `/healthz`.
 - [ ] `[S]` A fixture with a cycle and one with a missing dependency each produce their own error code at boot.
 - [ ] `[S]` Enabling a module with a disabled dependency returns `409`.
 - [ ] `[S]` CI contract tests fail when a `CoreApi` function is removed in a minor.
