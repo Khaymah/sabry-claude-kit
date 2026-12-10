@@ -1,7 +1,7 @@
 # Extension points and plugins
 
 - **Situation:** "every client wants something custom", "let customers add their own logic", a plugin system, hooks before and after an action, "send our orders to the client's ERP", integrations a tenant installs, scripting or formulas stored in the database, `if (TenantId === "acme")` creeping into code.
-- **Skip when:** one client owns the whole deployment (change the code for them); only extra fields are needed (`backend/data/jsonb-columns.md` Advanced); one boolean per tenant (`domains/saas/feature-flags.md`).
+- **Skip when:** one client owns the whole deployment (change the code for them; an installed product with modules per license is `onprem/module-system.md`); only extra fields are needed (`backend/data/jsonb-columns.md` Advanced); one boolean per tenant (`domains/saas/feature-flags.md`).
 - **Decision:** tenants extend the product only through data we validate (settings, custom fields, rule rows that pick one of our registered strategies) and through our public API and outgoing webhooks; code written by a tenant never runs in our process or our database. Our own extensions (integrations, optional features) register in one typed `Extensions` map with a config schema; synchronous "before" hooks are pure validators with no I/O, and everything that happens after a commit is an `Outbox` consumer whose failure never undoes the core action. Names, codes and limits are defaults when the project has none; no tenant code execution, tenant isolation and validation at save are absolute.
 
 ## Levels
@@ -118,4 +118,4 @@ Other stacks: the same registry and table in any language; WordPress-style "acti
 
 ## Related
 
-`backend/data/jsonb-columns.md` · `domains/saas/feature-flags.md` · `backend/reliability/webhooks-outgoing.md` · `architecture/design-patterns.md` · `architecture/domain-events-catalog.md` · `security/ssrf.md`
+`backend/data/jsonb-columns.md` · `domains/saas/feature-flags.md` · `onprem/module-system.md` · `backend/reliability/webhooks-outgoing.md` · `architecture/design-patterns.md` · `architecture/domain-events-catalog.md` · `security/ssrf.md`

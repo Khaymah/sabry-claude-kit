@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 — 2026-12-10
+
+- **On-prem playbooks domain** (`Playbooks/onprem/`, 25 playbooks + `INDEX.md`). Covers products installed on the client's servers, with our own modules enabled by a signed license. `INDEX.md` "Shared conventions" is the single source for names, paths, commands, error codes and states.
+  - Decision and architecture: when on-prem is worth it, one codebase for SaaS and on-prem, support matrix and `doctor` preflight, first-run config, LDAP/AD/SAML.
+  - Packaging: release bundle and installer under systemd + Nginx, air-gapped installs, Helm/OpenShift when the client asks.
+  - Modules: registry, compatibility, lifecycle and data (Disabled-first uninstall with a restorable dump), client customisations, third-party plugin SDK (Advanced + ADR only).
+  - Updates: semver with patches for the last two minor lines (no LTS), signed offline bundles, upgrade with automatic rollback, fleet version tracking.
+  - Licensing: Ed25519 license file and offline activation; perpetual licenses never expire (a lapsed AMC stops updates only); enforcement degrades and never locks data; seats and true-up.
+  - Support: support bundle, time-boxed remote access, on-site backup and monitoring, security handover (SBOM, CVE SLA). Commercial: license + yearly AMC, SLA tiers, escrow, handover docs.
+- **Validated by building it.** Licensing (48 tests), installer + upgrade/rollback (11 scenarios on real Postgres 16) and the module lifecycle (35 tests on real Postgres 16) were implemented from the playbooks; every bug found was fixed in the text.
+- **Routing.** About 180 on-prem routes, tuned on real requests; `architecture/extension-points-plugins.md` now points installed products to `onprem/module-system.md`.
+
 ## 0.5.0 — 2026-12-08
 
 Plans: `Plan/2026-12-03-kit-v3-cost-and-playbooks-plan.md` · `Plan/playbooks-v4/plan.md`. Final measurement (60 runs on sessions x01–x03, 5 runs per setup): Sonnet with the kit passes 92.1% of requests against 85.0% without it, and 90% against 70% on x03, the hardest session, at +$0.67 per session (+29%). Opus is level with and without the kit (90.0% against 90.7%) at the same cost. Report: `Plan/2026-12-08-release-050-measurement.md`.

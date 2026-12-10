@@ -40,6 +40,9 @@ class RouteTest(unittest.TestCase):
             "عايز أعمل نسيت كلمة السر في الـ API": "backend/auth/password-reset.md",
             "Add a Paymob webhook that marks the order paid": "backend/reliability/idempotency.md",
             "عميل فتح مشروع شركة تانية في الـ SaaS": "backend/data/multi-tenancy.md",
+            "العميل عايز يفعّل موديول المخازن على نسخة الـ on-prem بتاعته": "onprem/module-system.md",
+            "انتهى الترخيص بتاع العميل، السيستم يعمل إيه؟": "onprem/license-enforcement.md",
+            "Ship an offline update bundle to a client on an air-gapped network": "onprem/update-delivery-signing.md",
         }
         for text, rel in cases.items():
             with self.subTest(text):

@@ -15844,5 +15844,252 @@
     "السواق كان فين",
     "تتبع المندوبين",
     "خريطه العربيات"
+  ],
+  "onprem/when-onprem.md": [
+    "on-prem",
+    "on-premise",
+    "on premise",
+    "self-hosted version",
+    "install at client",
+    "saas or on-prem",
+    "اون بريم",
+    "تنصيب عند العميل",
+    "على سيرفر العميل",
+    "سيرفرات العميل"
+  ],
+  "onprem/single-codebase-deploy-modes.md": [
+    "deploy mode",
+    "saas and on-prem",
+    "same codebase for on-prem",
+    "fork per client",
+    "نسخه لكل عميل",
+    "فرع لكل عميل"
+  ],
+  "onprem/supported-environments.md": [
+    "support matrix",
+    "supported os",
+    "system requirements",
+    "hardware requirements",
+    "preflight check",
+    "متطلبات السيرفر",
+    "متطلبات التشغيل"
+  ],
+  "onprem/config-first-run.md": [
+    "first-run",
+    "setup wizard",
+    "first admin",
+    "initial setup token",
+    "config.toml",
+    "معالج الاعداد",
+    "اول تشغيل"
+  ],
+  "onprem/identity-ldap-sso.md": [
+    "ldap",
+    "active directory",
+    "saml",
+    "client idp",
+    "azure ad",
+    "entra id",
+    "اكتيف دايركتوري"
+  ],
+  "onprem/release-bundle-installer.md": [
+    "installer",
+    "install script",
+    "release bundle",
+    "release tarball",
+    "bun build --compile",
+    "ملف التنصيب",
+    "سكريبت تنصيب"
+  ],
+  "onprem/air-gapped-offline.md": [
+    "air-gapped",
+    "airgapped",
+    "offline install",
+    "closed network",
+    "شبكه مغلقه",
+    "server without internet",
+    "سيرفر بدون انترنت",
+    "معندوش انترنت",
+    "مفيش انترنت",
+    "مفيهاش انترنت",
+    "no internet access on the servers"
+  ],
+  "onprem/client-container-platforms.md": [
+    "helm chart",
+    "openshift",
+    "client kubernetes",
+    "image tarball",
+    "oci image"
+  ],
+  "onprem/module-system.md": [
+    "module system",
+    "modules per license",
+    "erp modules",
+    "enable module",
+    "licensed module",
+    "موديولات",
+    "موديول",
+    "تفعيل موديول",
+    "يفعل موديول"
+  ],
+  "onprem/module-compatibility.md": [
+    "module version",
+    "module compatibility",
+    "module dependency",
+    "core api version",
+    "incompatible module",
+    "توافق الموديولات"
+  ],
+  "onprem/module-lifecycle-data.md": [
+    "disable module",
+    "uninstall module",
+    "module migrations",
+    "الغاء موديول",
+    "مسح موديول"
+  ],
+  "onprem/client-customizations.md": [
+    "client-specific module",
+    "custom module for client",
+    "customization survives upgrade",
+    "تخصيص عميل",
+    "تعديلات خاصه بعميل",
+    "تعديل خاص بيه",
+    "تعديل خاص بعميل",
+    "نعمل fork",
+    "without forking",
+    "customization for one client"
+  ],
+  "onprem/third-party-plugin-sdk.md": [
+    "plugin sdk",
+    "third-party plugins",
+    "partners write plugins",
+    "plugin marketplace",
+    "plugin sandbox"
+  ],
+  "onprem/versioning-release-channels.md": [
+    "release channel",
+    "lts version",
+    "support window",
+    "end of life version",
+    "semver product",
+    "اصدار lts"
+  ],
+  "onprem/update-delivery-signing.md": [
+    "update server",
+    "signed update",
+    "offline update",
+    "update bundle",
+    "ed25519",
+    "توزيع التحديثات",
+    "تحديث اوفلاين",
+    "نسلم التحديثات",
+    "تسليم التحديثات",
+    "deliver updates"
+  ],
+  "onprem/upgrade-migrations-rollback.md": [
+    "upgrade client",
+    "upgrade path",
+    "skip versions",
+    "upgrade failed",
+    "rollback upgrade",
+    "ترقيه النسخه",
+    "تحديث عند العميل",
+    "الترقيه فشلت",
+    "الترقيه من",
+    "فشلت في نص الترقيه",
+    "upgrade from"
+  ],
+  "onprem/fleet-version-tracking.md": [
+    "which client on which version",
+    "installations registry",
+    "backport",
+    "version drift",
+    "كل عميل على نسخه"
+  ],
+  "onprem/license-file-activation.md": [
+    "license key",
+    "license file",
+    "offline activation",
+    "instance id",
+    "مفتاح الترخيص",
+    "ملف الترخيص",
+    "تفعيل الترخيص",
+    "لايسنس",
+    "license activation"
+  ],
+  "onprem/license-enforcement.md": [
+    "license expired",
+    "license expiry",
+    "grace period license",
+    "tamper license",
+    "clock rollback",
+    "انتهاء الترخيص",
+    "انتهاء اللايسنس",
+    "الترخيص انتهي",
+    "اللايسنس انتهي",
+    "license has expired",
+    "انتهي الترخيص",
+    "الترخيص خلص",
+    "خلص الترخيص",
+    "اللايسنس خلص"
+  ],
+  "onprem/seats-usage-reporting.md": [
+    "named users",
+    "true-up",
+    "usage report",
+    "user limit",
+    "عدد المستخدمين المسموح",
+    "license seats",
+    "seat count"
+  ],
+  "onprem/diagnostics-support-bundle.md": [
+    "support bundle",
+    "system health page",
+    "collect logs from client",
+    "لوجز العميل",
+    "diagnostics bundle"
+  ],
+  "onprem/remote-support-access.md": [
+    "remote support",
+    "remote access",
+    "anydesk",
+    "jump host",
+    "backdoor",
+    "دعم عن بعد",
+    "وصول عن بعد"
+  ],
+  "onprem/onsite-backup-monitoring.md": [
+    "client backup",
+    "onsite backup",
+    "prometheus metrics",
+    "zabbix",
+    "telemetry opt-in",
+    "phone home",
+    "باك اب عند العميل"
+  ],
+  "onprem/security-handover.md": [
+    "sbom",
+    "security questionnaire",
+    "client pentest",
+    "cve patch",
+    "hardening guide",
+    "استبيان امني"
+  ],
+  "onprem/pricing-contracts-sla.md": [
+    "perpetual license",
+    "annual maintenance",
+    "amc",
+    "source code escrow",
+    "on-prem pricing",
+    "عقد صيانه سنوي",
+    "تسعير اون بريم"
+  ],
+  "onprem/handover-docs-training.md": [
+    "admin guide",
+    "installation guide",
+    "upgrade guide",
+    "acceptance checklist",
+    "دليل التنصيب",
+    "دليل المدير"
   ]
 }
