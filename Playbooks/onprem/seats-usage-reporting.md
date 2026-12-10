@@ -66,7 +66,7 @@ export async function CountSeats(Tx = db) {
 export async function CreateUserWithSeat(Input: TNewUser) {
   return db.transaction(async (Tx) => {
     await Tx.execute(sql`select pg_advisory_xact_lock(hashtext('Seats'))`)
-    const { License } = LicenseSnapshot()
+    const { License } = ActiveSnapshot
     const Used = await CountSeats(Tx)
     if (License && Used + 1 > License.Seats) throw new AppError("SEATS_EXCEEDED", 409, [{ Field: "Seats", Code: "limit", Free: Math.max(0, License.Seats - Used) }])
     const [Row] = await Tx.insert(Users).values(Input).returning()
@@ -76,7 +76,7 @@ export async function CreateUserWithSeat(Input: TNewUser) {
 
 export async function BuildUsageReport(From: Date, To: Date) {
   const Daily = await db.select().from(UsageSnapshots).where(and(gte(UsageSnapshots.Day, From), lte(UsageSnapshots.Day, To))).orderBy(UsageSnapshots.Day)
-  const Body = { InstanceId: await GetInstanceId(), LicenseId: LicenseSnapshot().License?.LicenseId, PeriodFrom: From.toISOString(), PeriodTo: To.toISOString(), PeakSeats: Math.max(0, ...Daily.map((D) => D.ActiveSeats)), EndSeats: Daily.at(-1)?.ActiveSeats ?? 0, Daily: Daily.map((D) => ({ Day: D.Day, Seats: D.ActiveSeats })) }
+  const Body = { InstanceId: await GetInstanceId(), LicenseId: ActiveSnapshot.License?.LicenseId, PeriodFrom: From.toISOString(), PeriodTo: To.toISOString(), PeakSeats: Math.max(0, ...Daily.map((D) => D.ActiveSeats)), EndSeats: Daily.at(-1)?.ActiveSeats ?? 0, Daily: Daily.map((D) => ({ Day: D.Day, Seats: D.ActiveSeats })) }
   const Payload = Buffer.from(JSON.stringify(Body)).toString("base64")
   return { Payload, Signature: SignWithInstanceKey(Payload), KeyId: "instance-v1" }
 }

@@ -18,21 +18,21 @@
 
 - Signed bytes are the exact `Payload` string (base64 of the JSON), never a re-serialised object; the file is `{ "Payload": "...", "Signature": "...", "KeyId": "v1" }`.
 - Private key never in the repo, the release bundle, CI or the client machine; it sits on an offline machine with an encrypted backup (`security/secrets.md`).
-- The public key is a constant in the binary with a `KeyId`; a license with an unknown `KeyId` is rejected so keys can rotate.
-- Payload fields: `LicenseId`, `Type` (`Perpetual|Subscription`), `Customer`, `InstanceId`, `InstancePublicKey`, `Environment` (`Production|Staging`), `Edition` (`Standard|Enterprise`), `Modules[]`, `Seats`, `IssuedAt`, `ExpiresAt`, `SupportUntil`; parsed by a strict Zod schema, unknown fields rejected. `Perpetual` requires `ExpiresAt: null`; `Subscription` requires a date. `DeployMode` is a boot value and is not in the license.
+- Public keys are a build-time constant (`bun build --define BUILD_PUBLIC_KEYS=...`) exposed as an exported `Map` keyed by `KeyId`, so tests inject their own key; a `KeyId` not in the map (including `toString`, `__proto__`) is rejected so keys can rotate.
+- Payload fields: `LicenseId`, `Type` (`Perpetual|Subscription`), `Customer`, `InstanceId`, `InstancePublicKey`, `Environment` (`Production|Staging`), `Edition` (`Standard|Enterprise`), `Modules[]`, `Seats`, `IssuedAt`, `ExpiresAt`, `SupportUntil`; parsed by a strict Zod schema, unknown fields rejected; timestamps are UTC ISO with `Z` and offsets (`+02:00`) are rejected. `ParseLicense` returns them as `Date`. `Perpetual` requires `ExpiresAt: null`; `Subscription` requires a date. `DeployMode` is a boot value and is not in the license.
 - Perpetual never expires: `SupportUntil` only blocks bundles built after it (`SUPPORT_EXPIRED`) and support. Never set `ExpiresAt` = `SupportUntil` for a perpetual license.
 - Module names in `Modules[]` match `^[a-z][a-z0-9_]{1,40}$` (`onprem/module-system.md`).
-- `InstanceId` mismatch → `409 LICENSE_INSTANCE_MISMATCH`; bad signature, malformed JSON (outer file or payload) or schema → `400 LICENSE_INVALID`; the old license stays active on any failure.
+- `InstanceId`, `InstancePublicKey` or `Environment` differing from the local instance → `400 LICENSE_INSTANCE_MISMATCH`; bad signature, unknown `KeyId`, malformed JSON (outer file or payload) or schema → `400 LICENSE_INVALID`; the old license stays active on any failure. A leading BOM on the outer file is stripped before parsing.
 - Upload requires an admin role and is written to the audit log (`security/tamper-evident-audit.md`).
 
 ### Standard — adds
 
 - `InstanceId` and the `instance.key` pair are created once by `<product>ctl install`; `<product>ctl license request` prints `InstanceId` plus `InstancePublicKey` so the ledger holds the key that verifies usage reports (`onprem/seats-usage-reporting.md`). `InstanceId` is written to `SystemSettings` and to `/var/lib/<product>/instance.id` (mode 0640, owner the service user); on boot a mismatch between the two stops the licensed modules and raises a banner, never a crash.
 - Restore on a new server keeps the `InstanceId` (it travels in the backup); a deliberate move or clone is a re-issue by us, free, logged in the ledger.
-- `Licenses (Id, LicenseId, InstanceId, Payload, Signature, Type, IssuedAt, ExpiresAt, InstalledAt, InstalledBy, IsActive)` keeps every installed file; exactly one row is active (partial unique index on `IsActive`).
-- Installing a subscription license with `ExpiresAt` earlier than the active one needs `--force` and is audited; installing the same `LicenseId` twice is a no-op.
+- `Licenses (Id, LicenseId, InstanceId, Payload, Signature, Type, IssuedAt, ExpiresAt, InstalledAt, InstalledBy, IsActive)` keeps every installed file; exactly one row is active (partial unique index on `IsActive`), and `LicenseId` has a unique index.
+- A `LicenseId` already installed → `409 LICENSE_ALREADY_INSTALLED` (the active one) or `409 LICENSE_SUPERSEDED` (an older, inactive one). An `ExpiresAt` earlier than the active license's → `409 LICENSE_OLDER_EXPIRY` unless `--force` (UI: explicit confirm), audited.
 - Renewal offline: client sends the `InstanceId` (from `ctl license request`) plus the usage report (`onprem/seats-usage-reporting.md`) by email, we return a new file; no connection from the client is needed at any step.
-- Vendor tool `licensectl` (our machine only): `issue`, `list`, `revoke-note`, `reissue`; every issued license is appended to a ledger (`Ledger/Licenses.jsonl` plus the signed payload) committed to a private repo.
+- Vendor tool `licensectl` (our machine only): `issue`, `list`, `revoke-note`, `reissue`; it emits UTC `Z` timestamps and a random UUID `LicenseId`; every issued license is appended to a ledger (`Ledger/Licenses.jsonl` plus the signed payload) committed to a private repo.
 - Support asks for the `InstanceId`, never for the license file's signature or any key.
 
 ### Advanced — adds
@@ -45,13 +45,15 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Client reinstalls from scratch on the same server | New `InstanceId`; old license rejected with `LICENSE_INSTANCE_MISMATCH`; we reissue against the new id |
+| Client reinstalls from scratch on the same server | New `InstanceId`; old license rejected with `400 LICENSE_INSTANCE_MISMATCH`; we reissue against the new id |
 | VM cloned for testing | Same `InstanceId` in two places; allowed technically, contract and ledger cover it; the clone never sees a second license |
 | Server migrated by restore | `InstanceId` comes back with the DB; license keeps working |
 | License file edited by hand (one digit of `Seats`) | Signature fails: `400 LICENSE_INVALID`, active license untouched |
-| File uploaded with wrong line endings or a BOM | Payload is compared as bytes after base64, not text; works |
+| File uploaded with CRLF line endings or a BOM | The leading U+FEFF is stripped from the outer file before parsing; `Payload` is base64 and verified as bytes, so line endings never matter; works |
+| `KeyId` is `toString` or `__proto__` | `400 LICENSE_INVALID`; the key lookup is a `Map`, never a plain object |
+| Same file uploaded again, or an older file after a renewal | `409 LICENSE_ALREADY_INSTALLED` / `409 LICENSE_SUPERSEDED`; a renewal with an earlier `ExpiresAt` needs `--force` |
 | Data at 100×: 500 installs, 4,000 licenses issued | Ledger is append-only JSONL, listed by `jq`; install side verifies one 1 KB file in under 1 ms |
-| Twice / in parallel: two admins upload at once | The activation runs in one transaction under `pg_advisory_xact_lock(hashtext('license'))` (works on the first install, when no row exists); one wins, the other sees the same `LicenseId` and no-ops |
+| Twice / in parallel: two admins upload at once | The activation runs in one transaction under `pg_advisory_xact_lock(hashtext('license'))` (works on the first install, when no row exists); one wins, the other gets `409 LICENSE_ALREADY_INSTALLED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
 
@@ -59,8 +61,10 @@
 import { createPublicKey, verify } from "node:crypto"
 import { z } from "zod"
 
+declare const BUILD_PUBLIC_KEYS: Record<string, string>
+
 const SpkiPrefix = Buffer.from("302a300506032b6570032100", "hex")
-const PublicKeys: Record<string, string> = { v1: "<base64 raw 32-byte public key>" }
+export const PublicKeys = new Map<string, string>(Object.entries(BUILD_PUBLIC_KEYS))
 
 export const LicenseSchema = z.object({
   LicenseId: z.string().uuid(),
@@ -77,33 +81,41 @@ export const LicenseSchema = z.object({
   Edition: z.enum(["Standard", "Enterprise"]),
 }).strict().refine((L) => (L.Type === "Perpetual") === (L.ExpiresAt === null))
 
+type TWire = z.infer<typeof LicenseSchema>
+export type TLicense = Omit<TWire, "IssuedAt" | "ExpiresAt" | "SupportUntil"> & { IssuedAt: Date; ExpiresAt: Date | null; SupportUntil: Date }
+export type TLocalInstance = { InstanceId: string; InstancePublicKey: string; Environment: "Production" | "Staging" }
+
 const SafeJson = (Text: string) => {
   try { return JSON.parse(Text) } catch { throw new AppError("LICENSE_INVALID", 400) }
 }
 
 const FileSchema = z.object({ Payload: z.string().max(20000), Signature: z.string().max(200), KeyId: z.string().max(10) }).strict()
 
-export function ParseLicense(Raw: string, InstanceId: string) {
-  const File = FileSchema.safeParse(SafeJson(Raw))
-  const Raw32 = File.success ? PublicKeys[File.data.KeyId] : undefined
+export function ParseLicense(Raw: string, Local: TLocalInstance) {
+  const File = FileSchema.safeParse(SafeJson(Raw.replace(/^\uFEFF/, "")))
+  const Raw32 = File.success ? PublicKeys.get(File.data.KeyId) : undefined
   if (!File.success || !Raw32) throw new AppError("LICENSE_INVALID", 400)
   const Key = createPublicKey({ key: Buffer.concat([SpkiPrefix, Buffer.from(Raw32, "base64")]), format: "der", type: "spki" })
   const Ok = verify(null, Buffer.from(File.data.Payload, "base64"), Key, Buffer.from(File.data.Signature, "base64"))
   const Body = Ok ? LicenseSchema.safeParse(SafeJson(Buffer.from(File.data.Payload, "base64").toString("utf8"))) : null
   if (!Body?.success) throw new AppError("LICENSE_INVALID", 400)
-  if (Body.data.InstanceId !== InstanceId) throw new AppError("LICENSE_INSTANCE_MISMATCH", 409)
-  return { License: Body.data, File: File.data }
+  const W = Body.data
+  if (W.InstanceId !== Local.InstanceId || W.InstancePublicKey !== Local.InstancePublicKey || W.Environment !== Local.Environment) throw new AppError("LICENSE_INSTANCE_MISMATCH", 400)
+  const License: TLicense = { ...W, IssuedAt: new Date(W.IssuedAt), ExpiresAt: W.ExpiresAt ? new Date(W.ExpiresAt) : null, SupportUntil: new Date(W.SupportUntil) }
+  return { License, File: File.data }
 }
 
-export async function InstallLicense(Raw: string, UserId: string) {
+export async function InstallLicense(Raw: string, UserId: string, Force = false) {
   return db.transaction(async (Tx) => {
-    const { InstanceId } = await GetInstance(Tx)
-    const { License, File } = ParseLicense(Raw, InstanceId)
+    const Local = await GetInstance(Tx)
+    const { License, File } = ParseLicense(Raw, Local)
     await Tx.execute(sql`select pg_advisory_xact_lock(hashtext('license'))`)
+    const [Seen] = await Tx.select().from(Licenses).where(eq(Licenses.LicenseId, License.LicenseId))
+    if (Seen) throw new AppError(Seen.IsActive ? "LICENSE_ALREADY_INSTALLED" : "LICENSE_SUPERSEDED", 409)
     const [Active] = await Tx.select().from(Licenses).where(eq(Licenses.IsActive, true))
-    if (Active?.LicenseId === License.LicenseId) return Active
+    if (!Force && Active?.ExpiresAt && License.ExpiresAt && License.ExpiresAt < Active.ExpiresAt) throw new AppError("LICENSE_OLDER_EXPIRY", 409)
     await Tx.update(Licenses).set({ IsActive: false }).where(eq(Licenses.IsActive, true))
-    const [Row] = await Tx.insert(Licenses).values({ LicenseId: License.LicenseId, InstanceId, Payload: File.Payload, Signature: File.Signature, Type: License.Type, IssuedAt: new Date(License.IssuedAt), ExpiresAt: License.ExpiresAt ? new Date(License.ExpiresAt) : null, InstalledBy: UserId, IsActive: true }).returning()
+    const [Row] = await Tx.insert(Licenses).values({ LicenseId: License.LicenseId, InstanceId: Local.InstanceId, Payload: File.Payload, Signature: File.Signature, Type: License.Type, IssuedAt: License.IssuedAt, ExpiresAt: License.ExpiresAt, InstalledBy: UserId, IsActive: true }).returning()
     return Row
   })
 }
@@ -113,12 +125,14 @@ Vendor side signs with `sign(null, Buffer.from(PayloadBase64, "base64"), Private
 
 ## Verify
 
-- [ ] `[M]` Changing one byte of `Payload` returns `400 LICENSE_INVALID` and the active license stays.
+- [ ] `[M]` Changing one byte of `Payload` returns `400 LICENSE_INVALID` and the active license stays; `KeyId: "toString"` returns the same.
+- [ ] `[M]` A file with a leading BOM installs; a timestamp with a `+02:00` offset returns `400 LICENSE_INVALID`.
 - [ ] `[M]` `grep -rn "BEGIN PRIVATE KEY" release/ Src/` finds nothing; the binary contains only the public key.
 - [ ] `[M]` A file that is not JSON, or a payload that is not JSON, returns `400 LICENSE_INVALID`, never `500`.
 - [ ] `[M]` A `Perpetual` license with `ExpiresAt` set, or a `Subscription` with null, is rejected `400 LICENSE_INVALID`.
 - [ ] `[S]` `ctl license request` prints `InstanceId` and `InstancePublicKey`; the first two parallel installs on an empty `Licenses` table leave one active row.
-- [ ] `[S]` A license for another `InstanceId` returns `409 LICENSE_INSTANCE_MISMATCH`.
+- [ ] `[S]` A license for another `InstanceId`, `InstancePublicKey` or `Environment` returns `400 LICENSE_INSTANCE_MISMATCH`.
+- [ ] `[S]` Installing the active file again returns `409 LICENSE_ALREADY_INSTALLED`, an older one `409 LICENSE_SUPERSEDED`, an earlier `ExpiresAt` `409 LICENSE_OLDER_EXPIRY` (installs with `--force`).
 - [ ] `[S]` Restoring a backup on a new server keeps the license valid; `Licenses` has one active row.
 - [ ] `[S]` `licensectl issue` adds a ledger line; re-running with the same input does not duplicate it.
 - [ ] `[A]` A license signed with `KeyId: "v2"` verifies after the second key ships; unknown `KeyId` is rejected.

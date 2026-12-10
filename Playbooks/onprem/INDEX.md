@@ -80,10 +80,22 @@ Every file in this folder follows these. A file that needs something else says w
 | License | Signed JSON (Ed25519 over the raw payload bytes): `LicenseId`, `Type` (`Perpetual\|Subscription`), `Customer`, `InstanceId`, `InstancePublicKey`, `Environment` (`Production\|Staging`; staging gets its own license), `Edition` (`Standard\|Enterprise`), `Modules[]`, `Seats`, `IssuedAt`, `ExpiresAt` (null for Perpetual), `SupportUntil`. Stored in the `Licenses` table, installed through the UI or `ctl license install` |
 | License states | `Valid` · `Expiring` (30 days) · `Grace` (14 days) · `Expired`, written exactly so in the API, the UI and logs. **Perpetual never expires**: `SupportUntil` only blocks bundles built after it (`SUPPORT_EXPIRED`) and support. Subscription `Expired` makes licensed modules read-only (writes `403 LICENSE_EXPIRED`); login, export and backup always work |
 | Lapsed AMC | The product keeps running. No updates and no fixes; one notice per critical CVE; renewing after a lapse carries a reinstatement fee |
-| Modules | Name `^[a-z][a-z0-9_]{1,40}$`, schema `mod_<name>`, client modules `client_<code>`. One `ModuleStates.Status` column (`Enabled\|Disabled\|Uninstalling\|Uninstalled`); there is no `IsEnabled`. Enable, disable and uninstall take `pg_advisory_xact_lock(hashtext('modules'))` and re-check dependencies inside it. One `RequireModule` (in `module-system.md`): not in the license → `403 MODULE_NOT_LICENSED`; licensed but not enabled → `404 MODULE_NOT_ENABLED`; subscription expired → reads OK, writes `403 LICENSE_EXPIRED` |
-| Errors | `AppError("CODE", status, details?)`. Bundle errors: `BUNDLE_SIGNATURE_INVALID` · `BUNDLE_HASH_MISMATCH` · `DOWNGRADE_REFUSED` (the same version needs `--reinstall`) · `UPGRADE_PATH_UNSUPPORTED` · `UPGRADE_IN_PROGRESS` · `SUPPORT_EXPIRED` |
+| Modules | Name `^[a-z][a-z0-9_]{1,40}$`, schema `mod_<name>`, client modules `client_<code>`. One `ModuleStates.Status` column (`Enabled\|Disabled\|Uninstalling\|Uninstalled`); there is no `IsEnabled`. Enable, disable and uninstall take `pg_advisory_xact_lock(hashtext('modules'))` and re-check dependencies inside it. One `RequireModule` (in `module-system.md`): not in the license → `403 MODULE_NOT_LICENSED`; licensed but not enabled → `404 MODULE_NOT_ENABLED`; subscription expired → `GET`/`HEAD`/`OPTIONS` pass, writes `403 LICENSE_EXPIRED`, except routes on the manifest's `AlwaysAllowed` list (exports). Unlicensed and disabled are checked before expiry |
+| Errors | `AppError("CODE", status, details?)`, defined once as in the snippet below; body shape from `backend/api/error-format.md`. Bundle errors: `BUNDLE_SIGNATURE_INVALID` · `BUNDLE_HASH_MISMATCH` · `DOWNGRADE_REFUSED` (the same version needs `--reinstall`) · `UPGRADE_PATH_UNSUPPORTED` · `UPGRADE_IN_PROGRESS` · `SUPPORT_EXPIRED` |
 | HTTP | The API lives under `/api/v1/…` (`/api/v1/system/…`, `/api/v1/modules`, `/api/v1/<module>/…`); admin screens are under `/admin/…`. Anonymous `GET /healthz` returns `{ "status": "ok" \| "fail" }` only; the detail is at `GET /api/v1/system/status` (admin) and in `ctl status` |
 | Network | `DeployMode` (`Saas\|OnPrem`) is a boot value. `SystemSettings` key `Network.Mode` is `Online` or `AirGapped`. No outbound call by default. **Hybrid** (our control plane) is opt-in by contract and the `Hybrid.Enabled` setting; license, upgrades and support still work fully offline |
 | Upgrade order | verify → extract → `doctor` → maintenance on → stop → backup (`pg_dump -Fc` after stop; a failed backup aborts) → migrate (core, then modules by dependency) → switch `current` → start → `/healthz` plus a version check → on failure: stop, switch `current` back, restore into a recreated database, start |
 | Vendor side | Tables `Installations` and `Releases` |
 | `pg_dump` | `-Fc` with no `-j`; parallel dumps only with `-Fd` |
+| AppError | Snippet below; unknown errors become `500 INTERNAL` with no detail |
+
+```ts
+export class AppError extends Error {
+  constructor(public Code: string, public Status: number, public Details?: unknown) { super(Code) }
+}
+
+App.onError((Err, C) => {
+  const E = Err instanceof AppError ? Err : new AppError("INTERNAL", 500)
+  return C.json({ Success: false, Error: { Code: E.Code, Message: E.Code, Details: E.Details } }, E.Status as ContentfulStatusCode)
+})
+```
