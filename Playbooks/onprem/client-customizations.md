@@ -23,7 +23,7 @@
 
 ### Standard — adds
 
-- A client module is named `client_<code>`, where `<code>` is lowercase letters, digits and underscores only (never a hyphen) so the whole name matches `^[a-z][a-z0-9_]{1,40}$` and the schema `mod_client_<code>` is valid. It lives in its own package `clients/<code>/` (own `package.json`, own `mod_client_<code>` schema, own migrations), declares `Requires` and `DependsOn` like any module (`onprem/module-compatibility.md`), and is included only by that client's build: `bun run build --client=<code>` writes it into the release `manifest.json` for that client; other releases never contain it. The per-client bundle is versioned with build metadata (`4.2.1+acme.1`) and signed and verified like any bundle.
+- A client module is named `client_<code>`, where `<code>` is lowercase letters, digits and underscores only (never a hyphen) so the whole name matches `^[a-z][a-z0-9_]{1,40}$` and the schema `mod_client_<code>` is valid. It lives in its own package `clients/<code>/` (own `package.json`, own `mod_client_<code>` schema, own migrations), declares `Requires` and `DependsOn` like any module (`onprem/module-compatibility.md`), and is included only by that client's build: `bun run build --client=<code>` writes `src/clients.generated.ts` (the only file in `src/` that names the client; the Registry imports `ClientManifests` from it, an empty array when no client is built) and lists the module in the release `manifest.json` for that client; other releases never contain it. The per-client bundle is versioned with build metadata (`4.2.1+acme.1`) and signed and verified like any bundle.
 - It uses only `CoreApi` and exported module services and events; no core internals, no core tables.
 - Each client package has contract tests against `CoreApi` and the services it uses, run in CI on every core change; a failing client contract blocks the core release until fixed or the client is moved to a newer range.
 - The license lists the module (`Modules: ["inventory", "client_acme"]`) so it is gated like the others (`onprem/license-file-activation.md`).
@@ -57,6 +57,9 @@ export const AcmeManifest: TModuleManifest = {
   Requires: ">=3.2 <4",
   DependsOn: { sales: ">=2.0 <3" },
   Permissions: ["client_acme.export.run"],
+  AlwaysAllowed: [],
+  Jobs: [],
+  ReferencedBy: [],
   Menu: [{ Label: "ERP export", Path: "/admin/client_acme/export", Permission: "client_acme.export.run" }],
   SettingsSchema: z.object({ ErpDirectory: z.string().min(1), Format: z.enum(["csv", "xml"]) }),
   Routes: () => AcmeRoutes,
@@ -69,7 +72,8 @@ import { describe, expect, test } from "bun:test"
 
 describe("CoreApi contract used by client_acme", () => {
   test("Users.GetByIds returns Id and Name", async () => {
-    const [U] = await CoreApi.Users.GetByIds(["00000000-0000-0000-0000-000000000001"])
+    const Users = await CoreApi.Users.GetByIds(["00000000-0000-0000-0000-000000000001"])
+    const U = Users[0] ?? {}
     expect(Object.keys(U).sort()).toEqual(["Id", "Name"])
   })
 })
@@ -87,7 +91,7 @@ Other stacks: Laravel packages per client in a private Composer repo; the same l
 
 ## Verify
 
-- [ ] `[M]` `grep -rn "acme" src/` outside `clients/acme` finds nothing.
+- [ ] `[M]` `grep -rn "acme" src/ --exclude=clients.generated.ts` finds nothing (the generated file is the only exception).
 - [ ] `[M]` The change request records which lower rungs were tried.
 - [ ] `[S]` The release for client B has no `client_acme` in its `manifest.json`.
 - [ ] `[S]` The client bundle version is `<core>+<code>.<n>` and its `manifest.json` signature verifies.
@@ -97,6 +101,7 @@ Other stacks: Laravel packages per client in a private Composer repo; the same l
 ## Pitfalls
 
 - **A client branch "just for now"** → merges rot and security fixes skip it → one codebase, client module.
+- **Hand-editing `clients.generated.ts`** → a client import lands in another client's build → it is written only by `build --client=<code>`.
 - **Client module reads core tables** → core migration breaks it silently → `CoreApi` only.
 - **Free customizations** → unpaid maintenance on every upgrade → change request plus a yearly maintenance line.
 - **Climbing the ladder first** → code for what a setting solves → check each rung in order.

@@ -18,7 +18,7 @@
 
 - Never delete, truncate, encrypt or hide data because of a license state. Never block `login`, export routes, `<product>ctl backup` or `restore`, or the license upload route itself.
 - No network call to us for enforcement; no remote kill switch, remote disable or telemetry-gated feature (`onprem/air-gapped-offline.md`).
-- State is computed per request, never stored or cached: `StateOf(License, TrustedNow())` is a pure function of the verified `License` (parsed `Date` fields, `onprem/license-file-activation.md`) and the clock; no `IsExpired` column that can drift.
+- State is computed per request, never stored or cached: `StateOf(License, TrustedNow().Now)` is a pure function of the verified `License` (parsed `Date` fields, `onprem/license-file-activation.md`) and the clock; no `IsExpired` column that can drift.
 - Thresholds (defaults), `Left = ExpiresAt - Now`: `Left > 30 d` → `Valid`; `0 < Left ≤ 30 d` → `Expiring`; `-14 d < Left ≤ 0` → `Grace`; `Left ≤ -14 d` → `Expired`. A `Subscription` with null `ExpiresAt` is `Expired` (fail closed). `Perpetual` is always `Valid`; a passed `SupportUntil` never changes the state.
 - Subscription `Expired`: licensed modules reject writes with `403 LICENSE_EXPIRED` (reads work); core data screens stay readable and exportable.
 - State names are written exactly `Valid`, `Expiring`, `Grace`, `Expired` in the API, the UI and logs.
@@ -26,11 +26,11 @@
 
 ### Standard — adds
 
-- Check points: at boot, once a day (`Timers` entry in the process manager, `devops/process-manager-systemd.md`), and in the module gate middleware reading `ActiveSnapshot`: the verified `License` plus the `ModuleStates`, refreshed on license install, on a module state change (`NOTIFY`) and at most every 60 s. Only the license state is never cached: the gate calls `StateOf(ActiveSnapshot.License, TrustedNow())` on each request.
+- Check points: at boot, once a day (`Timers` entry in the process manager, `devops/process-manager-systemd.md`), and in the module gate middleware reading `ActiveSnapshot`: the verified `License` plus the `ModuleStates`, refreshed on license install, on a module state change (`NOTIFY`) and at most every 60 s. Only the license state is never cached: the gate calls `StateOf(ActiveSnapshot.License, TrustedNow().Now)` on each request, and `TrustedNow` makes no database read.
 - The gate is the single `RequireModule` owned by `onprem/module-system.md`; this file does not redefine it. Behaviour: not in the license → `403 MODULE_NOT_LICENSED`; licensed but disabled → `404 MODULE_NOT_ENABLED` (both before any expiry check); subscription `Expired` → reads pass, writes `403 LICENSE_EXPIRED`; login, export routes (an explicit allow-list, not an HTTP method) and backup always work. The module's own cron jobs skip writes the same way. The gate reads `ActiveSnapshot`.
 - Banner copy by state: Expiring (days left, link to renewal request), Grace (days left before read-only), Expired (what still works). Shown to admins always, to other users only in Grace and Expired.
 - Seat overuse (active named users above `Seats`, definition in `onprem/seats-usage-reporting.md`): warn admins at 90% and at 100%; at over 100% block only creating or reactivating users (`409 SEATS_EXCEEDED`); existing users keep working, the owner can deactivate someone to free a seat.
-- Clock rollback: store `MaxSeenAt` in `SystemSettings` (updated at boot, daily, and on every license check, only ever increasing, written by one upsert that applies only when the stored value is lower, so concurrent writers cannot move it back; an unparsable value counts as epoch 0 and is repaired). If `Now < MaxSeenAt - 24h`, use `MaxSeenAt` as `Now` and show a "system clock is behind" banner; never block on it.
+- Clock rollback: `MaxSeenAt` lives in memory, loaded from `SystemSettings` on every `ActiveSnapshot` refresh and only ever increasing there; it is persisted at most once a minute by one upsert that applies only when the stored value is lower, so concurrent writers or instances cannot move it back; an unparsable stored value counts as epoch 0 and is repaired by the next persist. If `Now < MaxSeenAt - 24h`, use `MaxSeenAt` as `Now` and show a "system clock is behind" banner; never block on it.
 - Every state change writes one audit row and one log line (`state_changed`, from, to); the daily check does not log when nothing changed.
 - `<product>ctl license status` prints state, days left, seats used, modules, `InstanceId`, and works with the app stopped.
 
@@ -52,7 +52,7 @@
 | Client patches the binary | Out of scope for code; signature checks stay, no obfuscation; the audit clause and support dependency apply |
 | Clock jumps forward by mistake (NTP fault, +2 years) | `MaxSeenAt` ratchets up and strands the system in Expired; `ctl license reset-clock --confirm` (audited, needs the break-glass admin, `devops/break-glass-access.md`) |
 | `MaxSeenAt` edited to garbage | Read as epoch 0, then overwritten by the next ratchet write; never `NaN`, never a crash |
-| Data at 100×: 50,000 users, 300 req/s | The gate reads `ActiveSnapshot` plus one primary-key read of `MaxSeenAt`; the ratchet writes at most once a minute; the seat count runs only on user creation and the daily check |
+| Data at 100×: 50,000 users, 300 req/s | The gate reads `ActiveSnapshot` and the in-memory `MaxSeenAt`, no per-request DB read; the ratchet persists at most once a minute; the seat count runs only on user creation and the daily check |
 | Twice / in parallel: two users created at the last seat | Count and insert in one transaction under `pg_advisory_xact_lock`; one succeeds, the other gets `409 SEATS_EXCEEDED` |
 
 ## Example — Standard, Bun + Hono + Drizzle
@@ -73,26 +73,43 @@ export function StateOf(License: { Type: "Perpetual" | "Subscription"; ExpiresAt
   return "Expired"
 }
 
-export async function TrustedNow(Tx = db) {
-  const [Row] = await Tx.select().from(SystemSettings).where(eq(SystemSettings.Key, "License.MaxSeenAt"))
-  const Parsed = Row ? new Date(String(Row.Value)) : new Date(0)
-  const Max = Number.isNaN(Parsed.getTime()) ? new Date(0) : Parsed
-  const Real = new Date()
-  const Behind = Real.getTime() < Max.getTime() - DayMs
-  const Now = Behind ? Max : Real
-  if (Now.getTime() - Max.getTime() > 60_000) {
-    const Iso = Now.toISOString()
-    await Tx.insert(SystemSettings).values({ Key: "License.MaxSeenAt", Value: Iso }).onConflictDoUpdate({
+let MaxSeen = new Date(0)
+let Persisted = new Date(0)
+
+export const LoadMaxSeen = async () => {
+  const [Row] = await AppDb.select().from(SystemSettings).where(eq(SystemSettings.Key, "License.MaxSeenAt"))
+  const Parsed = new Date(Row?.Value ?? 0)
+  MaxSeen = Number.isNaN(Parsed.getTime()) ? new Date(0) : Parsed
+  Persisted = MaxSeen
+}
+
+const PersistMaxSeen = async (At: Date) => {
+  const Iso = At.toISOString()
+  try {
+    await AppDb.insert(SystemSettings).values({ Key: "License.MaxSeenAt", Value: Iso }).onConflictDoUpdate({
       target: SystemSettings.Key,
       set: { Value: Iso },
       setWhere: sql`${SystemSettings.Value} !~ '^[0-9]{4}-.*Z$' or ${SystemSettings.Value} < excluded."Value"`,
     })
+  } catch {
+    Persisted = new Date(0)
+  }
+}
+
+export function TrustedNow() {
+  const Real = new Date()
+  const Behind = Real.getTime() < MaxSeen.getTime() - DayMs
+  const Now = Behind ? MaxSeen : Real
+  if (Now.getTime() > MaxSeen.getTime()) MaxSeen = Now
+  if (MaxSeen.getTime() - Persisted.getTime() > 60_000) {
+    Persisted = MaxSeen
+    void PersistMaxSeen(MaxSeen)
   }
   return { Now, ClockBehind: Behind }
 }
 ```
 
-`ActiveSnapshot` (owned by `onprem/module-system.md`) holds the verified `License` and the `ModuleStates`; it never holds the state. The `RequireModule` middleware that consumes it is in the same file. `MaxSeenAt` is an ISO UTC `Z` string, so the SQL string comparison orders correctly.
+`ActiveSnapshot` (owned by `onprem/module-system.md`) holds the verified `License` and the `ModuleStates`; it never holds the state. The `RequireModule` middleware that consumes it is in the same file. `MaxSeenAt` is an ISO UTC `Z` string, so the SQL string comparison orders correctly. `LoadMaxSeen` runs inside the snapshot refresh, so `ctl license reset-clock` (a direct update) takes effect within 60 s.
 
 ## Verify
 
@@ -100,7 +117,7 @@ export async function TrustedNow(Tx = db) {
 - [ ] `[M]` A `Subscription` with `ExpiresAt` 30 days ago: login, `GET /export`, `ctl backup` work; a licensed write returns `403 LICENSE_EXPIRED`.
 - [ ] `[M]` `grep -rnE "fetch\(.*(license|vendor)" Src/` finds nothing; the app runs with outbound network blocked.
 - [ ] `[S]` `ExpiresAt = now + 31 d` → `Valid`; `+ 30 d` → `Expiring`; `now` → `Grace`; `now - 14 d` → `Expired`; null `ExpiresAt` on a `Subscription` → `Expired`; a `Perpetual` → `Valid` (table test of `StateOf` with `Date` inputs).
-- [ ] `[S]` Two parallel `TrustedNow` calls with different times leave the larger `MaxSeenAt`; a garbage stored value is replaced.
+- [ ] `[S]` Two parallel persists with different times leave the larger `MaxSeenAt`; a garbage stored value is replaced; 1,000 `TrustedNow` calls in a minute issue no SELECT and at most one upsert.
 - [ ] `[S]` At 101% seats, creating a user returns `409 SEATS_EXCEEDED` while every existing user can still log in.
 - [ ] `[S]` Setting the system clock back 2 days keeps the state and shows the clock banner.
 - [ ] `[A]` The ADR for concurrent sessions names idle timeout and limit behaviour before any code lands.

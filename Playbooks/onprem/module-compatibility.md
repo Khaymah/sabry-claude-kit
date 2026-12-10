@@ -17,19 +17,19 @@
 ### Minimum — always, never cut
 
 - The core exports a constant `CoreApiVersion` (semver, separate from the product version); it changes only with the rules below.
-- Each manifest has `Requires: ">=3.2 <4"`; at boot a module whose range excludes `CoreApiVersion` is `Incompatible` and not started.
+- Each manifest has `Requires: ">=3.2 <4"`; at boot a module whose range excludes `CoreApiVersion` has health `Incompatible` and is not started. Health (`TModuleHealth`, owned by `onprem/module-system.md`) is separate from `Status`: `Started`, `Failed`, `Incompatible`, `DependencyFailed`, `CycleDetected`, `MigrationFailed`.
 - A module version bump follows semver: removed or changed exported service = major, new export = minor, fix = patch.
 - A refused module never stops the core; the error is logged once and shown in the admin console.
 
 ### Standard — adds
 
-- `DependsOn: { inventory: ">=2.0 <3" }`: the graph is validated at boot in this order: missing module, version mismatch, cycle. Each failure has its own code.
-- A module is started only after all its dependencies are `Started`, in topological order; a dependency that failed marks its dependents `DependencyFailed`.
-- Enabling a module whose dependency is disabled → `409 MODULE_DEPENDENCY_DISABLED` with the list; disabling a module others depend on while they are enabled → `409 MODULE_HAS_DEPENDENTS`.
+- `DependsOn: { inventory: ">=2.0 <3" }`: `ValidateGraph` runs in this order: core range (`CORE_VERSION_MISMATCH` → `Incompatible`, the module's dependencies are then skipped); per dependency, missing module (`DEPENDENCY_MISSING`) or version mismatch (`DEPENDENCY_VERSION_MISMATCH`) → `DependencyFailed`; cycles (`CYCLE_DETECTED` → `CycleDetected`); finally `DEPENDENCY_FAILED` is propagated to every dependent of a failed module until nothing changes. A module keeps one error, the last one set. The cycle path starts at the lexicographically smallest node on the cycle, so it is the same on every boot.
+- A module is started only after all its dependencies are `Started`, in topological order; a failed dependency marks its dependents `DependencyFailed`. Routes mount only for health `Started`.
+- Enabling a module whose health is not `Started` → `409 MODULE_NOT_STARTABLE`; whose dependency is disabled → `409 MODULE_DEPENDENCY_DISABLED` with the list; disabling a module others depend on while they are enabled → `409 MODULE_HAS_DEPENDENTS`.
 - Cross-module imports are limited to the dependency's `index.ts`; undeclared imports fail lint.
 - Contract tests per exported service and per `CoreApi` function run in CI against every module in the release.
 - Breaking `CoreApi` change rules: deprecate in a minor release (keep the old function, log a `Deprecated` warning once per module), remove only in the next major; a removal in a minor fails the contract tests.
-- `GET /api/v1/modules` returns `{ Name, Version, Status, Error }` per module for support (`onprem/diagnostics-support-bundle.md`).
+- `GET /api/v1/modules` returns `{ Name, Version, Status, Health, Error }` per module for support (`onprem/diagnostics-support-bundle.md`).
 
 ### Advanced — adds
 
@@ -40,9 +40,9 @@
 
 | Case | Expected behaviour |
 |---|---|
-| Accounting needs `inventory >=2.0 <3`, release has 3.0 | Accounting `Incompatible` with `DEPENDENCY_VERSION_MISMATCH: inventory 3.0.0 not in >=2.0 <3`; core starts |
-| HR depends on `payroll`, which is not in the release | `DEPENDENCY_MISSING: payroll`; HR not started |
-| A needs B, B needs A | Both `CycleDetected` with the cycle path `a -> b -> a`; neither starts. A module that only leads into a cycle is not marked cyclic |
+| Accounting needs `inventory >=2.0 <3`, release has 3.0 | Accounting `DependencyFailed` with `DEPENDENCY_VERSION_MISMATCH: inventory 3.0.0 not in >=2.0 <3`; core starts |
+| HR depends on `payroll`, which is not in the release | `DEPENDENCY_MISSING: payroll`, health `DependencyFailed`; HR not started |
+| A needs B, B needs A | Both `CycleDetected` with the path `a -> b -> a` (starts at the smallest name, whatever the manifest order); neither starts. A module that only leads into a cycle is `DependencyFailed`, not cyclic |
 | Admin enables Accounting while Inventory is disabled | `409 MODULE_DEPENDENCY_DISABLED`, body lists `inventory` |
 | Core removes `CoreApi.Users.GetById` in 3.3 | Contract test fails; keep it deprecated until 4.0 |
 | Data at 100×: 100 modules, 400 dependency edges | One topological sort at boot, O(modules + edges); result cached, no per-request graph work |
@@ -78,17 +78,46 @@ export const ValidateGraph = (Manifests: TModuleManifest[], CoreApiVersion: stri
     if (State.get(Name) === 2) return
     if (State.get(Name) === 1) {
       const Cycle = Path.slice(Path.indexOf(Name))
-      const Detail = [...Cycle, Name].join(" -> ")
+      const First = [...Cycle].sort()[0] ?? Name
+      const At = Cycle.indexOf(First)
+      const Detail = [...Cycle.slice(At), ...Cycle.slice(0, At), First].join(" -> ")
       for (const N of Cycle) Errors.set(N, { Code: "CYCLE_DETECTED", Detail })
       return
     }
     State.set(Name, 1)
-    for (const Dep of Object.keys(ByName.get(Name)?.DependsOn ?? {})) {
+    for (const Dep of Object.keys(ByName.get(Name)?.DependsOn ?? {}).sort()) {
       if (ByName.has(Dep)) Visit(Dep, [...Path, Name])
     }
     State.set(Name, 2)
   }
-  for (const M of Manifests) Visit(M.Name, [])
+  for (const Name of [...ByName.keys()].sort()) Visit(Name, [])
+
+  let Changed = true
+  while (Changed) {
+    Changed = false
+    for (const M of Manifests) {
+      if (Errors.has(M.Name)) continue
+      const Bad = Object.keys(M.DependsOn).find((D) => Errors.has(D))
+      if (Bad) {
+        Errors.set(M.Name, { Code: "DEPENDENCY_FAILED", Detail: Bad })
+        Changed = true
+      }
+    }
+  }
+  return Errors
+}
+
+const HealthOf = (Code: string): TModuleHealth =>
+  Code === "CORE_VERSION_MISMATCH" ? "Incompatible" : Code === "CYCLE_DETECTED" ? "CycleDetected" : "DependencyFailed"
+
+export const BootModules = (Manifests: TModuleManifest[], Core: string) => {
+  const Errors = ValidateGraph(Manifests, Core)
+  ModuleHealth.clear()
+  for (const M of Manifests) {
+    const E = Errors.get(M.Name)
+    ModuleHealth.set(M.Name, E ? HealthOf(E.Code) : "Started")
+    if (E) console.error(JSON.stringify({ Level: "error", Module: M.Name, ...E }))
+  }
   return Errors
 }
 ```
