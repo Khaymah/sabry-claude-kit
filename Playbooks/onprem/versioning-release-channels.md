@@ -27,7 +27,7 @@
 
 - Supported lines: the last two MINOR lines. `current` is the latest MINOR; the one before it receives PATCH releases only (security and data-loss fixes, no features); when a new MINOR ships, the oldest supported line leaves support. There is no LTS and no extended-support line.
 - Support window by contract (`practices/maintenance-contracts-sla.md`): an active maintenance contract gets fixes for the version it runs if that version is one of the last two MINORs; a lapsed contract gets no updates and no fixes, only one notice per critical CVE, and the installed version keeps working (`onprem/license-enforcement.md`); renewal after a lapse carries a reinstatement fee.
-- A client follows MINORs and may skip some; skipping versions is bounded by `minCoreUpgradeFrom` in the manifest (`onprem/upgrade-migrations-rollback.md`).
+- A client follows MINORs and may skip some; skipping versions is bounded by `MinCoreUpgradeFrom` in the manifest (`onprem/upgrade-migrations-rollback.md`).
 - The changelog has a `Breaking` section on MAJORs and any MINOR that touches a module contract (`onprem/module-compatibility.md`), each item with: what changed, who is affected, what the admin does, and the `<product>ctl` command when one exists.
 - Deprecation: announce in the `Deprecated` section of release N, keep working with a warning (logged once per day, shown in the admin console) through release N+2 MINORs and at least 6 months, remove only in the next MAJOR; the removal is repeated in `Upgrade notes` of that MAJOR.
 - Public API versioned by path (`/api/v1`) and moves only on a MAJOR (`backend/api/versioning.md`); a v1 route removed earlier than 12 months after v2 ships is a breaking change of its own.
@@ -46,7 +46,7 @@
 | A fix needs a column added | It is a MINOR (or a PATCH with no schema change plus a feature flag), never a PATCH with a migration |
 | Hotfix needed for 3.5.x while 3.6 is current | Backported to `release/3.5`, tagged `v3.5.4`; a client on 3.4 gets "upgrade", no backport |
 | Contract lapsed, client asks for a fix | Fix lands on the supported lines; the lapsed client gets no update until renewal (plus the reinstatement fee), with no special build; a critical CVE gets one notice |
-| Client on `2.9` (EOL) asks to jump to `4.1` | Refused by `minCoreUpgradeFrom`; step through the named intermediate version (`3.x`) first |
+| Client on `2.9` (EOL) asks to jump to `4.1` | Refused by `MinCoreUpgradeFrom`; step through the named intermediate version (`3.x`) first |
 | Data at 100× (200 installations, 6 live lines) | The cap is the last two MINOR lines, so at most 2 lines receive backports; older lines are EOL by policy, not by negotiation |
 | Twice / parallel: two engineers tag `v4.2.1` on different commits | The tag exists once; CI refuses to build a version already present in `Releases` |
 

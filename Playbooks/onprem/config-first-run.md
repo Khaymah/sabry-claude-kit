@@ -17,7 +17,7 @@
 ### Minimum — always, never cut
 
 - `/etc/<product>/` is `0750 root:<product>`; `config.toml` inside it holds only bootstrap keys, mode `0640`. Secrets are never in it. The path comes from `PRODUCT_CONFIG`, the only env var.
-- Secrets live in `/etc/<product>/secrets/` as separate files, directory `0700`, files `0600`, owned `<product>:<product>`: `session.key` (32 random bytes), `encryption.key` (32 random bytes), `db.pass`, `instance.key`. `install` generates them from `/dev/urandom` and refuses to overwrite existing files; losing `encryption.key` makes encrypted settings unreadable, so the backup includes it (`onprem/onsite-backup-monitoring.md`).
+- Secrets live in `/etc/<product>/secrets/` as separate files, directory `0700`, files `0600`, owned `<product>:<product>`: `session.key` (32 random bytes), `encryption.key` (32 random bytes), `db.app.pass` (app role), `db.migrator.pass` (migrator role), `instance.key`. `install` generates them from `/dev/urandom` and refuses to overwrite existing files; losing `encryption.key` makes encrypted settings unreadable, so the backup includes it (`onprem/onsite-backup-monitoring.md`).
 - No default credentials in code, seed or docs. A fresh database has zero users.
 - The installer prints the setup token once to the terminal, stores only its SHA-256 and a 24-hour `ExpiresAt` in `SystemSettings` (`SetupToken`), and never writes it to a log. An expired token is rejected like a wrong one.
 - The setup endpoint works only while `SetupCompletedAt` is null and only with a valid token; after the first admin is created the endpoint returns `404 NOT_FOUND` forever (it behaves as if it does not exist), and the token row is deleted in the same transaction.
@@ -34,18 +34,18 @@
 ### Advanced — adds
 
 - Two-admin approval for changes to authentication and backup settings.
-- `<product>ctl doctor` validates the file and the secrets permissions, and the support bundle reports drift.
+- `<product>ctl doctor` validates the file and the secrets permissions (check 72 in `onprem/supported-environments.md`), and the support bundle reports drift.
 
 ## Edge cases
 
 | Case | Expected behaviour |
 |---|---|
-| Installer re-run on an installed host | Detects `config.toml`, keeps secrets, regenerates nothing; token only if `SetupCompletedAt` is null |
+| Installer re-run on an installed host | Prints `skip` lines, keeps `config.toml` and secrets, regenerates nothing; re-issues the setup token only while `SetupCompletedAt` is null |
 | Setup token lost before first admin | re-running `<product>ctl install` as root (while `SetupCompletedAt` is null) issues a new token and replaces the old row |
 | Setup token used twice, or two browsers submit at once | One transaction locks the `SystemSettings` row; the first creates the admin and deletes the row, the second finds no row and gets `404 NOT_FOUND` |
 | Token older than 24 hours | `401 INVALID_SETUP_TOKEN`; re-run `<product>ctl install` for a new one |
 | Wrong token | `401 INVALID_SETUP_TOKEN`; 5 failures in 10 minutes lock the setup endpoint for 15 minutes |
-| A file in `secrets/` is not `0600 <product>:<product>` | `doctor` reports `FAIL`; the service refuses to start, exit 78, and prints the exact `chmod` to run |
+| A file in `secrets/` is not `0600 <product>:<product>` | `doctor` reports `FAIL 72`; the service refuses to start, exit 78, and prints the exact `chmod` to run |
 | Setup endpoint reached from the internet | Behind Nginx the peer is always `127.0.0.1`, so no IP rule is used; the one-time token, its 24-hour expiry and the lockout above are the control, and the endpoint is `404` after setup |
 | Data at 100× (5,000 settings keys and 100 install retries) | Settings cached in memory and read by key; reload re-reads only rows changed since the cached `SettingsVersion`; re-runs keep secrets and create no new token once `SetupCompletedAt` is set |
 | Admin edits SMTP while another admin edits it | Row-level `Version` check; the later save gets `409 SETTING_CONFLICT` and sees the new value |
@@ -77,7 +77,7 @@ export async function CompleteSetup(Token: string, Admin: { Email: string; Passw
 }
 ```
 
-Bootstrap file, minimal: `DeployMode = "OnPrem"`, `DatabaseUrl = "postgres://app@127.0.0.1:5432/app"`, `DataDir = "/var/lib/<product>"`, `Listen = "127.0.0.1:3000"`, `SecretsDir = "/etc/<product>/secrets"`. Install script creates secrets with `umask 077` and `head -c 32 /dev/urandom`, then `chown <product>:<product>`.
+Bootstrap file, minimal: `DeployMode = "OnPrem"`, `DatabaseUrl = "postgres://<product>_app@127.0.0.1:5432/<product>"` (password read from `secrets/db.app.pass`, never in the URL), `DataDir = "/var/lib/<product>"`, `Listen = "127.0.0.1:3000"`, `SecretsDir = "/etc/<product>/secrets"`. Install script creates secrets with `umask 077` and `head -c 32 /dev/urandom`, then `chown <product>:<product>`.
 
 ## Verify
 

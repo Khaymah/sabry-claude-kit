@@ -16,11 +16,11 @@
 
 ### Minimum — always, never cut
 
-- `<product>ctl backup` produces one archive: `pg_dump -Fc --no-owner` of core and every `mod_*` schema, the data dir files (`/var/lib/<product>/files`), and `/etc/<product>` config. The license file and `manifest.json` version are included so a restore knows which release it needs.
-- `backup` and `restore` take `flock /run/<product>/ops.lock`; if another operation (an upgrade, a manual run) holds it they skip with exit `75` and log "operation in progress", and the timer's next run retries. Backup never runs during an upgrade.
+- `<product>ctl backup` produces one archive: `pg_dump -Fc --no-owner` of core and every `mod_*` schema, the data dir files (`/var/lib/<product>/files`), and `/etc/<product>` config. The license file and `manifest.json` version are included so a restore knows which release it needs. The archive is encrypted, so it may hold `secrets/`; any plaintext copy of `/etc/<product>` (the upgrade's pre-upgrade copy beside its dump) excludes `secrets/` or is encrypted the same way.
+- `backup` and `restore` run under `flock -n -E 75 /run/<product>/ops.lock` (`ctl` re-execs itself under flock(1)); if another operation (an upgrade, a manual run) holds it they skip with exit `75` and log "operation in progress", and the timer's next run retries. The lock file is `0660 root:<product>` in `/run/<product>` (tmpfiles.d, `onprem/INDEX.md`), so the non-root backup user can open it. Backup never runs during an upgrade.
 - Encrypt with `age` to the client's public key (`/etc/<product>/backup.pub`). The server can write backups but cannot read them; the private key is the client's (`security/backup-security.md`, `security/encryption-at-rest-key-rotation.md`).
 - A backup on the same disk is not a backup: the job copies to a client-provided target and fails if none is configured or reachable. The first-run wizard (`onprem/config-first-run.md`) asks for it.
-- The job fails loudly: non-zero exit logs `Level: error`, emails the admin address and raises a failing check in `doctor`; no backup in 26 hours shows `fail` on `/admin/system`.
+- The job fails loudly: non-zero exit logs `Level: error`, emails the admin address and raises `WARN 80` in `doctor` (a warning, so a stale backup never blocks an upgrade); no backup in 26 hours shows `fail` on `/admin/system`.
 - Verify before upload: `pg_restore --list` succeeds and size is at least 50% of yesterday's; checksum the archive, store `.sha256` next to it. Prune only after upload and checksum succeed.
 - `<product>ctl restore <archive> --key backup.key` is the only documented restore path; it refuses to run over a database that is not empty unless `--replace` is given, and takes a safety backup first.
 - Expiry never blocks backup, restore or export (license rule): both commands work with an expired license.
@@ -105,7 +105,7 @@ Other stacks: backup and metrics contracts are the same for any runtime.
 - [ ] `[M]` `productctl backup` then `productctl restore` into an empty scratch database on another machine gives matching row counts.
 - [ ] `[M]` With the target unplugged the command exits non-zero and `/admin/system` shows backup `fail`.
 - [ ] `[M]` The archive cannot be opened on the server without the client's private key.
-- [ ] `[S]` `systemctl list-timers` shows the timer; a second concurrent run, or a run during an upgrade, exits `75`; `systemctl is-enabled <product>-backup.service` reports `static`.
+- [ ] `[S]` As the `<product>` user, `<product>ctl backup` during a held lock exits `75` (the lock file opens read-only); `systemctl list-timers` shows the timer; a second concurrent run, or a run during an upgrade, exits `75`; `systemctl is-enabled <product>-backup.service` reports `static`.
 - [ ] `[S]` `curl -H "Authorization: Bearer ..." /metrics` returns the listed series; without the token, `401`.
 - [ ] `[S]` The quarterly restore record exists for the last quarter.
 - [ ] `[A]` Restore to a chosen timestamp matches expected data and its duration is within RTO.
