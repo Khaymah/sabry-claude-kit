@@ -15908,7 +15908,11 @@
     "closed network",
     "شبكه مغلقه",
     "server without internet",
-    "سيرفر بدون انترنت"
+    "سيرفر بدون انترنت",
+    "معندوش انترنت",
+    "مفيش انترنت",
+    "مفيهاش انترنت",
+    "no internet access on the servers"
   ],
   "onprem/client-container-platforms.md": [
     "helm chart",
@@ -15948,7 +15952,12 @@
     "custom module for client",
     "customization survives upgrade",
     "تخصيص عميل",
-    "تعديلات خاصه بعميل"
+    "تعديلات خاصه بعميل",
+    "تعديل خاص بيه",
+    "تعديل خاص بعميل",
+    "نعمل fork",
+    "without forking",
+    "customization for one client"
   ],
   "onprem/third-party-plugin-sdk.md": [
     "plugin sdk",
@@ -15972,7 +15981,10 @@
     "update bundle",
     "ed25519",
     "توزيع التحديثات",
-    "تحديث اوفلاين"
+    "تحديث اوفلاين",
+    "نسلم التحديثات",
+    "تسليم التحديثات",
+    "deliver updates"
   ],
   "onprem/upgrade-migrations-rollback.md": [
     "upgrade client",
@@ -15981,7 +15993,11 @@
     "upgrade failed",
     "rollback upgrade",
     "ترقيه النسخه",
-    "تحديث عند العميل"
+    "تحديث عند العميل",
+    "الترقيه فشلت",
+    "الترقيه من",
+    "فشلت في نص الترقيه",
+    "upgrade from"
   ],
   "onprem/fleet-version-tracking.md": [
     "which client on which version",
