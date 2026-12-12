@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}}</title>
+<style>
+  :root {
+    --surface: {{surface}};
+    --surface-raised: {{surface-raised}};
+    --fg: {{fg}};
+    --muted: {{muted}};
+    --border: {{border}};
+    --secondary: {{secondary}};
+    --secondary-fg: {{secondary-fg}};
+    --primary: {{primary}};
+    --primary-fg: {{primary-fg}};
+    --ring: {{ring}};
+    --highlight: {{highlight}};
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: "IBM Plex Sans Arabic", "Tajawal", system-ui, sans-serif; background: #ECECEC; color: #111; padding: 32px; display: grid; gap: 28px; justify-items: center; }
+  h1 { font-size: 20px; font-weight: 600; }
+  .stack { width: min(560px, 100%); display: grid; }
+  .card { border-radius: 22px; padding: 22px 28px 26px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 10px 30px rgb(0 0 0 / .12); }
+  .card + .card { margin-top: -18px; }
+  .card b { font-size: 34px; font-weight: 700; direction: ltr; }
+  .card span { display: block; font-size: 13px; opacity: .8; }
+  .card code { font-size: 13px; direction: ltr; }
+  .c60 { background: var(--surface); color: var(--fg); }
+  .c30 { background: var(--secondary); color: var(--secondary-fg); width: 96%; justify-self: center; }
+  .c10 { background: var(--primary); color: var(--primary-fg); }
+  .site { width: min(720px, 100%); border-radius: 18px; overflow: hidden; background: var(--surface); color: var(--fg); box-shadow: 0 20px 50px rgb(0 0 0 / .18); }
+  .nav { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+  .logo { font-weight: 700; font-size: 20px; display: flex; gap: 8px; align-items: center; }
+  .logo i { width: 18px; height: 18px; border-radius: 5px; background: var(--secondary); }
+  .links { display: flex; gap: 18px; color: var(--muted); font-size: 14px; }
+  .hero { padding: 48px 24px 40px; text-align: center; display: grid; gap: 16px; justify-items: center; }
+  .badge { background: var(--primary); color: var(--primary-fg); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; }
+  .hero h2 { font-size: 44px; line-height: 1.15; font-weight: 800; }
+  .hero h2 em { font-style: normal; color: var(--highlight); }
+  .hero p { color: var(--muted); max-width: 46ch; }
+  .actions { display: flex; gap: 12px; }
+  .btn { border-radius: 12px; padding: 12px 22px; font-weight: 700; font-size: 15px; border: 0; cursor: pointer; }
+  .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+  .btn-primary { background: var(--primary); color: var(--primary-fg); }
+  .btn-ghost { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 1px var(--border); }
+  .band { background: var(--secondary); color: var(--secondary-fg); padding: 22px 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .tile { background: var(--surface-raised); color: var(--fg); border-radius: 14px; padding: 16px; font-size: 14px; }
+  .tile strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  table { direction: ltr; border-collapse: collapse; font-size: 13px; background: #fff; border-radius: 12px; overflow: hidden; width: min(720px, 100%); }
+  td { padding: 8px 12px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+  <h1>{{name}}</h1>
+  <div class="stack">
+    <div class="card c60"><div><b>60%</b><span>أساسي: الخلفية والأسطح</span></div><code>{{surface}}</code></div>
+    <div class="card c30"><div><b>30%</b><span>تاني: الهيكل والأقسام</span></div><code>{{secondary}}</code></div>
+    <div class="card c10"><div><b>10%</b><span>لافت: الـ CTA بس</span></div><code>{{primary}}</code></div>
+  </div>
+  <div class="site">
+    <div class="nav"><div class="logo"><i></i>منتج</div><div class="links"><span>المنتج</span><span>الأسعار</span><span>الدليل</span></div><button class="btn btn-primary">جرّب مجاناً</button></div>
+    <div class="hero">
+      <span class="badge">جديد</span>
+      <h2>عنوان واضح <em>بكلمة مميزة</em></h2>
+      <p>سطر يشرح القيمة في جملة واحدة. النص العادي بلون هادي، والـ accent محجوز للفعل الأساسي.</p>
+      <div class="actions"><button class="btn btn-primary">اطلب الآن</button><button class="btn btn-ghost">اعرف أكتر</button></div>
+    </div>
+    <div class="band">
+      <div class="tile"><strong>ميزة أولى</strong>وصف قصير</div>
+      <div class="tile"><strong>ميزة تانية</strong>وصف قصير</div>
+      <div class="tile"><strong>ميزة تالتة</strong>وصف قصير</div>
+    </div>
+  </div>
+  <table>{{checks}}</table>
+</body>
+</html>
