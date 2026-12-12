@@ -92,6 +92,7 @@ Built for [Claude Code](https://code.claude.com) as a plugin, and installs into 
 | `/sabry-kit:self-maintain` | Maintain the kit itself: opens a PR with improvements, never auto-merges |
 | `/sabry-kit:brag-slim` | A short launch video for a project or site |
 | `aurora-dark-ui` | A design system loaded automatically for UI work in that style |
+| `color-palette` | Loads on its own when UI work starts on a project with no colours: picks a 60/30/10 palette (base · structure · one accent for the CTA), checks contrast with a script, writes semantic tokens and renders a preview card for approval |
 
 > The names avoid Claude Code's built-in commands (such as `/doctor`) and other plugins; `kit-doctor` warns you if a clash appears later.
 
