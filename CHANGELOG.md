@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 — 2026-12-12
 
 - **`color-palette` skill.** Picks UI colours with the 60/30/10 rule: 60 base surfaces, 30 structure, 10 one accent reserved for the CTA, badges, one highlighted word and focus. `scripts/palette.py` checks WCAG contrast (required: text on 60 and 30, the CTA label on 10, 30 separating from 60, the accent visible on at least one surface; placement: which surface hosts the accent), writes semantic tokens in the `design-tokens-tailwind` names and renders a preview card. `references/presets.md` holds six palettes sampled from reference designs, with their contrast numbers and traps (a white label on a bright red or orange accent fails AA). It loads when a project has no colours yet; a project palette, brand guide or house system always wins. Wired into the UI/UX role and the ui-ux, frontend-developer and senior-engineer agents; trigger eval `color-palette-fires`.
 
