@@ -45,6 +45,11 @@
           },
           {
             "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/shared_memory.py\" --start",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/inject-rules.py\" --part 2",
             "timeout": 10
           },
@@ -227,6 +232,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/relay.py\" hook",
+            "async": true,
+            "timeout": 60
+          }
+        ]
       }
     ],
     "Stop": [
@@ -257,6 +272,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/relay.py\" hook",
+            "async": true,
+            "timeout": 30
+          }
+        ]
       }
     ],
     "StopFailure": [
@@ -266,6 +291,15 @@
             "type": "command",
             "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/sounds/play.py\" error.wav",
             "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/relay.py\" hook",
+            "timeout": 25
           }
         ]
       }
@@ -298,6 +332,15 @@
             "type": "command",
             "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/usage.py\" record",
             "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/relay.py\" hook",
+            "timeout": 25
           }
         ]
       }
@@ -343,6 +386,15 @@
             "type": "command",
             "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/kit_plans.py\" --precompact",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(command -v python3 || command -v python)\" \"${CLAUDE_PLUGIN_ROOT}/hooks/relay.py\" hook",
+            "timeout": 25
           }
         ]
       }

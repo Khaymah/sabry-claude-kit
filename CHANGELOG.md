@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 — 2026-12-14
+
+- **Shared memory hook** (`hooks/shared_memory.py`). At SessionStart it injects the preferences, stack and global lessons from a self-hosted shared-memory server, within 1.5 s, with a dated local cache when the server does not answer. `lessons.py add --global` also queues the lesson for the server. Off until `shared_memory.py setup` runs on the device.
+- **Relay, phase one: Capture** (`hooks/relay.py`). Saves the session to the server's Vault so it can be continued on another account after a usage limit: the new transcript lines and a git snapshot after each editing tool, plus the auto memory, the last message and a checkpoint when the session stops (StopFailure marks it interrupted). Secrets are redacted, secret files never leave the device, everything is age-encrypted before upload, and an outbox holds it while the server is down. Silent and token-free. `relay.py restore` rebuilds the worktree on the same branch with the uncommitted changes. Switching accounts stays manual.
+- Setup and behaviour: `Reference/shared-memory-relay.md`. Tests: `test_shared_memory.py`, `test_relay.py` (in `verify-hooks.py`).
+
 ## 0.5.2 — 2026-12-12
 
 - **`color-palette` skill.** Picks UI colours with the 60/30/10 rule: 60 base surfaces, 30 structure, 10 one accent reserved for the CTA, badges, one highlighted word and focus. `scripts/palette.py` checks WCAG contrast (required: text on 60 and 30, the CTA label on 10, 30 separating from 60, the accent visible on at least one surface; placement: which surface hosts the accent), writes semantic tokens in the `design-tokens-tailwind` names and renders a preview card. `references/presets.md` holds six palettes sampled from reference designs, with their contrast numbers and traps (a white label on a bright red or orange accent fails AA). It loads when a project has no colours yet; a project palette, brand guide or house system always wins. Wired into the UI/UX role and the ui-ux, frontend-developer and senior-engineer agents; trigger eval `color-palette-fires`.

@@ -10,3 +10,4 @@ Detail that the injected rules point to. Read a file when the rule that names it
 | `subagent-briefing.md` | Briefing a subagent |
 | `stack-list.md` | Recommending a technology outside the default stack |
 | `git-identity.md` | The git author is missing or wrong |
+| `shared-memory-relay.md` | Setting up or debugging `shared_memory.py` or `relay.py` |
