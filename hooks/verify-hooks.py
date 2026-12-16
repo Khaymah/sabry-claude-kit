@@ -416,6 +416,8 @@ def main():
     test_suite("📏 حد القراءة + تذكير التحقق", "test_budget_and_verify.py")
     test_suite("🧭 ملخص المشروع", "test_project_brief.py")
     test_suite("🎓 الدروس من التصحيحات", "test_lessons.py")
+    test_suite("🧠 الـ memory المشتركة (السيرفر)", "test_shared_memory.py")
+    test_suite("🔁 Relay: حفظ الجلسة في الـ Vault", "test_relay.py")
     test_suite("🗺  خطط المهام الطويلة", "test_kit_plans.py")
     test_suite("🔔 تذكيرات آخر الدور في تنبيه واحد", "test_stop_reminders.py")
     test_suite("⚓ الأساسيات مع كل رسالة + تصحيح اللغة", "test_turn_anchor.py")

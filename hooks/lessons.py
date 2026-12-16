@@ -420,9 +420,12 @@ def record_request():
             f"{self_command()} add --when \"<situation>\" --wrong \"<what you did>\" --right \"<what the owner wants>\" "
             "[--files \"glob, glob\"] [--commands \"text, text\"] [--global]\n"
             "One specific sentence per field, in English. --files / --commands scope it to where it applies "
-            "(omit both for a rule that always applies); --global only when the owner says it holds in every "
-            "project. Never put a secret, a client name or personal data in a lesson. Skip this when the "
-            "message is not a correction, or when an equivalent lesson already exists.")
+            "(omit both for a rule that always applies). Lessons are per project by default; add --global only "
+            "when the lesson is about how the owner works in general rather than this repository's code, "
+            "and leave it out when unsure. A --global lesson also goes to the owner's shared memory server "
+            "when one is set up, so never put customer code or data in it. Never put a secret, a client name or "
+            "personal data in a lesson. Skip this when the message is not a correction, or when an equivalent "
+            "lesson already exists.")
 
 
 def emit(event, text):
@@ -613,6 +616,17 @@ def trust(lesson):
         write_json(trusted_file(), ids)
 
 
+def push_shared(lesson):
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "shared_memory", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shared_memory.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.push_lesson(lesson["id"], format_line(lesson))
+    except Exception:
+        return ""
+
+
 def cmd_add(args):
     root = kit_config.project_root(args.cwd) if kit_config else (args.cwd or os.getcwd())
     lesson = {"date": today()}
@@ -651,7 +665,9 @@ def cmd_add(args):
         added, _ = store(global_file(), lesson)
         notes.append(("recorded for every project in " if added else "already in ") + global_file().replace("\\", "/"))
         if added:
-            notes.append("to carry it to other machines and cloud sessions: kit_profile.py bundle, then re-upload the zip")
+            shared = push_shared(lesson)
+            notes.append(shared or "to carry it to other machines and cloud sessions: kit_profile.py bundle, "
+                                   "then re-upload the zip")
     trust(lesson)
     print("lessons: " + " · ".join(notes))
     return 0
