@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2 — 2026-12-20
+
+- **`relay.py login`** (and `shared_memory.py login`). Signs the device in through the browser: the kit starts a device login on the server, the owner types the terminal's code on the dashboard's approve page, and the kit stores the token it gets. No copying tokens by hand. Needs the server's device login (shared-memory PR 2). `setup` with a pasted token still works.
+
 ## 0.6.1 — 2026-12-20
 
 - **Relay without device keys.** Relay is on as soon as the shared-memory server is configured and the token has `relay:write`: blobs leave the device with secrets redacted and the server encrypts them with its own key. `age` and `SABRY_KIT_RELAY_RECIPIENTS` are now optional; when set, the device still encrypts with age as before. `relay.py status` shows which mode is active.

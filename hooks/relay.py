@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Relay capture: saves the session to the owner's Vault so another account can continue from it.
 
+    relay.py login --url URL                sign in from the browser (same as shared_memory.py login)
     relay.py hook                           hook entry (PostToolUse, Stop, StopFailure, PreCompact, SessionEnd); prints nothing
     relay.py setup --recipient age1...      optional: encrypt on this device with age before upload (end to end)
     relay.py status                         show whether capture is on, queued items and the last error
@@ -11,7 +12,7 @@
                                             the same from the tar that the relay_resume tool's link downloads
     relay.py forget                         remove the relay settings, state and outbox from this machine
 
-Server URL and token come from the shared-memory setup (shared_memory.py setup); the token needs relay:write
+Server URL and token come from the shared-memory login (shared_memory.py login); the token needs relay:write
 (and relay:read to restore). With no recipients the server encrypts what it stores with its own vault key; with
 recipients the device encrypts with age and only the owner's identity file can read it. Transcript and artifacts are
 scanned and known secret shapes redacted first; snapshot files are not scanned, they are kept out by name (.env, keys,
@@ -939,7 +940,7 @@ def cmd_setup(args):
     if not age_binary():
         print("relay: age is not installed here; capture stays off until it is (apt install age / brew install age)")
     if not sm.settings()[0]:
-        print("relay: shared-memory is not set up yet; run shared_memory.py setup --url URL first")
+        print("relay: shared-memory is not set up yet; run relay.py login --url URL first")
     return 0
 
 
@@ -947,7 +948,7 @@ def cmd_status(_args):
     url, token = sm.settings()
     data = sm.read_json(status_path(), {})
     counts = queued_counts()
-    print(f"server:      {url or 'not set up (shared_memory.py setup)'}")
+    print(f"server:      {url or 'not set up (relay.py login --url URL)'}")
     recips = recipients()
     print(f"encryption:  {f'device (age, {len(recips)} recipient(s))' if recips else 'server vault'}")
     if recips:
@@ -1161,6 +1162,11 @@ def main_with(argv):
         return 0
     parser = argparse.ArgumentParser(prog="relay.py", description="Relay capture for sabry-kit.")
     sub = parser.add_subparsers(dest="cmd")
+    login = sub.add_parser("login")
+    login.add_argument("--url")
+    login.add_argument("--label")
+    login.add_argument("--no-browser", action="store_true")
+    login.add_argument("--no-relay-read", action="store_true")
     setup = sub.add_parser("setup")
     setup.add_argument("--recipient", action="append", required=True)
     sub.add_parser("status")
@@ -1179,7 +1185,7 @@ def main_with(argv):
     imported.add_argument("--worktree")
     imported.add_argument("--clone")
     args = parser.parse_args(argv)
-    handlers = {"setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget,
+    handlers = {"login": lambda a: sm.cmd_login(a), "setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget,
                 "restore": cmd_restore, "import": cmd_import}
     if args.cmd in handlers:
         try:

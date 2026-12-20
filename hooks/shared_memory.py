@@ -2,6 +2,7 @@
 """Shared memory server: personal notes the owner keeps across machines and Claude apps.
 
     shared_memory.py --start                  SessionStart hook: inject the context bundle, refresh the cache, flush the outbox
+    shared_memory.py login --url URL          sign in from the browser (password + TOTP) and store a token for this machine
     shared_memory.py setup --url URL          store the server URL, read the access token from stdin
     shared_memory.py status                   show URL, cache age and outbox size (never the token)
     shared_memory.py flush                    send queued general lessons now
@@ -16,6 +17,7 @@ import getpass
 import importlib.util
 import json
 import os
+import platform
 import re
 import sys
 import threading
@@ -24,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -422,6 +425,92 @@ def hook_start(payload):
         emit(text)
 
 
+LOGIN_SCOPES = ["context:read", "lessons:write", "relay:write", "relay:read"]
+USER_CODE = re.compile(r"^[A-Z]{4}-[A-Z]{4}$")
+
+
+def post_json(url, path, body, timeout=10):
+    req = urllib.request.Request(url + path, data=json.dumps(body).encode("utf-8"), method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    try:
+        with opener(url).open(req, timeout=timeout) as res:
+            return json.loads(res.read(MAX_RESPONSE_BYTES).decode("utf-8")), None
+    except urllib.error.HTTPError as error:
+        try:
+            data = json.loads(error.read(MAX_RESPONSE_BYTES).decode("utf-8"))
+            return None, data.get("Message") or f"HTTP {error.code}"
+        except (ValueError, OSError):
+            return None, f"HTTP {error.code}"
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        reason = getattr(error, "reason", error)
+        return None, reason if isinstance(reason, str) else type(reason).__name__
+
+
+def store(url, token):
+    os.makedirs(base_dir(), exist_ok=True)
+    try:
+        os.chmod(base_dir(), 0o700)
+    except OSError:
+        pass
+    write_private(token_path(), token + "\n")
+    write_private(config_path(), json.dumps({"url": url}) + "\n")
+
+
+def cmd_login(args, sleep=time.sleep, now=time.monotonic, open_browser=webbrowser.open):
+    url = valid_url(args.url or read_json(config_path(), {}).get("url"))
+    if not url:
+        print("shared-memory: pass --url https://your-server (https only, http for localhost)", file=sys.stderr)
+        return 2
+    label = (args.label or platform.node() or "device").strip()[:60]
+    scopes = [s for s in LOGIN_SCOPES if not (args.no_relay_read and s == "relay:read")]
+    started, error = post_json(url, "/api/v1/kit/device", {"Label": label, "Scopes": scopes})
+    if error is not None or not isinstance(started, dict):
+        print(f"shared-memory: could not start the login ({error or 'unexpected response'})", file=sys.stderr)
+        return 1
+    code, device = started.get("UserCode", ""), started.get("DeviceCode", "")
+    link = started.get("VerificationUriComplete", "")
+    if not USER_CODE.match(code) or not isinstance(device, str) or len(device) < 32 or not str(link).startswith(url + "/"):
+        print("shared-memory: the server answered something unexpected", file=sys.stderr)
+        return 1
+    print(f"Open {link}")
+    print(f"then type this code on the page to approve: {code}")
+    if not args.no_browser:
+        try:
+            open_browser(link)
+        except Exception:
+            pass
+    interval = max(2, int(started.get("Interval") or 3))
+    deadline = now() + min(900, int(started.get("ExpiresIn") or 600))
+    while now() < deadline:
+        sleep(interval)
+        result, error = post_json(url, "/api/v1/kit/device/token", {"DeviceCode": device})
+        if error is not None or not isinstance(result, dict):
+            continue
+        status = result.get("Status")
+        if status == "SlowDown":
+            interval += 1
+        elif status == "Denied":
+            print("shared-memory: the login was refused in the browser", file=sys.stderr)
+            return 1
+        elif status == "Expired":
+            break
+        elif status == "Approved":
+            token = result.get("Token", "")
+            if not TOKEN.match(token):
+                print("shared-memory: the server sent a token that does not look right", file=sys.stderr)
+                return 1
+            store(url, token)
+            bundle, error = fetch(url, token, 5.0)
+            if error is None:
+                save_cache(bundle)
+            print(f"shared-memory: signed in to {url} as '{label}' ({', '.join(result.get('Scopes') or scopes)}). "
+                  "The token renews itself while it is used; revoke it from the dashboard's accounts page.")
+            return 0
+    print("shared-memory: the login expired before it was approved; run login again", file=sys.stderr)
+    return 1
+
+
 def cmd_setup(args):
     url = valid_url(args.url)
     if not url:
@@ -432,13 +521,7 @@ def cmd_setup(args):
     if not TOKEN.match(token):
         print("shared-memory: that does not look like an access token (smk_...)", file=sys.stderr)
         return 2
-    os.makedirs(base_dir(), exist_ok=True)
-    try:
-        os.chmod(base_dir(), 0o700)
-    except OSError:
-        pass
-    write_private(token_path(), token + "\n")
-    write_private(config_path(), json.dumps({"url": url}) + "\n")
+    store(url, token)
     bundle, error = fetch(url, token, 5.0)
     if error is not None:
         print(f"shared-memory: saved, but the server did not answer ({error}). Check the URL and the token.")
@@ -451,7 +534,7 @@ def cmd_setup(args):
 def cmd_status(_args):
     url, token = settings()
     cached = load_cache()
-    print(f"server:   {url or 'not set up (shared_memory.py setup --url URL)'}")
+    print(f"server:   {url or 'not set up (shared_memory.py login --url URL)'}")
     print(f"token:    {'stored' if token else 'missing'}")
     print(f"enabled:  {'yes' if active() else 'no'}")
     print(f"cache:    {stamp(cached['fetched_at']) if cached else 'none'}")
@@ -493,13 +576,18 @@ def main():
         return 0
     parser = argparse.ArgumentParser(prog="shared_memory.py", description="Shared memory server for sabry-kit.")
     sub = parser.add_subparsers(dest="cmd")
+    login = sub.add_parser("login")
+    login.add_argument("--url")
+    login.add_argument("--label")
+    login.add_argument("--no-browser", action="store_true")
+    login.add_argument("--no-relay-read", action="store_true")
     setup = sub.add_parser("setup")
     setup.add_argument("--url", required=True)
     sub.add_parser("status")
     sub.add_parser("flush")
     sub.add_parser("forget")
     args = parser.parse_args(argv)
-    handlers = {"setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget}
+    handlers = {"login": cmd_login, "setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget}
     if args.cmd in handlers:
         try:
             return handlers[args.cmd](args)
