@@ -27,6 +27,9 @@ class FakeServer:
         self.files = {"/preferences.md": "Reply in Egyptian Arabic.", "/stack.md": "Bun, Hono, Drizzle"}
         self.receipts = {}
         self.redirect = False
+        self.device_answer = "Approved"
+        self.device_polls = 0
+        self.device_request = None
         self.lock = threading.Lock()
         owner = self
 
@@ -64,6 +67,23 @@ class FakeServer:
                                      "OmittedLessons": 0, "Truncated": False, "GeneratedAt": "now"})
 
             def do_POST(self):
+                if self.path == "/api/v1/kit/device":
+                    owner.device_request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    owner.device_polls = 0
+                    return self.reply(200, {"DeviceCode": "d" * 43, "UserCode": "BCDF-GHJK", "Interval": 2,
+                                            "ExpiresIn": 60, "VerificationUri": owner.url + "/dashboard/device",
+                                            "VerificationUriComplete": owner.url + "/dashboard/device?code=BCDF-GHJK"})
+                if self.path == "/api/v1/kit/device/token":
+                    body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    owner.device_polls += 1
+                    if body.get("DeviceCode") != "d" * 43:
+                        return self.reply(200, {"Status": "Expired"})
+                    if owner.device_polls < 2:
+                        return self.reply(200, {"Status": "Pending"})
+                    if owner.device_answer == "Approved":
+                        return self.reply(200, {"Status": "Approved", "Token": FAKE_TOKEN,
+                                                "Scopes": owner.device_request["Scopes"]})
+                    return self.reply(200, {"Status": owner.device_answer})
                 if self.path != "/api/v1/sync" or not self.authed():
                     return
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -179,6 +199,36 @@ class SharedMemoryTest(unittest.TestCase):
         return subprocess.run([sys.executable, LESSONS, "add", "--when", "naming a branch", "--right", right,
                                "--global"], capture_output=True, text=True, env=self.env, timeout=60,
                               stdin=subprocess.DEVNULL)
+
+    def test_login_from_the_browser_stores_the_token_and_injects(self):
+        if not self.fake:
+            self.skipTest("needs the fake server")
+        self.fake.device_answer = "Approved"
+        res = self.run_cmd("login", "--url", self.url, "--label", "test box", "--no-browser", "--no-relay-read")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("BCDF-GHJK", res.stdout)
+        self.assertNotIn(FAKE_TOKEN, res.stdout + res.stderr)
+        self.assertEqual(self.fake.device_request["Label"], "test box")
+        self.assertNotIn("relay:read", self.fake.device_request["Scopes"])
+        if os.name == "posix":
+            self.assertEqual(self.mode("token"), 0o600)
+        text, _ = self.start()
+        self.assertIn("Egyptian Arabic", text)
+
+    def test_login_refused_in_the_browser_stores_nothing(self):
+        if not self.fake:
+            self.skipTest("needs the fake server")
+        self.fake.device_answer = "Denied"
+        try:
+            res = self.run_cmd("login", "--url", self.url, "--no-browser")
+        finally:
+            self.fake.device_answer = "Approved"
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("refused", res.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.base, "token")))
+
+    def test_login_refuses_plain_http(self):
+        self.assertEqual(self.run_cmd("login", "--url", "http://memory.example.com", "--no-browser").returncode, 2)
 
     def test_not_set_up_says_nothing(self):
         text, elapsed = self.start()

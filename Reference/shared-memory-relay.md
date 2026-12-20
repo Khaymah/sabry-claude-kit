@@ -8,14 +8,22 @@ Two optional hooks that talk to a self-hosted shared-memory server. Both stay si
 - `lessons.py add --global` also queues the lesson for the server (`outbox.jsonl`, stable ids, safe to resend). Project lessons stay in the repo.
 - The server must be https, except localhost. Redirects are not followed, so the token never reaches another host.
 
-Per device, once:
+Per device, once, with the browser:
+
+```bash
+python3 hooks/relay.py login --url https://memory.example.com
+```
+
+It prints a link and a code and opens the browser. Sign in to the dashboard, type the code on the approve page, and the device gets its own token (scopes `context:read`, `lessons:write`, `relay:write`, `relay:read`; `--no-relay-read` drops the last). `--label NAME` names the device in the dashboard's accounts, `--no-browser` only prints the link. The token renews itself on use, so the device stays signed in while it is used at least once a month. `shared_memory.py login` does the same.
+
+Without a browser, paste a token made in the dashboard (accounts, new token):
 
 ```bash
 python3 hooks/shared_memory.py setup --url https://memory.example.com
 python3 hooks/shared_memory.py status
 ```
 
-The token is read without echo and kept in `~/.agents/shared-memory/token` (600). Off: `SABRY_KIT_SHARED_MEMORY=0` or `shared_memory: false`. `forget` removes the token, cache and outbox.
+Cloud sessions: make a "Claude cloud" token in the dashboard and paste its two env lines into the environment settings. Either way the token is kept in `~/.agents/shared-memory/token` (600). Off: `SABRY_KIT_SHARED_MEMORY=0` or `shared_memory: false`. `forget` removes the token, cache and outbox.
 
 ## Relay (`hooks/relay.py`)
 
