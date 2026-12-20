@@ -57,6 +57,15 @@ class Redaction(unittest.TestCase):
             self.assertEqual(found, 1, kind)
             self.assertEqual(clean, relay.redact(f"use {secret} now")[0])
 
+    def test_relay_export_link_is_redacted_raw_and_inside_json(self):
+        token = "Zx9_" * 10 + "abc"
+        command = '-d \'{"Token":"' + token + '"}\''
+        for text in (command, json.dumps({"command": command})):
+            clean, found = relay.redact(text)
+            self.assertNotIn(token, clean)
+            self.assertIn("[REDACTED:relay_link:", clean)
+            self.assertEqual(found, 1)
+
     def test_url_password_and_named_secret(self):
         clean, _ = relay.redact("postgres://mem:S3cr3t-Pass@db:5432/x")
         self.assertNotIn("S3cr3t-Pass", clean)
@@ -127,14 +136,30 @@ class Capture(Home):
             fh.write(text)
         return path
 
-    def test_off_without_recipients_or_server(self):
+    def configure_plain(self):
+        os.environ.update({"SABRY_KIT_SHARED_MEMORY_URL": "http://127.0.0.1:9", "SABRY_KIT_SHARED_MEMORY_TOKEN": TOKEN})
+
+    def test_on_with_a_server_and_off_by_switch(self):
         self.assertFalse(relay.enabled())
         os.environ["SABRY_KIT_RELAY_RECIPIENTS"] = self.recipient
         self.assertFalse(relay.enabled())
-        self.configure()
+        os.environ.pop("SABRY_KIT_RELAY_RECIPIENTS")
+        self.configure_plain()
         self.assertTrue(relay.enabled())
         os.environ["SABRY_KIT_RELAY"] = "0"
         self.assertFalse(relay.enabled())
+
+    def test_without_recipients_blobs_go_plain_for_the_server_vault(self):
+        self.configure_plain()
+        path = self.write_transcript('{"a":1}\n')
+        with mock.patch.object(relay, "age_binary", return_value=None):
+            self.assertEqual(relay.capture(self.payload(path)), "test-session-1")
+        outbox = os.path.join(relay.session_dir("test-session-1"), "outbox")
+        item = json.load(open(os.path.join(outbox, sorted(n for n in os.listdir(outbox) if n.endswith(".json"))[0])))
+        body = open(os.path.join(outbox, sorted(n for n in os.listdir(outbox) if n.endswith(".json"))[0][:-5] + ".age"),
+                    "rb").read()
+        self.assertEqual(body, b'{"a":1}\n')
+        self.assertEqual(item["sha256"], relay.hashlib.sha256(body).hexdigest())
 
     def test_bad_recipient_is_ignored(self):
         os.environ["SABRY_KIT_RELAY_RECIPIENTS"] = "age1short,not-a-key"
@@ -328,6 +353,77 @@ class Concurrency(Home):
         relay.capture({"session_id": key, "hook_event_name": "Stop", "cwd": self.repo})
         third = [i for i in self.items() if i.get("kind") == "Snapshot"][2]["meta"]
         self.assertEqual(third["GitBase"], first["GitCommit"])
+
+    def export_tar(self, key="test-session-1"):
+        outbox = os.path.join(relay.session_dir(key), "outbox")
+        blobs, files = [], {}
+        for name in sorted(n for n in os.listdir(outbox) if n.endswith(".json")):
+            item = json.load(open(os.path.join(outbox, name)))
+            if item.get("type") != "blob":
+                continue
+            entry = f"blobs/{item['kind'].lower()}-{item['seq']}.bin"
+            files[entry] = open(os.path.join(outbox, name[:-5] + ".age"), "rb").read()
+            meta = item.get("meta") or {}
+            blobs.append({"Kind": item["kind"], "Seq": item["seq"], "Sha256": item["sha256"], "Encryption": "Server",
+                          "File": entry, "Name": meta.get("Name"), "StartOffset": meta.get("StartOffset"),
+                          "EndOffset": meta.get("EndOffset"), "GitCommit": meta.get("GitCommit")})
+        blobs.sort(key=lambda b: (b["Kind"], b["Seq"]))
+        manifest = json.dumps({"Version": 1, "Session": {"Key": key, "Branch": "main"}, "Blobs": blobs,
+                               "Checkpoints": []}).encode()
+        path = os.path.join(self.root, "export.tar")
+        with tarfile.open(path, mode="w") as tar:
+            for name, data in [("manifest.json", manifest)] + list(files.items()):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        return path
+
+    def test_import_lays_the_session_into_a_clean_checkout(self):
+        os.environ.update({"SABRY_KIT_SHARED_MEMORY_URL": "http://127.0.0.1:9", "SABRY_KIT_SHARED_MEMORY_TOKEN": TOKEN})
+        self.make_repo()
+        other = os.path.join(self.root, "other")
+        self.git("clone", "-q", self.repo, other, cwd=self.root)
+        with open(os.path.join(self.repo, "a.txt"), "a") as fh:
+            fh.write("work in progress\n")
+        transcript = os.path.join(self.root, "t.jsonl")
+        with open(transcript, "w") as fh:
+            fh.write('{"type":"user","message":{"content":"hi"}}\n')
+        relay.capture({"session_id": "test-session-1", "hook_event_name": "Stop", "cwd": self.repo,
+                       "transcript_path": transcript})
+        tar_path = self.export_tar()
+        out = os.path.join(self.root, "restored")
+        with open(os.path.join(other, "a.txt"), "a") as fh:
+            fh.write("dirty\n")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 1)
+        self.assertIn("uncommitted", err.getvalue())
+        self.git("checkout", "--", "a.txt", cwd=other)
+        with open(os.path.join(other, "notes.txt"), "w") as fh:
+            fh.write("mine\n")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 1)
+        self.assertIn("untracked", err.getvalue())
+        os.remove(os.path.join(other, "notes.txt"))
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 0)
+        self.assertEqual(open(os.path.join(other, "a.txt")).read(), "a\nwork in progress\n")
+        self.assertTrue(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other).startswith("relay-resume-"))
+        self.assertEqual(open(os.path.join(out, "transcript.jsonl")).read(), '{"type":"user","message":{"content":"hi"}}\n')
+
+    def test_import_refuses_device_encrypted_blobs_without_identity(self):
+        path = os.path.join(self.root, "x.tar")
+        data = b"age-encryption.org/v1\nstub"
+        manifest = json.dumps({"Session": {"Key": "test-session-1"}, "Blobs": [
+            {"Kind": "Transcript", "Seq": 1, "Sha256": relay.hashlib.sha256(data).hexdigest(), "Encryption": "Age",
+             "File": "blobs/transcript-1.bin", "StartOffset": 0, "EndOffset": 5}]}).encode()
+        with tarfile.open(path, mode="w") as tar:
+            for name, body in (("manifest.json", manifest), ("blobs/transcript-1.bin", data)):
+                info = tarfile.TarInfo(name)
+                info.size = len(body)
+                tar.addfile(info, io.BytesIO(body))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(relay.main_with(["import", path, "--into", os.path.join(self.root, "o")]), 1)
+        self.assertIn("--identity", err.getvalue())
 
 
 if __name__ == "__main__":

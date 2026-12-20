@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 — 2026-12-20
+
+- **Relay without device keys.** Relay is on as soon as the shared-memory server is configured and the token has `relay:write`: blobs leave the device with secrets redacted and the server encrypts them with its own key. `age` and `SABRY_KIT_RELAY_RECIPIENTS` are now optional; when set, the device still encrypts with age as before. `relay.py status` shows which mode is active.
+- **`relay.py import`.** Lays out a session exported by the server's `relay_resume` connector tool (a tar with `manifest.json` and the blobs). `--worktree DIR` switches a clean checkout to a new branch `relay-resume-<key>` with the session's commits and uncommitted changes, and refuses a checkout with local changes or untracked files. Export links in the transcript are redacted like other secrets. `relay.py restore` takes `--worktree` too, and `--identity` only for age-encrypted sessions.
+
 ## 0.6.0 — 2026-12-14
 
 - **Shared memory hook** (`hooks/shared_memory.py`). At SessionStart it injects the preferences, stack and global lessons from a self-hosted shared-memory server, within 1.5 s, with a dated local cache when the server does not answer. `lessons.py add --global` also queues the lesson for the server. Off until `shared_memory.py setup` runs on the device.
