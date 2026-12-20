@@ -2,16 +2,20 @@
 """Relay capture: saves the session to the owner's Vault so another account can continue from it.
 
     relay.py hook                           hook entry (PostToolUse, Stop, StopFailure, PreCompact, SessionEnd); prints nothing
-    relay.py setup --recipient age1...      store the age public key(s) the Vault copies are encrypted to
+    relay.py setup --recipient age1...      optional: encrypt on this device with age before upload (end to end)
     relay.py status                         show whether capture is on, queued items and the last error
     relay.py flush                          send everything queued now
-    relay.py restore KEY --identity FILE --into DIR [--clone REPO]
-                                            download a session, decrypt it and rebuild transcript, files and artifacts
+    relay.py restore KEY (--into DIR | --worktree DIR) [--identity FILE] [--clone REPO]
+                                            download a session and rebuild transcript, files and artifacts
+    relay.py import FILE (--into DIR | --worktree DIR) [--identity FILE] [--clone REPO]
+                                            the same from the tar that the relay_resume tool's link downloads
     relay.py forget                         remove the relay settings, state and outbox from this machine
 
 Server URL and token come from the shared-memory setup (shared_memory.py setup); the token needs relay:write
-(and relay:read to restore). Everything leaves the machine age-encrypted. Transcript and artifacts are scanned and
-known secret shapes redacted first; snapshot files are not scanned, they are kept out by name (.env, keys, .relayignore).
+(and relay:read to restore). With no recipients the server encrypts what it stores with its own vault key; with
+recipients the device encrypts with age and only the owner's identity file can read it. Transcript and artifacts are
+scanned and known secret shapes redacted first; snapshot files are not scanned, they are kept out by name (.env, keys,
+.relayignore).
 """
 import argparse
 import base64
@@ -85,6 +89,7 @@ SECRET_PATTERNS = [
     ("slack", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("shared_memory", re.compile(r"\bsmk_[A-Za-z0-9_-]{40,}")),
+    ("relay_link", re.compile(r"(?<=Token\\\":\\\")[A-Za-z0-9_-]{43}|(?<=Token\":\")[A-Za-z0-9_-]{43}")),
     ("npm", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
@@ -143,7 +148,7 @@ def enabled(root=None):
             pass
     elif os.environ.get("SABRY_KIT_RELAY", "").strip().lower() in ("0", "false", "no", "off"):
         return False
-    return bool(recipients()) and sm.settings()[0] is not None
+    return sm.settings()[0] is not None
 
 
 def set_status(**fields):
@@ -363,7 +368,7 @@ def commit_item(key, state, stem, item, cipher, apply):
 
 
 def queue_blob(key, state, kind, plain, meta, recips, apply=None):
-    cipher = encrypt(plain, recips)
+    cipher = encrypt(plain, recips) if recips else plain
     if len(cipher) > MAX_BLOB:
         raise ValueError(f"{kind} is {len(cipher)} bytes after encryption, over the {MAX_BLOB} cap")
     seq = next_seq(state, kind)
@@ -618,7 +623,7 @@ def capture(payload):
     root = sm.kit_config.project_root(cwd) if sm.kit_config else None
     if not enabled(root):
         return None
-    if not age_binary():
+    if recipients() and not age_binary():
         set_status(last_error="age is not installed, nothing was captured (install age; the backlog is kept)",
                    last_error_at=now_iso())
         return key
@@ -943,8 +948,10 @@ def cmd_status(_args):
     data = sm.read_json(status_path(), {})
     counts = queued_counts()
     print(f"server:      {url or 'not set up (shared_memory.py setup)'}")
-    print(f"recipients:  {len(recipients())}")
-    print(f"age:         {'found' if age_binary() else 'missing'}")
+    recips = recipients()
+    print(f"encryption:  {f'device (age, {len(recips)} recipient(s))' if recips else 'server vault'}")
+    if recips:
+        print(f"age:         {'found' if age_binary() else 'missing'}")
     print(f"enabled:     {'yes' if enabled() else 'no'}")
     print(f"queued:      {counts.get('outbox', 0)} item(s), failed {counts.get('failed', 0)}")
     for field in ("last_capture_at", "last_session", "last_send_at", "last_sent", "last_send_error",
@@ -979,30 +986,26 @@ def safe_extract(data, dest):
                 out.write(src.read())
 
 
-def cmd_restore(args):
-    url, token = sm.settings()
-    if not url:
-        print("relay: shared-memory is not set up", file=sys.stderr)
-        return 2
-    if not SESSION_KEY.match(args.key):
-        print("relay: that is not a session key", file=sys.stderr)
-        return 2
-    quoted = urllib.parse.quote(args.key, safe="")
-    code, raw, _ = request(url, token, "GET", f"/api/v1/relay/sessions/{quoted}", timeout=30)
-    if code != 200:
-        print(f"relay: could not read the session (HTTP {code} {error_of(raw)})", file=sys.stderr)
-        return 1
-    session = json.loads(raw.decode("utf-8"))["Session"]
-    out = os.path.abspath(args.into)
+def open_blob(blob, data, identity):
+    if hashlib.sha256(data).hexdigest() != blob["Sha256"]:
+        raise RuntimeError(f"{blob['Kind']} {blob['Seq']}: checksum differs")
+    if blob.get("Encryption", "Age") == "Server":
+        return data
+    if not identity:
+        raise RuntimeError(f"{blob['Kind']} {blob['Seq']} was encrypted on a device; pass --identity FILE")
+    return decrypt(data, identity)
+
+
+def worktree_is_clean(tree_dir):
+    code, out, _ = git(["status", "--porcelain", "--untracked-files=normal"], tree_dir)
+    return code == 0 and not out
+
+
+def rebuild(session, fetch, args):
+    key = session.get("Key") or args.key
+    worktree = os.path.abspath(args.worktree) if args.worktree else None
+    out = os.path.abspath(args.into) if args.into else os.path.join(tempfile.gettempdir(), f"relay-{key}")
     os.makedirs(out, exist_ok=True)
-
-    def fetch(blob):
-        code, data, headers = request(url, token, "GET", f"/api/v1/relay/sessions/{quoted}/blobs/{blob['Kind']}/{blob['Seq']}",
-                                      timeout=120)
-        if code != 200 or hashlib.sha256(data).hexdigest() != blob["Sha256"]:
-            raise RuntimeError(f"{blob['Kind']} {blob['Seq']}: download failed or checksum differs")
-        return decrypt(data, args.identity)
-
     blobs = session["Blobs"]
     transcript = [b for b in blobs if b["Kind"] == "Transcript"]
     expected, gaps, overlaps = 0, [], []
@@ -1016,9 +1019,16 @@ def cmd_restore(args):
             expected = max(expected, blob["EndOffset"])
 
     snapshots = [b for b in blobs if b["Kind"] == "Snapshot"]
-    tree_dir = os.path.join(out, "worktree")
+    tree_dir = worktree or os.path.join(out, "worktree")
     if snapshots:
-        if args.clone:
+        if worktree:
+            if not os.path.isdir(os.path.join(worktree, ".git")) and git(["rev-parse", "--git-dir"], worktree)[0] != 0:
+                print("relay: --worktree is not a git checkout", file=sys.stderr)
+                return 1
+            if not worktree_is_clean(worktree):
+                print("relay: the checkout has uncommitted or untracked files; commit, stash or move them first", file=sys.stderr)
+                return 1
+        elif args.clone:
             if git(["clone", "--quiet", args.clone, tree_dir], out, timeout=600)[0] != 0:
                 print("relay: git clone failed", file=sys.stderr)
                 return 1
@@ -1030,7 +1040,7 @@ def cmd_restore(args):
                 path = os.path.join(tmp, f"{blob['Seq']}.bundle")
                 with open(path, "wb") as fh:
                     fh.write(fetch(blob))
-                code, _, err = git(["fetch", "--quiet", path, f"refs/relay/{args.key}:refs/relay-restore/{blob['Seq']}"],
+                code, _, err = git(["fetch", "--quiet", path, f"refs/relay/{key}:refs/relay-restore/{blob['Seq']}"],
                                    tree_dir, timeout=600)
                 if code != 0:
                     print(f"relay: snapshot {blob['Seq']} needs commits this clone lacks: {err.strip()[:300]}",
@@ -1038,7 +1048,10 @@ def cmd_restore(args):
                     return 1
         last = snapshots[-1]["GitCommit"]
         _, parent, _ = git(["rev-parse", "-q", "--verify", f"{last}^"], tree_dir)
-        branch = (session.get("Branch") or "relay-restore").replace(" ", "-")
+        if worktree:
+            branch = f"relay-resume-{key[:12]}"
+        else:
+            branch = (session.get("Branch") or "relay-restore").replace(" ", "-")
         start = parent if parent and GIT_SHA.match(parent) else last
         git(["checkout", "--quiet", "--force", "-B", branch, start], tree_dir)
         code, _, err = git(["read-tree", "-u", "--reset", last], tree_dir)
@@ -1063,13 +1076,86 @@ def cmd_restore(args):
         json.dump(session.get("Checkpoints", []), fh, ensure_ascii=False, indent=2)
     print(f"relay: restored {len(transcript)} transcript chunk(s), {len(snapshots)} snapshot(s), "
           f"{len(artifacts)} artifact(s) into {out}"
+          + (f"; files laid out in {tree_dir} on branch {branch}" if snapshots else "")
           + (f"; transcript bytes missing at {', '.join(gaps)} (purged or never sent)" if gaps else "")
           + (f"; transcript chunks {', '.join(overlaps)} repeat earlier bytes" if overlaps else ""))
     return 0
 
 
+def needs_target(args):
+    if not args.into and not args.worktree:
+        print("relay: pass --into DIR or --worktree DIR", file=sys.stderr)
+        return True
+    return False
+
+
+def cmd_restore(args):
+    url, token = sm.settings()
+    if not url:
+        print("relay: shared-memory is not set up", file=sys.stderr)
+        return 2
+    if not SESSION_KEY.match(args.key) or needs_target(args):
+        if not SESSION_KEY.match(args.key):
+            print("relay: that is not a session key", file=sys.stderr)
+        return 2
+    quoted = urllib.parse.quote(args.key, safe="")
+    code, raw, _ = request(url, token, "GET", f"/api/v1/relay/sessions/{quoted}", timeout=30)
+    if code != 200:
+        print(f"relay: could not read the session (HTTP {code} {error_of(raw)})", file=sys.stderr)
+        return 1
+    session = json.loads(raw.decode("utf-8"))["Session"]
+    session.setdefault("Key", args.key)
+
+    def fetch(blob):
+        code, data, _ = request(url, token, "GET", f"/api/v1/relay/sessions/{quoted}/blobs/{blob['Kind']}/{blob['Seq']}",
+                                timeout=120)
+        if code != 200:
+            raise RuntimeError(f"{blob['Kind']} {blob['Seq']}: download failed (HTTP {code})")
+        return open_blob(blob, data, args.identity)
+
+    return rebuild(session, fetch, args)
+
+
+def cmd_import(args):
+    if needs_target(args):
+        return 2
+    try:
+        tar = tarfile.open(args.file, mode="r:")
+    except (OSError, tarfile.TarError) as error:
+        print(f"relay: could not open {args.file}: {error}", file=sys.stderr)
+        return 1
+    with tar:
+        try:
+            manifest = json.load(tar.extractfile("manifest.json"))
+        except (KeyError, ValueError, TypeError):
+            print("relay: the file has no valid manifest.json; download it again", file=sys.stderr)
+            return 1
+        session = dict(manifest.get("Session") or {})
+        key = session.get("Key")
+        if not isinstance(key, str) or not SESSION_KEY.match(key):
+            print("relay: the manifest has no valid session key", file=sys.stderr)
+            return 1
+        session["Blobs"] = manifest.get("Blobs") or []
+        session["Checkpoints"] = manifest.get("Checkpoints") or []
+        args.key = key
+
+        def fetch(blob):
+            try:
+                member = tar.getmember(str(blob.get("File")))
+            except KeyError:
+                raise RuntimeError(f"{blob.get('File')} is missing from the download")
+            if not member.isfile():
+                raise RuntimeError(f"{blob['File']} is not a file")
+            return open_blob(blob, tar.extractfile(member).read(), args.identity)
+
+        return rebuild(session, fetch, args)
+
+
 def main():
-    argv = sys.argv[1:]
+    return main_with(sys.argv[1:])
+
+
+def main_with(argv):
     if argv and argv[0] == "hook":
         hook_main()
         return 0
@@ -1082,12 +1168,19 @@ def main():
     sub.add_parser("forget")
     restore = sub.add_parser("restore")
     restore.add_argument("key")
-    restore.add_argument("--identity", required=True)
-    restore.add_argument("--into", required=True)
+    restore.add_argument("--identity")
+    restore.add_argument("--into")
+    restore.add_argument("--worktree")
     restore.add_argument("--clone")
+    imported = sub.add_parser("import")
+    imported.add_argument("file")
+    imported.add_argument("--identity")
+    imported.add_argument("--into")
+    imported.add_argument("--worktree")
+    imported.add_argument("--clone")
     args = parser.parse_args(argv)
     handlers = {"setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget,
-                "restore": cmd_restore}
+                "restore": cmd_restore, "import": cmd_import}
     if args.cmd in handlers:
         try:
             return handlers[args.cmd](args)

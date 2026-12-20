@@ -27,23 +27,15 @@ What it saves:
 - On Stop, StopFailure, PreCompact and SessionEnd: the same, plus the auto memory, the last message and a checkpoint. StopFailure (a rate limit, for example) marks the checkpoint as interrupted with the error type.
 - Never leaves the device: `.env*`, keys (`*.pem`, `*.key`, `id_rsa*` …), `*.tfvars`, `.npmrc`, `.git-credentials`, `credentials.json`, untracked files over 20 MB and anything in `.relayignore` (gitignore syntax, no `!` lines), staged or not.
 - Secrets in the transcript (Anthropic, OpenAI, GitHub, AWS, Stripe, Slack, Google, JWT, Bearer, URL passwords, random-looking `*_KEY=` / `*_TOKEN=` / `PASSWORD=` values) become `[REDACTED:<kind>:<hash>]` before encryption.
-- Everything is encrypted with age on the device; the server stores ciphertext only. A server that is down leaves items in `~/.agents/relay/sessions/<id>/outbox` until the next hook or `relay.py flush`.
+- Encryption: by default the server encrypts each blob with its own key (AES-256-GCM, a key file outside its database and backups), so devices need no keys. With `SABRY_KIT_RELAY_RECIPIENTS` set (or `relay.py setup --recipient age1...`), the device encrypts with age instead and the server stores ciphertext only; the connector's `relay_resume` cannot read those sessions.
+- A server that is down leaves items in `~/.agents/relay/sessions/<id>/outbox` until the next hook or `relay.py flush`.
 
-Per device, once (needs `age`; the token needs `relay:write` and `relay:read`):
+Per device, once: Relay is on as soon as the shared-memory server is configured (`shared_memory.py setup`, or `SABRY_KIT_SHARED_MEMORY_URL` and `SABRY_KIT_SHARED_MEMORY_TOKEN`) and the token has `relay:write`. `python3 hooks/relay.py status` shows the server and the encryption mode. Cloud sessions: set those two variables in the environment and allow the server's domain; nothing to install. Off: `SABRY_KIT_RELAY=0` or `relay: false`. `relay.py forget` clears the device; the server keeps its copy.
 
-```bash
-age-keygen -o ~/.agents/relay-identity.txt
-age-keygen -y ~/.agents/relay-identity.txt
-python3 hooks/relay.py setup --recipient age1...
-python3 hooks/relay.py status
-```
-
-Use one age key on every device and keep the private file somewhere safe: without it the Vault cannot be decrypted. Cloud sessions: set `SABRY_KIT_SHARED_MEMORY_URL`, `SABRY_KIT_SHARED_MEMORY_TOKEN` and `SABRY_KIT_RELAY_RECIPIENTS`, install `age` in the setup script and allow the server's domain. Off: `SABRY_KIT_RELAY=0` or `relay: false`. `relay.py forget` clears the device; the server keeps its copy.
-
-Restore on another account:
+Continue on another account: ask the Claude there to continue the last session. The shared-memory connector's `relay_resume` returns the last checkpoint, the last message, the end of the conversation and the code state, plus two commands that download the session (a link valid for 15 minutes and 3 uses) and lay it out:
 
 ```bash
-python3 hooks/relay.py restore <session-id> --identity ~/.agents/relay-identity.txt --into ./resume --clone <repo url>
+python3 hooks/relay.py import /tmp/relay-<key>.tar --worktree "$(git rev-parse --show-toplevel)"
 ```
 
-`./resume/worktree` is the repo on the same branch with the uncommitted changes showing in `git status`; `transcript.jsonl`, `artifacts/` and `checkpoints.json` sit next to it. The session id is the transcript file name under `~/.claude/projects/`; a command that lists sessions comes in the next phase.
+`--worktree` switches that checkout to a new branch `relay-resume-<key>` that holds the session's commits, with its uncommitted changes showing in `git status`; it refuses to run when the checkout has uncommitted changes of its own, so nothing local is lost. The transcript, `artifacts/` and `checkpoints.json` go to the system temp folder (`relay-<key>`), or to `--into DIR`. With a token that has `relay:read`, `relay.py restore <session-id> --into ./resume --clone <repo url>` does the same straight from the server. Sessions encrypted with age need `--identity <age key file>` in both commands.
