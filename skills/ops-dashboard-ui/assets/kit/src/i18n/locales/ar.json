@@ -1,0 +1,212 @@
+{
+  "common": {
+    "back": "رجوع",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "language": "اللغة",
+    "pageError": "تعذّر عرض هذه الصفحة.",
+    "requestFailed": "تعذّر تنفيذ الطلب.",
+    "scrollLeft": "مرّر لليسار",
+    "scrollRight": "مرّر لليمين",
+    "serverUnavailable": "تعذّر الاتصال بالخادم. تحقّق من الاتصال ثم أعد المحاولة.",
+    "submit": "إرسال",
+    "tryAgain": "إعادة المحاولة",
+    "refresh": "تحديث",
+    "save": "حفظ",
+    "delete": "حذف",
+    "edit": "تعديل",
+    "actions": "إجراءات"
+  },
+  "dataTable": {
+    "noData": "لا توجد بيانات.",
+    "selectAll": "تحديد كل صفوف الصفحة",
+    "selectRow": "تحديد الصف"
+  },
+  "errors": {
+    "generic": "حدث خطأ ما."
+  },
+  "filters": {
+    "active": "الفلاتر النشطة",
+    "clearAll": "مسح الكل",
+    "dateRange": "نطاق التاريخ",
+    "from": "من",
+    "more": "المزيد",
+    "remove": "إزالة الفلتر: {{filter}}",
+    "to": "إلى"
+  },
+  "login": {
+    "hidePassword": "إخفاء كلمة المرور",
+    "showPassword": "إظهار كلمة المرور"
+  },
+  "nav": {
+    "closeSidebar": "إغلاق القائمة الجانبية",
+    "dashboardSidebar": "الشريط الجانبي للوحة التحكم",
+    "logout": "تسجيل الخروج",
+    "mainNavigation": "التنقل الرئيسي",
+    "openMenu": "فتح القائمة",
+    "profile": "الملف الشخصي"
+  },
+  "ops": {
+    "call": "اتصال",
+    "whatsapp": "واتساب"
+  },
+  "pagination": {
+    "loadingState": "الصفحة {{page}}…",
+    "next": "التالي",
+    "noRowsThisPage": "لا توجد عناصر في هذه الصفحة.",
+    "pageOf": "الصفحة {{page}} / {{totalPages}}",
+    "pageOnly": "الصفحة {{page}}",
+    "pageSize": "حجم الصفحة",
+    "previous": "السابق",
+    "range": "عرض {{from}}–{{to}} من {{total}}",
+    "resultCount_one": "نتيجة واحدة",
+    "resultCount_other": "{{count}} نتيجة",
+    "resultCount_zero": "لا توجد نتائج",
+    "resultCount_two": "نتيجتان",
+    "resultCount_few": "{{count}} نتائج",
+    "resultCount_many": "{{count}} نتيجة"
+  },
+  "requestId": {
+    "copy": "انقر لنسخ معرّف الطلب",
+    "label": "معرّف الطلب:"
+  },
+  "theme": {
+    "dark": "داكن",
+    "light": "فاتح",
+    "switchToDark": "التبديل إلى الوضع الداكن",
+    "switchToLight": "التبديل إلى الوضع الفاتح"
+  },
+  "bulk": {
+    "toolbar": "إجراءات جماعية",
+    "selected_zero": "لم يتم تحديد شيء",
+    "selected_one": "تم تحديد عنصر واحد",
+    "selected_two": "تم تحديد عنصرين",
+    "selected_few": "تم تحديد {{formatted}} عناصر",
+    "selected_many": "تم تحديد {{formatted}} عنصرًا",
+    "selected_other": "تم تحديد {{formatted}} عنصر",
+    "selectAll": "تحديد الكل ({{total}})",
+    "clear": "إلغاء التحديد",
+    "done": "تم تحديث {{count}}",
+    "partial": "تم تحديث {{ok}} وفشل {{failed}}"
+  },
+  "app": {
+    "brandTitle": "لوحة التشغيل",
+    "brandSubtitle": "لوحة التحكم",
+    "sectionWork": "العمل",
+    "sectionSystem": "النظام",
+    "settings": "الإعدادات"
+  },
+  "records": {
+    "title": "السجلات",
+    "description": "كل السجلات ومسؤوليها وحالتها",
+    "create": "سجل جديد",
+    "kpis": "قيم السجلات",
+    "filters": "فلاتر السجلات",
+    "search": "ابحث بالاسم أو الهاتف",
+    "allOwners": "كل المسؤولين",
+    "found_zero": "لا توجد سجلات",
+    "found_one": "سجل واحد",
+    "found_two": "سجلان",
+    "found_few": "{{formatted}} سجلات",
+    "found_many": "{{formatted}} سجلًا",
+    "found_other": "{{formatted}} سجل",
+    "saved": "تم حفظ السجل",
+    "editTitle": "تعديل السجل",
+    "status": {
+      "all": "الكل",
+      "new": "جديد",
+      "active": "نشط",
+      "done": "منتهي",
+      "blocked": "متوقف"
+    },
+    "table": {
+      "name": "الاسم",
+      "phone": "الهاتف",
+      "owner": "المسؤول",
+      "status": "الحالة",
+      "amount": "المبلغ",
+      "created": "تاريخ الإنشاء"
+    },
+    "actions": {
+      "view": "عرض التفاصيل",
+      "markDone": "تعليم كمنتهي"
+    },
+    "timeline": {
+      "created": "تم الإنشاء",
+      "assigned": "تم الإسناد إلى {{owner}}"
+    },
+    "errors": {
+      "nameRequired": "الاسم مطلوب."
+    },
+    "confirmDelete": {
+      "title_zero": "حذف السجلات؟",
+      "title_one": "حذف هذا السجل؟",
+      "title_two": "حذف السجلين؟",
+      "title_few": "حذف {{count}} سجلات؟",
+      "title_many": "حذف {{count}} سجلًا؟",
+      "title_other": "حذف {{count}} سجل؟",
+      "description": "لا يمكن التراجع عن هذا الإجراء."
+    },
+    "kpi": {
+      "openAmount": "قيمة المفتوح",
+      "blockedAmount": "قيمة المتوقف",
+      "oldestNew": "أقدم جديد",
+      "days_zero": "اليوم",
+      "days_one": "يوم واحد",
+      "days_two": "يومان",
+      "days_few": "{{formatted}} أيام",
+      "days_many": "{{formatted}} يومًا",
+      "days_other": "{{formatted}} يوم"
+    }
+  },
+  "overview": {
+    "title": "نظرة عامة",
+    "description": "المطلوب منك اليوم وأداء الشهر",
+    "asOf": "حتى {{date}}",
+    "vsLastMonth": "عن الشهر الماضي",
+    "viewAll": "عرض الكل",
+    "needs": {
+      "title": "يحتاج إجراء",
+      "new": "جديد لم يُستلم",
+      "blocked": "متوقف",
+      "stale": "نشط منذ أكثر من 60 يومًا",
+      "blockedAmount": "قيمة معلّقة",
+      "oldest": "الأقدم منذ {{age}}",
+      "share": "{{share}} من الإجمالي",
+      "ofActive": "من {{formatted}} نشط",
+      "perRecord": "بمتوسط {{amount}} للسجل"
+    },
+    "month": {
+      "title": "هذا الشهر",
+      "created": "تم إنشاؤه",
+      "closed": "تم إغلاقه",
+      "openAmount": "قيمة المفتوح",
+      "avgAmount": "متوسط القيمة",
+      "avgOpenAge": "متوسط عمر المفتوح",
+      "closedAmount": "قيمة المُغلق",
+      "closedHint": "أُغلقت هذا الشهر",
+      "openHint": "على {{formatted}} مفتوح",
+      "avgHint": "للسجل، كل الفترة",
+      "ageHint": "من تاريخ الإنشاء"
+    },
+    "charts": {
+      "created": "المُنشأ أسبوعيًا",
+      "createdSeries": "المُنشأ",
+      "amount": "القيمة أسبوعيًا",
+      "amountSeries": "القيمة",
+      "byOwner": "القيمة حسب المسؤول"
+    },
+    "recent": {
+      "title": "أحدث السجلات"
+    },
+    "owners": {
+      "title": "المفتوح حسب المسؤول",
+      "open_zero": "لا يوجد مفتوح",
+      "open_one": "مفتوح واحد",
+      "open_two": "مفتوحان",
+      "open_few": "{{formatted}} مفتوحة",
+      "open_many": "{{formatted}} مفتوحًا",
+      "open_other": "{{formatted}} مفتوح"
+    }
+  }
+}

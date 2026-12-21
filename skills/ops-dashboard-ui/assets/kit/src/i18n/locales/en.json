@@ -1,0 +1,192 @@
+{
+  "common": {
+    "back": "Back",
+    "cancel": "Cancel",
+    "close": "Close",
+    "language": "Language",
+    "pageError": "This page could not be displayed.",
+    "requestFailed": "The request failed.",
+    "scrollLeft": "Scroll left",
+    "scrollRight": "Scroll right",
+    "serverUnavailable": "Could not reach the server. Check your connection and try again.",
+    "submit": "Submit",
+    "tryAgain": "Try again",
+    "refresh": "Refresh",
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit",
+    "actions": "Actions"
+  },
+  "dataTable": {
+    "noData": "No data found.",
+    "selectAll": "Select all rows on this page",
+    "selectRow": "Select row"
+  },
+  "errors": {
+    "generic": "Something went wrong."
+  },
+  "filters": {
+    "active": "Active filters",
+    "clearAll": "Clear all",
+    "dateRange": "Date range",
+    "from": "From",
+    "more": "More",
+    "remove": "Remove filter: {{filter}}",
+    "to": "To"
+  },
+  "login": {
+    "hidePassword": "Hide password",
+    "showPassword": "Show password"
+  },
+  "nav": {
+    "closeSidebar": "Close sidebar",
+    "dashboardSidebar": "Dashboard sidebar",
+    "logout": "Log out",
+    "mainNavigation": "Main navigation",
+    "openMenu": "Open menu",
+    "profile": "Profile"
+  },
+  "ops": {
+    "call": "Call",
+    "whatsapp": "WhatsApp"
+  },
+  "pagination": {
+    "loadingState": "Page {{page}}…",
+    "next": "Next",
+    "noRowsThisPage": "Nothing on this page.",
+    "pageOf": "Page {{page}} / {{totalPages}}",
+    "pageOnly": "Page {{page}}",
+    "pageSize": "Page size",
+    "previous": "Previous",
+    "range": "Showing {{from}}–{{to}} of {{total}}",
+    "resultCount_one": "{{count}} result",
+    "resultCount_other": "{{count}} results",
+    "resultCount_zero": "{{count}} results",
+    "resultCount_two": "{{count}} results",
+    "resultCount_few": "{{count}} results",
+    "resultCount_many": "{{count}} results"
+  },
+  "requestId": {
+    "copy": "Click to copy the request ID",
+    "label": "Request ID:"
+  },
+  "theme": {
+    "dark": "Dark",
+    "light": "Light",
+    "switchToDark": "Switch to dark mode",
+    "switchToLight": "Switch to light mode"
+  },
+  "bulk": {
+    "toolbar": "Bulk actions",
+    "selected_one": "{{formatted}} selected",
+    "selected_other": "{{formatted}} selected",
+    "selectAll": "Select all {{total}}",
+    "clear": "Clear selection",
+    "done": "{{count}} updated",
+    "partial": "{{ok}} updated, {{failed}} failed"
+  },
+  "app": {
+    "brandTitle": "Ops Dashboard",
+    "brandSubtitle": "Control panel",
+    "sectionWork": "Work",
+    "sectionSystem": "System",
+    "settings": "Settings"
+  },
+  "records": {
+    "title": "Records",
+    "description": "Every record, its owner and its state",
+    "create": "New record",
+    "kpis": "Record value",
+    "filters": "Record filters",
+    "search": "Search name or phone",
+    "allOwners": "All owners",
+    "found_one": "{{formatted}} record",
+    "found_other": "{{formatted}} records",
+    "saved": "Record saved",
+    "editTitle": "Edit record",
+    "status": {
+      "all": "All",
+      "new": "New",
+      "active": "Active",
+      "done": "Done",
+      "blocked": "Blocked"
+    },
+    "table": {
+      "name": "Name",
+      "phone": "Phone",
+      "owner": "Owner",
+      "status": "Status",
+      "amount": "Amount",
+      "created": "Created"
+    },
+    "actions": {
+      "view": "View details",
+      "markDone": "Mark done"
+    },
+    "timeline": {
+      "created": "Created",
+      "assigned": "Assigned to {{owner}}"
+    },
+    "errors": {
+      "nameRequired": "Name is required."
+    },
+    "confirmDelete": {
+      "title_one": "Delete this record?",
+      "title_other": "Delete {{count}} records?",
+      "description": "This can't be undone."
+    },
+    "kpi": {
+      "openAmount": "Open value",
+      "blockedAmount": "Blocked value",
+      "oldestNew": "Oldest new",
+      "days_one": "{{formatted}} day",
+      "days_other": "{{formatted}} days"
+    }
+  },
+  "overview": {
+    "title": "Overview",
+    "description": "What needs you today and how the month is going",
+    "asOf": "As of {{date}}",
+    "vsLastMonth": "vs last month",
+    "viewAll": "View all",
+    "needs": {
+      "title": "Needs action",
+      "new": "New, not picked up",
+      "blocked": "Blocked",
+      "stale": "Active over 60 days",
+      "blockedAmount": "Value on hold",
+      "oldest": "oldest {{age}}",
+      "share": "{{share}} of all",
+      "ofActive": "of {{formatted}} active",
+      "perRecord": "{{amount}} each on average"
+    },
+    "month": {
+      "title": "This month",
+      "created": "Created",
+      "closed": "Closed",
+      "openAmount": "Open value",
+      "avgAmount": "Average value",
+      "avgOpenAge": "Average open age",
+      "closedAmount": "Closed value",
+      "closedHint": "done this month",
+      "openHint": "across {{formatted}} open",
+      "avgHint": "per record, all time",
+      "ageHint": "since created"
+    },
+    "charts": {
+      "created": "Created per week",
+      "createdSeries": "Created",
+      "amount": "Value per week",
+      "amountSeries": "Value",
+      "byOwner": "Value by owner"
+    },
+    "recent": {
+      "title": "Latest records"
+    },
+    "owners": {
+      "title": "Open by owner",
+      "open_one": "{{formatted}} open",
+      "open_other": "{{formatted}} open"
+    }
+  }
+}

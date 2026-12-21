@@ -10,7 +10,7 @@ A screen looks designed when one colour carries most of it, a second gives it st
 ## When to skip
 
 - The project already has colour tokens, a design system or a client brand guide. Use those. If the owner asks to check them, run step 4 on their colours and report. Do not replace them.
-- The owner or project names a house system (`aurora-dark-ui`): that skill owns the colours.
+- The owner or project names a house system (`aurora-dark-ui`): that skill owns the colours. `ops-dashboard-ui` is the exception: it ships no colours and calls this skill to fill its 13 slots.
 - Charts and data series: categorical palettes are a different problem (the `dataviz` skill when present).
 
 ## The rule, mapped to UI roles

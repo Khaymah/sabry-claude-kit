@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3 — 2026-12-21
+
+- **`ops-dashboard-ui` skill.** A working kit for dense, bilingual (Arabic RTL + English) admin dashboards: `assets/kit/` is a Vite app (React 19, Tailwind v4, shadcn on base-ui) that passes `tsc -b`, `eslint` and `vite build`. It ships the sidebar shell, portal page header, filter bar, data table with sort, row selection and bulk actions, row action menus, pagination, stacked side sheets, confirm dialogs and skeleton-first loading, plus two reference pages: a list (`pages/records/`) and an overview with no dead space (`pages/overview/`). Colours are left out on purpose: `color-palette` picks them and they go into 13 slots split 60/30/10; `scripts/ratio.mjs` renders a page and measures the split. Rules include one value per screen and boxes that hug their content. Wired into the UI/UX role and the ui-ux agent; trigger eval `ops-dashboard-ui-fires`.
+
 ## 0.6.2 — 2026-12-20
 
 - **`relay.py login`** (and `shared_memory.py login`). Signs the device in through the browser: the kit starts a device login on the server, the owner types the terminal's code on the dashboard's approve page, and the kit stores the token it gets. No copying tokens by hand. Needs the server's device login (shared-memory PR 2). `setup` with a pasted token still works.
