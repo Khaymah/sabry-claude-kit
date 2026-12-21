@@ -1,0 +1,113 @@
+export type RecordStatus = 'new' | 'active' | 'done' | 'blocked';
+
+export interface RecordRow {
+  id: string;
+  name: string;
+  phone: string;
+  owner: string;
+  status: RecordStatus;
+  amount: number;
+  createdAt: string;
+}
+
+export interface ListQuery {
+  page: number;
+  limit: number;
+  sortKey: keyof RecordRow;
+  sortDir: 'ASC' | 'DESC';
+  search: string;
+  status: RecordStatus | 'all';
+  owner: string;
+  from: string;
+  to: string;
+}
+
+export interface ListResult {
+  rows: RecordRow[];
+  total: number;
+  counts: Record<RecordStatus | 'all', number>;
+  stats: { openAmount: number; blockedAmount: number; oldestNewDays: number | null };
+}
+
+const STATUSES: RecordStatus[] = ['new', 'active', 'done', 'blocked'];
+const OWNERS = ['Mona', 'Omar', 'Sara', 'Youssef'];
+
+const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
+  id: String(1000 + i),
+  name: `Record ${1000 + i}`,
+  phone: `+2010${String(10_000_000 + i * 7919).slice(0, 8)}`,
+  owner: OWNERS[i % OWNERS.length]!,
+  status: STATUSES[(i * 7 + Math.floor(i / 4)) % STATUSES.length]!,
+  amount: ((i * 1237) % 50_000) + 150,
+  createdAt: new Date(Date.UTC(2026, 0, 1) + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
+}));
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function listRecords(query: ListQuery): Promise<ListResult> {
+  await wait(450);
+  const needle = query.search.toLowerCase();
+  const base = db.filter(
+    (row) =>
+      (!needle || row.name.toLowerCase().includes(needle) || row.phone.includes(needle)) &&
+      (!query.owner || row.owner === query.owner) &&
+      (!query.from || row.createdAt >= query.from) &&
+      (!query.to || row.createdAt <= query.to),
+  );
+  const counts = { all: base.length, new: 0, active: 0, done: 0, blocked: 0 };
+  const stats = { openAmount: 0, blockedAmount: 0, oldestNewDays: null as number | null };
+  let oldestNew = '';
+  for (const row of base) {
+    counts[row.status] += 1;
+    if (row.status !== 'done') stats.openAmount += row.amount;
+    if (row.status === 'blocked') stats.blockedAmount += row.amount;
+    if (row.status === 'new' && (!oldestNew || row.createdAt < oldestNew)) oldestNew = row.createdAt;
+  }
+  if (oldestNew) stats.oldestNewDays = Math.max(0, Math.floor((Date.now() - Date.parse(oldestNew)) / 86_400_000));
+  const filtered = query.status === 'all' ? base : base.filter((row) => row.status === query.status);
+  const dir = query.sortDir === 'ASC' ? 1 : -1;
+  const sorted = [...filtered].sort((a, b) => (a[query.sortKey] > b[query.sortKey] ? dir : a[query.sortKey] < b[query.sortKey] ? -dir : 0));
+  const start = (query.page - 1) * query.limit;
+  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats };
+}
+
+export async function updateStatus(ids: string[], status: RecordStatus): Promise<{ ok: string[]; failed: string[] }> {
+  await wait(500);
+  const wanted = new Set(ids);
+  const ok: string[] = [];
+  for (const row of db) {
+    if (!wanted.has(row.id)) continue;
+    row.status = status;
+    ok.push(row.id);
+  }
+  const done = new Set(ok);
+  return { ok, failed: ids.filter((id) => !done.has(id)) };
+}
+
+export async function deleteRecords(ids: string[]): Promise<{ ok: string[]; failed: string[] }> {
+  await wait(500);
+  const wanted = new Set(ids);
+  const ok: string[] = [];
+  for (let i = db.length - 1; i >= 0; i -= 1) {
+    if (!wanted.has(db[i]!.id)) continue;
+    ok.push(db[i]!.id);
+    db.splice(i, 1);
+  }
+  const done = new Set(ok);
+  return { ok, failed: ids.filter((id) => !done.has(id)) };
+}
+
+export async function saveRecord(input: Pick<RecordRow, 'id' | 'name' | 'owner' | 'status'>): Promise<RecordRow> {
+  await wait(400);
+  const row = db.find((item) => item.id === input.id);
+  if (!row) throw new Error('Record not found');
+  Object.assign(row, input);
+  return { ...row };
+}
+
+export const RECORD_OWNERS = OWNERS;
+export const RECORD_STATUSES = STATUSES;
+
+export function recordsSnapshot(): readonly RecordRow[] {
+  return db;
+}
