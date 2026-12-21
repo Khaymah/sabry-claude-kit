@@ -161,7 +161,7 @@
   },
   "overview": {
     "title": "نظرة عامة",
-    "description": "المطلوب منك النهارده وأداء الشهر",
+    "description": "المطلوب منك اليوم وأداء الشهر",
     "asOf": "حتى {{date}}",
     "vsLastMonth": "عن الشهر الماضي",
     "viewAll": "عرض الكل",
@@ -184,7 +184,7 @@
       "avgAmount": "متوسط القيمة",
       "avgOpenAge": "متوسط عمر المفتوح",
       "closedAmount": "قيمة المُغلق",
-      "closedHint": "اتقفل الشهر ده",
+      "closedHint": "أُغلقت هذا الشهر",
       "openHint": "على {{formatted}} مفتوح",
       "avgHint": "للسجل، كل الفترة",
       "ageHint": "من تاريخ الإنشاء"

@@ -12,7 +12,7 @@ export default function OverviewCharts({ data }: { data: Overview }) {
   const { t, i18n } = useTranslation();
   const rtl = i18n.dir() === 'rtl';
   const compact = new Intl.NumberFormat(intlLocale(), { notation: 'compact' });
-  const y = { ...AXIS, orientation: rtl ? ('right' as const) : ('left' as const), width: rtl ? 56 : 40, tickFormatter: (v: number) => compact.format(v) };
+  const y = { ...AXIS, tick: { ...AXIS.tick, textAnchor: 'end' as const }, orientation: rtl ? ('right' as const) : ('left' as const), width: rtl ? 56 : 40, tickFormatter: (v: number) => compact.format(v) };
   const grid = <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />;
 
   return (
