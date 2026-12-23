@@ -92,16 +92,6 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
-def merge(base, patch):
-    out = dict(base)
-    for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = merge(out[k], v)
-        else:
-            out[k] = v
-    return out
-
-
 def context_path():
     return os.path.join(user_dir(), "profile.md")
 
@@ -290,7 +280,7 @@ def main():
         if not path:
             print("not inside a project", file=sys.stderr)
             return 2
-        data = merge(read_json(path), patch)
+        data = kit_config.merge(read_json(path), patch)
         if project:
             print("note: a project profile can set stack, language, verbosity and switches, and cannot "
                   "turn a protection off; other keys are ignored", file=sys.stderr)

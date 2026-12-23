@@ -6,8 +6,9 @@ skill and the doctor never disagree. Resolution, lowest to highest:
 
     DEFAULTS  <  owner profile  <  <project>/.agents/profile.json  <  SABRY_KIT_<KEY> env
 
-The owner profile is the newer of ~/.agents/profile.json and the `sabry-profile` skill
-synced from claude.ai (uploaded once, it reaches every cloud environment and machine),
+The owner profile is ~/.agents/profile.json and the `sabry-profile` skill synced from
+claude.ai (uploaded once, it reaches every cloud environment and machine), merged key by
+key with the newer one winning,
 falling back to the SABRY_KIT_PROFILE_JSON environment variable.
 
 `settings` holds the switches the hooks read. Everything else in a profile (name,
@@ -96,6 +97,16 @@ def _load(path):
         return {}
 
 
+def merge(base, patch):
+    out = dict(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
 PROFILE_ENV = "SABRY_KIT_PROFILE_JSON"
 
 
@@ -118,13 +129,16 @@ PROFILE_SKILL = "sabry-profile"
 def profile_skill_dir():
     """The owner's profile uploaded once to claude.ai as a skill: Claude Code syncs it into
     every cloud session and every machine signed in with that account, so it needs no
-    per-environment or per-machine setup. A hand-installed copy in ~/.claude/skills works too."""
+    per-environment or per-machine setup. claude.ai may deliver the upload wrapped in a plugin
+    of the same name instead. A hand-installed copy in ~/.claude/skills works too."""
     config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home(), ".claude")
     import glob
     hits = glob.glob(os.path.join(config, "skills", "synced", "*", PROFILE_SKILL, "profile.json"))
+    hits += glob.glob(os.path.join(config, "plugins", "synced", "*", PROFILE_SKILL, "skills", PROFILE_SKILL, "profile.json"))
     hits += glob.glob(os.path.join(config, "skills", PROFILE_SKILL, "profile.json"))
     hits = [h for h in hits if os.sep + ".trash" + os.sep not in h]
-    return os.path.dirname(max(hits, key=os.path.getmtime)) if hits else None
+    newest = lambda h: (str(_load(h).get("updated", "")), os.path.getmtime(h))
+    return os.path.dirname(max(hits, key=newest)) if hits else None
 
 
 def _skill_profile():
@@ -133,12 +147,14 @@ def _skill_profile():
 
 
 def user_level_profile():
-    """The owner's own profile: the newer (by its `updated` stamp) of the local file and
-    the synced profile skill, else the SABRY_KIT_PROFILE_JSON fallback."""
-    local, skill = _load(user_profile_path()), _skill_profile()
+    """The owner's own profile: the local file and the synced profile skill (else the
+    SABRY_KIT_PROFILE_JSON fallback), key by key with the newer (by its `updated` stamp)
+    winning, so a local file that holds only a few keys never hides the rest."""
+    local, skill = _load(user_profile_path()), _skill_profile() or _env_profile()
     if local and skill:
-        return skill if str(skill.get("updated", "")) > str(local.get("updated", "")) else local
-    return local or skill or _env_profile()
+        skill_wins = str(skill.get("updated", "")) > str(local.get("updated", ""))
+        return merge(local, skill) if skill_wins else merge(skill, local)
+    return local or skill
 
 
 PROTECTIONS = ("secret_scan", "install_git_hook", "commit_style", "git_identity", "git_signing",

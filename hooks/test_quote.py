@@ -133,6 +133,11 @@ class QuoteTest(unittest.TestCase):
         self.assertEqual(sorted(listed), ["demo", "other"])
         bad = self.run_cli("add-identity", '{"key":"Bad Key","name":"x"}')
         self.assertEqual(bad.returncode, 2)
+        plugin = os.path.join(self.home, ".claude", "plugins", "synced", "x", "sabry-profile", "skills", "sabry-profile", "quote")
+        os.makedirs(plugin)
+        with open(os.path.join(plugin, "identities.json"), "w", encoding="utf-8") as fh:
+            json.dump({"plugged": {"name": "Plugged Co", "signer": "X"}}, fh)
+        self.assertIn("plugged", json.loads(self.run_cli("identities").stdout))
         ok = self.run_cli("add-identity", '{"key":"me","name":"Me","signer":"Me"}')
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertTrue(ok.stdout.strip().startswith(os.path.join(self.home, ".agents", "quote")))

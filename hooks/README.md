@@ -50,7 +50,7 @@
 | `<project>/.agents/profile.json` | ضبط لمشروع واحد: `stack` · `language` · `verbosity` و`settings` بس | بيتدمج فوق العام، ومايقدرش يقفل حماية ولا يضيف نص حر (الملف بييجي مع الـ repo) |
 
 - **الترتيب:** `DEFAULTS` < profile المالك < `<project>/.agents/profile.json` < متغيرات `SABRY_KIT_<KEY>`.
-- **profile المالك:** الأحدث (بحقل `updated`) بين `~/.agents/profile.json` والـ skill `sabry-profile` المتزامنة من claude.ai (`kit_profile.py bundle` بيبنيها zip للرفع)، وإلا `SABRY_KIT_PROFILE_JSON` كاحتياطي.
+- **profile المالك:** `~/.agents/profile.json` والـ skill `sabry-profile` المتزامنة من claude.ai (نازلة كـ skill أو جوه plugin بنفس الاسم؛ `kit_profile.py bundle` بيبنيها zip للرفع)، بيتدمجوا حقل بحقل والأحدث (بحقل `updated`) بيكسب، وإلا `SABRY_KIT_PROFILE_JSON` كاحتياطي.
 - **لسه ما اتعملش؟** `inject-rules` بيحط سطر بيقترح `/sabry-kit:kit-setup` مكان الـ profile.
 - **قاعدة مقفولة = مش بتتحقن أصلاً** (توفير توكنز)، والـ hook بتاعها بيسكت.
 - **من الـ CLI:** `python3 hooks/kit_profile.py show | set '<json>' | set --project '<json>' | context '<md>' | render`.

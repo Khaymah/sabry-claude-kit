@@ -146,7 +146,7 @@ Details and switches: [hooks/README.md › storage](hooks/README.md#5-التخز
 |---|---|
 | `~/.agents/profile.json` | `kit-setup` answers and rule switches (`settings`) |
 | `~/.agents/profile.md` | Free-form personal context (goals, constraints, preferred hosting); read only for strategic decisions |
-| `sabry-profile` skill on claude.ai | Both of the above in one zip uploaded once: reaches every machine and cloud session. The newer of it and the local file wins |
+| `sabry-profile` skill on claude.ai | Both of the above in one zip uploaded once: reaches every machine and cloud session. Merged with the local file key by key, the newer wins |
 | `<project>/.agents/profile.json` | Tuning for one project: `stack`, `language`, `verbosity` and switches only. The file arrives with the repository, so it cannot turn a protection off (secret scan, commit rules, signing, comments) or write instructions in your name |
 
 - **Order:** kit defaults < `~/.agents/profile.json` < project profile < `SABRY_KIT_<KEY>` env vars (for example `SABRY_KIT_SOUNDS=0`).

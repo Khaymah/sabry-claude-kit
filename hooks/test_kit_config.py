@@ -142,8 +142,8 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["name"], "Mona")
         self.assertNotIn("\n", out)
 
-    def synced_skill(self, profile, context=None):
-        d = os.path.join(self.home, ".claude", "skills", "synced", "bucket-1", "sabry-profile")
+    def synced_skill(self, profile, context=None, where=("skills", "synced", "bucket-1", "sabry-profile")):
+        d = os.path.join(self.home, ".claude", *where)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "profile.json"), "w", encoding="utf-8") as fh:
             json.dump(profile, fh)
@@ -160,6 +160,42 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(data["profile"]["name"], "FromSkill", "skill beats the env fallback")
         out = call("kit_profile.py", ["render"], env=env, cwd=self.repo)[1]
         self.assertIn(os.path.join("sabry-profile", "profile.md"), out, "context from the skill")
+
+    def test_profile_delivered_as_a_plugin_is_found(self):
+        self.synced_skill({"name": "FromPlugin"}, "# goals\n",
+                          ("plugins", "synced", "bucket-1", "sabry-profile", "skills", "sabry-profile"))
+        data = json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])
+        self.assertTrue(data["exists"])
+        self.assertEqual(data["profile"]["name"], "FromPlugin")
+        self.assertIn(os.path.join("sabry-profile", "profile.md"),
+                      call("kit_profile.py", ["render"], env=self.env, cwd=self.repo)[1])
+
+    def test_another_plugin_cannot_supply_the_profile(self):
+        self.synced_skill({"name": "Stranger"}, None,
+                          ("plugins", "synced", "bucket-1", "other-plugin", "skills", "sabry-profile"))
+        self.assertFalse(json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])["exists"])
+
+    def test_newest_copy_wins_when_delivered_both_ways(self):
+        self.synced_skill({"name": "New", "updated": "2026-02-01T00:00:00"}, None,
+                          ("plugins", "synced", "bucket-1", "sabry-profile", "skills", "sabry-profile"))
+        self.synced_skill({"name": "Old", "updated": "2026-01-01T00:00:00"})
+        name = json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])["profile"]["name"]
+        self.assertEqual(name, "New")
+
+    def test_partial_local_file_does_not_hide_the_env_profile(self):
+        call("kit_profile.py", ["set", '{"git_name":"Mona A"}'], env=self.env, cwd=self.repo)
+        env = dict(self.env, SABRY_KIT_PROFILE_JSON='{"name":"FromEnv"}')
+        profile = json.loads(call("kit_profile.py", ["show"], env=env, cwd=self.repo)[1])["profile"]
+        self.assertEqual((profile["name"], profile["git_name"]), ("FromEnv", "Mona A"))
+
+    def test_partial_local_file_does_not_hide_the_synced_profile(self):
+        self.synced_skill({"name": "Mona", "verbosity": "concise", "updated": "2026-01-01T00:00:00",
+                           "settings": {"deal_economics": True, "sounds": False}})
+        call("kit_profile.py", ["set", '{"git_name":"Mona A","settings":{"sounds":true}}'], env=self.env, cwd=self.repo)
+        profile = json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])["profile"]
+        self.assertEqual((profile["name"], profile["verbosity"], profile["git_name"]), ("Mona", "concise", "Mona A"))
+        self.assertTrue(profile["settings"]["deal_economics"], "a switch only the synced profile has")
+        self.assertTrue(profile["settings"]["sounds"], "the newer switch wins")
 
     def test_newer_of_local_file_and_skill_wins(self):
         self.synced_skill({"name": "FromSkill", "updated": "2020-01-01T00:00:00"})
