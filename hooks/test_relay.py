@@ -454,7 +454,8 @@ class FakeServer:
                     key = json.loads(body.decode()).get("SessionId")
                     if owner.redeem_status != 200:
                         return self.answer(owner.redeem_status, {"Error": "not_found", "Message": "no claim"})
-                    return self.answer(200, {"Token": "smr_" + "B" * 43, "Key": key, "ExpiresAt": "2099-01-01T00:00:00.000Z"})
+                    return self.answer(200, {"Token": "smr_" + "B" * 43, "Key": key, "Account": "0123456789abcdef",
+                                             "ExpiresAt": "2099-01-01T00:00:00.000Z"})
                 if owner.upload_status != 201:
                     return self.answer(owner.upload_status, {"Error": "invalid_token", "Message": "expired"})
                 return self.answer(201, {"Status": "Created"})
@@ -526,6 +527,23 @@ class ConnectorClaim(Home):
             saved = json.load(open(relay.claim_path(self.key)))
             self.assertEqual(saved["url"], server.url)
             self.assertEqual(oct(os.stat(relay.claim_path(self.key)).st_mode & 0o777), "0o600")
+        finally:
+            server.close()
+
+    def test_a_claim_from_another_account_is_refused_when_one_is_pinned(self):
+        server = FakeServer()
+        try:
+            self.queue(server)
+            with mock.patch.object(relay.sm.kit_config, "user_level_profile",
+                                   return_value={"shared_memory_account": "ffffffffffffffff"}):
+                result = relay.send_all(5.0, first=self.key)
+            self.assertIn("not the pinned ffffffffffffffff", result["error"])
+            self.assertFalse(os.path.exists(relay.claim_path(self.key)))
+            self.assertEqual([p for p in server.paths() if p != "/relay/claims/redeem"], [])
+            with mock.patch.object(relay.sm.kit_config, "user_level_profile",
+                                   return_value={"shared_memory_account": "0123456789ABCDEF"}):
+                os.remove(relay.side_file(self.key, "claim-tried.json"))
+                self.assertIsNone(relay.send_all(5.0, first=self.key)["error"])
         finally:
             server.close()
 

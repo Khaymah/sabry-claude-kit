@@ -57,6 +57,7 @@ SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$")
 RECIPIENT = re.compile(r"^age1[0-9a-z]{58}$")
 CLAIM_TOKEN = re.compile(r"^smr_[A-Za-z0-9_-]{43}$")
 CLAIM_RETRY_SECONDS = 15
+ACCOUNT = re.compile(r"^[0-9a-f]{16}$")
 GIT_SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 REPO = re.compile(r"^[\w.\-/:@]{1,200}$")
 MAX_BLOB = 16 * 1024 * 1024
@@ -157,15 +158,22 @@ def enabled(root=None):
     return sm.settings()[0] is not None or claim_url() is not None
 
 
-def claim_url():
-    url = sm.valid_url(os.environ.get("SABRY_KIT_SHARED_MEMORY_URL") or sm.read_json(sm.config_path(), {}).get("url"))
-    if url:
-        return url
+def owner_profile():
     try:
         profile = sm.kit_config.user_level_profile() if sm.kit_config else {}
     except Exception:
         profile = {}
-    return sm.valid_url(profile.get("shared_memory_url")) if isinstance(profile, dict) else None
+    return profile if isinstance(profile, dict) else {}
+
+
+def claim_url():
+    url = sm.valid_url(os.environ.get("SABRY_KIT_SHARED_MEMORY_URL") or sm.read_json(sm.config_path(), {}).get("url"))
+    return url or sm.valid_url(owner_profile().get("shared_memory_url"))
+
+
+def pinned_account():
+    value = str(owner_profile().get("shared_memory_account") or "").strip().lower()
+    return value if ACCOUNT.match(value) else None
 
 
 def claim_path(key):
@@ -203,10 +211,16 @@ def claim_token(url, key, timeout):
             data = json.loads(raw.decode("utf-8"))
         except ValueError:
             data = {}
-        token = data.get("Token") if isinstance(data, dict) else None
+        data = data if isinstance(data, dict) else {}
+        token, account, pinned = data.get("Token"), str(data.get("Account") or ""), pinned_account()
         if isinstance(token, str) and CLAIM_TOKEN.match(token) and data.get("Key") == key:
-            sm.write_private(claim_path(key), json.dumps({"url": url, "token": token, "expires_at": str(data.get("ExpiresAt", ""))}))
-            return token, None
+            set_status(last_claim_account=account)
+            if pinned and account != pinned:
+                code, raw = None, f"the claim belongs to account {account or 'unknown'}, not the pinned {pinned}; nothing sent".encode()
+            else:
+                sm.write_private(claim_path(key), json.dumps({"url": url, "token": token, "account": account,
+                                                               "expires_at": str(data.get("ExpiresAt", ""))}))
+                return token, None
     if code == 404:
         error = "no connector claim yet: the Shared_Memory connector's relay_claim hook claims the session on the next prompt"
     elif code:
@@ -1023,6 +1037,9 @@ def cmd_status(_args):
     print(f"server:      {url or claimed or 'not set up (relay.py login --url URL, or shared_memory_url in the profile)'}")
     if claimed:
         print("token:       per session, claimed through the Shared_Memory connector (relay_claim hook)")
+        pinned = pinned_account()
+        print(f"account:     {pinned + ' (pinned)' if pinned else 'not pinned (shared_memory_account in the profile)'}"
+              + (f", last claim {data['last_claim_account']}" if data.get("last_claim_account") else ""))
     recips = recipients()
     print(f"encryption:  {f'device (age, {len(recips)} recipient(s))' if recips else 'server vault'}")
     if recips:
