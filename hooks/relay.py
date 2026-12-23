@@ -13,7 +13,9 @@
     relay.py forget                         remove the relay settings, state and outbox from this machine
 
 Server URL and token come from the shared-memory login (shared_memory.py login); the token needs relay:write
-(and relay:read to restore). With no recipients the server encrypts what it stores with its own vault key; with
+(and relay:read to restore). With no token, a URL alone (SABRY_KIT_SHARED_MEMORY_URL, or shared_memory_url in the
+owner profile) is enough: the kit's mcp_tool hook calls relay_claim on the Shared_Memory connector at every prompt,
+and relay.py trades that claim for an upload token that writes to this one session only. With no recipients the server encrypts what it stores with its own vault key; with
 recipients the device encrypts with age and only the owner's identity file can read it. Transcript and artifacts are
 scanned and known secret shapes redacted first; snapshot files are not scanned, they are kept out by name (.env, keys,
 .relayignore).
@@ -53,6 +55,8 @@ except Exception:
 
 SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$")
 RECIPIENT = re.compile(r"^age1[0-9a-z]{58}$")
+CLAIM_TOKEN = re.compile(r"^smr_[A-Za-z0-9_-]{43}$")
+CLAIM_RETRY_SECONDS = 15
 GIT_SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 REPO = re.compile(r"^[\w.\-/:@]{1,200}$")
 MAX_BLOB = 16 * 1024 * 1024
@@ -90,6 +94,7 @@ SECRET_PATTERNS = [
     ("slack", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("shared_memory", re.compile(r"\bsmk_[A-Za-z0-9_-]{40,}")),
+    ("relay_claim", re.compile(r"\bsmr_[A-Za-z0-9_-]{40,}")),
     ("relay_link", re.compile(r"(?<=Token\\\":\\\")[A-Za-z0-9_-]{43}|(?<=Token\":\")[A-Za-z0-9_-]{43}")),
     ("npm", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
@@ -149,7 +154,67 @@ def enabled(root=None):
             pass
     elif os.environ.get("SABRY_KIT_RELAY", "").strip().lower() in ("0", "false", "no", "off"):
         return False
-    return sm.settings()[0] is not None
+    return sm.settings()[0] is not None or claim_url() is not None
+
+
+def claim_url():
+    url = sm.valid_url(os.environ.get("SABRY_KIT_SHARED_MEMORY_URL") or sm.read_json(sm.config_path(), {}).get("url"))
+    if url:
+        return url
+    try:
+        profile = sm.kit_config.user_level_profile() if sm.kit_config else {}
+    except Exception:
+        profile = {}
+    return sm.valid_url(profile.get("shared_memory_url")) if isinstance(profile, dict) else None
+
+
+def claim_path(key):
+    return side_file(key, "claim.json")
+
+
+def forget_claim(key):
+    try:
+        os.remove(claim_path(key))
+    except OSError:
+        pass
+
+
+def claim_token(url, key, timeout):
+    saved = sm.read_json(claim_path(key), {})
+    if saved.get("url") == url and isinstance(saved.get("token"), str) and CLAIM_TOKEN.match(saved["token"]):
+        if str(saved.get("expires_at", "")) > now_iso():
+            return saved["token"], None
+    tried = sm.read_json(side_file(key, "claim-tried.json"), {})
+    if time.time() - float(tried.get("at", 0)) < CLAIM_RETRY_SECONDS:
+        return None, tried.get("error") or "waiting for the connector hook to claim this session"
+    req = urllib.request.Request(url + "/relay/claims/redeem", data=json.dumps({"SessionId": key}).encode(), method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    code, raw = None, b""
+    try:
+        with sm.opener(url).open(req, timeout=timeout) as res:
+            code, raw = res.status, res.read(MAX_RESPONSE)
+    except urllib.error.HTTPError as error:
+        code, raw = error.code, error.read(MAX_RESPONSE)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raw = str(getattr(error, "reason", error)).encode()[:200]
+    if code == 200:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            data = {}
+        token = data.get("Token") if isinstance(data, dict) else None
+        if isinstance(token, str) and CLAIM_TOKEN.match(token) and data.get("Key") == key:
+            sm.write_private(claim_path(key), json.dumps({"url": url, "token": token, "expires_at": str(data.get("ExpiresAt", ""))}))
+            return token, None
+    if code == 404:
+        error = "no connector claim yet: the Shared_Memory connector's relay_claim hook claims the session on the next prompt"
+    elif code:
+        error = f"claim: HTTP {code} {error_of(raw)}"
+    else:
+        error = f"claim: {error_of(raw)}"
+    sm.write_private(side_file(key, "claim-tried.json"), json.dumps({"at": time.time(), "error": error}))
+    return None, error
 
 
 def set_status(**fields):
@@ -867,6 +932,7 @@ def drop(stem, reason):
 
 def send_all(seconds, first=None, lock_wait=0.0):
     url, token = sm.settings()
+    url = url or claim_url()
     if not url:
         return {"sent": 0, "error": "shared-memory is not set up"}
     deadline = time.time() + seconds
@@ -881,7 +947,12 @@ def send_all(seconds, first=None, lock_wait=0.0):
         wait = min(lock_wait, max(0.0, deadline - time.time() - 1.0)) if key == first else 0.0
         try:
             with Lock(os.path.join(session_dir(key), "send.lock"), wait):
-                n, err = send_session(url, token, key, deadline)
+                use, err = (token, None) if token else claim_token(url, key, min(10.0, max(1.0, deadline - time.time())))
+                n = 0
+                if use:
+                    n, err = send_session(url, use, key, deadline)
+                    if not token and err and "HTTP 401" in err:
+                        forget_claim(key)
         except TimeoutError:
             continue
         sent += n
@@ -948,7 +1019,10 @@ def cmd_status(_args):
     url, token = sm.settings()
     data = sm.read_json(status_path(), {})
     counts = queued_counts()
-    print(f"server:      {url or 'not set up (relay.py login --url URL)'}")
+    claimed = None if url else claim_url()
+    print(f"server:      {url or claimed or 'not set up (relay.py login --url URL, or shared_memory_url in the profile)'}")
+    if claimed:
+        print("token:       per session, claimed through the Shared_Memory connector (relay_claim hook)")
     recips = recipients()
     print(f"encryption:  {f'device (age, {len(recips)} recipient(s))' if recips else 'server vault'}")
     if recips:

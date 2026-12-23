@@ -426,5 +426,136 @@ class Concurrency(Home):
         self.assertIn("--identity", err.getvalue())
 
 
+class FakeServer:
+    def __init__(self, redeem_status=200, upload_status=201):
+        import http.server
+        import threading
+        owner = self
+        self.redeem_status, self.upload_status = redeem_status, upload_status
+        self.calls = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self, code, body):
+                raw = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def handle_any(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                owner.calls.append((self.command, self.path, self.headers.get("Authorization"), body))
+                if self.path == "/relay/claims/redeem":
+                    key = json.loads(body.decode()).get("SessionId")
+                    if owner.redeem_status != 200:
+                        return self.answer(owner.redeem_status, {"Error": "not_found", "Message": "no claim"})
+                    return self.answer(200, {"Token": "smr_" + "B" * 43, "Key": key, "ExpiresAt": "2099-01-01T00:00:00.000Z"})
+                if owner.upload_status != 201:
+                    return self.answer(owner.upload_status, {"Error": "invalid_token", "Message": "expired"})
+                return self.answer(201, {"Status": "Created"})
+
+            do_POST = do_PUT = handle_any
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def paths(self):
+        return [call[1] for call in self.calls]
+
+
+class ConnectorClaim(Home):
+    key = "0f6b2c1e-4d3a-4b8e-9c7d-2a1b3c4d5e6f"
+
+    def queue(self, server):
+        os.environ["SABRY_KIT_SHARED_MEMORY_URL"] = server.url
+        path = os.path.join(self.root, "t.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('{"a":1}\n')
+        payload = {"session_id": self.key, "hook_event_name": "PostToolUse", "tool_name": "Edit",
+                   "transcript_path": path, "cwd": self.root}
+        with mock.patch.object(relay, "age_binary", return_value=None):
+            self.assertEqual(relay.capture(payload), self.key)
+
+    def outbox(self):
+        folder = os.path.join(relay.session_dir(self.key), "outbox")
+        return [n for n in os.listdir(folder) if n.endswith(".json")] if os.path.isdir(folder) else []
+
+    def test_url_alone_turns_capture_on_and_profile_url_counts(self):
+        self.assertFalse(relay.enabled())
+        with mock.patch.object(relay.sm.kit_config, "user_level_profile", return_value={"shared_memory_url": "https://mem.example.com/"}):
+            self.assertEqual(relay.claim_url(), "https://mem.example.com")
+            self.assertTrue(relay.enabled())
+        with mock.patch.object(relay.sm.kit_config, "user_level_profile", return_value={"shared_memory_url": "http://mem.example.com"}):
+            self.assertIsNone(relay.claim_url())
+
+    def test_no_claim_yet_keeps_the_outbox_and_waits_before_asking_again(self):
+        server = FakeServer(redeem_status=404)
+        try:
+            self.queue(server)
+            first = relay.send_all(5.0, first=self.key)
+            self.assertEqual(first["sent"], 0)
+            self.assertIn("no connector claim yet", first["error"])
+            relay.send_all(5.0, first=self.key)
+            self.assertEqual(server.paths().count("/relay/claims/redeem"), 1)
+            self.assertTrue(self.outbox())
+        finally:
+            server.close()
+
+    def test_claim_token_uploads_this_session_and_is_kept(self):
+        server = FakeServer()
+        try:
+            self.queue(server)
+            result = relay.send_all(5.0, first=self.key)
+            self.assertIsNone(result["error"])
+            self.assertGreater(result["sent"], 0)
+            self.assertEqual(self.outbox(), [])
+            auths = {call[2] for call in server.calls if call[1] != "/relay/claims/redeem"}
+            self.assertEqual(auths, {"Bearer smr_" + "B" * 43})
+            redeem = [call for call in server.calls if call[1] == "/relay/claims/redeem"]
+            self.assertIsNone(redeem[0][2])
+            saved = json.load(open(relay.claim_path(self.key)))
+            self.assertEqual(saved["url"], server.url)
+            self.assertEqual(oct(os.stat(relay.claim_path(self.key)).st_mode & 0o777), "0o600")
+        finally:
+            server.close()
+
+    def test_rejected_claim_token_is_forgotten(self):
+        server = FakeServer(upload_status=401)
+        try:
+            self.queue(server)
+            result = relay.send_all(5.0, first=self.key)
+            self.assertIn("HTTP 401", result["error"])
+            self.assertFalse(os.path.exists(relay.claim_path(self.key)))
+            self.assertTrue(self.outbox())
+        finally:
+            server.close()
+
+    def test_a_real_token_wins_over_the_claim(self):
+        server = FakeServer()
+        try:
+            os.environ["SABRY_KIT_SHARED_MEMORY_TOKEN"] = TOKEN
+            self.queue(server)
+            relay.send_all(5.0, first=self.key)
+            self.assertNotIn("/relay/claims/redeem", server.paths())
+            self.assertIn("Bearer " + TOKEN, {call[2] for call in server.calls})
+        finally:
+            server.close()
+
+    def test_claim_token_is_redacted(self):
+        clean, found = relay.redact("token smr_" + "Cd3_" * 10 + "xyz")
+        self.assertEqual(found, 1)
+        self.assertNotIn("smr_Cd3_", clean)
+
+
 if __name__ == "__main__":
     unittest.main()

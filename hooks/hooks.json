@@ -377,6 +377,19 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "Shared_Memory",
+            "tool": "relay_claim",
+            "input": {
+              "session_id": "${session_id}"
+            },
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreCompact": [

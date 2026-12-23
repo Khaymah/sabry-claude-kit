@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4 — 2026-12-23
+
+- **Relay through the Shared_Memory connector, no token.** A new `mcp_tool` hook on UserPromptSubmit calls `relay_claim` on the `Shared_Memory` connector with the session id at every prompt, using the connector's own OAuth sign-in. `relay.py` then trades that claim for an upload token (`smr_…`) at `POST /relay/claims/redeem`, kept in the session's relay folder (mode 600). The token writes to that one session only, has no read scopes, lasts 30 days and is dropped when the server refuses it, so a rebuilt cloud container claims again. Needs only the server URL: `SABRY_KIT_SHARED_MEMORY_URL`, or `shared_memory_url` in the owner profile (`kit_profile.py set '{"shared_memory_url":"https://…"}'`, synced through the `sabry-profile` skill). A real `smk_` token, when present, still wins. Needs the server's claim support (sabrydawood/shared-memory#7). Where the connector is not connected the hook fails without blocking the prompt. `smr_` tokens are redacted like `smk_`.
+
 ## 0.6.3 — 2026-12-21
 
 - **`ops-dashboard-ui` skill.** A working kit for dense, bilingual (Arabic RTL + English) admin dashboards: `assets/kit/` is a Vite app (React 19, Tailwind v4, shadcn on base-ui) that passes `tsc -b`, `eslint` and `vite build`. It ships the sidebar shell, portal page header, filter bar, data table with sort, row selection and bulk actions, row action menus, pagination, stacked side sheets, confirm dialogs and skeleton-first loading, plus two reference pages: a list (`pages/records/`) and an overview with no dead space (`pages/overview/`). Colours are left out on purpose: `color-palette` picks them and they go into 13 slots split 60/30/10; `scripts/ratio.mjs` renders a page and measures the split. Rules include one value per screen and boxes that hug their content. Wired into the UI/UX role and the ui-ux agent; trigger eval `ops-dashboard-ui-fires`.
