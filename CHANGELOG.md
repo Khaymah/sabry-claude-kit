@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4 — 2026-12-23
+
+- **The synced profile is found when claude.ai delivers it as a plugin.** Cloud sessions can receive the uploaded `sabry-profile` under `~/.claude/plugins/synced/*/sabry-profile/skills/`, and the kit only looked in `~/.claude/skills/synced/`, so it reported "first-run setup not done" and ignored the owner's settings. Profile, personal context, lessons, signing key and offer identities are now read from both places.
+- **A partial local profile no longer hides the full one.** `kit_profile.py set` with two keys in a fresh cloud session created a newer local file that replaced the whole synced profile. The two are now merged key by key (switches too), and the newer value wins.
+
 ## 0.6.3 — 2026-12-21
 
 - **`ops-dashboard-ui` skill.** A working kit for dense, bilingual (Arabic RTL + English) admin dashboards: `assets/kit/` is a Vite app (React 19, Tailwind v4, shadcn on base-ui) that passes `tsc -b`, `eslint` and `vite build`. It ships the sidebar shell, portal page header, filter bar, data table with sort, row selection and bulk actions, row action menus, pagination, stacked side sheets, confirm dialogs and skeleton-first loading, plus two reference pages: a list (`pages/records/`) and an overview with no dead space (`pages/overview/`). Colours are left out on purpose: `color-palette` picks them and they go into 13 slots split 60/30/10; `scripts/ratio.mjs` renders a page and measures the split. Rules include one value per screen and boxes that hug their content. Wired into the UI/UX role and the ui-ux agent; trigger eval `ops-dashboard-ui-fires`.
