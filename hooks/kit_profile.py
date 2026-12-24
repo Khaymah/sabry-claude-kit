@@ -18,8 +18,9 @@ CLI (used by the setup skill, so it never edits JSON by hand):
     kit_profile.py set --project '<json>'   same, into <project>/.agents/profile.json
     kit_profile.py context '<markdown>'     write ~/.agents/profile.md
     kit_profile.py render               the block inject-rules puts at the top of context
+    kit_profile.py remote-export        the user profile as JSON, for the shared memory copy
+    kit_profile.py remote-import [--yes]   read that copy from stdin; newer -> list the changes, merge with --yes
 """
-import datetime
 import json
 import os
 import sys
@@ -169,6 +170,111 @@ def bundle(out=None, with_signing_key=False):
     return out
 
 
+REMOTE_TEXT_KEYS = {"name": 100, "role": 100, "language": 20, "verbosity": 20, "mode": 20, "questions": 20,
+                    "cost_profile": 20, "stack": 200, "hosting": 300, "git_name": 100, "git_email": 200,
+                    "shared_memory_url": 300, "shared_memory_account": 100, "kit_version": 20, "updated": 40}
+REMOTE_KEYS = tuple(REMOTE_TEXT_KEYS) + ("notes", "settings", "usage_meter", "version")
+STAMP_KEYS = ("version", "updated", "kit_version")
+
+
+def refresh_marker():
+    return os.path.join(kit_config.home(), kit_config.STORAGE_DIR, "state", "profile-refresh")
+
+
+def mark_refresh(stamp):
+    marker = refresh_marker()
+    try:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write(str(stamp))
+    except OSError:
+        pass
+
+
+def parse_remote(text):
+    body = str(text or "").strip()
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, TypeError):
+        start = body.find("```json")
+        end = body.find("\n```", start + 7) if start >= 0 else -1
+        if end < 0:
+            return None
+        try:
+            data = json.loads(body[start + 7:end])
+        except json.JSONDecodeError:
+            return None
+    return data if isinstance(data, dict) else None
+
+
+def remote_problem(data):
+    """The first key that makes a profile copy unsafe to import, else None."""
+    import datetime
+    for key, limit in REMOTE_TEXT_KEYS.items():
+        if key in data and not (isinstance(data[key], str) and len(data[key]) <= limit):
+            return key
+    notes = data.get("notes", [])
+    if not (isinstance(notes, list) and len(notes) <= 50 and all(isinstance(n, str) and len(n) <= 2000 for n in notes)):
+        return "notes"
+    settings = data.get("settings", {})
+    if not isinstance(settings, dict):
+        return "settings"
+    for name, value in settings.items():
+        ok = isinstance(value, int) and not isinstance(value, bool) and value > 0 if name == "read_budget_lines" \
+            else isinstance(value, bool)
+        if not ok:
+            return f"settings.{name}"
+    if "usage_meter" in data and not isinstance(data["usage_meter"], bool):
+        return "usage_meter"
+    stamp = kit_config.stamp_key(data.get("updated", ""))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if stamp.year == 1 or stamp > now + datetime.timedelta(days=1):
+        return "updated"
+    return None
+
+
+def remote_changes(current, remote):
+    changes = {}
+    for key, value in remote.items():
+        if key in STAMP_KEYS:
+            continue
+        if key == "settings":
+            before = current.get("settings") if isinstance(current.get("settings"), dict) else {}
+            for name, on in value.items():
+                if before.get(name, kit_config.DEFAULTS.get(name)) != on:
+                    changes[f"settings.{name}"] = [before.get(name, kit_config.DEFAULTS.get(name)), on]
+        elif current.get(key) != value:
+            changes[key] = [current.get(key), value]
+    return changes
+
+
+def remote_import(text, confirmed=False):
+    """Merge the shared-memory copy of the profile into the local file when it is newer.
+    Only profile keys of the right type are taken, a protection is never switched off, and
+    nothing is written until the owner has seen the changes (`--yes`)."""
+    remote = parse_remote(text)
+    problem = "not a JSON object" if remote is None else remote_problem(remote)
+    if problem:
+        return {"result": "invalid", "key": problem}
+    remote = {k: v for k, v in remote.items() if k in REMOTE_KEYS}
+    dropped = sorted(k for k, v in remote.get("settings", {}).items() if k in kit_config.PROTECTIONS and not v)
+    if dropped:
+        remote["settings"] = {k: v for k, v in remote["settings"].items() if k not in dropped}
+    current = kit_config.user_level_profile()
+    theirs, ours = kit_config.stamp_key(remote["updated"]), kit_config.stamp_key(current.get("updated", ""))
+    if theirs < ours:
+        return {"result": "local-newer"}
+    changes = remote_changes(current, remote)
+    if theirs == ours or not changes:
+        return {"result": "same", "ignored_protections_off": dropped}
+    if not confirmed:
+        return {"result": "confirm", "changes": changes, "ignored_protections_off": dropped}
+    path = kit_config.user_profile_path()
+    write_json(path, kit_config.merge(read_json(path), remote))
+    mark_refresh(remote["updated"])
+    return {"result": "imported", "path": path, "changes": changes, "ignored_protections_off": dropped}
+
+
 def render(profile, has_file=True):
     """Compact English (cheaper than Arabic); the model still replies in the owner's language."""
     if not has_file:
@@ -262,6 +368,25 @@ def main():
         data = {k: v for k, v in data.items() if k not in ("updated",)}
         print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         return 0
+    if cmd == "remote-export":
+        data = kit_config.user_level_profile()
+        if not data:
+            print("no user profile yet", file=sys.stderr)
+            return 1
+        data = {k: v for k, v in data.items() if k in REMOTE_KEYS}
+        problem = remote_problem(data)
+        if problem:
+            print(f"the profile cannot be shared: `{problem}` has the wrong type, is too long or (updated) "
+                  "is in the future; fix it with kit_profile.py set", file=sys.stderr)
+            return 2
+        body = json.dumps(data, indent=2, ensure_ascii=False)
+        print("# sabry-kit owner profile\n\nWritten by `kit_profile.py remote-export`; read by `/sabry-kit:kit-reload`.\n\n```json\n"
+              + body + "\n```")
+        return 0
+    if cmd == "remote-import":
+        report = remote_import(sys.stdin.read(), "--yes" in args)
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 2 if report["result"] == "invalid" else 0
     if cmd == "render":
         print(render(kit_config.load_profile(root), kit_config.has_profile(root)))
         return 0
@@ -285,10 +410,11 @@ def main():
             print("note: a project profile can set stack, language, verbosity and switches, and cannot "
                   "turn a protection off; other keys are ignored", file=sys.stderr)
         data["version"] = 1
-        data["updated"] = datetime.datetime.now().replace(microsecond=0).isoformat()
+        data["updated"] = kit_config.now_stamp()
         if not project:
             data["kit_version"] = kit_version() or data.get("kit_version", "")
         write_json(path, data)
+        mark_refresh(data["updated"])
         print(path)
         return 0
     if cmd == "context":

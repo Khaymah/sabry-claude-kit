@@ -5,6 +5,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import datetime
+
+SOON = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)).replace(microsecond=0).isoformat()
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inject-rules.py")
 
@@ -105,6 +108,29 @@ class InjectRulesTest(unittest.TestCase):
             self.assertEqual(out["hookEventName"], "UserPromptSubmit")
             self.assertIn("Synced", out["additionalContext"])
             self.assertEqual(late(), "", "injected once")
+
+    def test_profile_refreshed_mid_session_is_injected_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("SABRY_KIT_")}
+            env.update(CLAUDE_CONFIG_DIR=d, HOME=d, USERPROFILE=d)
+            profile_cli = os.path.join(os.path.dirname(HOOK), "kit_profile.py")
+            subprocess.run([sys.executable, profile_cli, "set", '{"name":"Before"}'], env=env, cwd=d,
+                           capture_output=True, timeout=60)
+            start = json.dumps({"session_id": "s-refresh", "cwd": d})
+            hook = lambda *a: subprocess.run([sys.executable, HOOK, *a], env=env, input=start, capture_output=True,
+                                             text=True, encoding="utf-8", timeout=60).stdout.strip()
+            self.assertIn("Before", ctx_of(hook()))
+            self.assertEqual(hook("--late"), "", "the start already carried this profile")
+            subprocess.run([sys.executable, profile_cli, "remote-import", "--yes"], env=env, cwd=d, capture_output=True,
+                           input=json.dumps({"name": "After", "updated": SOON}), text=True, timeout=60)
+            out = json.loads(hook("--late"))["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("changed during this session", out)
+            self.assertIn("After", out)
+            self.assertEqual(hook("--late"), "", "injected once")
+            other = json.dumps({"session_id": "s-other", "cwd": d})
+            other_late = subprocess.run([sys.executable, HOOK, "--late"], env=env, input=other, capture_output=True,
+                                        text=True, encoding="utf-8", timeout=60).stdout.strip()
+            self.assertIn("After", other_late, "a second running session gets it too")
 
     def test_path_scoped_rule_is_a_pointer_not_the_body(self):
         rules = os.path.join(os.path.dirname(os.path.dirname(HOOK)), "rules")

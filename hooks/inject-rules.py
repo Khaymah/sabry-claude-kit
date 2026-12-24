@@ -209,23 +209,57 @@ def pending_marker(session_id):
     return os.path.join(kit_config.home(), kit_config.STORAGE_DIR, "state", f"profile-pending-{safe}") if safe else None
 
 
+def seen_marker(session_id):
+    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")[:64]
+    return os.path.join(kit_config.home(), kit_config.STORAGE_DIR, "state", f"profile-seen-{safe}") if safe else None
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def mark_seen(session_id):
+    seen, stamp = seen_marker(session_id), read_text(kit_profile.refresh_marker())
+    if not seen or not stamp:
+        return
+    try:
+        os.makedirs(os.path.dirname(seen), exist_ok=True)
+        with open(seen, "w", encoding="utf-8") as fh:
+            fh.write(stamp)
+    except OSError:
+        pass
+
+
 def late(payload):
-    """UserPromptSubmit: the profile skill can finish syncing from claude.ai after
-    SessionStart ran. If this session started without a profile and one exists now,
-    inject it once and drop the marker."""
-    marker = pending_marker(payload.get("session_id"))
-    if not marker or not os.path.isfile(marker):
+    """UserPromptSubmit: inject the profile once more when it changed after SessionStart ran:
+    the profile skill finished syncing from claude.ai into a session that started without
+    one, or the profile was edited or refreshed from shared memory during the session."""
+    session = payload.get("session_id")
+    marker = pending_marker(session)
+    stamp = read_text(kit_profile.refresh_marker())
+    if marker and os.path.isfile(marker):
+        note = ("The owner's profile finished syncing after this session started. It replaces the earlier "
+                "'first-run setup not done' note: do not suggest kit-setup.\n\n")
+    elif stamp and seen_marker(session) and read_text(seen_marker(session)) != stamp:
+        marker = None
+        note = ("The owner's profile changed during this session (kit-setup or kit-reload). It replaces "
+                "the owner settings injected earlier.\n\n")
+    else:
         return 0
     root = kit_config.project_root(payload.get("cwd"))
     if not kit_config.has_profile(root):
         return 0
-    try:
-        os.remove(marker)
-    except OSError:
-        pass
+    if marker:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+    mark_seen(session)
     text = kit_profile.render(kit_config.load_profile(root), True)
-    note = ("The owner's profile finished syncing after this session started. It replaces the earlier "
-            "'first-run setup not done' note: do not suggest kit-setup.\n\n")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                              "additionalContext": note + text}}))
     return 0
@@ -255,6 +289,8 @@ def main():
                     open(marker, "w").close()
                 except OSError:
                     pass
+        elif part_number(sys.argv[1:]) in (0, 1):
+            mark_seen(payload.get("session_id"))
         sections = [kit_profile.render(profile, found)]
         chunks = []
         if os.environ.get("SABRY_KIT_FORCE_INJECT") == "1" or not native_rules_present():
