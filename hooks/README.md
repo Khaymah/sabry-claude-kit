@@ -136,6 +136,7 @@
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
 | `kit_profile.py` | CLI الـ profile (قسم 2) |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
+| `kit_reload.py` | `--check` · (بدون) · `--undo` · `--ref` · `--force`: يحدّث فولدر الكيت المتثبّت من GitHub وهو شغّال، بـ backup (الـ skill `/sabry-kit:kit-reload`) |
 | `doctor.py` | `scan` · `fix <id>` · `fix --all-safe` · `undo` · `runs`: فحص التعارضات وإصلاحها بـ backup (الـ skill `/sabry-kit:kit-doctor` بيستخدمه) |
 
 ### ليه مفيش hook بيفرض موديل؟
