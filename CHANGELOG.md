@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.7 — 2026-12-24
+
+- **`kit-reload` refreshes the profile too, in the running session.** The uploaded `sabry-profile` reaches a container only when it starts, so a profile change (a new relay URL, a pinned account) did not reach sessions already running. The profile now also lives in the owner's shared memory at `/owner/kit-profile.md`: `kit-setup` writes it there, and `kit-reload` reads it through the `Shared_Memory` connector. When it is newer, `kit_profile.py remote-import` lists the changes and merges them only after the owner confirms (`--yes`); only profile keys of the right type are taken, a protection is never switched off this way, and an unreadable copy is never overwritten. When the local one is newer it is written back (`remote-export`). The signing key never goes to shared memory.
+- **Profile stamps are UTC.** `updated` is written with an offset and compared as a time, so an edit made in Cairo no longer beats a later one made in a cloud container; older stamps without an offset are read as UTC.
+- **A profile changed during a session applies from the next message.** `kit_profile.py set` and an imported copy leave a stamp, and the `UserPromptSubmit` hook injects the updated owner settings once in every running session that has not seen that stamp; a new session records it at start, so it is not told twice.
+
 ## 0.6.6 — 2026-12-24
 
 - **`/sabry-kit:kit-reload`: update the kit inside a running container.** A cloud container gets the plugin once, at start, and claude.ai syncs its copy from the repository on its own schedule, so a long session can run an old kit (one ran 0.6.3 while `main` was 0.6.5). `hooks/kit_reload.py` downloads `main` (or `--ref`) with `gh`, checks it is a newer sabry-kit tree with no unsafe archive entries, and swaps the installed folder in place with two renames, keeping the platform's runtime files (`.in_use/`) and the previous folder for `--undo`. Hooks, rules and skill bodies run from the new files at once; the report lists what needs a new session (new or removed skills, agents and commands, changed descriptions, changed hook registration). A git checkout is refused (`git pull` it); an older version needs `--force`. Trigger eval `kit-reload-fires`.

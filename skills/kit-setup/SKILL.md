@@ -64,6 +64,10 @@ python3 "<kit>/hooks/kit_profile.py" set '{"name":"…","git_name":"…","git_em
 - **Single-project setting** (if requested): same command with `set --project`; written to `<project>/.agents/profile.json`. Only `stack`, `language`, `verbosity` and switches are read from it, and it cannot turn a protection off: the file travels with the repository.
 - **Hosting** if mentioned: `"hosting": "…"`. Important extra **notes**: `"notes": ["…"]`.
 
+## 4a. Shared memory copy (running containers)
+
+With the `Shared_Memory` connector: `memory_read` `/owner/kit-profile.md` for its version, then `memory_write` the output of `python3 "<kit>/hooks/kit_profile.py" remote-export` to that path (`if_version`: that version, else `new`). `/sabry-kit:kit-reload` pulls it into containers that are already running. No connector → skip; the zip below still covers new sessions.
+
 ## 4b. Make it account-wide (every machine and cloud environment, once)
 
 `~/.agents/` exists only on this machine, and a cloud container starts with a fresh HOME every session. Claude Code syncs the skills on the owner's claude.ai account into every cloud session and every machine signed in with it, but it never uploads, so one manual upload is needed:
@@ -77,7 +81,7 @@ python3 "<kit>/hooks/kit_profile.py" set '{"name":"…","git_name":"…","git_em
 ## 5. Close
 
 1. Show what was saved with `python3 "<kit>/hooks/kit_profile.py" render` (exactly what will be injected).
-2. One line: takes effect from the **next session**; change anytime with `/sabry-kit:kit-setup`.
+2. One line: takes effect from the **next message** (the kit injects the saved profile again), and in other running containers after `/sabry-kit:kit-reload`; change anytime with `/sabry-kit:kit-setup`.
 3. Suggest `/sabry-kit:kit-doctor` to check for plugins/skills/agents that conflict with these settings.
 
 ## Rules

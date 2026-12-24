@@ -83,7 +83,7 @@ Built for [Claude Code](https://code.claude.com) as a plugin, and installs into 
 | `/sabry-kit:kit-setup` | First-run setup, or change your settings |
 | `/sabry-kit:kit-doctor` | Find conflicts and fix them with consent |
 | `/sabry-kit:kit-stats` | Where the tokens went: per session and per tool, the largest results, re-read files, and savings backed by the numbers |
-| `/sabry-kit:kit-reload` | Updates the kit in a running container to the latest version on GitHub without a restart, and says what works now and what needs a new session. `--undo` puts the previous one back |
+| `/sabry-kit:kit-reload` | Updates the kit in a running container to the latest version on GitHub, and the profile from your Shared_Memory, without a restart or a new session; says what works now and what needs a new session. `--undo` puts the previous kit back |
 | `architecture-decision` | Loads on its own for an architectural decision (stack · schema · API · auth): Quality-Gate + ADR |
 | `/sabry-kit:team-review` | Parallel review of changes (security · correctness · tests · UX), every finding verified before it is shown |
 | `/sabry-kit:kit-orchestrate` | Coordinates several agents on one job through a fixed playbook (feature · bugfix · idea · release · integration · support ticket · client offer), with one handoff file and a coverage table at the end |

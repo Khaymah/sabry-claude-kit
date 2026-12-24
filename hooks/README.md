@@ -53,7 +53,7 @@
 - **profile المالك:** `~/.agents/profile.json` والـ skill `sabry-profile` المتزامنة من claude.ai (نازلة كـ skill أو جوه plugin بنفس الاسم؛ `kit_profile.py bundle` بيبنيها zip للرفع)، بيتدمجوا حقل بحقل والأحدث (بحقل `updated`) بيكسب، وإلا `SABRY_KIT_PROFILE_JSON` كاحتياطي.
 - **لسه ما اتعملش؟** `inject-rules` بيحط سطر بيقترح `/sabry-kit:kit-setup` مكان الـ profile.
 - **قاعدة مقفولة = مش بتتحقن أصلاً** (توفير توكنز)، والـ hook بتاعها بيسكت.
-- **من الـ CLI:** `python3 hooks/kit_profile.py show | set '<json>' | set --project '<json>' | context '<md>' | render`.
+- **من الـ CLI:** `python3 hooks/kit_profile.py show | set '<json>' | set --project '<json>' | context '<md>' | render | remote-export | remote-import`. الأخيرين بيتبادلوا نسخة الـ profile اللي في الـ Shared_Memory (`/owner/kit-profile.md`)، و`/sabry-kit:kit-reload` بيستخدمهم عشان يحدّث الـ profile في كونتينر شغّال.
 
 | المفتاح (`settings`) | الافتراضي | بيتحكم في |
 |---|---|---|

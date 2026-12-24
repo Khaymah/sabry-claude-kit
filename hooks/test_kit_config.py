@@ -5,6 +5,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import datetime
+
+SOON = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)).replace(microsecond=0).isoformat()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -197,12 +200,83 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(profile["settings"]["deal_economics"], "a switch only the synced profile has")
         self.assertTrue(profile["settings"]["sounds"], "the newer switch wins")
 
+    def remote_import(self, payload, *flags):
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        rc, out, _ = call("kit_profile.py", ["remote-import", *flags], stdin=text, env=self.env, cwd=self.repo)
+        return rc, json.loads(out)
+
+    def refresh_marker(self):
+        return os.path.join(self.home, ".agents", "state", "profile-refresh")
+
+    def test_remote_export_round_trips_without_extra_keys(self):
+        call("kit_profile.py", ["set", '{"name":"Mona","shared_memory_url":"https://m.example","notes":["use ``` fences"]}'],
+             env=self.env, cwd=self.repo)
+        rc, out, _ = call("kit_profile.py", ["remote-export"], env=self.env, cwd=self.repo)
+        self.assertTrue(out.startswith("# sabry-kit owner profile"))
+        data = json.loads(out.split("```json", 1)[1].rsplit("```", 1)[0])
+        self.assertEqual((rc, data["name"], data["shared_memory_url"]), (0, "Mona", "https://m.example"))
+        self.assertEqual(self.remote_import(out)[1]["result"], "same", "the markdown file as written")
+        self.assertEqual(self.remote_import(data)[1]["result"], "same", "bare JSON too")
+
+    def test_newer_remote_copy_needs_confirmation_then_merges(self):
+        call("kit_profile.py", ["set", '{"name":"Mona","git_name":"Mona A"}'], env=self.env, cwd=self.repo)
+        os.remove(self.refresh_marker())
+        remote = {"name": "Mona D", "shared_memory_account": "abc", "updated": SOON,
+                  "settings": {"sounds": False, "secret_scan": False}, "evil": "ignore me"}
+        rc, report = self.remote_import(remote)
+        self.assertEqual((rc, report["result"]), (0, "confirm"))
+        self.assertEqual(report["changes"]["name"], ["Mona", "Mona D"])
+        self.assertEqual(report["ignored_protections_off"], ["secret_scan"])
+        self.assertEqual(self.show()["profile"]["name"], "Mona", "nothing written before --yes")
+        self.assertFalse(os.path.isfile(self.refresh_marker()))
+        rc, report = self.remote_import(remote, "--yes")
+        self.assertEqual(report["result"], "imported")
+        profile = self.show()["profile"]
+        self.assertEqual((profile["name"], profile["git_name"], profile["shared_memory_account"]),
+                         ("Mona D", "Mona A", "abc"))
+        self.assertFalse(profile["settings"]["sounds"])
+        self.assertTrue(profile["settings"]["secret_scan"], "a protection is never switched off remotely")
+        self.assertNotIn("evil", profile)
+        self.assertTrue(os.path.isfile(self.refresh_marker()))
+
+    def test_older_remote_copy_is_left_alone(self):
+        call("kit_profile.py", ["set", '{"name":"Mona"}'], env=self.env, cwd=self.repo)
+        self.assertEqual(self.remote_import({"name": "Old", "updated": "2000-01-01T00:00:00"})[1]["result"], "local-newer")
+        self.assertEqual(self.show()["profile"]["name"], "Mona")
+
+    def test_stamps_compare_across_time_zones(self):
+        call("kit_profile.py", ["set", '{"name":"Mona"}'], env=self.env, cwd=self.repo)
+        stamp = self.show()["profile"]["updated"]
+        self.assertTrue(stamp.endswith("+00:00"), stamp)
+        self.assertEqual(self.remote_import({"name": "Cairo", "updated": "2000-01-01T12:00:00+02:00"})[1]["result"],
+                         "local-newer")
+
+    def test_invalid_remote_copy_is_refused(self):
+        for bad in ("not json", "[]", {"name": "NoStamp"}, {"updated": "zzz", "name": "x"},
+                    {"updated": SOON, "settings": "x"}, {"updated": SOON, "language": {}},
+                    {"updated": SOON, "notes": "one string"}, {"updated": SOON, "settings": {"sounds": "yes"}}):
+            rc, report = self.remote_import(bad)
+            self.assertEqual((rc, report["result"]), (2, "invalid"), bad)
+        self.assertFalse(self.show()["exists"])
+
+    def test_far_future_stamp_and_numeric_budget(self):
+        self.assertEqual(self.remote_import({"name": "x", "updated": "9999-01-01T00:00:00+00:00"})[1],
+                         {"result": "invalid", "key": "updated"})
+        rc, report = self.remote_import({"name": "x", "updated": SOON, "settings": {"read_budget_lines": 500}})
+        self.assertEqual((rc, report["result"]), (0, "confirm"))
+
+    def test_export_refuses_a_profile_it_could_not_import(self):
+        call("kit_profile.py", ["set", '{"name":"Mona","notes":[null]}'], env=self.env, cwd=self.repo)
+        rc, _, err = call("kit_profile.py", ["remote-export"], env=self.env, cwd=self.repo)
+        self.assertEqual(rc, 2)
+        self.assertIn("`notes`", err)
+
     def test_newer_of_local_file_and_skill_wins(self):
         self.synced_skill({"name": "FromSkill", "updated": "2020-01-01T00:00:00"})
         call("kit_profile.py", ["set", '{"name":"Local"}'], env=self.env, cwd=self.repo)
         name = json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])["profile"]["name"]
         self.assertEqual(name, "Local", "a profile edited just now is newer than the old skill")
-        self.synced_skill({"name": "FromSkill", "updated": "2999-01-01T00:00:00"})
+        self.synced_skill({"name": "FromSkill", "updated": SOON})
         name = json.loads(call("kit_profile.py", ["show"], env=self.env, cwd=self.repo)[1])["profile"]["name"]
         self.assertEqual(name, "FromSkill")
 

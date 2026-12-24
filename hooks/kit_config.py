@@ -107,6 +107,22 @@ def merge(base, patch):
     return out
 
 
+def stamp_key(value):
+    """An `updated` stamp as a comparable UTC datetime. Stamps written before 0.6.7 have no
+    offset and are read as UTC; anything unreadable sorts first."""
+    import datetime
+    try:
+        parsed = datetime.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.timezone.utc)
+
+
+def now_stamp():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
 PROFILE_ENV = "SABRY_KIT_PROFILE_JSON"
 
 
@@ -137,7 +153,7 @@ def profile_skill_dir():
     hits += glob.glob(os.path.join(config, "plugins", "synced", "*", PROFILE_SKILL, "skills", PROFILE_SKILL, "profile.json"))
     hits += glob.glob(os.path.join(config, "skills", PROFILE_SKILL, "profile.json"))
     hits = [h for h in hits if os.sep + ".trash" + os.sep not in h]
-    newest = lambda h: (str(_load(h).get("updated", "")), os.path.getmtime(h))
+    newest = lambda h: (stamp_key(_load(h).get("updated", "")), os.path.getmtime(h))
     return os.path.dirname(max(hits, key=newest)) if hits else None
 
 
@@ -152,7 +168,7 @@ def user_level_profile():
     winning, so a local file that holds only a few keys never hides the rest."""
     local, skill = _load(user_profile_path()), _skill_profile() or _env_profile()
     if local and skill:
-        skill_wins = str(skill.get("updated", "")) > str(local.get("updated", ""))
+        skill_wins = stamp_key(skill.get("updated", "")) > stamp_key(local.get("updated", ""))
         return merge(local, skill) if skill_wins else merge(skill, local)
     return local or skill
 
