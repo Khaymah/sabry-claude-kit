@@ -55,6 +55,7 @@ def private_dirs():
     dirs = [os.path.join(home(), ".agents", "quote")]
     config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home(), ".claude")
     found = glob.glob(os.path.join(config, "skills", "synced", "*", "sabry-profile", "quote"))
+    found += glob.glob(os.path.join(config, "plugins", "synced", "*", "sabry-profile", "skills", "sabry-profile", "quote"))
     found += glob.glob(os.path.join(config, "skills", "sabry-profile", "quote"))
     dirs += sorted(found, key=os.path.getmtime, reverse=True)
     return [d for d in dirs if os.path.isdir(d)] or dirs[:1]
