@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5 — 2026-12-24
+
+- **Relay through the Shared_Memory connector, no token.** A new `mcp_tool` hook on UserPromptSubmit calls `relay_claim` on the `Shared_Memory` connector with the session id at every prompt, using the connector's own OAuth sign-in. `relay.py` then trades that claim for an upload token (`smr_…`) at `POST /relay/claims/redeem`, kept in the session's relay folder (mode 600). The token writes to that one session only, has no read scopes, lasts 30 days and is dropped when the server refuses it, so a rebuilt cloud container claims again. Needs only the server URL: `SABRY_KIT_SHARED_MEMORY_URL`, or `shared_memory_url` in the owner profile (`kit_profile.py set '{"shared_memory_url":"https://…"}'`, synced through the `sabry-profile` skill). A real `smk_` token, when present, still wins. Set `shared_memory_account` in the profile to the fingerprint that `relay.py status` shows after the first claim, and a token claimed by any other account is refused, so nothing is sent to it. Needs the server's claim support (sabrydawood/shared-memory#7). Where the connector is not connected the hook fails without blocking the prompt. `smr_` tokens are redacted like `smk_`.
+
 ## 0.6.4 — 2026-12-23
 
 - **The synced profile is found when claude.ai delivers it as a plugin.** Cloud sessions can receive the uploaded `sabry-profile` under `~/.claude/plugins/synced/*/sabry-profile/skills/`, and the kit only looked in `~/.claude/skills/synced/`, so it reported "first-run setup not done" and ignored the owner's settings. Profile, personal context, lessons, signing key and offer identities are now read from both places.
