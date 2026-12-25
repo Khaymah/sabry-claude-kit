@@ -1,6 +1,6 @@
 # Stack
 
-Default: the profile's `stack`; if unset: Bun · Hono · Drizzle · PostgreSQL · Next.js, recommended without justification. Anything else from this list needs a stated reason (current project stack, client constraint, real need); anything outside it needs a reason plus a comparison with the default.
+Default: the profile's `stack`; if unset: Bun · Hono · Drizzle · PostgreSQL · Next.js, recommended without justification. Anything else from this list needs a stated reason (current project stack, client constraint, real need); anything outside it needs a reason plus a comparison with the default. A new Bun + Hono project also takes the shared layer `@khaymah/backend-kit` (`Stacks/Bun-Hono.md`, "Shared layer"); an existing project is not moved to it.
 
 - Front: React · Next.js · Astro
 - Back: Node · Bun · Hono · Express · Fastify · Go · Rust · PHP · .NET
