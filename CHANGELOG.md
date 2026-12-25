@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.8 — 2026-12-25
+
+- **New Bun + Hono projects take the shared layer `@khaymah/backend-kit`.** `Stacks/Bun-Hono.md` has a "Shared layer" section: a new project installs a release tag of the package and imports env parsing, the logger, graceful shutdown, the error classes, the response senders, the error handler, the request id, route validation, the health route, the database factory, `BaseColumns`, service-key authentication, crypto helpers and the Redis client from it instead of writing them. A table maps each file this stack names to the entry point that replaces it. An existing project is never moved to the package, and its response shape and error codes are never changed to match it, unless the owner asks. User sign-in, RBAC, settings, events, jobs and rate limiting stay in the project. `Reference/stack-list.md` points to the section.
+
 ## 0.6.7 — 2026-12-24
 
 - **`kit-reload` refreshes the profile too, in the running session.** The uploaded `sabry-profile` reaches a container only when it starts, so a profile change (a new relay URL, a pinned account) did not reach sessions already running. The profile now also lives in the owner's shared memory at `/owner/kit-profile.md`: `kit-setup` writes it there, and `kit-reload` reads it through the `Shared_Memory` connector. When it is newer, `kit_profile.py remote-import` lists the changes and merges them only after the owner confirms (`--yes`); only profile keys of the right type are taken, a protection is never switched off this way, and an unreadable copy is never overwritten. When the local one is newer it is written back (`remote-export`). The signing key never goes to shared memory.

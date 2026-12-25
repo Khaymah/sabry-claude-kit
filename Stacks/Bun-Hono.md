@@ -17,7 +17,35 @@ The default backend stack. Database rules, `SystemSettings` and migrations: **`S
 - Real streaming: `c.stream()` / `streamSSE()`, not `new Response(ReadableStream)`.
 - Middleware order matters: global middleware before route middleware.
 - Share request data with `c.set()` / `c.get()`, typed through the app's `Variables`.
-- Validate every input at the route with `@hono/zod-validator` and read it with `c.req.valid()`.
+- Validate every input at the route and read it with `c.req.valid()`: `Validate` from the shared layer below in a new project, `@hono/zod-validator` in a project without it.
+
+---
+
+## Shared layer — `@khaymah/backend-kit`
+
+A **new** project on this stack installs the shared layer and imports the parts in the table instead of writing them. A project that already exists stays as it is: never move one to the package, and never change its response shape, error codes or status codes to match it, unless the owner asks.
+
+- Install a release tag, never a branch: `bun add "github:Khaymah/backend-kit#<tag>"`. List the tags with `git ls-remote --tags https://github.com/Khaymah/backend-kit` and take the newest; a tag ending in `-rc.N` is a release candidate, so prefer the newest tag without it once one exists. Upgrade by changing the tag, after reading the package's `CHANGELOG.md`.
+- There is no root export: import each part from its entry point (`@khaymah/backend-kit/Hono`, `/Postgres`, …). The project installs the peers of the entry points it uses, in the versions the package's `README.md` lists: `zod`, `hono`, `drizzle-orm` with `pg`, and `ioredis` only with `/Redis`.
+
+| This file names | A new project imports |
+|---|---|
+| `Config/Env.ts` | `LoadEnv`, `BASE_ENV_SHAPE` and the `ZEnv…` helpers from `/Env` |
+| `Config/Logger.ts` | `CreateLogger` from `/Logger` |
+| graceful shutdown in `Server.ts` | `OnShutdown`, `InstallSignalHandlers` from `/Lifecycle` |
+| `Core/Errors/App.Errors.ts` | `AppError`, its subclasses and `ERROR_CODES` from `/Errors` |
+| `Core/Response/Response.Helper.ts` and the `Error` middleware | `SendSuccess`, `SendCreated`, `SendPaginated`, `SendCursorPaginated`, `SendNoContent`, `CreateErrorHandler`, `NotFoundHandler`, `RequestId` from `/Hono` |
+| validation at the route | `Validate` from `/Hono`, or from `/HonoOpenApi` when the API is documented |
+| the health route | `CreateHealthRoute` from `/Hono` |
+| `Config/Database.ts`, `BaseColumns`, running migrations | `CreateDatabase`, `BaseColumns`, `RunMigrations` from `/Postgres` |
+| API keys between services | `CreateServiceAuth` from `/Hono`, `CreateServiceClientsTable` and `CreateServiceClientStore` from `/Postgres` |
+| encryption, HMAC, hashing, webhook signatures | `/Crypto` |
+| Redis client, distributed lock | `/Redis` |
+
+- The package answers with the shape in "Responses" below, adds `RequestId` to every error and sets `X-Request-Id` on every response; its pagination is `Page` and `Limit`.
+- Not in the package, so built in the project as this file says: user sign-in and sessions, RBAC, `Modules/Settings/`, the event bus, jobs and rate limiting.
+- Something every project needs is missing or wrong in the package: fix it in the package and release a tag. Do not patch a copy inside the project.
+- Where a section below shows a hand-written version of a row in the table, it describes a project without the package.
 
 ---
 
