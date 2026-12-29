@@ -99,6 +99,9 @@ PATCH_FILE_BYTES = 256 * 1024
 PATCH_LINE_BYTES = 2000
 PATCH_SECONDS = 4.0
 FETCH_SECONDS = 120
+REMOTES_ASKED = 4
+COMMITS_ASKED = 8
+IGNORED_COMPARED = 5000
 BUNDLE_HEADER_LINES = 400
 PATCH_CACHE = 5000
 PATCH_MARK = b"\ndiff --git "
@@ -1055,7 +1058,7 @@ def clone_url(url):
             found = f"ssh://git@{where}{parts.path}"
         else:
             return None
-    return found if CLONE_URL.match(found) else None
+    return found if CLONE_URL.match(found) and redact(found)[1] == 0 else None
 
 
 def normalize_repo(url):
@@ -2136,25 +2139,85 @@ def lacking(tree_dir, needs):
     return [(sha, subject) for sha, subject in needs if git(["cat-file", "-e", sha + "^{commit}"], tree_dir)[0] != 0]
 
 
-def fetch_bundle(tree_dir, path, key, seq, fetched):
+def quiet_fetch(tree_dir, args):
+    try:
+        return git(["fetch", "--quiet"] + args, tree_dir, timeout=FETCH_SECONDS)[0] == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def fetch_commit(tree_dir, sha):
+    """Asks each remote for one commit by its id, into a ref so git counts it as history. A shallow clone, or
+    one that follows a single branch, gets a pushed commit this way when git fetch --all does not bring it."""
+    shallow = git(["rev-parse", "--is-shallow-repository"], tree_dir)[1] == "true"
+    for remote in git(["remote"], tree_dir)[1].split()[:REMOTES_ASKED]:
+        if quiet_fetch(tree_dir, (["--depth=1"] if shallow else []) + [remote, f"{sha}:refs/relay-restore/base-{sha[:12]}"]):
+            return True
+    return False
+
+
+def fetch_bundle(tree_dir, path, key, seq, tried):
     """Brings one snapshot's commits into the checkout. When the checkout lacks a commit the snapshot starts
-    from, its remotes are fetched, once a restore, and the snapshot is tried again. Returns why it failed."""
+    from, its remotes are fetched, once a restore, then asked for that commit by id, and the snapshot is tried
+    again. Returns why it failed, and whether a commit is missing."""
     ref = f"refs/relay/{key}:refs/relay-restore/{seq}"
     code, _, err = git(["fetch", "--quiet", path, ref], tree_dir, timeout=600)
     if code == 0:
-        return None
+        return None, False
     needs = bundle_needs(path)
-    if lacking(tree_dir, needs) and not fetched:
-        fetched.append(True)
-        git(["fetch", "--quiet", "--all"], tree_dir, timeout=FETCH_SECONDS)
+    if lacking(tree_dir, needs):
+        if "--all" not in tried:
+            tried.add("--all")
+            quiet_fetch(tree_dir, ["--all"])
+        for sha, _ in lacking(tree_dir, needs):
+            if sha not in tried and len(tried) <= COMMITS_ASKED:
+                tried.add(sha)
+                fetch_commit(tree_dir, sha)
         code, _, err = git(["fetch", "--quiet", path, ref], tree_dir, timeout=600)
         if code == 0:
-            return None
+            return None, False
     missing = lacking(tree_dir, needs)
     if missing:
         sha, subject = missing[0]
-        return f"it starts from commit {sha[:12]} ({plain(subject, 80)}), which this checkout does not have, also after git fetch"
-    return plain(err.strip(), 300) or "git could not read it"
+        return f"it starts from commit {sha[:12]} ({plain(subject, 80)}), which this checkout does not have, also after git fetch", True
+    return plain(err.strip(), 300) or "git could not read it", False
+
+
+def head_adrift(tree_dir):
+    """True when the checkout sits on a commit that no branch, tag or other ref holds: moving it away would
+    leave that commit in the reflog only."""
+    if git(["symbolic-ref", "-q", "HEAD"], tree_dir)[0] == 0:
+        return False
+    code, sha, _ = git(["rev-parse", "-q", "--verify", "HEAD^{commit}"], tree_dir)
+    if code != 0 or not sha:
+        return False
+    code, held, _ = git(["for-each-ref", "--count=1", "--contains", sha], tree_dir)
+    return not (code == 0 and held)
+
+
+def ignored_in_the_way(tree_dir, commits):
+    """An ignored file or folder of this checkout that laying out one of these commits would replace or remove.
+    git counts ignored files as expendable; a restore does not. Returns its path, or None."""
+    code, top, _ = git(["rev-parse", "--show-toplevel"], tree_dir)
+    top = top if code == 0 and top else tree_dir
+    code, raw, _ = git_bytes(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], top, timeout=120)
+    entries = [os.fsdecode(item).rstrip("/") for item in raw.split(b"\0") if item]
+    if code != 0 or len(entries) > IGNORED_COMPARED:
+        return f"{len(entries)} ignored files and folders, too many to compare" if code == 0 else "ignored files git could not list"
+    own = set(entries)
+    above = {"/".join(parts[:n]) for parts in (entry.split("/") for entry in entries) for n in range(1, len(parts))}
+    asked = sorted(own | above)
+    for commit in commits:
+        for at in range(0, len(asked), 200):
+            code, out, _ = git_bytes(["ls-tree", "-z", commit, "--"] + asked[at:at + 200], top)
+            if code != 0:
+                return "ignored files git could not compare"
+            for record in out.split(b"\0"):
+                meta, _, path = record.partition(b"\t")
+                name = os.fsdecode(path)
+                if name in own or (name in above and b" blob " in meta):
+                    return name
+    return None
 
 
 def common_dir(folder):
@@ -2167,9 +2230,9 @@ def beside(worktree, key):
     Returns the folder, or None and why not."""
     target = f"{worktree.rstrip(os.sep)}-relay-{re.sub(r'[^A-Za-z0-9]', '', key)[:8]}"
     if os.path.lexists(target):
-        if common_dir(target) and common_dir(target) == common_dir(worktree) and worktree_is_clean(target):
+        if common_dir(target) and common_dir(target) == common_dir(worktree) and worktree_is_clean(target) and not head_adrift(target):
             return target, None
-        return None, f"{target} is in the way and is not a clean worktree of this repository; move it, or commit or stash the checkout's changes"
+        return None, f"{target} is in the way and is not a clean worktree of this repository; move it, then restore again"
     code, _, err = git(["worktree", "add", "--quiet", "--detach", target], worktree, timeout=600)
     if code != 0:
         return None, f"could not add a worktree beside the checkout: {plain(err.strip(), 300)}"
@@ -2211,18 +2274,21 @@ def rebuild(session, fetch, args):
 
     snapshots = [b for b in blobs if b["Kind"] == "Snapshot"]
     tree_dir = worktree or os.path.join(out, "worktree")
-    moved, skipped = False, []
+    moved, skipped = None, []
     if snapshots:
         if worktree:
             if not os.path.isdir(os.path.join(worktree, ".git")) and git(["rev-parse", "--git-dir"], worktree)[0] != 0:
                 print("relay: --worktree is not a git checkout", file=sys.stderr)
                 return 1
             if not worktree_is_clean(worktree):
+                moved = "has uncommitted or untracked files"
+            elif head_adrift(worktree):
+                moved = "is on commits that no branch holds"
+            if moved:
                 tree_dir, why = beside(worktree, key)
                 if not tree_dir:
-                    print(f"relay: the checkout has uncommitted or untracked files, and {why}", file=sys.stderr)
+                    print(f"relay: the checkout {moved}, and {why}", file=sys.stderr)
                     return 1
-                moved = True
         elif args.clone:
             if git(["clone", "--quiet", args.clone, tree_dir], out, timeout=600)[0] != 0:
                 print("relay: git clone failed", file=sys.stderr)
@@ -2231,19 +2297,20 @@ def rebuild(session, fetch, args):
             os.makedirs(tree_dir, exist_ok=True)
             git(["init", "--quiet"], tree_dir)
         with tempfile.TemporaryDirectory() as tmp:
-            fetched = []
+            tried = set()
             for blob in snapshots:
                 path = os.path.join(tmp, f"{blob['Seq']}.bundle")
                 with open(path, "wb") as fh:
                     fh.write(fetch(blob))
-                why = fetch_bundle(tree_dir, path, key, blob["Seq"], fetched)
+                why, missing = fetch_bundle(tree_dir, path, key, blob["Seq"], tried)
                 if why and blob is not snapshots[-1]:
                     skipped.append(str(blob["Seq"]))
                 elif why:
                     source = session.get("CloneUrl") if CLONE_URL.match(str(session.get("CloneUrl") or "")) else None
-                    print(f"relay: snapshot {blob['Seq']} cannot be laid out: {why}. Push that commit from the machine that made it"
-                          + (", or restore into a checkout that has it" if worktree or args.clone
-                             else f", or restore with --clone {source or 'URL'}"), file=sys.stderr)
+                    advice = "" if not missing else (". Push that commit from the machine that made it"
+                                                     + (", or restore into a checkout that has it" if worktree or args.clone
+                                                        else f", or restore with --clone {source or 'URL'}"))
+                    print(f"relay: snapshot {blob['Seq']} cannot be laid out: {why}{advice}", file=sys.stderr)
                     return 1
         last = snapshots[-1]["GitCommit"]
         _, parent, _ = git(["rev-parse", "-q", "--verify", f"{last}^"], tree_dir)
@@ -2252,6 +2319,19 @@ def rebuild(session, fetch, args):
         else:
             branch = (session.get("Branch") or "relay-restore").replace(" ", "-")
         start = parent if parent and GIT_SHA.match(parent) else last
+        if worktree:
+            held = ignored_in_the_way(tree_dir, [start, last])
+            if held and not moved:
+                moved = f"holds {plain(held, 160)}, which the session would replace"
+                tree_dir, why = beside(worktree, key)
+                if not tree_dir:
+                    print(f"relay: the checkout {moved}, and {why}", file=sys.stderr)
+                    return 1
+                held = ignored_in_the_way(tree_dir, [start, last])
+            if held:
+                print(f"relay: {tree_dir} holds {plain(held, 160)}, which the session would replace; move it, then restore again",
+                      file=sys.stderr)
+                return 1
         kept, err = branch_kept(tree_dir, branch, start), ""
         if not kept:
             code, _, err = git(["checkout", "--quiet", "--force", "-B", branch, start], tree_dir)
@@ -2286,8 +2366,8 @@ def rebuild(session, fetch, args):
           f"{len(artifacts)} artifact(s) into {out}"
           + (f"; files laid out in {tree_dir} " + (f"on branch {branch}" if branch else f"with no branch ({taken} {kept})")
              if snapshots else "")
-          + ("; the checkout has changes of its own, so the session went to a new worktree beside it" if moved else "")
-          + (f"; older snapshot(s) {', '.join(skipped)} were skipped, their starting commits are not here" if skipped else "")
+          + (f"; the checkout {moved}, so the session went to a new worktree beside it" if moved else "")
+          + (f"; older snapshot(s) {', '.join(skipped)} were skipped, they could not be read here" if skipped else "")
           + (f"; transcript bytes missing at {', '.join(gaps)} (purged or never sent)" if gaps else "")
           + (f"; transcript chunks {', '.join(overlaps)} repeat earlier bytes" if overlaps else ""))
     return 0
@@ -2405,6 +2485,9 @@ def main_with(argv):
             return handlers[args.cmd](args)
         except (OSError, RuntimeError) as error:
             print(f"relay: {error}", file=sys.stderr)
+            return 1
+        except subprocess.TimeoutExpired as error:
+            print(f"relay: {' '.join(str(part) for part in error.cmd[:1] + error.cmd[5:8])} did not finish in {int(error.timeout)} seconds", file=sys.stderr)
             return 1
     parser.print_help()
     return 0

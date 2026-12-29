@@ -1566,6 +1566,183 @@ class Visibility(Concurrency):
         self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
         self.assertEqual(self.git("status", "--porcelain", cwd=other), "M a.txt")
 
+    def hide(self, folder, *patterns):
+        with open(os.path.join(folder, self.git("rev-parse", "--git-common-dir", cwd=folder), "info", "exclude"), "a") as fh:
+            fh.write("\n".join(patterns) + "\n")
+
+    def put(self, folder, name, text):
+        os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+        with open(os.path.join(folder, name), "w") as fh:
+            fh.write(text)
+
+    def session_with_settings(self):
+        """A session whose snapshot tracks cfg/local.json and a file named build."""
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("cfg/local.json", "theirs\n")
+        self.write("build", "a file\n")
+        self.stop()
+        return other, self.export_tar()
+
+    def test_an_ignored_file_the_session_would_replace_sends_the_session_beside_the_checkout(self):
+        other, tar_path = self.session_with_settings()
+        self.hide(other, "cfg/local.json", "build/", "cache/")
+        self.put(other, "cfg/local.json", "mine\n")
+        self.put(other, "build/mine.db", "rows\n")
+        self.put(other, "cache/x", "kept\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=other), "")
+        head = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other)
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("which the session would replace, so the session went to a new worktree beside it", text)
+        self.assertEqual(self.read(other, "cfg/local.json"), "mine\n")
+        self.assertEqual(self.read(other, "build/mine.db"), "rows\n")
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other), head)
+        side = other + "-relay-testsess"
+        self.assertEqual(self.read(side, "cfg/local.json"), "theirs\n")
+        self.assertEqual(self.read(side, "build"), "a file\n")
+
+    def test_an_ignored_file_under_a_folder_the_session_turns_into_a_file_is_kept(self):
+        other, tar_path = self.session_with_settings()
+        self.hide(other, "*.db")
+        self.put(other, "build/deep/mine.db", "rows\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=other), "")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("the checkout holds build, which the session would replace", text)
+        self.assertEqual(self.read(other, "build/deep/mine.db"), "rows\n")
+        self.assertEqual(self.read(other + "-relay-testsess", "build"), "a file\n")
+
+    def test_ignored_files_the_session_does_not_touch_stay_and_the_checkout_is_used(self):
+        other, tar_path = self.session_with_settings()
+        self.hide(other, "cache/", "*.log", "cfg/mine.json")
+        self.put(other, "cache/x", "kept\n")
+        self.put(other, "cfg/mine.json", "mine\n")
+        self.put(other, "run.log", "log\n")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("beside it", text)
+        self.assertEqual(self.read(other, "cfg/local.json"), "theirs\n")
+        self.assertEqual([self.read(other, name) for name in ("cache/x", "cfg/mine.json", "run.log")], ["kept\n", "mine\n", "log\n"])
+
+    def test_an_ignored_file_in_the_worktree_beside_the_checkout_stops_the_restore(self):
+        other, tar_path = self.session_with_settings()
+        side = other + "-relay-testsess"
+        self.git("worktree", "add", "-q", "--detach", side, cwd=other)
+        self.hide(other, "cfg/local.json")
+        self.put(side, "cfg/local.json", "mine\n")
+        self.put(other, "notes.txt", "mine too\n")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1, text)
+        self.assertIn("holds cfg/local.json, which the session would replace; move it", text)
+        self.assertEqual(self.read(side, "cfg/local.json"), "mine\n")
+        self.assertFalse(os.path.exists(os.path.join(side, "build")))
+
+    def test_a_checkout_on_commits_that_no_branch_holds_is_left_alone(self):
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        tar_path = self.export_tar()
+        self.git("checkout", "-q", "--detach", cwd=other)
+        self.put(other, "mine.txt", "mine\n")
+        self.git("add", "-A", cwd=other)
+        self.git("commit", "-q", "-m", "mine", cwd=other)
+        mine = self.git("rev-parse", "HEAD", cwd=other)
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("the checkout is on commits that no branch holds, so the session went to a new worktree beside it", text)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=other), mine)
+        self.assertEqual(self.read(other + "-relay-testsess", "a.txt"), "a\nwork in progress\n")
+        self.git("checkout", "-q", "-b", "kept", cwd=other)
+        self.git("checkout", "-q", "--detach", cwd=other)
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "again"))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("beside it", text)
+        self.assertEqual(self.git("rev-parse", "kept", cwd=other), mine)
+
+    def test_a_worktree_beside_the_checkout_on_commits_of_its_own_is_not_reused(self):
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        side = other + "-relay-testsess"
+        self.git("worktree", "add", "-q", "--detach", side, cwd=other)
+        self.put(side, "mine.txt", "mine\n")
+        self.git("add", "-A", cwd=side)
+        self.git("commit", "-q", "-m", "mine", cwd=side)
+        mine = self.git("rev-parse", "HEAD", cwd=side)
+        self.put(other, "notes.txt", "mine too\n")
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1, text)
+        self.assertIn("is in the way", text)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=side), mine)
+
+    def slow(self, when):
+        """git calls that match are answered like a remote that never replies."""
+        real = relay.git
+
+        def fake(args, cwd, env=None, timeout=60):
+            if when(args):
+                raise subprocess.TimeoutExpired(["git", "-c", "a", "-c", "b"] + args, timeout)
+            return real(args, cwd, env, timeout)
+
+        relay.git = fake
+        self.addCleanup(setattr, relay, "git", real)
+
+    def test_a_remote_that_never_answers_still_ends_with_the_missing_commit_named(self):
+        other, pushed = self.behind()
+        self.slow(lambda args: args[:2] == ["fetch", "--quiet"] and not args[2].endswith(".bundle"))
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1, text)
+        self.assertIn(f"it starts from commit {pushed[:12]} (three: the cart)", text)
+        self.assertIn("Push that commit from the machine that made it", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_git_that_never_finishes_is_reported_in_one_line(self):
+        other, _ = self.behind()
+        self.slow(lambda args: args[:2] == ["fetch", "--quiet"] and args[2].endswith(".bundle"))
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1, text)
+        self.assertRegex(text, r"^relay: git fetch --quiet \S+ did not finish in 600 seconds\n$")
+
+    def test_a_snapshot_git_cannot_read_is_not_blamed_on_a_missing_commit(self):
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        broken = ({"Kind": "Snapshot", "Seq": 9, "File": "blobs/snapshot-9.bin", "GitCommit": "0" * 40}, b"not a bundle")
+        code, text = self.run_import(self.export_tar(extra=[broken]), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1, text)
+        self.assertIn("snapshot 9 cannot be laid out", text)
+        self.assertNotIn("Push that commit", text)
+
+    def test_import_into_a_shallow_clone_of_one_branch_asks_for_the_commit_by_id(self):
+        self.plain()
+        self.pushed_repo()
+        remote = os.path.join(self.root, "remote.git")
+        self.git("checkout", "-q", "-b", "feat")
+        self.write("b.txt", "b\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "three: the cart")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/feat")
+        self.git("fetch", "-q", "origin")
+        pushed = self.git("rev-parse", "HEAD")
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        other = self.clone_of("file://" + remote, "other", "--depth", "1", "--single-branch", "-b", "main")
+        self.git("fetch", "-q", "--all", cwd=other)
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", pushed], cwd=other, capture_output=True).returncode, 0)
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
+        self.assertEqual(self.read(other, "b.txt"), "b\n")
+        self.assertEqual(self.git("rev-parse", f"refs/relay-restore/base-{pushed[:12]}", cwd=other), pushed)
+
     def behind(self):
         """A checkout that stopped one pushed commit before the one the session's snapshot starts from."""
         self.plain()
@@ -1633,7 +1810,7 @@ class Visibility(Concurrency):
                    fh.read())
         code, text = self.run_import(self.export_tar(extra=[old]), "--worktree", other, "--into", os.path.join(self.root, "restored"))
         self.assertEqual(code, 0, text)
-        self.assertIn("older snapshot(s) 0 were skipped", text)
+        self.assertIn("older snapshot(s) 0 were skipped, they could not be read here", text)
         self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
 
     def test_the_clone_address_carries_no_user_name_or_password(self):
@@ -1651,6 +1828,7 @@ class Visibility(Concurrency):
             "/srv/git/shop.git": None,
             "file:///srv/git/shop.git": None,
             "https://github.com/o/shop.git?token=" + word: "https://github.com/o/shop.git",
+            "https://git.example.com/gh" + "p_" + "a1B2c3D4e5" * 4 + "/shop.git": None,
             "https://github.com/o/sh op.git": None,
             "https://github.com:x/o/shop.git": None,
             "": None,
