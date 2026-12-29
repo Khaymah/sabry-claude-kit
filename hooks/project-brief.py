@@ -38,6 +38,10 @@ try:
     import kit_project
 except Exception:
     kit_project = None
+try:
+    import kit_night
+except Exception:
+    kit_night = None
 
 MAX_CHARS = 1800
 SKIP = {"node_modules", ".git", "dist", "build", ".next", "out", "coverage", ".turbo", "vendor",
@@ -216,6 +220,12 @@ def build(root):
     n = memory_entries(root)
     if n:
         lines.append(f"- Project memory: `.agents/memory/MEMORY.md` has {n} entries; check it before exploring the codebase.")
+    try:
+        night = kit_night.brief_line(root) if kit_night else ""
+    except Exception:
+        night = ""
+    if night:
+        lines.insert(1, night)
     plan = kit_plans.brief_line(root) if kit_plans else ""
     if plan:
         lines.append(plan)

@@ -206,10 +206,12 @@ def test_registration():
     check("usage record مسجَّل (SessionEnd)", "usage.py" in blob and " record" in blob)
     check("project-brief مسجَّل (SessionStart)", "project-brief.py" in blob)
     check("kit_project --remind مسجَّل (PreToolUse)", "kit_project.py" in blob and " --remind" in blob)
+    check("kit_night مسجَّل (PreToolUse --guard ×3 + Stop --stop + UserPromptSubmit --prompt)",
+          blob.count("kit_night.py") == 5 and blob.count(" --guard") == 3)
     check("read-budget مسجَّل (PreToolUse · Read)", "read-budget.py" in blob)
     check("stop-reminders مسجَّل (Stop: التحقق + الخطة + المراجعة في تنبيه واحد)", "stop-reminders.py" in blob)
     check("التذكيرات الثلاثة غير مسجَّلة منفردة على Stop",
-          "verify-reminder.py" not in blob and "kit_plans.py\" --stop" not in blob)
+          "verify-reminder.py" not in blob and "kit_plans.py\\\" --stop" not in blob)
     check("doctor brief مسجَّل (SessionStart)", "doctor.py" in blob and " brief" in blob)
     check("لا hook يفرض موديل على الـ subagents", "enforce-opus" not in blob
           and "enforce-sonnet" not in blob, "الموديل يأتي من frontmatter كل agent")
@@ -422,6 +424,7 @@ def main():
     test_suite("🗺  خطط المهام الطويلة", "test_kit_plans.py")
     test_suite("🚦 مراحل المشروع والـ Gates", "test_kit_project.py")
     test_suite("📄 نسخة العميل PDF من مستندات المشروع", "test_project_pdf.py")
+    test_suite("🌙 وضع النوم: أمر الليلة والـ guards والتقرير", "test_kit_night.py")
     test_suite("🔔 تذكيرات آخر الدور في تنبيه واحد", "test_stop_reminders.py")
     test_suite("⚓ الأساسيات مع كل رسالة + تصحيح اللغة", "test_turn_anchor.py")
     test_suite("📚 الـ playbooks المناسبة مع كل طلب", "test_playbook_route.py")

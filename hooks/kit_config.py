@@ -46,6 +46,7 @@ DEFAULTS = {
     "lessons": True,
     "long_task_plans": True,
     "project_spine": True,
+    "night_run": True,
     "attribution_guard": True,
     "turn_anchor": True,
 }

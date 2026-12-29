@@ -67,6 +67,7 @@ SWITCH_LABELS = {
     "lessons": "lessons from the owner's corrections",
     "long_task_plans": "checkbox plans for long tasks",
     "project_spine": "project phase and gates in the session brief, and one note when code is written before G3",
+    "night_run": "night run: while an order runs, no question to the owner and nothing merged, released or pushed outside night/ branches",
     "turn_anchor": "the basics (language, questions, permission, attribution) with every message",
     "attribution_guard": "Claude Code attribution off in project settings",
 }

@@ -44,8 +44,9 @@ WHATS_NEW = {
             "`portfolio` keeps one line per project in your shared memory, and `pdf` makes the client's copy of the scope, the UAT acceptance or the handover record",
             "plain sentences run it: \"the client signed\" is recorded, a feature outside the scope becomes a change request, no command to remember",
             "a project with no state gets one brief line offering init; nothing else changes until you run it",
+            "/sabry-kit:kit-night: say you are going to sleep, answer every question once, and wake up to draft pull requests with a review map each; nothing is merged or deployed without you",
         ],
-        "switches": ["project_spine"],
+        "switches": ["project_spine", "night_run"],
     },
     "0.4.0": {
         "summary": [

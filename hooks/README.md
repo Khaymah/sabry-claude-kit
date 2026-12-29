@@ -76,6 +76,7 @@
 | `lessons` | ✅ | `lessons`: تسجيل تصحيحات المالك وعرضها في الجلسات اللي بعدها |
 | `long_task_plans` | ✅ | `kit_plans`: خطة المهمة الطويلة في الملخص + تذكير الـ checkboxes + حفظ الحالة قبل الـ compaction |
 | `project_spine` | ✅ | `kit_project`: سطر مرحلة المشروع والـ Gate الجاي في الملخص، وملاحظة واحدة لو كود اتكتب قبل G3. من غير `.agents/project.md` مالوش أي أثر |
+| `night_run` | ✅ | `kit_night`: طول ما أمر ليلة شغّال (`/sabry-kit:kit-night`) بيرفض السؤال للمالك والـ commit أو الـ push بره `night/` والـ merge والـ release والـ PR غير الـ draft، وبيبعت الموديل للبند الجاي. من غير أمر شغّال مالوش أي أثر |
 | `turn_anchor` | ✅ | `turn-anchor`: سطر الأساسيات مع كل رسالة + تصحيح لو آخر رد طلع إنجليزي |
 | `attribution_guard` | ✅ | `attribution-guard`: يقفل توقيع Claude Code في `.claude/settings.json` ويمسح الـ workflow القديم بتاع الكيت. `github_owners` في الـ profile بيحصره في حسابات معيّنة |
 
@@ -120,6 +121,9 @@
 | `shared_memory.py --start` | SessionStart | لو سيرفر الـ memory المشتركة متظبط (`shared_memory.py setup`): يجيب الـ preferences والـ stack والدروس العامة في حدود 1.5 ثانية ويحقنها جنب الـ profile ويحدّث نسخة محلية. لو السيرفر مش بيرد يحقن النسخة المحلية بتاريخها. وبيبعت الدروس العامة اللي مستنية في `outbox.jsonl` | لا |
 | `relay.py hook` | PostToolUse (async) · Stop (async) · StopFailure · PreCompact · SessionEnd | Relay: لو الـ memory المشتركة متظبطة وفيه مفتاح age (`relay.py setup --recipient age1...`): يحفظ الجزء الجديد من الـ transcript ونسخة من ملفات الشغل (git snapshot من غير ما يلمس الـ index أو الـ branch، ومن غير `.env` والمفاتيح والملفات فوق 20MB واللي في `.relayignore`) بعد شيل الـ secrets وتشفيرها بـ age، ويبعتها للـ Vault. عند الوقوف يحفظ كمان الـ auto memory وآخر رسالة وcheckpoint. لو السيرفر واقع تفضل في outbox وتتبعت بعدين. ما بيطبعش حاجة ومابيستهلكش tokens. الاسترجاع: `relay.py restore KEY --identity FILE --into DIR --clone REPO` | لا |
 | `kit_project.py --remind` | PreToolUse · `Write\|Edit\|MultiEdit` | مشروع له `.agents/project.md` ولسه قبل G3 (الـ scope أو الخطة الفنية متوافقش عليهم): ملاحظة واحدة في الجلسة عند أول ملف كود، إن الكود ممكن يتعاد. الملفات تحت `.agents/` وغير الكود مستثناة. بيتقفل بـ `project_spine` | لا |
+| `kit_night.py --guard` | PreToolUse · `AskUserQuestion` · `Bash` · أدوات GitHub (MCP) | أمر ليلة شغّال (اتعمله `start` على الجهاز ده): بيرفض السؤال للمالك (البند يتركن بسؤاله)، و `git commit` / `merge` / `rebase` على branch مش `night/…`، وأي `git push` لغير `night/…` أو بـ force أو tags أو حذف، و `gh pr merge` / `pr ready` / `release` / `workflow run`، والـ PR غير الـ draft، وكل أمر في `Deny commands`. بيقرا سطر الأمر، مش sandbox. بيتقفل بـ `night_run` | **أيوه** |
+| `kit_night.py --stop` | Stop | أمر ليلة شغّال: بيرجّع الموديل للبند الجاي، ولما البنود تخلص أو حد الوقت أو عدد البنود ييجي أو 3 بنود يفشلوا ورا بعض بيطلب التقرير والقفل. بيسكت بعد 3 مرات من غير أي تغيير في الأمر أو التقرير. مش جزء من `stop-reminders` لأنه لازم يشتغل والـ `stop_hook_active` شغّال | **أيوه** (جوه الحدود) |
+| `kit_night.py --prompt` | UserPromptSubmit | أمر ليلة شغّال ورسالة مش إشعار ولا تنبيه مجدول: سطر بيقول إن الليلة خلصت لو المالك هو اللي كتب (التقرير، القفل، ثم الـ brief) | لا |
 | `kit_plans.py --stop` | عن طريق `stop-reminders` | فيه خطة نشطة في `.agents/plans/<slug>/plan.md` واتعدّلت ملفات بعد آخر تحديث ليها: يطلب تعليم البنود اللي خلصت (مرة لكل تغيير) | لا |
 | `kit_plans.py --precompact` | PreCompact | يحفظ مكان الخطة، الملفات المتعدّلة وغير المتسجّلة، وآخر رسائل المالك في `~/.agents/state/` | لا |
 | `kit_plans.py --start` | SessionStart (بعد compaction بس) | يرجّع الحالة المحفوظة للـ context عشان المهمة تكمّل من مكانها | لا |
@@ -137,6 +141,7 @@
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
 | `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر المشروع في جدول كل المشاريع). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
+| `kit_night.py` | وضع النوم: `collect` (المفتوح في الـ Gate والخطط والـ change requests الموافق عليها) · `new` · `check` · `start` · `status` · `report` (هيكل التقرير من الأمر، واللي ناقصه) · `save` (الأمر والتقرير على `night/<date>/order` من غير ما يلمس الـ working tree) · `resume` (بعد استبدال الجهاز) · `close`. الأمر مابيتنفذش غير بعد `start` على نفس الجهاز: علامة بره الريبو، فأمر جاي جوه ريبو معمول له clone بيتجاهل. بيستخدمه skill `kit-night` و `project-brief.py` |
 | `kit_profile.py` | CLI الـ profile (قسم 2) |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
 | `kit_reload.py` | `--check` · (بدون) · `--undo` · `--ref` · `--force`: يحدّث فولدر الكيت المتثبّت من GitHub وهو شغّال، بـ backup (الـ skill `/sabry-kit:kit-reload`) |
