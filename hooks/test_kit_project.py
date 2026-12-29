@@ -413,6 +413,27 @@ class ProjectTest(unittest.TestCase):
         self.assertRegex(slugs[0], r"^- app-[0-9a-f]{4}$")
         self.assertNotEqual(slugs[0], slugs[1], "two folders that differ only in Arabic keep two lines")
 
+    def test_a_heading_that_names_several_lines_covers_none(self):
+        self.write_doc("01-scope.md", "# Scope\n\n### SCOPE-04 — Order\n\n### SCOPE-05 — Approve\n\n### SCOPE-06 — Ship\n")
+        self.write_plan("m2", "## Phase 1: SCOPE-04, SCOPE-05, SCOPE-06\n- [x] SCOPE-04 the order form\n"
+                              "- [x] SCOPE-05 the approval\n- [x] Deploy to staging\n")
+        rows = {r["id"]: (r["state"], r["done"]) for r in kit_project.coverage(self.proj, "Plan/Project/01-scope.md")[0]}
+        self.assertEqual(rows, {"SCOPE-04": ("done", 1), "SCOPE-05": ("done", 1), "SCOPE-06": ("untracked", 0)},
+                         "a line nobody built does not ride on a shared heading")
+        self.write_plan("m2", "## Phase 1: SCOPE-04\n- [x] The order form\n- [ ] SCOPE-05 the approval\n")
+        rows = {r["id"]: (r["state"], r["done"], r["open"]) for r in
+                kit_project.coverage(self.proj, "Plan/Project/01-scope.md")[0]}
+        self.assertEqual(rows["SCOPE-04"], ("open", 1, 1), "an item under a one-line heading serves that line too")
+        self.assertEqual(rows["SCOPE-05"], ("open", 0, 1))
+
+    def test_a_template_note_left_in_a_document_keeps_the_gate_open(self):
+        self.init("product", "minimum")
+        for note in ("> Template for `Plan/Project/00-brief.md`. Closes gate G1.", "Rules: Playbooks/practices/estimation.md"):
+            self.write_doc("00-brief.md", f"# Brief\n\nWritten.\n\n{note}\n")
+            self.assertIn("still carries a template note", self.run_cmd("check", "G1").stdout, note)
+        self.write_doc("00-brief.md", "# Brief\n\n> A quote from the client.\n\nRules: we agreed on two.\n")
+        self.assertNotIn("template note", self.run_cmd("check", "G1").stdout)
+
     def test_a_gap_glued_to_arabic_or_underscores_still_counts(self):
         self.init("product", "minimum")
         for text in ("السعر الـTBD", "Price: __TBD__", "TBD_"):

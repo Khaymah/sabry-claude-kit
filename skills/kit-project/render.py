@@ -4,11 +4,13 @@ Renders one project document (Markdown written from the kit-project templates) i
 the client, in the look of the owner's offers.
 
     render.py <document.md> [--section "<heading>"]... [--skip "<heading>"]... [--sign "<heading>"]...
-              [--identity KEY] [--dir auto|rtl|ltr] [--date YYYY-MM-DD] [--out DIR] [--html-only] [--check]
+              [--title "<text>"] [--identity KEY] [--dir auto|rtl|ltr] [--date YYYY-MM-DD] [--out DIR]
+              [--html-only] [--check]
 
 --section keeps the title and only the named `##` sections; --skip leaves sections out; both
 repeat, and a wrong name lists the headings. --sign names the section the client fills by hand:
-a `TBD` left there prints as a blank line. Anywhere else nothing is produced while the chosen
+a `TBD` left there prints as a blank line. --title replaces the document's own title, for a
+copy that holds one part of it. Anywhere else nothing is produced while the chosen
 part is empty, holds a `TBD`, or still carries a template note. All text is escaped: Markdown
 outside what the templates use (headings, lists, tables, quotes, code blocks, `code`, **bold**)
 comes out as plain text.
@@ -38,12 +40,12 @@ ITEM = re.compile(r"^(\s*)(?:[-*+]|(\d{1,4})[.)])\s+(.*)$")
 BOX = re.compile(r"^\[([ xX])\]\s+(.*)$")
 RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 DIVIDER = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
-LEFTOVER = re.compile(r"^>\s*(?:Template for\b|Write it in the owner's language|Delete this note)|^Rules:\s+Playbooks/")
 TAG = re.compile(r"\((?:Standard\+|Advanced|Minimum only|client|product)\)$")
 FIELD = re.compile(r"(?<![A-Za-z])TBD(?![A-Za-z])(?:\s{0,3}\([^)]{0,200}\))?")
 ARABIC = re.compile(r"[\u0600-\u06FF\u0750-\u077F]")
 LATIN = re.compile(r"[A-Za-z]")
 CODE = re.compile(r"(`[^`]+`)")
+NUMBERS = re.compile(r"\+\d+(?:[ -]\d+)+|\d+(?:-\d+){2,}")
 BLANK = "\ue000"
 MAX_SHOWN = 10
 
@@ -118,7 +120,7 @@ def problems(title, lines):
     for i in kit_plans.open_lines(lines):
         if gap(lines[i]):
             found.append(f"  TBD: {lines[i].strip()[:120]}")
-        elif LEFTOVER.match(lines[i].strip()):
+        elif kit_project.NOTE.match(lines[i].strip()):
             found.append(f"  template note: {lines[i].strip()[:120]}")
     if not any(line.strip() for line in lines):
         found.append("  the chosen part is empty")
@@ -134,15 +136,17 @@ def direction(lines, forced):
 
 
 def inline(text, base):
-    """Escaped text with `code` and **bold**; a part in the other script keeps its own direction."""
+    """Escaped text with `code` and **bold**. A part in the other script keeps its own direction, and
+    so does a date or a phone number: after Arabic letters its hyphenated parts print in reverse order."""
+    own = "rtl" if ARABIC.search(text) else "ltr"
     parts = []
     for piece in CODE.split(html.escape(text, quote=True)):
         if CODE.fullmatch(piece):
             parts.append(f'<code dir="ltr">{piece[1:-1]}</code>')
         else:
-            parts.append(re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", piece))
+            bold = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", piece)
+            parts.append(NUMBERS.sub(r'<span dir="ltr">\g<0></span>', bold) if own == "rtl" else bold)
     body = "".join(parts).replace(BLANK, '<span class="blank"></span>')
-    own = "rtl" if ARABIC.search(text) else "ltr"
     return body if own == base or not text.strip() else f'<span dir="{own}">{body}</span>'
 
 
@@ -295,6 +299,7 @@ def render(args):
         raise DocError(f"cannot read {args.document} (missing, not a file, or larger than 512 KB)")
     lines = [line.replace(BLANK, "").replace("\ufeff", "") for line in lines]
     title, chosen = select(to_sign(lines, args.sign), args.section, args.skip)
+    title = kit_project.one_line(args.title) if args.title else title
     found = problems(title, chosen)
     if found:
         more = f"\n  … and {len(found) - MAX_SHOWN} more" if len(found) > MAX_SHOWN else ""
@@ -334,6 +339,7 @@ def main():
     parser.add_argument("--section", action="append", default=[])
     parser.add_argument("--skip", action="append", default=[])
     parser.add_argument("--sign", action="append", default=[])
+    parser.add_argument("--title", default=None)
     parser.add_argument("--identity", default=None)
     parser.add_argument("--dir", default="auto", choices=("auto", "rtl", "ltr"))
     parser.add_argument("--date", default=None)

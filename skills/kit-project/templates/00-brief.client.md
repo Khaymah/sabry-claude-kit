@@ -1,7 +1,7 @@
 # Client brief — TBD (project name)
 
 > Template for `Plan/Project/00-brief.md`. Closes gate G1. Sources: Playbooks/practices/requirements-scoping.md, Playbooks/practices/estimation.md, Playbooks/practices/project-kickoff.md, rules/deal-economics.md, Roles/Senior-PM.md, Roles/Business-Analyst.md
-> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>` once, a table in one row. Keep the order of the headings.
 > Delete this note when the document is written.
 
 ## Request
@@ -29,7 +29,7 @@
 
 ## Deal check
 
-- Price floor: TBD (owner's minimum, from the owner's profile)
+- Price floor: TBD (owner's minimum, from the profile or as the owner says; `N/A:` when the owner keeps none)
 - Expected price against the floor: TBD (rough range, above or below, not a quote)
 - Engagement: TBD (one-time or retainer)
 - Duration: TBD (expected calendar weeks)

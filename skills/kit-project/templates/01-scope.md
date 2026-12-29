@@ -1,7 +1,7 @@
 # Scope — TBD (project name)
 
 > Template for `Plan/Project/01-scope.md`. Closes gate G2. Sources: Playbooks/practices/requirements-scoping.md, Playbooks/practices/estimation.md, Playbooks/practices/project-kickoff.md, Roles/Senior-PM.md
-> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings. An estimate already agreed is recorded as it stands, not redone.
+> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>` once, a table in one row. Keep the order of the headings. An estimate already agreed is recorded as it stands, not redone.
 > Delete this note when the document is written.
 
 ## Summary
@@ -29,11 +29,14 @@ Rules: Playbooks/practices/requirements-scoping.md
 
 - TBD (one excluded item per line, by name)
 
+## Assumptions and exclusions
+
+- Assumptions: TBD (users, data, devices, languages, who provides what)
+- Exclusions: TBD (costs and work not in the number)
+
 ## Estimate
 
 - Range: TBD (low to high, in hours and calendar weeks)
-- Assumptions: TBD (users, data, devices, languages, who provides what)
-- Exclusions: TBD (costs and work not in the number)
 - Biggest unknown: TBD (what it is and how it gets resolved)
 
 Rules: Playbooks/practices/estimation.md
@@ -86,6 +89,9 @@ What the product needs to be sold, beyond its features. Each is a SCOPE line abo
 - Signed by: TBD (decision maker name and title, or the owner)
 - Date: TBD (YYYY-MM-DD)
 - Version signed: TBD (version number)
+
+## Approval record
+
 - Where the approval is recorded: TBD (file path, email subject and date, or the owner's statement and its date)
 
 ## Offer and deposit (client)

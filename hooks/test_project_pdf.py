@@ -160,14 +160,14 @@ class RenderTest(unittest.TestCase):
         return self.write("".join(done), name)
 
     def test_copy_to_sign_prints_the_open_fields_as_blanks(self):
-        cases = (("01-scope.md", ["Sign-off", "Offer and deposit (client)"],
-                  ["--sign", "Sign-off", "--skip", "Offer and deposit"]),
+        cases = (("01-scope.md", ["Sign-off", "Approval record", "Offer and deposit (client)"],
+                  ["--skip", "Estimate", "--skip", "Approval record", "--skip", "Offer and deposit", "--sign", "Sign-off"]),
                  ("06-qa.md", ["UAT acceptance (client)"],
                   ["--section", "UAT acceptance (client)", "--sign", "UAT acceptance"]),
-                 ("09-handover.md", ["Sign-off"], ["--sign", "Sign-off"]))
+                 ("09-handover.md", ["Sign-off"], ["--skip", "Final invoice", "--sign", "Sign-off"]))
         for name, keep, flags in cases:
             path = self.filled(name, keep)
-            refused = self.run_cli(path, "--check", *[a for a in flags[:flags.index("--sign")]])
+            refused = self.run_cli(path, "--check", *flags[:flags.index("--sign")])
             self.assertEqual(refused.returncode, 2, f"{name}: without --sign the open fields stop the copy")
             result = self.run_cli(path, "--out", self.out, "--html-only", *flags)
             self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
@@ -193,6 +193,19 @@ class RenderTest(unittest.TestCase):
         two = self.html("# T\n\n```\none\n```\n```\ntwo\n```\n")
         self.assertEqual(two.count("<pre"), 2, "two blocks side by side stay two")
         self.assertNotIn("```", two)
+
+    def test_dates_keep_their_order_after_arabic_and_a_part_can_carry_its_own_title(self):
+        text = ("# الجودة والقبول\n\n## قبول الـ UAT\n\n- فترة الاختبار: من 2026-12-07 لـ 2026-12-11 الساعة 10:30\n"
+                "- النسخة 1.0.2 في 260-320 ساعة يوم 11/12/2026\n- الدعم: +20 100 123 4567 أو 010-1234-5678\n")
+        body = self.html(text, "--section", "قبول الـ UAT", "--title", "قبول الـ UAT — صيدليات النور")
+        self.assertIn('من <span dir="ltr">2026-12-07</span> لـ <span dir="ltr">2026-12-11</span> الساعة 10:30<', body)
+        self.assertIn("النسخة 1.0.2 في 260-320 ساعة يوم 11/12/2026<", body, "these already print in order: left alone")
+        self.assertIn('<span dir="ltr">+20 100 123 4567</span> أو <span dir="ltr">010-1234-5678</span>', body)
+        self.assertIn('<h1 class="part">قبول الـ UAT — صيدليات النور</h1>', body)
+        self.assertNotIn("الجودة والقبول", body)
+        refused = self.run_cli(self.write(text), "--title", "TBD", "--check")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn('<code dir="ltr">2026-12-07</code>', self.html("# T\n\nيوم `2026-12-07` بالظبط.\n"))
 
     def test_old_file_at_the_target_never_passes_for_a_new_one(self):
         fake = shutil.which("true")

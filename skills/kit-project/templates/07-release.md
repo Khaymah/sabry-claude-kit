@@ -1,7 +1,7 @@
 # Release plan — TBD (project name)
 
 > Template for `Plan/Project/07-release.md`. Closes gate G4. Sources: `Playbooks/practices/release-rollback.md`, `Playbooks/devops/go-live-cutover.md`, `Playbooks/devops/migrations-in-deploy.md`, `Playbooks/devops/monitoring-logs.md`, `Playbooks/devops/backups-restore.md`, `Playbooks/practices/solo-on-call.md`.
-> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>` once, a table in one row. Keep the order of the headings.
 > Delete this note when the document is written.
 
 A plan, written before deploying. What happened at the deploy (dates, results) is the evidence of gate G5, not of this document.

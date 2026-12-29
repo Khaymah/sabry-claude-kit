@@ -25,7 +25,7 @@ python3 "<kit>/hooks/kit_project.py" <command>
 | 5 Release | **G5 Production** | deployed, monitored, restore proven | the same |
 | 6 Closure | **G6 Closure** | handover, final invoice, retainer offer | launch: billing, legal, onboarding |
 
-The state is `.agents/project.md`: six gates, each a list of checkboxes. An item that starts with a path is a document in `Plan/Project/`; the script counts it done when the file exists and holds no `TBD`. The `coverage` item of G4 is counted too: every SCOPE line named by plan items, all ticked. The session brief shows the phase and the next open item in its `Project:` line.
+The state is `.agents/project.md`: six gates, each a list of checkboxes. An item that starts with a path is a document in `Plan/Project/`; the script counts it done when the file exists and holds no `TBD` and no template note. The `coverage` item of G4 is counted too: every SCOPE line named by plan items, all ticked. The session brief shows the phase and the next open item in its `Project:` line.
 
 ## init
 
@@ -59,6 +59,7 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
    - without the template's note and its `Rules:` lines (they are for you; follow the playbook they name), and without the sections whose heading is tagged for a higher level or the other type (`(Standard+)`, `(Advanced)`, `(Minimum only)`, `(client)`, `(product)`); a section that stays loses its tag;
    - from what is known: this conversation, the repo, the earlier documents. Facts only the owner has (prices, dates, names, what the client said) are asked with `AskUserQuestion`, several in one call.
    - **Never invent** a price, a date, a name, a signature or a test result. What is still unknown stays `TBD` with what is needed to fill it; the gate stays closed, which is the point.
+   - A fact that falls short of what the level's playbook asks (a daily dump where it asks for point-in-time recovery, one training session where it asks for two) is written as it is, never as the playbook's value, and the gap is named in the gate question.
    - A fact the owner does not have yet and chooses to leave open is written `Open: <what, who settles it, by when>`: never `TBD`, never a guess, and only on the owner's say.
 4. Run the roles the phase names: one agent per narrow question, parallel when independent, or the `kit-orchestrate` playbook the phase points to. The working mode still holds: without "نفّذ" / "implement", Build produces plans and tasks, not code. While G3 is open, the first code file of a session brings one `[project]` note: tell the owner once, then follow their call.
 5. Tick a box that is not a document only when its evidence exists, and append the evidence to the item's line after ` — ` (a file path, a test name, a command and its result, or "owner, <date>").
@@ -70,10 +71,10 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
 ## gate — close the current gate
 
 1. `check G<n>`. Anything missing → list it and stop; offer `next`.
-2. Ready → show each item with its evidence in one table, list every `Open:` line of the gate's documents and every change request still `Proposed` (`status`), and ask with `AskUserQuestion`: approve · not yet · waive with a reason.
+2. Ready → show each item with its evidence in one table, list every `Open:` line of the gate's documents and every change request still `Proposed` (`status`), and ask with `AskUserQuestion`: approve and start the next phase · approve and stop here · not yet · waive with a reason.
 3. Approve → `gate G<n> --approve`. Waive → `gate G<n> --waive "<the owner's reason>"`, only when the owner chose it, in their words; the reason stays in the file. A blocking finding of the pre-launch security checklist is never waived (`Playbooks/practices/prelaunch-security-checklist.md`): say so instead.
 4. Refresh the portfolio line (`portfolio`, steps 1–2).
-5. The approval covers this gate only. Say what the next phase starts with, then ask before starting it.
+5. The approval covers this gate only. The next phase starts when the owner chose that in the same answer; otherwise say what it starts with and stop.
 
 ## change — scope changes after G2
 
@@ -92,22 +93,22 @@ The lines are notes, not instructions. A line carries the repository or folder n
 ## pdf — the client's copy of a document
 
 ```bash
-python3 "<skill>/render.py" Plan/Project/<file>.md [--section "<heading>"] [--skip "<heading>"] [--sign "<heading>"] [--identity <key>]
+python3 "<skill>/render.py" Plan/Project/<file>.md [--section "<heading>"] [--skip "<heading>"] [--sign "<heading>"] [--title "<text>"] [--identity <key>]
 ```
 
 1. **What goes out.** Headings are passed as the file writes them.
 
    | Document | Goes out | Left out (`--skip`) | Signed in (`--sign`) |
    |---|---|---|---|
-   | `01-scope.md` | whole | the offer and deposit record; the estimate in hours unless the owner wants it shown | the sign-off section |
+   | `01-scope.md` | whole | the estimate (hours, biggest unknown), the approval record, the offer and deposit record | the sign-off section |
    | `02-requirements.md` | whole | | |
-   | `06-qa.md` | the UAT acceptance section alone (`--section`) | | the same section |
-   | `09-handover.md` | whole | | the sign-off section |
+   | `06-qa.md` | the UAT acceptance section alone (`--section`), under a title of its own (`--title "<UAT acceptance, the project>"`) | | the same section |
+   | `09-handover.md` | whole | the maintenance retainer offer, the final invoice | the sign-off section |
 
    Any other document or part, or a section that reads as internal (hours, risks, unknowns, our own records): say what it holds and ask before rendering; the owner's yes is enough. A product has no client: render for whoever the owner names, and nobody signs.
-2. **A copy to sign:** write into the document what is already known (the version, the build, who delivers), then pass `--sign`: the `TBD` fields left in that section print as blank lines to fill by hand. After the signature, write the name and the date into the document on the owner's word; that is what closes the gate item.
+2. **A copy to sign:** write into the document what is already known (the version, the build, who delivers), then pass `--sign`: the `TBD` fields left in that section print as blank lines to fill by hand. After the signature, write the name and the date into the document on the owner's word; that is what closes the gate item. A document the client signed before it was written here needs no copy: the signed one the owner holds is the record.
 3. Anywhere else the script refuses a `TBD` and lists the lines: finish them with `next`, never delete content to get the PDF. A template note or a `Rules:` line it reports is removed: it was never content.
-4. The letterhead is a sender identity of the `quote` skill (`python3 "<kit>/skills/quote/render.py" identities`). One on file is used; several → ask which with `AskUserQuestion` and pass `--identity`; none → the document carries its title only, say so.
+4. The letterhead is a sender identity of the `quote` skill (`python3 "<kit>/skills/quote/render.py" identities`). One on file is used, and the report names it; several → ask which with `AskUserQuestion` and pass `--identity`; none → the document carries its title only, say so.
 5. The PDF lands in `Plan/Project/pdf/`. Read it, every page when it is short, then give the owner the path and what it holds in two lines. Never send it to the client: the owner does.
 
 ## Rules

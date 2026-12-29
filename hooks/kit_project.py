@@ -20,15 +20,15 @@ The state is <project>/.agents/project.md (committed), in the checkbox format of
 
 A gate heading ends with `— passed <date>`, `— waived <date>: <reason>` or `— adopted <date>`.
 The current phase is the first gate without one. An item that starts with a path in
-backticks is a document: it counts as done when the file exists and holds no TBD outside
-closed code blocks, whatever its box says. A gate is its heading: one whose items were
+backticks is a document: it counts as done when the file exists and holds no TBD and no
+template note outside closed code blocks, whatever its box says. A gate is its heading: one whose items were
 removed stays open and cannot pass. The gates, their items and the documents each needs
 come from skills/kit-project/gates.json, filtered by type and level when the file is
 written; a project keeps the list it started with.
 
 An item that starts with `coverage` of a scope document is counted too: it is done when
 every `### SCOPE-NN` heading of that document is named by plan items (.agents/plans/*/plan.md,
-in the item or in its phase heading) and all of them are ticked. Cancelled plans do not
+in the item, or in its phase heading when that names one line) and all of them are ticked. Cancelled plans do not
 count; a plan that cannot be read keeps the item open.
 
 The file arrives with the repository, so nothing from it reaches the session brief
@@ -73,6 +73,7 @@ ALLOWED = {"type": re.compile("|".join(TYPES)), "level": re.compile("|".join(LEV
 HEAD = re.compile(r"^(G\d{1,2})\s+(.*?)(?:\s+—\s+(passed|waived|adopted)\s+(\d{4}-\d{2}-\d{2})(?::\s*(.*))?)?$")
 DOC = re.compile(r"^`([^`]+\.md)`")
 TBD = re.compile(r"(?<![A-Za-z])TBD(?![A-Za-z])")
+NOTE = re.compile(r"^>\s*(?:Template for\b|Write it in the owner's language|Delete this note)|^Rules:\s+Playbooks/")
 COVERAGE = re.compile(r"^`coverage` of `([^`]+\.md)`")
 SCOPE_ID = re.compile(r"\bSCOPE-(\d{1,4})\b")
 SCOPE_HEAD = re.compile(r"^#{2,6}\s+SCOPE-(\d{1,4})\b[\s—–:-]*(.*)$")
@@ -168,7 +169,10 @@ def doc_state(root, relpath):
     lines = doc_lines(root, relpath)
     if not lines or not any(line.strip() for line in lines):
         return "missing"
-    return "tbd" if any(TBD.search(lines[i]) for i in kit_plans.open_lines(lines)) else "ok"
+    visible = kit_plans.open_lines(lines)
+    if any(TBD.search(lines[i]) for i in visible):
+        return "tbd"
+    return "note" if any(NOTE.match(lines[i].strip()) for i in visible) else "ok"
 
 
 def plan_items(root):
@@ -194,7 +198,8 @@ def coverage(root, relpath):
                                                  "title": one_line(head.group(2))[:80], "done": 0, "open": 0})
     items, unread = plan_items(root)
     for item in items:
-        for number in {int(n) for n in SCOPE_ID.findall(f"{item['phase']} {item['text']}")}:
+        named = {int(n) for n in SCOPE_ID.findall(item["phase"])}
+        for number in {int(n) for n in SCOPE_ID.findall(item["text"])} | (named if len(named) == 1 else set()):
             if number in rows:
                 rows[number]["done" if item["done"] else "open"] += 1
     for row in rows.values():
@@ -213,7 +218,7 @@ def coverage_problem(root, relpath):
         return ""
     shown = ", ".join(left[:6]) + (" …" if len(left) > 6 else "")
     return (f"{len(left)} of {len(rows)} SCOPE lines are not done in the plans: {shown} "
-            f"(`kit_project.py coverage` lists them)")
+            f"(`kit_project.py coverage` lists them; a task names its line, or sits under a heading that names one)")
 
 
 def item_problem(root, item):
@@ -226,7 +231,8 @@ def item_problem(root, item):
     doc = doc_state(root, m.group(1))
     if doc == "ok":
         return ""
-    return f"`{m.group(1)}` " + ("is not written" if doc == "missing" else "still holds TBD")
+    return f"`{m.group(1)}` " + {"missing": "is not written", "tbd": "still holds TBD"}.get(
+        doc, "still carries a template note or a `Rules:` line")
 
 
 def problems(root, gate):

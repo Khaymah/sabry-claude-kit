@@ -1,7 +1,7 @@
 # Operations — TBD (project name)
 
 > Template for `Plan/Project/08-operations.md`. Closes gate G5. Sources: `Playbooks/devops/monitoring-logs.md`, `Playbooks/devops/backups-restore.md`, `Playbooks/practices/solo-on-call.md`, `Playbooks/practices/incident-postmortem.md`, `Playbooks/practices/maintenance-contracts-sla.md`.
-> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>` once, a table in one row. Keep the order of the headings.
 > Delete this note when the document is written.
 
 ## Uptime and alerts
