@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 — 2026-12-29
+
+- **You can see what a saved session holds.** Relay now sends, beside each snapshot, the list of files the session added, changed or deleted against the last pushed commit, with line counts and sizes, and the session's name (its first request), where it stands (its last reply) and its project. `python3 hooks/relay.py list` shows this machine's sessions (what went, what waits, what failed, what was kept out) and, with a token that reads, the server's; `relay.py list KEY` prints one session's files. The Shared_Memory connector shows the same through `relay_sessions` and the new `relay_files`. Needs a shared-memory server from this change on; against an older one the kit works as before and sends no list.
+- **A snapshot is read before it leaves.** Every line the session adds goes through the secret scanner. A file with a line that reads like a secret, or one there was no time or room to read (text over 8 MB), stays in the snapshot at its last committed version and is listed with the reason (`Secret`, `Unscanned`); a tag that excuses a line in a commit excuses nothing here. When an unpushed commit itself carries such a line, no snapshot goes until the commit is pushed or amended, and the session says why. Sessions encrypted on the device (age) are not read and send no name or file list.
+- **A file kept out by its name is no longer deleted by a restore.** A tracked `.env.example` or anything matched by `.relayignore` used to be missing from the snapshot, so the restored checkout showed it as deleted. It now stays at its committed version; its uncommitted changes still never leave the machine.
+
 ## 0.10.0 — 2026-12-29
 
 - **The kit lives on your memory server.** With a shared-memory server that has the kit tables (the Kit Hub), the hooks keep four things there without the model having to remember: your profile, every lesson and preference, where each project stands, and each night run. A machine that was logged in before runs `python3 hooks/shared_memory.py login` once, so its token gets the kit scopes; until then the kit says so and works as before. An older server changes nothing.

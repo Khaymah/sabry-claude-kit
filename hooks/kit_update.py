@@ -36,6 +36,14 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.11.0": {
+        "summary": [
+            "`python3 hooks/relay.py list` shows what each saved session holds: its name, the files it changed, what went, what waits and what was kept out and why",
+            "a snapshot is read before it leaves: a file with a line that reads like a secret stays at its last committed version, and an unpushed commit that carries one holds the snapshot until it is pushed or amended",
+            "a file kept out by its name (`.env.example`, `.relayignore`) is no longer deleted when a session is restored",
+        ],
+        "switches": [],
+    },
     "0.10.0": {
         "summary": [
             "the kit lives on your memory server: your profile, every lesson and preference, where each project stands and each night run are kept there by the hooks, for every machine and cloud session",

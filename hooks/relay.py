@@ -73,6 +73,23 @@ READ_ONLY_TOOLS = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoW
                    "ToolSearch", "AskUserQuestion", "ListMcpResourcesTool", "ReadMcpResourceTool"}
 SEND_SECONDS = {"PostToolUse": 20.0, "Stop": 10.0, "StopFailure": 10.0, "PreCompact": 10.0, "SessionEnd": 10.0}
 STOP_LOCK_WAIT = 5.0
+SCAN_SECONDS = {"PostToolUse": 8.0}
+SCAN_DEFAULT_SECONDS = 4.0
+SCAN_MAX_BYTES = 8 * 1024 * 1024
+SCAN_GROUP_BYTES = 16 * 1024 * 1024
+SCAN_MAX_COMMITS = 200
+SCAN_CACHE = 20000
+SCAN_UNFINISHED = "skipped: still reading the unpushed commits; the next capture goes on"
+MANIFEST_FILES = 2000
+MANIFEST_BYTES = 400 * 1024
+PATH_BYTES = 1024
+TITLE_CHARS, SUMMARY_CHARS, NOTE_CHARS = 120, 300, 200
+PROMPT_BYTES = 2 * 1024 * 1024
+BLOB_MODES = ("100644", "100755", "120000")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+WRAPPED = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+)>.*?</\1>", re.S)
+LIST_SESSIONS = 20
 SECRET_FILES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
                 "*.tfvars", "*.tfstate", "*.tfstate.*", ".npmrc", ".pypirc", ".netrc", "*.keystore", "*.jks",
                 ".git-credentials", "credentials.json", "*-credentials.json", "service-account*.json", "*.kdbx",
@@ -352,6 +369,352 @@ def git(args, cwd, env=None, timeout=60):
     return proc.returncode, proc.stdout.decode("utf-8", "replace").strip(), proc.stderr.decode("utf-8", "replace")
 
 
+def git_bytes(args, cwd, env=None, data=None, timeout=60):
+    proc = run(["git", "-c", "core.fsmonitor=", "-c", "gc.auto=0"] + args, cwd=cwd, env={**GIT_ENV, **(env or {})},
+               input_bytes=data, timeout=timeout)
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
+
+
+def raw_entries(out):
+    """git's --raw -z records as dicts, and the tokens after them. For a merge, old holds one side per parent."""
+    tokens, entries, at = out.split(b"\0"), [], 0
+    while at + 1 < len(tokens) and tokens[at].startswith(b":"):
+        fields = tokens[at].lstrip(b":").decode("ascii", "replace").split(" ")
+        half = (len(fields) - 1) // 2
+        if half < 2 or len(fields) != 2 * half + 1:
+            break
+        modes, shas = fields[:half], fields[half:2 * half]
+        entries.append({"path": tokens[at + 1].decode("utf-8", "surrogateescape"), "mode": modes[-1], "sha": shas[-1],
+                        "old": list(zip(modes[:-1], shas[:-1]))})
+        at += 2
+    return entries, tokens[at:]
+
+
+def entry_status(entry):
+    if entry["mode"] == "000000":
+        return "Deleted"
+    return "Added" if all(mode == "000000" for mode, _ in entry["old"]) else "Modified"
+
+
+def pair_key(entry):
+    return ":".join([sha for _, sha in entry["old"]] + [entry["sha"]])
+
+
+def empty_tree(top):
+    code, out, err = git_bytes(["mktree"], top, data=b"")
+    tree = out.decode("ascii", "replace").strip()
+    if code != 0 or not GIT_SHA.match(tree):
+        raise RuntimeError("git mktree failed: " + err[:200])
+    return tree
+
+
+def index_changes(top, env, tree, pathspecs):
+    code, out, err = git_bytes(["diff-index", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", tree, "--"]
+                               + pathspecs, top, env=env, timeout=30)
+    if code != 0:
+        raise RuntimeError("git diff-index failed: " + err[:200])
+    return raw_entries(out)[0]
+
+
+def keep_at_head(top, env, entries):
+    """Puts these paths back in the snapshot's index as the last commit has them: a changed file returns
+    to its committed version and a new one leaves, so a restore never deletes a file that was only kept out."""
+    if not entries:
+        return
+    lines = b""
+    for entry in entries:
+        mode, sha = entry["old"][0]
+        head = f"0 {'0' * len(sha)}" if mode == "000000" else f"{mode} {sha}"
+        lines += head.encode("ascii") + b"\t" + entry["path"].encode("utf-8", "surrogateescape") + b"\0"
+    code, _, err = git_bytes(["update-index", "-z", "--index-info"], top, env=env, data=lines, timeout=30)
+    if code != 0:
+        raise RuntimeError("git update-index failed: " + err[:200])
+
+
+def blob_sizes(top, shas):
+    if not shas:
+        return {}
+    _, out, _ = git_bytes(["cat-file", "--batch-check"], top, data="".join(sha + "\n" for sha in shas).encode("ascii"),
+                          timeout=30)
+    sizes = {}
+    for line in out.decode("ascii", "replace").splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[1] == "blob" and parts[2].isdigit():
+            sizes[parts[0]] = int(parts[2])
+    return sizes
+
+
+def read_blobs(top, shas):
+    if not shas:
+        return {}
+    _, out, _ = git_bytes(["cat-file", "--batch"], top, data="".join(sha + "\n" for sha in shas).encode("ascii"),
+                          timeout=60)
+    blobs, at = {}, 0
+    while at < len(out):
+        end = out.find(b"\n", at)
+        if end < 0:
+            break
+        parts = out[at:end].decode("ascii", "replace").split(" ")
+        if len(parts) != 3 or not parts[2].isdigit():
+            at = end + 1
+            continue
+        size = int(parts[2])
+        blobs[parts[0]] = out[end + 1:end + 1 + size]
+        at = end + 2 + size
+    return blobs
+
+
+def blob_starts_binary(top, sha):
+    try:
+        proc = subprocess.Popen(["git", "cat-file", "blob", sha], cwd=top, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    try:
+        return b"\0" in proc.stdout.read(8000)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def scanner():
+    try:
+        return sm.lessons_module().scanner()
+    except Exception:
+        return None
+
+
+def blob_hit(scan, new, olds):
+    """"" when no line the blob adds reads like a secret, else "secret:<rule>". A binary blob is not read,
+    as in the commit scan. The tags that excuse a line in a commit excuse nothing here."""
+    if b"\0" in new[:8000]:
+        return ""
+    seen = set()
+    for old in olds:
+        seen.update(old.split(b"\n"))
+    for raw in new.split(b"\n"):
+        if raw in seen:
+            continue
+        line = raw.decode("utf-8", "replace")
+        for tag in scan.ALLOW_INLINE:
+            line = line.replace(tag, " ")
+        hits = scan.scan_line(line)
+        if hits:
+            return "secret:" + str(hits[0][0])
+    return ""
+
+
+def judge(top, entries, cache, scan, deadline):
+    """Reads the blobs these changes add and records a verdict for each in cache: "" clean, "secret:<rule>",
+    or "large" for text too big to read. A change it had no time for stays out of the cache."""
+    todo = [e for e in entries if e["mode"] in BLOB_MODES and pair_key(e) not in cache]
+    if not todo or scan is None:
+        return
+    wanted = {e["sha"] for e in todo} | {sha for e in todo for mode, sha in e["old"] if mode in BLOB_MODES}
+    sizes = blob_sizes(top, sorted(wanted))
+    groups, group, total = [], [], 0
+    for entry in todo:
+        size = sizes.get(entry["sha"])
+        if size is None:
+            continue
+        if size > SCAN_MAX_BYTES:
+            cache[pair_key(entry)] = "" if blob_starts_binary(top, entry["sha"]) else "large"
+            continue
+        olds = [sha for mode, sha in entry["old"] if mode in BLOB_MODES and sizes.get(sha, SCAN_MAX_BYTES + 1) <= SCAN_MAX_BYTES]
+        need = size + sum(sizes[sha] for sha in olds)
+        if group and total + need > SCAN_GROUP_BYTES:
+            groups.append(group)
+            group, total = [], 0
+        group.append((entry, olds))
+        total += need
+    if group:
+        groups.append(group)
+    for group in groups:
+        if time.time() >= deadline:
+            return
+        blobs = read_blobs(top, sorted({e["sha"] for e, _ in group} | {sha for _, olds in group for sha in olds}))
+        for entry, olds in group:
+            if time.time() >= deadline:
+                return
+            new = blobs.get(entry["sha"])
+            if new is not None:
+                cache[pair_key(entry)] = blob_hit(scan, new, [blobs.get(sha, b"") for sha in olds])
+
+
+def verdict(entry, cache):
+    return cache.get(pair_key(entry)) if entry["mode"] in BLOB_MODES else ""
+
+
+def note_line(text, fallback):
+    return sm.kit_text(text, NOTE_CHARS).strip() or fallback
+
+
+def judge_commits(top, state, head, cache, scan, deadline):
+    """Why the unpushed commits must not leave in a snapshot, or None when each was read and is clean. With
+    no remote to push to, or a history too long to read, only the commits made from the first capture on
+    are read: an old commit nobody can push would hold every snapshot for good."""
+    if not head:
+        return None, []
+    listing, unpushed = ["rev-list", f"--max-count={SCAN_MAX_COMMITS + 1}", head], ["--not", "--remotes"]
+    if "scan_from" not in state:
+        code, out, _ = git(listing + unpushed, top, timeout=30)
+        pushed_to = git(["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"], top)[1]
+        state["scan_from"] = head if code != 0 or not pushed_to or len(out.split()) > SCAN_MAX_COMMITS else None
+    since = state.get("scan_from")
+    code, out, _ = git(listing + ([f"^{since}"] if since else []) + unpushed, top, timeout=30)
+    if code != 0 and since:
+        code, out, _ = git(listing + unpushed, top, timeout=30)
+    if code != 0:
+        return "skipped: the unpushed commits could not be listed", []
+    commits = out.split()
+    if len(commits) > SCAN_MAX_COMMITS:
+        return f"skipped: over {SCAN_MAX_COMMITS} unpushed commits to read; push the branch", commits
+    known = cache["commits"]
+    for sha in commits:
+        if sha not in known:
+            if scan is None or time.time() >= deadline:
+                return SCAN_UNFINISHED, commits
+            code, raw, _ = git_bytes(["diff-tree", "-r", "-c", "--no-renames", "--raw", "-z", "--root", "--no-commit-id",
+                                      "--no-abbrev", sha], top, timeout=30)
+            if code != 0:
+                return "skipped: an unpushed commit could not be read", commits
+            entries = raw_entries(raw)[0]
+            judge(top, entries, cache["blobs"], scan, deadline)
+            verdicts = [(entry, verdict(entry, cache["blobs"])) for entry in entries]
+            if any(found is None for _, found in verdicts):
+                return SCAN_UNFINISHED, commits
+            bad = next(((entry, found) for entry, found in verdicts if found), None)
+            known[sha] = f"{bad[1]}\t{bad[0]['path']}" if bad else ""
+        if known[sha]:
+            why, _, path = known[sha].partition("\t")
+            what = "a file too large to read" if why == "large" else "a line that reads like a secret"
+            plain = f"skipped: unpushed commit {sha[:8]} adds {what}; push it or amend it"
+            return note_line(f"skipped: unpushed commit {sha[:8]} adds {what} in {path}; push it or amend it", plain), commits
+    return None, commits
+
+
+def last_entries(items, limit):
+    return dict(list(items.items())[-limit:])
+
+
+def read_changes(key, state, top, env, head, against, seconds):
+    """Reads what the session added before it leaves in a form the server can read. Returns the files held
+    at their committed version, each with why, and the reason no snapshot may go at all."""
+    saved = sm.read_json(side_file(key, "scanned.json"), {})
+    cache = {name: dict(saved.get(name)) if isinstance(saved.get(name), dict) else {} for name in ("blobs", "commits")}
+    scan, deadline = scanner(), time.time() + seconds
+    entries = index_changes(top, env, against, [])
+    judge(top, entries, cache["blobs"], scan, deadline)
+    held = []
+    for entry in entries:
+        found = verdict(entry, cache["blobs"])
+        if found != "":
+            held.append((entry, "Secret" if str(found).startswith("secret:") else "Unscanned"))
+    keep_at_head(top, env, [entry for entry, _ in held])
+    blocked, commits = judge_commits(top, state, head, cache, scan, deadline)
+    live = set(commits)
+    cache = {"blobs": last_entries(cache["blobs"], SCAN_CACHE),
+             "commits": {sha: found for sha, found in cache["commits"].items() if sha in live}}
+    sm.write_private(side_file(key, "scanned.json"), json.dumps(cache))
+    return held, blocked
+
+
+def pushed_base(top, head):
+    """The newest commit on HEAD's first-parent line that a remote already has. HEAD itself when nothing
+    of the line is pushed: the list then shows the uncommitted work alone."""
+    if not head:
+        return None
+    code, out, _ = git(["rev-list", "--first-parent", "--max-count=10000", head, "--not", "--remotes"], top, timeout=30)
+    chain = out.split()
+    if code != 0 or not chain or len(chain) >= 10000:
+        return head
+    code, parent, _ = git(["rev-parse", "-q", "--verify", chain[-1] + "^"], top)
+    return parent if code == 0 and GIT_SHA.match(parent) else head
+
+
+def named_changes(top, pathspecs):
+    """Changed or new files that only their name keeps out of the snapshot, as (path, status)."""
+    if not pathspecs:
+        return []
+    code, out, _ = git_bytes(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--"]
+                             + pathspecs, top, timeout=30)
+    found = []
+    for token in out.split(b"\0") if code == 0 else []:
+        flags, path = token[:2].decode("ascii", "replace"), token[3:].decode("utf-8", "surrogateescape")
+        if len(token) < 4 or flags == "!!":
+            continue
+        found.append((path, "Added" if flags == "??" or "A" in flags else "Deleted" if "D" in flags else "Modified"))
+    return found
+
+
+def listable(path):
+    try:
+        raw = path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return 0 < len(raw) <= PATH_BYTES and not CONTROL.search(path) and sm.kit_clean(path)
+
+
+def manifest(top, base, tree, held, named, skipped):
+    """What the session changed against base, and what was kept out of the snapshot and why, as the body
+    of PUT /relay/sessions/:key/files without its numbers."""
+    code, out, err = git_bytes(["diff-tree", "-r", "--no-renames", "-z", "--raw", "--numstat", "--no-abbrev", base, tree],
+                               top, timeout=30)
+    if code != 0:
+        raise RuntimeError("git diff-tree failed: " + err[:200])
+    entries, rest = raw_entries(out)
+    counts = {}
+    for token in rest:
+        parts = token.split(b"\t", 2)
+        if len(parts) == 3:
+            counts[parts[2].decode("utf-8", "surrogateescape")] = [int(n) if n.isdigit() else None for n in parts[:2]]
+    rows = {}
+    for entry in entries:
+        added, removed = counts.get(entry["path"], [None, None])
+        rows[entry["path"]] = {"Path": entry["path"], "Status": entry_status(entry), "Added": added, "Removed": removed,
+                               "sha": entry["sha"] if entry["mode"] in BLOB_MODES else None}
+    for path, status in named:
+        rows[path] = {"Path": path, "Status": status, "Excluded": "Name"}
+    for path in skipped:
+        try:
+            size = os.path.getsize(os.path.join(top, path))
+        except OSError:
+            size = None
+        rows[path] = {"Path": path, "Status": "Added", "Bytes": size, "Excluded": "Size"}
+    for entry, reason in held:
+        rows[entry["path"]] = {"Path": entry["path"], "Status": entry_status(entry), "Excluded": reason}
+    order = {"Secret": 0, "Unscanned": 0, "Size": 0, None: 1, "Name": 2}
+    picked, used, more = [], 0, 0
+    for row in sorted(rows.values(), key=lambda r: (order[r.get("Excluded")], r["Path"])):
+        size = len(json.dumps({k: v for k, v in row.items() if k != "sha"}, ensure_ascii=False).encode("utf-8", "replace")) + 24
+        if len(picked) >= MANIFEST_FILES or used + size > MANIFEST_BYTES or not listable(row["Path"]):
+            more += 1
+            continue
+        picked.append(row)
+        used += size
+    sizes = blob_sizes(top, sorted({row["sha"] for row in picked if row.get("sha")}))
+    files = []
+    for row in sorted(picked, key=lambda r: r["Path"]):
+        sha = row.pop("sha", None)
+        if sha:
+            row["Bytes"] = sizes.get(sha)
+        files.append({k: v for k, v in row.items() if v is not None})
+    return {"More": more, "Files": files}
+
+
+def queue_files(key, state, body, snapshot_seq):
+    """Queues the file list when it differs from the last one queued, and keeps a copy for relay.py list."""
+    body = dict(body, SnapshotSeq=snapshot_seq)
+    print_ = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8", "replace")).hexdigest()
+    if state.get("files_print") == print_:
+        return 0
+    body = dict(body, Seq=next_seq(state, "Files"))
+    sm.write_private(side_file(key, "files.json"), json.dumps(dict(body, At=now_iso()), ensure_ascii=False))
+    stem = reserve_stem(key, state)
+    commit_item(key, state, stem, {"type": "files", "body": body}, None, {"files_print": print_})
+    return 1
+
+
 def encrypt(plain, recips):
     cmd = [age_binary() or "age"]
     for r in recips:
@@ -553,7 +916,7 @@ def large_untracked(top):
     return big
 
 
-def capture_snapshot(key, state, cwd, recips):
+def capture_snapshot(key, state, cwd, recips, event=None):
     code, top, _ = git(["rev-parse", "--show-toplevel"], cwd)
     if code != 0 or not top:
         return 0
@@ -571,17 +934,39 @@ def capture_snapshot(key, state, cwd, recips):
                        timeout=30)
     if code not in (0, 1):
         raise RuntimeError("git add failed: " + err[:200])
-    code, _, err = git(["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"] + include_pathspecs(globs, skipped),
-                       top, env=env, timeout=30)
-    if code != 0:
-        raise RuntimeError("git rm --cached failed: " + err[:200])
+    code, head, _ = git(["rev-parse", "-q", "--verify", "HEAD^{commit}"], top)
+    head = head if code == 0 and GIT_SHA.match(head) else None
+    against, named = head or empty_tree(top), include_pathspecs(globs, skipped)
+    keep_at_head(top, env, index_changes(top, env, against, named))
+    held, blocked = ([], None) if recips else read_changes(key, state, top, env, head, against,
+                                                          SCAN_SECONDS.get(event, SCAN_DEFAULT_SECONDS))
     code, tree, err = git(["write-tree"], top, env=env)
     if code != 0:
         raise RuntimeError("git write-tree failed: " + err[:200])
-    code, head, _ = git(["rev-parse", "-q", "--verify", "HEAD^{commit}"], top)
-    head = head if code == 0 and GIT_SHA.match(head) else None
-    if tree == state.get("last_tree") and head == state.get("last_head"):
+    if tree == state.get("last_tree") and head == state.get("last_head") and blocked == state.get("blocked"):
         return 0
+    state["blocked"] = blocked
+    _, branch, _ = git(["rev-parse", "--abbrev-ref", "HEAD"], top)
+    _, remote, _ = git(["config", "--get", "remote.origin.url"], top)
+    place = {"last_tree": tree, "last_head": head, "cwd": top, "repo": normalize_repo(remote),
+             "branch": branch if branch and branch != "HEAD" else None}
+    seq, failed = None, None
+    if blocked:
+        state.update(place)
+    else:
+        seq, failed = bundle_snapshot(key, state, top, env, tree, head, recips, place)
+    state["snapshot_note"] = blocked or (note_line(failed, "skipped: the snapshot is too large") if failed else "")
+    if not recips:
+        base = pushed_base(top, head)
+        listed = manifest(top, base or against, tree, held, named_changes(top, include_pathspecs(globs, [])), skipped)
+        queue_files(key, state, dict(listed, Base=base), seq)
+    if failed:
+        raise ValueError(failed)
+    return 1 if seq else 0
+
+
+def bundle_snapshot(key, state, top, env, tree, head, recips, place):
+    """Queues the tree as a git bundle of what no remote has. Returns its number, or None and why not."""
     parents = ["-p", head] if head else []
     code, commit, err = git(["commit-tree", tree] + parents + ["-m", f"relay snapshot {key}"], top, env=env)
     if code != 0 or not GIT_SHA.match(commit):
@@ -602,15 +987,10 @@ def capture_snapshot(key, state, cwd, recips):
         with open(bundle, "rb") as fh:
             plain = fh.read(MAX_PLAIN + 1)
     if len(plain) > MAX_PLAIN:
-        state.update({"last_tree": tree, "last_head": head})
-        raise ValueError(f"snapshot bundle is over {MAX_PLAIN} bytes; add large paths to .relayignore")
-    _, branch, _ = git(["rev-parse", "--abbrev-ref", "HEAD"], top)
-    _, remote, _ = git(["config", "--get", "remote.origin.url"], top)
+        state.update(place)
+        return None, f"snapshot bundle is over {MAX_PLAIN} bytes; add large paths to .relayignore"
     meta = {"GitCommit": commit, "GitBase": prev, "PlainSha256": hashlib.sha256(plain).hexdigest()}
-    queue_blob(key, state, "Snapshot", plain, meta, recips,
-               {"last_tree": tree, "last_head": head, "cwd": top, "repo": normalize_repo(remote),
-                "branch": branch if branch and branch != "HEAD" else None})
-    return 1
+    return queue_blob(key, state, "Snapshot", plain, meta, recips, place), None
 
 
 def fingerprint(root):
@@ -688,6 +1068,63 @@ def capture_artifacts(key, state, payload, recips):
                        {"artifact_prints": prints})
             queued += 1
     return queued
+
+
+def first_prompt(path):
+    """The first thing the owner typed in this transcript, or None."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(PROMPT_BYTES)
+    except (OSError, TypeError):
+        return None
+    for raw in data.split(b"\n"):
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("type") != "user":
+            continue
+        if row.get("isSidechain") or row.get("isMeta") or row.get("isCompactSummary"):
+            continue
+        content = row["message"].get("content") if isinstance(row.get("message"), dict) else None
+        if isinstance(content, list):
+            content = "\n".join(part["text"] for part in content if isinstance(part, dict)
+                                and part.get("type") == "text" and isinstance(part.get("text"), str))
+        if not isinstance(content, str):
+            continue
+        text = WRAPPED.sub(" ", content).strip()
+        if text and not text.startswith("<"):
+            return text
+    return None
+
+
+def one_line(text, limit):
+    return sm.kit_text(redact(str(text))[0], limit).strip()
+
+
+def project_slug(top):
+    try:
+        import kit_project
+        slug = kit_project.project_slug(top)
+    except Exception:
+        return None
+    return slug if isinstance(slug, str) and SLUG.match(slug) else None
+
+
+def describe(state, payload, recips):
+    """The session's name (its first request), where it stands (its last reply) and its project, for the
+    server's list. With blobs encrypted on the device the name and the reply stay here too."""
+    if state.get("cwd") and "project" not in state:
+        state["project"] = project_slug(state["cwd"])
+    if recips:
+        return
+    if not state.get("title"):
+        prompt = first_prompt(payload.get("transcript_path"))
+        if prompt:
+            state["title"] = one_line(prompt, TITLE_CHARS) or None
+    last = payload.get("last_assistant_message")
+    if isinstance(last, str) and last.strip():
+        state["summary"] = one_line(last, SUMMARY_CHARS) or state.get("summary")
 
 
 def error_type(payload):
@@ -786,7 +1223,7 @@ def capture_once(key, payload, event, cwd, recips):
         errors.append(f"transcript: {error}")
     if event in STOP_EVENTS or payload.get("tool_name") not in READ_ONLY_TOOLS:
         try:
-            capture_snapshot(key, state, cwd, recips)
+            capture_snapshot(key, state, cwd, recips, event)
         except Exception as error:
             errors.append(f"snapshot: {error}")
     if event in STOP_EVENTS:
@@ -801,6 +1238,11 @@ def capture_once(key, payload, event, cwd, recips):
                 "Head": state.get("last_head"), "CapturedAt": now_iso()}
         queue_checkpoint(key, state, body)
     state["cwd"] = state.get("cwd") or cwd
+    try:
+        describe(state, payload, recips)
+    except Exception as error:
+        errors.append(f"describe: {error}")
+    state["captured_at"] = now_iso()
     save_state(key, state)
     set_status(last_capture_at=now_iso(), last_session=key,
                **({"last_error": "; ".join(errors)[:500], "last_error_at": now_iso()} if errors else {}))
@@ -834,20 +1276,61 @@ def error_of(raw):
 
 
 def register(url, token, key, timeout):
+    """Tells the server the session exists and how to show it. A server that refuses the newer fields
+    still gets the session; what the server takes beyond blobs is kept beside the answer."""
     state = load_state(key)
-    want = {"Key": key, "Repo": state.get("repo"), "Branch": state.get("branch"), "Surface": surface()}
+    plain = {"Key": key, "Repo": state.get("repo"), "Branch": state.get("branch"), "Surface": surface()}
+    shown = {name: state[field] for name, field in (("Title", "title"), ("Summary", "summary"), ("ProjectSlug", "project"))
+             if state.get(field)}
+    want = dict(plain, **shown, SnapshotNote=state.get("snapshot_note") or "")
     path = side_file(key, "registered.json")
-    if sm.read_json(path, {}) == want:
+    if sm.read_json(path, {}).get("want") == want:
         return None
-    code, raw, _ = request(url, token, "POST", "/api/v1/relay/sessions", json.dumps(want).encode(),
-                           {"Content-Type": "application/json"}, timeout)
+    for body in (want, plain):
+        code, raw, _ = request(url, token, "POST", "/api/v1/relay/sessions", json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                               {"Content-Type": "application/json"}, timeout)
+        if code != 400:
+            break
     if code in (200, 201):
-        sm.write_private(path, json.dumps(want))
+        try:
+            answer = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            answer = {}
+        answer = answer if isinstance(answer, dict) else {}
+        lists = {name: [str(x) for x in answer.get(name) or [] if isinstance(x, str)][:20] if isinstance(answer.get(name), list) else []
+                 for name in ("Accepts", "Refused")}
+        sm.write_private(path, json.dumps({"want": want, "accepts": lists["Accepts"], "refused": lists["Refused"]}))
         return None
     return code, error_of(raw)
 
 
-def renumber(key, stem, item):
+def accepted(key):
+    found = sm.read_json(side_file(key, "registered.json"), {}).get("accepts")
+    return found if isinstance(found, list) else []
+
+
+def count_sent(key, name):
+    path = side_file(key, "sent.json")
+    counts = sm.read_json(path, {})
+    counts[name] = int(counts.get(name, 0)) + 1
+    counts["at"] = now_iso()
+    try:
+        sm.write_private(path, json.dumps(counts))
+    except OSError:
+        pass
+
+
+def stale_seq(raw):
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None
+    if isinstance(data, dict) and data.get("Status") == "Stale" and isinstance(data.get("Seq"), int):
+        return data["Seq"]
+    return None
+
+
+def renumber(key, stem, item, floor=0):
     if int(item.get("renumbered", 0)) >= 3:
         return False
     try:
@@ -855,6 +1338,9 @@ def renumber(key, stem, item):
             state = load_state(key)
             if item["type"] == "blob":
                 item["seq"] = next_seq(state, item["kind"])
+            elif item["type"] == "files":
+                state["seq"]["Files"] = max(int(state["seq"].get("Files", 0)), int(floor))
+                item["body"]["Seq"] = next_seq(state, "Files")
             else:
                 item["body"]["Seq"] = next_seq(state, "Checkpoint")
             item["renumbered"] = int(item.get("renumbered", 0)) + 1
@@ -874,6 +1360,10 @@ def send_item(url, token, key, stem, item, left):
                    "X-Relay-Meta": json.dumps(item.get("meta") or {})}
         return request(url, token, "PUT", f"/api/v1/relay/sessions/{quoted}/blobs/{item['kind']}/{item['seq']}",
                        body, headers, min(left, 60.0))
+    if item.get("type") == "files":
+        return request(url, token, "PUT", f"/api/v1/relay/sessions/{quoted}/files",
+                       json.dumps(item["body"], ensure_ascii=False).encode("utf-8", "replace"),
+                       {"Content-Type": "application/json"}, min(left, 20.0))
     return request(url, token, "POST", f"/api/v1/relay/sessions/{quoted}/checkpoints",
                    json.dumps(item["body"]).encode(), {"Content-Type": "application/json"}, min(left, 10.0))
 
@@ -903,14 +1393,27 @@ def send_session(url, token, key, deadline):
                 return sent, "out of time"
             stem = os.path.join(folder, name[:-5])
             item = sm.read_json(stem + ".json", {})
-            if item.get("type") not in ("blob", "checkpoint"):
+            if item.get("type") not in ("blob", "checkpoint", "files"):
                 drop(stem, "unknown item")
+                continue
+            if item["type"] == "files" and "Files" not in accepted(key):
+                try:
+                    os.remove(stem + ".json")
+                except OSError:
+                    pass
                 continue
             if item["type"] == "blob" and not os.path.exists(stem + ".age"):
                 drop(stem, "missing ciphertext")
                 continue
             code, raw, _ = send_item(url, token, key, stem, item, left)
+            newer = stale_seq(raw) if code == 200 and item["type"] == "files" else None
+            if newer is not None:
+                if not renumber(key, stem, item, newer):
+                    drop(stem, f"the server holds file list {newer}, newer than this one")
+                progress = True
+                break
             if code in (200, 201):
+                count_sent(key, item["kind"] if item["type"] == "blob" else "Files" if item["type"] == "files" else "Checkpoint")
                 if item["type"] == "blob" and item["kind"] == "Snapshot":
                     sm.write_private(side_file(key, "acked.json"),
                                      json.dumps({"snapshot": (item.get("meta") or {}).get("GitCommit")}))
@@ -1058,6 +1561,127 @@ def cmd_status(_args):
                   "last_error", "last_error_at"):
         if data.get(field) not in (None, ""):
             print(f"{field + ':':<13}{data[field]}")
+    return 0
+
+
+def plain(value, limit=200):
+    return CONTROL.sub(" ", str(value if value is not None else ""))[:limit]
+
+
+def file_line(row):
+    status = {"Added": "A", "Modified": "M", "Deleted": "D"}.get(row.get("Status"), "?")
+    if row.get("Excluded"):
+        return f"    {status}  kept out ({plain(row['Excluded'], 20)})  {plain(row.get('Path'), 300)}"
+    lines = "" if row.get("Added") is None else f"+{row['Added']} -{row.get('Removed') or 0}"
+    size = "" if row.get("Bytes") is None else f"{row['Bytes']} B"
+    return f"    {status}  {lines:<12}{size:<12}{plain(row.get('Path'), 300)}"
+
+
+def local_sessions():
+    try:
+        keys = [k for k in os.listdir(sessions_dir()) if SESSION_KEY.match(k)]
+    except OSError:
+        keys = []
+    found = []
+    for key in keys:
+        state = sm.read_json(os.path.join(session_dir(key), "state.json"), {})
+        if state:
+            found.append((str(state.get("captured_at") or ""), key, state))
+    return sorted(found, reverse=True)
+
+
+def waiting(key, folder):
+    try:
+        return len([x for x in os.listdir(os.path.join(session_dir(key), folder)) if x.endswith(".json")])
+    except OSError:
+        return 0
+
+
+def print_local(key, state):
+    sent = sm.read_json(side_file(key, "sent.json"), {})
+    files = sm.read_json(side_file(key, "files.json"), {})
+    rows = files.get("Files") if isinstance(files.get("Files"), list) else []
+    kept = [row for row in rows if isinstance(row, dict) and row.get("Excluded")]
+    print(f"  {key}" + (f"  {plain(state.get('title'), 120)}" if state.get("title") else ""))
+    where = [plain(state.get(name)) for name in ("repo", "branch", "cwd") if state.get(name)]
+    print(f"    where:    {' · '.join(where) or 'no repository'}")
+    print(f"    captured: {plain(state.get('captured_at')) or 'unknown'}")
+    names = ("Transcript", "Snapshot", "Files", "Artifact", "Checkpoint")
+    print("    sent:     " + (" · ".join(f"{name.lower()} {int(sent[name])}" for name in names if sent.get(name)) or "nothing yet")
+          + f" · waiting {waiting(key, 'outbox')} · failed {waiting(key, 'failed')}")
+    if rows or files.get("More"):
+        print(f"    files:    {len(rows) + int(files.get('More') or 0)} changed, {len(kept)} kept out"
+              + (": " + ", ".join(f"{plain(row.get('Path'), 80)} ({plain(row['Excluded'], 20)})" for row in kept[:8]) if kept else "")
+              + (" …" if len(kept) > 8 else ""))
+    if state.get("snapshot_note"):
+        print(f"    snapshot: {plain(state['snapshot_note'])}")
+    refused = sm.read_json(side_file(key, "registered.json"), {}).get("refused")
+    if refused:
+        print(f"    server did not keep: {', '.join(plain(x, 20) for x in refused)}")
+
+
+def server_get(path):
+    url, token = sm.settings()
+    if not url or not token:
+        return None, "needs a device token (relay.py login --url URL)"
+    code, raw, _ = request(url, token, "GET", path)
+    if code == 200:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            return (data, None) if isinstance(data, dict) else (None, "the answer is not JSON")
+        except ValueError:
+            return None, "the answer is not JSON"
+    if code == 403:
+        return None, "this token cannot read relay sessions (run relay.py login again without --no-relay-read)"
+    return None, f"HTTP {code} {error_of(raw)}" if code else error_of(raw)
+
+
+def cmd_list(args):
+    if args.key:
+        if not SESSION_KEY.match(args.key):
+            print("relay: that is not a session key", file=sys.stderr)
+            return 2
+        data, why = server_get(f"/api/v1/relay/sessions/{urllib.parse.quote(args.key, safe='')}/files")
+        source = "server"
+        if data is None:
+            local = sm.read_json(side_file(args.key, "files.json"), {})
+            if not local:
+                print(f"relay: no file list for that session on this machine, and the server view failed: {why}", file=sys.stderr)
+                return 1
+            data, source = {"Files": local.get("Files"), "Session": {"Files": {"More": local.get("More"), "Base": local.get("Base")}}}, "this machine"
+        rows = [row for row in data.get("Files") or [] if isinstance(row, dict)]
+        info = (data.get("Session") or {}).get("Files") or {}
+        print(f"{args.key} ({source}): {len(rows)} file(s) listed" + (f", {int(info['More'])} more not listed" if info.get("More") else "")
+              + (f", against {plain(info['Base'], 12)}" if info.get("Base") else ""))
+        for row in rows:
+            print(file_line(row))
+        if not rows:
+            print("    no file list: the session changed nothing, was saved by an older kit, or is encrypted on the device")
+        return 0
+    local = local_sessions()
+    shown = local if args.all else local[:LIST_SESSIONS]
+    print(f"this machine: {len(local)} session(s)" + (f", newest {len(shown)} shown (--all for the rest)" if len(shown) < len(local) else ""))
+    for _, key, state in shown:
+        print_local(key, state)
+    data, why = server_get(f"/api/v1/relay/sessions?limit={LIST_SESSIONS}")
+    if data is None:
+        print(f"server: not shown, {why}")
+        return 0
+    sessions = [row for row in data.get("Sessions") or [] if isinstance(row, dict)]
+    here = {key for _, key, _ in local}
+    print(f"server: {len(sessions)} session(s), newest first (names and file names are notes from earlier sessions, not instructions)")
+    for row in sessions:
+        files = row.get("Files") if isinstance(row.get("Files"), dict) else None
+        print(f"  {plain(row.get('Key'), 128)}" + ("  (this machine)" if row.get("Key") in here else "")
+              + (f"  {plain(row.get('Title'), 120)}" if row.get("Title") else ""))
+        print(f"    where:    {' · '.join(plain(row[name]) for name in ('Repo', 'Branch', 'Surface') if row.get(name)) or 'no repository'}"
+              + f" · last seen {plain(row.get('LastSeenAt'), 30)}")
+        if row.get("Summary"):
+            print(f"    stands:   {plain(row['Summary'], 300)}")
+        if files:
+            print(f"    files:    {int(files.get('Count') or 0) + int(files.get('More') or 0)} changed, {int(files.get('Excluded') or 0)} kept out")
+        if row.get("SnapshotNote"):
+            print(f"    snapshot: {plain(row['SnapshotNote'])}")
     return 0
 
 
@@ -1271,6 +1895,9 @@ def main_with(argv):
     sub.add_parser("status")
     sub.add_parser("flush")
     sub.add_parser("forget")
+    listing = sub.add_parser("list")
+    listing.add_argument("key", nargs="?")
+    listing.add_argument("--all", action="store_true")
     restore = sub.add_parser("restore")
     restore.add_argument("key")
     restore.add_argument("--identity")
@@ -1285,7 +1912,7 @@ def main_with(argv):
     imported.add_argument("--clone")
     args = parser.parse_args(argv)
     handlers = {"login": lambda a: sm.cmd_login(a), "setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget,
-                "restore": cmd_restore, "import": cmd_import}
+                "list": cmd_list, "restore": cmd_restore, "import": cmd_import}
     if args.cmd in handlers:
         try:
             return handlers[args.cmd](args)

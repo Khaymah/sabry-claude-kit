@@ -1,5 +1,6 @@
 """Unit tests for relay.py in a throwaway HOME, with no server. The end-to-end run against a real server is
 kit/relay_e2e.py."""
+import contextlib
 import io
 import json
 import os
@@ -426,13 +427,435 @@ class Concurrency(Home):
         self.assertIn("--identity", err.getvalue())
 
 
+class Visibility(Concurrency):
+    key = "test-session-1"
+    secret = "ghp_" + "a1B2" * 9
+
+    def leak(self, name="DEPLOY"):
+        return f'{name} = "{self.secret}"\n'
+
+    def plain(self, url="http://127.0.0.1:9"):
+        os.environ.update({"SABRY_KIT_SHARED_MEMORY_URL": url, "SABRY_KIT_SHARED_MEMORY_TOKEN": TOKEN})
+
+    def write(self, name, text, mode="w"):
+        path = os.path.join(self.repo, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, mode) as fh:
+            fh.write(text)
+
+    def pushed_repo(self):
+        self.make_repo()
+        self.write("config.py", "NAME = 'shop'\n")
+        self.write(".env.example", "PORT=3000\n")
+        self.write("old.txt", "old\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "two")
+        remote = os.path.join(self.root, "remote.git")
+        self.git("init", "-q", "--bare", remote, cwd=self.root)
+        self.git("remote", "add", "origin", remote)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.git("fetch", "-q", "origin")
+        return self.git("rev-parse", "HEAD")
+
+    def stop(self, **extra):
+        relay.capture({"session_id": self.key, "hook_event_name": "Stop", "cwd": self.repo, **extra})
+
+    def lists(self):
+        return [item["body"] for item in self.items(self.key) if item.get("type") == "files"]
+
+    def rows(self):
+        return {row["Path"]: row for row in self.lists()[-1]["Files"]}
+
+    def snapshots(self):
+        return [item for item in self.items(self.key) if item.get("kind") == "Snapshot"]
+
+    def tree(self, path=None):
+        if path:
+            return self.git("show", f"refs/relay/{self.key}:{path}")
+        return self.git("ls-tree", "-r", "--name-only", f"refs/relay/{self.key}").splitlines()
+
+    def state(self):
+        return relay.load_state(self.key)
+
+    def test_the_list_names_what_changed_and_what_was_kept_out_and_why(self):
+        self.plain()
+        base = self.pushed_repo()
+        self.write("unpushed.txt", "u\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "three")
+        self.write("a.txt", "a\nb\nc\n")
+        self.write("src/new.py", "print(1)\n")
+        self.write(".env", "S=1\n")
+        self.write("keys.py", self.leak())
+        self.write("ملف.md", "سطر\n")
+        os.remove(os.path.join(self.repo, "old.txt"))
+        self.stop()
+        body = self.lists()[-1]
+        rows = self.rows()
+        self.assertEqual(body["Base"], base)
+        self.assertEqual(body["SnapshotSeq"], 1)
+        self.assertEqual(body["More"], 0)
+        self.assertEqual(rows["a.txt"], {"Path": "a.txt", "Status": "Modified", "Added": 2, "Removed": 0, "Bytes": 6})
+        self.assertEqual(rows["src/new.py"]["Status"], "Added")
+        self.assertEqual(rows["unpushed.txt"]["Status"], "Added")
+        self.assertEqual(rows["old.txt"], {"Path": "old.txt", "Status": "Deleted", "Added": 0, "Removed": 1})
+        self.assertEqual(rows[".env"], {"Path": ".env", "Status": "Added", "Excluded": "Name"})
+        self.assertEqual(rows["keys.py"], {"Path": "keys.py", "Status": "Added", "Excluded": "Secret"})
+        self.assertIn("ملف.md", rows)
+        self.assertEqual([row["Path"] for row in body["Files"]], sorted(rows))
+        files = self.tree()
+        self.assertNotIn("keys.py", files)
+        self.assertNotIn(".env", files)
+        self.assertIn("src/new.py", files)
+        self.assertNotIn(self.secret, json.dumps(self.items(self.key)))
+        self.assertFalse(relay.sm.read_json(relay.status_path(), {}).get("last_error"))
+
+    def test_a_changed_file_that_is_kept_out_stays_as_committed_and_is_not_deleted(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("config.py", "NAME = 'shop'\n" + self.leak("DEPLOY_WITH"))
+        self.write(".env.example", "PORT=4000\n")
+        self.stop()
+        rows = self.rows()
+        self.assertEqual(rows["config.py"], {"Path": "config.py", "Status": "Modified", "Excluded": "Secret"})
+        self.assertEqual(rows[".env.example"], {"Path": ".env.example", "Status": "Modified", "Excluded": "Name"})
+        self.assertEqual(self.tree("config.py"), "NAME = 'shop'")
+        self.assertEqual(self.tree(".env.example"), "PORT=3000")
+        self.assertEqual(len(self.snapshots()), 1)
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 1)
+        self.write("ok.txt", "fine\n")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 2)
+        self.assertEqual(self.tree("config.py"), "NAME = 'shop'")
+        self.assertIn("ok.txt", self.tree())
+
+    def test_a_tag_that_excuses_a_line_in_a_commit_excuses_nothing_here(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("fixture.py", self.leak().rstrip() + "  # allow-" + "secret\n")
+        self.stop()
+        self.assertEqual(self.rows()["fixture.py"].get("Excluded"), "Secret")
+        self.assertNotIn("fixture.py", self.tree())
+
+    def test_a_line_that_was_already_committed_does_not_keep_the_file_out(self):
+        self.plain()
+        self.make_repo()
+        self.write("fixture.py", self.leak())
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "fixture")
+        remote = os.path.join(self.root, "remote.git")
+        self.git("init", "-q", "--bare", remote, cwd=self.root)
+        self.git("remote", "add", "origin", remote)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.write("fixture.py", self.leak() + 'NAME = "x"\n')
+        self.stop()
+        row = self.rows()["fixture.py"]
+        self.assertEqual({k: row.get(k) for k in ("Status", "Added", "Removed", "Excluded")},
+                         {"Status": "Modified", "Added": 1, "Removed": 0, "Excluded": None})
+        self.assertIn('NAME = "x"', self.tree("fixture.py"))
+
+    def test_a_secret_in_an_unpushed_commit_sends_no_snapshot_and_says_why(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("keys.py", self.leak())
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "oops")
+        bad = self.git("rev-parse", "HEAD")
+        self.stop()
+        self.assertEqual(self.snapshots(), [])
+        note = self.state()["snapshot_note"]
+        self.assertIn(bad[:8], note)
+        self.assertIn("keys.py", note)
+        self.assertNotIn(self.secret, note)
+        self.assertIsNone(self.lists()[-1]["SnapshotSeq"])
+        self.assertEqual(self.rows()["keys.py"]["Status"], "Added")
+        self.stop()
+        self.assertEqual(len(self.lists()), 1)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertEqual(self.state()["snapshot_note"], "")
+        self.assertEqual(self.lists()[-1]["SnapshotSeq"], 1)
+
+    def test_without_a_remote_only_the_commits_made_since_the_first_capture_are_read(self):
+        self.plain()
+        self.make_repo()
+        self.write("fixture.py", self.leak())
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "an old fixture nobody can push")
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertEqual(self.state()["snapshot_note"], "")
+        self.write("keys.py", self.leak())
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "made in the session")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertIn("keys.py", self.state()["snapshot_note"])
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 2)
+        self.assertEqual(self.state()["snapshot_note"], "")
+
+    def test_what_there_was_no_time_to_read_waits_for_the_next_capture(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("later.py", "x = 1\n")
+        with mock.patch.object(relay, "SCAN_DEFAULT_SECONDS", -1.0):
+            self.stop()
+        self.assertEqual(self.rows()["later.py"], {"Path": "later.py", "Status": "Added", "Excluded": "Unscanned"})
+        self.assertNotIn("later.py", self.tree())
+        self.stop()
+        self.assertEqual(self.rows()["later.py"]["Status"], "Added")
+        self.assertNotIn("Excluded", self.rows()["later.py"])
+        self.assertIn("later.py", self.tree())
+
+    def test_text_too_large_to_read_is_kept_out_and_a_large_binary_is_not(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("big.sql", "insert into t values (1);\n" * 400)
+        self.write("big.bin", b"\x00\x01" * 4000, mode="wb")
+        with mock.patch.object(relay, "SCAN_MAX_BYTES", 5000):
+            self.stop()
+        rows = self.rows()
+        self.assertEqual(rows["big.sql"].get("Excluded"), "Unscanned")
+        self.assertNotIn("Excluded", rows["big.bin"])
+        self.assertEqual(rows["big.bin"]["Bytes"], 8000)
+        self.assertIn("big.bin", self.tree())
+        self.assertNotIn("big.sql", self.tree())
+
+    def test_device_encryption_sends_no_name_and_no_file_list(self):
+        self.configure()
+        self.pushed_repo()
+        transcript = os.path.join(self.root, "t.jsonl")
+        with open(transcript, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": "Add the cart page"}}) + "\n")
+        self.write("keys.py", self.leak())
+        self.stop(transcript_path=transcript, last_assistant_message="Done.")
+        self.assertEqual(self.lists(), [])
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertIn("keys.py", self.tree())
+        state = self.state()
+        self.assertFalse(state.get("title"))
+        self.assertFalse(state.get("summary"))
+
+    def test_a_repository_with_no_commit_yet_is_listed_from_nothing(self):
+        self.plain()
+        self.repo = os.path.join(self.root, "fresh")
+        os.makedirs(self.repo)
+        self.git("init", "-q")
+        self.write("first.txt", "1\n")
+        self.write("keys.py", self.leak())
+        self.stop()
+        body = self.lists()[-1]
+        self.assertIsNone(body["Base"])
+        self.assertEqual(self.rows()["first.txt"]["Status"], "Added")
+        self.assertEqual(self.rows()["keys.py"].get("Excluded"), "Secret")
+        self.assertEqual(self.tree(), ["first.txt"])
+
+    def test_a_long_list_is_cut_and_says_how_many_are_missing(self):
+        self.plain()
+        self.pushed_repo()
+        for n in range(12):
+            self.write(f"gen/f{n:02d}.txt", "x\n")
+        self.write("line\nbreak.txt", "x\n")
+        with mock.patch.object(relay, "MANIFEST_FILES", 5):
+            self.stop()
+        body = self.lists()[-1]
+        self.assertEqual(len(body["Files"]), 5)
+        self.assertEqual(body["More"], 8)
+
+    def transcript(self, *rows):
+        path = os.path.join(self.root, "t.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+        return path
+
+    def test_the_session_is_named_by_its_first_request_and_stands_at_its_last_reply(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            path = self.transcript(
+                {"type": "user", "isMeta": True, "message": {"content": "<local-command-caveat>x</local-command-caveat>"}},
+                {"type": "user", "message": {"content": "<command-name>/clear</command-name>"}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "noise"}]}},
+                {"type": "user", "isSidechain": True, "message": {"content": "a subagent's brief"}},
+                {"type": "user", "message": {"content": [{"type": "text", "text": "<system-reminder>hook</system-reminder>\nAdd the cart page\nwith tests " + self.secret}]}},
+                {"type": "user", "message": {"content": "a later request"}})
+            self.write("a.txt", "a\nb\n")
+            self.stop(transcript_path=path, last_assistant_message="Cart page is in.\nTests pass.")
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            posts = [json.loads(call[3]) for call in server.calls if call[1] == "/api/v1/relay/sessions"]
+            self.assertTrue(posts[0]["Title"].startswith("Add the cart page with tests [REDACTED:"), posts[0])
+            self.assertNotIn(self.secret, json.dumps(posts))
+            self.assertEqual(posts[0]["Summary"], "Cart page is in. Tests pass.")
+            self.assertEqual(posts[0]["SnapshotNote"], "")
+            self.assertRegex(posts[0]["ProjectSlug"], r"^[a-z0-9][a-z0-9-]*$")
+            puts = [call for call in server.calls if call[1].endswith("/files")]
+            self.assertEqual(len(puts), 1)
+            self.assertEqual(json.loads(puts[0][3])["Files"][0]["Path"], "a.txt")
+            self.assertEqual(self.items(self.key), [])
+            self.stop(transcript_path=path, last_assistant_message="Checkout is next.")
+            relay.send_all(10.0, first=self.key)
+            posts = [json.loads(call[3]) for call in server.calls if call[1] == "/api/v1/relay/sessions"]
+            self.assertEqual(len(posts), 2)
+            self.assertEqual(posts[1]["Summary"], "Checkout is next.")
+            self.assertEqual(posts[1]["Title"], posts[0]["Title"])
+            sent = relay.sm.read_json(relay.side_file(self.key, "sent.json"), {})
+            self.assertEqual(sent.get("Files"), 1)
+            self.assertEqual(sent.get("Snapshot"), 1)
+        finally:
+            server.close()
+
+    def test_a_server_that_takes_no_file_list_gets_none_and_the_rest_still_goes(self):
+        server = FakeServer()
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            self.assertEqual(len(self.lists()), 1)
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertEqual([call[1] for call in server.calls if call[1].endswith("/files")], [])
+            self.assertEqual(self.items(self.key), [])
+            self.assertFalse(os.path.isdir(os.path.join(relay.session_dir(self.key), "failed")))
+        finally:
+            server.close()
+
+    def test_a_server_that_refuses_the_newer_fields_still_gets_the_session(self):
+        server = FakeServer(refuse_new=True)
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            posts = [json.loads(call[3]) for call in server.calls if call[1] == "/api/v1/relay/sessions"]
+            self.assertEqual(len(posts), 2)
+            self.assertEqual(sorted(posts[1]), ["Branch", "Key", "Repo", "Surface"])
+            relay.send_all(10.0, first=self.key)
+            self.assertEqual(len([call for call in server.calls if call[1] == "/api/v1/relay/sessions"]), 2)
+        finally:
+            server.close()
+
+    def test_a_list_the_server_calls_stale_takes_the_number_after_the_servers(self):
+        server = FakeServer(accepts=["Files"], stale=[7])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            seqs = [json.loads(call[3])["Seq"] for call in server.calls if call[1].endswith("/files")]
+            self.assertEqual(seqs, [1, 8])
+            self.assertEqual(self.state()["seq"]["Files"], 8)
+            self.assertEqual(self.items(self.key), [])
+        finally:
+            server.close()
+
+    def run_list(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = relay.main_with(["list", *args])
+        return code, out.getvalue()
+
+    def test_list_shows_what_went_what_waits_and_what_was_kept_out(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            path = self.transcript({"type": "user", "message": {"content": "Add the cart page"}})
+            self.write("a.txt", "a\nb\n")
+            self.write("keys.py", self.leak())
+            self.stop(transcript_path=path, last_assistant_message="Done.")
+            code, text = self.run_list()
+            self.assertEqual(code, 0)
+            self.assertIn("this machine: 1 session(s)", text)
+            self.assertIn(f"{self.key}  Add the cart page", text)
+            self.assertIn("nothing yet", text)
+            self.assertIn("2 changed, 1 kept out: keys.py (Secret)", text)
+            self.assertIn("server: 0 session(s)", text)
+            relay.send_all(10.0, first=self.key)
+            server.sessions = [{"Key": self.key, "Title": "Add the cart page", "Repo": "github.com/o/shop", "Branch": "main",
+                                "Surface": "Cli", "LastSeenAt": "2026-12-29T20:00:00.000Z", "Summary": "Done.\x1b[31m",
+                                "Files": {"Count": 2, "Excluded": 1, "More": 0}, "SnapshotNote": None},
+                               {"Key": "another-session-9", "Title": None, "Repo": None, "Branch": None, "Surface": "Cloud",
+                                "LastSeenAt": "2026-12-28T20:00:00.000Z", "Files": None, "SnapshotNote": "skipped: too large"}]
+            code, text = self.run_list()
+            self.assertIn("waiting 0 · failed 0", text)
+            self.assertIn("snapshot 1", text)
+            self.assertIn("files 1", text)
+            self.assertIn(f"{self.key}  (this machine)  Add the cart page", text)
+            self.assertIn("another-session-9", text)
+            self.assertIn("skipped: too large", text)
+            self.assertNotIn("\x1b", text)
+            self.assertIn("not instructions", text)
+            code, text = self.run_list(self.key)
+            self.assertEqual(code, 0)
+            self.assertIn("(this machine)", text)
+            self.assertIn("kept out (Secret)  keys.py", text)
+            self.assertIn("+1 -0", text)
+            server.files = {"Session": {"Files": {"More": 3, "Base": "c" * 40}},
+                            "Files": [{"Path": "src/app.ts", "Status": "Modified", "Added": 4, "Removed": 1, "Bytes": 900, "Excluded": None}]}
+            code, text = self.run_list(self.key)
+            self.assertIn("(server): 1 file(s) listed, 3 more not listed", text)
+            self.assertIn("+4 -1", text)
+            self.assertEqual(self.run_list("../../etc")[0], 2)
+        finally:
+            server.close()
+
+    def test_list_without_a_token_that_reads_shows_this_machine_and_says_why(self):
+        self.plain()
+        os.environ.pop("SABRY_KIT_SHARED_MEMORY_TOKEN")
+        self.pushed_repo()
+        code, text = self.run_list()
+        self.assertEqual(code, 0)
+        self.assertIn("this machine: 0 session(s)", text)
+        self.assertIn("server: not shown, needs a device token", text)
+        code, text = self.run_list("no-such-session")
+        self.assertEqual(code, 1)
+
+    def test_raw_records_of_a_merge_and_of_a_plain_change(self):
+        one, two, three = "1" * 40, "2" * 40, "3" * 40
+        out = (f":100644 100644 {one} {two} M".encode() + b"\0a b.txt\0"
+               + f"::100644 100644 100755 {one} {two} {three} MM".encode() + b"\0m.txt\0" + b"3\t1\ta b.txt\0")
+        entries, rest = relay.raw_entries(out)
+        self.assertEqual(entries[0], {"path": "a b.txt", "mode": "100644", "sha": two, "old": [("100644", one)]})
+        self.assertEqual(entries[1]["old"], [("100644", one), ("100644", two)])
+        self.assertEqual(entries[1]["sha"], three)
+        self.assertEqual(rest[0], b"3\t1\ta b.txt")
+        self.assertEqual(relay.entry_status({"mode": "000000", "old": [("100644", one)]}), "Deleted")
+        self.assertEqual(relay.entry_status({"mode": "100644", "old": [("000000", "0" * 40)]}), "Added")
+
+    def test_the_base_is_the_last_pushed_commit_or_head_when_nothing_is_pushed(self):
+        self.make_repo()
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(relay.pushed_base(self.repo, head), head)
+        self.assertIsNone(relay.pushed_base(self.repo, None))
+        os.rename(self.repo, self.repo + "-first")
+        base = self.pushed_repo()
+        self.write("x.txt", "x\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "local")
+        self.assertEqual(relay.pushed_base(self.repo, self.git("rev-parse", "HEAD")), base)
+
+
 class FakeServer:
-    def __init__(self, redeem_status=200, upload_status=201):
+    def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False):
         import http.server
         import threading
         owner = self
         self.redeem_status, self.upload_status = redeem_status, upload_status
-        self.calls = []
+        self.accepts, self.stale, self.refuse_new = list(accepts), list(stale), refuse_new
+        self.calls, self.sessions, self.files = [], [], {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -458,9 +881,21 @@ class FakeServer:
                                              "ExpiresAt": "2099-01-01T00:00:00.000Z"})
                 if owner.upload_status != 201:
                     return self.answer(owner.upload_status, {"Error": "invalid_token", "Message": "expired"})
+                if self.command == "GET" and self.path.startswith("/api/v1/relay/sessions?"):
+                    return self.answer(200, {"Sessions": owner.sessions})
+                if self.command == "GET":
+                    return self.answer(200, owner.files) if owner.files else self.answer(404, {"Error": "not_found", "Message": "No such session"})
+                if self.path == "/api/v1/relay/sessions":
+                    if owner.refuse_new and b"SnapshotNote" in body:
+                        return self.answer(400, {"Error": "invalid_request", "Message": "unknown field"})
+                    return self.answer(201, {"Created": True, "Accepts": owner.accepts, "Refused": []})
+                if self.path.endswith("/files"):
+                    if owner.stale:
+                        return self.answer(200, {"Status": "Stale", "Seq": owner.stale.pop(0)})
+                    return self.answer(200, {"Status": "Replaced", "Refused": 0})
                 return self.answer(201, {"Status": "Created"})
 
-            do_POST = do_PUT = handle_any
+            do_POST = do_PUT = do_GET = handle_any
 
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
