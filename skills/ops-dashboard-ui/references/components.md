@@ -1,6 +1,6 @@
 # Components
 
-Exact class strings from the source system. `cn()` = `clsx` + `tailwind-merge`. Icons are lucide, deep-imported (`lucide-react/dist/esm/icons/x.mjs`) to keep bundles small. Every component takes `className` last so callers can extend it.
+Exact class strings, for review or for porting to another stack. In a React project copy the files instead. `cn()` = `clsx` + `tailwind-merge`. Icons are lucide, deep-imported (`lucide-react/dist/esm/icons/x.mjs`) to keep bundles small. Every component takes `className` last so callers can extend it.
 
 ## Button (shadcn `base-nova`, `@base-ui/react/button`, cva)
 
@@ -58,27 +58,13 @@ FILTER_CONTROL = 'h-8 rounded-[10px] border border-input bg-muted px-2.5 text-[1
 - `SearchFilter`: debounced 350ms, Enter commits now, trims; icon `start-2.5 size-4`, input `ps-8`, `min-w-[140px] flex-[1_1_160px]`.
 - `SelectFilter`: native select with `FILTER_CONTROL max-w-[170px]`.
 - `DateRangeFilter`: two dates `w-[136px] px-2`, en dash between, `max`/`min` cross-linked.
-- `FilterChip`: `inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 text-[13px]`; active `border-primary-text bg-primary-text/12 text-primary-text`; idle `border-input text-foreground/80 hover:bg-accent`; dashed (add-filter) `border-dashed border-input text-muted-foreground hover:text-foreground`. `aria-pressed`.
+- `FilterChip`: `inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3.5 text-[13px]`; active `border-primary-text bg-primary-text/12 text-primary-text`; idle `border-input text-foreground/80 hover:bg-accent`; dashed (add-filter) `border-dashed border-input text-muted-foreground hover:text-foreground`. `aria-pressed`.
 - `ChipGroup` / `StatusChips`: single-select chips with an optional count `min-w-[4ch] text-center tabular-nums opacity-70`; while counts load show a `h-2.5 w-[3.5ch]` skeleton in the same slot; missing count `—` at 40%.
 - `FilterPopover` / `MoreFilters`: dashed chip trigger with `Plus` / `SlidersHorizontal` icon; active (has values) switches to the active chip style with the count; popup `rounded-xl border border-input bg-popover p-2.5 shadow-xl`, z 200, `sideOffset 6`, `align="start"`.
 - `ActiveFilters`: removable pills `min-h-7 rounded-full border border-primary-text/40 bg-primary-text/10 ps-2.5 pe-1 text-xs text-primary-text`, label `max-w-[220px] truncate`, remove button `size-5 rounded-full hover:bg-primary-text/20` with `aria-label="Remove {filter}"`, then a "Clear all" text button.
 - `FoundCount`: `h-8 w-32 text-[13px] text-muted-foreground` (fixed width so the bar doesn't jump), skeleton until known.
 - Segmented control (period picker): track `inline-flex gap-1 rounded-xl border border-border bg-muted p-1`; segment `min-h-7 rounded-[8px] px-3 text-[13px]`; active `bg-accent font-semibold text-strong` (30, not accent); `aria-pressed`.
 - Range / info pill: `min-h-[25px] rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground`, or `bg-muted` without border.
-
-## Page header
-
-```
-<header class="flex flex-wrap items-end gap-2">
-  <div class="flex min-w-[260px] flex-1 flex-col gap-1 text-start">
-    breadcrumb: hidden md:block text-[13px] text-muted-foreground, parts joined by " / "
-    h1: m-0 max-md:sr-only text-[26px] font-semibold leading-tight text-strong
-    description: m-0 truncate text-sm text-muted-foreground (title= full text)
-  </div>
-  <div ref={actionsHost} class="flex flex-wrap items-center gap-1.5 empty:hidden" />
-</header>
-```
-Pages put their actions in it through `<PageActions>` (a portal). See `patterns.md`.
 
 ## Tabs
 
@@ -98,10 +84,10 @@ Pages put their actions in it through `<PageActions>` (a portal). See `patterns.
 
 ## Badges and status
 
-- `Badge`: `inline-flex items-center rounded-full px-1.5 py-1 text-xs font-medium` + variant: `brand` (accent 18% + accent-ink), `alternative` / `gray` (line 28% / 42% + strong), `danger`, `success`, `warning` (12–14% tint + `-text`).
+- `Badge`: `inline-flex items-center whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium` + variant: `brand` (accent 18% + accent-ink), `alternative` / `gray` (line 28% / 42% + strong), `danger`, `success`, `warning` (12–14% tint + `-text`).
 - `StatusBadge` maps domain tones → badge variants: `success · warning · danger · info(→alternative) · gray · brand`, `!py-0.5`. One status = one tone across the product.
 - Nav / attention counter: `h-[22px] min-w-[22px] rounded-full bg-destructive/16 px-[3.5px] text-xs font-semibold text-danger-text`.
-- Avatar initial: `rounded-full bg-accent text-primary-text font-semibold` (38px sidebar, 28px cells, `text-xs`).
+- Avatar initial: `rounded-full bg-accent text-primary-text font-semibold` (32px bar, 28px cells, `text-xs`).
 - `RequestIdBadge`: shows the API request id under errors, copyable.
 
 ## Data table
@@ -112,9 +98,9 @@ Container (`.data-table-container`): `overflow-hidden border border-border round
 - `td`: `px-2.5 py-2 whitespace-nowrap text-start text-sm`.
 - Clickable row: `role="button" tabIndex 0`, Enter/Space opens, `focus-visible:ring-2 ring-inset ring-primary/50`; controls inside a cell carry `data-prevent-row-click`.
 - Expanded row: full-width `td` `bg-muted/40 px-2.5 py-2`.
-- Table width: `min-w-[720px] md:min-w-full` inside `w-full overflow-auto`.
+- First column and row actions are pinned (`pin`): sticky, with a 1px line, z 5 in rows and 12 in the header. Group rows: `groupBefore`. `steady` keeps column widths and height while pages turn.
 - Cell idioms: name cell = 28px avatar + name (strong, medium) + `#id` 11px muted LTR + state chips below; phone cell = LTR phone + call/WhatsApp icon links (`size-6 rounded-md border border-input hover:text-primary-text`); two-line cell = main + 11px muted secondary; empty value = `—`.
-- Selection column (`selection` prop): first column `w-10`, native checkbox `size-4` (follows `accent-color`), header checkbox selects the page and shows indeterminate; selected rows get `[&>td]:bg-primary-text/[0.07]` and `aria-selected`; checkboxes carry `data-prevent-row-click`.
+- Selection column (`selection` prop): first column `w-10`, native checkbox `size-4` (follows `accent-color`), header checkbox selects the page and shows indeterminate; selected rows get `.row-selected` (10% accent ink) and `aria-selected`; checkboxes carry `data-prevent-row-click`.
 - Row action: `inline-flex h-7 items-center gap-1 rounded-lg border border-primary-text/40 bg-primary-text/10 px-2.5 text-xs font-medium text-primary-text hover:bg-primary-text/20`. More actions go in `RowActionsMenu`: trigger `size-8 rounded-lg border border-input`, popup `min-w-[220px] rounded-xl border border-input bg-popover p-1 shadow-xl` z 300, items `min-h-9 rounded-lg px-2 text-sm`, highlighted `bg-accent`, danger items `text-danger-text` after a separator.
 - States: loading → skeleton rows (default 10, cap 30) using each column's `skeleton` shape; refetch → refetch bar + `.refetch-body`; empty → centered 48px icon tile `rounded-2xl bg-muted text-primary-text` + text; the wrapper remembers its tallest height so the page doesn't collapse between pages.
 
@@ -129,8 +115,8 @@ Start side: range text (`1–100 of 2,340`, locale numbers) + page-size select (
 
 ## Sheet (side panel, stackable)
 
-- Desktop: floats `inset-y-1.5 end-1.5`, `rounded-[20px] border`, widths 440/560/760/960. Mobile: bottom sheet `inset-x-0 bottom-0 max-h-[92dvh] rounded-t-[22px] border-t`. Always `bg-card border-input shadow-float`.
-- Header `flex items-start gap-1.5 border-b border-border px-3 py-2.5`: optional `leading`, title `text-[18px] font-semibold text-strong truncate`, description `mt-1 text-[13px] text-muted-foreground`, `headerExtra`, close button `size-9 rounded-lg border border-input` (X; in a nested sheet it becomes a back arrow).
+- Desktop: floats `inset-y-1.5 end-1.5`, `rounded-[20px] border`, widths 440/560/760/960/full. Mobile: bottom sheet `inset-x-0 bottom-0 max-h-[92dvh] rounded-t-[22px] border-t`. Always `bg-card border-input shadow-float`.
+- Header `flex items-start gap-1.5 border-b border-border px-3 py-2.5`: optional `leading`, title `text-[18px] font-semibold text-strong`, wrapping, description `mt-1 text-[13px] text-muted-foreground`, `headerExtra`, close button `size-9 rounded-lg border border-input` (X; in a nested sheet it becomes a back arrow).
 - Optional `tabs` row `px-3 pt-1`. Body `scroll-mobile flex-1 overflow-y-auto overscroll-contain px-3 py-2.5`. Footer `flex justify-end gap-1 border-t border-border bg-card px-3 py-2`.
 - `onSubmit` wraps the panel in a `<form noValidate>` so the footer button submits.
 - Stack: opening a sheet from a sheet pushes it; the one behind recedes (depth transform), becomes `inert`. Only the top layer gets Escape and Tab. Max visual depth 3. `dismissible={false}` while saving.
@@ -138,13 +124,13 @@ Start side: range text (`1–100 of 2,340`, locale numbers) + page-size select (
 
 ## Confirm dialog
 
-`role="alertdialog"`, `fixed inset-0 z-[400] flex items-center justify-center bg-scrim p-2 backdrop-blur-[2px]`; panel `w-full max-w-[400px] max-h-[90dvh] overflow-y-auto rounded-[20px] border border-input bg-card p-3 shadow-float`; title `text-[17px] font-semibold text-strong mb-1`; description `text-sm leading-relaxed text-muted-foreground`; actions `flex gap-1.5`: cancel `outline flex-1`, confirm `default` or `destructive` `flex-1`. Closing is blocked while pending. Backdrop click closes.
+`role="alertdialog"`, portalled to `body`, `fixed inset-0 z-[400] flex items-center justify-center bg-scrim p-2 backdrop-blur-[2px]`; panel `w-full max-w-[400px] max-h-[90dvh] overflow-y-auto rounded-[20px] border border-input bg-card p-3 shadow-float`; title `text-[17px] font-semibold text-strong mb-1`; description `text-sm leading-relaxed text-muted-foreground`; actions `flex gap-1.5`: cancel `outline flex-1`, confirm `default` or `destructive` `flex-1`. Closing is blocked while pending. Backdrop click closes.
 
 ## Popover, tooltip, toast
 
 - Popover: base-ui `Popover`, `rounded-xl border border-input bg-popover p-2.5 shadow-xl`, z 200.
 - Global tooltip (one instance reading `title`/data attributes): `fixed z-[1000] max-w-[16rem] rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-strong shadow-lg`.
-- Toasts: sonner, `position="top-center" richColors`, `theme` follows the app mode. Success after mutations, error with the API message.
+- Toasts: sonner, `richColors`, bottom corner on the menu's side, top centre on a phone, `theme` follows the app mode. Success after mutations, error with the API message.
 
 ## Empty, error, loading
 

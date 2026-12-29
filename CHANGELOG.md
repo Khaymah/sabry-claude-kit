@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — 2026-12-29
+
+- **`ops-dashboard-ui` builds the finished look, not a starting point.** The kit now carries everything a real project added on top of it: a menu that folds to 64px of icons, a top bar, `SmartTable` (search, sort, grouping, column order and hiding with motion, Excel, bulk actions, saved per user, data in the browser or from a server), cards instead of tables on phones, personal settings with 11 accents and a live preview, the circular dark/light change, page crossfade, `StatusHelp`, counting numbers and bars. It ships with its own palette (graphite and gold) instead of empty slots; a brand colour changes the accent only.
+- **Two jobs.** New dashboards copy the kit; a running dashboard is converted page by page from a written inventory, so no function is lost (`references/adopt.md`).
+- **Scripts that prove it.** `audit-ui.mjs` opens every page, tab, row and sheet at 1440, 360 and 320 in both languages and modes and reports cut, overlapping, off-screen or untranslated text. `motion.mjs` measures the motion against `references/motion.md`. `handoff.mjs` writes the handoff document from the code: motions, colours, pages, tables, sheets, preferences and the functions that need an API.
+- **Changed for projects that copied the old kit:** `PageActions`, `usePageDescription` and the breadcrumb are gone (the main action sits in the table's toolbar, the title in the bar); filter chips are rounded rectangles; the default page size is 25. Copied projects are not affected until they copy again.
+- Import/export, live presence and edit locks, sign-in and roles, org chart, rules, help and trash are not in the kit yet.
+
 ## 0.6.8 — 2026-12-25
 
 - **New Bun + Hono projects take the shared layer `@khaymah/backend-kit`.** `Stacks/Bun-Hono.md` has a "Shared layer" section: a new project installs a release tag of the package and imports env parsing, the logger, graceful shutdown, the error classes, the response senders, the error handler, the request id, route validation, the health route, the database factory, `BaseColumns`, service-key authentication, crypto helpers and the Redis client from it instead of writing them. A table maps each file this stack names to the entry point that replaces it. An existing project is never moved to the package, and its response shape and error codes are never changed to match it, unless the owner asks. User sign-in, RBAC, settings, events, jobs and rate limiting stay in the project. `Reference/stack-list.md` points to the section.
