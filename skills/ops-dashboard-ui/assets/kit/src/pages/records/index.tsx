@@ -4,48 +4,59 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { toast } from 'sonner';
 import CheckCheck from 'lucide-react/dist/esm/icons/check-check.mjs';
 import Eye from 'lucide-react/dist/esm/icons/eye.mjs';
+import Pencil from 'lucide-react/dist/esm/icons/pencil.mjs';
 import Plus from 'lucide-react/dist/esm/icons/plus.mjs';
-import RefreshCw from 'lucide-react/dist/esm/icons/refresh-cw.mjs';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.mjs';
-import { PageActions } from '@/components/page';
+import { ActiveFilters, DateRangeFilter, MoreFilters, SelectFilter, type ActiveFilter } from '@/components/filters';
+import { Avatar, KpiStrip, PhoneLinks, StatusBadge, StatusChips, StatusHelp, type StateSet } from '@/components/ops';
+import { BulkActionBar, ConfirmActionModal, ErrorAlert, RowActionsMenu, getErrorMessage } from '@/components/shared';
+import { SkeletonLine, SkeletonPill } from '@/components/skeleton';
+import { SmartTable, type GroupDef, type SmartColumn, type TableQuery } from '@/components/smart';
 import { Button } from '@/components/ui/button';
-import { ActiveFilters, DateRangeFilter, FILTER_CONTROL, FilterBar, FilterBarSpacer, FoundCount, MoreFilters, SearchFilter, SelectFilter, type ActiveFilter } from '@/components/filters';
-import { KpiStrip, StatusBadge, StatusChips } from '@/components/ops';
-import { BulkActionBar, ConfirmActionModal, DataTable, ErrorAlert, Pagination, RowActionsMenu, TableRegion, getErrorMessage, type DataTableColumn } from '@/components/shared';
-import { SkeletonLine, SkeletonPill, tableLoading } from '@/components/skeleton';
+import { formatDate } from '@/lib/formatDate';
 import { intlLocale } from '@/lib/intlLocale';
 import { useUrlFilters } from '@/lib/useUrlFilters';
-import { RecordDetailSheet } from './RecordSheets';
-import { deleteRecords, listRecords, RECORD_OWNERS, RECORD_STATUSES, updateStatus, type RecordRow, type RecordStatus } from './mockApi';
+import { RecordDetailSheet, RecordFormSheet } from './RecordSheets';
+import { RECORD_OWNERS, RECORD_STATUSES, deleteRecords, listRecords, updateStatus, type ListQuery, type RecordGroup, type RecordRow, type RecordStatus } from './mockApi';
 import { STATUS_TONE } from './status';
 
 type StatusFilter = RecordStatus | 'all';
+const SORT_KEY: Record<string, keyof RecordRow> = { name: 'name', owner: 'owner', status: 'status', amount: 'amount', created: 'createdAt' };
+const NEWEST = { id: 'created', dir: 'DESC' as const };
 
 export default function RecordsPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const url = useUrlFilters();
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(25);
-  const [sort, setSort] = useState<{ key: keyof RecordRow; dir: 'ASC' | 'DESC' }>({ key: 'createdAt', dir: 'DESC' });
+  const [asked, setAsked] = useState<TableQuery | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [openRow, setOpenRow] = useState<RecordRow | null>(null);
+  const [form, setForm] = useState<{ row: RecordRow | null; open: boolean; seq: number }>({ row: null, open: false, seq: 0 });
+  const openForm = (row: RecordRow | null) => setForm({ row, open: true, seq: form.seq + 1 });
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
 
   const status = (url.get('status') || 'all') as StatusFilter;
-  const search = url.get('q');
   const owner = url.get('owner');
   const from = url.get('from');
   const to = url.get('to');
-
   const setFilter = (changes: Record<string, string>) => {
     url.patch(changes);
-    setPage(1);
     setSelected(new Set());
   };
 
-  const query = { page, limit, sortKey: sort.key, sortDir: sort.dir, search, status, owner, from, to };
-  const list = useQuery({ queryKey: ['records', query], queryFn: () => listRecords(query), placeholderData: keepPreviousData });
+  const query: ListQuery = {
+    page: asked?.page ?? 1,
+    limit: asked?.limit ?? 25,
+    search: asked?.search ?? '',
+    sortKey: SORT_KEY[asked?.sort?.id ?? NEWEST.id]!,
+    sortDir: asked?.sort?.dir ?? NEWEST.dir,
+    group: (asked?.group ?? null) as RecordGroup | null,
+    status,
+    owner,
+    from,
+    to,
+  };
+  const list = useQuery({ queryKey: ['records', query], queryFn: () => listRecords(query), placeholderData: keepPreviousData, enabled: asked !== null });
   const rows = list.data?.rows ?? [];
   const counts = list.data?.counts;
   const stats = list.data?.stats;
@@ -69,70 +80,45 @@ export default function RecordsPage() {
     onError: (err) => toast.error(getErrorMessage(err)),
   });
 
-  const columns = useMemo<Array<DataTableColumn<RecordRow>>>(
-    () => [
-      {
-        id: 'name',
-        header: t('records.table.name'),
-        sortKey: 'name',
-        skeleton: <SkeletonLine lineClassName="w-28" />,
-        cell: (row) => (
-          <div className="flex items-center gap-1.5">
-            <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-primary-text">{row.name.charAt(0)}</span>
-            <span className="flex flex-col">
-              <span className="font-medium text-strong">{row.name}</span>
-              <bdi dir="ltr" className="text-[11px] text-muted-foreground">#{row.id}</bdi>
-            </span>
-          </div>
-        ),
-      },
-      { id: 'phone', header: t('records.table.phone'), skeleton: <SkeletonLine lineClassName="w-28" />, cell: (row) => <bdi dir="ltr" className="tabular-nums">{row.phone}</bdi> },
-      { id: 'owner', header: t('records.table.owner'), sortKey: 'owner', cell: (row) => row.owner },
-      {
-        id: 'status',
-        header: t('records.table.status'),
-        sortKey: 'status',
-        skeleton: <SkeletonPill />,
-        cell: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge>,
-      },
-      { id: 'amount', header: t('records.table.amount'), sortKey: 'amount', cellClassName: 'tabular-nums', cell: (row) => <bdi dir="ltr">{money.format(row.amount)}</bdi> },
-      { id: 'created', header: t('records.table.created'), sortKey: 'createdAt', cell: (row) => <bdi>{row.createdAt}</bdi> },
-      {
-        id: 'actions',
-        header: <span className="sr-only">{t('common.actions')}</span>,
-        headerClassName: 'w-12',
-        skeleton: <span />,
-        cell: (row) => (
-          <RowActionsMenu
-            actions={[
-              { id: 'view', label: t('records.actions.view'), icon: Eye, onSelect: () => setOpenRow(row) },
-              { id: 'done', label: t('records.actions.markDone'), icon: CheckCheck, hidden: row.status === 'done', onSelect: () => markDone.mutate([row.id]) },
-              { id: 'delete', label: t('common.delete'), icon: Trash2, tone: 'danger', separatorBefore: true, onSelect: () => setConfirmDelete([row.id]) },
-            ]}
-          />
-        ),
-      },
-    ],
-    [t, money, markDone],
-  );
-
+  const columns: Array<SmartColumn<RecordRow>> = [
+    {
+      id: 'name',
+      label: t('records.table.name'),
+      value: (row) => row.name,
+      skeleton: <SkeletonLine lineClassName="w-28" />,
+      cell: (row) => (
+        <span className="flex items-center gap-1.5">
+          <Avatar name={row.name} size="size-7" />
+          <span className="flex min-w-0 flex-col">
+            <span className="font-medium text-strong">{row.name}</span>
+            <bdi dir="ltr" className="self-start text-[11px] text-muted-foreground">#{row.id}</bdi>
+          </span>
+        </span>
+      ),
+    },
+    { id: 'phone', label: t('records.table.phone'), value: (row) => row.phone, sortable: false, card: 'contact', skeleton: <SkeletonLine lineClassName="w-28" />, cell: (row) => <PhoneLinks phone={row.phone} /> },
+    { id: 'owner', label: t('records.table.owner'), value: (row) => row.owner, cell: (row) => row.owner },
+    { id: 'status', label: t('records.table.status'), value: (row) => row.status, text: (row) => t(`records.status.${row.status}`), card: 'badge', skeleton: <SkeletonPill />, cell: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge> },
+    { id: 'amount', label: t('records.table.amount'), value: (row) => row.amount, cell: (row) => <bdi dir="ltr" className="tabular-nums">{money.format(row.amount)}</bdi> },
+    { id: 'created', label: t('records.table.created'), value: (row) => row.createdAt, cell: (row) => <bdi>{formatDate(row.createdAt)}</bdi> },
+  ];
+  const groups: Array<GroupDef<RecordRow>> = [
+    { id: 'status', label: t('records.table.status'), of: (row) => ({ rank: RECORD_STATUSES.indexOf(row.status), label: t(`records.status.${row.status}`) }) },
+    { id: 'owner', label: t('records.table.owner'), of: (row) => ({ rank: RECORD_OWNERS.indexOf(row.owner), label: row.owner }) },
+  ];
+  const states: StateSet = {
+    id: 'status',
+    title: t('records.table.status'),
+    rows: RECORD_STATUSES.map((value) => ({ label: t(`records.status.${value}`), tone: STATUS_TONE[value], meaning: t(`records.states.${value}.meaning`), next: t(`records.states.${value}.next`) })),
+  };
   const active: ActiveFilter[] = [
-    search ? { key: 'q', label: `"${search}"`, onRemove: () => setFilter({ q: '' }) } : null,
     owner ? { key: 'owner', label: owner, onRemove: () => setFilter({ owner: '' }) } : null,
     from || to ? { key: 'range', label: `${from || '…'} – ${to || '…'}`, onRemove: () => setFilter({ from: '', to: '' }) } : null,
   ].filter((item): item is ActiveFilter => item !== null);
-
   const selectedIds = [...selected];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-      <PageActions>
-        <Button type="button">
-          <Plus aria-hidden />
-          {t('records.create')}
-        </Button>
-      </PageActions>
-
       <KpiStrip
         label={t('records.kpis')}
         loading={list.isPending}
@@ -143,78 +129,77 @@ export default function RecordsPage() {
         ]}
       />
 
-      <FilterBar label={t('records.filters')}>
-        <StatusChips<StatusFilter>
-          label={t('records.table.status')}
-          value={status}
-          loading={list.isPending}
-          onChange={(next) => setFilter({ status: next === 'all' ? '' : next })}
-          chips={(['all', ...RECORD_STATUSES] as StatusFilter[]).map((value) => ({ value, label: t(`records.status.${value}`), count: counts?.[value] }))}
-        />
-        <SearchFilter label={t('records.search')} placeholder={t('records.search')} value={search} onChange={(q) => setFilter({ q })} />
-        <SelectFilter
-          label={t('records.table.owner')}
-          value={owner}
-          onChange={(next) => setFilter({ owner: next })}
-          options={[{ value: '', label: t('records.allOwners') }, ...RECORD_OWNERS.map((item) => ({ value: item, label: item }))]}
-        />
-        <MoreFilters activeCount={from || to ? 1 : 0}>
-          <span className="text-xs text-muted-foreground">{t('filters.dateRange')}</span>
-          <DateRangeFilter from={from} to={to} onChange={(next) => setFilter(next)} />
-        </MoreFilters>
-        <FilterBarSpacer />
-        <FoundCount>{list.data ? t('records.found', { count: list.data.total, formatted: format.format(list.data.total) }) : null}</FoundCount>
-        <button type="button" onClick={() => void list.refetch()} disabled={list.isFetching} className={`${FILTER_CONTROL} flex items-center gap-1 hover:bg-accent disabled:opacity-60`}>
-          <RefreshCw className={`size-3.5 ${list.isFetching ? 'animate-spin' : ''}`} aria-hidden />
-          {t('common.refresh')}
-        </button>
-      </FilterBar>
-
-      <ActiveFilters filters={active} onClearAll={() => setFilter({ q: '', owner: '', from: '', to: '', status: '' })} />
-
-      <BulkActionBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <Button size="sm" variant="outline" disabled={markDone.isPending} onClick={() => markDone.mutate(selectedIds)}>
-          <CheckCheck aria-hidden />
-          {t('records.actions.markDone')}
-        </Button>
-        <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(selectedIds)}>
-          <Trash2 aria-hidden />
-          {t('common.delete')}
-        </Button>
-      </BulkActionBar>
-
       {list.isError ? <ErrorAlert error={list.error} /> : null}
 
-      <TableRegion>
-        <DataTable
-          columns={columns}
-          rows={rows}
-          {...tableLoading(list, limit)}
-          getRowKey={(row) => row.id}
-          onRowClick={(row) => setOpenRow(row)}
-          sortKey={sort.key}
-          sortDir={sort.dir}
-          onSort={(key) => setSort((prev) => ({ key: key as keyof RecordRow, dir: prev.key === key && prev.dir === 'DESC' ? 'ASC' : 'DESC' }))}
-          selection={{ selected, onChange: setSelected }}
-        />
-        <Pagination
-          page={page}
-          limit={limit}
-          rowCount={rows.length}
-          totalCount={list.data?.total}
-          isFetching={list.isFetching}
-          isFetched={list.isFetched}
-          onPrev={() => setPage((p) => Math.max(1, p - 1))}
-          onNext={() => setPage((p) => p + 1)}
-          onPage={setPage}
-          onPageSizeChange={(next) => {
-            setLimit(next);
-            setPage(1);
-          }}
-        />
-      </TableRegion>
+      <SmartTable<RecordRow>
+        id="records"
+        rows={rows}
+        rowKey={(row) => row.id}
+        onOpen={setOpenRow}
+        columns={columns}
+        groups={groups}
+        group="none"
+        exportName={t('records.title')}
+        resetKey={[status, owner, from, to].join('|')}
+        remote={{
+          total: list.data?.total ?? 0,
+          pending: list.isPending,
+          refetching: list.isPlaceholderData,
+          onQuery: (next) => { setAsked(next); if (next.search !== asked?.search) setSelected(new Set()); },
+          groupTotals: list.data ? Object.fromEntries(Object.entries(list.data.groups).map(([key, count]) => [query.group === 'status' ? t(`records.status.${key}`) : key, count])) : undefined,
+          exportRows: async () => (await listRecords({ ...query, page: 1, limit: list.data?.total ?? 0 })).rows,
+        }}
+        selection={{ selected, onChange: setSelected }}
+        lead={
+          <StatusChips<StatusFilter>
+            label={t('records.table.status')}
+            value={status}
+            loading={list.isPending}
+            onChange={(next) => setFilter({ status: next === 'all' ? '' : next })}
+            chips={(['all', ...RECORD_STATUSES] as StatusFilter[]).map((value) => ({ value, label: t(`records.status.${value}`), count: counts?.[value] }))}
+          />
+        }
+        help={<StatusHelp of={[states]} />}
+        filters={
+          <MoreFilters label={t('records.filters')} activeCount={active.length}>
+            <SelectFilter
+              label={t('records.table.owner')}
+              value={owner}
+              onChange={(next) => setFilter({ owner: next })}
+              options={[{ value: '', label: t('records.allOwners') }, ...RECORD_OWNERS.map((item) => ({ value: item, label: item }))]}
+            />
+            <span className="text-xs text-muted-foreground">{t('filters.dateRange')}</span>
+            <DateRangeFilter from={from} to={to} onChange={(next) => setFilter(next)} />
+          </MoreFilters>
+        }
+        notice={
+          <>
+            {active.length ? <ActiveFilters filters={active} onClearAll={() => setFilter({ owner: '', from: '', to: '' })} /> : null}
+            {selected.size ? (
+              <div className="notice-enter">
+                <BulkActionBar count={selected.size} onClear={() => setSelected(new Set())}>
+                  <Button size="sm" variant="outline" disabled={markDone.isPending} onClick={() => markDone.mutate(selectedIds)}><CheckCheck aria-hidden />{t('records.actions.markDone')}</Button>
+                  <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(selectedIds)}><Trash2 aria-hidden />{t('common.delete')}</Button>
+                </BulkActionBar>
+              </div>
+            ) : null}
+          </>
+        }
+        action={<Button type="button" aria-haspopup="dialog" className="h-8 md:h-8" onClick={() => openForm(null)}><Plus aria-hidden />{t('records.create')}</Button>}
+        actions={(row) => (
+          <RowActionsMenu
+            actions={[
+              { id: 'view', label: t('records.actions.view'), icon: Eye, onSelect: () => setOpenRow(row) },
+              { id: 'edit', label: t('common.edit'), icon: Pencil, onSelect: () => openForm(row) },
+              { id: 'done', label: t('records.actions.markDone'), icon: CheckCheck, hidden: row.status === 'done', onSelect: () => markDone.mutate([row.id]) },
+              { id: 'delete', label: t('common.delete'), icon: Trash2, tone: 'danger', separatorBefore: true, onSelect: () => setConfirmDelete([row.id]) },
+            ]}
+          />
+        )}
+      />
 
-      <RecordDetailSheet row={openRow} onClose={() => setOpenRow(null)} onDelete={(row) => setConfirmDelete([row.id])} />
+      <RecordDetailSheet row={openRow} states={states} onClose={() => setOpenRow(null)} onEdit={(row) => openForm(row)} onDelete={(row) => setConfirmDelete([row.id])} />
+      <RecordFormSheet key={form.seq} open={form.open} row={form.row} onClose={() => setForm({ ...form, open: false })} onSaved={(row) => { if (openRow) setOpenRow(row); }} />
 
       <ConfirmActionModal
         open={confirmDelete !== null}

@@ -7,7 +7,7 @@ const STALE_CHUNK = /dynamically imported module|Importing a module script faile
 function RouteErrorFallback({ onRetry }: { onRetry: () => void }) {
   const { t } = useTranslation();
   return (
-    <div role="alert" className="flex min-h-[40vh] flex-col items-center justify-center gap-2 text-center">
+    <div role="alert" className="flex min-h-[40dvh] flex-col items-center justify-center gap-2 text-center">
       <p className="text-base font-medium text-text">{t('common.pageError')}</p>
       <Button type="button" variant="outline" onClick={onRetry}>
         {t('common.tryAgain')}

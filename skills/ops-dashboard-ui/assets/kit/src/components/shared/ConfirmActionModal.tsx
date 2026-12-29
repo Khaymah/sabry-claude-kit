@@ -1,4 +1,5 @@
 import { useCallback, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useLayerEscape } from '@/components/sheet';
@@ -44,7 +45,7 @@ export function ConfirmActionModal({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[400] outline-none flex items-center justify-center bg-scrim p-2 backdrop-blur-[2px]"
       ref={panelRef}
@@ -79,6 +80,7 @@ export function ConfirmActionModal({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

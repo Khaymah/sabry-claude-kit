@@ -40,7 +40,7 @@ export function ChoiceChips<T extends string | number>({
               title={option.reason}
               onClick={() => onChange(option.value)}
               className={cn(
-                'min-h-11 rounded-xl border px-[18px] text-sm transition-colors disabled:opacity-60',
+                'min-h-11 rounded-xl border px-[18px] max-md:min-h-10 max-md:px-3.5 text-sm transition-colors disabled:opacity-60',
                 on ? 'border-primary-text bg-primary-text/13 font-semibold text-primary-text' : 'border-input text-foreground/80 hover:bg-accent',
               )}
             >
