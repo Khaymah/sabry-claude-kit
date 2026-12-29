@@ -9,4 +9,4 @@ One file per working day: `Plan/Progress/YYYY-MM-DD.md`, in the owner's language
 
 Test: if the context were wiped now, could the next session continue from this file alone? Quick questions with no work done: skip it.
 
-Full decisions with reasons live in `Decisions/` or `Plan/ADR/`; plans in `Plan/`. Progress points to them, never copies them.
+Full decisions with reasons live in the project's `Plan/ADR/` (cross-project ones in Shared Memory, `/owner/decisions.md`); plans in `Plan/`. Progress points to them, never copies them.

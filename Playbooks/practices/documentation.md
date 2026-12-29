@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- ADR format: Title, Status (Proposed, Accepted, Superseded by …), Context, Decision, Alternatives rejected and why, Consequences. Kept in `Plan/ADR/` in the project (cross-project decisions in the kit's `Decisions/`, via the `architecture-decision` skill), named `NNNN-short-slug.md`.
+- ADR format: Title, Status (Proposed, Accepted, Superseded by …), Context, Decision, Alternatives rejected and why, Consequences. Kept in `Plan/ADR/` in the project, named `NNNN-short-slug.md` and listed in `Plan/ADR/INDEX.md`. A decision that holds across projects is not kept in any one project: it goes to the owner's Shared Memory, `/owner/decisions.md`, through the `architecture-decision` skill.
 - An accepted ADR is never edited to change its decision; a new ADR supersedes it and the old one's status links to it.
 - API docs are generated from the zod request and response schemas (OpenAPI), so they cannot drift; hand-written prose covers only auth, error format (`backend/api/error-format.md`), pagination and rate limits.
 - RUNBOOK adds: restore from backup, rotate each secret, disk full (`devops/disk-full-runbook.md`), the five alerts and their actions (`devops/monitoring-logs.md`), the incident process.
