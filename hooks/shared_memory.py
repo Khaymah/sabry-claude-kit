@@ -292,10 +292,10 @@ def with_deadline(fn, seconds, late=(None, "timed out")):
     return box.get("value", late)
 
 
-def kit_send(session_id, method, path, body, seconds, root=None):
-    """One kit write. A token with no kit scope (issued before the kit routes) is remembered and the next one tried."""
+def kit_send(session_id, method, path, body, seconds, root=None, limit=MAX_RESPONSE_BYTES):
+    """One kit request. A token with no kit scope (issued before the kit routes) is remembered and the next one tried."""
     for url, token, kind in kit_access(session_id, root):
-        status, data, error = with_deadline(lambda: request(url, token, method, path, body, seconds), seconds,
+        status, data, error = with_deadline(lambda: request(url, token, method, path, body, seconds, limit), seconds,
                                             (None, None, "timed out"))
         if status == 403 and isinstance(data, dict) and data.get("Error") == "insufficient_scope":
             if kind == "device":
@@ -336,15 +336,43 @@ def fetch(url, token, seconds=FETCH_SECONDS, repo=None):
     return data, error
 
 
+LESSONS = []
+
+
 def lessons_module():
+    if not LESSONS:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "kit_lessons", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lessons.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            LESSONS.append(mod)
+        except Exception:
+            LESSONS.append(None)
+    return LESSONS[0]
+
+
+def kit_text(text, limit):
+    """One line of at most `limit` characters for the kit tables. Empty when it reads like a secret, or
+    when the secret scanner cannot run: nothing unread leaves the machine."""
+    line = one_line(re.sub(r"[\x00-\x1f\x7f]", " ", str(text or "")), limit)
     try:
-        spec = importlib.util.spec_from_file_location(
-            "kit_lessons", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lessons.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
+        return "" if lessons_module().scanner().scan_line(line) else line
     except Exception:
-        return None
+        return ""
+
+
+def kit_block(text, max_bytes):
+    """Text of several lines for the kit tables, cut to `max_bytes`. Empty under the same rule as kit_text."""
+    body = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(text or "")).strip()
+    raw, note = body.encode("utf-8", "replace"), "\n\n(cut here: the whole text is in the repository)"
+    if len(raw) > max_bytes:
+        body = raw[:max_bytes - len(note)].decode("utf-8", "ignore").rsplit("\n", 1)[0] + note
+    try:
+        scan = lessons_module().scanner().scan_line
+        return "" if any(scan(line) for line in body.splitlines()) else body
+    except Exception:
+        return ""
 
 
 def lesson_key(path):
@@ -582,6 +610,11 @@ def read_sent():
     return sent if sent.get("@server") == server_url() else {"@server": server_url()}
 
 
+def kit_known(part, key):
+    """True when this machine queued this key for the current server before, in any form."""
+    return f"{part}:{key}" in read_sent()
+
+
 def kit_marked(part, key, mark):
     """True when this key was last queued in the form `mark` names, so it need not go again."""
     return read_sent().get(f"{part}:{key}") == mark
@@ -623,9 +656,34 @@ def push_kit_lesson(item, mark):
     try:
         if not kit_queue("lessons", item["ClientId"], item, mark):
             return ""
-        result = kit_flush(None, FLUSH_SECONDS)
     except (OSError, TimeoutError):
         return "memory server: could not queue the lesson"
+    return kit_deliver()
+
+
+def queue_state(root, session=None):
+    """Queues where the project stands, or the night running in it, when that changed since this machine
+    last queued it. While a night runs the project's own state waits: the working tree is on a task branch."""
+    if not root or not hub_known(root):
+        return
+    try:
+        import kit_night
+        import kit_project
+        night = kit_night.running(kit_night.main_root(root)) if kit_night.enabled(root) else None
+        if night:
+            kit_night.queue(root, sys.modules[__name__], night)
+        else:
+            kit_project.queue(root, sys.modules[__name__])
+    except Exception:
+        pass
+
+
+def kit_deliver():
+    """Tries to send the kit outbox now, from a command. Returns a short note for that command's output."""
+    try:
+        result = kit_flush(None, FLUSH_SECONDS)
+    except (OSError, TimeoutError):
+        return "memory server: the outbox could not be read"
     if result["refused"]:
         return "the memory server refused it: " + result["refused"][0]
     if result["error"] is None and not result["left"]:
@@ -874,6 +932,7 @@ def start_text(payload, root):
                 lessons_module().queue_all(root, repo, sys.modules[__name__])
             except Exception:
                 pass
+            queue_state(root, session)
             parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root)))
         if kind == "device":
             parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
@@ -917,6 +976,7 @@ def hook_flush(payload):
                 write_private(late, fit(text))
         if text is not None:
             return
+    queue_state(root, session)
     if kit_queued() and enabled(root):
         note = kit_flush_note(dict(kit_flush(session, FLUSH_SECONDS, root), error=None))
         if note and late:

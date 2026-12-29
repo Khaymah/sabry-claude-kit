@@ -83,6 +83,7 @@ An answer to a parked question goes into the next order. It becomes code now onl
 ## Limits
 
 - Nothing is merged, deployed or sent to a client at night, and no gate is closed.
+- With a memory server that has the kit tables, the night is sent there by the hooks at `start`, at the end of each turn, at `report` and at `close` (tasks, states, pull request links, reasons, the report), so the owner sees it from any machine (`kit_project.py board`, the server's dashboard). There is no command to run for it. A line that reads like a secret is left out, and the server keeps one night per project and date.
 - The guard reads command lines. It is not a sandbox.
 - A usage limit that ends the session ends the night. The order and every pushed branch stay; `resume` or the next session's `Night:` line picks it up.
 - One project per order, and one session carries it: another session in the same project is held to the same limits but is not sent to the tasks.

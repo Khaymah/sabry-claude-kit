@@ -36,6 +36,15 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.10.0": {
+        "summary": [
+            "the kit lives on your memory server: your profile, every lesson and preference, where each project stands and each night run are kept there by the hooks, for every machine and cloud session",
+            "run `python3 hooks/shared_memory.py login` once on each machine, so its token gets the kit scopes; until then everything works as before",
+            "a change to the working mode, the git identity or your notes that comes from the server waits for your yes; name, language, style and stack apply by themselves with a line that says what changed",
+            "`kit_project.py board` lists every project with its gate and its last night; a server that is down costs nothing, everything waits and goes out later",
+        ],
+        "switches": [],
+    },
     "0.9.0": {
         "summary": [
             "/sabry-kit:kit-project runs a whole project through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and your own products",

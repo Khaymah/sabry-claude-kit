@@ -48,6 +48,12 @@ pushes on its own is not seen.
 
 project-brief.py imports `brief_line`.
 
+With a memory server that has the kit tables (shared_memory.py), the night goes there by itself: at
+`start`, at each Stop while it runs, at `report` and at `close`, together with its project. It carries
+the limits, every task with its state, pull request and reason, the report and the session that runs
+it. Only an order started or resumed on this machine is sent. The server keeps one night per project
+and date: a second order of the same date takes the first one's place once it is closed.
+
 Switch: `"night_run": false` or SABRY_KIT_NIGHT_RUN=0. Hook modes exit 0 on any failure.
 """
 import argparse
@@ -263,6 +269,99 @@ def claim(order, session):
     except OSError:
         pass
     return True
+
+
+TASK_STATES = {"open": "Open", "done": "Done", "parked": "Parked", "failed": "Failed"}
+LINK = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d{1,5})?/[^\s@\\]{0,260}$")
+SESSION = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+REPORT_BYTES = 16000
+REPORT_KEPT = "(The report stays in the repository: a line in it reads like a secret, or it could not be scanned.)"
+
+
+def owner_of(order):
+    """The session that took the running order on this machine, or ''."""
+    try:
+        with open(marker(order), encoding="utf-8") as fh:
+            return (fh.read().splitlines() + ["", ""])[1]
+    except OSError:
+        return ""
+
+
+def stamp(when):
+    return when.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def server_night(order, slug, shared, owner=None):
+    """The night as POST /api/v1/kit/sync takes it, or None for an order with no real date. Every text
+    goes through the secret scanner first; a link that is not a plain https one is left out."""
+    dated = DATED.match(order["date"])
+    try:
+        day = datetime.date.fromisoformat(dated.group(1)) if dated else None
+    except ValueError:
+        day = None
+    if not day or order["status"] not in ("running", "closed"):
+        return None
+    try:
+        with open(report_path(order), encoding="utf-8", errors="replace") as fh:
+            report = fh.read(MAX_FILE_BYTES)
+    except OSError:
+        report = ""
+    seen, tasks = set(), []
+    for task in order["tasks"][:100]:
+        if task["id"] in seen:
+            continue
+        seen.add(task["id"])
+        tasks.append({"TaskId": task["id"], "Title": shared.kit_text(task["title"], 300), "State": TASK_STATES[task["state"]],
+                      "PrUrl": task["pr"] if LINK.match(task["pr"]) and shared.kit_text(task["pr"], 300) else "",
+                      "Reason": shared.kit_text(task["reason"], 300)})
+    until, key = order["until"], owner_of(order) if owner is None else owner
+    near = bool(until) and until.year >= 2020 and until < now() + datetime.timedelta(days=6)
+    return {"Project": slug, "Date": day.isoformat(), "ObservedAt": stamp(now()), "Status": order["status"].capitalize(),
+            "Until": stamp(until) if near else None, "MaxTasks": min(max(order["max"], 0), 100),
+            "Report": shared.kit_block(report, REPORT_BYTES) or (REPORT_KEPT if report.strip() else ""),
+            "RelaySessionKey": key if SESSION.match(key or "") else None,
+            "Tasks": tasks}
+
+
+def night_key(root, order):
+    import kit_project
+    return f"{kit_project.project_slug(root)}:{order['date']}"
+
+
+def queue(root, shared, order=None, owner=None):
+    """Queues the night for the memory server when it differs from what this machine last queued, and
+    its project the first time. Without `order` it is the one running here. True when queued."""
+    root = main_root(root)
+    order = order or (running(root) if enabled(root) else None)
+    if not order:
+        return False
+    import kit_project
+    slug = kit_project.project_slug(root)
+    item = server_night(order, slug, shared, owner)
+    if not item:
+        return False
+    core = {k: v for k, v in item.items() if k != "ObservedAt"}
+    mark = hashlib.sha1(json.dumps(core, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    if shared.kit_marked("nights", night_key(root, order), mark):
+        return False
+    if not shared.kit_known("projects", slug):
+        kit_project.queue(root, shared, must=True)
+    return shared.kit_queue("nights", night_key(root, order), item, mark)
+
+
+def send(root, order, owner=None, mine=None):
+    """Queues the night and tries to send it now, from a command. A line for that command's output, or ''.
+    `mine`: the caller saw the order running on this machine; else it must be one this machine runs or sent before."""
+    try:
+        import shared_memory as shared
+        fresh = read_order(order["path"], root)
+        if not fresh or not shared.hub_known(root):
+            return ""
+        if not (mine or trusted(fresh) or shared.kit_known("nights", night_key(root, fresh))):
+            return ""
+        return f"Memory server: {shared.kit_deliver()}." if queue(root, shared, fresh, owner) else ""
+    except Exception:
+        return ""
 
 
 def expired(order, when=None):
@@ -882,7 +981,13 @@ def cmd_start(args, root):
           f"base `{order['base']}`.\nFrom now on: no question to the owner, commits and pushes on "
           f"`{BRANCHES}{order['date']}/<task>` only, draft pull requests only, nothing merged or deployed.\n"
           f"Refused commands: {', '.join(order['deny']) or 'none listed'}.\n`save` after every task.")
+    told(send(root, order))
     return 0
+
+
+def told(note):
+    if note:
+        print(note)
 
 
 def latest(root):
@@ -998,6 +1103,7 @@ def cmd_report(args, root):
         print(f"- {problem}")
     if not found:
         print("The report covers every task.")
+    told(send(root, order))
     return 1 if found else 0
 
 
@@ -1014,12 +1120,14 @@ def cmd_close(args, root):
         return 1
     set_meta(order["path"], "Status", "closed")
     set_meta(order["path"], "Closed", now().isoformat(timespec="seconds"))
+    mine, owner = trusted(order), owner_of(order)
     try:
         os.remove(marker(order))
     except OSError:
         pass
     print(f"Night order {order['date']} is closed: {tally(order)}. `save` pushes it; questions to the owner work "
           "again.")
+    told(send(root, order, owner, mine))
     return 0
 
 
