@@ -33,11 +33,11 @@ Acceptance: /sabry-kit:kit-project بيمشّي مشروع client ومشروع p
 
 ## Phase 3: P3 Traceability and reminder
 Acceptance: كل بند SCOPE له حالة في تقرير coverage، وتنبيه واحد غير مانع بيظهر لو كود اتكتب قبل G3
-- [ ] `kit_project.py coverage`: يقرا بنود `SCOPE-NN` من `Plan/Project/01-scope.md` ويطلّع لكل بند: مذكور في بند plan مقفول · مذكور في اسم اختبار · مش مذكور
-- [ ] بند "كل متطلبات الـ MVP مقفولة" في G4 يتحقق منه `check G4` من `coverage` مش من checkbox يدوي
-- [ ] hook `PreToolUse` على `Write|Edit|MultiEdit` (وضع `--remind` في `kit_project.py`): ملف كود والمشروع قبل G3 → تنبيه واحد في الجلسة، غير مانع، بيتقفل بـ `project_spine`؛ مستندات `Plan/` و `.agents/` مستثناة
-- [ ] اختبارات للـ coverage وللتنبيه (مرة واحدة · مايظهرش بعد G3 · مايظهرش من غير ملف حالة)، وتسجيل الـ hook في `hooks/hooks.json` و `verify-hooks.py` و `hooks/README.md`
-- [ ] أمر `change` في الـ skill يكتب في سجل Change Requests في `03-plan.md` حسب `Playbooks/practices/change-requests.md`
+- [x] `kit_project.py coverage`: يقرا بنود `SCOPE-NN` من `Plan/Project/01-scope.md` ويطلّع لكل بند: `done` (كل بنود الخطط اللي بتذكره متعلّمة) · `open` · `untracked`، وملفات الاختبار اللي بتذكره
+- [x] بند G4 عن الـ scope بقى محسوب: `check G4` بيقراه من `coverage` مش من checkbox يدوي، و `--approve` بيعلّمه
+- [x] hook `PreToolUse` على `Write|Edit|MultiEdit` (`kit_project.py --remind`): ملف كود والمشروع قبل G3 → ملاحظة واحدة في الجلسة، غير مانعة، بتتقفل بـ `project_spine`؛ الملفات تحت `.agents/` وغير الكود مستثناة
+- [x] اختبارات للـ coverage وللتنبيه (مرة واحدة · مايظهرش بعد G3 · مايظهرش من غير ملف حالة · input غلط)، وتسجيل الـ hook في `hooks/hooks.json` و `verify-hooks.py` و `hooks/README.md`
+- [x] أمر `change`: `status` بيعرض الـ change requests من سجل `03-plan.md` بحالتها، و `status --json` بيدّي الرقم الجاي، والـ skill بيكتب الصف برقمه
 
 ## Phase 4: P4 Portfolio and client documents
 Acceptance: جدول واحد بحالة كل المشاريع، ونسخة PDF للعميل من مستند واحد على الأقل
@@ -63,3 +63,8 @@ Decisions, blockers and anything the next session must know.
 - eval `kit-project-fires` اتشغّل مرة واحدة: score 1.00 (الـ skill اشتغل من طلب بكلام المالك)، تكلفة $0.13.
 - **متجرّبش:** client من G3 لـ G6 · product بمستوى Standard أو Advanced · مشروع حقيقي فيه أسئلة للمالك · آخر تعديلات القوالب (بعد التجربة التانية) اتراجعت بالقراية بس.
 - ملاحظة من التجربة تستاهل قرار في P3: مشروع فيه فلوس وأرقام مرضى اتعمل Minimum بكلمة المالك؛ الـ skill بينبّه مرة واحدة وبيكمّل. كفاية ولا يبقى فيه بند في G1؟
+- 2026-12-29 المالك اختار "كمّل P3 على نفس الـ branch". P3 خلصت جوه نسخة 0.9.0 (لسه ما اتدمجتش). `test_kit_project.py` بقى 35 اختبار واتسجّل في `verify-hooks.py`.
+- قرارات P3: (1) الـ Gate بيتحسب من الخطط بس، والاختبارات اللي بتذكر رقم البند معلومة في التقرير مش شرط. (2) رقم البند في بند الخطة أو في عنوان الـ phase بتاعه. (3) الخطط الملغية مابتتحسبش. (4) بند اتبنى قبل دخول المشروع الـ spine بياخد بند خطة واحد متعلّم بدليله. (5) تكلفة الـ hook على كل تعديل ملف: حوالي 50ms (إقلاع Python).
+- **متجرّبش في P3:** الـ hook جوه جلسة Claude Code حقيقية (اتجرّب بنفس الـ payload من الاختبارات بس) · `coverage` على ريبو كبير · الـ skill بعد تعديلات P3 ما اتمشّاش بـ agent.
+- `code-reviewer` على P3 بسياق نضيف: 2 blockers (خطة تالفة أو كبيرة كانت بتخلّي بند يبان `done` · رقم بند من آلاف الخانات كان بيوقّع ملخص الجلسة كله) و 8 إصلاحات، كلهم اتصلّحوا. قاعدة الـ code blocks اتنقلت لـ `kit_plans.open_lines` وبقت مشتركة مع الخطط (block مش مقفول مابيخبّيش اللي بعده)، و `project-brief.py` بقى يحمي نفسه لو سطر المشروع وقع.
+- بنود الـ scope بتتعدّ من عناوين `### SCOPE-NN` بس، فذكر رقم في Out of scope أو في سجل التغييرات مابيعملش بند مطلوب.

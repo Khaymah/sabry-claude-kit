@@ -54,6 +54,7 @@ STATUS = re.compile(r"^\s*(?:[-*]\s+)?\**status\**\s*:\**\s*([A-Za-z]+)\s*$", re
 CLOSED = ("done", "paused", "cancelled", "canceled", "closed", "complete", "completed", "finished",
           "abandoned", "archived")
 MAX_PLAN_BYTES = 512 * 1024
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 MAX_SNAPSHOT = 1800
 
@@ -67,6 +68,27 @@ def slugify(title):
     return slug or "plan-" + hashlib.sha1(title.encode("utf-8")).hexdigest()[:8]
 
 
+def open_lines(lines):
+    """Indexes of the lines outside closed code blocks. A block closes on a line of the same
+    character, at least as long as its opener; one that never closes hides nothing."""
+    keep, unclosed, i = [], {}, 0
+    while i < len(lines):
+        m = FENCE.match(lines[i])
+        end = None
+        if m and len(m.group(1)) < unclosed.get(m.group(1)[0], len(lines[i]) + 1):
+            mark = m.group(1)
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith(mark)
+                        and not lines[j].strip().strip(mark[0])), None)
+            if end is None:
+                unclosed[mark[0]] = len(mark)
+        if end is None:
+            keep.append(i)
+            i += 1
+        else:
+            i = end + 1
+    return keep
+
+
 def parse(path):
     try:
         if os.path.getsize(path) > MAX_PLAN_BYTES:
@@ -77,13 +99,8 @@ def parse(path):
         return None
     plan = {"path": path, "title": "", "status": "active", "items": []}
     phase = ""
-    fenced = False
-    for line in lines:
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
+    for i in open_lines(lines):
+        line = lines[i]
         if not plan["title"] and line.startswith("# "):
             plan["title"] = line[2:].strip()
             continue

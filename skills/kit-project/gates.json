@@ -58,7 +58,7 @@
       "name": "Release",
       "phase": "Build & QA",
       "checks": [
-        {"text": "Every MVP SCOPE line meets the definition of done"},
+        {"text": "`coverage` of `{docs}/01-scope.md`: every SCOPE line is named by plan items and all of them are ticked (a tick means the definition of done was met)"},
         {"text": "Critical journeys are tested end to end, each with one failure path"},
         {"text": "Authorization is tested server-side: another user's or tenant's id is refused"},
         {"text": "Pre-launch security checklist run with no blocking finding open"},

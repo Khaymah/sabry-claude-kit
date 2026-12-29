@@ -75,7 +75,7 @@
 | `project_brief` | ✅ | ملخص المشروع في أول الجلسة |
 | `lessons` | ✅ | `lessons`: تسجيل تصحيحات المالك وعرضها في الجلسات اللي بعدها |
 | `long_task_plans` | ✅ | `kit_plans`: خطة المهمة الطويلة في الملخص + تذكير الـ checkboxes + حفظ الحالة قبل الـ compaction |
-| `project_spine` | ✅ | `kit_project`: سطر مرحلة المشروع والـ Gate الجاي في الملخص. من غير `.agents/project.md` مالوش أي أثر |
+| `project_spine` | ✅ | `kit_project`: سطر مرحلة المشروع والـ Gate الجاي في الملخص، وملاحظة واحدة لو كود اتكتب قبل G3. من غير `.agents/project.md` مالوش أي أثر |
 | `turn_anchor` | ✅ | `turn-anchor`: سطر الأساسيات مع كل رسالة + تصحيح لو آخر رد طلع إنجليزي |
 | `attribution_guard` | ✅ | `attribution-guard`: يقفل توقيع Claude Code في `.claude/settings.json` ويمسح الـ workflow القديم بتاع الكيت. `github_owners` في الـ profile بيحصره في حسابات معيّنة |
 
@@ -119,6 +119,7 @@
 | `lessons.py --match` | PreToolUse · `Bash\|Write\|Edit\|MultiEdit` | يعرض الدروس اللي نمطها (`files` globs · `commands`) مطابق للملف أو الأمر، مرة واحدة لكل درس في الجلسة | لا |
 | `shared_memory.py --start` | SessionStart | لو سيرفر الـ memory المشتركة متظبط (`shared_memory.py setup`): يجيب الـ preferences والـ stack والدروس العامة في حدود 1.5 ثانية ويحقنها جنب الـ profile ويحدّث نسخة محلية. لو السيرفر مش بيرد يحقن النسخة المحلية بتاريخها. وبيبعت الدروس العامة اللي مستنية في `outbox.jsonl` | لا |
 | `relay.py hook` | PostToolUse (async) · Stop (async) · StopFailure · PreCompact · SessionEnd | Relay: لو الـ memory المشتركة متظبطة وفيه مفتاح age (`relay.py setup --recipient age1...`): يحفظ الجزء الجديد من الـ transcript ونسخة من ملفات الشغل (git snapshot من غير ما يلمس الـ index أو الـ branch، ومن غير `.env` والمفاتيح والملفات فوق 20MB واللي في `.relayignore`) بعد شيل الـ secrets وتشفيرها بـ age، ويبعتها للـ Vault. عند الوقوف يحفظ كمان الـ auto memory وآخر رسالة وcheckpoint. لو السيرفر واقع تفضل في outbox وتتبعت بعدين. ما بيطبعش حاجة ومابيستهلكش tokens. الاسترجاع: `relay.py restore KEY --identity FILE --into DIR --clone REPO` | لا |
+| `kit_project.py --remind` | PreToolUse · `Write\|Edit\|MultiEdit` | مشروع له `.agents/project.md` ولسه قبل G3 (الـ scope أو الخطة الفنية متوافقش عليهم): ملاحظة واحدة في الجلسة عند أول ملف كود، إن الكود ممكن يتعاد. الملفات تحت `.agents/` وغير الكود مستثناة. بيتقفل بـ `project_spine` | لا |
 | `kit_plans.py --stop` | عن طريق `stop-reminders` | فيه خطة نشطة في `.agents/plans/<slug>/plan.md` واتعدّلت ملفات بعد آخر تحديث ليها: يطلب تعليم البنود اللي خلصت (مرة لكل تغيير) | لا |
 | `kit_plans.py --precompact` | PreCompact | يحفظ مكان الخطة، الملفات المتعدّلة وغير المتسجّلة، وآخر رسائل المالك في `~/.agents/state/` | لا |
 | `kit_plans.py --start` | SessionStart (بعد compaction بس) | يرجّع الحالة المحفوظة للـ context عشان المهمة تكمّل من مكانها | لا |
@@ -135,7 +136,7 @@
 | `adapt.py` | يشغّل نفس الـ hooks تحت Codex أو Gemini CLI أو Cursor (قسم 8) |
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
-| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` · `check` · `gate`. بيستخدمه skill `kit-project` و `project-brief.py` |
+| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات). بيستخدمه skill `kit-project` و `project-brief.py` |
 | `kit_profile.py` | CLI الـ profile (قسم 2) |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
 | `kit_reload.py` | `--check` · (بدون) · `--undo` · `--ref` · `--force`: يحدّث فولدر الكيت المتثبّت من GitHub وهو شغّال، بـ backup (الـ skill `/sabry-kit:kit-reload`) |

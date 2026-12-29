@@ -25,7 +25,7 @@ python3 "<kit>/hooks/kit_project.py" <command>
 | 5 Release | **G5 Production** | deployed, monitored, restore proven | the same |
 | 6 Closure | **G6 Closure** | handover, final invoice, retainer offer | launch: billing, legal, onboarding |
 
-The state is `.agents/project.md`: six gates, each a list of checkboxes. An item that starts with a path is a document in `Plan/Project/`; the script counts it done when the file exists and holds no `TBD`. The session brief shows the phase and the next open item in its `Project:` line.
+The state is `.agents/project.md`: six gates, each a list of checkboxes. An item that starts with a path is a document in `Plan/Project/`; the script counts it done when the file exists and holds no `TBD`. The `coverage` item of G4 is counted too: every SCOPE line named by plan items, all ticked. The session brief shows the phase and the next open item in its `Project:` line.
 
 ## init
 
@@ -48,7 +48,7 @@ The state is `.agents/project.md`: six gates, each a list of checkboxes. An item
 
 ## status
 
-Run `status`. Show one table (gate · state · done/total), then the open items of the current gate in the owner's language, then the one next step.
+Run `status`. Show one table (gate · state · done/total), then the open items of the current gate in the owner's language, then the one next step. From Build on, add the `coverage` table (SCOPE line · done, open or untracked · plan items · tests) and the change requests `status` lists.
 
 ## next — run the current phase
 
@@ -60,7 +60,7 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
    - from what is known: this conversation, the repo, the earlier documents. Facts only the owner has (prices, dates, names, what the client said) are asked with `AskUserQuestion`, several in one call.
    - **Never invent** a price, a date, a name, a signature or a test result. What is still unknown stays `TBD` with what is needed to fill it; the gate stays closed, which is the point.
    - A fact the owner does not have yet and chooses to leave open is written `Open: <what, who settles it, by when>`: never `TBD`, never a guess, and only on the owner's say.
-4. Run the roles the phase names: one agent per narrow question, parallel when independent, or the `kit-orchestrate` playbook the phase points to. The working mode still holds: without "نفّذ" / "implement", Build produces plans and tasks, not code.
+4. Run the roles the phase names: one agent per narrow question, parallel when independent, or the `kit-orchestrate` playbook the phase points to. The working mode still holds: without "نفّذ" / "implement", Build produces plans and tasks, not code. While G3 is open, the first code file of a session brings one `[project]` note: tell the owner once, then follow their call.
 5. Tick a box that is not a document only when its evidence exists, and append the evidence to the item's line after ` — ` (a file path, a test name, a command and its result, or "owner, <date>").
    - Something that lives in the repo (an ADR, a test, a tag, merged code, the README) is checked in the repo, never taken on word. Not there → the box stays open, whatever was said.
    - Something outside it (a signature, a payment, the client's approval, a production fact you cannot reach) is ticked only on the owner's word in this session.
@@ -70,13 +70,13 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
 ## gate — close the current gate
 
 1. `check G<n>`. Anything missing → list it and stop; offer `next`.
-2. Ready → show each item with its evidence in one table, list every `Open:` line of the gate's documents, and ask with `AskUserQuestion`: approve · not yet · waive with a reason.
+2. Ready → show each item with its evidence in one table, list every `Open:` line of the gate's documents and every change request still `Proposed` (`status`), and ask with `AskUserQuestion`: approve · not yet · waive with a reason.
 3. Approve → `gate G<n> --approve`. Waive → `gate G<n> --waive "<the owner's reason>"`, only when the owner chose it, in their words; the reason stays in the file. A blocking finding of the pre-launch security checklist is never waived (`Playbooks/practices/prelaunch-security-checklist.md`): say so instead.
 4. The approval covers this gate only. Say what the next phase starts with, then ask before starting it.
 
 ## change — scope changes after G2
 
-Anything not traceable to a SCOPE line, or that changes a line's acceptance criteria, follows `Playbooks/practices/change-requests.md`: an id, what and why, the effect on hours, price and date, and the decision maker's written approval before work starts. Record it in the change log of `Plan/Project/03-plan.md` (no such file yet → create it from the template with the log filled; Blueprint writes the rest); the SCOPE line is added or edited only after approval. For the owner's product the same log holds the decision and its effect on the date, with no price.
+Anything not traceable to a SCOPE line, or that changes a line's acceptance criteria, follows `Playbooks/practices/change-requests.md`: an id, what and why, the effect on hours, price and date, and the decision maker's written approval before work starts. Record it as a row of the change log of `Plan/Project/03-plan.md` (no such file yet → create it from the template with the log filled; Blueprint writes the rest): the id is `next_change` from `status --json`, the status one of `Proposed`, `Approved`, `Rejected`, `Deferred`, `Done`. The SCOPE line is added or edited only after approval, and its work gets plan items that name it, so `coverage` follows it. For the owner's product the same log holds the decision and its effect on the date, with no price.
 
 ## Rules
 

@@ -25,7 +25,7 @@ No scope, estimate or offer in this phase: they belong to Scope.
 Documents: `01-scope.md`; at Standard and above also `02-requirements.md`.
 Playbooks: `Playbooks/practices/requirements-scoping.md` · `Playbooks/practices/estimation.md`.
 
-1. `senior-pm`: the MVP cut and what waits. `business-analyst`: SCOPE lines with acceptance criteria, roles, business rules, the permission matrix. Run them in parallel only when the product question and the requirements question are separate.
+1. `senior-pm`: the MVP cut and what waits. `business-analyst`: SCOPE lines with acceptance criteria, roles, business rules, the permission matrix. Each line keeps the template's `### SCOPE-NN — …` heading: `coverage` counts those headings. Run them in parallel only when the product question and the requirements question are separate.
 2. Estimate from the written SCOPE lines: tasks of at most two days, three figures each, the total as a range with assumptions and the biggest unknown. An unknown that could move the total by more than 20% becomes a paid discovery first. An estimate or a price the owner already gave or agreed is recorded as it stands, not redone.
    A scope signed before this phase is summarised into SCOPE lines and linked. Whatever you add to it (acceptance criteria, a missing role, a failure case) goes back to the decision maker before the signed box is ticked.
 3. **Client:** the offer through the `quote` skill (`proposal-writer` for the cover email); deal terms follow `rules/deal-economics.md`. The signature, the accepted offer and the deposit are ticked on the owner's word. No build work before them (`Playbooks/practices/project-kickoff.md`).
@@ -39,7 +39,7 @@ Playbooks: `Playbooks/practices/project-kickoff.md` · `Playbooks/architecture/I
 
 1. (`ui-ux` for `04-design.md`) ∥ (`cto` for `05-blueprint.md`). Every load-bearing decision goes through the `architecture-decision` skill and leaves an ADR; `backend-architect` or `Database-Optimizer` joins for the data model, `integration-engineer` for a provider, `ai-engineer` for an LLM feature. Never a role "to be safe".
 2. At Standard and above, a feature that crosses a trust boundary gets its threat model (`security-reviewer`), linked from the blueprint. At Minimum it is a row in the risks of `03-plan.md`.
-3. `delivery-manager` for `03-plan.md`: milestones with dates and their SCOPE lines, risks with owners, environments. One checkbox plan per milestone (`<kit>/hooks/kit_plans.py new`), created when its work starts.
+3. `delivery-manager` for `03-plan.md`: milestones with dates and their SCOPE lines, risks with owners, environments. One checkbox plan per milestone (`<kit>/hooks/kit_plans.py new`), created when its work starts. Every task names the SCOPE lines it serves (`SCOPE-03: …`), or its phase heading does, each id written in full (no ranges): `coverage` and G4 read them.
    Check every date against the calendar before it is written: weekends and public holidays of both sides, the seasons of the client's market (Ramadan, Eid, year end), the hours available against the estimate, and the lead time of each long-lead item (a store account, a merchant approval, a sender name, a message template) against the milestone that needs it. What collides goes in the plan's `Date check` line and is said to the owner. Long-lead items start now.
 4. **Client:** the kickoff meeting, the kickoff record and the list of production accounts in the client's name go in `03-plan.md`.
 
@@ -49,7 +49,7 @@ Documents: `07-release.md`; at Standard and above also `06-qa.md`.
 Playbooks: `Reference/definition-of-done.md` · `Playbooks/practices/definition-of-done.md` · `Playbooks/quality/testability/test-strategy.md` · `Playbooks/quality/testability/uat-checklists.md` · `Playbooks/practices/prelaunch-security-checklist.md` · `Playbooks/practices/release-rollback.md`.
 
 1. Each milestone: `kit-orchestrate` playbook `feature`, its handoff starting with the milestone's SCOPE lines. A scope change goes through the skill's `change` command first.
-2. A SCOPE line is done by the definition of done, not by "the code is written". Report progress as lines done out of lines total, never as a percentage.
+2. A SCOPE line is done by the definition of done, not by "the code is written": tick its plan items only then. `kit_project.py coverage` lists each line as done, open or untracked, with the tests that name it; report progress as lines done out of lines total, never as a percentage. A line built before the project was adopted gets one ticked plan item with its evidence.
 3. Before the gate: `qa-tester` (critical journeys, one failure path each, the coverage table) ∥ `security-reviewer` (authorization and the pre-launch checklist). `team-review` on the release diff when it is large. A checklist item that only production can prove (the restore, the alerts) is not a finding here: it is a box of G5.
 4. `devops-sre` writes `07-release.md` before anything is deployed: steps, migrations, rollback, post-deploy checks.
 5. **Client:** UAT on staging by the decision maker; the signature is ticked on the owner's word. **Product:** the owner's or beta users' acceptance on staging.

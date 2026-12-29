@@ -3,7 +3,7 @@
 - **التاريخ:** 2026-12-29 · **مبني على:** `Plan/2026-12-29-project-lifecycle-gap.md` · **نسخة الكيت:** 0.9.0
 - **قرارات المالك:** Spine كامل · النوعين (client و product) من أول نسخة · المستندات في `Plan/Project/` · "نفّذ P1 و P2 ورا بعض"
 - **خطة التنفيذ:** `Plan/2026-12-29-project-spine-plan.md`
-- **الحالة:** P1 و P2 اتنفّذوا. الملف ده بيوصف اللي اتبنى فعلاً، والفروق عن أول نسخة من التصميم في آخره.
+- **الحالة:** P1 و P2 و P3 اتنفّذوا. الملف ده بيوصف اللي اتبنى فعلاً، والفروق عن أول نسخة من التصميم في آخره.
 
 ## الفكرة في سطر
 
@@ -16,7 +16,7 @@
 | 1 | Discovery | **G1 Go / No-Go** | المشكلة بكلام العميل · صاحب القرار والميزانية · فحص الصفقة (Freelancer-Trap) · القرار: pursue · reshape · decline | مشكلة وعميل من دليل · نموذج دخل وسعر · تكلفة بمدى · stop rule · القرار |
 | 2 | Scope | **G2 Scope** | بنود `SCOPE-01…` بـ acceptance · Out-of-scope · تقدير بمدى · **scope موقّع · عرض مقبول · deposit** | نفس البنود · موافقة المالك على الـ MVP · مقاييس نجاح بأرقام · **احتياجات الإطلاق (billing · legal · onboarding · قياس · support) بنود SCOPE أو "مش محتاجة"** |
 | 3 | Blueprint | **G3 Technical** | Milestones ومخاطر · ADRs · بيئات · design و blueprint · long-lead items · **kickoff · ملكية الحسابات** | نفسه من غير بنود العميل |
-| 4 | Build & QA | **G4 Release** | كل بند SCOPE بمعيار الـ done · critical journeys · authorization · security checklist · مفيش S1/S2 · **UAT موقّع** | نفسه · قبول المالك أو beta على staging |
+| 4 | Build & QA | **G4 Release** | كل بند SCOPE مقفول في الخطط (محسوب بـ `coverage`) · critical journeys · authorization · security checklist · مفيش S1/S2 · **UAT موقّع** | نفسه · قبول المالك أو beta على staging |
 | 5 | Release | **G5 Production** | نشر من tag متحقق منه · uptime check وتنبيهات · backup و restore متجرّب · README و RUNBOOK · مين بيرد على العطل | نفسه |
 | 6 | Closure | **G6 Closure** | الحسابات باسم العميل · تدوير الـ credentials · تسليم الريبو · تدريب وضمان · مسح بيانات العميل · الفاتورة الأخيرة · **عرض retainer مكتوب** | billing بدفعة حقيقية · Terms و Privacy · onboarding من غير مساعدة · المقاييس بتتقاس · قناة support |
 
@@ -84,6 +84,8 @@ Committed، وبنفس شكل الـ checkbox plan (نفس الـ regexes بتا
 | `check G<n>` | exit 1 مع قائمة الناقص: بند مفتوح · مستند مش مكتوب · `TBD` |
 | `gate G<n> --approve` | يرفض لو `check` فشل أو Gate سابق مفتوح؛ يسجّل `passed <date>` |
 | `gate G<n> --waive "<reason>"` | قرار المالك بسببه. بيظهر مختلف في `status` |
+| `coverage [--json]` | كل عنوان `### SCOPE-NN` في `01-scope.md`: `done` (كل بنود الخطط اللي بتذكره متعلّمة) · `open` · `untracked` (مفيش بند خطة بيذكره)، وملفات الاختبار اللي بتذكره |
+| `--remind` | PreToolUse hook: ملاحظة واحدة في الجلسة لو ملف كود اتكتب و G3 لسه مفتوح. مابيمنعش |
 | `brief_line(root)` | بيستورده `project-brief.py` |
 
 ```text
@@ -92,6 +94,14 @@ Committed، وبنفس شكل الـ checkbox plan (نفس الـ regexes بتا
 
 Switch: `"project_spine": false` أو `SABRY_KIT_PROJECT_SPINE=0`. من غير ملف حالة مفيش أي أثر.
 
+### التتبّع (P3)
+
+- **بند G4 المحسوب:** البند اللي بيبدأ بـ `` `coverage` of `Plan/Project/01-scope.md` `` مابيتعلّمش بالإيد. بيعدّي لما كل بند SCOPE يبقى مذكور في بنود خطط (`.agents/plans/*/plan.md`، في البند نفسه أو في عنوان الـ phase بتاعه) وكلها متعلّمة. الخطط الملغية مابتتحسبش، وخطة مش مقروءة (أكبر من 512KB أو تالفة) بتسيب البند مفتوح. الأرقام بتتقارن كأرقام (`SCOPE-1` = `SCOPE-01`)، وذكر رقم بند بره العناوين (مثلاً في Out of scope) مابيعملش بند مطلوب.
+- **الاختبارات معلومة مش شرط:** `coverage` بيعرض ملفات الاختبار اللي فيها رقم البند (`git grep` على ملفات الاختبار)، بس الـ Gate بيتحسب من الخطط بس، عشان مش كل مشروع بيسمّي اختباراته بأرقام البنود.
+- **بند اتبنى قبل ما المشروع يدخل الـ spine:** بند خطة واحد متعلّم ومعاه دليله.
+- **اللي مستني في منتج مالوش رقم SCOPE**، فكل بند مرقّم داخل في الحساب.
+- **Change requests:** `status` بيقرا جدول السجل في `03-plan.md` ويعرض كل طلب وحالته، و `status --json` بيدّي `next_change` (الرقم الجاي). الحالة لازم تكون من: `Proposed` · `Approved` · `Rejected` · `Deferred` · `Done`، وأي حاجة تانية بتظهر `?`.
+
 ## 6. الـ skill `/sabry-kit:kit-project`
 
 | الأمر | بيعمل إيه |
@@ -99,21 +109,22 @@ Switch: `"project_spine": false` أو `SABRY_KIT_PROJECT_SPINE=0`. من غير �
 | `init` | النوع والمستوى (سؤال لو مش واضح)، ومشروع شغال بيقترح مرحلته من الريبو ويسأل. الـ Gates اللي `adopted` مابتتكتبلهاش مستندات، والموجود (scope موقّع · عرض مقبول) بيتلخّص ويتشاور عليه |
 | `status` | جدول الـ Gates وبنود الـ Gate الحالي والخطوة الجاية |
 | `next` | يقرا قسم المرحلة الحالية بس من `references/phases.md`، يكتب مستنداتها من القوالب، ويشغّل أدوارها. مابيخترعش سعر ولا تاريخ ولا توقيع. البند بيتعلّم ودليله مكتوب في نفس السطر بعد ` — `. اللي في الريبو بيتأكد منه من الريبو، واللي بره الريبو بكلمة المالك |
-| `gate` | `check` → جدول الأدلة → موافقة المالك بـ `AskUserQuestion` → `--approve` أو `--waive` |
-| `change` | change request حسب `practices/change-requests.md` في سجل `03-plan.md` |
+| `gate` | `check` → جدول الأدلة وسطور `Open:` والـ change requests اللي لسه `Proposed` → موافقة المالك بـ `AskUserQuestion` → `--approve` أو `--waive` |
+| `change` | change request حسب `practices/change-requests.md` في سجل `03-plan.md`، برقم `next_change` من `status --json` |
 
 ## 7. اللي اتغيّر في الموجود
 
 | الملف | التغيير |
 |---|---|
 | `hooks/project-brief.py` | سطر `Project:` بعد سطر الـ plan |
+| `hooks/hooks.json` · `verify-hooks.py` · `hooks/README.md` | تسجيل `kit_project.py --remind` على `Write\|Edit\|MultiEdit` واختباراته في الـ verifier |
 | `hooks/kit_config.py` · `kit_profile.py` · `kit_update.py` | switch `project_spine` ووصفه وملاحظة التحديث |
 | `rules/knowledge-and-plans.md` | بند واحد (332 حرف) بيتحقن كل جلسة |
 | `Playbooks/INDEX.md` · `practices/project-kickoff.md` | Level و kickoff note يشاوروا على الـ spine |
 | `Playbooks/practices/requirements-scoping.md` | تصليح: فحص `الخ` كان بيمسك كلمة «الخصوصية» |
 | `skills/kit-orchestrate/SKILL.md` | الـ handoff يذكر المرحلة وبنود SCOPE |
 | `README.md` · `README.en.md` · `CHANGELOG.md` · الـ manifests · adapters | skill جديد ونسخة 0.9.0 |
-| `hooks/kit_plans.py` | مفيش تغيير |
+| `hooks/kit_plans.py` | قاعدة واحدة للـ code blocks (`open_lines`) بيستخدمها الـ spine والخطط: block مش مقفول مابيخبّيش اللي بعده |
 
 ## 8. الفروق عن أول نسخة من التصميم
 
@@ -134,20 +145,20 @@ Switch: `"project_spine": false` أو `SABRY_KIT_PROJECT_SPINE=0`. من غير �
 | تجربة 1: product · Minimum | وقفت عند G1 بـ 42 `TBD` | القوالب تقيلة على Minimum · `07-release.md` كان بيطلب حاجات مابتتعرفش غير بعد النشر · احتياجات الإطلاق مالهاش بنود SCOPE · السعر مش متعلّم للـ client |
 | تجربة 1: client · Standard | G1 عدّى، G2 وقف 5/9 بـ 12 `TBD` (نواقص حقيقية في الـ scope الموقّع) | مسار للـ scope الموقّع والسعر المتفق عليه · سطور `Rules:` ماتتكتبش في مستند العميل · تفصيل البند مايكررش `01-scope.md` · فحص التواريخ بالتقويم · تصليح grep في `requirements-scoping.md` |
 | تجربة 2: product · Minimum (agent جديد، نفس الحقايق مكمّلة) | **الـ 6 Gates عدّوا، 0 `TBD`**، 4 مستندات من 47 لـ 107 سطر | تنبيهات G5 حسب المستوى · threat model في Minimum سطر مخاطر · "محتاج ومفيش build" في احتياجات الإطلاق · سطر `Date check` في الخطة · long-lead items للنوعين · معايير القبول تتعرض قبل تسجيل الموافقة |
+| `code-reviewer` على P3 | 2 blockers + 8 إصلاحات | خطة فيها code block مش مقفول أو أكبر من 512KB كانت بتطلّع بند `done` غلط · رقم بند من 5000 خانة كان بيوقّع الـ brief · `git grep` مع إعدادات المستخدم · صفوف CR من غير `\|` في الآخر · `SCOPE-1` مقابل `SCOPE-01` · الملاحظة من غير session id · 4 اختبارات جديدة (35) |
 | `code-reviewer` بسياق نضيف | blocker واحد + 3 إصلاحات | `Type` و `Level` بيتفحصوا قبل الـ brief · `TBD` في code block مش مقفول بيتحسب · الـ Gate من العنوان · ملف حالة فيه bytes غلط مابيكسرش `gate` · 8 اختبارات جديدة (27) |
 
-**اللي لسه متجرّبش:** client من G3 لـ G6 (التجربة وقفت عند G2 بنواقص حقيقية) · مستويات Standard و Advanced للـ product · مشروع حقيقي بأسئلة للمالك (الـ agent في التجربة كان معاه ورقة حقايق جاهزة) · آخر تعديلات القوالب بعد التجربة 2.
+**اللي لسه متجرّبش:** الـ hook التنبيهي جوه جلسة حقيقية (اتجرّب بنفس الـ payload بس) · `coverage` على ريبو كبير · الـ skill بعد تعديلات P3 · client من G3 لـ G6 (التجربة وقفت عند G2 بنواقص حقيقية) · مستويات Standard و Advanced للـ product · مشروع حقيقي بأسئلة للمالك (الـ agent في التجربة كان معاه ورقة حقايق جاهزة) · آخر تعديلات القوالب بعد التجربة 2.
 
 ## 10. اللي اتساب بقصد
 
 - نوع ثالث `internal`: محدش طلبه. يتضاف كسطور في `gates.json`.
 - مزامنة GitHub Issues و Milestones.
-- منع الكتابة قبل الـ Gate: تنبيه بس، وفي P3.
+- منع الكتابة قبل الـ Gate: ملاحظة واحدة في الجلسة مش منع. القرار للمالك.
 - توقيع أو قفل للموافقات: الموافقة سطر بتاريخ في ملف committed، والـ git history هو السجل.
 
 ## 11. الباقي
 
 | المرحلة | المحتوى |
 |---|---|
-| P3 | `coverage`: كل بند SCOPE وحالته في الـ plans والاختبارات · تنبيه واحد غير مانع لو كود اتكتب قبل G3 · أمر `change` موصّل بالسجل |
 | P4 | جدول كل المشاريع عبر Shared Memory · PDF للعميل من المتطلبات و UAT و Handover |

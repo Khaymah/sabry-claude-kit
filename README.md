@@ -90,7 +90,7 @@
 | `architecture-decision` | بيتحمّل لوحده عند قرار معماري (stack · schema · API · auth): Quality-Gate + ADR |
 | `/sabry-kit:team-review` | مراجعة متوازية للتعديلات (أمان · صحة · اختبارات · UX)، وكل نتيجة بتتراجع قبل ما تتعرض |
 | `/sabry-kit:kit-orchestrate` | تنسيق كذا agent على شغلانة واحدة بـ playbook ثابت (feature · bugfix · فكرة · release · ربط خارجي · شكوى عميل · عرض لعميل)، بملف handoff واحد وجدول تغطية للمطلوب في الآخر |
-| `/sabry-kit:kit-project` | يمشّي المشروع من أول lead أو فكرة لحد الإقفال: `init` · `status` · `next` · `gate` · `change`. الـ Gate مابيتقفلش وفيه مستند ناقص أو `TBD` أو بند مفتوح، وبموافقتك بس. Minimum بـ 4 مستندات، و Standard بـ 9 أو 10 |
+| `/sabry-kit:kit-project` | يمشّي المشروع من أول lead أو فكرة لحد الإقفال: `init` · `status` · `next` · `gate` · `change`. الـ Gate مابيتقفلش وفيه مستند ناقص أو `TBD` أو بند مفتوح، وبموافقتك بس. كل بند `SCOPE` متتبَّع في الخطط لحد G4 (`kit_project.py coverage`)، والـ change requests ظاهرة في `status`. Minimum بـ 4 مستندات، و Standard بـ 9 أو 10 |
 | `/sabry-kit:quote` | عرض فني ومالي PDF بشكلك الثابت دايماً: خطاب تغطية بجدول ملخص، العرض الفني، العرض المالي بالحسابات والخصم وشروط الدفع. بيسألك في أي وقت، ومابيخترعش سعر. هوياتك (اسم الشركة، الموقّع…) ومثالك المرجعي في الـ profile الخاص، مش في الكيت |
 | `/sabry-kit:kit-debt` | يجمع الـ shortcuts المتعلّمة في الكود (`shortcut: <الحد>, <إمتى يتطوّر>`) في سجل بمكانها وعمرها، ويقولك أنهي واحدة جه وقتها |
 | `/sabry-kit:project-audit` | تدقيق شامل لمشروع: أمان وجودة وأداء ومعمارية، وتقرير بالعربي |

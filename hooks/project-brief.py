@@ -219,7 +219,10 @@ def build(root):
     plan = kit_plans.brief_line(root) if kit_plans else ""
     if plan:
         lines.append(plan)
-    spine = kit_project.brief_line(root) if kit_project else ""
+    try:
+        spine = kit_project.brief_line(root) if kit_project else ""
+    except Exception:
+        spine = ""
     if spine:
         lines.append(spine)
     seo = seo_line(root)

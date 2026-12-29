@@ -205,6 +205,7 @@ def test_registration():
     check("scan-secrets مسجَّل (PreToolUse · Bash)", "scan-secrets.py" in blob)
     check("usage record مسجَّل (SessionEnd)", "usage.py" in blob and " record" in blob)
     check("project-brief مسجَّل (SessionStart)", "project-brief.py" in blob)
+    check("kit_project --remind مسجَّل (PreToolUse)", "kit_project.py" in blob and " --remind" in blob)
     check("read-budget مسجَّل (PreToolUse · Read)", "read-budget.py" in blob)
     check("stop-reminders مسجَّل (Stop: التحقق + الخطة + المراجعة في تنبيه واحد)", "stop-reminders.py" in blob)
     check("التذكيرات الثلاثة غير مسجَّلة منفردة على Stop",
@@ -419,6 +420,7 @@ def main():
     test_suite("🧠 الـ memory المشتركة (السيرفر)", "test_shared_memory.py")
     test_suite("🔁 Relay: حفظ الجلسة في الـ Vault", "test_relay.py")
     test_suite("🗺  خطط المهام الطويلة", "test_kit_plans.py")
+    test_suite("🚦 مراحل المشروع والـ Gates", "test_kit_project.py")
     test_suite("🔔 تذكيرات آخر الدور في تنبيه واحد", "test_stop_reminders.py")
     test_suite("⚓ الأساسيات مع كل رسالة + تصحيح اللغة", "test_turn_anchor.py")
     test_suite("📚 الـ playbooks المناسبة مع كل طلب", "test_playbook_route.py")
