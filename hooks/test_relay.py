@@ -1886,6 +1886,259 @@ class Visibility(Concurrency):
         finally:
             server.close()
 
+    def run_delete(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = relay.main_with(["delete", *args])
+        return code, out.getvalue()
+
+    def saved_session(self, server):
+        self.plain(server.url)
+        self.make_repo()
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        self.assertTrue(os.path.isdir(relay.session_dir(self.key)))
+
+    def test_delete_removes_the_session_from_the_server_and_this_machine_and_stops_saving_it(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (200, {"Deleted": True, "Key": self.key, "Blobs": 3, "Bytes": 420})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(text, f"relay: {self.key}: deleted from the server (3 stored part(s), 420 B); removed from this machine, "
+                                   "which will not save that session again\n")
+            self.assertEqual([(call[0], call[1], call[2]) for call in server.calls],
+                             [("DELETE", f"/api/v1/relay/sessions/{self.key}", f"Bearer {TOKEN}")])
+            self.assertFalse(os.path.exists(relay.session_dir(self.key)))
+            self.write("a.txt", "a\nmore work\n")
+            self.assertIsNone(relay.capture({"session_id": self.key, "hook_event_name": "Stop", "cwd": self.repo}))
+            self.assertFalse(os.path.exists(relay.session_dir(self.key)))
+            other = "another-session-1"
+            self.assertEqual(relay.capture({"session_id": other, "hook_event_name": "Stop", "cwd": self.repo}), other)
+            self.assertTrue(os.path.isdir(relay.session_dir(other)))
+            self.assertEqual(relay.send_all(5.0)["error"], None)
+            self.assertFalse(any(self.key in path for path in server.paths()[1:]))
+        finally:
+            server.close()
+
+    def test_delete_on_a_server_that_cannot_delete_yet_removes_nothing(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("this server cannot delete sessions yet; nothing was removed", text)
+            self.assertTrue(os.path.isdir(relay.session_dir(self.key)))
+            self.assertFalse(os.path.exists(relay.deleted_mark(self.key)))
+        finally:
+            server.close()
+
+    def test_delete_refused_or_unreachable_removes_nothing_and_says_why(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (403, {"Error": "insufficient_scope", "Message": "Needs relay:write"})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("this token cannot delete (insufficient_scope: Needs relay:write)", text)
+            self.assertFalse(os.path.exists(relay.deleted_mark(self.key)))
+            server.deleting = (409, {"Error": "busy", "Message": "later"})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("could not delete (HTTP 409 busy: later); nothing was removed", text)
+            self.assertTrue(os.path.isfile(os.path.join(relay.session_dir(self.key), "state.json")))
+            self.assertFalse(os.path.exists(relay.deleted_mark(self.key)))
+        finally:
+            server.close()
+
+    def test_a_delete_whose_answer_never_came_stops_saving_and_is_finished_by_running_it_again(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (502, {"Error": "bad_gateway", "Message": "upstream"})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("could not confirm the delete (HTTP 502 bad_gateway: upstream); it may have gone through; "
+                          "this machine stopped saving that session, run delete again to finish", text)
+            self.assertTrue(os.path.isfile(os.path.join(relay.session_dir(self.key), "state.json")))
+            self.assertTrue(os.path.exists(relay.deleted_mark(self.key)))
+            self.write("a.txt", "a\nlater work\n")
+            self.assertIsNone(relay.capture({"session_id": self.key, "hook_event_name": "Stop", "cwd": self.repo}))
+            before = len(server.calls)
+            relay.send_all(5.0, first=self.key)
+            self.assertEqual(len(server.calls), before)
+            server.deleting = (404, {"Error": "not_found", "Message": "No such session"})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 0, text)
+            self.assertIn("the server holds no such session; removed from this machine", text)
+            self.assertFalse(os.path.exists(relay.session_dir(self.key)))
+            self.assertTrue(os.path.exists(relay.deleted_mark(self.key)))
+        finally:
+            server.close()
+        code, text = self.run_delete("a-session-held-elsewhere")
+        self.assertEqual(code, 1)
+        self.assertIn("could not confirm the delete (", text)
+        self.assertIn("run delete again", text)
+        self.assertFalse(os.path.exists(relay.deleted_mark("a-session-held-elsewhere")))
+
+    def test_a_delete_that_is_interrupted_goes_on_saving_the_session(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            with mock.patch.object(relay, "delete_on_server", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_delete(self.key)
+            self.assertFalse(os.path.exists(relay.deleted_mark(self.key)))
+            self.assertTrue(os.path.isfile(os.path.join(relay.session_dir(self.key), "state.json")))
+        finally:
+            server.close()
+
+    def test_delete_of_a_session_the_server_does_not_hold_clears_this_machine_only_when_it_is_here(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (404, {"Error": "not_found", "Message": "No such session"})
+            code, text = self.run_delete("some-other-session")
+            self.assertEqual(code, 1)
+            self.assertIn("no such session on the server or on this machine", text)
+            self.assertFalse(os.path.exists(relay.deleted_mark("some-other-session")))
+            server.deleting = (200, {"Deleted": True, "Key": "some-other-session", "Blobs": 1, "Bytes": 9})
+            code, text = self.run_delete("some-other-session")
+            self.assertEqual(code, 0, text)
+            self.assertIn("deleted from the server (1 stored part(s), 9 B); a session that is still running on another machine is saved again", text)
+            self.assertFalse(os.path.exists(relay.deleted_mark("some-other-session")))
+            server.deleting = (404, {"Error": "not_found", "Message": "No such session"})
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 0, text)
+            self.assertIn("the server holds no such session; removed from this machine", text)
+            self.assertFalse(os.path.exists(relay.session_dir(self.key)))
+        finally:
+            server.close()
+
+    def test_delete_waits_for_a_save_in_progress_and_removes_nothing_when_it_does_not_end(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (200, {"Deleted": True, "Key": self.key, "Blobs": 1, "Bytes": 9})
+            with relay.Lock(relay.side_file(self.key, "send.lock"), 0.0), mock.patch.object(relay, "DELETE_LOCK_WAIT", 0.2):
+                code, text = self.run_delete(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("is being saved right now; nothing was removed", text)
+            self.assertEqual([call for call in server.calls if call[0] == "DELETE"], [])
+            self.assertTrue(os.path.isfile(os.path.join(relay.session_dir(self.key), "state.json")))
+            self.assertFalse(os.path.exists(relay.deleted_mark(self.key)))
+            self.assertEqual(relay.capture({"session_id": self.key, "hook_event_name": "Stop", "cwd": self.repo}), self.key)
+        finally:
+            server.close()
+
+    def test_what_a_running_save_leaves_behind_after_a_delete_is_never_sent(self):
+        server = FakeServer()
+        try:
+            self.saved_session(server)
+            server.deleting = (200, {"Deleted": True, "Key": self.key, "Blobs": 1, "Bytes": 9})
+            self.assertEqual(self.run_delete(self.key)[0], 0)
+            relay.capture_locked(self.key, {"session_id": self.key, "hook_event_name": "Stop", "cwd": self.repo})
+            self.assertFalse(os.path.exists(os.path.join(relay.session_dir(self.key), "state.json")))
+            folder = os.path.join(relay.session_dir(self.key), "outbox")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "000001-checkpoint.json"), "w", encoding="utf-8") as fh:
+                json.dump({"type": "checkpoint", "body": {"Seq": 1}}, fh)
+            before = len(server.calls)
+            self.assertIsNone(relay.send_all(5.0, first=self.key)["error"])
+            self.assertEqual(len(server.calls), before)
+        finally:
+            server.close()
+
+    def test_marks_of_sessions_deleted_long_ago_are_cleared(self):
+        old = relay.deleted_mark("an-old-session")
+        relay.sm.write_private(old, "x\n")
+        long_ago = time.time() - (relay.DELETED_MARK_DAYS + 1) * 86400
+        os.utime(old, (long_ago, long_ago))
+        relay.mark_deleted("recent-session")
+        relay.mark_deleted(self.key)
+        self.assertEqual(sorted(os.listdir(os.path.dirname(old))), sorted(["recent-session", self.key]))
+
+    def test_delete_needs_a_device_token_and_a_session_key(self):
+        server = FakeServer()
+        try:
+            self.own_token(server)
+            os.environ.pop("SABRY_KIT_SHARED_MEMORY_TOKEN", None)
+            code, text = self.run_delete(self.key)
+            self.assertEqual(code, 2)
+            self.assertIn("needs a device token", text)
+            self.plain(server.url)
+            code, text = self.run_delete("../x")
+            self.assertEqual(code, 2)
+            self.assertIn("not a session key", text)
+            self.assertEqual(server.calls, [])
+        finally:
+            server.close()
+
+    def test_a_device_token_refused_for_a_session_its_own_token_holds_sends_with_that_token(self):
+        server = FakeServer(accepts=["Files"], held_from=[f"Bearer {TOKEN}"])
+        try:
+            own = self.own_token(server)
+            self.saved_session(server)
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertGreater(result["sent"], 0)
+            writes = [(call[0], call[1], call[2]) for call in server.calls if call[0] != "GET"]
+            self.assertEqual(writes[0], ("POST", "/api/v1/relay/sessions", f"Bearer {TOKEN}"))
+            self.assertEqual({call[2] for call in writes[1:]}, {f"Bearer {own}"})
+            self.assertEqual(self.items(self.key), [])
+            self.write("a.txt", "a\nmore\n")
+            self.stop()
+            self.assertIsNone(relay.send_all(10.0, first=self.key)["error"])
+            self.assertEqual(self.items(self.key), [])
+        finally:
+            server.close()
+
+    def test_a_session_that_passed_to_another_token_is_registered_again_before_its_own_token_writes(self):
+        server = FakeServer(accepts=["Files"], one_writer=True)
+        try:
+            self.saved_session(server)
+            self.assertIsNone(relay.send_all(10.0, first=self.key)["error"])
+            self.assertEqual(server.writer, f"Bearer {TOKEN}")
+            own = self.own_token(server)
+            server.writer = "Bearer someone-else"
+            self.write("a.txt", "a\nmore\n")
+            before = len(server.calls)
+            self.stop()
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertEqual(self.items(self.key), [])
+            writes = [(call[0], call[1], call[2]) for call in server.calls[before:] if call[0] != "GET"]
+            self.assertEqual((writes[0][0], writes[0][2]), ("PUT", f"Bearer {TOKEN}"))
+            self.assertIn(("POST", "/api/v1/relay/sessions", f"Bearer {own}"), writes)
+            self.assertEqual(server.writer, f"Bearer {own}")
+        finally:
+            server.close()
+
+    def test_a_session_token_the_server_no_longer_takes_is_dropped_after_the_fallback(self):
+        own = "Bearer smr_" + "B" * 43
+        server = FakeServer(held_from=[f"Bearer {TOKEN}"], dead=[own])
+        try:
+            self.own_token(server)
+            self.saved_session(server)
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIn("HTTP 401", result["error"])
+            self.assertIsNone(relay.saved_claim(server.url, self.key))
+            self.assertTrue(self.items(self.key))
+        finally:
+            server.close()
+
+    def test_a_device_token_refused_with_no_session_token_to_be_had_keeps_the_queue(self):
+        server = FakeServer(redeem_status=404, held_from=[f"Bearer {TOKEN}"])
+        try:
+            self.saved_session(server)
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIn("owned_by_other_token", result["error"])
+            self.assertEqual(result["sent"], 0)
+            self.assertTrue(self.items(self.key))
+        finally:
+            server.close()
+
     def test_list_says_when_the_server_does_not_let_a_session_read_itself_back(self):
         server = FakeServer(upload_status=403)
         try:
@@ -1898,13 +2151,16 @@ class Visibility(Concurrency):
 
 
 class FakeServer:
-    def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False, patch_status=201):
+    def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False, patch_status=201, held_from=(),
+                 one_writer=False, dead=()):
         import http.server
         import threading
         owner = self
         self.redeem_status, self.upload_status = redeem_status, upload_status
         self.accepts, self.stale, self.refuse_new, self.patch_status = list(accepts), list(stale), refuse_new, patch_status
         self.calls, self.sessions, self.files, self.detail = [], [], {}, None
+        self.held_from, self.deleting = list(held_from), (404, None)
+        self.one_writer, self.writer, self.dead = one_writer, None, list(dead)
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -1930,6 +2186,25 @@ class FakeServer:
                                              "ExpiresAt": "2099-01-01T00:00:00.000Z"})
                 if owner.upload_status != 201:
                     return self.answer(owner.upload_status, {"Error": "invalid_token", "Message": "expired"})
+                if self.command == "DELETE":
+                    code, said = owner.deleting
+                    if said is not None:
+                        return self.answer(code, said)
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", "13")
+                    self.end_headers()
+                    return self.wfile.write(b"404 Not Found")
+                sender = self.headers.get("Authorization")
+                if sender in owner.dead:
+                    return self.answer(401, {"Error": "invalid_token", "Message": "expired"})
+                if self.command != "GET" and sender in owner.held_from:
+                    return self.answer(409, {"Error": "owned_by_other_token", "Message": "Another token writes to this session"})
+                if owner.one_writer and self.command != "GET":
+                    if self.path == "/api/v1/relay/sessions":
+                        owner.writer = sender
+                    elif owner.writer != sender:
+                        return self.answer(409, {"Error": "owned_by_other_token", "Message": "Another token writes to this session"})
                 if self.command == "GET" and self.path.startswith("/api/v1/relay/sessions?"):
                     return self.answer(200, {"Sessions": owner.sessions})
                 if self.command == "GET":
@@ -1947,7 +2222,7 @@ class FakeServer:
                     return self.answer(owner.patch_status, {"Error": "quota_exceeded", "Message": "no room"})
                 return self.answer(201, {"Status": "Created"})
 
-            do_POST = do_PUT = do_GET = handle_any
+            do_POST = do_PUT = do_GET = do_DELETE = handle_any
 
         self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"

@@ -12,6 +12,8 @@
                                             a checkout with changes of its own gets a new worktree beside it
     relay.py import FILE (--into DIR | --worktree DIR) [--identity FILE] [--clone REPO]
                                             the same from the tar that the relay_resume tool's link downloads
+    relay.py delete KEY                     delete one session from the server and from this machine (needs a
+                                            device token with relay:write); this machine stops saving it
     relay.py forget                         remove the relay settings, state and outbox from this machine
 
 Server URL and token come from the shared-memory login (shared_memory.py login); the token needs relay:write
@@ -79,6 +81,8 @@ READ_ONLY_TOOLS = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoW
                    "ToolSearch", "AskUserQuestion", "ListMcpResourcesTool", "ReadMcpResourceTool"}
 SEND_SECONDS = {"PostToolUse": 20.0, "Stop": 10.0, "StopFailure": 10.0, "PreCompact": 10.0, "SessionEnd": 10.0}
 STOP_LOCK_WAIT = 5.0
+DELETE_LOCK_WAIT = 15.0
+DELETED_MARK_DAYS = 30
 SCAN_SECONDS = {"PostToolUse": 8.0}
 SCAN_DEFAULT_SECONDS = 4.0
 SCAN_MAX_BYTES = 8 * 1024 * 1024
@@ -173,6 +177,21 @@ def sessions_dir():
 
 def session_dir(key):
     return os.path.join(sessions_dir(), key)
+
+
+def deleted_mark(key):
+    return os.path.join(base_dir(), "deleted", key)
+
+
+def mark_deleted(key):
+    folder = os.path.dirname(deleted_mark(key))
+    try:
+        for name in os.listdir(folder):
+            if time.time() - os.path.getmtime(os.path.join(folder, name)) > DELETED_MARK_DAYS * 86400:
+                os.remove(os.path.join(folder, name))
+    except OSError:
+        pass
+    sm.write_private(deleted_mark(key), now_iso() + "\n")
 
 
 def now_iso():
@@ -1507,7 +1526,7 @@ def capture(payload):
         return None
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else os.getcwd()
     root = sm.kit_config.project_root(cwd) if sm.kit_config else None
-    if not enabled(root):
+    if not enabled(root) or os.path.exists(deleted_mark(key)):
         return None
     if recipients() and not age_binary():
         set_status(last_error="age is not installed, nothing was captured (install age; the backlog is kept)",
@@ -1563,6 +1582,8 @@ def take_pending(key):
 
 
 def capture_locked(key, payload):
+    if os.path.exists(deleted_mark(key)):
+        return
     recips = recipients()
     queue = [payload] if payload else []
     for _ in range(20):
@@ -1791,6 +1812,10 @@ def send_session(url, token, key, deadline):
                 sent += 1
                 progress = True
             elif code == 409 and b"owned_by_other_token" in raw:
+                try:
+                    os.remove(side_file(key, "registered.json"))
+                except OSError:
+                    pass
                 return sent, "another token writes to this session; restore it under a new session instead"
             elif code == 409 and b"seq_taken" in raw:
                 moved = renumber(key, stem, item)
@@ -1824,6 +1849,10 @@ def drop(stem, reason):
         fh.write(f"{now_iso()} {os.path.basename(stem)} {reason}\n")
 
 
+def other_writer(err):
+    return bool(err) and ("owned_by_other_token" in err or err.startswith("another token writes"))
+
+
 def send_all(seconds, first=None, lock_wait=0.0):
     url, token = sm.settings()
     url = url or claim_url()
@@ -1836,7 +1865,7 @@ def send_all(seconds, first=None, lock_wait=0.0):
         keys = []
     sent, errors = 0, []
     for key in keys:
-        if not SESSION_KEY.match(key):
+        if not SESSION_KEY.match(key) or os.path.exists(deleted_mark(key)):
             continue
         wait = min(lock_wait, max(0.0, deadline - time.time() - 1.0)) if key == first else 0.0
         try:
@@ -1845,7 +1874,11 @@ def send_all(seconds, first=None, lock_wait=0.0):
                 n = 0
                 if use:
                     n, err = send_session(url, use, key, deadline)
-                    if not token and err and "HTTP 401" in err:
+                    if token and other_writer(err):
+                        use = claim_token(url, key, min(10.0, max(1.0, deadline - time.time())))[0]
+                        if use:
+                            n, err = send_session(url, use, key, deadline)
+                    if use != token and err and "HTTP 401" in err:
                         forget_claim(key)
         except TimeoutError:
             continue
@@ -2082,6 +2115,77 @@ def cmd_flush(_args):
     result = send_all(60.0)
     print(f"relay: sent {result['sent']}" + (f" ({result['error']})" if result["error"] else ""))
     return 0 if not result["error"] else 1
+
+
+def delete_on_server(url, token, key):
+    """Asks the server to delete one session. Answers ("deleted" | "absent" | "refused" | "unknown", words).
+    "unknown" is a server that could not be reached or failed: the delete may have gone through."""
+    code, raw, _ = request(url, token, "DELETE", f"/api/v1/relay/sessions/{urllib.parse.quote(key, safe='')}", timeout=60)
+    try:
+        answer = json.loads(raw.decode("utf-8")) if raw else {}
+    except ValueError:
+        answer = {}
+    answer = answer if isinstance(answer, dict) else {}
+    if code == 200 and answer.get("Deleted") is True:
+        return "deleted", f"deleted from the server ({int(answer.get('Blobs') or 0)} stored part(s), {int(answer.get('Bytes') or 0)} B)"
+    if code == 404 and answer.get("Error") == "not_found":
+        return "absent", "the server holds no such session"
+    if code is None or code >= 500:
+        return "unknown", f"could not confirm the delete ({f'HTTP {code} ' if code else ''}{error_of(raw)}); it may have gone through"
+    if code == 404:
+        return "refused", "this server cannot delete sessions yet; nothing was removed"
+    if code == 403:
+        return "refused", f"this token cannot delete ({error_of(raw)}); run relay.py login again"
+    return "refused", f"could not delete (HTTP {code} {error_of(raw)}); nothing was removed"
+
+
+def cmd_delete(args):
+    """Deletes one session from the server and this machine's copy of it. The mark is written first, so a
+    session still running here is not saved again while the server is asked; it is taken back only when
+    the server said no. After an answer that never came the mark stays, and so does the local copy."""
+    key = args.key
+    if not SESSION_KEY.match(key):
+        print("relay: that is not a session key", file=sys.stderr)
+        return 2
+    url, token = sm.settings()
+    if not url or not token:
+        print("relay: deleting a session needs a device token (relay.py login --url URL); a session's own token cannot delete", file=sys.stderr)
+        return 2
+    try:
+        here = key in os.listdir(sessions_dir())
+    except OSError:
+        here = False
+    if not here:
+        outcome, said = delete_on_server(url, token, key)
+        if outcome == "deleted":
+            print(f"relay: {key}: {said}; a session that is still running on another machine is saved again from its next step")
+            return 0
+        print("relay: no such session on the server or on this machine" if outcome == "absent"
+              else f"relay: {said}" + ("; run delete again" if outcome == "unknown" else ""), file=sys.stderr)
+        return 1
+    fresh, keep, outcome, said = not os.path.exists(deleted_mark(key)), False, "refused", ""
+    mark_deleted(key)
+    try:
+        with Lock(side_file(key, "send.lock"), DELETE_LOCK_WAIT), Lock(side_file(key, "capture.lock"), STOP_LOCK_WAIT):
+            outcome, said = delete_on_server(url, token, key)
+            keep = outcome != "refused"
+            if outcome in ("deleted", "absent"):
+                shutil.rmtree(session_dir(key), ignore_errors=True)
+    except TimeoutError:
+        said = "this session is being saved right now; nothing was removed, try again in a moment"
+    finally:
+        if fresh and not keep:
+            try:
+                os.remove(deleted_mark(key))
+            except OSError:
+                pass
+    if outcome in ("deleted", "absent"):
+        shutil.rmtree(session_dir(key), ignore_errors=True)
+        print(f"relay: {key}: {said}; removed from this machine, which will not save that session again")
+        return 0
+    print(f"relay: {said}" + ("; this machine stopped saving that session, run delete again to finish" if outcome == "unknown" else ""),
+          file=sys.stderr)
+    return 1
 
 
 def cmd_forget(_args):
@@ -2462,6 +2566,8 @@ def main_with(argv):
     sub.add_parser("status")
     sub.add_parser("flush")
     sub.add_parser("forget")
+    deleting = sub.add_parser("delete")
+    deleting.add_argument("key")
     listing = sub.add_parser("list")
     listing.add_argument("key", nargs="?")
     listing.add_argument("--all", action="store_true")
@@ -2478,7 +2584,7 @@ def main_with(argv):
     imported.add_argument("--worktree")
     imported.add_argument("--clone")
     args = parser.parse_args(argv)
-    handlers = {"login": lambda a: sm.cmd_login(a), "setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget,
+    handlers = {"login": lambda a: sm.cmd_login(a), "setup": cmd_setup, "status": cmd_status, "flush": cmd_flush, "forget": cmd_forget, "delete": cmd_delete,
                 "list": cmd_list, "restore": cmd_restore, "import": cmd_import}
     if args.cmd in handlers:
         try:
