@@ -41,6 +41,7 @@ WHATS_NEW = {
             "/sabry-kit:kit-project runs a whole project through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and your own products",
             "one state file per project, a template for every document, and a line in the session brief with the phase and what the next gate still needs",
             "each SCOPE line is followed through the plans to G4 (`kit_project.py coverage`), and one note appears when code is written before the technical gate",
+            "`portfolio` keeps one line per project in your shared memory, and `pdf` makes the client's copy of the scope, the UAT acceptance or the handover record",
             "nothing changes in a project until you run its init",
         ],
         "switches": ["project_spine"],

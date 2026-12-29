@@ -1,7 +1,7 @@
 # Requirements — TBD (project name)
 
 > Template for `Plan/Project/02-requirements.md`. Closes gate G2. Sources: Playbooks/practices/requirements-scoping.md, Playbooks/practices/estimation.md, Roles/Business-Analyst.md
-> Write it in the owner's language. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings. Scope line detail holds only the lines that need more than their acceptance criteria in `01-scope.md`: it does not repeat that document.
 > Delete this note when the document is written.
 
 ## Non-functional numbers
@@ -31,8 +31,6 @@
 | TBD (one row per role and line) | TBD (line number) | TBD (view, create, edit, delete, approve or none) | TBD (own, branch, company or all) |
 
 ## Scope line detail
-
-Only the lines that need more than their acceptance criteria in `01-scope.md`. Do not repeat that document.
 
 ### SCOPE-01 — TBD (same title as in 01-scope.md)
 

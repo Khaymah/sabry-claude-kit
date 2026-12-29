@@ -1,7 +1,7 @@
 # Scope — TBD (project name)
 
 > Template for `Plan/Project/01-scope.md`. Closes gate G2. Sources: Playbooks/practices/requirements-scoping.md, Playbooks/practices/estimation.md, Playbooks/practices/project-kickoff.md, Roles/Senior-PM.md
-> Write it in the owner's language. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings. An estimate already agreed is recorded as it stands, not redone.
 > Delete this note when the document is written.
 
 ## Summary
@@ -30,8 +30,6 @@ Rules: Playbooks/practices/requirements-scoping.md
 - TBD (one excluded item per line, by name)
 
 ## Estimate
-
-An estimate already agreed is recorded as it stands, not redone.
 
 - Range: TBD (low to high, in hours and calendar weeks)
 - Assumptions: TBD (users, data, devices, languages, who provides what)

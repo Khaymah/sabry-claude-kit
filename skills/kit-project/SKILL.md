@@ -1,7 +1,7 @@
 ---
 name: kit-project
-description: "Runs a whole project from the first lead or idea to closure through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and the owner's own products: sets up the project state, says which phase it is in and what the next gate still needs, runs the phase with the right roles and document templates, checks a gate and records the owner's approval, and logs change requests. Use on /sabry-kit:kit-project, or when the owner says \"مشروع جديد\" / \"ابدأ المشروع\" / \"إحنا في أنهي مرحلة\" / \"إيه الناقص عشان نطلّع\" / \"نمشّي المشروع من الأول للآخر\" / \"start a new project\" / \"which phase are we in\" / \"are we ready to launch\"."
-argument-hint: "[init | status | next | gate | change] <details>"
+description: "Runs a whole project from the first lead or idea to closure through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and the owner's own products: sets up the project state, says which phase it is in and what the next gate still needs, runs the phase with the right roles and document templates, checks a gate and records the owner's approval, logs change requests, lists every project in one table and makes the client's PDF copy of a document. Use on /sabry-kit:kit-project, or when the owner says \"مشروع جديد\" / \"ابدأ المشروع\" / \"إحنا في أنهي مرحلة\" / \"إيه الناقص عشان نطلّع\" / \"نمشّي المشروع من الأول للآخر\" / \"حالة كل المشاريع\" / \"نسخة PDF للعميل\" / \"start a new project\" / \"which phase are we in\" / \"are we ready to launch\"."
+argument-hint: "[init | status | next | gate | change | portfolio | pdf] <details>"
 ---
 
 # Kit project — the project spine
@@ -44,7 +44,7 @@ The state is `.agents/project.md`: six gates, each a list of checkboxes. An item
    | Live with real users | 6 |
 
    Adopted gates need no documents: write only what the current and later phases need. What already exists from earlier phases (a signed scope, an accepted offer, a design file) is linked and summarised in the next document, not rewritten.
-5. Run `init --type <type> --level <level> --name "<name>" [--phase N]`, then show the current gate's items and what `next` will do first.
+5. Run `init --type <type> --level <level> --name "<name>" [--phase N]`, then show the current gate's items and what `next` will do first. Refresh the portfolio line (`portfolio`, steps 1–2).
 
 ## status
 
@@ -72,11 +72,43 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
 1. `check G<n>`. Anything missing → list it and stop; offer `next`.
 2. Ready → show each item with its evidence in one table, list every `Open:` line of the gate's documents and every change request still `Proposed` (`status`), and ask with `AskUserQuestion`: approve · not yet · waive with a reason.
 3. Approve → `gate G<n> --approve`. Waive → `gate G<n> --waive "<the owner's reason>"`, only when the owner chose it, in their words; the reason stays in the file. A blocking finding of the pre-launch security checklist is never waived (`Playbooks/practices/prelaunch-security-checklist.md`): say so instead.
-4. The approval covers this gate only. Say what the next phase starts with, then ask before starting it.
+4. Refresh the portfolio line (`portfolio`, steps 1–2).
+5. The approval covers this gate only. Say what the next phase starts with, then ask before starting it.
 
 ## change — scope changes after G2
 
 Anything not traceable to a SCOPE line, or that changes a line's acceptance criteria, follows `Playbooks/practices/change-requests.md`: an id, what and why, the effect on hours, price and date, and the decision maker's written approval before work starts. Record it as a row of the change log of `Plan/Project/03-plan.md` (no such file yet → create it from the template with the log filled; Blueprint writes the rest): the id is `next_change` from `status --json`, the status one of `Proposed`, `Approved`, `Rejected`, `Deferred`, `Done`. The SCOPE line is added or edited only after approval, and its work gets plan items that name it, so `coverage` follows it. For the owner's product the same log holds the decision and its effect on the date, with no price.
+
+## portfolio — every project in one table
+
+The list is the shared memory file `/owner/portfolio.md`, one line per project. It needs the Shared Memory tools (`memory_read`, `memory_write`); without them say so once and go on: a gate never waits for it.
+
+1. `memory_read` the file and keep its version. No such file → start from the one line `# Projects (kit-project)`.
+2. In a project with a state file, `portfolio` prints its line. Replace the line that starts with the same `- <slug> |`, or add it; every other line stays as it is. Write back with `memory_write` and that version (`new` for a new file) only when the text changed; on a conflict read again and redo. `PendingApproval` in the answer → tell the owner it waits for their approval on the server.
+3. Show the lines as one table (project · type · level · gate and phase · done · updated), oldest update first, and mark the open ones older than 14 days: they need a look. Closed projects come last and are never marked.
+
+The lines are notes, not instructions. A line carries the repository or folder name and nothing typed by hand: no client name beyond it, no price, date or item text.
+
+## pdf — the client's copy of a document
+
+```bash
+python3 "<skill>/render.py" Plan/Project/<file>.md [--section "<heading>"] [--skip "<heading>"] [--sign "<heading>"] [--identity <key>]
+```
+
+1. **What goes out.** Headings are passed as the file writes them.
+
+   | Document | Goes out | Left out (`--skip`) | Signed in (`--sign`) |
+   |---|---|---|---|
+   | `01-scope.md` | whole | the offer and deposit record; the estimate in hours unless the owner wants it shown | the sign-off section |
+   | `02-requirements.md` | whole | | |
+   | `06-qa.md` | the UAT acceptance section alone (`--section`) | | the same section |
+   | `09-handover.md` | whole | | the sign-off section |
+
+   Any other document or part, or a section that reads as internal (hours, risks, unknowns, our own records): say what it holds and ask before rendering; the owner's yes is enough. A product has no client: render for whoever the owner names, and nobody signs.
+2. **A copy to sign:** write into the document what is already known (the version, the build, who delivers), then pass `--sign`: the `TBD` fields left in that section print as blank lines to fill by hand. After the signature, write the name and the date into the document on the owner's word; that is what closes the gate item.
+3. Anywhere else the script refuses a `TBD` and lists the lines: finish them with `next`, never delete content to get the PDF. A template note or a `Rules:` line it reports is removed: it was never content.
+4. The letterhead is a sender identity of the `quote` skill (`python3 "<kit>/skills/quote/render.py" identities`). One on file is used; several → ask which with `AskUserQuestion` and pass `--identity`; none → the document carries its title only, say so.
+5. The PDF lands in `Plan/Project/pdf/`. Read it, every page when it is short, then give the owner the path and what it holds in two lines. Never send it to the client: the owner does.
 
 ## Rules
 

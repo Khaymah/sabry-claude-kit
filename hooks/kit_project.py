@@ -42,6 +42,7 @@ Modes:
     kit_project.py check G<n>       exit 1 with the list of what the gate still needs
     kit_project.py gate G<n> --approve | --waive "<reason>"
     kit_project.py coverage [--json]  each SCOPE line: its plan items and the tests naming it
+    kit_project.py portfolio        one line for the owner's list of projects (the skill stores it)
     kit_project.py --remind         PreToolUse hook: one note a session when code is written
                                     while G3 is still open; never blocks
 
@@ -71,7 +72,7 @@ ALLOWED = {"type": re.compile("|".join(TYPES)), "level": re.compile("|".join(LEV
            "started": re.compile(r"\d{4}-\d{2}-\d{2}")}
 HEAD = re.compile(r"^(G\d{1,2})\s+(.*?)(?:\s+—\s+(passed|waived|adopted)\s+(\d{4}-\d{2}-\d{2})(?::\s*(.*))?)?$")
 DOC = re.compile(r"^`([^`]+\.md)`")
-TBD = re.compile(r"\bTBD\b")
+TBD = re.compile(r"(?<![A-Za-z])TBD(?![A-Za-z])")
 COVERAGE = re.compile(r"^`coverage` of `([^`]+\.md)`")
 SCOPE_ID = re.compile(r"\bSCOPE-(\d{1,4})\b")
 SCOPE_HEAD = re.compile(r"^#{2,6}\s+SCOPE-(\d{1,4})\b[\s—–:-]*(.*)$")
@@ -245,12 +246,15 @@ def current(state):
     return None, None
 
 
-def phase_name(gate):
+def spec_phases():
     try:
-        names = {g["id"]: g.get("phase") for g in load_spec()["gates"]}
+        return {g["id"]: g.get("phase") for g in load_spec()["gates"]}
     except Exception:
-        names = {}
-    return names.get(gate["id"]) or one_line(gate["title"])[:40]
+        return {}
+
+
+def phase_name(gate):
+    return spec_phases().get(gate["id"]) or one_line(gate["title"])[:40]
 
 
 def gate_label(gate):
@@ -373,6 +377,46 @@ def cmd_status(args, root):
     found = changes(root, state)
     if found:
         print("Change requests: " + " · ".join(f"{c['id']} {c['status']}" for c in found))
+    return 0
+
+
+def project_slug(root):
+    """The repository as its remote names it (the same on every machine), else the folder name."""
+    try:
+        import relay
+        url = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=root, capture_output=True,
+                             text=True, timeout=10).stdout
+        repo = relay.normalize_repo(url)
+    except Exception:
+        repo = None
+    if repo:
+        return kit_plans.slugify("/".join(repo.split("/")[-2:]))
+    name = os.path.basename(os.path.normpath(root))
+    mark = "" if name.isascii() else "-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:4]
+    return kit_plans.slugify(name) + mark
+
+
+def portfolio_line(root, state):
+    """One line for the owner's list of projects: the repository, the type, the level, the gate and counts.
+    Nothing typed into the state file reaches it."""
+    n, gate = current(state)
+    total = len(state["gates"])
+    if gate:
+        open_items = problems(root, gate)
+        phase = spec_phases().get(gate["id"]) or f"phase {n + 1}"
+        where = f"{gate['id']} {phase} | {done_count(gate, open_items)}/{len(gate['items'])}"
+    else:
+        where = f"closed | {total}/{total}"
+    return (f"- {project_slug(root)} | {state['type'] or '?'} | {state['level'] or '?'} | {where} | "
+            f"{datetime.date.today().isoformat()}")
+
+
+def cmd_portfolio(args, root):
+    state = read_state(root)
+    if not state:
+        print("project: none", file=sys.stderr)
+        return 1
+    print(portfolio_line(root, state))
     return 0
 
 
@@ -574,13 +618,14 @@ def main():
     how.add_argument("--waive", default=None, metavar="REASON")
     cover = sub.add_parser("coverage")
     cover.add_argument("--json", action="store_true")
+    sub.add_parser("portfolio")
     args = parser.parse_args()
     root = kit_config.project_root(args.cwd)
     if not root:
         print("project: not inside a project", file=sys.stderr)
         return 1
     commands = {"init": cmd_init, "status": cmd_status, "check": cmd_check, "gate": cmd_gate,
-                "coverage": cmd_coverage}
+                "coverage": cmd_coverage, "portfolio": cmd_portfolio}
     if args.cmd in commands:
         return commands[args.cmd](args, root)
     parser.print_help()

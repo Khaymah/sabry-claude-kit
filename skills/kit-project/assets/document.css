@@ -1,0 +1,34 @@
+
+body.ltr { direction: ltr; }
+td, th { text-align: start; }
+body.ltr .brand-name, body.ltr .meta { text-align: left; }
+body.ltr ul, body.ltr ol { padding-left: 22px; padding-right: 0; }
+body.ltr h2.section { border-right: 0; border-left: 3.5px solid var(--navy); }
+ol { margin: 0 0 10px; padding-right: 22px; padding-left: 0; }
+li.box { list-style: none; }
+h4.minor { font-size: 10pt; font-weight: 700; margin: 10px 0 6px; break-after: avoid; }
+table.grid { break-inside: auto; }
+code {
+  font-family: "Inter", ui-monospace, Consolas, monospace;
+  font-size: 8.5pt;
+  background: var(--zebra);
+  border-radius: 3px;
+  padding: 1px 4px;
+  unicode-bidi: isolate;
+}
+pre {
+  background: var(--zebra);
+  border-radius: 3px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 8.5pt;
+  line-height: 1.6;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  text-align: left;
+  white-space: pre-wrap;
+  break-inside: avoid;
+}
+hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.note p { margin: 0; }
+.blank { display: inline-block; min-width: 48mm; height: 1.3em; border-bottom: 1px solid var(--ink); vertical-align: bottom; }
+th code { background: rgba(255, 255, 255, 0.18); }

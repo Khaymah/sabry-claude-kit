@@ -421,6 +421,7 @@ def main():
     test_suite("🔁 Relay: حفظ الجلسة في الـ Vault", "test_relay.py")
     test_suite("🗺  خطط المهام الطويلة", "test_kit_plans.py")
     test_suite("🚦 مراحل المشروع والـ Gates", "test_kit_project.py")
+    test_suite("📄 نسخة العميل PDF من مستندات المشروع", "test_project_pdf.py")
     test_suite("🔔 تذكيرات آخر الدور في تنبيه واحد", "test_stop_reminders.py")
     test_suite("⚓ الأساسيات مع كل رسالة + تصحيح اللغة", "test_turn_anchor.py")
     test_suite("📚 الـ playbooks المناسبة مع كل طلب", "test_playbook_route.py")

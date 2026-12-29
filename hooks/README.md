@@ -136,7 +136,7 @@
 | `adapt.py` | يشغّل نفس الـ hooks تحت Codex أو Gemini CLI أو Cursor (قسم 8) |
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
-| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات). بيستخدمه skill `kit-project` و `project-brief.py` |
+| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر المشروع في جدول كل المشاريع). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
 | `kit_profile.py` | CLI الـ profile (قسم 2) |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
 | `kit_reload.py` | `--check` · (بدون) · `--undo` · `--ref` · `--force`: يحدّث فولدر الكيت المتثبّت من GitHub وهو شغّال، بـ backup (الـ skill `/sabry-kit:kit-reload`) |

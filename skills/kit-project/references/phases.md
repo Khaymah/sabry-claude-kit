@@ -28,7 +28,7 @@ Playbooks: `Playbooks/practices/requirements-scoping.md` · `Playbooks/practices
 1. `senior-pm`: the MVP cut and what waits. `business-analyst`: SCOPE lines with acceptance criteria, roles, business rules, the permission matrix. Each line keeps the template's `### SCOPE-NN — …` heading: `coverage` counts those headings. Run them in parallel only when the product question and the requirements question are separate.
 2. Estimate from the written SCOPE lines: tasks of at most two days, three figures each, the total as a range with assumptions and the biggest unknown. An unknown that could move the total by more than 20% becomes a paid discovery first. An estimate or a price the owner already gave or agreed is recorded as it stands, not redone.
    A scope signed before this phase is summarised into SCOPE lines and linked. Whatever you add to it (acceptance criteria, a missing role, a failure case) goes back to the decision maker before the signed box is ticked.
-3. **Client:** the offer through the `quote` skill (`proposal-writer` for the cover email); deal terms follow `rules/deal-economics.md`. The signature, the accepted offer and the deposit are ticked on the owner's word. No build work before them (`Playbooks/practices/project-kickoff.md`).
+3. **Client:** the offer through the `quote` skill (`proposal-writer` for the cover email); deal terms follow `rules/deal-economics.md`. The scope goes to the client as a PDF to sign (`pdf`). The signature, the accepted offer and the deposit are ticked on the owner's word. No build work before them (`Playbooks/practices/project-kickoff.md`).
 4. **Product:** the owner approves the MVP cut; success metrics get target numbers and a way to measure them. The launch needs (billing, legal pages, onboarding, measuring the metrics, support) are SCOPE lines now, or say why nothing is built for them, so the estimate covers them and G6 holds no surprise.
 5. An approval covers what was read: show the acceptance criteria and failure cases you wrote to whoever approves before the approval is recorded.
 
@@ -52,7 +52,7 @@ Playbooks: `Reference/definition-of-done.md` · `Playbooks/practices/definition-
 2. A SCOPE line is done by the definition of done, not by "the code is written": tick its plan items only then. `kit_project.py coverage` lists each line as done, open or untracked, with the tests that name it; report progress as lines done out of lines total, never as a percentage. A line built before the project was adopted gets one ticked plan item with its evidence.
 3. Before the gate: `qa-tester` (critical journeys, one failure path each, the coverage table) ∥ `security-reviewer` (authorization and the pre-launch checklist). `team-review` on the release diff when it is large. A checklist item that only production can prove (the restore, the alerts) is not a finding here: it is a box of G5.
 4. `devops-sre` writes `07-release.md` before anything is deployed: steps, migrations, rollback, post-deploy checks.
-5. **Client:** UAT on staging by the decision maker; the signature is ticked on the owner's word. **Product:** the owner's or beta users' acceptance on staging.
+5. **Client:** UAT on staging by the decision maker; the UAT section goes out as a PDF to sign (`pdf`) and the signature is ticked on the owner's word. **Product:** the owner's or beta users' acceptance on staging.
 
 ## 5 Release — closes with G5 Production
 
@@ -68,7 +68,7 @@ Playbooks: `Playbooks/devops/go-live-cutover.md` · `Playbooks/devops/deploy-zer
 
 **Client project.** Document at Standard and above: `09-handover.md`.
 Playbooks: `Playbooks/practices/client-handover.md` · `Playbooks/practices/maintenance-contracts-sla.md` · `Playbooks/security/secret-rotation-runbook.md`.
-1. The handover record: assets, rotated credentials, removed access, the repository, the restore shown to the client, training, open items, the warranty dates.
+1. The handover record: assets, rotated credentials, removed access, the repository, the restore shown to the client, training, open items, the warranty dates. The client signs its PDF copy (`pdf`).
 2. The final invoice and the deleted client data are ticked on the owner's word.
 3. **The retainer offer is part of the gate:** `proposal-writer` drafts it from `maintenance-contracts-sla.md` (hours, response times, inclusions, exclusions); the owner sends it. The client's answer is recorded either way.
 

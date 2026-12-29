@@ -41,10 +41,10 @@ Acceptance: كل بند SCOPE له حالة في تقرير coverage، وتنب�
 
 ## Phase 4: P4 Portfolio and client documents
 Acceptance: جدول واحد بحالة كل المشاريع، ونسخة PDF للعميل من مستند واحد على الأقل
-- [ ] تصميم قصير في `Plan/` قبل البدء: حالة كل مشروع تتكتب فين في Shared Memory وإمتى (عند كل `gate`)، وإيه اللي مايتكتبش (أسعار · بيانات عميل)
-- [ ] `kit-project status --all`: جدول بالمشروع، النوع، المرحلة، الـ Gate الواقف، وآخر تحديث
-- [ ] PDF للعميل من `02-requirements.md` و UAT sign-off و Handover: قرار renderer (توسيع `skills/quote/render.py` ولا renderer للـ markdown) بـ `architecture-decision`
-- [ ] اختبارات، README، CHANGELOG، نسخة
+- [x] تصميم قصير قبل البدء في `Plan/2026-12-29-project-spine-design.md` (قسم "كل المشاريع ونسخة العميل"): الحالة بتتكتب في `/owner/portfolio.md` بعد `init` وكل قرار `gate`، ومفيش اسم عميل ولا سعر ولا نص بنود
+- [x] جدول كل المشاريع: `kit_project.py portfolio` بيطلّع سطر المشروع، وأمر `portfolio` في الـ skill بيخزّنه في Shared Memory ويعرض الجدول بالأقدم أولاً
+- [x] PDF للعميل: `skills/kit-project/render.py` للـ scope والمتطلبات وقسم الـ UAT ومحضر التسليم. قرار الـ renderer في `Plan/ADR/0001-client-pdf-from-markdown.md`
+- [x] اختبارات (`test_project_pdf.py` · اختبار سطر الـ portfolio)، README، CHANGELOG، جوه نسخة 0.9.0
 
 ## Notes
 Decisions, blockers and anything the next session must know.
@@ -68,3 +68,9 @@ Decisions, blockers and anything the next session must know.
 - **متجرّبش في P3:** الـ hook جوه جلسة Claude Code حقيقية (اتجرّب بنفس الـ payload من الاختبارات بس) · `coverage` على ريبو كبير · الـ skill بعد تعديلات P3 ما اتمشّاش بـ agent.
 - `code-reviewer` على P3 بسياق نضيف: 2 blockers (خطة تالفة أو كبيرة كانت بتخلّي بند يبان `done` · رقم بند من آلاف الخانات كان بيوقّع ملخص الجلسة كله) و 8 إصلاحات، كلهم اتصلّحوا. قاعدة الـ code blocks اتنقلت لـ `kit_plans.open_lines` وبقت مشتركة مع الخطط (block مش مقفول مابيخبّيش اللي بعده)، و `project-brief.py` بقى يحمي نفسه لو سطر المشروع وقع.
 - بنود الـ scope بتتعدّ من عناوين `### SCOPE-NN` بس، فذكر رقم في Out of scope أو في سجل التغييرات مابيعملش بند مطلوب.
+- 2026-12-29 المالك اختار "كمّل P4 على نفس الـ branch". P4 خلصت جوه نسخة 0.9.0: `kit_project.py portfolio` · `skills/kit-project/render.py` · أمرين `portfolio` و `pdf` في الـ skill. `test_kit_project.py` بقى 38 اختبار و `test_project_pdf.py` 11.
+- قرارات P4: (1) جدول المشاريع ملف واحد `/owner/portfolio.md` بيكتبه الـ skill بأدوات Shared Memory، لأن token الـ hooks صلاحيته `lessons:write` بس. (2) الـ slug من الـ git remote عشان يبقى نفس السطر من أي جهاز. (3) renderer صغير فوق Chrome بتاع الـ quote (`Plan/ADR/0001-client-pdf-from-markdown.md`). (4) نسخة التوقيع بـ `--sign`: خانات `TBD` في قسم التوقيع بس بتطلع فاضية، والمستند بيفضل مفتوح لحد التوقيع.
+- `code-reviewer` على P4 بسياق نضيف: blocker واحد (نسخة التوقيع ماكانتش بتطلع) و 6 إصلاحات، كلهم اتصلّحوا. تجربة agent لخطوات `pdf` و `portfolio`: مشيت صح و 8 نقط غموض في النص اتصلّحوا.
+- فحص الـ `TBD` بقى `(?<![A-Za-z])TBD(?![A-Za-z])` بدل `\bTBD\b`: `الـTBD` و `__TBD__` بقوا بيفتحوا المستند. ده بيأثر على الـ Gates كمان، مش الـ PDF بس.
+- **متجرّبش في P4:** الكتابة الفعلية في Shared Memory (الدمج اتجرّب dry run) · الـ PDF على Windows · مسار في اسمه `#` بيفشل برسالة واضحة من Chrome (من دالة الطباعة بتاعة الـ quote).
+- **للمالك:** عناوين المستندات وتسمياتها (`Summary`, `Goal:`) بتفضل إنجليزي في المستند العربي لأن الـ agents بيسيبوها زي القالب. نسخة العميل بتطلع بيها كده. ترجمتها قرار في `next` (P2) مش في الـ renderer.
