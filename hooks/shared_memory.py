@@ -352,27 +352,31 @@ def lessons_module():
     return LESSONS[0]
 
 
-def kit_text(text, limit):
-    """One line of at most `limit` characters for the kit tables. Empty when it reads like a secret, or
-    when the secret scanner cannot run: nothing unread leaves the machine."""
-    line = one_line(re.sub(r"[\x00-\x1f\x7f]", " ", str(text or "")), limit)
+def kit_clean(text):
+    """True when the secret scanner read all of the text and found nothing. False when it found
+    something or could not run: nothing unread leaves the machine."""
     try:
-        return "" if lessons_module().scanner().scan_line(line) else line
+        return lessons_module().leaves_clean(text) is True
     except Exception:
-        return ""
+        return False
+
+
+def kit_text(text, limit):
+    """One line of at most `limit` characters for the kit tables, or "" when kit_clean refuses it. The
+    whole text is scanned before it is cut, so the cut never leaves the first half of a key behind."""
+    line = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", str(text or ""))).strip()
+    return line[:limit] if kit_clean(line) else ""
 
 
 def kit_block(text, max_bytes):
-    """Text of several lines for the kit tables, cut to `max_bytes`. Empty under the same rule as kit_text."""
+    """Text of several lines for the kit tables, cut to `max_bytes`, under the same rule as kit_text."""
     body = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(text or "")).strip()
+    if not kit_clean(body):
+        return ""
     raw, note = body.encode("utf-8", "replace"), "\n\n(cut here: the whole text is in the repository)"
     if len(raw) > max_bytes:
         body = raw[:max_bytes - len(note)].decode("utf-8", "ignore").rsplit("\n", 1)[0] + note
-    try:
-        scan = lessons_module().scanner().scan_line
-        return "" if any(scan(line) for line in body.splitlines()) else body
-    except Exception:
-        return ""
+    return body
 
 
 def lesson_key(path):
@@ -674,6 +678,7 @@ def queue_state(root, session=None):
             kit_night.queue(root, sys.modules[__name__], night)
         else:
             kit_project.queue(root, sys.modules[__name__])
+            kit_night.queue_sent(root, sys.modules[__name__])
     except Exception:
         pass
 

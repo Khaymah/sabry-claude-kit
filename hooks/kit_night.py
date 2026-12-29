@@ -291,36 +291,68 @@ def stamp(when):
     return when.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
-def server_night(order, slug, shared, owner=None):
-    """The night as POST /api/v1/kit/sync takes it, or None for an order with no real date. Every text
-    goes through the secret scanner first; a link that is not a plain https one is left out."""
+def session_file(order):
+    return marker(order) + "-session"
+
+
+def night_session(order, owner=None):
+    """The session that runs the night, remembered past `close`, which removes the marker that names it."""
+    key = owner_of(order) if owner is None else owner
+    try:
+        if SESSION.match(key or ""):
+            os.makedirs(os.path.dirname(session_file(order)), exist_ok=True)
+            with open(session_file(order), "w", encoding="utf-8") as fh:
+                fh.write(key)
+            return key
+        with open(session_file(order), encoding="utf-8") as fh:
+            key = fh.read().strip()
+    except OSError:
+        return None
+    return key if SESSION.match(key) else None
+
+
+def report_text(order, root):
+    """The report as text, "" when there is none. The file arrives with the repository: a link, or a
+    file behind one, is not read."""
+    path = report_path(order)
+    try:
+        if not os.path.isfile(path) or not kit_plans.in_project(path, root) or os.path.getsize(path) > MAX_FILE_BYTES:
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def server_night(order, root, slug, shared, owner=None):
+    """The night as POST /api/v1/kit/sync takes it, or None for an order with no date the server takes.
+    A task whose line reads like a secret keeps its id and state only; a link that is not a plain https
+    one is left out."""
     dated = DATED.match(order["date"])
     try:
         day = datetime.date.fromisoformat(dated.group(1)) if dated else None
     except ValueError:
         day = None
-    if not day or order["status"] not in ("running", "closed"):
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    if not day or day.year < 2020 or day > today + datetime.timedelta(days=1) or order["status"] not in ("running", "closed"):
         return None
-    try:
-        with open(report_path(order), encoding="utf-8", errors="replace") as fh:
-            report = fh.read(MAX_FILE_BYTES)
-    except OSError:
-        report = ""
+    report = report_text(order, root)
     seen, tasks = set(), []
     for task in order["tasks"][:100]:
         if task["id"] in seen:
             continue
         seen.add(task["id"])
-        tasks.append({"TaskId": task["id"], "Title": shared.kit_text(task["title"], 300), "State": TASK_STATES[task["state"]],
-                      "PrUrl": task["pr"] if LINK.match(task["pr"]) and shared.kit_text(task["pr"], 300) else "",
-                      "Reason": shared.kit_text(task["reason"], 300)})
-    until, key = order["until"], owner_of(order) if owner is None else owner
+        clean = shared.kit_clean(task["text"])
+        tasks.append({"TaskId": task["id"], "Title": shared.kit_text(task["title"], 300) if clean else "",
+                      "State": TASK_STATES[task["state"]],
+                      "PrUrl": task["pr"] if clean and len(task["pr"]) <= 300 and LINK.match(task["pr"]) else "",
+                      "Reason": shared.kit_text(task["reason"], 300) if clean else ""})
+    until, key = order["until"], night_session(order, owner)
     near = bool(until) and until.year >= 2020 and until < now() + datetime.timedelta(days=6)
     return {"Project": slug, "Date": day.isoformat(), "ObservedAt": stamp(now()), "Status": order["status"].capitalize(),
             "Until": stamp(until) if near else None, "MaxTasks": min(max(order["max"], 0), 100),
             "Report": shared.kit_block(report, REPORT_BYTES) or (REPORT_KEPT if report.strip() else ""),
-            "RelaySessionKey": key if SESSION.match(key or "") else None,
-            "Tasks": tasks}
+            "RelaySessionKey": key, "Tasks": tasks}
 
 
 def night_key(root, order):
@@ -337,7 +369,7 @@ def queue(root, shared, order=None, owner=None):
         return False
     import kit_project
     slug = kit_project.project_slug(root)
-    item = server_night(order, slug, shared, owner)
+    item = server_night(order, root, slug, shared, owner)
     if not item:
         return False
     core = {k: v for k, v in item.items() if k != "ObservedAt"}
@@ -347,6 +379,16 @@ def queue(root, shared, order=None, owner=None):
     if not shared.kit_known("projects", slug):
         kit_project.queue(root, shared, must=True)
     return shared.kit_queue("nights", night_key(root, order), item, mark)
+
+
+def queue_sent(root, shared):
+    """With no order running: the latest order this machine sent, once more when it changed since (closed
+    by hand, or its report filled in), so the server does not keep a night as it was at its last turn."""
+    root = main_root(root)
+    if not enabled(root):
+        return False
+    order = next((o for o in orders(root)[:3] if shared.kit_known("nights", night_key(root, o))), None)
+    return bool(order) and queue(root, shared, order)
 
 
 def send(root, order, owner=None, mine=None):

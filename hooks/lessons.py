@@ -686,13 +686,25 @@ def secret_hits(text):
         return []
 
 
-def clear_to_send(lesson):
-    """True when the secret scanner read the lesson and found nothing, False when it found something,
-    None when it could not run: a lesson nobody scanned does not leave the machine."""
+def leaves_clean(text):
+    """True when the secret scanner read every line of the text and found nothing, False when it found
+    something, None when it could not run. The tags that excuse a line in a commit excuse nothing here:
+    they sit in files that arrive with a repository."""
     try:
-        return not scanner().scan_line(" ".join(str(lesson.get(k, "")) for k in FIELDS))
+        scan = scanner()
+        for line in str(text).splitlines() or [""]:
+            for tag in scan.ALLOW_INLINE:
+                line = line.replace(tag, " ")
+            if scan.scan_line(line):
+                return False
+        return True
     except Exception:
         return None
+
+
+def clear_to_send(lesson):
+    """leaves_clean for a lesson: one nobody scanned does not leave the machine."""
+    return leaves_clean(" ".join(str(lesson.get(k, "")) for k in FIELDS))
 
 
 def server_item(lesson, repo):
