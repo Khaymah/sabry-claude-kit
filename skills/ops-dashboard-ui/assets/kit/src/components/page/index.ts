@@ -12,3 +12,5 @@ export { MetricGrid, type MetricGridProps } from './MetricGrid';
 export { metricCols } from './metric-cols';
 export { KpiTile, type KpiTileProps } from './KpiTile';
 export { PageHeader } from './PageHeader';
+export { MultiChips } from './MultiChips';
+export { FilePick } from './FilePick';

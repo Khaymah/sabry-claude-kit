@@ -1,11 +1,11 @@
 ---
 name: ops-dashboard-ui
-description: "The house dashboard, as working code: builds a new admin dashboard, or converts one that is already running, so it looks and moves exactly like the reference (graphite + gold, dark by default, Arabic RTL + English). Ships the sidebar that folds to icons, top bar, smart table (search, sort, grouping, column order and hiding with motion, Excel, bulk actions, server or browser data), cards instead of tables on phones, stacked side sheets, personal settings (11 accents, font, density, motion, live preview), 26 fixed motions, and scripts that audit every screen, measure the motion and generate the handoff document. React 19 + Tailwind v4 + base-ui. Use when starting, converting, extending or reviewing a dashboard, admin panel, back-office or internal tool, or when the owner says \"ops dashboard\", \"داشبورد\", \"لوحة تحكم\", \"نفس نظام الداشبورد\", \"زي الديمو\", \"حوّل الداشبورد دي\", \"the dashboard design system\"."
+description: "The house dashboard, as working code: builds a new admin dashboard, or converts one that is already running, so it looks and moves exactly like the reference (graphite + gold, dark by default, Arabic RTL + English). Ships the sidebar that folds to icons, top bar, smart table (search, sort, grouping, column order and hiding with motion, Excel, bulk actions, server or browser data), cards instead of tables on phones, stacked side sheets, personal settings (11 accents, font, density, motion, live preview), 26 fixed motions, ten ready modules (work list with several filters and every kind of sheet, calendar, performance, org chart, sign-in and roles, import/export, rules, trash, live presence and edit locks, help), one command that creates the complete example, and scripts that audit every screen, measure the motion and generate the handoff document. React 19 + Tailwind v4 + base-ui. Use when starting, converting, extending or reviewing a dashboard, admin panel, back-office or internal tool, or when the owner says \"ops dashboard\", \"داشبورد\", \"لوحة تحكم\", \"نفس نظام الداشبورد\", \"زي الديمو\", \"حوّل الداشبورد دي\", \"the dashboard design system\"."
 ---
 
 # Ops Dashboard UI
 
-The result must look and move like the reference, not be inspired by it. So this skill is **code to copy, not a description to follow**: `assets/kit/` is a complete Vite app that passes `tsc -b`, `eslint`, its tests and `vite build`, and is clean under `scripts/audit-ui.mjs`. Pictures of it are in `assets/reference/`.
+The result must look and move like the reference, not be inspired by it. So this skill is **code to copy, not a description to follow**: `assets/kit/` is a complete Vite app that passes `tsc -b`, `eslint`, its tests and `vite build`, and is clean under `scripts/audit-ui.mjs`. `assets/modules/` holds the rest of the reference as ten parts that install with one command. Pictures are in `assets/reference/`.
 
 **Three rules above all others**
 1. **Copy the files.** Never rewrite a kit component from memory or from its description. Need something it lacks → add a prop to it.
@@ -22,10 +22,17 @@ The result must look and move like the reference, not be inspired by it. So this
 
 ## New
 
-1. `cp -r "<skill>/assets/kit" <target>` → `npm install`. Rename `package.json` name and `index.html` title.
-2. `src/app/nav.ts`: brand, sections, routes. `App.tsx`: the real user, log out, badges, permission `guard`. `main.tsx`: call `loadPreferences(<user id>)` once the user is known.
+1. Create it, then `npm install`:
+
+   ```bash
+   node "<skill>/scripts/create.mjs" <target> --all            # the complete example: every page, sheet, filter and setting
+   node "<skill>/scripts/create.mjs" <target> requests access  # or only the modules the project needs
+   ```
+
+   The owner wants "the same as the demo" → `--all`, then remove what the project does not need. Unsure which modules → ask, with the table in `references/modules.md`. Change the title in `index.html`.
+2. `src/app/nav.ts`: brand, sections, routes. `src/app/directory.ts`: the real people and the signed-in user.
 3. **Colour:** keep the house palette. The project has a brand colour → change only the `--p10-*` slots and `--aurora` in `src/index.css`, then run `scripts/ratio.mjs` and the contrast rules in `references/tokens.md`.
-4. **Pages:** copy `pages/records/` for every list and `pages/overview/` for the home. Swap `mockApi.ts` for the real API and keep the shapes: a list returns `{ rows, total, counts, stats, groups }`, a bulk call returns `{ ok, failed }`.
+4. **Pages:** a new page is a new folder in `src/modules/`, copied from the nearest one (`requests` for a list with filters and sheets, `pages/records` for a list the server sorts and pages, `pages/overview` for the home). Swap `mockApi.ts` for the real API and keep the shapes: a list returns `{ rows, total, counts, stats, groups }`, a bulk call returns `{ ok, failed }`.
 5. **Every page has its actions.** A page that shows data also lets the user add, edit and remove it, unless the owner says it is read-only. No page of numbers nobody can enter.
 6. **Words** through `t()` in `en.json` and `ar.json`. Arabic is simple Modern Standard Arabic, never dialect, with plural forms (`_zero/_one/_two/_few/_many/_other`) for every count.
 
@@ -47,18 +54,21 @@ node "<skill>/scripts/handoff.mjs" . --lang ar --name "<project>" --out HANDOFF.
 | Path | Read it when |
 |---|---|
 | `assets/kit/` | always: this is what you copy |
+| `assets/modules/` | the rest of the reference, installed by `add-module.mjs` |
 | `assets/reference/*.png` | comparing a page |
 | `references/kit-map.md` | before writing any component, to find the one that exists |
 | `references/patterns.md` | building a list, a home or a sheet |
+| `references/modules.md` | choosing or wiring a module, connecting it to the API |
 | `references/adopt.md` | converting a running dashboard |
 | `references/motion.md` | anything moves |
 | `references/mobile.md` | any page (phones are half the work) |
 | `references/quality.md` | before saying a page is done |
 | `references/handoff.md` | delivering, or moving a prototype into production |
 | `references/tokens.md`, `references/components.md` | exact values, or porting to another stack |
+| `scripts/create.mjs` · `add-module.mjs` | starting, and adding a part later |
 | `scripts/audit-ui.mjs` · `motion.mjs` · `handoff.mjs` · `ratio.mjs` | the Finish steps; `ratio` only after a palette change |
 
-Not in the kit yet: import/export wizard, live presence and edit locks, sign-in screens and roles, org chart, rules and help pages, trash. When a project needs one, build it from kit parts and say it is new.
+Not in the kit: chat inside a record, money and commission screens. Build them from kit parts and say they are new.
 
 ## What makes it look right
 

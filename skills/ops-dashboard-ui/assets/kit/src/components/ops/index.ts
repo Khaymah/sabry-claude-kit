@@ -8,3 +8,8 @@ export { Timeline, type TimelineItem } from './Timeline';
 export { StatusHelp, type StateSet, type StateInfo, type StatusHelpProps } from './StatusHelp';
 export { Avatar } from './Avatar';
 export { Bars, CountUp, type BarRow } from './Bars';
+export { Block } from './Block';
+export { Countdown } from './Countdown';
+export { InlineSelect } from './InlineSelect';
+export { StepDots, StepRail } from './Steps';
+export { PersonLink } from './PersonLink';

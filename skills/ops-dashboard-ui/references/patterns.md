@@ -43,6 +43,8 @@ Sheets               → detail / edit / create open on the side, never a new pa
 ConfirmActionModal   → destructive or irreversible actions
 ```
 
+- **Two levels of chips share one row.** Choosing “Online” opens its channels beside it, after a thin divider, never on a new line: `StatusChips` with `sub`. The row scrolls when it is full.
+- **Many filters** live in one `MoreFilters` panel: selects two by two, `MultiChips` for “any of these”, from/to pairs side by side. Every active one is a pill under the toolbar. Copy `modules/requests/FilterPanel.tsx` and its tested `filters.ts`.
 - **Fill height:** wrap the table in `<TableRegion>`; `.fill-scope` + `.table-region` make the table container flex to the bottom of the viewport with its own scroll and a sticky header. On a phone the page scrolls and the rows are cards.
 - **Filters in the URL** (`useUrlFilters`) so a view is shareable and Back works; pass them as `resetKey` so the table returns to page 1. Search, sort, grouping and page size belong to the table.
 - **Server-driven lists:** what `remote.onQuery` gives you plus the URL filters is the query key; `placeholderData: keepPreviousData` keeps the old rows, blurred, while the next page loads. The server sorts by the group first, then by the column, and returns the size of each group.
@@ -78,6 +80,9 @@ Split row     → grid lg:[2fr_1fr]: latest records list | Bars by owner, same h
 - Opening a related record from inside a sheet stacks a new sheet; Back returns.
 - Forms: `Field` + `FIELD_CLASS`; validate on submit, inline `role="alert"` messages; save button shows the spinner and the sheet becomes non-dismissible while pending; toast on success, then invalidate the list and the record queries.
 - Unsaved changes → a confirm dialog before closing.
+
+- **Opening a sheet from anywhere:** `openSheet(kind, id, title)` (`app/sheets.ts`), with the kinds listed in the module's `index.ts`. `LayerSheet` adds the trail of open layers, full screen and the edit lock. Previous/next in the header uses `swapSheet`, so the sheet stays and its content changes.
+- The six shapes to copy, all in `modules/requests`: record file (`RequestSheet`), long form (`RequestFormSheet`), short decision (`VisitSheet`), choose a person (`AssignSheet`), lines with a total (`QuoteSheet`), one text (`CommentSheet`). An editor with a preview tab and a kept draft: `modules/rules/RuleSheet`.
 
 ## The four states, everywhere
 

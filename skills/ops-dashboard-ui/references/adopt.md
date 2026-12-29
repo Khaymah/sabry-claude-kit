@@ -28,10 +28,11 @@ Show the owner the count and anything that looks unused. Nothing is dropped with
 
 ## 3. Bring the kit in beside the old interface
 
-1. Copy `src/components`, `lib`, `hooks`, `preferences`, `context`, `index.css`, `vite-env.d.ts` and the locale keys. Install the missing packages from the kit's `package.json`.
+1. Copy `src/app`, `src/components`, `lib`, `hooks`, `preferences`, `context`, `index.css`, `vite-env.d.ts` and the locale keys. Install the missing packages from the kit's `package.json`.
 2. Name clashes (CSS variables, classes, component names): old and new styles must not load on the same page. Give the new shell its own layout route and stylesheet.
 3. The project toggles `.dark`? The kit is dark by default and uses `.light`. Set both from one function until the old pages are gone.
-4. Point `lib/userStorage.ts` at the project's settings API if it has one.
+4. Add the modules that match pages the project has: `node "<skill>/scripts/add-module.mjs" <project> <id>…`. They bring the look; the project's own data, rules and permissions replace the sample in their one data file (`references/modules.md`).
+5. Point `lib/userStorage.ts` at the project's settings API if it has one.
 
 ## 4. Page by page
 

@@ -16,11 +16,11 @@ export interface StatusChipsProps<T extends string> {
   label: string;
   className?: string;
   loading?: boolean;
+  sub?: { chips: Array<StatusChip<string>>; value: string; onChange: (next: string) => void; label: string } | null;
 }
 
-export function StatusChips<T extends string>({ chips, value, onChange, label, className, loading = false }: StatusChipsProps<T>) {
+function Chips<T extends string>({ chips, value, onChange, label, loading }: Omit<StatusChipsProps<T>, 'className' | 'sub'>) {
   return (
-    <ScrollRow className={className} watch={chips.length}>
     <div role="group" aria-label={label} className="flex flex-nowrap items-center gap-1">
       {chips.map((chip) => (
         <FilterChip key={chip.value} className="shrink-0 whitespace-nowrap px-2.5" active={chip.value === value} onClick={() => onChange(chip.value)}>
@@ -35,6 +35,19 @@ export function StatusChips<T extends string>({ chips, value, onChange, label, c
         </FilterChip>
       ))}
     </div>
+  );
+}
+
+export function StatusChips<T extends string>({ className, sub, ...main }: StatusChipsProps<T>) {
+  return (
+    <ScrollRow className={className} watch={main.chips.length + (sub?.chips.length ?? 0)}>
+      {sub ? (
+        <div className="flex flex-nowrap items-center gap-2">
+          <Chips {...main} />
+          <span aria-hidden className="h-5 w-px shrink-0 bg-input" />
+          <div key={main.value} className="tab-enter"><Chips {...sub} /></div>
+        </div>
+      ) : <Chips {...main} />}
     </ScrollRow>
   );
 }

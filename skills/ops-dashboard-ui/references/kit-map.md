@@ -13,6 +13,22 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `SmoothRouter` | `BrowserRouter` with the page crossfade. |
 | `src/app/nav.ts` | Brand, nav, route meta and route skeletons. |
 
+| `TopPanel({ label, trigger, children(close) })` | A button in the top bar that opens a small panel (bell, who is here). |
+
+## App plumbing — `app`
+
+| File | Use |
+|---|---|
+| `module.ts`, `modules.ts` | What a module is, and the list of installed ones (written by `add-module.mjs`). See `modules.md`. |
+| `sheets.ts` | `openSheet(kind, id, title)`, `closeSheet(key)`, `swapSheet(key, id, title)`, `closeAllSheets()`, `useSheets()`. |
+| `LayerSheet`, `SheetFooter` | A `Sheet` driven by `openSheet`: trail, full screen, edit lock; Cancel and Save. |
+| `sheetView(() => import(…))` | A sheet that loads while the browser is idle. |
+| `directory.ts` | People and the signed-in person: `useMe`, `useDirectory`, `personOf`, `nameOf`, `patchPerson`, `addPerson`. `PersonSheets.tsx` has their file and form. |
+| `access.ts` | `useAccess() → { can, sees }`, `can(perm)`. |
+| `badges.ts` | `setBadge(pageId, n)`: the counter beside a menu item. |
+| `trash.ts` | `moveToTrash(kind, things) → undo`, `whenRestored(kind, fn)`. |
+| `datasets.ts` | How a list joins import and export. |
+
 ## Smart table — `components/smart`
 
 `SmartTable<T>` is every list. It draws a table on desktop and cards on a phone, and remembers order, hidden columns, sort, grouping and page size per user under `id`.
@@ -44,7 +60,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `KpiTile({ label, value, change?, hint?, tone?, to?, loading? })` | A metric on the overview, optionally a link to its filtered list. |
 | `MetricGrid({ count, kind?: 'tile' \| 'card', label?, className? })`, `metricCols(count, kind)` | Grid for KPI tiles or chart cards whose columns follow the item count, so no stretched tiles and no half-empty last row. |
 | `StatCard`, `EmptyState`, `SearchField`, `FilterChip`, `FilterPopover` | See `components.md`. |
-| `Field({ label, hint? })`, `ChoiceChips`, `FIELD_CLASS`, `TEXTAREA_CLASS` | All forms. Native `input/select/textarea` get `FIELD_CLASS`. |
+| `Field({ label, hint? })`, `ChoiceChips`, `MultiChips` (choose several), `FilePick`, `FIELD_CLASS`, `TEXTAREA_CLASS` | All forms. Native `input/select/textarea` get `FIELD_CLASS`. |
 
 ## Filters — `components/filters`
 
@@ -65,7 +81,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 ## Ops pieces — `components/ops`
 
-`KpiStrip({ items: { label, value?, tone? }[], label, loading? })`, `StatusChips` (single-select chips with counts), `StatusBadge({ tone })` with `StatusTone = success | warning | danger | info | gray | brand` (map each domain status to one tone in a `status.ts`), `StatusHelp({ of: StateSet[], current? })` (what each status means and what to do next), `Bars({ rows })`, `CountUp({ value, format? })`, `Avatar`, `DetailRows`/`DetailRow`, `Timeline({ items })`, `PhoneLinks({ phone })`, `Toolbar` + `ROW_ACTION`.
+`KpiStrip({ items: { label, value?, tone? }[], label, loading? })`, `StatusChips({ chips, value, onChange, label, sub? })` (single-select chips with counts; `sub` puts a second level beside the first, on the same row), `StatusBadge({ tone })` with `StatusTone = success | warning | danger | info | gray | brand` (map each domain status to one tone in a `status.ts`), `StatusHelp({ of: StateSet[], current? })` (what each status means and what to do next), `Bars({ rows })`, `CountUp({ value, format? })`, `Avatar`, `DetailRows`/`DetailRow`, `Timeline({ items })`, `PhoneLinks({ phone })`, `PersonLink({ id, empty })`, `Block({ title, aside })` (a section inside a sheet), `Countdown({ to })`, `StepRail` (wizard steps), `StepDots` (where a record is), `InlineSelect` (edit a cell in place), `Toolbar` + `ROW_ACTION`.
 
 ## Sheets — `components/sheet`
 
@@ -86,6 +102,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 - `usePhone`, `useFocusRescue` (layout), `useEdgeScroll` (scrollable tabs), `useUnsavedChangesGuard` (editors).
 - Motion: `motionOff`, `crossFade`, `useCountUp` (`lib/motion.ts`), `useListSlide`, `useColumnSlide` (`lib/flip.ts`), `revealTheme`, `originOf` (`lib/themeReveal.ts`). See `motion.md`.
 - Files: `downloadTable(title, head, rows, format?)`, `toXlsx`, `toCsv` (cells that look like formulas are neutralised).
+- Data: `createStore(initial, { name, local }?)` (`lib/store.ts`; a named store is what `live` shares), `newId`, `submit(fn)`, `useNow(step)`, `parseNumber`, `cleanPhone`, `ago`, `formatTime`, `formatNumber`.
 - `cn`, `intlLocale()` (`ar-EG-u-nu-latn` / `en-GB`), `formatDate`, `formatCompact`, `useDebouncedValue`, `useUrlFilters`.
 - `i18n/index.ts`: en + ar, detection, `<html lang dir>` sync. `SUPPORTED_LANGUAGES`, `isRtl`.
 - `components/shared` also has `ScrollRow` (one row that scrolls, with drag and edge fade) and `Truncate`.

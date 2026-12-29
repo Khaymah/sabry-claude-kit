@@ -3,3 +3,4 @@ export { Sidebar, type SidebarProps, type NavItemDef, type NavSectionDef, type S
 export { TopBar, TOP_ICON, type TopBarProps } from './TopBar';
 export { ShellFooter, RailFooter, type ShellFooterProps } from './ShellFooter';
 export { SmoothRouter } from './SmoothRouter';
+export { TopPanel, type TopPanelProps } from './TopPanel';

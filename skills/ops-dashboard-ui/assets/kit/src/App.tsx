@@ -1,10 +1,17 @@
-import { lazy, useState } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Toaster } from 'sonner';
-import { BRAND, NAV_SECTIONS, ROUTE_SKELETONS, resolveRouteMeta } from '@/app/nav';
+import { SheetHost } from '@/app/SheetHost';
+import { useAccess } from '@/app/access';
+import { useBadges } from '@/app/badges';
+import { useMe } from '@/app/directory';
+import { MODULES } from '@/app/modules';
+import { BRAND, NAV_SECTIONS, ROUTE_SKELETONS, pageIdOf, resolveRouteMeta } from '@/app/nav';
+import { signOut } from '@/app/session';
 import { DashboardLayout, RailFooter, ShellFooter, TopBar, type ShellUser } from '@/components/layout';
+import { EmptyState } from '@/components/page';
 import { GlobalTooltip } from '@/components/shared/GlobalTooltip';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { useTheme } from '@/context/useTheme';
@@ -22,13 +29,31 @@ function ThemedToaster() {
   return <Toaster theme={mode} dir={dir} position={phone ? 'top-center' : dir === 'rtl' ? 'bottom-right' : 'bottom-left'} richColors style={{ zIndex: 99999 }} />;
 }
 
-function Shell() {
+const PAGES = MODULES.flatMap((m) => m.pages ?? []);
+const BARS = MODULES.flatMap((m) => (m.TopBar ? [m.TopBar] : []));
+const OVERLAYS = MODULES.flatMap((m) => (m.Overlay ? [m.Overlay] : []));
+const ACCOUNTS = MODULES.flatMap((m) => (m.Account ? [m.Account] : []));
+const GATES = MODULES.flatMap((m) => (m.Gate ? [m.Gate] : []));
+
+function Guarded({ page }: { page: ReactNode }) {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const { sees } = useAccess();
+  return sees(pageIdOf(pathname)) ? page : <EmptyState title={t('app.noAccess')} description={t('app.noAccessHint')} className="my-auto" />;
+}
+
+function Shell() {
   const prefs = usePreferences();
+  const person = useMe();
+  const phone = usePhone();
+  const badges = useBadges();
+  const { sees } = useAccess();
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState(false);
-  const user: ShellUser = { name: t('app.user'), role: t('app.userRole') };
-  const actions = { user, onSettings: () => setSettings(true), onLogout: () => undefined };
+  const user: ShellUser = { name: person.name, role: person.title };
+  const actions = { user, onSettings: () => setSettings(true), onLogout: () => signOut() };
+  const sections = NAV_SECTIONS.map((s) => ({ ...s, items: s.items.filter((item) => sees(item.id)) })).filter((s) => s.items.length);
+  const bars = BARS.map((Bar, i) => <Suspense key={i} fallback={null}><Bar /></Suspense>);
   return (
     <Routes>
       <Route
@@ -36,7 +61,8 @@ function Shell() {
           <DashboardLayout
             sidebar={{
               brand: BRAND,
-              sections: NAV_SECTIONS,
+              sections,
+              badges,
               user: null,
               onLogout: actions.onLogout,
               foldable: prefs.menu === 'fold',
@@ -45,13 +71,22 @@ function Shell() {
             }}
             resolveMeta={resolveRouteMeta}
             skeletons={ROUTE_SKELETONS}
-            desktopBar={<TopBar user={user} onUser={actions.onSettings} onRefresh={() => void queryClient.invalidateQueries()} />}
-            guard={(page) => <>{page}<SettingsSheet open={settings} onClose={() => setSettings(false)} /></>}
+            topBarEnd={phone ? bars : null}
+            desktopBar={<TopBar user={user} onUser={actions.onSettings} onRefresh={() => void queryClient.invalidateQueries()}>{phone ? null : bars}</TopBar>}
+            guard={(page) => (
+              <>
+                <Guarded page={page} />
+                {OVERLAYS.map((Overlay, i) => <Suspense key={i} fallback={null}><Overlay /></Suspense>)}
+                <SheetHost />
+                <SettingsSheet open={settings} onClose={() => setSettings(false)} account={ACCOUNTS.length ? ACCOUNTS.map((Account, i) => <Suspense key={i} fallback={null}><Account /></Suspense>) : undefined} />
+              </>
+            )}
           />
         }
       >
         <Route index element={<OverviewPage />} />
         <Route path="records" element={<RecordsPage />} />
+        {PAGES.map(({ id, path, Component }) => <Route key={id} path={path.slice(1)} element={<Component />} />)}
         <Route path="*" element={<OverviewPage />} />
       </Route>
     </Routes>
@@ -61,7 +96,7 @@ function Shell() {
 export default function App() {
   return (
     <ThemeProvider>
-      <Shell />
+      {GATES.reduce((inside, Gate) => <Gate>{inside}</Gate>, <Shell />)}
       <GlobalTooltip />
       <ThemedToaster />
     </ThemeProvider>
