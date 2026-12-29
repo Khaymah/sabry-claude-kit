@@ -17,8 +17,9 @@ Server URL and token come from the shared-memory login (shared_memory.py login);
 owner profile) is enough: the kit's mcp_tool hook calls relay_claim on the Shared_Memory connector at every prompt,
 and relay.py trades that claim for an upload token that writes to this one session only. With no recipients the server encrypts what it stores with its own vault key; with
 recipients the device encrypts with age and only the owner's identity file can read it. Transcript and artifacts are
-scanned and known secret shapes redacted first; snapshot files are not scanned, they are kept out by name (.env, keys,
-.relayignore).
+scanned and known secret shapes redacted first. Snapshot files are kept out by name (.env, keys, .relayignore); when
+the server can read the snapshot, the lines the session adds are scanned too, and so is every line of the readable
+diff that goes with the file list.
 """
 import argparse
 import base64
@@ -34,6 +35,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -79,10 +81,22 @@ SCAN_MAX_BYTES = 8 * 1024 * 1024
 SCAN_GROUP_BYTES = 16 * 1024 * 1024
 SCAN_MAX_COMMITS = 200
 SCAN_CACHE = 20000
+SCAN_SLOW_SECONDS = 3.0
+SCAN_MARGIN = 4000
+LINE_CHARS = 1000
+LINE_STEP = 500
+HELD_PATHS = 500
 SCAN_UNFINISHED = "skipped: still reading the unpushed commits; the next capture goes on"
 MANIFEST_FILES = 2000
 MANIFEST_BYTES = 400 * 1024
 PATH_BYTES = 1024
+PATCH_BYTES = 2 * 1024 * 1024
+PATCH_FILE_BYTES = 256 * 1024
+PATCH_LINE_BYTES = 2000
+PATCH_SECONDS = 4.0
+PATCH_CACHE = 5000
+PATCH_MARK = b"\ndiff --git "
+QUOTED_PATH = re.compile(rb'["\\\x00-\x1f\x7f]')
 TITLE_CHARS, SUMMARY_CHARS, NOTE_CHARS = 120, 300, 200
 PROMPT_BYTES = 2 * 1024 * 1024
 BLOB_MODES = ("100644", "100755", "120000")
@@ -117,6 +131,7 @@ SECRET_PATTERNS = [
     ("npm", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
+KNOWN_SHAPES = tuple(pattern for kind, pattern in SECRET_PATTERNS if kind != "private_key")
 BEARER = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{20,})")
 URL_PASSWORD = re.compile(r"\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|https?|ftp)://"
                           r"[^:/\s\"'@\\]+:)([^@\s\"'\\]{3,})(@)")
@@ -484,33 +499,79 @@ def scanner():
         return None
 
 
-def blob_hit(scan, new, olds):
-    """"" when no line the blob adds reads like a secret, else "secret:<rule>". A binary blob is not read,
-    as in the commit scan. The tags that excuse a line in a commit excuse nothing here."""
+def blob_hit(scan, new, olds, deadline=None):
+    """"" when no line the blob adds reads like a secret, else "secret:<rule>", or None when the time ran
+    out. A binary blob is not read, as in the commit scan. The tags that excuse a line in a commit excuse
+    nothing here."""
     if b"\0" in new[:8000]:
         return ""
     seen = set()
     for old in olds:
         seen.update(old.split(b"\n"))
     for raw in new.split(b"\n"):
-        if raw in seen:
-            continue
-        line = raw.decode("utf-8", "replace")
-        for tag in scan.ALLOW_INLINE:
-            line = line.replace(tag, " ")
-        hits = scan.scan_line(line)
-        if hits:
-            return "secret:" + str(hits[0][0])
+        found = "" if raw in seen else line_hit(scan, raw, deadline)
+        if found != "":
+            return found
     return ""
 
 
-def judge(top, entries, cache, scan, deadline):
+def line_hit(scan, raw, deadline=None):
+    """"secret:<rule>" when the line reads like a secret to the commit scanner or holds a known token
+    shape, "" when not, None when the time ran out. A long line is read in overlapping pieces: the
+    scanner's patterns slow down with the square of the length, and one piece costs a bounded time."""
+    line = raw.decode("utf-8", "replace")
+    for tag in scan.ALLOW_INLINE:
+        line = line.replace(tag, " ")
+    at = 0
+    while True:
+        if deadline is not None and time.time() >= deadline:
+            return None
+        piece = line[at:at + LINE_CHARS]
+        hits = scan.scan_line(piece)
+        if hits:
+            return "secret:" + str(hits[0][0])
+        if any(pattern.search(piece) for pattern in KNOWN_SHAPES):
+            return "secret:token"
+        at += LINE_STEP
+        if at + LINE_CHARS - LINE_STEP >= len(line):
+            return ""
+
+
+def moved_from(top, env, tree, entries):
+    """For each added path that git reads as a file moved in the snapshot's index, the entry of the path
+    it left: the lines it carried over are not new, and its old place must not vanish while it is held."""
+    by_path = {entry["path"]: entry for entry in entries}
+    states = {entry_status(entry) for entry in entries}
+    if not {"Added", "Deleted"} <= states:
+        return {}
+    code, out, _ = git_bytes(["diff-index", "--cached", "-M", "-l400", "--diff-filter=R", "--name-status", "-z", tree],
+                             top, env=env, timeout=30)
+    tokens, found = out.split(b"\0") if code == 0 else [], {}
+    for at in range(0, len(tokens) - 2, 3):
+        old, new = (by_path.get(token.decode("utf-8", "surrogateescape")) for token in tokens[at + 1:at + 3])
+        if tokens[at].startswith(b"R") and old and new and entry_status(old) == "Deleted" and entry_status(new) == "Added":
+            found[new["path"]] = old
+    return found
+
+
+def judged_key(entry, moved):
+    source = (moved or {}).get(entry["path"])
+    return pair_key(entry) if source is None else source["old"][0][1] + ">" + pair_key(entry)
+
+
+def judge(top, entries, cache, scan, deadline, moved=None):
     """Reads the blobs these changes add and records a verdict for each in cache: "" clean, "secret:<rule>",
-    or "large" for text too big to read. A change it had no time for stays out of the cache."""
-    todo = [e for e in entries if e["mode"] in BLOB_MODES and pair_key(e) not in cache]
+    or "large" for text too big or too slow to read. A change it had no time for stays out of the cache.
+    A moved file is read against what it was at its old path."""
+    moved = moved or {}
+    before = lambda e: e["old"] + (moved[e["path"]]["old"] if e["path"] in moved else [])
+    for entry in entries:
+        if entry["path"] in moved and moved[entry["path"]]["old"][0][1] == entry["sha"]:
+            cache[judged_key(entry, moved)] = ""
+    todo = [e for e in entries if e["mode"] in BLOB_MODES and judged_key(e, moved) not in cache]
     if not todo or scan is None:
         return
-    wanted = {e["sha"] for e in todo} | {sha for e in todo for mode, sha in e["old"] if mode in BLOB_MODES}
+    wanted = {e["sha"] for e in todo} | {sha for e in todo for mode, sha in before(e) if mode in BLOB_MODES}
     sizes = blob_sizes(top, sorted(wanted))
     groups, group, total = [], [], 0
     for entry in todo:
@@ -518,9 +579,9 @@ def judge(top, entries, cache, scan, deadline):
         if size is None:
             continue
         if size > SCAN_MAX_BYTES:
-            cache[pair_key(entry)] = "" if blob_starts_binary(top, entry["sha"]) else "large"
+            cache[judged_key(entry, moved)] = "" if blob_starts_binary(top, entry["sha"]) else "large"
             continue
-        olds = [sha for mode, sha in entry["old"] if mode in BLOB_MODES and sizes.get(sha, SCAN_MAX_BYTES + 1) <= SCAN_MAX_BYTES]
+        olds = [sha for mode, sha in before(entry) if mode in BLOB_MODES and sizes.get(sha, SCAN_MAX_BYTES + 1) <= SCAN_MAX_BYTES]
         need = size + sum(sizes[sha] for sha in olds)
         if group and total + need > SCAN_GROUP_BYTES:
             groups.append(group)
@@ -537,16 +598,38 @@ def judge(top, entries, cache, scan, deadline):
             if time.time() >= deadline:
                 return
             new = blobs.get(entry["sha"])
-            if new is not None:
-                cache[pair_key(entry)] = blob_hit(scan, new, [blobs.get(sha, b"") for sha in olds])
+            if new is None:
+                continue
+            started = time.time()
+            found = blob_hit(scan, new, [blobs.get(sha, b"") for sha in olds], deadline)
+            if found is None:
+                if time.time() - started >= SCAN_SLOW_SECONDS:
+                    cache[judged_key(entry, moved)] = "large"
+                return
+            cache[judged_key(entry, moved)] = found
 
 
-def verdict(entry, cache):
-    return cache.get(pair_key(entry)) if entry["mode"] in BLOB_MODES else ""
+def verdict(entry, cache, moved=None):
+    return cache.get(judged_key(entry, moved)) if entry["mode"] in BLOB_MODES else ""
+
+
+def storable(text):
+    """The text with whatever JSON in UTF-8 cannot carry replaced: half of a surrogate pair, or the
+    bytes of a file name that is not UTF-8."""
+    return str(text).encode("utf-8", "replace").decode("utf-8")
 
 
 def note_line(text, fallback):
-    return sm.kit_text(text, NOTE_CHARS).strip() or fallback
+    return sm.kit_text(storable(text), NOTE_CHARS).strip() or fallback
+
+
+def message_hit(top, sha, scan, deadline):
+    code, raw, _ = git_bytes(["log", "-1", "--format=%B", sha], top, timeout=30)
+    for line in raw.split(b"\n") if code == 0 else []:
+        found = line_hit(scan, line, deadline)
+        if found != "":
+            return found
+    return ""
 
 
 def judge_commits(top, state, head, cache, scan, deadline):
@@ -584,9 +667,14 @@ def judge_commits(top, state, head, cache, scan, deadline):
             if any(found is None for _, found in verdicts):
                 return SCAN_UNFINISHED, commits
             bad = next(((entry, found) for entry, found in verdicts if found), None)
-            known[sha] = f"{bad[1]}\t{bad[0]['path']}" if bad else ""
+            said = "" if bad else message_hit(top, sha, scan, deadline)
+            if said is None:
+                return SCAN_UNFINISHED, commits
+            known[sha] = f"{bad[1]}\t{bad[0]['path']}" if bad else "message\t" if said else ""
         if known[sha]:
             why, _, path = known[sha].partition("\t")
+            if why == "message":
+                return f"skipped: the message of unpushed commit {sha[:8]} has a line that reads like a secret; amend it or push it", commits
             what = "a file too large to read" if why == "large" else "a line that reads like a secret"
             plain = f"skipped: unpushed commit {sha[:8]} adds {what}; push it or amend it"
             return note_line(f"skipped: unpushed commit {sha[:8]} adds {what} in {path}; push it or amend it", plain), commits
@@ -604,13 +692,14 @@ def read_changes(key, state, top, env, head, against, seconds):
     cache = {name: dict(saved.get(name)) if isinstance(saved.get(name), dict) else {} for name in ("blobs", "commits")}
     scan, deadline = scanner(), time.time() + seconds
     entries = index_changes(top, env, against, [])
-    judge(top, entries, cache["blobs"], scan, deadline)
+    moved = moved_from(top, env, against, entries)
+    judge(top, entries, cache["blobs"], scan, deadline, moved)
     held = []
     for entry in entries:
-        found = verdict(entry, cache["blobs"])
+        found = verdict(entry, cache["blobs"], moved)
         if found != "":
             held.append((entry, "Secret" if str(found).startswith("secret:") else "Unscanned"))
-    keep_at_head(top, env, [entry for entry, _ in held])
+    keep_at_head(top, env, [entry for entry, _ in held] + [moved[entry["path"]] for entry, _ in held if entry["path"] in moved])
     blocked, commits = judge_commits(top, state, head, cache, scan, deadline)
     live = set(commits)
     cache = {"blobs": last_entries(cache["blobs"], SCAN_CACHE),
@@ -686,7 +775,7 @@ def manifest(top, base, tree, held, named, skipped):
     order = {"Secret": 0, "Unscanned": 0, "Size": 0, None: 1, "Name": 2}
     picked, used, more = [], 0, 0
     for row in sorted(rows.values(), key=lambda r: (order[r.get("Excluded")], r["Path"])):
-        size = len(json.dumps({k: v for k, v in row.items() if k != "sha"}, ensure_ascii=False).encode("utf-8", "replace")) + 24
+        size = len(json.dumps({k: v for k, v in row.items() if k != "sha"}, ensure_ascii=False).encode("utf-8", "replace")) + 72
         if len(picked) >= MANIFEST_FILES or used + size > MANIFEST_BYTES or not listable(row["Path"]):
             more += 1
             continue
@@ -702,16 +791,151 @@ def manifest(top, base, tree, held, named, skipped):
     return {"More": more, "Files": files}
 
 
-def queue_files(key, state, body, snapshot_seq):
-    """Queues the file list when it differs from the last one queued, and keeps a copy for relay.py list."""
+def patch_hit(scan, part, deadline):
+    """Why one file's diff must not leave as readable text, "" when it may, None when the time ran out.
+    Both scanners read every line, the context and the removed ones too: the commit they come from was
+    never read here. A diff with a very long line is generated text nobody reads, and it stays."""
+    if b"\0" in part:
+        return "held"
+    for raw in part.split(b"\n"):
+        if len(raw) > PATCH_LINE_BYTES:
+            return "held"
+        body = raw[1:] if raw[:1] in (b"+", b"-", b" ") else raw
+        found = line_hit(scan, body, deadline)
+        if found is None:
+            return None
+        if found or redact(body.decode("utf-8", "replace"))[1]:
+            return "held"
+    return ""
+
+
+def diff_parts(stream):
+    """Cuts git's patch output into one part a "diff --git" header as it arrives, holding no more than
+    PATCH_FILE_BYTES of a part. Yields (bytes, whole)."""
+    keep, pending, part, whole = len(PATCH_MARK) - 1, b"", bytearray(), True
+
+    def push(data):
+        nonlocal whole
+        room = PATCH_FILE_BYTES - len(part)
+        whole = whole and len(data) <= room
+        part.extend(data[:max(room, 0)])
+
+    while True:
+        chunk = stream.read(65536)
+        data, start = pending + chunk, 0
+        while True:
+            at = data.find(PATCH_MARK, start)
+            if at < 0:
+                break
+            push(data[start:at + 1])
+            yield bytes(part), whole
+            part, whole, start = bytearray(), True, at + 1
+        tail = data[start:]
+        if not chunk:
+            push(tail)
+            if part:
+                yield bytes(part), whole
+            return
+        push(tail[:-keep] if len(tail) > keep else b"")
+        pending = tail[-keep:] if len(tail) > keep else tail
+
+
+def patch_header(path):
+    raw = path.encode("utf-8", "surrogateescape")
+    return None if QUOTED_PATH.search(raw) else b"diff --git a/" + raw + b" b/" + raw
+
+
+def build_patch(key, top, base, tree, rows, seconds):
+    """The readable diff of the listed files that were not kept out: git's own patch, one part a file, and
+    where each part sits in it, as (bytes, {path: (start, end)}) or None. A part goes only when
+    patch_hit passes it; a binary file, a large one and a change of type get none."""
+    wanted = {row["Path"] for row in rows if not row.get("Excluded") and row.get("Added") is not None}
+    scan = scanner()
+    if not wanted or scan is None:
+        return None
+    code, out, _ = git_bytes(["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", base, tree], top, timeout=30)
+    entries = raw_entries(out)[0] if code == 0 else []
+    headers = [patch_header(entry["path"]) for entry in entries]
+    saved = sm.read_json(side_file(key, "patches.json"), {})
+    cache = dict(saved) if isinstance(saved, dict) else {}
+    deadline = time.time() + seconds
+    proc = subprocess.Popen(["git", "-c", "core.fsmonitor=", "-c", "gc.auto=0", "-c", "core.quotepath=off", "diff-tree", "-r",
+                             "-p", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", base, tree],
+                            cwd=top, env={**os.environ, **GIT_ENV}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    timer = threading.Timer(max(seconds, 0.05), proc.kill)
+    timer.daemon = True
+    timer.start()
+    kept, places, total, at, lost = [], {}, 0, 0, False
+    try:
+        for part, whole in diff_parts(proc.stdout):
+            line = part.split(b"\n", 1)[0]
+            if at and headers[at - 1] is not None and line == headers[at - 1]:
+                if entries[at - 1]["path"] in places:
+                    total = places.pop(entries[at - 1]["path"])[0]
+                    kept.pop()
+                continue
+            if at >= len(entries) or headers[at] not in (None, line):
+                lost = True
+                break
+            entry, at = entries[at], at + 1
+            modes = [entry["mode"]] + [mode for mode, _ in entry["old"]]
+            if (entry["path"] not in wanted or not whole or total + len(part) > PATCH_BYTES
+                    or any(mode not in BLOB_MODES + ("000000",) for mode in modes)
+                    or b"\nBinary files " in part or b"\nGIT binary patch" in part):
+                continue
+            pair = pair_key(entry)
+            if pair not in cache:
+                found = patch_hit(scan, part, deadline)
+                if found is None:
+                    break
+                cache[pair] = found
+            if cache[pair]:
+                continue
+            places[entry["path"]] = (total, total + len(part))
+            kept.append(part)
+            total += len(part)
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    try:
+        sm.write_private(side_file(key, "patches.json"), json.dumps(last_entries(cache, PATCH_CACHE)))
+    except OSError:
+        pass
+    if lost or (proc.returncode == 0 and at != len(entries)) or not kept:
+        return None
+    return b"".join(kept), places
+
+
+def may_accept(key, what):
+    """False only once the server has answered and does not take it."""
+    found = sm.read_json(side_file(key, "registered.json"), {}).get("accepts")
+    return not isinstance(found, list) or what in found
+
+
+def queue_files(key, state, body, snapshot_seq, patch=None):
+    """Queues the file list when it differs from the last one queued, with the readable diff before it
+    when that changed too, and keeps a copy for relay.py list. The server drops the diff a list does not
+    name, so after a list without one the same diff goes again."""
     body = dict(body, SnapshotSeq=snapshot_seq)
+    blob, sha = None, None
+    if patch:
+        blob, places = patch
+        sha = hashlib.sha256(blob).hexdigest()
+        body["PatchSha256"] = sha
+        body["Files"] = [dict(row, PatchStart=places[row["Path"]][0], PatchEnd=places[row["Path"]][1])
+                         if row["Path"] in places else row for row in body["Files"]]
     print_ = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8", "replace")).hexdigest()
     if state.get("files_print") == print_:
         return 0
+    if blob is not None and state.get("patch_sha") != sha:
+        queue_blob(key, state, "Patch", blob, {"GitBase": body.get("Base"), "PlainSha256": sha}, None, {"patch_sha": sha})
     body = dict(body, Seq=next_seq(state, "Files"))
     sm.write_private(side_file(key, "files.json"), json.dumps(dict(body, At=now_iso()), ensure_ascii=False))
     stem = reserve_stem(key, state)
-    commit_item(key, state, stem, {"type": "files", "body": body}, None, {"files_print": print_})
+    commit_item(key, state, stem, {"type": "files", "body": body}, None, {"files_print": print_, "patch_sha": sha or ""})
     return 1
 
 
@@ -788,7 +1012,7 @@ def side_file(key, name):
 
 
 def save_state(key, state):
-    sm.write_private(os.path.join(session_dir(key), "state.json"), json.dumps(state, ensure_ascii=False))
+    sm.write_private(os.path.join(session_dir(key), "state.json"), json.dumps(state))
 
 
 def next_seq(state, kind):
@@ -916,6 +1140,19 @@ def large_untracked(top):
     return big
 
 
+def add_held_again(top, env, state):
+    """A file the last capture held leaves the snapshot's index, and git add -A never brings back one
+    that an ignore rule covers. The ones the checkout's own index still tracks are added back by name."""
+    held = {path.encode("utf-8", "surrogateescape") for path in state.get("held_paths") or [] if isinstance(path, str)}
+    if not held:
+        return
+    code, out, _ = git_bytes(["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], top, timeout=30)
+    back = sorted(path for path in set(out.split(b"\0")) & held if code == 0 and os.path.lexists(os.path.join(os.fsencode(top), path)))
+    if back:
+        git_bytes(["add", "-f", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], top,
+                  env={**env, "GIT_LITERAL_PATHSPECS": "1"}, data=b"\0".join(back) + b"\0", timeout=30)
+
+
 def capture_snapshot(key, state, cwd, recips, event=None):
     code, top, _ = git(["rev-parse", "--show-toplevel"], cwd)
     if code != 0 or not top:
@@ -925,11 +1162,14 @@ def capture_snapshot(key, state, cwd, recips, event=None):
     if not os.path.exists(index):
         _, real_index, _ = git(["rev-parse", "--path-format=absolute", "--git-path", "index"], top)
         if real_index and os.path.exists(real_index):
-            shutil.copyfile(real_index, index)
+            # IMPORTANT: copy2 keeps the index's own time. Git re-reads a file whose saved time is not
+            # older than its index, and a newer time on the copy would hide a same-size edit for good.
+            shutil.copy2(real_index, index)
     env = {"GIT_INDEX_FILE": index}
     skipped = large_untracked(top)
     state["skipped_files"] = skipped[:50]
     globs = ignore_globs(top)
+    add_held_again(top, env, state)
     code, _, err = git(["add", "-A", "--ignore-errors", "--", "."] + exclude_pathspecs(globs, skipped), top, env=env,
                        timeout=30)
     if code not in (0, 1):
@@ -940,29 +1180,42 @@ def capture_snapshot(key, state, cwd, recips, event=None):
     keep_at_head(top, env, index_changes(top, env, against, named))
     held, blocked = ([], None) if recips else read_changes(key, state, top, env, head, against,
                                                           SCAN_SECONDS.get(event, SCAN_DEFAULT_SECONDS))
+    state["held_paths"] = [entry["path"] for entry, _ in held][:HELD_PATHS]
     code, tree, err = git(["write-tree"], top, env=env)
     if code != 0:
         raise RuntimeError("git write-tree failed: " + err[:200])
-    if tree == state.get("last_tree") and head == state.get("last_head") and blocked == state.get("blocked"):
+    by_name = [] if recips else named_changes(top, include_pathspecs(globs, []))
+    kept = hashlib.sha256(json.dumps([sorted([entry["path"], why] for entry, why in held), sorted(by_name),
+                                      sorted(skipped)]).encode("ascii")).hexdigest()
+    same = tree == state.get("last_tree") and head == state.get("last_head") and blocked == state.get("blocked")
+    if same and (recips or kept == state.get("kept_print")):
         return 0
-    state["blocked"] = blocked
+    state["blocked"], state["kept_print"] = blocked, kept
     _, branch, _ = git(["rev-parse", "--abbrev-ref", "HEAD"], top)
     _, remote, _ = git(["config", "--get", "remote.origin.url"], top)
     place = {"last_tree": tree, "last_head": head, "cwd": top, "repo": normalize_repo(remote),
              "branch": branch if branch and branch != "HEAD" else None}
-    seq, failed = None, None
+    seq, failed = state.get("listed_snapshot") if same else None, None
     if blocked:
         state.update(place)
-    else:
+    elif not same:
         seq, failed = bundle_snapshot(key, state, top, env, tree, head, recips, place)
-    state["snapshot_note"] = blocked or (note_line(failed, "skipped: the snapshot is too large") if failed else "")
+    if not same:
+        state["snapshot_note"] = blocked or (note_line(failed, "skipped: the snapshot is too large") if failed else "")
+    state["listed_snapshot"] = seq
     if not recips:
         base = pushed_base(top, head)
-        listed = manifest(top, base or against, tree, held, named_changes(top, include_pathspecs(globs, [])), skipped)
-        queue_files(key, state, dict(listed, Base=base), seq)
+        listed = manifest(top, base or against, tree, held, by_name, skipped)
+        patch = None
+        if not blocked and may_accept(key, "Patch"):
+            try:
+                patch = build_patch(key, top, base or against, tree, listed["Files"], PATCH_SECONDS)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                patch = None
+        queue_files(key, state, dict(listed, Base=base), seq, patch)
     if failed:
         raise ValueError(failed)
-    return 1 if seq else 0
+    return 1 if seq and not same else 0
 
 
 def bundle_snapshot(key, state, top, env, tree, head, recips, place):
@@ -1059,7 +1312,7 @@ def capture_artifacts(key, state, payload, recips):
         body = json.dumps({"event": payload.get("hook_event_name"), "at": now_iso(),
                            "error": error_type(payload), "last_assistant_message": last},
                           ensure_ascii=False)
-        body = redact(body)[0].encode("utf-8")
+        body = redact(body)[0].encode("utf-8", "replace")
         digest = hashlib.sha256(last.encode("utf-8", "replace")).hexdigest()
         if state["artifact_prints"].get("last-message") != digest:
             prints = dict(state["artifact_prints"], **{"last-message": digest})
@@ -1099,7 +1352,9 @@ def first_prompt(path):
 
 
 def one_line(text, limit):
-    return sm.kit_text(redact(str(text))[0], limit).strip()
+    """One line for the server's list with what reads like a secret masked. Only the start is read, a
+    margin past the cut, so a long paste costs a bounded scan and the cut never leaves half a key."""
+    return sm.kit_text(redact(storable(str(text)[:limit + SCAN_MARGIN]))[0], limit).strip()
 
 
 def project_slug(top):
@@ -1287,7 +1542,7 @@ def register(url, token, key, timeout):
     if sm.read_json(path, {}).get("want") == want:
         return None
     for body in (want, plain):
-        code, raw, _ = request(url, token, "POST", "/api/v1/relay/sessions", json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        code, raw, _ = request(url, token, "POST", "/api/v1/relay/sessions", json.dumps(body, ensure_ascii=False).encode("utf-8", "replace"),
                                {"Content-Type": "application/json"}, timeout)
         if code != 400:
             break
@@ -1348,7 +1603,7 @@ def renumber(key, stem, item, floor=0):
             sm.write_private(stem + ".json", json.dumps(item))
         return True
     except TimeoutError:
-        return False
+        return None
 
 
 def send_item(url, token, key, stem, item, left):
@@ -1396,11 +1651,13 @@ def send_session(url, token, key, deadline):
             if item.get("type") not in ("blob", "checkpoint", "files"):
                 drop(stem, "unknown item")
                 continue
-            if item["type"] == "files" and "Files" not in accepted(key):
-                try:
-                    os.remove(stem + ".json")
-                except OSError:
-                    pass
+            extra = "Files" if item["type"] == "files" else "Patch" if item.get("kind") == "Patch" else None
+            if extra and extra not in accepted(key):
+                for ext in (".age", ".json"):
+                    try:
+                        os.remove(stem + ext)
+                    except OSError:
+                        pass
                 continue
             if item["type"] == "blob" and not os.path.exists(stem + ".age"):
                 drop(stem, "missing ciphertext")
@@ -1408,7 +1665,10 @@ def send_session(url, token, key, deadline):
             code, raw, _ = send_item(url, token, key, stem, item, left)
             newer = stale_seq(raw) if code == 200 and item["type"] == "files" else None
             if newer is not None:
-                if not renumber(key, stem, item, newer):
+                moved = renumber(key, stem, item, newer)
+                if moved is None:
+                    return sent, None
+                if not moved:
                     drop(stem, f"the server holds file list {newer}, newer than this one")
                 progress = True
                 break
@@ -1427,7 +1687,10 @@ def send_session(url, token, key, deadline):
             elif code == 409 and b"owned_by_other_token" in raw:
                 return sent, "another token writes to this session; restore it under a new session instead"
             elif code == 409 and b"seq_taken" in raw:
-                if not renumber(key, stem, item):
+                moved = renumber(key, stem, item)
+                if moved is None:
+                    return sent, None
+                if not moved:
                     drop(stem, f"HTTP 409 {error_of(raw)}")
                 progress = True
                 break
@@ -1606,7 +1869,7 @@ def print_local(key, state):
     where = [plain(state.get(name)) for name in ("repo", "branch", "cwd") if state.get(name)]
     print(f"    where:    {' · '.join(where) or 'no repository'}")
     print(f"    captured: {plain(state.get('captured_at')) or 'unknown'}")
-    names = ("Transcript", "Snapshot", "Files", "Artifact", "Checkpoint")
+    names = ("Transcript", "Snapshot", "Files", "Patch", "Artifact", "Checkpoint")
     print("    sent:     " + (" · ".join(f"{name.lower()} {int(sent[name])}" for name in names if sent.get(name)) or "nothing yet")
           + f" · waiting {waiting(key, 'outbox')} · failed {waiting(key, 'failed')}")
     if rows or files.get("More"):

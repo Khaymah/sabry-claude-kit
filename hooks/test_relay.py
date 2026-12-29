@@ -1,6 +1,7 @@
 """Unit tests for relay.py in a throwaway HOME, with no server. The end-to-end run against a real server is
 kit/relay_e2e.py."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -495,10 +497,11 @@ class Visibility(Concurrency):
         self.assertEqual(body["Base"], base)
         self.assertEqual(body["SnapshotSeq"], 1)
         self.assertEqual(body["More"], 0)
-        self.assertEqual(rows["a.txt"], {"Path": "a.txt", "Status": "Modified", "Added": 2, "Removed": 0, "Bytes": 6})
+        bare = lambda row: {k: v for k, v in row.items() if not k.startswith("Patch")}
+        self.assertEqual(bare(rows["a.txt"]), {"Path": "a.txt", "Status": "Modified", "Added": 2, "Removed": 0, "Bytes": 6})
         self.assertEqual(rows["src/new.py"]["Status"], "Added")
         self.assertEqual(rows["unpushed.txt"]["Status"], "Added")
-        self.assertEqual(rows["old.txt"], {"Path": "old.txt", "Status": "Deleted", "Added": 0, "Removed": 1})
+        self.assertEqual(bare(rows["old.txt"]), {"Path": "old.txt", "Status": "Deleted", "Added": 0, "Removed": 1})
         self.assertEqual(rows[".env"], {"Path": ".env", "Status": "Added", "Excluded": "Name"})
         self.assertEqual(rows["keys.py"], {"Path": "keys.py", "Status": "Added", "Excluded": "Secret"})
         self.assertIn("ملف.md", rows)
@@ -846,6 +849,466 @@ class Visibility(Concurrency):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "local")
         self.assertEqual(relay.pushed_base(self.repo, self.git("rev-parse", "HEAD")), base)
+
+    def push(self):
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.git("fetch", "-q", "origin")
+
+    def test_an_edit_of_the_same_size_right_after_a_commit_is_in_the_first_snapshot(self):
+        self.plain()
+        self.pushed_repo()
+        for turn in range(20):
+            name = f"n{turn}.txt"
+            self.write(name, "41\n")
+            first = os.stat(os.path.join(self.repo, name))
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", name)
+            self.write(name, "42\n")
+            second = os.stat(os.path.join(self.repo, name))
+            index = os.stat(os.path.join(self.repo, ".git", "index"))
+            if int(first.st_mtime) == int(second.st_mtime) == int(index.st_mtime) and int(first.st_ctime) == int(second.st_ctime):
+                break
+        else:
+            self.skipTest("never wrote twice inside one second")
+        self.push()
+        time.sleep(1.1)
+        self.stop()
+        self.assertEqual(self.rows()[name]["Status"], "Modified")
+        self.assertEqual(self.tree(name), "42")
+
+    def test_a_long_awkward_line_costs_a_bounded_time_and_is_held_once(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("min.js", "x" + "-x" * 30000 + "\n")
+        self.write("ok.txt", "fine\n")
+        started = time.time()
+        with mock.patch.object(relay, "SCAN_DEFAULT_SECONDS", 0.6), mock.patch.object(relay, "SCAN_SLOW_SECONDS", 0.3):
+            self.stop()
+        self.assertLess(time.time() - started, 5.0)
+        self.assertEqual(self.rows()["min.js"].get("Excluded"), "Unscanned")
+        self.assertNotIn("min.js", self.tree())
+        cached = relay.sm.read_json(relay.side_file(self.key, "scanned.json"), {})["blobs"]
+        self.assertIn("large", cached.values())
+        self.write("ok.txt", "fine\nmore\n")
+        started = time.time()
+        self.stop()
+        self.assertLess(time.time() - started, 2.0)
+        self.assertEqual(self.rows()["min.js"].get("Excluded"), "Unscanned")
+        self.assertNotIn("Excluded", self.rows()["ok.txt"])
+        self.assertIn("ok.txt", self.tree())
+
+    def test_a_long_line_is_read_in_pieces_and_a_key_deep_in_it_is_still_found(self):
+        scan = relay.scanner()
+        plain = ("const a = fetch(url, {headers: {x: y}}); " * 5000).encode()
+        started = time.time()
+        self.assertEqual(relay.line_hit(scan, plain), "")
+        self.assertLess(time.time() - started, 3.0)
+        for at in (0, 499, 500, 777, 30000, len(plain)):
+            self.assertTrue(relay.line_hit(scan, plain[:at] + self.leak().strip().encode() + plain[at:]).startswith("secret:"), at)
+        self.assertIsNone(relay.line_hit(scan, plain, time.time() - 1))
+        self.assertIsNone(relay.blob_hit(scan, plain + b"\n", [], time.time() - 1))
+        self.assertEqual(relay.blob_hit(scan, b"\n".join([b"a = 1"] * 50), [], time.time() + 5), "")
+
+    def test_a_token_shape_the_commit_scanner_does_not_know_holds_the_file(self):
+        self.plain()
+        self.pushed_repo()
+        for name, value in (("hook.py", "whsec_" + "a1B2" * 8), ("kit.py", "smk_" + "a1B2" * 11),
+                            ("age.txt", "AGE-SECRET-KEY-1" + "Q" * 58)):
+            self.write(name, f"value {value}\n")
+        self.write("ok.py", "DATABASE_HOST=localhost\n")
+        self.stop()
+        rows = self.rows()
+        for name in ("hook.py", "kit.py", "age.txt"):
+            self.assertEqual(rows[name].get("Excluded"), "Secret", name)
+        self.assertNotIn("Excluded", rows["ok.py"])
+        self.assertEqual([name for name in self.tree() if name in ("hook.py", "kit.py", "age.txt")], [])
+
+    def test_a_file_name_that_is_not_utf8_and_half_a_character_do_not_break_the_capture(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            odd = os.path.join(os.fsencode(self.repo), b"caf\xe9.py")
+            try:
+                with open(odd, "w") as fh:
+                    fh.write(self.leak())
+            except OSError:
+                self.skipTest("this file system refuses the name")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", "odd name")
+            transcript = os.path.join(self.root, "t.jsonl")
+            with open(transcript, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": "Add the cart \ud83d page"}}) + "\n")
+            self.stop(transcript_path=transcript, last_assistant_message="done \ud83d ok")
+            state = self.state()
+            self.assertIn("unpushed commit", state["snapshot_note"])
+            for name in ("title", "summary", "snapshot_note"):
+                state[name].encode("utf-8")
+            self.assertEqual(state["summary"], "done ? ok")
+            self.assertEqual(self.snapshots(), [])
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertFalse(relay.sm.read_json(relay.status_path(), {}).get("last_error"))
+        finally:
+            server.close()
+
+    def test_what_is_kept_out_after_the_snapshot_is_listed_without_a_new_snapshot(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("b.txt", "x\n")
+        self.stop()
+        self.assertEqual((len(self.snapshots()), len(self.lists())), (1, 1))
+        self.write("s.py", self.leak())
+        self.write(".env", "A=1\n")
+        self.stop()
+        self.assertEqual((len(self.snapshots()), len(self.lists())), (1, 2))
+        rows = self.rows()
+        self.assertEqual(rows["s.py"].get("Excluded"), "Secret")
+        self.assertEqual(rows[".env"].get("Excluded"), "Name")
+        self.assertEqual(self.lists()[-1]["SnapshotSeq"], 1)
+        self.assertNotIn("s.py", self.tree())
+        self.stop()
+        self.assertEqual((len(self.snapshots()), len(self.lists())), (1, 2))
+        os.remove(os.path.join(self.repo, "s.py"))
+        self.stop()
+        self.assertEqual((len(self.snapshots()), len(self.lists())), (1, 3))
+        self.assertNotIn("s.py", self.rows())
+
+    def moved_repo(self):
+        self.pushed_repo()
+        self.write("c.py", self.leak() + "".join(f"line_{n} = {n}\n" for n in range(12)))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        self.push()
+        os.rename(os.path.join(self.repo, "c.py"), os.path.join(self.repo, "d.py"))
+
+    def test_a_moved_file_keeps_the_lines_it_carried_and_does_not_vanish(self):
+        self.plain()
+        self.moved_repo()
+        self.stop()
+        self.assertNotIn("Excluded", self.rows()["d.py"])
+        self.assertEqual(self.rows()["c.py"]["Status"], "Deleted")
+        self.assertIn("d.py", self.tree())
+        self.assertNotIn("c.py", self.tree())
+        self.write("d.py", "more = 1\n", mode="a")
+        self.stop()
+        self.assertNotIn("Excluded", self.rows()["d.py"])
+        self.assertIn("more = 1", self.tree("d.py"))
+
+    def test_a_moved_file_with_a_new_key_is_held_and_its_old_place_stays(self):
+        self.plain()
+        self.moved_repo()
+        self.write("d.py", 'OTHER = "ghp_' + "z9Y8" * 9 + '"\n', mode="a")
+        self.stop()
+        rows = self.rows()
+        self.assertEqual(rows["d.py"].get("Excluded"), "Secret")
+        self.assertNotIn("c.py", rows)
+        self.assertNotIn("d.py", self.tree())
+        self.assertIn("line_3 = 3", self.tree("c.py"))
+
+    def test_a_held_file_that_only_a_forced_add_tracks_comes_back_once_it_is_clean(self):
+        self.plain()
+        self.pushed_repo()
+        self.write(".gitignore", "gen.py\nlater.py\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "ignore")
+        self.push()
+        self.write("gen.py", self.leak())
+        self.git("add", "-f", "gen.py")
+        self.write("other.py", self.leak("OTHER"))
+        self.stop()
+        self.assertEqual(self.rows()["gen.py"].get("Excluded"), "Secret")
+        self.assertNotIn("gen.py", self.tree())
+        self.write("gen.py", "clean = 1\n")
+        self.write("other.py", "clean = 2\n")
+        os.rename(os.path.join(self.repo, "other.py"), os.path.join(self.repo, "later.py"))
+        self.stop()
+        self.assertNotIn("Excluded", self.rows()["gen.py"])
+        self.assertEqual(self.tree("gen.py"), "clean = 1")
+        self.assertNotIn("later.py", self.tree())
+        self.assertNotIn("later.py", self.rows())
+
+    def test_a_key_in_the_message_of_an_unpushed_commit_holds_the_snapshot(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("z.txt", "z\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "deploy with AKIA" + "ABCDEFGHIJKLMNOP")
+        self.stop()
+        self.assertEqual(self.snapshots(), [])
+        self.assertIn("the message of unpushed commit", self.state()["snapshot_note"])
+        self.assertIn("z.txt", self.rows())
+        self.git("commit", "-q", "--amend", "-m", "deploy")
+        self.stop()
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertEqual(self.state()["snapshot_note"], "")
+
+    def test_a_list_that_cannot_be_renumbered_right_now_stays_queued(self):
+        server = FakeServer(accepts=["Files"], stale=[7])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            with mock.patch.object(relay, "STOP_LOCK_WAIT", 0.1), \
+                    relay.Lock(os.path.join(relay.session_dir(self.key), "capture.lock"), 1.0):
+                result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertEqual(len(self.lists()), 1)
+            self.assertFalse(os.path.isdir(os.path.join(relay.session_dir(self.key), "failed")))
+            relay.send_all(10.0, first=self.key)
+            self.assertEqual(self.items(self.key), [])
+        finally:
+            server.close()
+
+    def patches(self):
+        return [item for item in self.items(self.key) if item.get("kind") == "Patch"]
+
+    def patch(self):
+        folder, found = os.path.join(relay.session_dir(self.key), "outbox"), None
+        for name in sorted(n for n in os.listdir(folder) if n.endswith(".json")):
+            with open(os.path.join(folder, name)) as fh:
+                if json.load(fh).get("kind") != "Patch":
+                    continue
+            with open(os.path.join(folder, name[:-5] + ".age"), "rb") as fh:
+                found = fh.read()
+        return found
+
+    def part(self, path):
+        row = self.rows()[path]
+        return self.patch()[row["PatchStart"]:row["PatchEnd"]].decode("utf-8")
+
+    def test_each_changed_file_gets_its_own_diff_and_the_whole_applies_on_the_base(self):
+        self.plain()
+        base = self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.write("src/new file.py", "print(1)\n")
+        self.write("ملف.md", "سطر\n")
+        self.write("logo.bin", b"\x00\x01" * 100, mode="wb")
+        self.write("keys.py", self.leak())
+        os.remove(os.path.join(self.repo, "old.txt"))
+        self.stop()
+        body, rows, blob = self.lists()[-1], self.rows(), self.patch()
+        self.assertEqual(body["PatchSha256"], hashlib.sha256(blob).hexdigest())
+        self.assertEqual(self.patches()[0]["meta"]["GitBase"], base)
+        self.assertTrue(self.part("a.txt").startswith("diff --git a/a.txt b/a.txt\n"))
+        self.assertIn("\n+b\n", self.part("a.txt"))
+        self.assertNotIn("print(1)", self.part("a.txt"))
+        self.assertIn("+print(1)", self.part("src/new file.py"))
+        self.assertIn("+سطر", self.part("ملف.md"))
+        self.assertIn("deleted file mode", self.part("old.txt"))
+        for name in ("logo.bin", "keys.py"):
+            self.assertNotIn("PatchStart", rows[name])
+        self.assertNotIn(self.secret.encode(), blob)
+        kinds = [item.get("kind") or item["type"] for item in self.items(self.key)]
+        self.assertLess(kinds.index("Patch"), kinds.index("files"))
+        check, whole = os.path.join(self.root, "check"), os.path.join(self.root, "all.patch")
+        self.git("clone", "-q", self.repo, check, cwd=self.root)
+        self.git("checkout", "-q", base, cwd=check)
+        with open(whole, "wb") as fh:
+            fh.write(blob)
+        self.git("apply", whole, cwd=check)
+        with open(os.path.join(check, "a.txt")) as fh:
+            self.assertEqual(fh.read(), "a\nb\n")
+        self.assertFalse(os.path.exists(os.path.join(check, "old.txt")))
+        self.assertTrue(os.path.exists(os.path.join(check, "src", "new file.py")))
+        self.assertFalse(os.path.exists(os.path.join(check, "keys.py")))
+
+    def test_a_committed_line_beside_the_change_holds_the_diff_back_but_not_the_file(self):
+        self.plain()
+        self.make_repo()
+        self.write("fixture.py", self.leak() + 'NAME = "x"\n')
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "fixture")
+        remote = os.path.join(self.root, "remote.git")
+        self.git("init", "-q", "--bare", remote, cwd=self.root)
+        self.git("remote", "add", "origin", remote)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.write("fixture.py", self.leak() + 'NAME = "y"\n')
+        self.write("ok.txt", "fine\n")
+        self.stop()
+        rows = self.rows()
+        self.assertNotIn("Excluded", rows["fixture.py"])
+        self.assertNotIn("PatchStart", rows["fixture.py"])
+        self.assertIn("+fine", self.part("ok.txt"))
+        self.assertNotIn(self.secret.encode(), self.patch())
+        self.assertIn('NAME = "y"', self.tree("fixture.py"))
+
+    def test_the_same_diff_is_not_queued_twice_when_only_the_list_changes(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        self.assertEqual(len(self.patches()), 1)
+        self.write("logo.bin", b"\x00\x01" * 100, mode="wb")
+        self.stop()
+        self.assertEqual(len(self.lists()), 2)
+        self.assertEqual(len(self.patches()), 1)
+        self.assertEqual(self.lists()[0]["PatchSha256"], self.lists()[1]["PatchSha256"])
+        self.write("a.txt", "a\nb\nc\n")
+        self.stop()
+        self.assertEqual(len(self.patches()), 2)
+        self.assertEqual([item["seq"] for item in self.patches()], [1, 2])
+
+    def test_the_same_diff_goes_again_after_a_list_that_went_without_one(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        first = self.lists()[-1]["PatchSha256"]
+        self.assertEqual(len(self.patches()), 1)
+        self.write("k.py", self.leak())
+        self.git("add", "k.py")
+        self.git("commit", "-q", "-m", "k")
+        self.stop()
+        self.assertNotIn("PatchSha256", self.lists()[-1])
+        self.assertEqual(len(self.patches()), 1)
+        self.push()
+        self.stop()
+        self.assertEqual(self.lists()[-1]["PatchSha256"], first)
+        self.assertEqual([item["seq"] for item in self.patches()], [1, 2])
+
+    def test_a_held_snapshot_sends_no_diff(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("keys.py", self.leak())
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "oops")
+        self.write("ok.txt", "fine\n")
+        self.stop()
+        self.assertEqual(self.patches(), [])
+        self.assertNotIn("PatchSha256", self.lists()[-1])
+        self.assertIn("ok.txt", self.rows())
+
+    def test_device_encryption_sends_no_diff(self):
+        self.configure()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        self.assertEqual(self.patches(), [])
+
+    def test_a_change_of_type_gets_no_diff_and_the_files_after_it_keep_theirs(self):
+        self.plain()
+        self.pushed_repo()
+        os.remove(os.path.join(self.repo, "old.txt"))
+        os.symlink("a.txt", os.path.join(self.repo, "old.txt"))
+        self.write("a.txt", "a\nb\n")
+        self.write('we"ird.txt', "w\n")
+        self.write("z.txt", "z\n")
+        self.stop()
+        rows = self.rows()
+        self.assertNotIn("PatchStart", rows["old.txt"])
+        self.assertIn("\n+b\n", self.part("a.txt"))
+        self.assertIn("\n+w\n", self.part('we"ird.txt'))
+        self.assertTrue(self.part("z.txt").startswith("diff --git a/z.txt b/z.txt\n"))
+        self.assertIn("\n+z\n", self.part("z.txt"))
+
+    def test_a_large_diff_and_what_is_over_the_total_get_none(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.write("big.txt", "line\n" * 200)
+        self.write("c.txt", "c\n")
+        self.write("d.txt", "d\n")
+        with mock.patch.object(relay, "PATCH_FILE_BYTES", 400), mock.patch.object(relay, "PATCH_BYTES", 250):
+            self.stop()
+        rows = self.rows()
+        self.assertIn("PatchStart", rows["a.txt"])
+        self.assertNotIn("PatchStart", rows["big.txt"])
+        self.assertIn("PatchStart", rows["c.txt"])
+        self.assertNotIn("PatchStart", rows["d.txt"])
+        self.assertLessEqual(len(self.patch()), 250)
+        self.assertIn("big.txt", self.tree())
+
+    def test_out_of_time_sends_the_list_without_a_diff_and_the_next_change_brings_it(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        with mock.patch.object(relay, "PATCH_SECONDS", -1.0):
+            self.stop()
+        self.assertEqual(self.patches(), [])
+        self.assertNotIn("PatchSha256", self.lists()[-1])
+        self.assertEqual(self.rows()["a.txt"]["Status"], "Modified")
+        self.write("a.txt", "a\nb\nc\n")
+        self.stop()
+        self.assertIn("\n+c\n", self.part("a.txt"))
+
+    def test_git_output_that_does_not_match_the_changed_files_sends_no_diff(self):
+        self.plain()
+        base = self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        tree, rows = self.state()["last_tree"], self.lists()[-1]["Files"]
+        self.assertIsNotNone(relay.build_patch(self.key, self.repo, base, tree, rows, 4.0))
+        with mock.patch.object(relay, "diff_parts", lambda stream: iter([(b"diff --git a/zzz b/zzz\n+x\n", True)])):
+            self.assertIsNone(relay.build_patch(self.key, self.repo, base, tree, rows, 4.0))
+        with mock.patch.object(relay, "diff_parts", lambda stream: iter([])):
+            self.assertIsNone(relay.build_patch(self.key, self.repo, base, tree, rows, 4.0))
+
+    def test_parts_are_cut_at_the_header_wherever_the_read_ends(self):
+        class Drip:
+            def __init__(self, data, step):
+                self.data, self.step = data, step
+
+            def read(self, _size):
+                out, self.data = self.data[:self.step], self.data[self.step:]
+                return out
+
+        one = b"diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n"
+        two = b"diff --git a/b b/b\n" + b"+long line\n" * 40
+        three = b"diff --git a/c b/c\n+ diff --git inside a line\n"
+        for step in (1, 5, 11, 12, 13, 64, 4096):
+            with mock.patch.object(relay, "PATCH_FILE_BYTES", 120):
+                parts = list(relay.diff_parts(Drip(one + two + three, step)))
+            self.assertEqual([whole for _, whole in parts], [True, False, True], step)
+            self.assertEqual(parts[0][0], one)
+            self.assertEqual(parts[1][0], two[:120])
+            self.assertEqual(parts[2][0], three)
+        self.assertEqual(list(relay.diff_parts(Drip(b"", 5))), [])
+
+    def test_a_server_that_takes_the_diff_gets_it_before_the_list(self):
+        server = FakeServer(accepts=["Files", "Patch"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            paths = server.paths()
+            patch_at = next(at for at, path in enumerate(paths) if path.endswith("/blobs/Patch/1"))
+            list_at = next(at for at, path in enumerate(paths) if path.endswith("/files"))
+            self.assertLess(patch_at, list_at)
+            sent = json.loads(server.calls[list_at][3])
+            self.assertEqual(sent["PatchSha256"], hashlib.sha256(server.calls[patch_at][3]).hexdigest())
+            row = next(row for row in sent["Files"] if row["Path"] == "a.txt")
+            self.assertIn(b"\n+b\n", server.calls[patch_at][3][row["PatchStart"]:row["PatchEnd"]])
+            self.assertEqual(self.items(self.key), [])
+            self.assertIn("patch 1", self.run_list()[1])
+        finally:
+            server.close()
+
+    def test_a_server_that_takes_no_diff_gets_none_and_none_is_built_after_it_answered(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            self.assertEqual(len(self.patches()), 1)
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertFalse(any("/blobs/Patch/" in path for path in server.paths()))
+            self.assertTrue(any(path.endswith("/files") for path in server.paths()))
+            self.assertEqual(self.items(self.key), [])
+            self.assertEqual([n for n in os.listdir(os.path.join(relay.session_dir(self.key), "outbox"))], [])
+            self.assertFalse(os.path.isdir(os.path.join(relay.session_dir(self.key), "failed")))
+            self.write("a.txt", "a\nb\nc\n")
+            self.stop()
+            self.assertEqual(self.patches(), [])
+            self.assertNotIn("PatchSha256", self.lists()[-1])
+        finally:
+            server.close()
 
 
 class FakeServer:
