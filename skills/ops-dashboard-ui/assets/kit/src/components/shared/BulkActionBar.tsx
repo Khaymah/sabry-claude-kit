@@ -22,7 +22,8 @@ export function BulkActionBar({ count, total, onSelectAll, onClear, children }: 
       className="flex min-h-11 flex-wrap items-center gap-1.5 rounded-xl border border-primary-text/40 bg-primary-text/10 px-2.5 py-1.5 text-[13px] text-foreground"
     >
       <span role="status" className="font-semibold text-primary-text">
-        <bdi>{t('bulk.selected', { count, formatted: format.format(count) })}</bdi>
+        <bdi aria-hidden className="flex size-7 items-center justify-center rounded-full bg-primary-text/15 md:hidden">{format.format(count)}</bdi>
+        <bdi className="max-md:sr-only">{t('bulk.selected', { count, formatted: format.format(count) })}</bdi>
       </span>
       {onSelectAll && total !== undefined && total > count ? (
         <button type="button" onClick={onSelectAll} className="text-xs text-primary-text underline-offset-2 hover:underline">

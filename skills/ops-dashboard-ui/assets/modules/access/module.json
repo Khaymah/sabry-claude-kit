@@ -1,0 +1,1 @@
+{ "id": "access", "title": "Sign-in, invitation, forgotten password, two steps, sessions, roles, allowed networks", "dependencies": { "qrcode-generator": "^2.0.4" } }

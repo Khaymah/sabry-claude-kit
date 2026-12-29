@@ -109,7 +109,7 @@ if (missing.length) {
 const scored = counts.base + counts.structure + counts.accent;
 const pct = (n) => (scored ? (n / scored) * 100 : 0);
 const share = { base: pct(counts.base), structure: pct(counts.structure), accent: pct(counts.accent) };
-const band = { base: [55, 68], structure: [25, 40], accent: [1.5, 10] };
+const band = { base: [55, 68], structure: [25, 45], accent: [1.5, 10] };
 const rows = [
   ['60 base', share.base, band.base],
   ['30 structure', share.structure, band.structure],

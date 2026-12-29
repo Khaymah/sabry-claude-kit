@@ -20,7 +20,7 @@ export interface PageTabsProps<T extends string> {
   scroll?: boolean;
 }
 
-export function PageTabs<T extends string>({ tabs, active, onSelect, label, scroll = false }: PageTabsProps<T>) {
+export function PageTabs<T extends string>({ tabs, active, onSelect, label, scroll = true }: PageTabsProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const { edges, nudge } = useEdgeScroll(listRef, scroll, tabs.length);
   useEffect(() => {
@@ -40,12 +40,15 @@ export function PageTabs<T extends string>({ tabs, active, onSelect, label, scro
             aria-selected={selected}
             onClick={() => onSelect(item.id)}
             className={cn(
-              '-mb-px inline-flex min-h-9 items-center gap-2 border-b-2 px-4 text-sm transition-colors',
+              '-mb-px inline-flex min-h-9 items-center gap-2 border-b-2 px-4 text-sm max-md:px-3 transition-colors',
               scroll && 'shrink-0 whitespace-nowrap',
               selected ? 'border-primary-text font-semibold text-strong' : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
-            {item.label}
+            <span className="grid text-center">
+              <span className="[grid-area:1/1]">{item.label}</span>
+              <span aria-hidden className="invisible h-0 overflow-hidden font-semibold [grid-area:1/1]">{item.label}</span>
+            </span>
             {item.count === undefined && item.countLoading ? (
               <span className="inline-flex min-w-[3.5ch] justify-center rounded-full bg-muted px-1 py-px text-xs">
                 <Skeleton className="my-[5px] h-2.5 w-[2.5ch]" />
@@ -74,7 +77,7 @@ export function PageTabs<T extends string>({ tabs, active, onSelect, label, scro
   return (
     <div className="relative">
       {list}
-      <EdgeArrows edges={edges} nudge={nudge} inset="h-[calc(100%-1px)]" />
+      <span className="max-md:hidden"><EdgeArrows edges={edges} nudge={nudge} inset="h-[calc(100%-1px)]" /></span>
     </div>
   );
 }

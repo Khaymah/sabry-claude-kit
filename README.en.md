@@ -93,7 +93,7 @@ Built for [Claude Code](https://code.claude.com) as a plugin, and installs into 
 | `/sabry-kit:self-maintain` | Maintain the kit itself: opens a PR with improvements, never auto-merges |
 | `/sabry-kit:brag-slim` | A short launch video for a project or site |
 | `aurora-dark-ui` | A design system loaded automatically for UI work in that style |
-| `ops-dashboard-ui` | A working kit (React 19 + Tailwind v4 + shadcn) for bilingual Arabic/English admin dashboards: shell, tables with bulk actions and pagination, stacked sheets, a gap-free overview page. Everything but the colours, which come from `color-palette` and are measured against 60/30/10 |
+| `ops-dashboard-ui` | A complete dashboard as working code (React 19 + Tailwind v4 + base-ui), Arabic and English: a menu that folds to icons, a smart table with column order, grouping and Excel, cards on phones, stacked sheets, personal settings, 26 fixed motions and ten ready modules (work list with several filters, calendar, performance, org chart, sign-in and roles, import/export, rules, trash, live, help), with one command that makes the complete example. It builds a new dashboard or converts a running one without losing a function, with scripts that audit every screen, measure the motion and generate the handoff document |
 | `color-palette` | Loads on its own when UI work starts on a project with no colours: picks a 60/30/10 palette (base · structure · one accent for the CTA), checks contrast with a script, writes semantic tokens and renders a preview card for approval |
 
 > The names avoid Claude Code's built-in commands (such as `/doctor`) and other plugins; `kit-doctor` warns you if a clash appears later.

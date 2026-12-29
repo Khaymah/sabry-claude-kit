@@ -3,6 +3,7 @@ import Moon from 'lucide-react/dist/esm/icons/moon.mjs';
 import Sun from 'lucide-react/dist/esm/icons/sun.mjs';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/context/useTheme';
+import { originOf } from '@/lib/themeReveal';
 
 interface ThemeToggleProps {
   className?: string;
@@ -26,7 +27,7 @@ export function ThemeToggle({ className, iconOnly = false }: ThemeToggleProps) {
         iconOnly ? 'size-11 min-w-11 shrink-0 p-0' : '',
         className ?? '',
       ].join(' ')}
-      onClick={toggle}
+      onClick={(event) => toggle(originOf(event))}
       aria-label={label}
       title={label}
     >

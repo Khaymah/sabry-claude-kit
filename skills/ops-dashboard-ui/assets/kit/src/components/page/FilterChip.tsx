@@ -12,7 +12,7 @@ export function FilterChip({ active = false, dashed = false, className, type = '
       type={type}
       aria-pressed={dashed ? undefined : active}
       className={cn(
-        'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 text-[13px] transition-colors',
+        'inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3.5 text-[13px] transition-colors',
         dashed
           ? 'border-dashed border-input text-muted-foreground hover:text-foreground'
           : active

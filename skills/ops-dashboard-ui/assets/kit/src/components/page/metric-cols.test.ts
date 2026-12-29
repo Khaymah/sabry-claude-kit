@@ -14,7 +14,7 @@ test('an odd tile count spans the last tile on mobile', () => {
 
 test('out-of-range counts clamp instead of returning nothing', () => {
   assert.equal(metricCols(0), 'grid-cols-1');
-  assert.equal(metricCols(9), metricCols(6));
+  assert.equal(metricCols(14), metricCols(10));
   assert.equal(metricCols(7, 'card'), metricCols(4, 'card'));
 });
 

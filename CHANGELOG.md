@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+- **`ops-dashboard-ui` makes the complete example with one command.** `scripts/create.mjs <folder> --all` writes a running dashboard with every page, side sheet, filter and setting of the reference, in Arabic and English, with sample data from a neutral trade. Name modules instead of `--all` to get only those; `add-module.mjs` adds one to a project later and refuses to write over anything.
+- **Ten modules**, each a folder that works without the others: a work list with ten filters at once and every shape of side sheet; calendar with a reminder bell; performance; org chart with card drag and a tree on phones; sign-in, invitation, two steps, devices, roles and allowed networks; import and export with templates, schedules and a review step; rules with versions and agreement; trash; live presence with edit locks; help and what's new. `references/modules.md` says what each needs from a server and which checks only a server can make.
+- **The kit gained what they stand on:** sheets opened from anywhere with a trail of layers and full screen, a people directory, permissions that hide pages and actions, menu counters, trash with undo, `StatusChips` with a second level on the same row, `MultiChips`, `FilePick`, `Countdown`, wizard steps, `TopPanel`. Module sheets load while the browser is idle, so the first one opens at once.
+- `handoff.mjs` lists module pages, sheet titles and the data functions of each file. `motion.mjs` no longer fails on a wide table whose scroll bar goes away with a hidden column, and catches one that flickers. Motions M15, M19 and M21 are in.
+- `app.user` and `app.userRole` left the kit's texts: the signed-in person comes from `src/app/directory.ts`.
+
+## 0.7.0 — 2026-12-29
+
+- **`ops-dashboard-ui` builds the finished look, not a starting point.** The kit now carries everything a real project added on top of it: a menu that folds to 64px of icons, a top bar, `SmartTable` (search, sort, grouping, column order and hiding with motion, Excel, bulk actions, saved per user, data in the browser or from a server), cards instead of tables on phones, personal settings with 11 accents and a live preview, the circular dark/light change, page crossfade, `StatusHelp`, counting numbers and bars. It ships with its own palette (graphite and gold) instead of empty slots; a brand colour changes the accent only.
+- **Two jobs.** New dashboards copy the kit; a running dashboard is converted page by page from a written inventory, so no function is lost (`references/adopt.md`).
+- **Scripts that prove it.** `audit-ui.mjs` opens every page, tab, row and sheet at 1440, 360 and 320 in both languages and modes and reports cut, overlapping, off-screen or untranslated text. `motion.mjs` measures the motion against `references/motion.md`. `handoff.mjs` writes the handoff document from the code: motions, colours, pages, tables, sheets, preferences and the functions that need an API.
+- **Changed for projects that copied the old kit:** `PageActions`, `usePageDescription` and the breadcrumb are gone (the main action sits in the table's toolbar, the title in the bar); filter chips are rounded rectangles; the default page size is 25. Copied projects are not affected until they copy again.
+- Import/export, live presence and edit locks, sign-in and roles, org chart, rules, help and trash are not in the kit yet.
+
 ## 0.6.8 — 2026-12-25
 
 - **New Bun + Hono projects take the shared layer `@khaymah/backend-kit`.** `Stacks/Bun-Hono.md` has a "Shared layer" section: a new project installs a release tag of the package and imports env parsing, the logger, graceful shutdown, the error classes, the response senders, the error handler, the request id, route validation, the health route, the database factory, `BaseColumns`, service-key authentication, crypto helpers and the Redis client from it instead of writing them. A table maps each file this stack names to the entry point that replaces it. An existing project is never moved to the package, and its response shape and error codes are never changed to match it, unless the owner asks. User sign-in, RBAC, settings, events, jobs and rate limiting stay in the project. `Reference/stack-list.md` points to the section.

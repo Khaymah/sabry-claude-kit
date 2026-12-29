@@ -7,10 +7,10 @@ export function PhoneLinks({ phone }: { phone: string | null | undefined }) {
   const raw = (phone ?? '').trim();
   if (!raw) return <span className="text-muted-foreground">—</span>;
   const digits = raw.replace(/[^\d]/g, '');
-  const icon = 'flex size-6 items-center justify-center rounded-md border border-input text-muted-foreground transition-colors hover:bg-accent hover:text-primary-text';
+  const icon = 'flex size-6 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground transition-colors hover:bg-accent hover:text-primary-text';
   return (
-    <span className="inline-flex items-center gap-1.5" data-prevent-row-click>
-      <bdi dir="ltr" className="tabular-nums">{raw}</bdi>
+    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap" data-prevent-row-click>
+      <bdi dir="ltr" data-phone-number className="tabular-nums">{raw}</bdi>
       <a href={`tel:+${digits}`} className={icon} aria-label={t('ops.call')} title={t('ops.call')}>
         <Phone className="size-3.5" aria-hidden />
       </a>

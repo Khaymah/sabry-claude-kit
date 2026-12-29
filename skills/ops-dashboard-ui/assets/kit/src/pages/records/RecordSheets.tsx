@@ -2,92 +2,123 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { DetailRow, DetailRows, PhoneLinks, StatusBadge, StatusHelp, Timeline, type StateSet } from '@/components/ops';
+import { ChoiceChips, Field, FIELD_CLASS, SectionCard } from '@/components/page';
+import { PageTabs, getErrorMessage } from '@/components/shared';
 import { Sheet } from '@/components/sheet';
 import { Button } from '@/components/ui/button';
-import { ChoiceChips, Field, FIELD_CLASS } from '@/components/page';
-import { DetailRow, DetailRows, PhoneLinks, StatusBadge, Timeline } from '@/components/ops';
-import { getErrorMessage } from '@/components/shared';
+import { formatDate } from '@/lib/formatDate';
 import { intlLocale } from '@/lib/intlLocale';
-import { RECORD_OWNERS, RECORD_STATUSES, saveRecord, type RecordRow, type RecordStatus } from './mockApi';
+import { usePreferences } from '@/preferences';
+import { RECORD_OWNERS, RECORD_STATUSES, createRecord, saveRecord, type RecordRow, type RecordStatus } from './mockApi';
 import { STATUS_TONE } from './status';
 
-export function RecordDetailSheet({ row, onClose, onDelete }: { row: RecordRow | null; onClose: () => void; onDelete: (row: RecordRow) => void }) {
+type Tab = 'details' | 'log';
+
+export interface RecordDetailSheetProps {
+  row: RecordRow | null;
+  states: StateSet;
+  onClose: () => void;
+  onEdit: (row: RecordRow) => void;
+  onDelete: (row: RecordRow) => void;
+}
+
+export function RecordDetailSheet({ row: current, states, onClose, onEdit, onDelete }: RecordDetailSheetProps) {
   const { t } = useTranslation();
-  const [editing, setEditing] = useState(false);
+  const prefs = usePreferences();
+  const [tab, setTab] = useState<Tab>('details');
+  const [last, setLast] = useState(current);
+  if (current && current !== last) {
+    setLast(current);
+    if (current.id !== last?.id) setTab('details');
+  }
+  const row = current ?? last;
+  const long = prefs.profile === 'long';
   const money = new Intl.NumberFormat(intlLocale(), { style: 'currency', currency: 'EGP', maximumFractionDigits: 0 });
+  if (!row) return null;
+  const details = (
+    <DetailRows>
+      <DetailRow label={t('records.table.phone')}><PhoneLinks phone={row.phone} /></DetailRow>
+      <DetailRow label={t('records.table.owner')}>{row.owner}</DetailRow>
+      <DetailRow label={t('records.table.amount')}><bdi dir="ltr">{money.format(row.amount)}</bdi></DetailRow>
+      <DetailRow label={t('records.table.created')}><bdi>{formatDate(row.createdAt)}</bdi></DetailRow>
+    </DetailRows>
+  );
+  const log = (
+    <Timeline
+      items={[
+        { key: 'created', label: t('records.timeline.created'), at: formatDate(row.createdAt) },
+        { key: 'assigned', label: t('records.timeline.assigned', { owner: row.owner }) },
+        { key: 'status', label: t(`records.status.${row.status}`) },
+      ]}
+    />
+  );
   return (
-    <>
-      <Sheet
-        open={row !== null}
-        onClose={onClose}
-        size="md"
-        title={row?.name ?? ''}
-        description={row ? <bdi dir="ltr">#{row.id}</bdi> : undefined}
-        headerContent={row ? <div className="mt-1.5"><StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge></div> : null}
-        footer={
-          row ? (
-            <>
-              <Button variant="destructive" onClick={() => onDelete(row)}>{t('common.delete')}</Button>
-              <Button onClick={() => setEditing(true)}>{t('common.edit')}</Button>
-            </>
-          ) : null
-        }
-      >
-        {row ? (
-          <div className="flex flex-col gap-3">
-            <DetailRows>
-              <DetailRow label={t('records.table.phone')}><PhoneLinks phone={row.phone} /></DetailRow>
-              <DetailRow label={t('records.table.owner')}>{row.owner}</DetailRow>
-              <DetailRow label={t('records.table.amount')}><bdi dir="ltr">{money.format(row.amount)}</bdi></DetailRow>
-              <DetailRow label={t('records.table.created')}><bdi>{row.createdAt}</bdi></DetailRow>
-            </DetailRows>
-            <Timeline
-              items={[
-                { key: 'created', label: t('records.timeline.created'), at: row.createdAt },
-                { key: 'assigned', label: t('records.timeline.assigned', { owner: row.owner }) },
-                { key: 'status', label: t(`records.status.${row.status}`) },
-              ]}
-            />
-          </div>
-        ) : null}
-      </Sheet>
-      {row ? <RecordEditSheet key={row.id} row={row} open={editing} onClose={() => setEditing(false)} /> : null}
-    </>
+    <Sheet
+      open={current !== null}
+      onClose={onClose}
+      size={prefs.width as 'md' | 'lg' | 'xl'}
+      title={row.name}
+      description={<bdi dir="ltr">#{row.id}</bdi>}
+      headerContent={<div className="mt-1.5 flex items-center gap-1"><StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge><StatusHelp of={[states]} current={{ [states.id]: t(`records.status.${row.status}`) }} /></div>}
+      tabs={long ? null : <PageTabs<Tab> label={t('records.title')} active={tab} onSelect={setTab} tabs={[{ id: 'details', label: t('records.tabs.details') }, { id: 'log', label: t('records.tabs.log') }]} />}
+      footer={
+        <>
+          <Button variant="destructive" onClick={() => onDelete(row)}>{t('common.delete')}</Button>
+          <Button aria-haspopup="dialog" onClick={() => onEdit(row)}>{t('common.edit')}</Button>
+        </>
+      }
+    >
+      {long ? (
+        <div className="flex flex-col gap-2.5">
+          <SectionCard title={t('records.tabs.details')}>{details}</SectionCard>
+          <SectionCard title={t('records.tabs.log')}>{log}</SectionCard>
+        </div>
+      ) : (
+        <div key={tab} className="tab-enter">{tab === 'details' ? details : log}</div>
+      )}
+    </Sheet>
   );
 }
 
-function RecordEditSheet({ row, open, onClose }: { row: RecordRow; open: boolean; onClose: () => void }) {
+export function RecordFormSheet({ row, open, onClose, onSaved }: { row: RecordRow | null; open: boolean; onClose: () => void; onSaved: (row: RecordRow) => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [name, setName] = useState(row.name);
-  const [owner, setOwner] = useState(row.owner);
-  const [status, setStatus] = useState<RecordStatus>(row.status);
-  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState(row?.name ?? '');
+  const [phone, setPhone] = useState(row?.phone ?? '');
+  const [amount, setAmount] = useState(row ? String(row.amount) : '');
+  const [owner, setOwner] = useState(row?.owner ?? RECORD_OWNERS[0]!);
+  const [status, setStatus] = useState<RecordStatus>(row?.status ?? 'new');
+  const [errors, setErrors] = useState<{ name?: string; amount?: string }>({});
   const save = useMutation({
-    mutationFn: () => saveRecord({ id: row.id, name: name.trim(), owner, status }),
-    onSuccess: async () => {
+    mutationFn: () => {
+      const input = { name: name.trim(), phone: phone.trim(), owner, status, amount: Number(amount) || 0 };
+      return row ? saveRecord({ ...input, id: row.id }) : createRecord(input);
+    },
+    onSuccess: async (saved) => {
       toast.success(t('records.saved'));
       await queryClient.invalidateQueries({ queryKey: ['records'] });
+      onSaved(saved);
       onClose();
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) {
-      setError(t('records.errors.nameRequired'));
-      return;
-    }
-    setError(null);
-    save.mutate();
+    const found = {
+      name: name.trim() ? undefined : t('records.errors.nameRequired'),
+      amount: amount && !(Number(amount) >= 0) ? t('records.errors.amount') : undefined,
+    };
+    setErrors(found);
+    if (!found.name && !found.amount) save.mutate();
   };
   return (
     <Sheet
       open={open}
       onClose={onClose}
       size="sm"
-      title={t('records.editTitle')}
-      description={row.name}
+      title={t(row ? 'records.editTitle' : 'records.create')}
+      description={row?.name}
       onSubmit={submit}
       dismissible={!save.isPending}
       footer={
@@ -98,10 +129,15 @@ function RecordEditSheet({ row, open, onClose }: { row: RecordRow; open: boolean
       }
     >
       <div className="flex flex-col gap-2.5">
-        <Field label={t('records.table.name')}>
-          <input className={FIELD_CLASS} value={name} onChange={(event) => setName(event.target.value)} aria-invalid={error ? true : undefined} />
+        <Field label={t('records.table.name')} hint={errors.name}>
+          <input className={FIELD_CLASS} value={name} onChange={(event) => setName(event.target.value)} aria-invalid={errors.name ? true : undefined} />
         </Field>
-        {error ? <p role="alert" className="m-0 text-sm text-danger-text">{error}</p> : null}
+        <Field label={t('records.table.phone')}>
+          <input className={FIELD_CLASS} dir="ltr" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} />
+        </Field>
+        <Field label={t('records.table.amount')} hint={errors.amount}>
+          <input className={FIELD_CLASS} dir="ltr" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-invalid={errors.amount ? true : undefined} />
+        </Field>
         <Field label={t('records.table.owner')}>
           <select className={FIELD_CLASS} value={owner} onChange={(event) => setOwner(event.target.value)}>
             {RECORD_OWNERS.map((item) => <option key={item} value={item}>{item}</option>)}

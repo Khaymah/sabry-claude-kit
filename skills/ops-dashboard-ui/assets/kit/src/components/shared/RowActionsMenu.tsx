@@ -32,7 +32,7 @@ export function RowActionsMenu({ actions, label }: { actions: RowAction[]; label
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner className="z-[300]" sideOffset={6} align="end" collisionPadding={8}>
-            <Menu.Popup className="max-h-[min(70vh,380px)] min-w-[220px] overflow-y-auto rounded-xl border border-input bg-popover p-1 text-popover-foreground shadow-xl outline-none">
+            <Menu.Popup className="popup max-h-[min(70dvh,380px)] min-w-[220px] overflow-y-auto rounded-xl border border-input bg-popover p-1 text-popover-foreground shadow-xl outline-none">
               {visible.map((action) => {
                 const Icon = action.icon;
                 return (
