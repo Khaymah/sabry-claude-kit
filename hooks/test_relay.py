@@ -357,9 +357,12 @@ class Concurrency(Home):
         third = [i for i in self.items() if i.get("kind") == "Snapshot"][2]["meta"]
         self.assertEqual(third["GitBase"], first["GitCommit"])
 
-    def export_tar(self, key="test-session-1"):
+    def export_tar(self, key="test-session-1", session=None, extra=()):
         outbox = os.path.join(relay.session_dir(key), "outbox")
         blobs, files = [], {}
+        for blob, data in extra:
+            files[blob["File"]] = data
+            blobs.append(dict({"Sha256": relay.hashlib.sha256(data).hexdigest(), "Encryption": "Server"}, **blob))
         for name in sorted(n for n in os.listdir(outbox) if n.endswith(".json")):
             item = json.load(open(os.path.join(outbox, name)))
             if item.get("type") != "blob":
@@ -371,7 +374,7 @@ class Concurrency(Home):
                           "File": entry, "Name": meta.get("Name"), "StartOffset": meta.get("StartOffset"),
                           "EndOffset": meta.get("EndOffset"), "GitCommit": meta.get("GitCommit")})
         blobs.sort(key=lambda b: (b["Kind"], b["Seq"]))
-        manifest = json.dumps({"Version": 1, "Session": {"Key": key, "Branch": "main"}, "Blobs": blobs,
+        manifest = json.dumps({"Version": 1, "Session": dict({"Key": key, "Branch": "main"}, **(session or {})), "Blobs": blobs,
                                "Checkpoints": []}).encode()
         path = os.path.join(self.root, "export.tar")
         with tarfile.open(path, mode="w") as tar:
@@ -395,18 +398,6 @@ class Concurrency(Home):
                        "transcript_path": transcript})
         tar_path = self.export_tar()
         out = os.path.join(self.root, "restored")
-        with open(os.path.join(other, "a.txt"), "a") as fh:
-            fh.write("dirty\n")
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 1)
-        self.assertIn("uncommitted", err.getvalue())
-        self.git("checkout", "--", "a.txt", cwd=other)
-        with open(os.path.join(other, "notes.txt"), "w") as fh:
-            fh.write("mine\n")
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 1)
-        self.assertIn("untracked", err.getvalue())
-        os.remove(os.path.join(other, "notes.txt"))
         with mock.patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(relay.main_with(["import", tar_path, "--worktree", other, "--into", out]), 0)
         self.assertEqual(open(os.path.join(other, "a.txt")).read(), "a\nwork in progress\n")
@@ -1476,6 +1467,258 @@ class Visibility(Concurrency):
             server.close()
 
 
+    def run_import(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = relay.main_with(["import", *args])
+        return code, out.getvalue()
+
+    def clone_of(self, source, name="other", *args):
+        folder = os.path.join(self.root, name)
+        self.git("clone", "-q", *args, source, folder, cwd=self.root)
+        return folder
+
+    def read(self, folder, name):
+        with open(os.path.join(folder, name)) as fh:
+            return fh.read()
+
+    def test_import_into_a_checkout_with_changes_of_its_own_goes_to_a_worktree_beside_it(self):
+        self.plain()
+        self.make_repo()
+        other, out = self.clone_of(self.repo), os.path.join(self.root, "restored")
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        tar_path = self.export_tar()
+        with open(os.path.join(other, "a.txt"), "a") as fh:
+            fh.write("mine\n")
+        with open(os.path.join(other, "notes.txt"), "w") as fh:
+            fh.write("mine too\n")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", out)
+        self.assertEqual(code, 0, text)
+        side = other + "-relay-testsess"
+        self.assertIn("new worktree beside it", text)
+        self.assertIn(side, text)
+        self.assertEqual(self.read(other, "a.txt"), "a\nmine\n")
+        self.assertEqual(self.read(other, "notes.txt"), "mine too\n")
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other), branch)
+        self.assertEqual(self.read(side, "a.txt"), "a\nwork in progress\n")
+        self.assertTrue(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=side).startswith("relay-resume-"))
+        self.assertEqual(self.git("status", "--porcelain", cwd=side), "M a.txt")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", out)
+        self.assertEqual(code, 1)
+        self.assertIn("is in the way", text)
+        self.assertEqual(self.read(side, "a.txt"), "a\nwork in progress\n")
+
+    def test_a_folder_in_the_way_of_the_new_worktree_is_left_alone(self):
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        tar_path = self.export_tar()
+        with open(os.path.join(other, "notes.txt"), "w") as fh:
+            fh.write("mine\n")
+        side = other + "-relay-testsess"
+        os.makedirs(side)
+        with open(os.path.join(side, "keep.txt"), "w") as fh:
+            fh.write("keep\n")
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1)
+        self.assertIn("is in the way", text)
+        self.assertEqual(os.listdir(side), ["keep.txt"])
+        self.assertEqual(self.read(other, "a.txt"), "a\n")
+
+    def test_a_session_branch_in_use_by_the_checkout_leaves_the_new_worktree_without_a_branch(self):
+        self.plain()
+        self.make_repo()
+        other, out = self.clone_of(self.repo), os.path.join(self.root, "restored")
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        tar_path = self.export_tar()
+        self.assertEqual(self.run_import(tar_path, "--worktree", other, "--into", out)[0], 0)
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other)
+        self.assertTrue(branch.startswith("relay-resume-"))
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", out)
+        self.assertEqual(code, 0, text)
+        side = other + "-relay-testsess"
+        self.assertIn(f"with no branch ({branch} is in use elsewhere)", text)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=side), "HEAD")
+        self.assertEqual(self.read(side, "a.txt"), "a\nwork in progress\n")
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other), branch)
+
+    def test_a_session_branch_with_commits_of_its_own_is_not_moved(self):
+        self.plain()
+        self.make_repo()
+        other, out = self.clone_of(self.repo), os.path.join(self.root, "restored")
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        tar_path = self.export_tar()
+        self.assertEqual(self.run_import(tar_path, "--worktree", other, "--into", out)[0], 0)
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other)
+        self.git("commit", "-q", "-am", "carried on", cwd=other)
+        mine = self.git("rev-parse", "HEAD", cwd=other)
+        code, text = self.run_import(tar_path, "--worktree", other, "--into", out)
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"with no branch ({branch} holds commits of its own)", text)
+        self.assertEqual(self.git("rev-parse", branch, cwd=other), mine)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=other), "HEAD")
+        self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
+        self.assertEqual(self.git("status", "--porcelain", cwd=other), "M a.txt")
+
+    def behind(self):
+        """A checkout that stopped one pushed commit before the one the session's snapshot starts from."""
+        self.plain()
+        self.pushed_repo()
+        other = self.clone_of(os.path.join(self.root, "remote.git"), "other", "-b", "main")
+        self.write("b.txt", "b\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "three: the cart")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        self.git("fetch", "-q", "origin")
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        return other, self.git("rev-parse", "HEAD")
+
+    def test_import_fetches_the_commit_the_snapshot_starts_from(self):
+        other, _ = self.behind()
+        self.assertFalse(os.path.exists(os.path.join(other, "b.txt")))
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
+        self.assertEqual(self.read(other, "b.txt"), "b\n")
+
+    def test_import_names_the_commit_that_no_remote_of_the_checkout_has(self):
+        other, pushed = self.behind()
+        self.git("remote", "remove", "origin", cwd=other)
+        head = self.git("rev-parse", "HEAD", cwd=other)
+        code, text = self.run_import(self.export_tar(), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 1)
+        self.assertIn(f"it starts from commit {pushed[:12]} (three: the cart)", text)
+        self.assertIn("also after git fetch", text)
+        self.assertIn("restore into a checkout that has it", text)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=other), head)
+        self.assertEqual(self.git("status", "--porcelain", cwd=other), "")
+
+    def test_import_into_an_empty_folder_says_where_to_clone_from(self):
+        self.behind()
+        address = "https://github.com/o/shop.git"
+        code, text = self.run_import(self.export_tar(session={"CloneUrl": address}), "--into", os.path.join(self.root, "one"))
+        self.assertEqual(code, 1)
+        self.assertIn(f"or restore with --clone {address}", text)
+        code, text = self.run_import(self.export_tar(session={"CloneUrl": "x; id"}), "--into", os.path.join(self.root, "two"))
+        self.assertEqual(code, 1)
+        self.assertIn("or restore with --clone URL", text)
+        self.assertNotIn("x; id", text)
+
+    def test_an_older_snapshot_that_cannot_be_read_does_not_stop_the_newest(self):
+        self.plain()
+        self.make_repo()
+        other = self.clone_of(self.repo)
+        self.write("a.txt", "a\nwork in progress\n")
+        self.stop()
+        stray = os.path.join(self.root, "stray")
+        os.makedirs(stray)
+        self.git("init", "-q", cwd=stray)
+        for name in ("one", "two"):
+            with open(os.path.join(stray, name), "w") as fh:
+                fh.write(name)
+            self.git("add", "-A", cwd=stray)
+            self.git("commit", "-q", "-m", name, cwd=stray)
+        self.git("update-ref", f"refs/relay/{self.key}", "HEAD", cwd=stray)
+        bundle = os.path.join(self.root, "old.bundle")
+        self.git("bundle", "create", "-q", bundle, f"refs/relay/{self.key}", "^HEAD~1", cwd=stray)
+        with open(bundle, "rb") as fh:
+            old = ({"Kind": "Snapshot", "Seq": 0, "File": "blobs/snapshot-0.bin", "GitCommit": self.git("rev-parse", "HEAD", cwd=stray)},
+                   fh.read())
+        code, text = self.run_import(self.export_tar(extra=[old]), "--worktree", other, "--into", os.path.join(self.root, "restored"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("older snapshot(s) 0 were skipped", text)
+        self.assertEqual(self.read(other, "a.txt"), "a\nwork in progress\n")
+
+    def test_the_clone_address_carries_no_user_name_or_password(self):
+        word = "p4ss" + "w0rdvalue"
+        cases = {
+            "https://github.com/o/shop.git": "https://github.com/o/shop.git",
+            "https://user:" + word + "@github.com/o/shop.git": "https://github.com/o/shop.git",
+            "https://" + word + "@git.example.com:8443/team/shop": "https://git.example.com:8443/team/shop",
+            "git@github.com:o/shop.git": "git@github.com:o/shop.git",
+            "ssh://git@github.com/o/shop.git": "ssh://git@github.com/o/shop.git",
+            "ssh://git@git.example.com:2222/o/shop.git": "ssh://git@git.example.com:2222/o/shop.git",
+            "http://local_proxy@127.0.0.1:41813/git/Owner/shop": "https://github.com/Owner/shop",
+            "ssh://deploy@github.com/o/shop.git": None,
+            "http://github.com/o/shop.git": None,
+            "/srv/git/shop.git": None,
+            "file:///srv/git/shop.git": None,
+            "https://github.com/o/shop.git?token=" + word: "https://github.com/o/shop.git",
+            "https://github.com/o/sh op.git": None,
+            "https://github.com:x/o/shop.git": None,
+            "": None,
+            None: None,
+        }
+        for remote, want in cases.items():
+            with self.subTest(remote=remote):
+                found = relay.clone_url(remote)
+                self.assertEqual(found, want)
+                self.assertNotIn(word, found or "")
+
+    def test_the_session_is_registered_with_a_clone_address_that_holds_no_password(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            word = "p4ss" + "w0rdvalue"
+            self.git("remote", "set-url", "origin", "https://user:" + word + "@github.com/o/shop.git")
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            relay.send_all(10.0, first=self.key)
+            body = json.loads([call[3] for call in server.calls if call[1] == "/api/v1/relay/sessions"][0])
+            self.assertEqual(body["CloneUrl"], "https://github.com/o/shop.git")
+            self.assertFalse([call for call in server.calls if word.encode() in call[3]])
+        finally:
+            server.close()
+
+    def own_token(self, server):
+        os.environ["SABRY_KIT_SHARED_MEMORY_URL"] = server.url
+        token = "smr_" + "B" * 43
+        relay.sm.write_private(relay.claim_path(self.key), json.dumps({"url": server.url, "token": token, "account": "0123456789abcdef",
+                                                                      "expires_at": "2099-01-01T00:00:00.000Z"}))
+        return token
+
+    def test_list_of_one_session_reads_it_back_with_the_sessions_own_token(self):
+        server = FakeServer(accepts=["Files"])
+        try:
+            token = self.own_token(server)
+            server.files = {"Session": {"Files": {"More": 0, "Base": "c" * 40}},
+                            "Files": [{"Path": "src/app.ts", "Status": "Modified", "Added": 4, "Removed": 1, "Bytes": 900, "Excluded": None}]}
+            server.detail = {"Session": {"Key": self.key, "Blobs": [{"Kind": "Transcript", "Seq": 1, "Bytes": 120},
+                                                                   {"Kind": "Transcript", "Seq": 2, "Bytes": 80},
+                                                                   {"Kind": "Snapshot", "Seq": 1, "Bytes": 900},
+                                                                   {"Kind": "Patch", "Seq": 1, "Bytes": 100}]}}
+            code, text = self.run_list(self.key)
+            self.assertEqual(code, 0, text)
+            self.assertIn("(server): 1 file(s) listed", text)
+            self.assertIn("server holds: transcript 2 · snapshot 1 · patch 1 (1200 B)", text)
+            gets = [call for call in server.calls if call[0] == "GET"]
+            self.assertEqual([call[1] for call in gets], [f"/api/v1/relay/sessions/{self.key}/files", f"/api/v1/relay/sessions/{self.key}"])
+            self.assertEqual({call[2] for call in gets}, {f"Bearer {token}"})
+            code, text = self.run_list()
+            self.assertIn("server: not shown, needs a device token", text)
+            self.assertEqual(len([call for call in server.calls if call[0] == "GET"]), 2)
+        finally:
+            server.close()
+
+    def test_list_says_when_the_server_does_not_let_a_session_read_itself_back(self):
+        server = FakeServer(upload_status=403)
+        try:
+            self.own_token(server)
+            code, text = self.run_list(self.key)
+            self.assertEqual(code, 1)
+            self.assertIn("this session's own token cannot read it back on this server yet", text)
+        finally:
+            server.close()
+
+
 class FakeServer:
     def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False, patch_status=201):
         import http.server
@@ -1483,7 +1726,7 @@ class FakeServer:
         owner = self
         self.redeem_status, self.upload_status = redeem_status, upload_status
         self.accepts, self.stale, self.refuse_new, self.patch_status = list(accepts), list(stale), refuse_new, patch_status
-        self.calls, self.sessions, self.files = [], [], {}
+        self.calls, self.sessions, self.files, self.detail = [], [], {}, None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -1512,7 +1755,8 @@ class FakeServer:
                 if self.command == "GET" and self.path.startswith("/api/v1/relay/sessions?"):
                     return self.answer(200, {"Sessions": owner.sessions})
                 if self.command == "GET":
-                    return self.answer(200, owner.files) if owner.files else self.answer(404, {"Error": "not_found", "Message": "No such session"})
+                    found = owner.files if self.path.endswith("/files") else owner.detail
+                    return self.answer(200, found) if found else self.answer(404, {"Error": "not_found", "Message": "No such session"})
                 if self.path == "/api/v1/relay/sessions":
                     if owner.refuse_new and b"SnapshotNote" in body:
                         return self.answer(400, {"Error": "invalid_request", "Message": "unknown field"})

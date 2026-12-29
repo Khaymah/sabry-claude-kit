@@ -6,8 +6,10 @@
     relay.py setup --recipient age1...      optional: encrypt on this device with age before upload (end to end)
     relay.py status                         show whether capture is on, queued items and the last error
     relay.py flush                          send everything queued now
+    relay.py list [KEY] [--all]             what this machine and the server hold; with KEY, one session's files
     relay.py restore KEY (--into DIR | --worktree DIR) [--identity FILE] [--clone REPO]
-                                            download a session and rebuild transcript, files and artifacts
+                                            download a session and rebuild transcript, files and artifacts;
+                                            a checkout with changes of its own gets a new worktree beside it
     relay.py import FILE (--into DIR | --worktree DIR) [--identity FILE] [--clone REPO]
                                             the same from the tar that the relay_resume tool's link downloads
     relay.py forget                         remove the relay settings, state and outbox from this machine
@@ -61,6 +63,8 @@ CLAIM_TOKEN = re.compile(r"^smr_[A-Za-z0-9_-]{43}$")
 CLAIM_RETRY_SECONDS = 15
 ACCOUNT = re.compile(r"^[0-9a-f]{16}$")
 GIT_SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+CLONE_URL = re.compile(r"^(https://[A-Za-z0-9.-]+(:\d{1,5})?/|ssh://git@[A-Za-z0-9.-]+(:\d{1,5})?/|git@[A-Za-z0-9.-]+:)[\w.~/-]{1,200}$",
+                       re.ASCII)
 REPO = re.compile(r"^[\w.\-/:@]{1,200}$")
 MAX_BLOB = 16 * 1024 * 1024
 MAX_PLAIN = 12 * 1024 * 1024
@@ -94,6 +98,8 @@ PATCH_BYTES = 2 * 1024 * 1024
 PATCH_FILE_BYTES = 256 * 1024
 PATCH_LINE_BYTES = 2000
 PATCH_SECONDS = 4.0
+FETCH_SECONDS = 120
+BUNDLE_HEADER_LINES = 400
 PATCH_CACHE = 5000
 PATCH_MARK = b"\ndiff --git "
 QUOTED_PATH = re.compile(rb'["\\\x00-\x1f\x7f]')
@@ -1028,6 +1034,30 @@ def decrypt(cipher, identity):
     return proc.stdout
 
 
+def clone_url(url):
+    """The address another machine clones this repository from, with no user name or password in it.
+    None for a local path, plain http, or anything else the server would refuse."""
+    url = (url or "").strip()
+    if re.match(r"^git@[A-Za-z0-9.-]+:", url):
+        found = url
+    else:
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host, port = parts.hostname or "", parts.port
+        except ValueError:
+            return None
+        where = host + (f":{port}" if port else "")
+        if parts.scheme in ("http", "https") and host in ("127.0.0.1", "localhost") and "/git/" in parts.path:
+            found = "https://github.com/" + parts.path.split("/git/", 1)[1].strip("/")
+        elif parts.scheme == "https" and host:
+            found = f"https://{where}{parts.path}"
+        elif parts.scheme == "ssh" and host and parts.username == "git":
+            found = f"ssh://git@{where}{parts.path}"
+        else:
+            return None
+    return found if CLONE_URL.match(found) else None
+
+
 def normalize_repo(url):
     url = (url or "").strip()
     if not url:
@@ -1266,7 +1296,7 @@ def capture_snapshot(key, state, cwd, recips, event=None):
     state["blocked"], state["kept_print"] = blocked, kept
     _, branch, _ = git(["rev-parse", "--abbrev-ref", "HEAD"], top)
     _, remote, _ = git(["config", "--get", "remote.origin.url"], top)
-    place = {"last_tree": tree, "last_head": head, "cwd": top, "repo": normalize_repo(remote),
+    place = {"last_tree": tree, "last_head": head, "cwd": top, "repo": normalize_repo(remote), "clone_url": clone_url(remote),
              "branch": branch if branch and branch != "HEAD" else None}
     seq, failed = state.get("listed_snapshot") if same else None, None
     if blocked:
@@ -1608,8 +1638,8 @@ def register(url, token, key, timeout):
     still gets the session; what the server takes beyond blobs is kept beside the answer."""
     state = load_state(key)
     plain = {"Key": key, "Repo": state.get("repo"), "Branch": state.get("branch"), "Surface": surface()}
-    shown = {name: state[field] for name, field in (("Title", "title"), ("Summary", "summary"), ("ProjectSlug", "project"))
-             if state.get(field)}
+    shown = {name: state[field] for name, field in (("Title", "title"), ("Summary", "summary"), ("ProjectSlug", "project"),
+                                                    ("CloneUrl", "clone_url")) if state.get(field)}
     want = dict(plain, **shown, SnapshotNote=state.get("snapshot_note") or "")
     path = side_file(key, "registered.json")
     if sm.read_json(path, {}).get("want") == want:
@@ -1956,8 +1986,13 @@ def print_local(key, state):
         print(f"    server did not keep: {', '.join(plain(x, 20) for x in refused)}")
 
 
-def server_get(path):
+def server_get(path, key=None):
+    """One JSON answer from the server. With no device token, a session's own token reads that session."""
     url, token = sm.settings()
+    own = False
+    if (not url or not token) and key:
+        url = claim_url()
+        token, own = (saved_claim(url, key) if url else None), True
     if not url or not token:
         return None, "needs a device token (relay.py login --url URL)"
     code, raw, _ = request(url, token, "GET", path)
@@ -1967,9 +2002,24 @@ def server_get(path):
             return (data, None) if isinstance(data, dict) else (None, "the answer is not JSON")
         except ValueError:
             return None, "the answer is not JSON"
+    if code == 403 and own:
+        return None, "this session's own token cannot read it back on this server yet; a device token can (relay.py login --url URL)"
     if code == 403:
         return None, "this token cannot read relay sessions (run relay.py login again without --no-relay-read)"
     return None, f"HTTP {code} {error_of(raw)}" if code else error_of(raw)
+
+
+def held_line(session):
+    """What the server holds for a session, by kind, from its own answer."""
+    blobs = [b for b in session.get("Blobs") or [] if isinstance(b, dict)]
+    if not blobs:
+        return "nothing yet"
+    counts = {}
+    for blob in blobs:
+        counts[str(blob.get("Kind"))] = counts.get(str(blob.get("Kind")), 0) + 1
+    size = sum(int(b.get("Bytes") or 0) for b in blobs)
+    names = ("Transcript", "Snapshot", "Patch", "Artifact")
+    return " · ".join(f"{name.lower()} {counts[name]}" for name in names if counts.get(name)) + f" ({size} B)"
 
 
 def cmd_list(args):
@@ -1977,7 +2027,9 @@ def cmd_list(args):
         if not SESSION_KEY.match(args.key):
             print("relay: that is not a session key", file=sys.stderr)
             return 2
-        data, why = server_get(f"/api/v1/relay/sessions/{urllib.parse.quote(args.key, safe='')}/files")
+        quoted = urllib.parse.quote(args.key, safe="")
+        data, why = server_get(f"/api/v1/relay/sessions/{quoted}/files", args.key)
+        detail = server_get(f"/api/v1/relay/sessions/{quoted}", args.key)[0] if data is not None else None
         source = "server"
         if data is None:
             local = sm.read_json(side_file(args.key, "files.json"), {})
@@ -1989,6 +2041,8 @@ def cmd_list(args):
         info = (data.get("Session") or {}).get("Files") or {}
         print(f"{args.key} ({source}): {len(rows)} file(s) listed" + (f", {int(info['More'])} more not listed" if info.get("More") else "")
               + (f", against {plain(info['Base'], 12)}" if info.get("Base") else ""))
+        if detail and isinstance(detail.get("Session"), dict):
+            print(f"    server holds: {held_line(detail['Session'])}")
         for row in rows:
             print(file_line(row))
         if not rows:
@@ -2061,6 +2115,83 @@ def worktree_is_clean(tree_dir):
     return code == 0 and not out
 
 
+def bundle_needs(path):
+    """The commits a snapshot starts from, as (sha, subject) pairs, read from the bundle's header."""
+    needs = []
+    try:
+        with open(path, "rb") as fh:
+            for _ in range(BUNDLE_HEADER_LINES):
+                line = fh.readline(4096).rstrip(b"\n")
+                if not line:
+                    break
+                sha, _, subject = line[1:].decode("utf-8", "replace").partition(" ")
+                if line.startswith(b"-") and GIT_SHA.match(sha):
+                    needs.append((sha, subject))
+    except OSError:
+        pass
+    return needs
+
+
+def lacking(tree_dir, needs):
+    return [(sha, subject) for sha, subject in needs if git(["cat-file", "-e", sha + "^{commit}"], tree_dir)[0] != 0]
+
+
+def fetch_bundle(tree_dir, path, key, seq, fetched):
+    """Brings one snapshot's commits into the checkout. When the checkout lacks a commit the snapshot starts
+    from, its remotes are fetched, once a restore, and the snapshot is tried again. Returns why it failed."""
+    ref = f"refs/relay/{key}:refs/relay-restore/{seq}"
+    code, _, err = git(["fetch", "--quiet", path, ref], tree_dir, timeout=600)
+    if code == 0:
+        return None
+    needs = bundle_needs(path)
+    if lacking(tree_dir, needs) and not fetched:
+        fetched.append(True)
+        git(["fetch", "--quiet", "--all"], tree_dir, timeout=FETCH_SECONDS)
+        code, _, err = git(["fetch", "--quiet", path, ref], tree_dir, timeout=600)
+        if code == 0:
+            return None
+    missing = lacking(tree_dir, needs)
+    if missing:
+        sha, subject = missing[0]
+        return f"it starts from commit {sha[:12]} ({plain(subject, 80)}), which this checkout does not have, also after git fetch"
+    return plain(err.strip(), 300) or "git could not read it"
+
+
+def common_dir(folder):
+    code, out, _ = git(["rev-parse", "--git-common-dir"], folder)
+    return os.path.realpath(os.path.join(folder, out)) if code == 0 and out else None
+
+
+def beside(worktree, key):
+    """A worktree next to a checkout that has changes of its own, so nothing local is touched.
+    Returns the folder, or None and why not."""
+    target = f"{worktree.rstrip(os.sep)}-relay-{re.sub(r'[^A-Za-z0-9]', '', key)[:8]}"
+    if os.path.lexists(target):
+        if common_dir(target) and common_dir(target) == common_dir(worktree) and worktree_is_clean(target):
+            return target, None
+        return None, f"{target} is in the way and is not a clean worktree of this repository; move it, or commit or stash the checkout's changes"
+    code, _, err = git(["worktree", "add", "--quiet", "--detach", target], worktree, timeout=600)
+    if code != 0:
+        return None, f"could not add a worktree beside the checkout: {plain(err.strip(), 300)}"
+    return target, None
+
+
+def branch_kept(tree_dir, branch, start):
+    """Why a restore must not point this branch at the session's commit, or None when it may: another worktree
+    has the branch checked out, or the branch holds commits the session does not."""
+    here = os.path.realpath(tree_dir)
+    _, listed, _ = git(["worktree", "list", "--porcelain"], tree_dir)
+    for block in listed.split("\n\n"):
+        lines = block.splitlines()
+        where = next((line[9:] for line in lines if line.startswith("worktree ")), None)
+        if f"branch refs/heads/{branch}" in lines and where and os.path.realpath(where) != here:
+            return "is in use elsewhere"
+    code, tip, _ = git(["rev-parse", "-q", "--verify", f"refs/heads/{branch}"], tree_dir)
+    if code == 0 and tip and git(["merge-base", "--is-ancestor", tip, start], tree_dir)[0] != 0:
+        return "holds commits of its own"
+    return None
+
+
 def rebuild(session, fetch, args):
     key = session.get("Key") or args.key
     worktree = os.path.abspath(args.worktree) if args.worktree else None
@@ -2080,14 +2211,18 @@ def rebuild(session, fetch, args):
 
     snapshots = [b for b in blobs if b["Kind"] == "Snapshot"]
     tree_dir = worktree or os.path.join(out, "worktree")
+    moved, skipped = False, []
     if snapshots:
         if worktree:
             if not os.path.isdir(os.path.join(worktree, ".git")) and git(["rev-parse", "--git-dir"], worktree)[0] != 0:
                 print("relay: --worktree is not a git checkout", file=sys.stderr)
                 return 1
             if not worktree_is_clean(worktree):
-                print("relay: the checkout has uncommitted or untracked files; commit, stash or move them first", file=sys.stderr)
-                return 1
+                tree_dir, why = beside(worktree, key)
+                if not tree_dir:
+                    print(f"relay: the checkout has uncommitted or untracked files, and {why}", file=sys.stderr)
+                    return 1
+                moved = True
         elif args.clone:
             if git(["clone", "--quiet", args.clone, tree_dir], out, timeout=600)[0] != 0:
                 print("relay: git clone failed", file=sys.stderr)
@@ -2096,15 +2231,19 @@ def rebuild(session, fetch, args):
             os.makedirs(tree_dir, exist_ok=True)
             git(["init", "--quiet"], tree_dir)
         with tempfile.TemporaryDirectory() as tmp:
+            fetched = []
             for blob in snapshots:
                 path = os.path.join(tmp, f"{blob['Seq']}.bundle")
                 with open(path, "wb") as fh:
                     fh.write(fetch(blob))
-                code, _, err = git(["fetch", "--quiet", path, f"refs/relay/{key}:refs/relay-restore/{blob['Seq']}"],
-                                   tree_dir, timeout=600)
-                if code != 0:
-                    print(f"relay: snapshot {blob['Seq']} needs commits this clone lacks: {err.strip()[:300]}",
-                          file=sys.stderr)
+                why = fetch_bundle(tree_dir, path, key, blob["Seq"], fetched)
+                if why and blob is not snapshots[-1]:
+                    skipped.append(str(blob["Seq"]))
+                elif why:
+                    source = session.get("CloneUrl") if CLONE_URL.match(str(session.get("CloneUrl") or "")) else None
+                    print(f"relay: snapshot {blob['Seq']} cannot be laid out: {why}. Push that commit from the machine that made it"
+                          + (", or restore into a checkout that has it" if worktree or args.clone
+                             else f", or restore with --clone {source or 'URL'}"), file=sys.stderr)
                     return 1
         last = snapshots[-1]["GitCommit"]
         _, parent, _ = git(["rev-parse", "-q", "--verify", f"{last}^"], tree_dir)
@@ -2113,7 +2252,16 @@ def rebuild(session, fetch, args):
         else:
             branch = (session.get("Branch") or "relay-restore").replace(" ", "-")
         start = parent if parent and GIT_SHA.match(parent) else last
-        git(["checkout", "--quiet", "--force", "-B", branch, start], tree_dir)
+        kept, err = branch_kept(tree_dir, branch, start), ""
+        if not kept:
+            code, _, err = git(["checkout", "--quiet", "--force", "-B", branch, start], tree_dir)
+            kept = None if code == 0 else "could not be moved"
+        if kept:
+            taken, branch = branch, None
+            code, _, detached = git(["checkout", "--quiet", "--force", "--detach", start], tree_dir)
+            if code != 0:
+                print(f"relay: could not switch to the session's commit: {plain((err or detached).strip(), 300)}", file=sys.stderr)
+                return 1
         code, _, err = git(["read-tree", "-u", "--reset", last], tree_dir)
         if code != 0:
             print(f"relay: could not lay out the files: {err[:300]}", file=sys.stderr)
@@ -2136,7 +2284,10 @@ def rebuild(session, fetch, args):
         json.dump(session.get("Checkpoints", []), fh, ensure_ascii=False, indent=2)
     print(f"relay: restored {len(transcript)} transcript chunk(s), {len(snapshots)} snapshot(s), "
           f"{len(artifacts)} artifact(s) into {out}"
-          + (f"; files laid out in {tree_dir} on branch {branch}" if snapshots else "")
+          + (f"; files laid out in {tree_dir} " + (f"on branch {branch}" if branch else f"with no branch ({taken} {kept})")
+             if snapshots else "")
+          + ("; the checkout has changes of its own, so the session went to a new worktree beside it" if moved else "")
+          + (f"; older snapshot(s) {', '.join(skipped)} were skipped, their starting commits are not here" if skipped else "")
           + (f"; transcript bytes missing at {', '.join(gaps)} (purged or never sent)" if gaps else "")
           + (f"; transcript chunks {', '.join(overlaps)} repeat earlier bytes" if overlaps else ""))
     return 0
