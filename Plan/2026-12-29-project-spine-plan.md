@@ -19,21 +19,21 @@ Acceptance: kit_project.py بيعمل init و status و gate على مشروع �
 
 ## Phase 2: P2 Templates and skill
 Acceptance: /sabry-kit:kit-project بيمشّي مشروع client ومشروع product من Discovery لـ Closure في تجربة كاملة، وكل مستند مطلوب له قالب
-- [ ] `Templates/project/`: 11 قالب (9 مستندات، و `00-brief` و `08-operations` كل واحد بنسختين `.client` و `.product`)، صفحة لكل قالب، الخانات `TBD`، والمتطلبات مرقّمة `R1…`. المحتوى من الـ playbooks الموجودة (كل قالب يذكر الـ playbook اللي جاي منه)
-- [ ] اختبار في `test_kit_project.py`: كل مستند في `gates.json` له قالب في `Templates/project/` لكل نوع، ومفيش قالب من غير مستند
-- [ ] `skills/kit-project/phases.md`: لكل مرحلة ونوع، الأدوار والـ playbooks والقوالب، حسب جدول قسم 6 في التصميم
-- [ ] `skills/kit-project/SKILL.md` (في حدود 110 سطر): `init` · `status` · `next` · `gate` · `change`، وإمتى ما يتستخدمش (مهمة واحدة أو feature: `kit-orchestrate`)
-- [ ] سطر في `skills/kit-orchestrate/SKILL.md`: لو الـ brief فيه `Project:`، الـ handoff يبدأ بالمرحلة وبأرقام `R` بتاعة المشروع
-- [ ] `Playbooks/INDEX.md` (Project level) و `Playbooks/practices/project-kickoff.md`: Level و kickoff note يشاوروا على `.agents/project.md` و `Plan/Project/00-brief.md`، والـ memory تفضل fallback
-- [ ] القاعدة في `rules/knowledge-and-plans.md` (سطرين بالكتير، قسم 7 في التصميم)، وقياس حجم الـ rules المحقونة قبل وبعد
-- [ ] eval `evals/kit-project-fires/` (prompt + grader `tool_used` زي `kit-debt-fires`) بطلب بكلام المالك من غير اسم الـ skill
-- [ ] تجربة كاملة في مجلدين مؤقتين تحت `.agents/scratch/`: مشروع client بمستوى Standard ومشروع product بمستوى Minimum، من `init` لحد `gate G6`، وتسجيل اللي وقف أو كان تقيل
-- [ ] `README.md` و `README.en.md` (جدول الـ skills وصف الميزة)، `CHANGELOG.md`، النسخة في `.claude-plugin/plugin.json` و `.codex-plugin/plugin.json` و `kimi.plugin.json`، وتشغيل `hooks/build_adapters.py` و `hooks/test_adapters.py`
-- [ ] `code-reviewer` على الـ diff بـ context نضيف (التغيير أكبر من 150 سطر)، وتصليح الـ blockers
+- [x] `skills/kit-project/templates/`: 11 قالب لـ 10 مستندات (`00-brief` بنسختين `.client` و `.product`)، الخانات `TBD` بتلميح، والمتطلبات مرقّمة `SCOPE-01…`. كل قالب يذكر الـ playbooks اللي جاي منها
+- [x] اختبار في `test_kit_project.py`: كل مستند في `gates.json` له قالب لكل نوع ومفيش قالب من غير مستند، و `references/phases.md` مغطّي كل Gate ومستند
+- [x] `skills/kit-project/references/phases.md`: لكل مرحلة ونوع، المستندات والـ playbooks والأدوار وترتيبها
+- [x] `skills/kit-project/SKILL.md` (92 سطر): `init` · `status` · `next` · `gate` · `change`، وإمتى ما يتستخدمش (مهمة واحدة أو feature: `kit-orchestrate`)
+- [x] سطر في `skills/kit-orchestrate/SKILL.md`: لو الـ brief فيه `Project:`، الـ handoff يذكر المرحلة وبنود `SCOPE` اللي الشغل بيخدمها
+- [x] `Playbooks/INDEX.md` (Project level) و `Playbooks/practices/project-kickoff.md`: Level من `.agents/project.md` والـ kickoff note في `Plan/Project/03-plan.md`، والـ memory fallback
+- [x] القاعدة في `rules/knowledge-and-plans.md`: بند واحد (332 حرف) بيتحقن كل جلسة
+- [x] eval `evals/kit-project-fires/` (prompt + grader `tool_used`) بطلب بكلام المالك من غير اسم الـ skill. اتكتب ومتشغّلش (شوف Notes)
+- [x] تجربة في مجلدات مؤقتة تحت `.agents/scratch/`: client بمستوى Standard و product بمستوى Minimum، وتسجيل اللي وقف أو كان تقيل، وتصليحه، وإعادة تجربة الـ product (النتيجة في Notes)
+- [x] `README.md` و `README.en.md`، `CHANGELOG.md`، النسخة 0.9.0 في الـ manifests، و `hooks/build_adapters.py`
+- [x] `code-reviewer` على الـ diff بـ context نضيف، وتصليح الـ blockers
 
 ## Phase 3: P3 Traceability and reminder
-Acceptance: كل متطلب R له حالة في تقرير coverage، وتنبيه واحد غير مانع بيظهر لو كود اتكتب قبل G3
-- [ ] `kit_project.py coverage`: يقرا أرقام `R` من `Plan/Project/02-requirements.md` (أو `01-scope.md` في Minimum) ويطلّع لكل رقم: مذكور في بند plan مقفول · مذكور في اسم اختبار · مش مذكور
+Acceptance: كل بند SCOPE له حالة في تقرير coverage، وتنبيه واحد غير مانع بيظهر لو كود اتكتب قبل G3
+- [ ] `kit_project.py coverage`: يقرا بنود `SCOPE-NN` من `Plan/Project/01-scope.md` ويطلّع لكل بند: مذكور في بند plan مقفول · مذكور في اسم اختبار · مش مذكور
 - [ ] بند "كل متطلبات الـ MVP مقفولة" في G4 يتحقق منه `check G4` من `coverage` مش من checkbox يدوي
 - [ ] hook `PreToolUse` على `Write|Edit|MultiEdit` (وضع `--remind` في `kit_project.py`): ملف كود والمشروع قبل G3 → تنبيه واحد في الجلسة، غير مانع، بيتقفل بـ `project_spine`؛ مستندات `Plan/` و `.agents/` مستثناة
 - [ ] اختبارات للـ coverage وللتنبيه (مرة واحدة · مايظهرش بعد G3 · مايظهرش من غير ملف حالة)، وتسجيل الـ hook في `hooks/hooks.json` و `verify-hooks.py` و `hooks/README.md`
@@ -58,3 +58,8 @@ Decisions, blockers and anything the next session must know.
 - 2026-12-29 المالك قال "نفّذ P1 و P2 ورا بعض". P1 خلصت: 17 اختبار في `test_kit_project.py`، وكل `hooks/test_*.py` (30 ملف) و `verify-hooks.py` (81) عدّوا.
 - تعديلات على التصميم ظهرت وقت التنفيذ، من الـ playbooks الموجودة: (1) أرقام المتطلبات `SCOPE-01` مش `R1` (عرف `requirements-scoping.md` و `definition-of-done.md` و `change-requests.md`). (2) توقيع الـ scope والعرض والـ deposit في G2 مش G1، لأن التسعير بييجي بعد scope مكتوب؛ G1 للعميل بقى تأهيل الصفقة. (3) الـ kickoff وملكية الحسابات في G3. (4) `07-release.md` في G4 (خطة النشر والـ rollback قبل النشر)، `08-operations.md` في G5، ومستند عاشر `09-handover.md` للـ client في G6. (5) القوالب و `gates.json` جوه `skills/kit-project/` عشان الـ skill يشتغل لما يتنسخ لـ Codex و Kimi و Cline.
 - المشروع بيحتفظ بقائمة البنود اللي بدأ بيها: `gates.json` بيتقرا عند `init` بس، فتحديث الكيت مابيغيّرش Gates مشروع شغال.
+- 2026-12-29 P2 خلصت. التجارب: (1) product بمستوى Minimum وقف عند G1 بـ 42 `TBD`، و client بمستوى Standard عدّى G1 ووقف عند G2 بـ 12 `TBD` كلها نواقص حقيقية في الـ scope. (2) بعد تصليح القوالب والـ skill، agent جديد مشّى الـ product من `init` لـ G6: الـ 6 Gates عدّوا و 0 `TBD`. الجدول الكامل في قسم 9 من التصميم.
+- `code-reviewer` بسياق نضيف: blocker واحد (نص `Type` و `Level` من ملف الحالة كان بيدخل الـ session brief من غير فحص) و 3 إصلاحات (code block مش مقفول بيخبّي `TBD` · Gate بنوده اتمسحت بيختفي · `gate` بيقع على bytes مش UTF-8). كلهم اتصلّحوا ومعاهم 8 اختبارات: `test_kit_project.py` بقى 27.
+- eval `kit-project-fires` اتشغّل مرة واحدة: score 1.00 (الـ skill اشتغل من طلب بكلام المالك)، تكلفة $0.13.
+- **متجرّبش:** client من G3 لـ G6 · product بمستوى Standard أو Advanced · مشروع حقيقي فيه أسئلة للمالك · آخر تعديلات القوالب (بعد التجربة التانية) اتراجعت بالقراية بس.
+- ملاحظة من التجربة تستاهل قرار في P3: مشروع فيه فلوس وأرقام مرضى اتعمل Minimum بكلمة المالك؛ الـ skill بينبّه مرة واحدة وبيكمّل. كفاية ولا يبقى فيه بند في G1؟

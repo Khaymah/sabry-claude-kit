@@ -32,7 +32,8 @@
         {"types": ["client"], "text": "Scope signed by the decision maker (name and date in the document)"},
         {"types": ["client"], "text": "Offer accepted and the deposit received"},
         {"types": ["product"], "text": "The owner approved the MVP cut: what ships first and what waits"},
-        {"types": ["product"], "text": "Success metrics with target numbers are written"}
+        {"types": ["product"], "text": "Success metrics with target numbers are written"},
+        {"types": ["product"], "text": "Each launch need (billing, legal pages, onboarding, measuring the metrics, support) is a SCOPE line, or says why nothing is built for it"}
       ]
     },
     {
@@ -46,10 +47,10 @@
         {"text": "Hosting and the staging and production environments are decided"},
         {"levels": ["standard", "advanced"], "text": "Each designed screen covers the four states (empty, loading, error, success)"},
         {"levels": ["standard", "advanced"], "text": "Data model and API contracts are written before code"},
-        {"levels": ["standard", "advanced"], "text": "Threat model written when the project has sign-in, money or personal data"},
+        {"levels": ["standard", "advanced"], "text": "Features that cross a trust boundary (money, permissions, personal data, files, integrations) have a threat model"},
         {"types": ["client"], "text": "Kickoff held: decision maker, deputy, working channel and status day recorded"},
         {"types": ["client"], "text": "Each production account (domain, hosting, providers, stores) is in the client's name, or the exception is written"},
-        {"types": ["client"], "levels": ["standard", "advanced"], "text": "Long-lead items started (store accounts, merchant approval, sender names)"}
+        {"levels": ["standard", "advanced"], "text": "Long-lead items started (store accounts, merchant approval, sender names)"}
       ]
     },
     {
@@ -72,7 +73,8 @@
       "phase": "Release",
       "checks": [
         {"text": "Deployed from the tagged artifact and the post-deploy checks passed"},
-        {"text": "An uptime check from outside the server and the symptom alerts reach a phone"},
+        {"text": "An uptime check from outside the server and a disk alert reach a phone"},
+        {"levels": ["standard", "advanced"], "text": "The other symptom alerts (missing backup, error spike, certificate expiry) reach the same phone"},
         {"text": "Backups run on schedule and one restore was proven"},
         {"text": "README and runbook match what is running"},
         {"text": "Who answers an incident, and in which hours, is written"}

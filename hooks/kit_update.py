@@ -36,6 +36,14 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.9.0": {
+        "summary": [
+            "/sabry-kit:kit-project runs a whole project through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and your own products",
+            "one state file per project, a template for every document, and a line in the session brief with the phase and what the next gate still needs",
+            "nothing changes in a project until you run its init",
+        ],
+        "switches": ["project_spine"],
+    },
     "0.4.0": {
         "summary": [
             "122 playbooks (billing, inventory, booking, payments in Egypt, security, frontend, DevOps, AI): the 1 to 3 that match a request are injected with it, and your project's conventions always win over them",
