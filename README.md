@@ -266,7 +266,7 @@ your-project/
 | `Playbooks/` | مكتبة الـ best practices: `INDEX.md` للتوجيه · `backend/` · `quality/` (`BASELINE.md` · `TRAPS.md` · الـ ilities) · `architecture/` · `practices/` |
 | `Templates/eslint/` | ESLint preset للفخاخ اللي محتاجة types |
 | `benchmark/` · `benchmark2/` | نتايج القياس: [`benchmark/RESULTS.md`](benchmark/RESULTS.md) · [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). المهام والـ tests المخفية في فرع `bench` |
-| `Patterns/` · `Anti-patterns/` · `Decisions/` | المعرفة المتراكمة: اللي نجح، واللي نتجنبه، وأسباب القرارات (ADR) |
+| `Patterns/` · `Anti-patterns/` · `Decisions/` | المعرفة المتراكمة: اللي نجح، واللي نتجنبه، وشكل الـ ADR (`Decisions/README.md`). قرارات كل مشروع في `Plan/ADR/` بتاعه، والقرارات اللي عبر المشاريع في الـ Shared Memory بتاعة المالك |
 | `Quality-Gate.md` | المحاور الثمانية للقرارات المعمارية |
 | `CommunicationProfiles.md` | أسلوب الكتابة حسب الجمهور |
 | `PersonalContext.md` | **قالب** للسياق الشخصي (الحقيقي في `~/.agents/profile.md`) |
@@ -429,7 +429,7 @@ cd ~/sabry-claude-kit && git pull
 - **agent جديد:** ملف تحت `agents/` + ملف دور تحت `Roles/` (الخطوات في [Roles/README.md](Roles/README.md#adding-a-new-role)).
 - **skill جديدة:** فولدر تحت `skills/` فيه `SKILL.md` باسم مايتصادمش مع أمر مدمج.
 - **hook جديد:** [hooks/README.md › إضافة hook](hooks/README.md#9-إضافة-hook-جديد).
-- **قرار تقني:** ADR في `Decisions/`. واللي بتتعلمه يروح `Patterns/` أو `Anti-patterns/`.
+- **قرار تقني:** ADR في `Plan/ADR/` بتاع المشروع (قرار يخص الكيت نفسه يروح `Plan/ADR/` في الريبو ده)، والقرار اللي عبر المشاريع يروح الـ Shared Memory في `/owner/decisions.md`. واللي بتتعلمه يروح `Patterns/` أو `Anti-patterns/`.
 - **قياس أي تعديل في الكيت:** [`evals/`](evals/README.md) بيشغّل مهام حقيقية مع الكيت ومن غيره، ويقارن النجاح والتوكنز والتكلفة.
 - **التحقق بعد أي تعديل:**
 

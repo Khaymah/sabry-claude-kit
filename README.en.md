@@ -263,7 +263,7 @@ Full report (per task, by difficulty and task type, method and limits): [`benchm
 | `Playbooks/` | The best-practice library: `INDEX.md` router · `backend/` · `quality/` (`BASELINE.md` · `TRAPS.md` · the qualities) · `architecture/` · `practices/` |
 | `Templates/eslint/` | ESLint preset for the type-aware traps |
 | `benchmark/` · `benchmark2/` | Results: [`benchmark/RESULTS.md`](benchmark/RESULTS.md) · [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). Tasks and hidden tests are on the `bench` branch |
-| `Patterns/` · `Anti-patterns/` · `Decisions/` | Accumulated knowledge: what worked, what to avoid, why decisions were made (ADRs) |
+| `Patterns/` · `Anti-patterns/` · `Decisions/` | Accumulated knowledge: what worked, what to avoid, and the ADR format (`Decisions/README.md`). A project's ADRs live in its own `Plan/ADR/`; cross-project ones in the owner's Shared Memory |
 | `Quality-Gate.md` | The eight axes for architectural decisions |
 | `CommunicationProfiles.md` | Writing style per audience |
 | `PersonalContext.md` | **Template** for personal context (the real one is `~/.agents/profile.md`) |
@@ -426,7 +426,7 @@ A new machine follows the same quick start. The profile is set once per machine,
 - **New agent:** a file under `agents/` plus a role file under `Roles/` (steps in [Roles/README.md](Roles/README.md#adding-a-new-role)).
 - **New skill:** a folder under `skills/` with a `SKILL.md`, named so it doesn't clash with a built-in command.
 - **New hook:** [hooks/README.md › adding a hook](hooks/README.md#9-إضافة-hook-جديد).
-- **Technical decision:** an ADR in `Decisions/`; lessons go to `Patterns/` or `Anti-patterns/`.
+- **Technical decision:** an ADR in the project's `Plan/ADR/` (a decision about the kit itself goes in this repo's `Plan/ADR/`); one that holds across projects goes to Shared Memory, `/owner/decisions.md`. Lessons go to `Patterns/` or `Anti-patterns/`.
 - **Measure any kit change:** [`evals/`](evals/README.md) runs real tasks with and without the kit and compares success, tokens and cost.
 - **After any change, verify:**
 

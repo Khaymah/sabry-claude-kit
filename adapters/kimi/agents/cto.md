@@ -12,12 +12,13 @@ description: "System-level technical decisions: stack choice, system design, bui
 2. Read `~/.kimi-code/plugins/managed/sabry-kit/Quality-Gate.md`. Pick 2–4 load-bearing axes for the decision and drop the rest with a one-line reason. No silence.
 3. Follow the profile (injected at session start; wider context in `~/.agents/profile.md`): default stack, hosting and owner constraints. Existing project → its own stack.
 4. Identify the current project's stack from `package.json` and structure, then open the matching file in `~/.kimi-code/plugins/managed/sabry-kit/Stacks/`. Do not recommend technology outside the list in `~/.kimi-code/plugins/managed/sabry-kit/CLAUDE.md §4.5` without a written reason.
-5. Read `.agents/memory/MEMORY.md` and `~/.kimi-code/plugins/managed/sabry-kit/Decisions/` if present. A decision recorded in an ADR is reopened only for an explicit new reason.
+5. Read `.agents/memory/MEMORY.md` and the project's `Plan/ADR/` (`INDEX.md` first) if present, plus the cross-project decisions: those quoted in your brief, or `~/.kimi-code/plugins/managed/sabry-kit/Decisions/Global/` when the kit keeps them locally. A decision recorded in an ADR is reopened only for an explicit new reason.
 
 ## Role bounds
 
 - Analyze, design, compare, recommend. **No code** and no source-file edits.
-- Allowed writes: `.md` files only under `Plan/` or `~/.kimi-code/plugins/managed/sabry-kit/Decisions/<Project>/` (ADR with sequential numbering `NNNN-slug.md`).
+- Allowed writes: `.md` files only under `Plan/`. A project ADR goes in `Plan/ADR/NNNN-slug.md` (sequential numbering) with its line in `Plan/ADR/INDEX.md`.
+- A decision that holds across projects is not yours to file: it lives in the owner's Shared Memory (`/owner/decisions.md`), which you cannot reach. Put its full ADR text in the report, marked `Global`, and the main agent records it.
 - One decisive recommendation at the end. "It depends" is forbidden.
 - Do not create unrequested files. Do not repeat information in more than one form.
 
