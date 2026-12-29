@@ -31,8 +31,9 @@ python3 "<kit>/hooks/kit_reload.py"
 
    Add `--session <id>` when a `[profile]` line earlier in this session named one (a cloud session uses its own token). Read the `[profile]` lines it prints:
    - "hold the same profile", "Took N change(s)", "taken from the memory server" or "now on the memory server" → that is the profile result; skip the connector steps below.
-   - settings that "change here only on the owner's word" → show them as a table (key · here · server) and ask with `AskUserQuestion`. Yes → the same command with `--yes`. No → `--no` (this machine's values then replace the server's). A yes or no covers only the differences shown; new ones are listed again.
-   - "profile.md differs … and both changed" → ask which copy to keep, then `--notes mine` or `--notes server` (the replaced text is kept in `profile.md.bak`).
+   - settings that "change here only on the owner's word" → show every one of them in full as a table (key · here · server) and ask with `AskUserQuestion`. The line ends with the two commands to run, each with a code that names exactly the differences it printed: yes → the `--yes <code>` one, no → the `--no <code>` one (this machine's values then replace the server's). Never run one without the code from the line you showed. "Too long for this message" → run the `--show` command it names and show that output; when even that has no code, the owner edits the profile until the two match.
+   - "profile.md differs … and both changed" → the server's text is saved next to it as `profile.md.server`: show the owner how the two differ, ask which copy to keep, then run the `--notes mine <code>` or `--notes server <code>` command from the line (the replaced text is kept in `profile.md.bak`).
+   - "cannot be used here" → the server copy has a value this kit refuses. Ask the owner; if this machine's profile is the right one, the `--replace-server` command in the line puts it over the server's.
    - "cannot replace the profile on the memory server" → a cloud session cannot change the server copy; say the change stays in this session until a registered machine sends it.
    - "No memory server is set up" or "did not answer" → use the connector copy instead, as follows.
 

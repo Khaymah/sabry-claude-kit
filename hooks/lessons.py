@@ -235,16 +235,46 @@ def write_json(path, data):
         pass
 
 
+def trust_key(lesson):
+    """What the owner vouched for: every field of the lesson, so a line that keeps the words of one
+    of theirs and changes the rest is another lesson, and not theirs."""
+    basis = json.dumps([clean(lesson.get(k)) for k in FIELDS] + [lesson.get("kind") or ""], ensure_ascii=False)
+    return "k:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
+
+
 def trusted_ids():
-    ids = set(read_json(trusted_file(), []))
+    """The lessons the owner recorded, by trust_key. A bare id is an entry from before the keys: it
+    vouches for the first line seen with it, which adopt() then records by key and marks spent (x:<id>)."""
+    ids = {i for i in read_json(trusted_file(), []) if isinstance(i, str)}
     d = synced_dir()
     if d:
-        ids |= set(read_json(os.path.join(d, "lessons-trusted.json"), []))
-    return {i for i in ids if isinstance(i, str)}
+        ids |= {i for i in read_json(os.path.join(d, "lessons-trusted.json"), []) if isinstance(i, str)}
+    return {i for i in ids if "x:" + i not in ids}
+
+
+def adopt(lesson):
+    ids = [i for i in read_json(trusted_file(), []) if i != lesson["id"]]
+    write_json(trusted_file(), ids + [n for n in (trust_key(lesson), "x:" + lesson["id"]) if n not in ids])
+
+
+def vouched(lesson, trusted):
+    if trust_key(lesson) in trusted:
+        return True
+    if lesson["id"] not in trusted:
+        return False
+    adopt(lesson)
+    trusted.discard(lesson["id"])
+    trusted.add(trust_key(lesson))
+    return True
+
+
+def enabled(root):
+    return not kit_config or kit_config.enabled("lessons", root)
 
 
 def all_lessons(root):
-    seen, out = set(), []
+    """Every lesson this machine holds for the project. Where two share their words, the owner's own stays."""
+    seen, out = {}, []
     trusted = trusted_ids()
     path = project_file(root)
     sources = []
@@ -256,11 +286,13 @@ def all_lessons(root):
         sources.append((os.path.join(d, "lessons.md"), "owner"))
     for path, scope in sources:
         for lesson in read_lessons(path, scope):
-            if lesson["id"] in seen:
-                continue
-            seen.add(lesson["id"])
-            lesson["trusted"] = scope == "owner" or lesson["id"] in trusted
-            out.append(lesson)
+            lesson["trusted"] = scope == "owner" or vouched(lesson, trusted)
+            at = seen.get(lesson["id"])
+            if at is None:
+                seen[lesson["id"]] = len(out)
+                out.append(lesson)
+            elif lesson["trusted"] and not out[at]["trusted"]:
+                out[at] = lesson
     return out
 
 
@@ -516,7 +548,7 @@ def hook_prompt(payload, show_all):
     if prompt and len(prompt) <= 1500 and not prompt.lstrip().startswith("/"):
         if CORRECTION.search(prompt):
             parts.append(record_request())
-        elif PREFERENCE.search(prompt):
+        elif PREFERENCE.search(prompt) and not prompt.rstrip().endswith(("?", "؟")):
             parts.append(record_request(True))
     if parts:
         emit("UserPromptSubmit", "\n\n".join(parts))
@@ -638,13 +670,29 @@ def sibling(name, file):
 SCANNER = []
 
 
+def scanner():
+    if not SCANNER:
+        try:
+            SCANNER.append(sibling("scan_secrets", "scan-secrets.py"))
+        except Exception:
+            SCANNER.append(None)
+    return SCANNER[0]
+
+
 def secret_hits(text):
     try:
-        if not SCANNER:
-            SCANNER.append(sibling("scan_secrets", "scan-secrets.py"))
-        return [name for name, _ in SCANNER[0].scan_line(text)]
+        return [name for name, _ in scanner().scan_line(text)]
     except Exception:
         return []
+
+
+def clear_to_send(lesson):
+    """True when the secret scanner read the lesson and found nothing, False when it found something,
+    None when it could not run: a lesson nobody scanned does not leave the machine."""
+    try:
+        return not scanner().scan_line(" ".join(str(lesson.get(k, "")) for k in FIELDS))
+    except Exception:
+        return None
 
 
 def server_item(lesson, repo):
@@ -671,14 +719,16 @@ def queue_all(root, repo, shared):
     """Queues every lesson on this machine that the memory server was not sent in this form. One whose
     text looks like a secret is remembered as handled and never sent. Returns how many were queued."""
     queued = 0
-    for lesson in all_lessons(root):
+    for lesson in all_lessons(root) if enabled(root) else []:
         item = server_item(lesson, repo)
         if not item:
             continue
         mark = item_mark(item)
         if shared.kit_marked("lessons", item["ClientId"], mark):
             continue
-        clear = not secret_hits(" ".join(str(lesson.get(k, "")) for k in FIELDS))
+        clear = clear_to_send(lesson)
+        if clear is None:
+            break
         if shared.kit_queue("lessons", item["ClientId"], item if clear else None, mark) and clear:
             queued += 1
     return queued
@@ -720,10 +770,16 @@ def from_server(items, repo):
 
 
 def unknown(lessons, local):
-    """The lessons that are not already among this machine's own."""
-    ids = {l["id"] for l in local}
-    words = {(tokens(l.get("right")), scope_of(l)) for l in local}
-    return [l for l in lessons if l["id"] not in ids and (tokens(l.get("right")), scope_of(l)) not in words]
+    """The server's lessons that this machine does not hold itself. One the owner confirmed is hidden
+    only by one of the owner's own here: a repository's line with the same words does not stand in for it."""
+    held = lambda group: ({l["id"] for l in group}, {(tokens(l.get("right")), scope_of(l)) for l in group})
+    every, own = held(local), held([l for l in local if l.get("trusted")])
+    out = []
+    for lesson in lessons:
+        ids, words = own if lesson["trusted"] else every
+        if lesson["id"] not in ids and (tokens(lesson.get("right")), scope_of(lesson)) not in words:
+            out.append(lesson)
+    return out
 
 
 def server_cache(root):
@@ -736,12 +792,15 @@ def cached_server(root):
     return [l for l in map(as_lesson, read_json(server_cache(root), [])) if l]
 
 
-def server_text(items, root, repo):
+def server_text(items, root, repo, keep=True):
     """What a session start shows of the server's lessons: the general ones this machine does not hold
     itself, the owner's confirmed ones as corrections and the rest as notes. The scoped ones are kept
-    for --match."""
+    for --match, unless the answer is an old copy that may have been asked for another project."""
+    if not enabled(root):
+        return ""
     fresh = unknown(from_server(items, repo), all_lessons(root))
-    write_json(server_cache(root), [l for l in fresh if not is_general(l)])
+    if keep:
+        write_json(server_cache(root), [l for l in fresh if not is_general(l)])
     general = [l for l in fresh if is_general(l)]
     shown = [l for l in general if l["trusted"]][:MAX_SHOWN] + [l for l in general if not l["trusted"]][:MAX_SHOWN]
     parts = blocks(shown, OWNER_INTRO)
@@ -752,15 +811,16 @@ def server_text(items, root, repo):
 
 def trust(lesson):
     ids = read_json(trusted_file(), [])
-    if lesson["id"] not in ids:
-        ids.append(lesson["id"])
-        write_json(trusted_file(), ids)
+    if trust_key(lesson) not in ids:
+        write_json(trusted_file(), ids + [trust_key(lesson)])
 
 
 def push_shared(lesson, root):
     """Sends a lesson just recorded. A server with the kit tables takes every lesson; an older one
     takes an owner-wide lesson as a memory file, as before."""
     try:
+        if clear_to_send(lesson) is not True:
+            return ""
         shared = sibling("shared_memory", "shared_memory.py")
         if shared.hub_known(root):
             item = server_item(lesson, shared.repo_name(root) if lesson["scope"] == "project" else None)

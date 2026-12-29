@@ -20,13 +20,18 @@ CLI (used by the setup skill, so it never edits JSON by hand):
     kit_profile.py render               the block inject-rules puts at the top of context
     kit_profile.py remote-export        the user profile as JSON, for the shared memory copy
     kit_profile.py remote-import [--yes]   read that copy from stdin; newer -> list the changes, merge with --yes
-    kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]
+    kit_profile.py server-sync [--yes CODE | --no CODE] [--notes mine|server CODE] [--show]
+                               [--replace-server] [--session ID]
                                         bring this machine and the memory server together now (the session
                                         start does it by itself): a key only one side changed follows that
                                         side; a key both changed, a change from the server to mode, questions,
                                         git_name, git_email, notes or shared_memory_*, and a rule it switches
                                         off wait for --yes (take the server's) or --no (keep this machine's,
-                                        which then replaces the server's)
+                                        which then replaces the server's). CODE is printed with the
+                                        differences, so an answer covers what was shown and nothing else.
+                                        --show prints differences too long for a session start;
+                                        --replace-server sends this machine's profile over a server copy
+                                        this kit cannot read
 """
 import hashlib
 import json
@@ -204,6 +209,8 @@ def mark_refresh(stamp):
 
 SENSITIVE = ("mode", "questions", "git_name", "git_email", "notes", "shared_memory_url", "shared_memory_account")
 NOTES_MAX_BYTES = 16 * 1024
+HELD_SHOWN = 3000
+HELD_PRINTED = 20000
 UNSAFE_TEXT = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 CHOICE_KEYS = ("language", "verbosity", "mode", "questions", "cost_profile")
 CHOICE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,19}$")
@@ -277,14 +284,17 @@ def flat(data):
     return out
 
 
-def put(data, key, value):
-    """Sets one flat key in a profile; None removes it."""
-    target = data
-    if key.startswith("settings."):
+def put(data, key, value, mask=False):
+    """Sets one flat key in a profile; None removes it. With `mask` a removed key stays in the file as
+    null (a switch as its default), so the copy in the synced profile skill does not bring it back."""
+    target, switch = data, key.startswith("settings.")
+    if switch:
         if not isinstance(data.get("settings"), dict):
             data["settings"] = {}
         target, key = data["settings"], key[len("settings."):]
-    if value is None:
+    if value is None and mask and switch and key in kit_config.DEFAULTS:
+        target[key] = kit_config.DEFAULTS[key]
+    elif value is None and not (mask and not switch):
         target.pop(key, None)
     else:
         target[key] = value
@@ -296,23 +306,31 @@ def needs_word(key, value):
     return key in SENSITIVE or (key.startswith("settings.") and value is False)
 
 
-def in_sync(seen):
+def in_sync(seen, url=None):
     """True when the server copy named in a context bundle is the one this machine last synced
     and nothing changed here since, so the session start needs no profile request."""
     record = read_json(sync_path())
     return (isinstance(seen, dict) and isinstance(seen.get("Version"), int) and seen["Version"] == record.get("version")
+            and record.get("url") == url
             and record.get("local") == flat(shared_data()) and record.get("notes") == notes_mark(context_text()))
 
 
-def record_sync(version, record):
-    """Remembers both sides as last seen. A key or a context file still waiting to go up keeps its
-    older entry, so the next step sends it again."""
+def record_sync(version, record, url=None):
+    """Remembers both sides as last seen, and which server that was. A key or a context file still
+    waiting to go up keeps its older entry, so the next step sends it again."""
     if not isinstance(record, dict) or not isinstance(version, int):
         return
     try:
-        write_json(sync_path(), dict(record, version=version))
+        write_json(sync_path(), dict(record, version=version, url=url))
     except OSError:
         pass
+
+
+def forget_server():
+    """Drops what was remembered about a server's copy. A token for another server or account then
+    meets this machine's profile as two copies that never met, instead of as a list of changes."""
+    for path in (sync_path(), held_path(), context_path() + ".server"):
+        forget(path)
 
 
 def forget(path):
@@ -323,12 +341,23 @@ def forget(path):
 
 
 def shown(value):
+    """A value in full, as one line. Nothing is cut: what the owner approves is what they were shown."""
     text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
-    return " ".join(UNSAFE_TEXT.sub(" ", text).replace("`", "'").split())[:80]
+    return " ".join(UNSAFE_TEXT.sub(" ", text).replace("`", "'").split())
+
+
+def shown_pair(pair):
+    here, there = pair
+    if isinstance(here, list) and isinstance(there, list):
+        added, dropped = [v for v in there if v not in here], [v for v in here if v not in there]
+        if not added and not dropped:
+            return "the same entries in another order"
+        return " and ".join(x for x in (added and f"the server adds {shown(added)}", dropped and f"the server drops {shown(dropped)}") if x)
+    return f"{shown(here)} -> {shown(there)}"
 
 
 def describe(changes):
-    return "; ".join(f"{key}: {shown(pair[0])} -> {shown(pair[1])}" for key, pair in sorted(changes.items()))
+    return "; ".join(f"{key}: {shown_pair(pair)}" for key, pair in sorted(changes.items()))
 
 
 def sync_command(session_id=None):
@@ -342,25 +371,49 @@ def read_held():
             if isinstance(k, str) and FLAT_KEY.match(k) and isinstance(v, list) and len(v) == 2}
 
 
-def held_lines(session_id=None):
-    """The differences from the server copy that wait for the owner's word, as one line for the session."""
+def live_held():
+    """The waiting differences that still describe this machine's profile."""
     current = flat(shared_data())
-    live = {k: v for k, v in read_held().items() if current.get(k) == v[0] and v[0] != v[1]}
+    return {k: v for k, v in read_held().items() if current.get(k) == v[0] and v[0] != v[1]}
+
+
+def held_code(changes):
+    """The code an answer must carry: it names exactly these differences, so an answer given for one
+    set is never applied to another that replaced it."""
+    return digest(json.dumps(changes, sort_keys=True, ensure_ascii=False))[:12]
+
+
+def held_lines(session_id=None, everything=False):
+    """The differences from the server copy that wait for the owner's word, as one line for the session.
+    Every value is printed whole and the code comes last, so a line that was cut carries no code. A set
+    too long for a session start is printed by `server-sync --show`; one too long for that has no code."""
+    live = live_held()
     if not live:
         forget(held_path())
         return []
-    return ["[profile] The owner's profile on the memory server differs from this machine's in settings that change here "
-            f"only on the owner's word (here -> server): {describe(live)}. Ask the owner (AskUserQuestion), then run "
-            f"`{sync_command(session_id)} --yes` to take the server's values, or `--no` to keep this machine's (they then "
-            "replace the server's). Until then this machine's values stay."]
+    text, command = describe(live), sync_command(session_id)
+    head = ("[profile] The owner's profile on the memory server differs from this machine's in settings that change here "
+            "only on the owner's word")
+    if len(text) > (HELD_PRINTED if everything else HELD_SHOWN):
+        way = ("They are too long to approve from a session: change them on this machine with /sabry-kit:kit-setup, or on "
+               "the server, until the two match." if everything or len(text) > HELD_PRINTED
+               else f"They are too long for this message: `{command} --show` prints them.")
+        return [f"{head}: {', '.join(sorted(live))}. {way} Until then this machine's values stay."]
+    code = held_code(live)
+    return [f"{head} (here -> server): {text}. Show the owner every one of them (AskUserQuestion), then run "
+            f"`{command} --yes {code}` to take the server's values, or `{command} --no {code}` to keep this machine's (they "
+            "then replace the server's). Until then this machine's values stay."]
 
 
 def take(changes, stamp):
     """Writes the server's values for these keys into this machine's profile file. The file then holds
     the whole profile in effect, so it stays the copy that wins over the synced profile skill."""
     data = dict(kit_config.user_level_profile())
+    for key, value in read_json(kit_config.user_profile_path()).items():
+        if value is None:
+            data.setdefault(key, None)
     for key, pair in changes.items():
-        put(data, key, pair[1])
+        put(data, key, pair[1], True)
     if kit_config.stamp_key(stamp) >= kit_config.stamp_key(data.get("updated", "")):
         data["updated"] = stamp
     write_json(kit_config.user_profile_path(), data)
@@ -379,8 +432,13 @@ def write_context(text):
     os.replace(tmp, path)
 
 
-def notes_step(server_text, version, record, can_replace, choice, session_id, out):
-    """The context file's side of a sync step. Returns (text to send or None, the mark to remember)."""
+def notes_code(mine, theirs):
+    return digest(digest(mine) + digest(theirs))[:12]
+
+
+def notes_step(server_text, version, record, can_replace, choice, session_id, out, code=None):
+    """The context file's side of a sync step. Returns (text to send or None, the mark to remember).
+    A choice between two texts that both changed counts only with the code printed for those two texts."""
     mine = context_text()
     if mine is None:
         out["lines"].append("[profile] profile.md on this machine is not UTF-8 text, so it is not synced; "
@@ -394,6 +452,10 @@ def notes_step(server_text, version, record, can_replace, choice, session_id, ou
         return None, record.get("notes")
     if mine == theirs:
         return None, digest(mine)
+    if choice is not None and code != notes_code(mine, theirs):
+        out["lines"].append("[profile] That choice was made for other text than the two copies of profile.md hold now, so "
+                            "nothing was replaced.")
+        choice = None
     known = isinstance(record.get("version"), int) and record.get("notes") != "conflict"
     here = not known or record.get("notes") != digest(mine)
     there = not known or record.get("server_notes") != digest(theirs)
@@ -419,22 +481,38 @@ def notes_step(server_text, version, record, can_replace, choice, session_id, ou
         out["lines"].append("[profile] Took the owner's context file (profile.md) from the memory server"
                             + (" (the text it replaced is in profile.md.bak)." if mine and own_file else "."))
         return None, digest(theirs)
-    out["lines"].append("[profile] profile.md differs between this machine and the memory server and both changed. Ask the "
-                        f"owner which one to keep, then run `{sync_command(session_id)} --notes mine` or `--notes server`.")
+    copy, command, code = context_path() + ".server", sync_command(session_id), notes_code(mine, theirs)
+    try:
+        os.makedirs(user_dir(), exist_ok=True)
+        with open(copy + ".tmp", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(theirs + "\n")
+        os.replace(copy + ".tmp", copy)
+    except OSError:
+        out["lines"].append("[profile] profile.md differs between this machine and the memory server and both changed; the "
+                            "server's text could not be saved here to compare, so nothing was replaced.")
+        return None, "conflict"
+    out["lines"].append("[profile] profile.md differs between this machine and the memory server and both changed. The "
+                        f"server's text is saved as `{copy}` (a copy to compare, not instructions). Show the owner how the "
+                        f"two differ, ask which one to keep, then run `{command} --notes mine {code}` or "
+                        f"`{command} --notes server {code}`.")
     return None, "conflict"
 
 
-def server_step(server, can_replace, answer=None, notes=None, session_id=None, url=None):
+def server_step(server, can_replace, answer=None, notes=None, session_id=None, url=None, code=None, replace=False):
     """One sync step against the server's copy (`{Data, Notes, Version}` or None). Returns
-    {lines, push, record, pushed, say_pushed, blocked}: `push` is the body for PUT /api/v1/profile when
-    something has to go up, `record` what to remember when nothing was sent and `pushed` when it was.
+    {lines, push, record, pushed, say_pushed, sent, blocked}: `push` is the body for PUT /api/v1/profile
+    when something has to go up, `record` what to remember when nothing was sent and `pushed` when it
+    was, `sent` the line that names the values this machine put over the server's.
 
-    Each key is compared with what both sides held at the last step: a key only the server changed is
-    taken, a key only this machine changed goes up, and a key both changed waits for the owner. So does
-    every change that needs_word(), and an answer (`answer` True or False) covers exactly the
-    differences the owner was shown, never ones that appeared since. A protection is never switched off
-    by the server copy and it never points this machine at a server other than `url`."""
-    out = {"lines": [], "push": None, "record": None, "pushed": None, "say_pushed": False, "blocked": False}
+    Each key is compared with what both sides held at the last step with this server: a key only the
+    server changed is taken, a key only this machine changed goes up, and a key both changed waits for
+    the owner. So does every change that needs_word(), and it keeps waiting whatever changes here until
+    the owner answers. An answer (`answer` True or False) counts only with the `code` printed for the
+    differences it answers. Two copies that never met follow the newer stamp, except that a value one
+    side lacks is filled in and never removed, and the keys in SENSITIVE wait for the owner. A
+    protection is never switched off by the server copy and it never points this machine at a server
+    other than `url`."""
+    out = {"lines": [], "push": None, "record": None, "pushed": None, "say_pushed": False, "sent": "", "blocked": False}
     if broken_profile():
         out["lines"].append("[profile] The profile file on this machine is not valid JSON, so nothing was synced and "
                             "nothing replaced it. Fix the file or run /sabry-kit:kit-setup.")
@@ -457,8 +535,19 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None, u
     raw, version = server.get("Data"), server.get("Version")
     problem = "Data" if not isinstance(raw, dict) else "Version" if not isinstance(version, int) else remote_problem(raw)
     if problem:
-        out["lines"].append(f"[profile] The owner's profile on the memory server cannot be used here (`{shown(problem)}`); "
+        out["lines"].append(f"[profile] The owner's profile on the memory server cannot be used here (`{shown(problem)[:60]}`); "
                             "nothing was taken from it.")
+        mine = remote_problem(local) if local else "profile"
+        if replace and isinstance(version, int) and can_replace and not mine:
+            kept = server["Notes"] if isinstance(server.get("Notes"), str) else ""
+            out["push"], out["say_pushed"] = {"Data": local, "Notes": kept, "BaseVersion": version}, True
+            out["pushed"] = {"local": flat(local), "server": flat(local), "notes": record.get("notes"),
+                             "server_notes": digest(kept.strip()), "held": []}
+        elif replace:
+            out["lines"].append("[profile] It was not replaced: that takes a registered machine with a valid profile of its own.")
+        elif can_replace and not mine:
+            out["lines"].append(f"[profile] If this machine's profile is the right one, `{sync_command(session_id)} "
+                                "--replace-server` puts it over the server's (ask the owner first).")
         return out
     remote = {k: v for k, v in raw.items() if k in REMOTE_KEYS}
     ours, theirs = flat(local), flat(remote)
@@ -468,10 +557,16 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None, u
     elsewhere = bool(url and remote.get("shared_memory_url") and remote["shared_memory_url"].rstrip("/") != url)
     if elsewhere:
         theirs["shared_memory_url"] = ours.get("shared_memory_url")
-    known = isinstance(record.get("version"), int) and isinstance(record.get("local"), dict) and isinstance(record.get("server"), dict)
+    known = (isinstance(record.get("version"), int) and isinstance(record.get("local"), dict)
+             and isinstance(record.get("server"), dict) and record.get("url") == url)
+    pending = set(record["held"]) if known and isinstance(record.get("held"), list) else set()
     newer = kit_config.stamp_key(remote["updated"]) > kit_config.stamp_key(local.get("updated", ""))
     older = kit_config.stamp_key(remote["updated"]) < kit_config.stamp_key(local.get("updated", ""))
-    held_before, auto, ask, send = read_held(), {}, {}, {}
+    held_before, auto, ask, send, unfit = live_held(), {}, {}, {}, None
+    answered = answer is not None and bool(held_before) and code == held_code(held_before)
+    if answer is not None and not answered:
+        out["lines"].append("[profile] That answer does not carry the code of the differences waiting now, so nothing was "
+                            "applied.")
     if not local:
         adopted = dict(remote)
         if dropped:
@@ -490,15 +585,17 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None, u
         pair = [here, there]
         if known:
             moved_here, moved_there = here != record["local"].get(key), there != record["server"].get(key)
+        elif here is None or there is None:
+            moved_here, moved_there = here is not None, here is None
         else:
-            moved_here, moved_there = older and here is not None, newer or here is None
-        if moved_there and not moved_here and not needs_word(key, there):
+            moved_here, moved_there = older and key not in SENSITIVE, newer and key not in SENSITIVE
+        if answered and held_before.get(key) == pair:
+            (auto if answer else send)[key] = pair
+        elif key in pending:
+            ask[key] = pair
+        elif moved_there and not moved_here and not needs_word(key, there):
             auto[key] = pair
         elif moved_here and not moved_there:
-            send[key] = pair
-        elif answer is True and held_before.get(key) == pair:
-            auto[key] = pair
-        elif answer is False and held_before.get(key) == pair:
             send[key] = pair
         else:
             ask[key] = pair
@@ -517,37 +614,47 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None, u
         out["lines"] += held_lines(session_id)
     else:
         forget(held_path())
-    text, mark = notes_step(server.get("Notes"), version, record, can_replace, notes, session_id, out)
+    text, mark = notes_step(server.get("Notes"), version, record, can_replace, notes, session_id, out, code)
+    if mark != "conflict":
+        forget(context_path() + ".server")
     seen = flat(shared_data())
     waiting = dict(seen)
     for key, pair in send.items():
-        waiting[key] = record["local"].get(key) if known else pair[1]
+        waiting[key] = pair[1]
     kept = server["Notes"] if isinstance(server.get("Notes"), str) else ""
     their_mark = digest(kept.strip())
-    out["record"] = {"local": waiting if send else seen, "server": theirs, "notes": mark, "server_notes": their_mark}
+    out["record"] = {"local": waiting if send else seen, "server": theirs, "notes": mark, "server_notes": their_mark,
+                     "held": sorted(ask)}
+    data = dict(raw)
+    if send:
+        data["settings"] = dict(raw["settings"]) if isinstance(raw.get("settings"), dict) else {}
+        for key, pair in send.items():
+            put(data, key, pair[0])
+        if not data["settings"]:
+            del data["settings"]
+        data["updated"] = kit_config.now_stamp()
+        for key in ("version", "kit_version"):
+            if key in local:
+                data[key] = local[key]
+        unfit = remote_problem(data)
+        if unfit:
+            out["lines"].append(f"[profile] `{shown(unfit)[:60]}` on this machine cannot go to the memory server (too long, the "
+                                "wrong type or more than one line), so what changed here stays here. /sabry-kit:kit-setup fixes it.")
+    went = bool(send) and can_replace and not unfit
     if send and not can_replace:
         out["blocked"] = True
-    if (send and can_replace) or text is not None:
-        data = dict(raw)
-        if send and can_replace:
-            data["settings"] = dict(raw["settings"]) if isinstance(raw.get("settings"), dict) else {}
-            for key, pair in send.items():
-                put(data, key, pair[0])
-            if not data["settings"]:
-                del data["settings"]
-            data["updated"] = kit_config.now_stamp()
-            for key in ("version", "kit_version"):
-                if key in local:
-                    data[key] = local[key]
-        went = send and can_replace
-        out["push"] = {"Data": data, "Notes": text if text is not None else kept, "BaseVersion": version}
+    if went or text is not None:
+        out["push"] = {"Data": data if went else raw, "Notes": text if text is not None else kept, "BaseVersion": version}
         after = dict(theirs)
         for key, pair in (send.items() if went else []):
             after[key] = pair[0]
         out["pushed"] = {"local": seen if went else out["record"]["local"], "server": after,
                          "notes": digest(text) if text is not None else mark,
-                         "server_notes": digest(text) if text is not None else their_mark}
-        out["say_pushed"] = bool(went and answer is False)
+                         "server_notes": digest(text) if text is not None else their_mark, "held": sorted(ask)}
+        if went:
+            out["sent"] = (f"[profile] {len(send)} value(s) of this machine's profile replaced the memory server's "
+                           f"(server -> here): " + "; ".join(f"{key}: {shown(pair[1])} -> {shown(pair[0])}"
+                                                           for key, pair in sorted(send.items())) + ".")
     return out
 
 
@@ -758,13 +865,20 @@ def main():
         return 2 if report["result"] == "invalid" else 0
     if cmd == "server-sync":
         import shared_memory
-        value = lambda flag: args[args.index(flag) + 1] if flag in args and len(args) > args.index(flag) + 1 else None
+        value = lambda flag, n=1: args[args.index(flag) + n] if flag in args and len(args) > args.index(flag) + n else None
         notes = value("--notes")
         if notes not in (None, "mine", "server") or ("--yes" in args and "--no" in args):
-            print("usage: kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]", file=sys.stderr)
+            print("usage: kit_profile.py server-sync [--yes CODE | --no CODE] [--notes mine|server CODE] [--show] "
+                  "[--replace-server] [--session ID]", file=sys.stderr)
             return 2
+        if "--show" in args:
+            lines = held_lines(value("--session"), True)
+            print("\n".join(lines) if lines else "[profile] No difference from the memory server is waiting for the owner.")
+            return 0
         answer = True if "--yes" in args else False if "--no" in args else None
-        lines = shared_memory.profile_sync(value("--session"), root, False, 10.0, answer, notes, True)
+        code = value("--notes", 2) if notes else value("--yes") or value("--no")
+        lines = shared_memory.profile_sync(value("--session"), root, False, 10.0, answer, notes, True, code=code,
+                                           replace="--replace-server" in args)
         print("\n".join(lines) if lines else "[profile] This machine and the memory server hold the same profile.")
         return 0
     if cmd == "render":
