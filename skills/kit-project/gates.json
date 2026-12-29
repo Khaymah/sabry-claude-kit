@@ -1,0 +1,113 @@
+{
+  "docs_dir": "Plan/Project",
+  "types": ["client", "product"],
+  "levels": ["minimum", "standard", "advanced"],
+  "gates": [
+    {
+      "id": "G1",
+      "name": "Go / No-Go",
+      "phase": "Discovery",
+      "checks": [
+        {"types": ["client"], "text": "The client's problem, the users and the result they pay for are written in the client's words"},
+        {"types": ["client"], "text": "A named decision maker and the budget range are known"},
+        {"types": ["client"], "text": "Deal check done: price floor, one-time or retainer, duration, and the alternatives (raise the price, retainer, productize, decline)"},
+        {"types": ["client"], "text": "Verdict recorded in the brief: pursue, reshape or decline"},
+        {"types": ["product"], "text": "Problem and target customer are written from evidence (interviews, data, competitor scan), with what is still assumed"},
+        {"types": ["product"], "text": "Revenue model and a first price are written"},
+        {"types": ["product"], "text": "Build cost and monthly running cost are estimated as ranges"},
+        {"types": ["product"], "text": "A stop rule is written: which result by which date ends or changes the project"},
+        {"types": ["product"], "text": "Verdict recorded in the brief: proceed, adjust or stop"}
+      ]
+    },
+    {
+      "id": "G2",
+      "name": "Scope",
+      "phase": "Scope",
+      "checks": [
+        {"text": "Every capability is a numbered SCOPE line with acceptance criteria a tester can check"},
+        {"text": "The out-of-scope list is written"},
+        {"text": "The estimate is a range with assumptions, exclusions and the biggest unknown"},
+        {"levels": ["standard", "advanced"], "text": "Non-functional numbers are stated (users, data size, devices, languages, uptime), or marked not applicable with the reason"},
+        {"levels": ["standard", "advanced"], "text": "Business rules and the permission matrix cover every role"},
+        {"types": ["client"], "text": "Scope signed by the decision maker (name and date in the document)"},
+        {"types": ["client"], "text": "Offer accepted and the deposit received"},
+        {"types": ["product"], "text": "The owner approved the MVP cut: what ships first and what waits"},
+        {"types": ["product"], "text": "Success metrics with target numbers are written"}
+      ]
+    },
+    {
+      "id": "G3",
+      "name": "Technical",
+      "phase": "Blueprint",
+      "checks": [
+        {"text": "Milestones have dates and each lists its SCOPE lines"},
+        {"text": "Top risks have an owner and a mitigation"},
+        {"text": "Every load-bearing decision (stack, database, auth, integrations) has an ADR"},
+        {"text": "Hosting and the staging and production environments are decided"},
+        {"levels": ["standard", "advanced"], "text": "Each designed screen covers the four states (empty, loading, error, success)"},
+        {"levels": ["standard", "advanced"], "text": "Data model and API contracts are written before code"},
+        {"levels": ["standard", "advanced"], "text": "Threat model written when the project has sign-in, money or personal data"},
+        {"types": ["client"], "text": "Kickoff held: decision maker, deputy, working channel and status day recorded"},
+        {"types": ["client"], "text": "Each production account (domain, hosting, providers, stores) is in the client's name, or the exception is written"},
+        {"types": ["client"], "levels": ["standard", "advanced"], "text": "Long-lead items started (store accounts, merchant approval, sender names)"}
+      ]
+    },
+    {
+      "id": "G4",
+      "name": "Release",
+      "phase": "Build & QA",
+      "checks": [
+        {"text": "Every MVP SCOPE line meets the definition of done"},
+        {"text": "Critical journeys are tested end to end, each with one failure path"},
+        {"text": "Authorization is tested server-side: another user's or tenant's id is refused"},
+        {"text": "Pre-launch security checklist run with no blocking finding open"},
+        {"text": "No open S1 or S2 bug"},
+        {"types": ["client"], "text": "UAT signed by the decision maker (name and date)"},
+        {"types": ["product"], "text": "The owner or beta users accepted the release candidate on staging"}
+      ]
+    },
+    {
+      "id": "G5",
+      "name": "Production",
+      "phase": "Release",
+      "checks": [
+        {"text": "Deployed from the tagged artifact and the post-deploy checks passed"},
+        {"text": "An uptime check from outside the server and the symptom alerts reach a phone"},
+        {"text": "Backups run on schedule and one restore was proven"},
+        {"text": "README and runbook match what is running"},
+        {"text": "Who answers an incident, and in which hours, is written"}
+      ]
+    },
+    {
+      "id": "G6",
+      "name": "Closure",
+      "phase": "Closure",
+      "checks": [
+        {"types": ["client"], "text": "Every account and asset is in the client's name with an owner, 2FA holder and renewal date"},
+        {"types": ["client"], "text": "Every credential you knew is rotated, and your access is removed or cut to what the maintenance contract needs"},
+        {"types": ["client"], "text": "Repository handed over with full history"},
+        {"types": ["client"], "text": "Admins trained; open items and the warranty start date are listed"},
+        {"types": ["client"], "text": "Client data deleted from your machines"},
+        {"types": ["client"], "text": "Final invoice sent"},
+        {"types": ["client"], "text": "A maintenance retainer was offered in writing"},
+        {"types": ["product"], "text": "Billing works end to end with one real payment: subscribe, renew, cancel"},
+        {"types": ["product"], "text": "Terms of service and privacy policy are published"},
+        {"types": ["product"], "text": "A new customer can sign up and reach first value without help"},
+        {"types": ["product"], "text": "The success metrics from the scope are measured in production"},
+        {"types": ["product"], "text": "A support channel and its response times are published"}
+      ]
+    }
+  ],
+  "documents": [
+    {"file": "00-brief.md", "gate": "G1", "per_type": true},
+    {"file": "01-scope.md", "gate": "G2"},
+    {"file": "02-requirements.md", "gate": "G2", "levels": ["standard", "advanced"]},
+    {"file": "03-plan.md", "gate": "G3"},
+    {"file": "04-design.md", "gate": "G3", "levels": ["standard", "advanced"]},
+    {"file": "05-blueprint.md", "gate": "G3", "levels": ["standard", "advanced"]},
+    {"file": "06-qa.md", "gate": "G4", "levels": ["standard", "advanced"]},
+    {"file": "07-release.md", "gate": "G4"},
+    {"file": "08-operations.md", "gate": "G5", "levels": ["standard", "advanced"]},
+    {"file": "09-handover.md", "gate": "G6", "types": ["client"], "levels": ["standard", "advanced"]}
+  ]
+}

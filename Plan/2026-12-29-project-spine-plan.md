@@ -7,15 +7,15 @@
 
 ## Phase 1: P1 Spine
 Acceptance: kit_project.py بيعمل init و status و gate على مشروع تجريبي للنوعين، وسطر Project بيظهر في الـ session brief، واختباراته عادّية
-- [ ] موافقة المالك على التصميم وكلمة "نفّذ" قبل أي كود
-- [ ] `skills/kit-project/gates.json`: الـ 6 مراحل، جدول المستندات (Gate + مستويات + نسخ النوع)، وبنود كل Gate بالنص والأنواع والمستويات، حسب قسم 1 و 4 في التصميم. بنود client مأخوذة من `Playbooks/practices/project-kickoff.md` و `client-handover.md` و `prelaunch-security-checklist.md` مش من الذاكرة
-- [ ] `hooks/kit_project.py` أمر `init`: يكتب `.agents/project.md` من `gates.json` مفلتر بالنوع والمستوى، وينشئ `Plan/Project/`؛ يرفض لو الملف موجود أو symlink (نفس فحص `kit_plans.cmd_new`)؛ `--phase N` يسجّل الـ Gates اللي قبله `adopted`
-- [ ] `kit_project.py` أمر `status` و `status --json`: النوع، المستوى، المرحلة (أول Gate مفتوح)، بنود الـ Gate الحالي، وحالة كل مستند مطلوب (موجود · فيه TBD · ناقص). القراية بـ `kit_plans.parse` من غير parser جديد
-- [ ] `kit_project.py` أمر `check G<n>`: exit 1 مع قائمة الناقص لو فيه checkbox مفتوح، مستند مطلوب مش موجود، أو `TBD` خارج الـ code blocks
-- [ ] `kit_project.py` أمر `gate G<n> --approve` و `--waive "<reason>"`: يرفض لو الـ Gate اللي قبله مفتوح؛ `--approve` يرفض لو `check` فشل؛ يكتب `passed <date>` أو `waived <date>: <reason>` في عنوان الـ Gate
-- [ ] `brief_line(root)` في `kit_project.py` و switch `project_spine` في `kit_config.DEFAULTS`؛ `hooks/project-brief.py` يضيف السطر بعد سطر الـ plan. من غير ملف حالة: مفيش سطر
-- [ ] `hooks/test_kit_project.py` (unittest، نفس أسلوب `test_kit_plans.py`): init للنوعين وللمستويات الثلاثة · Minimum بيطلّع 4 مستندات بس · gate بيرفض مع TBD ومع checkbox مفتوح ومع Gate سابق مفتوح · waive و adopt بيتسجلوا · سطر الـ brief بيظهر ويختفي بالـ switch · ملف حالة symlink بيتجاهل
-- [ ] تشغيل كل `hooks/test_*.py` و `hooks/verify-hooks.py` والتأكد إن مفيش اختبار قديم اتكسر
+- [x] موافقة المالك على التصميم وكلمة "نفّذ" قبل أي كود
+- [x] `skills/kit-project/gates.json`: الـ 6 مراحل، جدول المستندات (Gate + مستويات + نسخ النوع)، وبنود كل Gate بالنص والأنواع والمستويات، حسب قسم 1 و 4 في التصميم. بنود client مأخوذة من `Playbooks/practices/project-kickoff.md` و `client-handover.md` و `prelaunch-security-checklist.md` مش من الذاكرة
+- [x] `hooks/kit_project.py` أمر `init`: يكتب `.agents/project.md` من `gates.json` مفلتر بالنوع والمستوى (المجلد `Plan/Project/` بيتنشئ مع أول مستند)؛ يرفض لو الملف موجود أو symlink (نفس فحص `kit_plans.cmd_new`)؛ `--phase N` يسجّل الـ Gates اللي قبله `adopted`
+- [x] `kit_project.py` أمر `status` و `status --json`: النوع، المستوى، المرحلة (أول Gate مفتوح)، بنود الـ Gate الحالي، وحالة كل مستند مطلوب (موجود · فيه TBD · ناقص). القراية بـ `kit_plans.parse` من غير parser جديد
+- [x] `kit_project.py` أمر `check G<n>`: exit 1 مع قائمة الناقص لو فيه checkbox مفتوح، مستند مطلوب مش موجود، أو `TBD` خارج الـ code blocks
+- [x] `kit_project.py` أمر `gate G<n> --approve` و `--waive "<reason>"`: يرفض لو الـ Gate اللي قبله مفتوح؛ `--approve` يرفض لو `check` فشل؛ يكتب `passed <date>` أو `waived <date>: <reason>` في عنوان الـ Gate
+- [x] `brief_line(root)` في `kit_project.py` و switch `project_spine` في `kit_config.DEFAULTS`؛ `hooks/project-brief.py` يضيف السطر بعد سطر الـ plan. من غير ملف حالة: مفيش سطر
+- [x] `hooks/test_kit_project.py` (unittest، نفس أسلوب `test_kit_plans.py`): init للنوعين وللمستويات الثلاثة · Minimum بيطلّع 4 مستندات بس · gate بيرفض مع TBD ومع checkbox مفتوح ومع Gate سابق مفتوح · waive و adopt بيتسجلوا · سطر الـ brief بيظهر ويختفي بالـ switch · ملف حالة symlink بيتجاهل
+- [x] تشغيل كل `hooks/test_*.py` و `hooks/verify-hooks.py` والتأكد إن مفيش اختبار قديم اتكسر
 
 ## Phase 2: P2 Templates and skill
 Acceptance: /sabry-kit:kit-project بيمشّي مشروع client ومشروع product من Discovery لـ Closure في تجربة كاملة، وكل مستند مطلوب له قالب
@@ -55,3 +55,6 @@ Decisions, blockers and anything the next session must know.
 - المراحل 6 مش 7: كل مرحلة بيقفلها Gate واحد، والمرحلة الحالية بتتحسب من أول Gate مفتوح.
 - متساب بقصد: نوع `internal` · مزامنة GitHub Issues · منع الكتابة قبل الـ Gate.
 - التقدير: P1 من 1 لـ 2 جلسة · P2 من 2 لـ 3 (النوعين) · P3 جلسة · P4 من 1 لـ 2. أكبر مجهول في P2: طول القالب اللي يتملي فعلاً.
+- 2026-12-29 المالك قال "نفّذ P1 و P2 ورا بعض". P1 خلصت: 17 اختبار في `test_kit_project.py`، وكل `hooks/test_*.py` (30 ملف) و `verify-hooks.py` (81) عدّوا.
+- تعديلات على التصميم ظهرت وقت التنفيذ، من الـ playbooks الموجودة: (1) أرقام المتطلبات `SCOPE-01` مش `R1` (عرف `requirements-scoping.md` و `definition-of-done.md` و `change-requests.md`). (2) توقيع الـ scope والعرض والـ deposit في G2 مش G1، لأن التسعير بييجي بعد scope مكتوب؛ G1 للعميل بقى تأهيل الصفقة. (3) الـ kickoff وملكية الحسابات في G3. (4) `07-release.md` في G4 (خطة النشر والـ rollback قبل النشر)، `08-operations.md` في G5، ومستند عاشر `09-handover.md` للـ client في G6. (5) القوالب و `gates.json` جوه `skills/kit-project/` عشان الـ skill يشتغل لما يتنسخ لـ Codex و Kimi و Cline.
+- المشروع بيحتفظ بقائمة البنود اللي بدأ بيها: `gates.json` بيتقرا عند `init` بس، فتحديث الكيت مابيغيّرش Gates مشروع شغال.

@@ -66,6 +66,7 @@ SWITCH_LABELS = {
     "verify_reminder": "verify-before-done reminder",
     "lessons": "lessons from the owner's corrections",
     "long_task_plans": "checkbox plans for long tasks",
+    "project_spine": "project phase and gates in the session brief",
     "turn_anchor": "the basics (language, questions, permission, attribution) with every message",
     "attribution_guard": "Claude Code attribution off in project settings",
 }
