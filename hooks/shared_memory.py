@@ -44,13 +44,19 @@ FLUSH_SECONDS = 2.0
 LOCK_STALE_SECONDS = 30
 LOCK_WAIT_SECONDS = 1.0
 MAX_RESPONSE_BYTES = 64 * 1024
+PROFILE_BYTES = 256 * 1024
+MAX_SHOWN_CHARS = 9000
 MAX_OUTBOX_LINES = 500
 BATCH = 50
 START_SECONDS = 5.0
 KIT_PARTS = {"lessons": 500, "events": 2000, "projects": 50, "nights": 50}
 KIT_BATCH = {"lessons": 50, "events": 200}
-KIT_ROUNDS = 20
+KIT_ROUNDS = 400
+KIT_FINAL = {"lessons": ("Created", "Updated", "Unchanged", "Rejected"), "events": ("Recorded", "Duplicate", "Rejected"),
+             "projects": ("Created", "Updated", "Unchanged", "Stale", "Rejected"),
+             "nights": ("Created", "Updated", "Unchanged", "Stale", "Rejected")}
 STARTED_DAYS = 14
+LATE_TRIES = 3
 LESSONS_PREFIX = "/lessons/general/"
 TOKEN = re.compile(r"^smk_[A-Za-z0-9_-]{43}$")
 ENTRY_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -107,6 +113,14 @@ def read_json(path, default):
         return data if isinstance(data, type(default)) else default
     except (OSError, ValueError):
         return default
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def write_private(path, text):
@@ -228,7 +242,7 @@ def opener(url):
     return urllib.request.build_opener(*handlers)
 
 
-def request(url, token, method, path, body, timeout):
+def request(url, token, method, path, body, timeout, limit=MAX_RESPONSE_BYTES):
     """(status, data, error). On an HTTP error `data` is the server's JSON body when it sent one."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url + path, data=data, method=method)
@@ -238,8 +252,8 @@ def request(url, token, method, path, body, timeout):
         req.add_header("Content-Type", "application/json")
     try:
         with opener(url).open(req, timeout=timeout) as res:
-            raw = res.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
+            raw = res.read(limit + 1)
+            if len(raw) > limit:
                 return res.status, None, "response too large"
             return res.status, json.loads(raw.decode("utf-8")), None
     except urllib.error.HTTPError as error:
@@ -512,8 +526,15 @@ def flush_note(result):
     return ("[shared-memory] Outbox: " + ", ".join(notes) + ".") if notes else ""
 
 
+def fit(text, limit=MAX_SHOWN_CHARS):
+    """Claude Code swaps a hook's context for a preview once it is too long, so the tail is cut instead."""
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit("\n", 1)[0] + "\n[shared-memory] The rest was cut to fit this message."
+
+
 def emit(text):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}},
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": fit(text)}},
                      ensure_ascii=False))
 
 
@@ -541,7 +562,13 @@ def kit_queue(part, key, item):
         write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
 
 
-def kit_batch(box):
+def kit_batch(box, single=False):
+    """The next request's items. `single`: one item only, so a request the server calls invalid names its item."""
+    empty = {name: {} for name in KIT_PARTS}
+    for name in ("lessons", "events", "projects") if single else ():
+        if box[name]:
+            key = next(iter(box[name]))
+            return dict(empty, **{name: {key: box[name][key]}})
     lessons = dict(list(box["lessons"].items())[:KIT_BATCH["lessons"]])
     events = dict(list(box["events"].items())[:KIT_BATCH["events"]])
     night = next(iter(box["nights"].items()), None)
@@ -578,6 +605,20 @@ def kit_refusals(batch, data):
     return out
 
 
+def kit_settled(batch, data):
+    """The items of a batch the server gave a final answer for; anything else stays queued."""
+    done = {name: {} for name in batch}
+    for name, field in (("lessons", "Lessons"), ("events", "Events")):
+        results = data.get(field) if isinstance(data.get(field), list) else []
+        final = {r.get("ClientId") for r in results if isinstance(r, dict) and r.get("Status") in KIT_FINAL[name]}
+        done[name] = {key: item for key, item in batch[name].items() if item.get("ClientId") in final}
+    for name, field in (("projects", "Project"), ("nights", "Night")):
+        result = data.get(field)
+        if isinstance(result, dict) and result.get("Status") in KIT_FINAL[name]:
+            done[name] = dict(batch[name])
+    return done
+
+
 def kit_done(batch):
     with OutboxLock():
         box = read_kit_outbox()
@@ -589,10 +630,12 @@ def kit_done(batch):
 
 
 def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None):
-    """Sends the kit outbox. What the server answered is final (stored or refused); what it never saw stays queued."""
-    started, sent, refused, error = time.time(), 0, [], None
+    """Sends the kit outbox. An item leaves it only on the server's final answer for that item (stored
+    or refused). A request the server calls invalid as a whole is sent again one item at a time, so
+    only the item at fault is dropped."""
+    started, sent, refused, error, single = time.time(), 0, [], None, False
     for _ in range(KIT_ROUNDS):
-        batch = kit_batch(read_kit_outbox())
+        batch = kit_batch(read_kit_outbox(), single)
         size = sum(len(items) for items in batch.values())
         if not size:
             break
@@ -602,17 +645,28 @@ def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None):
             break
         status, data, error = kit_send(session_id, "POST", "/api/v1/kit/sync", kit_body(batch), left, root)
         if status in (400, 413):
-            refused.append(one_line((data or {}).get("Message") or error, 160))
             error = None
+            if size > 1:
+                single = True
+                continue
+            name = next(part for part, items in batch.items() if items)
+            refused.append(f"{name[:-1]} {one_line(next(iter(batch[name])), 64)}: "
+                           + one_line((data or {}).get("Message") or f"HTTP {status}", 160))
+            done = batch
         elif error is not None or not isinstance(data, dict):
             error = error or "unexpected response"
             break
         else:
-            found = kit_refusals(batch, data)
+            done = kit_settled(batch, data)
+            settled = sum(len(items) for items in done.values())
+            if not settled:
+                error = "unexpected response"
+                break
+            found = kit_refusals(done, data)
             refused += found
-            sent += size - len(found)
+            sent += settled - len(found)
         try:
-            kit_done(batch)
+            kit_done(done)
         except (OSError, TimeoutError):
             error = "outbox is locked"
             break
@@ -637,7 +691,8 @@ def profile_module():
         return None
 
 
-def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, answer=None, notes=None, explicit=False):
+def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, answer=None, notes=None, explicit=False,
+                 deadline=None):
     """Brings the owner profile on this machine and on the server together; returns the lines to show.
     `seen` is the profile part of a context bundle just read: when it is the copy this machine last
     synced and nothing changed here, no request is made."""
@@ -649,20 +704,28 @@ def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, 
         return kit_profile.held_lines(session_id)
     if seen is None and not kit_profile.shared_data():
         return []
-    status, data, error = with_deadline(lambda: request(url, token, "GET", "/api/v1/profile", None, seconds), seconds,
-                                        (None, None, "timed out"))
+    status, data, error = with_deadline(
+        lambda: request(url, token, "GET", "/api/v1/profile", None, seconds, PROFILE_BYTES), seconds, (None, None, "timed out"))
     if error is not None or not isinstance(data, dict):
         return [f"[profile] The memory server did not answer ({error or 'unexpected response'})."] if explicit else []
     can_replace = any(kind == "device" for _, _, kind in kit_access(session_id, root))
-    step = kit_profile.server_step(data.get("Profile"), can_replace, answer, notes, session_id, url)
+    server = data.get("Profile")
+    step = kit_profile.server_step(server, can_replace, answer, notes, session_id, url)
     lines = step["lines"]
+    version = server.get("Version") if isinstance(server, dict) else None
+    if step["blocked"] and explicit:
+        lines.append("[profile] This session's token cannot replace the profile on the memory server, so what changed "
+                     "here stays on this machine until a registered machine sends it.")
     if step["push"]:
-        status, sent, error = kit_send(session_id, "PUT", "/api/v1/profile", step["push"], max(seconds, FLUSH_SECONDS), root)
+        limit = max(seconds, FLUSH_SECONDS) if deadline is None else max(0.3, min(FLUSH_SECONDS, deadline - time.time()))
+        status, sent, error = kit_send(session_id, "PUT", "/api/v1/profile", step["push"], limit, root)
         if error is None and isinstance(sent, dict) and isinstance(sent.get("Version"), int):
-            kit_profile.record_sync(sent["Version"])
+            kit_profile.record_sync(sent["Version"], step["pushed"])
             if step["say_pushed"] or explicit:
                 lines.append(f"[profile] The owner's profile on this machine is now on the memory server (version {sent['Version']}).")
-        elif status == 409:
+            return lines
+        kit_profile.record_sync(version, step["record"])
+        if status == 409:
             lines.append("[profile] The server copy of the profile changed while this one was being sent; they sync on the next session start.")
         elif status == 400:
             lines.append("[profile] The memory server refused the profile: " + one_line((sent or {}).get("Message") or error, 200))
@@ -671,14 +734,27 @@ def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, 
                          f"Run `python3 \"{os.path.abspath(__file__)}\" login` once.")
         elif explicit:
             lines.append(f"[profile] The profile was not sent ({error or 'unexpected response'}).")
-    elif step["version"] is not None:
-        kit_profile.record_sync(step["version"])
+    else:
+        kit_profile.record_sync(version, step["record"])
     return lines
 
 
 def started_path(session_id):
     safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")[:64]
     return os.path.join(started_dir(), safe) if safe else None
+
+
+def late_try(session_id):
+    """Counts one failed late start; True once the session has used its tries."""
+    path = started_path(session_id)
+    if not path:
+        return True
+    tries = len(read_json(path + ".tries", {}).get("at", [])) + 1
+    try:
+        write_private(path + ".tries", json.dumps({"at": [0] * tries}))
+    except OSError:
+        return True
+    return tries >= LATE_TRIES
 
 
 def mark_started(session_id):
@@ -698,10 +774,11 @@ def mark_started(session_id):
 
 
 def start_text(payload, root):
+    """(text, reached): what a session start shows, and whether the server answered. Text None: nothing to ask with."""
     session = payload.get("session_id")
     url, token, kind = access(session, root)
     if not url:
-        return None
+        return None, False
     deadline = time.time() + START_SECONDS
     left = lambda limit: max(0.3, min(limit, deadline - time.time()))
     bundle, error = fetch(url, token, repo=repo_name(root))
@@ -712,11 +789,14 @@ def start_text(payload, root):
             pass
         parts = [render(bundle)]
         if bundle.get("Version") == 2:
-            parts += profile_sync(session, root, bundle.get("Profile"), left(FETCH_SECONDS))
+            try:
+                parts += profile_sync(session, root, bundle.get("Profile"), left(FETCH_SECONDS), deadline=deadline)
+            except Exception:
+                parts.append("[profile] The profile could not be synced with the memory server this time.")
             parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root)))
         if kind == "device":
             parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
-        return "\n\n".join(x for x in parts if x)
+        return "\n\n".join(x for x in parts if x), True
     cached = load_cache()
     if cached:
         text = render(cached["bundle"], f"The server did not answer ({error}), so this is the cached copy "
@@ -728,12 +808,12 @@ def start_text(payload, root):
         text += f"\n{queued} general lesson(s) are queued and go out on the next session start that reaches it."
     if waiting:
         text += f"\n{waiting} kit item(s) are queued and go out when the server answers."
-    return text
+    return text, False
 
 
 def hook_start(payload):
     root = kit_config.project_root(payload.get("cwd")) if kit_config else None
-    text = start_text(payload, root)
+    text, _ = start_text(payload, root)
     if text is not None:
         mark_started(payload.get("session_id"))
     if text:
@@ -747,15 +827,19 @@ def hook_flush(payload):
     root = kit_config.project_root(payload.get("cwd")) if kit_config else None
     session, kit_profile = payload.get("session_id"), profile_module()
     marker = started_path(session)
+    late = kit_profile.late_path(session) if kit_profile else None
     if marker and not os.path.exists(marker) and not settings()[0]:
-        text = start_text(payload, root)
-        if text is not None:
+        text, reached = start_text(payload, root)
+        if text is not None and (reached or late_try(session)):
             mark_started(session)
-            if text and kit_profile and kit_profile.late_path(session):
-                write_private(kit_profile.late_path(session), text)
+            if text and late:
+                write_private(late, fit(text))
+        if text is not None:
             return
     if kit_queued() and enabled(root):
-        kit_flush(session, FLUSH_SECONDS, root)
+        note = kit_flush_note(dict(kit_flush(session, FLUSH_SECONDS, root), error=None))
+        if note and late:
+            write_private(late, fit("\n\n".join(x for x in (read_text(late), note) if x)))
 
 
 LOGIN_SCOPES = ["context:read", "lessons:write", "relay:write", "relay:read", "kit:read", "kit:write"]

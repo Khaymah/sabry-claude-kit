@@ -22,14 +22,16 @@ CLI (used by the setup skill, so it never edits JSON by hand):
     kit_profile.py remote-import [--yes]   read that copy from stdin; newer -> list the changes, merge with --yes
     kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]
                                         bring this machine and the memory server together now (the session
-                                        start does it by itself): the newer side wins; a change from the server
-                                        to mode, questions, git_name, git_email, notes or shared_memory_* waits
-                                        for --yes (take it) or --no (keep this machine's, which then replaces
-                                        the server's)
+                                        start does it by itself): a key only one side changed follows that
+                                        side; a key both changed, a change from the server to mode, questions,
+                                        git_name, git_email, notes or shared_memory_*, and a rule it switches
+                                        off wait for --yes (take the server's) or --no (keep this machine's,
+                                        which then replaces the server's)
 """
 import hashlib
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -202,6 +204,11 @@ def mark_refresh(stamp):
 
 SENSITIVE = ("mode", "questions", "git_name", "git_email", "notes", "shared_memory_url", "shared_memory_account")
 NOTES_MAX_BYTES = 16 * 1024
+UNSAFE_TEXT = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
+CHOICE_KEYS = ("language", "verbosity", "mode", "questions", "cost_profile")
+CHOICE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,19}$")
+SWITCH_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+FLAT_KEY = re.compile(r"^(settings\.)?[a-z][a-z0-9_]{0,39}$")
 
 
 def state_file(name):
@@ -224,7 +231,7 @@ def late_path(session_id):
 
 def digest(value):
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
 def shared_data():
@@ -232,13 +239,61 @@ def shared_data():
     return {k: v for k, v in kit_config.user_level_profile().items() if k in REMOTE_KEYS}
 
 
+def broken_profile():
+    """True when this machine's profile file exists and is not a JSON object: it is then never replaced."""
+    path = kit_config.user_profile_path()
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return not isinstance(json.load(fh), dict)
+    except (OSError, ValueError):
+        return True
+
+
 def context_text():
+    """The owner's context file as text: "" when there is none, None when it exists and is not UTF-8 text."""
     path = existing_context_path()
+    if not path:
+        return ""
     try:
         with open(path, encoding="utf-8") as fh:
             return fh.read().strip()
-    except (OSError, TypeError, ValueError):
-        return ""
+    except (OSError, ValueError):
+        return None
+
+
+def notes_mark(text):
+    return digest(text) if isinstance(text, str) else "unreadable"
+
+
+def flat(data):
+    """A profile copy as one level of values that two copies can be compared by: no stamps, and every
+    switch with the value it has in effect."""
+    out = {k: v for k, v in data.items() if k in REMOTE_KEYS and k not in STAMP_KEYS and k != "settings"}
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    for name in set(kit_config.DEFAULTS) | set(settings):
+        out["settings." + name] = settings.get(name, kit_config.DEFAULTS.get(name))
+    return out
+
+
+def put(data, key, value):
+    """Sets one flat key in a profile; None removes it."""
+    target = data
+    if key.startswith("settings."):
+        if not isinstance(data.get("settings"), dict):
+            data["settings"] = {}
+        target, key = data["settings"], key[len("settings."):]
+    if value is None:
+        target.pop(key, None)
+    else:
+        target[key] = value
+
+
+def needs_word(key, value):
+    """A change the server copy may make here only with the owner's word: who the kit works as, the
+    notes it follows, where it syncs, and any rule being switched off."""
+    return key in SENSITIVE or (key.startswith("settings.") and value is False)
 
 
 def in_sync(seen):
@@ -246,12 +301,16 @@ def in_sync(seen):
     and nothing changed here since, so the session start needs no profile request."""
     record = read_json(sync_path())
     return (isinstance(seen, dict) and isinstance(seen.get("Version"), int) and seen["Version"] == record.get("version")
-            and record.get("data") == digest(shared_data()) and record.get("notes") == digest(context_text()))
+            and record.get("local") == flat(shared_data()) and record.get("notes") == notes_mark(context_text()))
 
 
-def record_sync(version):
+def record_sync(version, record):
+    """Remembers both sides as last seen. A key or a context file still waiting to go up keeps its
+    older entry, so the next step sends it again."""
+    if not isinstance(record, dict) or not isinstance(version, int):
+        return
     try:
-        write_json(sync_path(), {"version": version, "data": digest(shared_data()), "notes": digest(context_text())})
+        write_json(sync_path(), dict(record, version=version))
     except OSError:
         pass
 
@@ -265,7 +324,7 @@ def forget(path):
 
 def shown(value):
     text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
-    return " ".join(text.split())[:80]
+    return " ".join(UNSAFE_TEXT.sub(" ", text).replace("`", "'").split())[:80]
 
 
 def describe(changes):
@@ -273,124 +332,222 @@ def describe(changes):
 
 
 def sync_command(session_id=None):
-    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_.:")[:128]
+    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")[:64]
     return f'python3 "{os.path.abspath(__file__)}" server-sync' + (f" --session {safe}" if safe else "")
 
 
-def held_lines(session_id=None):
-    """The server's changes to sensitive keys that still wait for the owner, as one line for the session."""
+def read_held():
     held = read_json(held_path()).get("changes")
-    current = shared_data()
-    live = {k: v for k, v in (held.items() if isinstance(held, dict) else [])
-            if k in SENSITIVE and isinstance(v, list) and len(v) == 2 and current.get(k) != v[1]}
+    return {k: v for k, v in (held.items() if isinstance(held, dict) else [])
+            if isinstance(k, str) and FLAT_KEY.match(k) and isinstance(v, list) and len(v) == 2}
+
+
+def held_lines(session_id=None):
+    """The differences from the server copy that wait for the owner's word, as one line for the session."""
+    current = flat(shared_data())
+    live = {k: v for k, v in read_held().items() if current.get(k) == v[0] and v[0] != v[1]}
     if not live:
         forget(held_path())
         return []
-    return ["[profile] The owner's profile on the memory server changes settings that apply here only on the owner's word: "
-            f"{describe(live)}. Ask the owner (AskUserQuestion), then run `{sync_command(session_id)} --yes` to take them, "
-            "or `--no` to keep this machine's values (they then replace the server's). Until then this machine's values stay."]
+    return ["[profile] The owner's profile on the memory server differs from this machine's in settings that change here "
+            f"only on the owner's word (here -> server): {describe(live)}. Ask the owner (AskUserQuestion), then run "
+            f"`{sync_command(session_id)} --yes` to take the server's values, or `--no` to keep this machine's (they then "
+            "replace the server's). Until then this machine's values stay."]
 
 
-def patch_profile(patch):
-    path = kit_config.user_profile_path()
-    write_json(path, kit_config.merge(read_json(path), patch))
+def take(changes, stamp):
+    """Writes the server's values for these keys into this machine's profile file. The file then holds
+    the whole profile in effect, so it stays the copy that wins over the synced profile skill."""
+    data = dict(kit_config.user_level_profile())
+    for key, pair in changes.items():
+        put(data, key, pair[1])
+    if kit_config.stamp_key(stamp) >= kit_config.stamp_key(data.get("updated", "")):
+        data["updated"] = stamp
+    write_json(kit_config.user_profile_path(), data)
+    mark_refresh(f"{kit_config.now_stamp()} {os.urandom(4).hex()}")
+
+
+def write_context(text):
+    """Replaces this machine's context file, keeping the text it had in profile.md.bak."""
+    path = context_path()
+    os.makedirs(user_dir(), exist_ok=True)
+    if os.path.isfile(path):
+        os.replace(path, path + ".bak")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text + "\n")
+    os.replace(tmp, path)
+
+
+def notes_step(server_text, version, record, can_replace, choice, session_id, out):
+    """The context file's side of a sync step. Returns (text to send or None, the mark to remember)."""
+    mine = context_text()
+    if mine is None:
+        out["lines"].append("[profile] profile.md on this machine is not UTF-8 text, so it is not synced; "
+                            "save it as UTF-8 to share it.")
+        return None, "unreadable"
+    try:
+        theirs = server_text.strip() if isinstance(server_text, str) else ""
+        theirs.encode("utf-8")
+    except UnicodeError:
+        out["lines"].append("[profile] The context file on the memory server cannot be stored as text here; it was left alone.")
+        return None, record.get("notes")
+    if mine == theirs:
+        return None, digest(mine)
+    known = isinstance(record.get("version"), int) and record.get("notes") != "conflict"
+    here = not known or record.get("notes") != digest(mine)
+    there = not known or record.get("server_notes") != digest(theirs)
+    copied = known and record.get("notes") == record.get("server_notes")
+    own_file = os.path.isfile(context_path())
+    if choice == "mine" or (choice is None and mine and (not theirs or (known and here and not there))):
+        if not mine:
+            out["lines"].append("[profile] This machine has no context file (profile.md) to send.")
+            return None, digest(mine)
+        if len(mine.encode("utf-8")) > NOTES_MAX_BYTES:
+            out["lines"].append("[profile] profile.md is over 16 KB, so it stays on this machine only.")
+            return None, digest(mine)
+        if not can_replace:
+            out["blocked"] = True
+            return None, record.get("notes")
+        return mine, record.get("notes")
+    if not theirs or (choice is None and known and not here and not there):
+        if choice == "server":
+            out["lines"].append("[profile] The memory server holds no context file (profile.md) to take.")
+        return None, digest(mine)
+    if choice == "server" or not mine or not own_file or (known and there and not here and copied):
+        write_context(theirs)
+        out["lines"].append("[profile] Took the owner's context file (profile.md) from the memory server"
+                            + (" (the text it replaced is in profile.md.bak)." if mine and own_file else "."))
+        return None, digest(theirs)
+    out["lines"].append("[profile] profile.md differs between this machine and the memory server and both changed. Ask the "
+                        f"owner which one to keep, then run `{sync_command(session_id)} --notes mine` or `--notes server`.")
+    return None, "conflict"
 
 
 def server_step(server, can_replace, answer=None, notes=None, session_id=None, url=None):
-    """One sync step against the server's copy (`{Data, Notes, Version}` or None). Applies what comes
-    from the server to this machine and returns {lines, push, version, say_pushed}: `push` is the body
-    for PUT /api/v1/profile when this machine's side has to go up, `version` the server version to
-    record as synced when nothing is pushed. A protection is never switched off by the server copy,
-    a SENSITIVE key changes only with `answer` True, and the copy never points this machine at a
-    server other than `url`, the one it was read from."""
-    out = {"lines": [], "push": None, "version": None, "say_pushed": False}
-    local, mine, record = shared_data(), context_text(), read_json(sync_path())
+    """One sync step against the server's copy (`{Data, Notes, Version}` or None). Returns
+    {lines, push, record, pushed, say_pushed, blocked}: `push` is the body for PUT /api/v1/profile when
+    something has to go up, `record` what to remember when nothing was sent and `pushed` when it was.
+
+    Each key is compared with what both sides held at the last step: a key only the server changed is
+    taken, a key only this machine changed goes up, and a key both changed waits for the owner. So does
+    every change that needs_word(), and an answer (`answer` True or False) covers exactly the
+    differences the owner was shown, never ones that appeared since. A protection is never switched off
+    by the server copy and it never points this machine at a server other than `url`."""
+    out = {"lines": [], "push": None, "record": None, "pushed": None, "say_pushed": False, "blocked": False}
+    if broken_profile():
+        out["lines"].append("[profile] The profile file on this machine is not valid JSON, so nothing was synced and "
+                            "nothing replaced it. Fix the file or run /sabry-kit:kit-setup.")
+        return out
+    local, record = shared_data(), read_json(sync_path())
     if not isinstance(server, dict):
         problem = remote_problem(local) if local else None
         if problem:
             out["lines"].append(f"[profile] The profile on this machine cannot be sent to the memory server: `{problem}` "
-                                "has the wrong type, is too long or (updated) is in the future.")
+                                "has the wrong type, is too long, holds a line break or (updated) is in the future.")
         elif local:
-            fits = len(mine.encode("utf-8")) <= NOTES_MAX_BYTES
-            if not fits:
+            mine = context_text()
+            fits = isinstance(mine, str) and len(mine.encode("utf-8")) <= NOTES_MAX_BYTES
+            if mine and not fits:
                 out["lines"].append("[profile] profile.md is over 16 KB, so it stays on this machine only.")
-            out["push"], out["say_pushed"] = {"Data": local, "Notes": mine if fits else "", "BaseVersion": "new"}, True
+            sent = mine if fits else ""
+            out["push"], out["say_pushed"] = {"Data": local, "Notes": sent, "BaseVersion": "new"}, True
+            out["pushed"] = {"local": flat(local), "server": flat(local), "notes": notes_mark(mine), "server_notes": digest(sent)}
         return out
     raw, version = server.get("Data"), server.get("Version")
-    theirs = server["Notes"].strip() if isinstance(server.get("Notes"), str) else ""
     problem = "Data" if not isinstance(raw, dict) else "Version" if not isinstance(version, int) else remote_problem(raw)
     if problem:
-        out["lines"].append(f"[profile] The owner's profile on the memory server cannot be used here (`{problem}`); "
+        out["lines"].append(f"[profile] The owner's profile on the memory server cannot be used here (`{shown(problem)}`); "
                             "nothing was taken from it.")
         return out
     remote = {k: v for k, v in raw.items() if k in REMOTE_KEYS}
-    dropped = sorted(k for k, v in remote.get("settings", {}).items() if k in kit_config.PROTECTIONS and not v)
-    if dropped:
-        remote["settings"] = {k: v for k, v in remote["settings"].items() if k not in dropped}
-    elsewhere = url and remote.get("shared_memory_url") and remote["shared_memory_url"].rstrip("/") != url
+    ours, theirs = flat(local), flat(remote)
+    dropped = sorted(k for k in kit_config.PROTECTIONS if theirs.get("settings." + k) is False)
+    for name in dropped:
+        theirs["settings." + name] = ours.get("settings." + name, kit_config.DEFAULTS.get(name))
+    elsewhere = bool(url and remote.get("shared_memory_url") and remote["shared_memory_url"].rstrip("/") != url)
     if elsewhere:
-        del remote["shared_memory_url"]
-    held, push_data, took = {}, False, False
+        theirs["shared_memory_url"] = ours.get("shared_memory_url")
+    known = isinstance(record.get("version"), int) and isinstance(record.get("local"), dict) and isinstance(record.get("server"), dict)
+    newer = kit_config.stamp_key(remote["updated"]) > kit_config.stamp_key(local.get("updated", ""))
+    older = kit_config.stamp_key(remote["updated"]) < kit_config.stamp_key(local.get("updated", ""))
+    held_before, auto, ask, send = read_held(), {}, {}, {}
     if not local:
-        write_json(kit_config.user_profile_path(), remote)
-        mark_refresh(remote["updated"])
-        took = True
+        adopted = dict(remote)
+        if dropped:
+            adopted["settings"] = {k: v for k, v in remote["settings"].items() if k not in dropped}
+        if elsewhere:
+            del adopted["shared_memory_url"]
+        write_json(kit_config.user_profile_path(), adopted)
+        mark_refresh(f"{kit_config.now_stamp()} {os.urandom(4).hex()}")
         out["lines"].append(f"[profile] No owner profile on this machine, so it was taken from the memory server "
                             f"(version {version}): mode {shown(remote.get('mode', 'default'))}, git identity "
                             f"{shown(remote.get('git_name', 'none'))} <{shown(remote.get('git_email', 'none'))}>.")
-    else:
-        changes = remote_changes(local, remote)
-        theirs_at, ours_at = kit_config.stamp_key(remote["updated"]), kit_config.stamp_key(local.get("updated", ""))
-        waiting = bool(changes) and theirs_at == ours_at and all(k in SENSITIVE for k in changes)
-        if changes and (theirs_at > ours_at or waiting):
-            held = {} if answer is True else {k: v for k, v in changes.items() if k in SENSITIVE}
-            applied = {k: v for k, v in changes.items() if k not in held}
-            if applied:
-                patch_profile({k: v for k, v in remote.items() if k not in held})
-                mark_refresh(remote["updated"])
-                took = True
-                out["lines"].append(f"[profile] Took {len(applied)} change(s) from the owner's profile on the memory "
-                                    f"server: {describe(applied)}.")
-            if held and answer is False:
-                patch_profile({"updated": kit_config.now_stamp()})
-                held, push_data = {}, True
-            if held:
-                write_json(held_path(), {"stamp": remote["updated"], "changes": held})
-                out["lines"] += held_lines(session_id)
-            else:
-                forget(held_path())
-        elif theirs_at < ours_at:
-            plain = lambda data: {k: v for k, v in data.items() if k not in STAMP_KEYS}
-            push_data = plain(local) != plain(remote) or bool(dropped) or bool(elsewhere)
-    if took and dropped:
-        out["lines"].append(f"[profile] The server copy switches off {', '.join(dropped)}; a protection is never "
-                            "switched off from a server, so that part was ignored.")
-    if took and elsewhere:
-        out["lines"].append("[profile] The server copy names a different memory server; that address was ignored.")
-    push_notes = False
-    if mine != theirs:
-        unchanged_here = record.get("version") is not None and record.get("notes") == digest(mine)
-        if not theirs or notes == "mine" or (notes is None and mine and not unchanged_here and record.get("version") == version):
-            push_notes = bool(mine)
-        elif not mine or notes == "server" or unchanged_here or not can_replace:
-            os.makedirs(user_dir(), exist_ok=True)
-            with open(context_path(), "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(theirs + "\n")
-            out["lines"].append("[profile] Took the owner's context file (profile.md) from the memory server.")
+    for key in sorted(set(ours) | set(theirs)) if local else []:
+        here, there = ours.get(key), theirs.get(key)
+        if here == there:
+            continue
+        pair = [here, there]
+        if known:
+            moved_here, moved_there = here != record["local"].get(key), there != record["server"].get(key)
         else:
-            out["lines"].append("[profile] profile.md changed both on this machine and on the memory server. Ask the owner "
-                                f"which one to keep, then run `{sync_command(session_id)} --notes mine` or `--notes server`.")
-            return out
-    if push_notes and len(mine.encode("utf-8")) > NOTES_MAX_BYTES:
-        out["lines"].append("[profile] profile.md is over 16 KB, so it stays on this machine only.")
-        push_notes = False
-    if push_data or push_notes:
-        if can_replace:
-            kept = server["Notes"] if isinstance(server.get("Notes"), str) else ""
-            out["push"] = {"Data": raw if held else shared_data(), "Notes": mine if push_notes else kept,
-                           "BaseVersion": version}
-        return out
-    out["version"] = version
+            moved_here, moved_there = older and here is not None, newer or here is None
+        if moved_there and not moved_here and not needs_word(key, there):
+            auto[key] = pair
+        elif moved_here and not moved_there:
+            send[key] = pair
+        elif answer is True and held_before.get(key) == pair:
+            auto[key] = pair
+        elif answer is False and held_before.get(key) == pair:
+            send[key] = pair
+        else:
+            ask[key] = pair
+    if auto:
+        take(auto, remote["updated"])
+        out["lines"].append(f"[profile] Took {len(auto)} change(s) from the owner's profile on the memory server "
+                            f"(here -> server): {describe(auto)}.")
+    if auto or not local:
+        if dropped:
+            out["lines"].append(f"[profile] The server copy switches off {', '.join(dropped)}; a protection is never "
+                                "switched off from a server, so that part was ignored.")
+        if elsewhere:
+            out["lines"].append("[profile] The server copy names a different memory server; that address was ignored.")
+    if ask:
+        write_json(held_path(), {"changes": ask})
+        out["lines"] += held_lines(session_id)
+    else:
+        forget(held_path())
+    text, mark = notes_step(server.get("Notes"), version, record, can_replace, notes, session_id, out)
+    seen = flat(shared_data())
+    waiting = dict(seen)
+    for key, pair in send.items():
+        waiting[key] = record["local"].get(key) if known else pair[1]
+    kept = server["Notes"] if isinstance(server.get("Notes"), str) else ""
+    their_mark = digest(kept.strip())
+    out["record"] = {"local": waiting if send else seen, "server": theirs, "notes": mark, "server_notes": their_mark}
+    if send and not can_replace:
+        out["blocked"] = True
+    if (send and can_replace) or text is not None:
+        data = dict(raw)
+        if send and can_replace:
+            data["settings"] = dict(raw["settings"]) if isinstance(raw.get("settings"), dict) else {}
+            for key, pair in send.items():
+                put(data, key, pair[0])
+            if not data["settings"]:
+                del data["settings"]
+            data["updated"] = kit_config.now_stamp()
+            for key in ("version", "kit_version"):
+                if key in local:
+                    data[key] = local[key]
+        went = send and can_replace
+        out["push"] = {"Data": data, "Notes": text if text is not None else kept, "BaseVersion": version}
+        after = dict(theirs)
+        for key, pair in (send.items() if went else []):
+            after[key] = pair[0]
+        out["pushed"] = {"local": seen if went else out["record"]["local"], "server": after,
+                         "notes": digest(text) if text is not None else mark,
+                         "server_notes": digest(text) if text is not None else their_mark}
+        out["say_pushed"] = bool(went and answer is False)
     return out
 
 
@@ -411,24 +568,33 @@ def parse_remote(text):
 
 
 def remote_problem(data):
-    """The first key that makes a profile copy unsafe to import, else None."""
+    """The first key that makes a profile copy unsafe to import, else None. Every text is one line (the
+    profile is injected as lines of top-priority settings), a choice is a single word and a switch has a plain name."""
     import datetime
     for key, limit in REMOTE_TEXT_KEYS.items():
-        if key in data and not (isinstance(data[key], str) and len(data[key]) <= limit):
+        if key in data and not (isinstance(data[key], str) and len(data[key]) <= limit and not UNSAFE_TEXT.search(data[key])):
+            return key
+    for key in CHOICE_KEYS:
+        if data.get(key) and not CHOICE.match(data[key]):
             return key
     notes = data.get("notes", [])
-    if not (isinstance(notes, list) and len(notes) <= 50 and all(isinstance(n, str) and len(n) <= 2000 for n in notes)):
+    if not (isinstance(notes, list) and len(notes) <= 50
+            and all(isinstance(n, str) and len(n) <= 2000 and not UNSAFE_TEXT.search(n) for n in notes)):
         return "notes"
     settings = data.get("settings", {})
     if not isinstance(settings, dict):
         return "settings"
     for name, value in settings.items():
+        if not isinstance(name, str) or not SWITCH_NAME.match(name):
+            return "settings"
         ok = isinstance(value, int) and not isinstance(value, bool) and value > 0 if name == "read_budget_lines" \
             else isinstance(value, bool)
         if not ok:
             return f"settings.{name}"
     if "usage_meter" in data and not isinstance(data["usage_meter"], bool):
         return "usage_meter"
+    if "version" in data and (not isinstance(data["version"], int) or isinstance(data["version"], bool)):
+        return "version"
     stamp = kit_config.stamp_key(data.get("updated", ""))
     now = datetime.datetime.now(datetime.timezone.utc)
     if stamp.year == 1 or stamp > now + datetime.timedelta(days=1):

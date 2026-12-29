@@ -31,8 +31,9 @@ python3 "<kit>/hooks/kit_reload.py"
 
    Add `--session <id>` when a `[profile]` line earlier in this session named one (a cloud session uses its own token). Read the `[profile]` lines it prints:
    - "hold the same profile", "Took N change(s)", "taken from the memory server" or "now on the memory server" → that is the profile result; skip the connector steps below.
-   - settings that "apply here only on the owner's word" → show them as a table (key · here · server) and ask with `AskUserQuestion`. Yes → the same command with `--yes`. No → `--no` (this machine's values then replace the server's).
-   - "profile.md changed both" → ask which copy to keep, then `--notes mine` or `--notes server`.
+   - settings that "change here only on the owner's word" → show them as a table (key · here · server) and ask with `AskUserQuestion`. Yes → the same command with `--yes`. No → `--no` (this machine's values then replace the server's). A yes or no covers only the differences shown; new ones are listed again.
+   - "profile.md differs … and both changed" → ask which copy to keep, then `--notes mine` or `--notes server` (the replaced text is kept in `profile.md.bak`).
+   - "cannot replace the profile on the memory server" → a cloud session cannot change the server copy; say the change stays in this session until a registered machine sends it.
    - "No memory server is set up" or "did not answer" → use the connector copy instead, as follows.
 
    With the `Shared_Memory` connector (`memory_read`, `memory_write`):

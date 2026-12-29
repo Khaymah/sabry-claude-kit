@@ -234,13 +234,19 @@ def mark_seen(session_id):
         pass
 
 
+LATE_LIMIT = 9000
+
+
 def late(payload):
     """UserPromptSubmit: inject the profile once more when it changed after SessionStart ran:
     the profile skill finished syncing from claude.ai into a session that started without
     one, or the profile was edited or refreshed from shared memory during the session."""
     session = payload.get("session_id")
-    parts = [late_profile(payload, session), late_server_text(session)]
-    text = "\n\n".join(x for x in parts if x)
+    profile, server = late_profile(payload, session), late_server_text(session)
+    room = LATE_LIMIT - len(profile)
+    if server and len(server) > room:
+        server = server[:max(room, 0)].rsplit("\n", 1)[0] + "\n[shared-memory] The rest was cut to fit this message."
+    text = "\n\n".join(x for x in (profile, server) if x)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     return 0
