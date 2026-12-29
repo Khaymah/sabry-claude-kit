@@ -270,12 +270,29 @@ def gate_label(gate):
     return f"{gate['id']} {gate['title']} — {gate['state']} {gate['date']}{note}"
 
 
-def brief_line(root):
+NO_STATE = ("- Project: no project state yet. A new client, a new product or work that will run for weeks: offer "
+            "`/sabry-kit:kit-project init` once (a lead about another product gets its own folder, not this one); "
+            "never for a question or a small fix.")
+SCOPE_CLOSED = 2
+
+
+def route_line(n, ready):
+    """What a plain sentence from the owner does while the project has a state: the session
+    brief carries it, so the spine runs without the owner naming a command."""
+    scope = ("a feature or a change is matched to its SCOPE line, and no line, or one whose signed acceptance "
+             "criteria would change, means `change` before any work; " if n >= SCOPE_CLOSED else "")
+    return ("  Plain talk runs `/sabry-kit:kit-project` without the owner naming it: a fact a gate waits for (signed, "
+            f"paid, approved, deployed, handed over) is recorded and its item ticked; {scope}this phase's own work, "
+            "or \"where are we\", is `next` or `status`. A question, a bug or a task that fits a SCOPE line as signed "
+            "needs no skill." + (" The gate is ready: offer `gate` once a session." if ready else ""))
+
+
+def brief_line(root, has_code=False):
     if not root or not enabled(root):
         return ""
     state = read_state(root)
     if not state:
-        return ""
+        return NO_STATE if has_code and not os.path.lexists(state_path(root)) else ""
     head = f"- Project: {state['type'] or '?'} · {state['level'] or '?'}"
     n, gate = current(state)
     if not gate:
@@ -284,8 +301,7 @@ def brief_line(root):
     nxt = one_line(open_items[0])[:160] if open_items else "ready for the owner's approval"
     return (f"{head} · phase {n + 1}/{len(state['gates'])} {phase_name(gate)} · {gate['id']} "
             f"{done_count(gate, open_items)}/{len(gate['items'])} · next → {nxt}. "
-            f"`/sabry-kit:kit-project` runs the phase; a gate "
-            f"closes only with the owner's approval. {REPO_TEXT}")
+            f"A gate closes only with the owner's approval. {REPO_TEXT}\n" + route_line(n, not open_items))
 
 
 def cmd_init(args, root):

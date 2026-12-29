@@ -220,7 +220,7 @@ def build(root):
     if plan:
         lines.append(plan)
     try:
-        spine = kit_project.brief_line(root) if kit_project else ""
+        spine = kit_project.brief_line(root, bool(lay)) if kit_project else ""
     except Exception:
         spine = ""
     if spine:

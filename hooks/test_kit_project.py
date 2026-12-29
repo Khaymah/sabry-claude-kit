@@ -196,6 +196,31 @@ class ProjectTest(unittest.TestCase):
         self.assertIn("next → `Plan/Project/00-brief.md` is not written", text)
         self.assertNotIn("Project:", self.brief(dict(self.env, SABRY_KIT_PROJECT_SPINE="0")))
 
+    def test_brief_says_what_a_plain_sentence_does(self):
+        self.assertNotIn("Project:", self.brief(), "an empty folder is offered nothing")
+        os.makedirs(os.path.join(self.proj, "src"))
+        with open(os.path.join(self.proj, "src", "app.ts"), "w", encoding="utf-8") as fh:
+            fh.write("export const a = 1\n")
+        offer = next(l for l in self.brief().splitlines() if l.startswith("- Project:"))
+        self.assertIn("no project state yet", offer)
+        self.assertIn("offer `/sabry-kit:kit-project init` once (a lead about another product gets its own folder", offer)
+        self.assertIn("never for a question or a small fix", offer)
+        self.assertNotIn("Project:", self.brief(dict(self.env, SABRY_KIT_PROJECT_SPINE="0")))
+        self.init("client", "minimum")
+        route = self.brief().split("- Project:", 1)[1].splitlines()[1]
+        self.assertIn("a fact a gate waits for (signed, paid, approved, deployed, handed over) is recorded", route)
+        self.assertNotIn("matched to its SCOPE line", route, "no SCOPE lines to match before the scope gate")
+        self.assertNotIn("The gate is ready", route)
+        for gate in ("G1", "G2"):
+            self.satisfy(gate)
+            self.assertIn("The gate is ready: offer `gate` once a session.", self.brief())
+            self.assertEqual(self.run_cmd("gate", gate, "--approve").returncode, 0, gate)
+        route = self.brief().split("- Project:", 1)[1].splitlines()[1]
+        self.assertIn("no line, or one whose signed acceptance criteria would change, means `change` before any work", route)
+        self.assertLess(len(route), 600)
+        self.write_state("")
+        self.assertNotIn("no project state yet", self.brief(), "a state file that cannot be read is not an empty slot")
+
     def test_brief_when_a_gate_is_ready_and_when_all_are_closed(self):
         self.init("client", "minimum")
         self.satisfy("G1")

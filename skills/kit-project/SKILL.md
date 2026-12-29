@@ -1,6 +1,6 @@
 ---
 name: kit-project
-description: "Runs a whole project from the first lead or idea to closure through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and the owner's own products: sets up the project state, says which phase it is in and what the next gate still needs, runs the phase with the right roles and document templates, checks a gate and records the owner's approval, logs change requests, lists every project in one table and makes the client's PDF copy of a document. Use on /sabry-kit:kit-project, or when the owner says \"مشروع جديد\" / \"ابدأ المشروع\" / \"إحنا في أنهي مرحلة\" / \"إيه الناقص عشان نطلّع\" / \"نمشّي المشروع من الأول للآخر\" / \"حالة كل المشاريع\" / \"نسخة PDF للعميل\" / \"start a new project\" / \"which phase are we in\" / \"are we ready to launch\"."
+description: "Runs a whole project from the first lead or idea to closure through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and the owner's own products: sets up the project state, says which phase it is in and what the next gate needs, runs the phase with the right roles and templates, records what the owner reports (signed, paid, deployed), checks a gate and records the approval, logs change requests, lists every project in one table and makes the client's PDF copy of a document. Use on /sabry-kit:kit-project, or when the owner says \"مشروع جديد\" / \"جالي عميل\" / \"ابدأ المشروع\" / \"إحنا في أنهي مرحلة\" / \"وصلنا فين\" / \"إيه الناقص عشان نطلّع\" / \"العميل وقّع\" / \"العميل دفع المقدم\" / \"العميل طلب تعديل\" / \"نشرنا\" / \"سلّمنا المشروع\" / \"حالة كل المشاريع\" / \"نسخة PDF للعميل\" / \"start a new project\" / \"a new client lead\" / \"which phase are we in\" / \"the client signed\" / \"are we ready to launch\"."
 argument-hint: "[init | status | next | gate | change | portfolio | pdf] <details>"
 ---
 
@@ -12,7 +12,18 @@ Reply in the owner's language (profile; default Egyptian Arabic). `<kit>` is the
 python3 "<kit>/hooks/kit_project.py" <command>
 ```
 
-`$ARGUMENTS` = the command (optional) and its details. No command: `status` when `.agents/project.md` exists, otherwise `init`.
+`$ARGUMENTS` = the command (optional) and its details. No command → take it from what the owner said:
+
+| The owner says | Do |
+|---|---|
+| A new client lead or a product to start, and this folder has no state | `init`, asking before the file is written. The lead is about another product than the repository open → say so and ask where its folder goes (a new one, or one the owner opens): a project's state lives in its own folder, never in this one |
+| A fact a gate waits for ("the client signed", "the deposit arrived", "we deployed", "handed over") | Write it where its document asks (what is missing, a name, a date, where the record is kept, is asked in one call), tick the item with `owner, <date>`, run `check`, and say what the gate still needs; ready → `gate`, offered once a session |
+| A feature or a change, once G2 is closed | Find its SCOPE line. Found, and the request fits the line as signed → the work goes on, and a plan item written for it names the line. Not found, or the signed acceptance criteria would change (a different order, limit, role or rule) → `change` before any work |
+| "Where are we", "what is left", "are we ready" | `status` |
+| Work of the current phase ("write the scope", "plan it") | `next` |
+| Work of a later phase (code before G3, a deploy before G4) | Say which gate is open and what that risks, once; the owner insists → do it |
+
+Nothing fits → `status` when `.agents/project.md` exists, otherwise `init`.
 
 ## The spine
 
@@ -78,7 +89,7 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
 
 ## change — scope changes after G2
 
-Anything not traceable to a SCOPE line, or that changes a line's acceptance criteria, follows `Playbooks/practices/change-requests.md`: an id, what and why, the effect on hours, price and date, and the decision maker's written approval before work starts. Record it as a row of the change log of `Plan/Project/03-plan.md` (no such file yet → create it from the template with the log filled; Blueprint writes the rest): the id is `next_change` from `status --json`, the status one of `Proposed`, `Approved`, `Rejected`, `Deferred`, `Done`. The SCOPE line is added or edited only after approval, and its work gets plan items that name it, so `coverage` follows it. For the owner's product the same log holds the decision and its effect on the date, with no price.
+Anything not traceable to a SCOPE line, or that changes a line's acceptance criteria, follows `Playbooks/practices/change-requests.md`: an id, what and why, the effect on hours, price and date, and the decision maker's written approval before work starts. What the owner did not say (who asked and when, the hours, the price, the effect on the date, whether the approval is written) is asked in one call. Record it as a row of the change log of `Plan/Project/03-plan.md` (no such file yet → create it from the template with the log filled; Blueprint writes the rest): the id is `next_change` from `status --json`, the status one of `Proposed`, `Approved`, `Rejected`, `Deferred`, `Done`. The SCOPE line is added or edited only after approval, and its work gets plan items that name it, so `coverage` follows it. For the owner's product the same log holds the decision and its effect on the date, with no price.
 
 ## portfolio — every project in one table
 
@@ -121,5 +132,5 @@ python3 "<skill>/render.py" Plan/Project/<file>.md [--section "<heading>"] [--sk
 
 ## When not to use this skill
 
-- One feature, one bug or a question inside a project: answer it or use `kit-orchestrate`.
+- A question, a bug or a task that already has its SCOPE line: answer it or use `kit-orchestrate`; this skill is not loaded for it.
 - A small change in a project that has no state file: do the change. Mention `init` once if the project is clearly going to run for weeks.
