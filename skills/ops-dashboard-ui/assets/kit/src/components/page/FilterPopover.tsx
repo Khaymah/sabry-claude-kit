@@ -27,7 +27,7 @@ export function FilterPopover({ label, active = false, children, width = 280 }: 
         <Popover.Positioner className="z-[200]" sideOffset={6} align="start">
           <Popover.Popup
             style={{ width }}
-            className="flex max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-xl border border-input bg-popover p-2.5 text-start shadow-xl outline-none"
+            className="popup flex max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-xl border border-input bg-popover p-2.5 text-start shadow-xl outline-none"
           >
             {children}
           </Popover.Popup>

@@ -1,0 +1,40 @@
+# Before a page is done
+
+## Run
+
+1. `tsc`, lint, tests, build.
+2. `audit-ui.mjs`: opens every nav link, tab, first row, `aria-haspopup="dialog"` control and nested sheet, on each width, language and mode. Give a button that opens a sheet `aria-haspopup="dialog"` so the audit finds it.
+3. `motion.mjs`.
+4. Your own eyes on the pictures (`--shots`).
+
+| Audit says | Means | Usual fix |
+|---|---|---|
+| `OVERLAP` | two texts or controls on top of each other | a fixed width that does not fit; let it wrap or scroll |
+| `CLIP-X`, `CLIP-Y` | content cut by its box | remove the fixed height, add `min-w-0` |
+| `CUT` | an ellipsis on a phone | shorter wording or `short`, not a smaller font |
+| `OFFSCREEN`, `PAGE-WIDE` | outside the window | one row that scrolls |
+| `LETTERS` | a word stacked letter by letter | the column has no room; change the grid |
+| `SQUASH`, `SMALL`, `BTN-WRAP` | a control too narrow, too low or on two lines | `shrink-0`, `min-h-8` |
+| `TEXT`, `UNTRANSLATED` | `undefined`, `NaN`, or a raw key on screen | a missing value or locale key |
+
+## Look
+
+- **Scrollbars visible.** Test desktop with real scrollbars: headless Chromium hides them, Windows shows a thick one. The scripts pass `ignoreDefaultArgs: ['--hide-scrollbars']`; so must yours.
+- 1100, 1440 and 1920 wide: no stretched tile, no half-empty last row, no card taller than its content beside a fuller one.
+- Long names, zero rows, one row, 500 rows, a value that is missing (`—`, never `0`).
+
+## Use
+
+- Add, edit and delete one item on every page that shows items. Then undo or restore it if the page promises that.
+- Search, then change page, then change a filter: the page number goes back to 1 and the selection clears.
+- Reload: column order, sort, density and mode are still there.
+- Back and forward buttons.
+- A confirm dialog opened from inside a sheet is above it.
+- Delete half of a selection with the server failing on some: the failed ones stay selected.
+
+## Words
+
+- Arabic: simple Modern Standard Arabic. No dialect in anything the user reads.
+- One term for one thing across the product. Write the list once in the handoff document.
+- Counts through plural keys, never `${n} items`.
+- A hint says something the label does not, or it is deleted.

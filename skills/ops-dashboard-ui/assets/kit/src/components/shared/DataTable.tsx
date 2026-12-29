@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { SelectCheckbox } from './SelectCheckbox';
 import { Skeleton } from '@/components/skeleton';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ export interface DataTableColumn<T> {
   cellClassName?: string;
   skeleton?: ReactNode;
   sortKey?: string;
+  pin?: 'start' | 'end';
   cell: (row: T, rowIndex: number) => ReactNode;
 }
 
@@ -33,6 +34,9 @@ export interface DataTableProps<T> {
   containerClassName?: string;
   tableWrapperClassName?: string;
   selection?: DataTableSelection<T>;
+  groupBefore?: (row: T, index: number) => { label: string; count?: number } | null;
+  steady?: boolean;
+  blurred?: boolean;
 }
 
 export interface DataTableSelection<T> {
@@ -58,6 +62,9 @@ export function DataTable<T>({
   containerClassName,
   tableWrapperClassName = 'w-full overflow-auto',
   selection,
+  groupBefore,
+  steady = false,
+  blurred = false,
 }: DataTableProps<T>) {
   const { t } = useTranslation();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -78,15 +85,41 @@ export function DataTable<T>({
     return () => observer.disconnect();
   }, []);
 
+  const signature = steady ? `${isLoading ? 'loading' : ''}${columns.map((c) => c.id).sort().join()}` : '';
+  const [held, setHeld] = useState<{ signature: string; width: number; widths: Record<string, number>; height: number } | null>(null);
+  const holding = held?.signature === signature ? held : null;
+
+  useLayoutEffect(() => {
+    const node = wrapperRef.current;
+    if (!steady || !node) return;
+    const measure = () => {
+      const width = node.clientWidth;
+      const heads = [...node.querySelectorAll<HTMLElement>('thead th[data-col]')];
+      const widths = Object.fromEntries(heads.map((th) => [th.dataset.col!, Math.floor(th.getBoundingClientRect().width)]));
+      const height = Math.floor(node.getBoundingClientRect().height);
+      setHeld((prev) => {
+        if (!prev || prev.signature !== signature || Math.abs(prev.width - width) > 1) return { signature, width, widths, height: 0 };
+        const next = Object.fromEntries(Object.entries(widths).map(([id, w]) => [id, Math.max(w, prev.widths[id] ?? 0)]));
+        const same = height <= prev.height && Object.entries(next).every(([id, w]) => prev.widths[id] === w);
+        return same ? prev : { signature, width, widths: next, height: Math.max(height, prev.height) };
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [steady, signature, rows]);
+
   const keyOf = (row: T, index: number) => getRowKey?.(row, index) ?? String(index);
   const allColumns = selection ? [selectColumn(rows, keyOf, selection, t('dataTable.selectAll'), t('dataTable.selectRow')), ...columns] : columns;
+  const pinClass = (c: DataTableColumn<T>) => (c.pin === 'end' ? 'pin-end' : c.pin === 'start' ? (selection && c.id !== '__select' ? 'pin-start pin-after-select' : 'pin-start') : undefined);
   const colCount = Math.max(1, allColumns.length);
   const empty = emptyText ?? t('dataTable.noData');
 
   return (
     <div className={cn('relative w-full data-table-container', containerClassName)} aria-busy={isLoading || isRefetching}>
       <RefetchBar active={isRefetching} />
-      <div ref={wrapperRef} data-table-wrapper className={cn(tableWrapperClassName)} style={reserved.height > 0 ? { minHeight: reserved.height } : undefined}>
+      <div ref={wrapperRef} data-table-wrapper className={cn(tableWrapperClassName)} style={reserved.height > 0 ? { minHeight: reserved.height } : holding?.height ? { minHeight: holding.height } : undefined}>
         <table className={cn('w-full text-start text-sm border-collapse', minWidthClassName)}>
           <thead>
             <tr className="bg-muted text-muted-foreground">
@@ -102,9 +135,12 @@ export function DataTable<T>({
                     className={cn(
                       'sticky top-0 z-10 bg-muted px-2.5 py-1.5 text-xs font-medium text-start whitespace-nowrap select-none',
                       clickable && 'cursor-pointer hover:bg-accent transition-colors',
-                      c.headerClassName
+                      c.headerClassName,
+                      pinClass(c)
                     )}
                     scope="col"
+                    data-col={c.id}
+                    style={holding?.widths[c.id] ? { minWidth: holding.widths[c.id] } : undefined}
                     aria-sort={isAsc ? 'ascending' : isDesc ? 'descending' : undefined}
                     tabIndex={clickable ? 0 : undefined}
                     onClick={() => {
@@ -131,7 +167,7 @@ export function DataTable<T>({
               })}
             </tr>
           </thead>
-          <tbody key={isLoading ? 'skeleton' : generation.count} className={cn(isRefetching && 'refetch-body')}>
+          <tbody key={isLoading ? 'skeleton' : generation.count} className={cn(isRefetching && 'refetch-body', steady && 'turn-body', blurred && 'is-turning')}>
             {isLoading ? (
               <TableBodySkeleton columns={allColumns} rows={skeletonRows} />
             ) : rows.length === 0 ? (
@@ -151,15 +187,23 @@ export function DataTable<T>({
                 const selected = selection?.selected.has(key) ?? false;
                 const clickable = typeof onRowClick === 'function';
                 const expanded = renderExpanded?.(row, idx);
+                const heading = groupBefore?.(row, idx);
                 return (
                   <Fragment key={key}>
+                  {heading ? (
+                    <tr className="group-row">
+                      <th scope="colgroup" colSpan={colCount} className="px-2.5 py-1.5 text-start text-xs font-semibold text-strong">
+                        <span className="sticky start-2.5 inline-flex items-center gap-1.5">{heading.label}{heading.count === undefined ? null : <bdi className="font-normal tabular-nums text-muted-foreground">{heading.count}</bdi>}</span>
+                      </th>
+                    </tr>
+                  ) : null}
                   <tr
                     role={clickable ? 'button' : undefined}
                     tabIndex={clickable ? 0 : undefined}
                     aria-selected={selection ? selected : undefined}
                     className={cn(
                       'bg-card text-text',
-                      selected && '[&>td]:bg-primary-text/[0.07]',
+                      selected && 'row-selected',
                       clickable && 'cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50'
                     )}
                     onClick={(e) => {
@@ -181,7 +225,8 @@ export function DataTable<T>({
                         key={c.id} 
                         className={cn(
                           'px-2.5 py-2 whitespace-nowrap text-start text-sm',
-                          c.cellClassName
+                          c.cellClassName,
+                          pinClass(c)
                         )}
                       >
                         {c.cell(row, idx)}
@@ -223,6 +268,7 @@ function selectColumn<T>(
   };
   return {
     id: '__select',
+    pin: 'start',
     headerClassName: 'w-10 pe-0',
     cellClassName: 'w-10 pe-0',
     skeleton: <Skeleton className="size-4 rounded" />,

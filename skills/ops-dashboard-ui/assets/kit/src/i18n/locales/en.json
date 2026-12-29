@@ -15,7 +15,9 @@
     "save": "Save",
     "delete": "Delete",
     "edit": "Edit",
-    "actions": "Actions"
+    "actions": "Actions",
+    "done": "Done",
+    "undo": "Undo"
   },
   "dataTable": {
     "noData": "No data found.",
@@ -32,7 +34,8 @@
     "from": "From",
     "more": "More",
     "remove": "Remove filter: {{filter}}",
-    "to": "To"
+    "to": "To",
+    "show": "Show results"
   },
   "login": {
     "hidePassword": "Hide password",
@@ -44,7 +47,9 @@
     "logout": "Log out",
     "mainNavigation": "Main navigation",
     "openMenu": "Open menu",
-    "profile": "Profile"
+    "profile": "Profile",
+    "expandMenu": "Expand menu",
+    "collapseMenu": "Collapse menu"
   },
   "ops": {
     "call": "Call",
@@ -89,16 +94,15 @@
     "brandTitle": "Ops Dashboard",
     "brandSubtitle": "Control panel",
     "sectionWork": "Work",
-    "sectionSystem": "System",
-    "settings": "Settings"
+    "sectionData": "Data",
+    "user": "Mona Adel",
+    "userRole": "Administrator"
   },
   "records": {
     "title": "Records",
-    "description": "Every record, its owner and its state",
     "create": "New record",
     "kpis": "Record value",
     "filters": "Record filters",
-    "search": "Search name or phone",
     "allOwners": "All owners",
     "found_one": "{{formatted}} record",
     "found_other": "{{formatted}} records",
@@ -128,7 +132,8 @@
       "assigned": "Assigned to {{owner}}"
     },
     "errors": {
-      "nameRequired": "Name is required."
+      "nameRequired": "Name is required.",
+      "amount": "Enter a valid amount."
     },
     "confirmDelete": {
       "title_one": "Delete this record?",
@@ -141,11 +146,32 @@
       "oldestNew": "Oldest new",
       "days_one": "{{formatted}} day",
       "days_other": "{{formatted}} days"
+    },
+    "tabs": {
+      "details": "Details",
+      "log": "Log"
+    },
+    "states": {
+      "new": {
+        "meaning": "Just arrived, nobody has started on it.",
+        "next": "Assign it and start."
+      },
+      "active": {
+        "meaning": "Being worked on now.",
+        "next": "Update it when something changes."
+      },
+      "blocked": {
+        "meaning": "Waiting for something before it can go on.",
+        "next": "Remove the cause, then make it active again."
+      },
+      "done": {
+        "meaning": "Finished.",
+        "next": "Nothing more to do."
+      }
     }
   },
   "overview": {
     "title": "Overview",
-    "description": "What needs you today and how the month is going",
     "asOf": "As of {{date}}",
     "vsLastMonth": "vs last month",
     "viewAll": "View all",
@@ -187,6 +213,134 @@
       "title": "Open by owner",
       "open_one": "{{formatted}} open",
       "open_other": "{{formatted}} open"
+    }
+  },
+  "smart": {
+    "search": "Search",
+    "pick": "Select",
+    "pickMany": "Select several",
+    "pickShown": "Select shown ({{total}})",
+    "view": "View",
+    "viewBy": "View by",
+    "by": "By {{label}}",
+    "groupBy": "Group by",
+    "noGroups": "No groups",
+    "sortBy": "Sort by",
+    "defaultSort": "Default order",
+    "ascending": "Ascending, press to reverse",
+    "descending": "Descending, press to reverse",
+    "cardsPerPage": "Cards per page",
+    "cardFields": "Fields shown on the card",
+    "columns": "Columns",
+    "columnsHint": "Drag to reorder. Saved for you only",
+    "move": "Move {{label}}: drag, or use the up and down arrows",
+    "restore": "Restore default",
+    "export": "Download table as Excel"
+  },
+  "states": {
+    "title": "Status guide",
+    "explain": "Explain {{list}}",
+    "now": "Current status",
+    "state": "Status",
+    "meaning": "Meaning",
+    "next": "Next step"
+  },
+  "settings": {
+    "title": "Settings",
+    "description": "Applied at once, for you only",
+    "tabs": {
+      "look": "Appearance",
+      "view": "Layout",
+      "account": "Account"
+    },
+    "pages": "Pages",
+    "record": "Record sheet",
+    "restore": "Restore defaults for this section",
+    "restored": "Defaults restored",
+    "mode": {
+      "label": "Mode",
+      "dark": "Dark",
+      "light": "Light"
+    },
+    "glow": {
+      "label": "Glossy gradient",
+      "hint": "On the active menu item and the insight card"
+    },
+    "font": {
+      "label": "Font",
+      "alexandria": "Alexandria",
+      "plex": "IBM Plex"
+    },
+    "density": {
+      "label": "Table density",
+      "hint": "Compact shows more rows",
+      "compact": "Compact",
+      "roomy": "Roomy"
+    },
+    "menu": {
+      "label": "Fold menu groups",
+      "hint": "Open only the group you need"
+    },
+    "motion": {
+      "label": "Motion",
+      "hint": "Page changes and opening sheets"
+    },
+    "width": {
+      "label": "Width",
+      "hint": "On large screens",
+      "md": "Narrow",
+      "lg": "Medium",
+      "xl": "Wide"
+    },
+    "profile": {
+      "label": "Sections",
+      "tabs": "Tabs",
+      "long": "One page"
+    },
+    "layers": {
+      "label": "Stacked sheets",
+      "hint": "How much of the sheet below shows",
+      "close": "Thin edge",
+      "wide": "Clear part"
+    },
+    "accent": {
+      "label": "System colour",
+      "hint": "Pick the colour you like. It applies to the whole system.",
+      "gold": "Gold",
+      "emerald": "Emerald",
+      "royal": "Royal blue",
+      "sky": "Sky",
+      "charcoal": "Charcoal",
+      "orange": "Orange",
+      "rose": "Rose",
+      "lavender": "Lavender",
+      "fuchsia": "Fuchsia",
+      "coral": "Coral",
+      "rosegold": "Rose gold"
+    },
+    "preview": {
+      "title": "Preview",
+      "page": "Page",
+      "all": "All",
+      "section": "Finance",
+      "name": "Record {{n}}",
+      "todo": "To do",
+      "details": "Details",
+      "log": "Log",
+      "insight": "Ready for the next step",
+      "tone": {
+        "warning": "Follow-up",
+        "info": "Scheduled",
+        "success": "Done",
+        "gray": "On hold"
+      },
+      "nav": {
+        "overview": "Overview",
+        "records": "Records",
+        "calendar": "Calendar",
+        "reports": "Reports",
+        "goals": "Goals"
+      }
     }
   }
 }

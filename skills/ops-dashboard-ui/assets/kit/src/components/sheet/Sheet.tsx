@@ -14,6 +14,7 @@ const SIZES = {
   md: 'sm:w-[min(560px,calc(100vw-0.75rem))]',
   lg: 'sm:w-[min(760px,calc(100vw-0.75rem))]',
   xl: 'sm:w-[min(960px,calc(100vw-0.75rem))]',
+  full: 'sm:w-[calc(100vw-0.75rem)]',
 } as const;
 
 export interface SheetProps {
@@ -31,6 +32,7 @@ export interface SheetProps {
   tabs?: ReactNode;
   bodyClassName?: string;
   fixedHeight?: boolean;
+  trail?: ReactNode;
   children: ReactNode;
 }
 
@@ -49,6 +51,7 @@ export function Sheet({
   tabs,
   bodyClassName,
   fixedHeight = false,
+  trail,
   children,
 }: SheetProps) {
   const { t, i18n } = useTranslation();
@@ -86,14 +89,14 @@ export function Sheet({
 
   const content = (
     <>
-        <header className="flex shrink-0 items-start gap-1.5 border-b border-border px-3 py-2.5">
+        <header data-wrap className="flex shrink-0 flex-wrap items-start gap-x-1.5 border-b border-border px-3 py-2.5">
           {leading}
           <div className="min-w-0 flex-1 text-start">
-            <h2 id={titleId} title={typeof title === 'string' ? title : undefined} className="truncate text-[18px] font-semibold leading-snug text-strong">
+            {trail}
+            <h2 id={titleId} title={typeof title === 'string' ? title : undefined} className="break-words text-[18px] font-semibold leading-snug text-strong">
               {title}
             </h2>
             {description || fixedHeight ? <p className="mt-1 min-h-[21px] text-[13px] leading-relaxed text-muted-foreground">{description}</p> : null}
-            {headerContent}
           </div>
           {headerExtra}
           <button
@@ -105,16 +108,17 @@ export function Sheet({
           >
             {isNested ? <ArrowRight className="size-[18px] rtl:rotate-0 ltr:rotate-180" aria-hidden /> : <X className="size-[18px]" aria-hidden />}
           </button>
+          {headerContent ? <div className="min-w-0 basis-full">{headerContent}</div> : null}
         </header>
         {tabs ? <div className="shrink-0 px-3 pt-1">{tabs}</div> : null}
         <div
           data-popover-bounds
-          className={cn('scroll-mobile fill-scope flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 py-2.5', bodyClassName)}
+          className={cn('scroll-mobile fill-scope flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 py-2.5 [scrollbar-gutter:stable]', bodyClassName)}
         >
           <RouteErrorBoundary>{children}</RouteErrorBoundary>
         </div>
         {footer ? (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-border bg-card px-3 py-2">
+          <footer data-wrap className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-border bg-card px-3 py-2">
             {footer}
           </footer>
         ) : null}

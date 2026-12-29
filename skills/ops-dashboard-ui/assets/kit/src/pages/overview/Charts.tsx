@@ -17,7 +17,7 @@ export default function OverviewCharts({ data }: { data: Overview }) {
 
   return (
     <MetricGrid count={3} kind="card">
-      <SectionCard title={t('overview.charts.created')}>
+      <SectionCard className="dashboard-lit" title={t('overview.charts.created')}>
         <ResponsiveContainer width="100%" height={HEIGHT}>
           <AreaChart data={data.weekly} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
             {grid}
@@ -28,7 +28,7 @@ export default function OverviewCharts({ data }: { data: Overview }) {
           </AreaChart>
         </ResponsiveContainer>
       </SectionCard>
-      <SectionCard title={t('overview.charts.amount')}>
+      <SectionCard className="dashboard-lit" title={t('overview.charts.amount')}>
         <ResponsiveContainer width="100%" height={HEIGHT}>
           <LineChart data={data.weekly} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
             {grid}
@@ -39,7 +39,7 @@ export default function OverviewCharts({ data }: { data: Overview }) {
           </LineChart>
         </ResponsiveContainer>
       </SectionCard>
-      <SectionCard title={t('overview.charts.byOwner')}>
+      <SectionCard className="dashboard-lit" title={t('overview.charts.byOwner')}>
         <ResponsiveContainer width="100%" height={HEIGHT}>
           <BarChart data={data.byOwner} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
             {grid}

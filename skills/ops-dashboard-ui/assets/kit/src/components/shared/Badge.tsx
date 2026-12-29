@@ -35,9 +35,10 @@ function variantClassName(variant: BadgeVariant): string {
 export function Badge({ children, variant, title, className }: BadgeProps) {
   return (
     <span
+      data-badge
       title={title}
       className={[
-        'inline-flex items-center rounded-full px-1.5 py-1 text-xs font-medium',
+        'inline-flex items-center whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium',
         variantClassName(variant),
         className,
       ]

@@ -10,11 +10,14 @@ export interface RecordRow {
   createdAt: string;
 }
 
+export type RecordGroup = 'status' | 'owner';
+
 export interface ListQuery {
   page: number;
   limit: number;
   sortKey: keyof RecordRow;
   sortDir: 'ASC' | 'DESC';
+  group: RecordGroup | null;
   search: string;
   status: RecordStatus | 'all';
   owner: string;
@@ -27,10 +30,12 @@ export interface ListResult {
   total: number;
   counts: Record<RecordStatus | 'all', number>;
   stats: { openAmount: number; blockedAmount: number; oldestNewDays: number | null };
+  groups: Record<string, number>;
 }
 
 const STATUSES: RecordStatus[] = ['new', 'active', 'done', 'blocked'];
 const OWNERS = ['Mona', 'Omar', 'Sara', 'Youssef'];
+const START = Date.now() - 346 * 0.9 * 86_400_000;
 
 const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
   id: String(1000 + i),
@@ -39,7 +44,7 @@ const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
   owner: OWNERS[i % OWNERS.length]!,
   status: STATUSES[(i * 7 + Math.floor(i / 4)) % STATUSES.length]!,
   amount: ((i * 1237) % 50_000) + 150,
-  createdAt: new Date(Date.UTC(2026, 0, 1) + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
+  createdAt: new Date(START + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
 }));
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,9 +71,13 @@ export async function listRecords(query: ListQuery): Promise<ListResult> {
   if (oldestNew) stats.oldestNewDays = Math.max(0, Math.floor((Date.now() - Date.parse(oldestNew)) / 86_400_000));
   const filtered = query.status === 'all' ? base : base.filter((row) => row.status === query.status);
   const dir = query.sortDir === 'ASC' ? 1 : -1;
-  const sorted = [...filtered].sort((a, b) => (a[query.sortKey] > b[query.sortKey] ? dir : a[query.sortKey] < b[query.sortKey] ? -dir : 0));
+  const { group } = query;
+  const place = (row: RecordRow) => (group === 'status' ? STATUSES.indexOf(row.status) : group === 'owner' ? OWNERS.indexOf(row.owner) : 0);
+  const sorted = [...filtered].sort((a, b) => place(a) - place(b) || (a[query.sortKey] > b[query.sortKey] ? dir : a[query.sortKey] < b[query.sortKey] ? -dir : 0));
+  const groups: Record<string, number> = {};
+  if (group) for (const row of filtered) groups[row[group]] = (groups[row[group]] ?? 0) + 1;
   const start = (query.page - 1) * query.limit;
-  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats };
+  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats, groups };
 }
 
 export async function updateStatus(ids: string[], status: RecordStatus): Promise<{ ok: string[]; failed: string[] }> {
@@ -97,7 +106,16 @@ export async function deleteRecords(ids: string[]): Promise<{ ok: string[]; fail
   return { ok, failed: ids.filter((id) => !done.has(id)) };
 }
 
-export async function saveRecord(input: Pick<RecordRow, 'id' | 'name' | 'owner' | 'status'>): Promise<RecordRow> {
+export type RecordInput = Pick<RecordRow, 'name' | 'phone' | 'owner' | 'status' | 'amount'>;
+
+export async function createRecord(input: RecordInput): Promise<RecordRow> {
+  await wait(400);
+  const row = { ...input, id: String(Math.max(999, ...db.map((x) => Number(x.id))) + 1), createdAt: new Date().toISOString().slice(0, 10) };
+  db.unshift(row);
+  return { ...row };
+}
+
+export async function saveRecord(input: RecordInput & { id: string }): Promise<RecordRow> {
   await wait(400);
   const row = db.find((item) => item.id === input.id);
   if (!row) throw new Error('Record not found');

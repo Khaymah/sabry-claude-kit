@@ -5,3 +5,6 @@ export { Toolbar, TOOLBAR_SEARCH, TOOLBAR_SEARCH_INPUT, TABLE_WRAPPER, ROW_ACTIO
 export { PhoneLinks } from './PhoneLinks';
 export { DetailRow, DetailRows } from './DetailRows';
 export { Timeline, type TimelineItem } from './Timeline';
+export { StatusHelp, type StateSet, type StateInfo, type StatusHelpProps } from './StatusHelp';
+export { Avatar } from './Avatar';
+export { Bars, CountUp, type BarRow } from './Bars';

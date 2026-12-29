@@ -1,8 +1,8 @@
 # Tokens
 
-Three layers. Only layer 1 changes per project.
+Three layers. The shipped values are the house look: graphite + gold, dark by default. A project with a brand colour changes only the 10 accent slots and `--aurora`.
 
-1. **Palette slots** (`--p60-*`, `--p30-*`, `--p10-*`, `--status-*`, `--chart-2…5`): raw colours, filled per project, per mode.
+1. **Palette slots** (`--p60-*`, `--p30-*`, `--p10-*`, `--status-*`, `--chart-2…5`): raw colours, per mode.
 2. **Semantic tokens** (`--background`, `--card`, `--primary-text`, …): fixed mapping from slots. shadcn-compatible names.
 3. **Tailwind utilities** (`bg-card`, `text-strong`, `border-input`, …): from `@theme inline`. Components use only these.
 
@@ -34,7 +34,7 @@ Three layers. Only layer 1 changes per project.
 - Dark: canvas is a tinted near-black; surface one step lighter; chrome between canvas and surface; fill a hair darker than surface.
 - Light: canvas a warm or cool off-white; surface pure or near white; chrome a tinted neutral distinct from both (a step darker than canvas). Never chrome = surface: the sidebar then counts as 60 and the 30 drops to ~5%.
 - Why canvas is a 30: on a dense dashboard the cards and the table cover ~60% of the viewport; the backdrop around them, the sidebar and the fills make the ~30. Counting the canvas as 60 gives 75/21 and no palette can fix it.
-- Measured on the kit's example page with the source palette: dark 60/37/3 (in band), light 74/23/3 (out, because chrome = surface = white). A light palette needs a chrome distinct from the surface.
+- Measured on `/records` with the shipped palette: dark 55/43/2, light 55/43/2. Measure list pages: the overview's lit cards are gradients and do not match a slot.
 - Accent usually the same in both; accent-ink lighter in dark, darker in light.
 - Neutrals are tinted toward the 60's hue, never pure grey.
 
@@ -81,7 +81,7 @@ Soft-badge helpers in `assets/kit/src/index.css`: `bg-brand-softer` (accent 18%)
 | 18px | sheet title |
 | 19–20px | KPI strip value, compact stat, KPI tile |
 | 22 → 30px | stat card value (mobile → desktop), `tracking-[-0.5px]` |
-| 26px | page `h1` (hidden on mobile, the top bar shows the title) |
+| 15px | page title in the desktop bar; 16px on a phone. The `h1` is for screen readers |
 
 - Numbers: `tabular-nums` everywhere they change or align. Large values get negative tracking (`-0.3px` to `-0.5px`).
 - Line height: `leading-tight` for values and titles, `leading-relaxed` for descriptions and textareas.
@@ -93,7 +93,7 @@ Tailwind v4 default step (4px), used densely at half steps.
 
 | Where | Value |
 |---|---|
-| page padding | `px-2 pt-2.5` → `md:px-4 md:pt-3.5`, bottom spacer 10px |
+| page padding | `px-2 pt-2.5` → `md:px-4 md:pt-3.5`, bottom spacer 10px; `md:pe-2.5` leaves room for the scrollbar |
 | gap between page blocks | `gap-2.5` (10px); inside a page body `gap-1.5` |
 | card padding / inner gap | `p-[11px]` / `gap-[9px]` |
 | header/footer inside sheets | `px-3 py-2.5` / `px-3 py-2` |
@@ -118,49 +118,43 @@ Tailwind v4 default step (4px), used densely at half steps.
 | 16 → 20px | stat card (mobile `rounded-2xl` → `md:rounded-[20px]`), empty-state icon tile `rounded-2xl` |
 | 20px `rounded-[20px]` | section card, table container + footer, sheet (desktop), dialog |
 | 22px top | bottom sheet on mobile `rounded-t-[22px]` |
-| full | chips, badges, counters, avatars, switch, range pill |
+| 12px `rounded-lg` | filter and status chips |
+| 9.6px `rounded-md` | badges |
+| full | counters, avatars, switch, active-filter pills |
 
 ## 6. Sizes
 
 | Element | Size |
 |---|---|
-| sidebar | `w-[232px]`, `h-dvh` |
+| sidebar | 240px open, 64px folded, `h-dvh` |
 | primary control height | `h-11 md:h-10` |
 | icon button | `size-11 md:size-10`; small `size-9`; tiny `size-6` |
 | filter control / chip / more-filters | `h-8` / `min-h-8` |
 | row action / active-filter chip | `h-7` / `min-h-7` |
 | nav item | `min-h-9`, icon 18px |
 | tabs | `min-h-9`, `px-4`, 2px underline |
-| avatar | 38px sidebar, 28px (`size-7`) table cell |
+| avatar | 32px bar and menu, 28px (`size-7`) table cell |
 | brand monogram | `size-10 rounded-xl` sidebar, `size-9 rounded-[11px]` top bar |
 | icons | 18px nav/close/search, 16px default (`size-4`), 14px in chips and filters (`size-3.5`), 12px tiny |
-| sheet widths | `sm` 440 · `md` 560 · `lg` 760 · `xl` 960 (capped at `100vw - 0.75rem`) |
+| sheet widths | `sm` 440 · `md` 560 · `lg` 760 · `xl` 960 · `full` (capped at `100vw - 0.75rem`) |
 | dialog | `max-w-[400px]` |
 | popover | 280px default, `max-w-[calc(100vw-1rem)]` |
-| table min width | `min-w-[720px] md:min-w-full` |
+| scrollbar | 8px, everywhere; hidden in the sidebar |
+| table row | compact `0.3rem` vertical padding (default), roomy `0.8rem` |
 
 ## 7. Elevation and z-index
 
 | Layer | z | Shadow |
 |---|---|---|
-| sticky table header | 10 | — |
+| sticky table header, pinned columns | 10–12, 5 in rows | — |
 | refetch bar | 20 | — |
 | mobile sidebar overlay / drawer | 40 / 50 | — |
 | popovers (filters, menus) | 200 | `shadow-xl` |
-| sheets host | stacked by index | `shadow-float` |
+| sheets host, row menus | 300 | `shadow-float` |
 | confirm dialog | 400 | `shadow-float` |
 | global tooltip | 1000 | `shadow-lg` |
 | toasts (sonner) | 99999 | library |
 
 ## 8. Motion
 
-| What | Value |
-|---|---|
-| colour transitions | `transition-colors` (150ms) |
-| button press | `active:translate-y-px` |
-| sidebar drawer | 200ms `ease-out` translate |
-| sheet in/out + stack depth | 320ms `cubic-bezier(0.2,0.8,0.2,1)`; each level behind: −14px Y / −34px X, scale −4% / −3%, brightness −12%, max depth 3 |
-| skeleton shimmer | 1.4s ease-in-out infinite, reversed in RTL |
-| refetch bar | 1.1s slide, 38% width, reversed in RTL |
-| refetch body | opacity 0.55, `pointer-events: none` |
-| reduced motion | all of the above disabled |
+See `motion.md`.
