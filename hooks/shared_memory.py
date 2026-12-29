@@ -52,6 +52,7 @@ START_SECONDS = 5.0
 KIT_PARTS = {"lessons": 500, "events": 2000, "projects": 50, "nights": 50}
 KIT_BATCH = {"lessons": 50, "events": 200}
 KIT_ROUNDS = 400
+SENT_MARKS = 4000
 KIT_FINAL = {"lessons": ("Created", "Updated", "Unchanged", "Rejected"), "events": ("Recorded", "Duplicate", "Rejected"),
              "projects": ("Created", "Updated", "Unchanged", "Stale", "Rejected"),
              "nights": ("Created", "Updated", "Unchanged", "Stale", "Rejected")}
@@ -96,6 +97,10 @@ def lock_path():
 
 def kit_outbox_path():
     return os.path.join(base_dir(), "kit-outbox.json")
+
+
+def sent_path():
+    return os.path.join(base_dir(), "kit-sent.json")
 
 
 def scope_path():
@@ -341,16 +346,6 @@ def lessons_module():
         return None
 
 
-def local_lesson_ids():
-    mod = lessons_module()
-    if not mod:
-        return set()
-    try:
-        return {l["id"] for l in mod.all_lessons(None)}
-    except Exception:
-        return set()
-
-
 def lesson_key(path):
     name = str(path or "").rsplit("/", 1)[-1]
     return name[:-3] if name.endswith(".md") else name
@@ -360,15 +355,21 @@ def one_line(text, limit=400):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
 
 
-def render(bundle, note=None):
-    parts = [INTRO]
-    if note:
-        parts.append(note)
+def render(bundle, note=None, root=None, repo=None):
+    """The bundle as session text: the server's notes under INTRO, then the lessons from the kit tables
+    in the lessons module's own words (an owner's confirmed lesson is a correction, not a note)."""
+    parts, mod = [], lessons_module()
     if bundle.get("Preferences"):
         parts.append("## Preferences (shared)\n" + bundle["Preferences"].strip())
     if bundle.get("Stack"):
         parts.append("## Stack (shared)\n" + bundle["Stack"].strip())
-    known = local_lesson_ids()
+    kit = bundle.get("KitLessons") if bundle.get("Version") == 2 and isinstance(bundle.get("KitLessons"), list) else []
+    try:
+        known = {l["id"] for l in mod.all_lessons(root)} if mod else set()
+        learned = mod.server_text(kit, root, repo) if mod and (kit or bundle.get("Version") == 2) else ""
+    except Exception:
+        known, learned = set(), ""
+    known |= {str(l.get("ClientId"))[2:] for l in kit if isinstance(l, dict) and str(l.get("ClientId")).startswith("g-")}
     lessons = [l for l in bundle.get("Lessons", [])
                if isinstance(l, dict) and lesson_key(l.get("Path")) not in known and one_line(l.get("Content"))]
     if lessons:
@@ -377,7 +378,11 @@ def render(bundle, note=None):
     omitted = bundle.get("OmittedLessons")
     if isinstance(omitted, int) and omitted > 0:
         parts.append(f"{omitted} older shared lessons are not shown here.")
-    return "\n\n".join(parts) if len(parts) > (2 if note else 1) else ""
+    left_out = bundle.get("OmittedKitLessons")
+    if learned and isinstance(left_out, int) and left_out > 0:
+        learned += f"\n\n{left_out} more lessons on the memory server did not fit in its answer."
+    notes = "\n\n".join([INTRO] + ([note] if note else []) + parts) if parts else (note or "") if learned else ""
+    return "\n\n".join(x for x in (notes, learned) if x)
 
 
 def stamp(epoch):
@@ -551,15 +556,55 @@ def kit_queued():
     return sum(len(part) for part in read_kit_outbox().values())
 
 
-def kit_queue(part, key, item):
-    """Queues one item for POST /api/v1/kit/sync. An item with the same key replaces the one waiting."""
+def kit_marked(part, key, mark):
+    """True when this key was last queued in the form `mark` names, so it need not go again."""
+    return read_json(sent_path(), {}).get(f"{part}:{key}") == mark
+
+
+def kit_queue(part, key, item, mark=None):
+    """Queues one item for POST /api/v1/kit/sync. An item with the same key replaces the one waiting.
+    With `mark` (a digest of what matters in the item) the same form is queued once: False when it was
+    queued before. `item` None remembers the mark and sends nothing."""
     with OutboxLock():
-        box = read_kit_outbox()
-        box[part].pop(key, None)
-        box[part][key] = item
-        while len(box[part]) > KIT_PARTS[part]:
-            box[part].pop(next(iter(box[part])))
-        write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
+        sent = read_json(sent_path(), {})
+        name = f"{part}:{key}"
+        if mark is not None and sent.get(name) == mark:
+            return False
+        if item is not None:
+            box = read_kit_outbox()
+            box[part].pop(key, None)
+            box[part][key] = item
+            while len(box[part]) > KIT_PARTS[part]:
+                box[part].pop(next(iter(box[part])))
+            write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
+        if mark is not None:
+            sent.pop(name, None)
+            sent[name] = mark
+            while len(sent) > SENT_MARKS:
+                sent.pop(next(iter(sent)))
+            write_private(sent_path(), json.dumps(sent))
+    return True
+
+
+def hub_known(root=None):
+    """True when the server's last answer on this machine came from one that has the kit tables."""
+    cached = load_cache()
+    return enabled(root) and bool(cached) and cached["bundle"].get("Version") == 2
+
+
+def push_kit_lesson(item, mark):
+    """Queues one lesson for the kit tables and tries to send it. Returns a short note for the lessons.py output."""
+    try:
+        if not kit_queue("lessons", item["ClientId"], item, mark):
+            return ""
+        result = kit_flush(None, FLUSH_SECONDS)
+    except (OSError, TimeoutError):
+        return "memory server: could not queue the lesson"
+    if result["refused"]:
+        return "the memory server refused it: " + result["refused"][0]
+    if result["error"] is None and not result["left"]:
+        return "sent to the memory server"
+    return "queued for the memory server, it goes out when this turn ends"
 
 
 def kit_batch(box, single=False):
@@ -781,18 +826,23 @@ def start_text(payload, root):
         return None, False
     deadline = time.time() + START_SECONDS
     left = lambda limit: max(0.3, min(limit, deadline - time.time()))
-    bundle, error = fetch(url, token, repo=repo_name(root))
+    repo = repo_name(root)
+    bundle, error = fetch(url, token, repo=repo)
     if error is None:
         try:
             save_cache(bundle)
         except OSError:
             pass
-        parts = [render(bundle)]
+        parts = [render(bundle, None, root, repo)]
         if bundle.get("Version") == 2:
             try:
                 parts += profile_sync(session, root, bundle.get("Profile"), left(FETCH_SECONDS), deadline=deadline)
             except Exception:
                 parts.append("[profile] The profile could not be synced with the memory server this time.")
+            try:
+                lessons_module().queue_all(root, repo, sys.modules[__name__])
+            except Exception:
+                pass
             parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root)))
         if kind == "device":
             parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
@@ -800,7 +850,7 @@ def start_text(payload, root):
     cached = load_cache()
     if cached:
         text = render(cached["bundle"], f"The server did not answer ({error}), so this is the cached copy "
-                                        f"from {stamp(cached['fetched_at'])}; it may be out of date.")
+                                        f"from {stamp(cached['fetched_at'])}; it may be out of date.", root, repo)
     else:
         text = f"[shared-memory] The server did not answer ({error}) and there is no cached copy yet."
     queued, waiting = len(read_outbox()), kit_queued()
@@ -872,10 +922,11 @@ def store(url, token):
         pass
     write_private(token_path(), token + "\n")
     write_private(config_path(), json.dumps({"url": url}) + "\n")
-    try:
-        os.remove(scope_path())
-    except OSError:
-        pass
+    for path in (scope_path(), sent_path()):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def cmd_login(args, sleep=time.sleep, now=time.monotonic, open_browser=webbrowser.open):
@@ -985,7 +1036,8 @@ def cmd_flush(_args):
 
 
 def cmd_forget(_args):
-    for path in (token_path(), config_path(), cache_path(), outbox_path(), lock_path(), kit_outbox_path(), scope_path()):
+    for path in (token_path(), config_path(), cache_path(), outbox_path(), lock_path(), kit_outbox_path(), scope_path(),
+                 sent_path()):
         try:
             os.remove(path)
         except OSError:

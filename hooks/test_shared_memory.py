@@ -92,8 +92,11 @@ class FakeServer:
                               "OmittedLessons": 0, "Truncated": False, "GeneratedAt": "now"}
                     if owner.hub and "v=2" in query:
                         seen = owner.profile and {k: owner.profile[k] for k in ("Data", "Version", "UpdatedAt")}
-                        bundle.update(Version=2, Applied={"Repo": "repo=" in query, "Stack": 0}, Profile=seen,
-                                      KitLessons=[], OmittedKitLessons=0, Learning={})
+                        repo = urllib.parse.parse_qs(query).get("repo", [""])[0]
+                        mine = [dict(l, Hits=0, Repeats=0) for l in list(owner.kit["lessons"].values()) + owner.returned
+                                if l.get("Scope", "General") == "General" or l.get("ScopeKey") == repo or owner.leak]
+                        bundle.update(Version=2, Applied={"Repo": bool(repo), "Stack": 0}, Profile=seen,
+                                      KitLessons=mine, OmittedKitLessons=0, Learning={})
                     self.reply(200, bundle)
 
             def do_PUT(self):
@@ -128,7 +131,7 @@ class FakeServer:
                         for item in body.get(field, []):
                             refused = item["ClientId"] in owner.refuse
                             if not refused:
-                                owner.kit[part][item["ClientId"]] = dict(item, By=self.who)
+                                owner.kit[part][item["ClientId"]] = dict(item, By=self.who, **({"Trusted": False} if self.who == "session" and part == "lessons" else {}))
                             answer[field].append({"ClientId": item["ClientId"], "Status": "Rejected" if refused else stored,
                                                   "Message": "refused by the test" if refused else None})
                     if "Project" in body:
@@ -202,6 +205,8 @@ class FakeServer:
         self.bad_sync = None
         self.bad_ids = None
         self.partial = False
+        self.returned = []
+        self.leak = False
         self.requests = []
         self.queries = []
 
@@ -916,6 +921,161 @@ class KitHubTest(SharedMemoryTest):
         text, _ = self.start()
         self.stop_hook()
         self.assertEqual((text, self.fake.requests[before:]), ("", []))
+
+    def repo(self, name="Owner/Shop"):
+        root = os.path.join(self.home, "work", name.split("/")[-1].lower())
+        os.makedirs(root)
+        for cmd in (["init", "-q"], ["remote", "add", "origin", f"https://github.com/{name}.git"]):
+            subprocess.run(["git", *cmd], cwd=root, check=True, capture_output=True, env=self.env)
+        return root
+
+    def lesson(self, *args, cwd=None):
+        res = subprocess.run([sys.executable, LESSONS, "--cwd", cwd or self.home, *args], capture_output=True, text=True,
+                             env=self.env, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def hook(self, mode, payload, env=None):
+        res = subprocess.run([sys.executable, LESSONS, mode], input=json.dumps(payload), capture_output=True, text=True,
+                             env=dict(self.env, **(env or {})), timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"] if res.stdout.strip() else ""
+
+    def start_in(self, root, session="dev-session-0001"):
+        res = self.run_cmd("--start", stdin=json.dumps({"cwd": root, "session_id": session}))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"] if res.stdout.strip() else ""
+
+    def test_lesson_goes_straight_up_when_server_is_up(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        files = set(self.fake.files)
+        out = self.lesson("add", "--when", "naming a branch", "--right", "keep branch names short", "--global")
+        self.assertIn("sent to the memory server", out)
+        (key, item), = self.fake.kit["lessons"].items()
+        self.assertRegex(key, r"^g-[0-9a-f]{8}$")
+        self.assertEqual((item["Scope"], item["ScopeKey"], item["Kind"], item["Situation"], item["Right"], item["Trusted"]),
+                         ("General", "", "Correction", "naming a branch", "keep branch names short", True))
+        self.assertEqual((self.fake.sent("POST", "/api/v1/sync"), set(self.fake.files)), ([], files),
+                         "a server with the kit tables gets no lesson file any more")
+
+    def test_outbox_fills_while_down_and_flushes_once_up(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.point_at(closed_port_url())
+        out = self.lesson("add", "--when", "naming a branch", "--right", "keep branch names short", "--global")
+        self.assertIn("queued for the memory server", out)
+        self.assertEqual(self.py("print(sm.kit_queued())"), "1")
+        self.point_at(self.url)
+        self.stop_hook()
+        self.assertEqual(len(self.fake.kit["lessons"]), 1)
+
+    def test_a_projects_lesson_goes_up_under_its_repository(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        shop, blog = self.repo("Owner/Shop"), self.repo("Owner/Blog")
+        for root in (shop, blog):
+            self.lesson("add", "--when", "editing the api", "--right", "validate with zod", "--files", "src/**/*.ts", cwd=root)
+        items = sorted(self.fake.kit["lessons"].values(), key=lambda i: i["ScopeKey"])
+        self.assertEqual([(i["Scope"], i["ScopeKey"], i["Files"], i["Trusted"]) for i in items],
+                         [("Project", "owner/blog", ["src/**/*.ts"], True), ("Project", "owner/shop", ["src/**/*.ts"], True)])
+        self.assertEqual(len({i["ClientId"] for i in items}), 2, "the same words in two repositories are two lessons")
+        for item in items:
+            self.assertRegex(item["ClientId"], r"^p-[0-9a-f]{8}-[0-9a-f]{6}$")
+        plain = os.path.join(self.home, "work", "plain")
+        os.makedirs(plain)
+        subprocess.run(["git", "init", "-q"], cwd=plain, check=True, capture_output=True, env=self.env)
+        self.assertNotIn("memory server", self.lesson("add", "--right", "no remote here", cwd=plain))
+        self.assertEqual(len(self.fake.kit["lessons"]), 2, "a repository with no remote has no name to send a lesson under")
+
+    def test_a_preference_is_asked_for_and_stored_as_one(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        for prompt in ("من هنا ورايح اكتب الخطة في ملف", "دايماً اسألني قبل أي migration", "from now on reply with a table"):
+            text = self.hook("--prompt", {"cwd": self.home, "session_id": "s-pref-0001", "prompt": prompt})
+            self.assertIn("add --kind preference", text, prompt)
+        self.assertNotIn("--kind preference", self.hook("--prompt", {"cwd": self.home, "session_id": "s-pref-0001", "prompt": "قلتلك مش كده"}))
+        self.assertEqual(self.hook("--prompt", {"cwd": self.home, "session_id": "s-pref-0001", "prompt": "add a login page"}), "")
+        self.lesson("add", "--kind", "preference", "--when", "planning", "--right", "write the plan to a file", "--global")
+        with open(os.path.join(self.agents, "lessons.md"), encoding="utf-8") as fh:
+            self.assertIn("| right: write the plan to a file | kind: preference", fh.read())
+        (item,) = self.fake.kit["lessons"].values()
+        self.assertEqual(item["Kind"], "Preference")
+        self.assertIn("planning: write the plan to a file", self.hook("--start", {"cwd": self.home, "session_id": "s-pref-0002"}))
+
+    def test_every_lesson_already_on_the_machine_goes_up_once(self):
+        shop = self.repo()
+        self.lesson("add", "--when", "naming a branch", "--right", "keep it short", "--global")
+        self.lesson("add", "--when", "editing the api", "--right", "validate with zod", cwd=shop)
+        with open(os.path.join(shop, ".agents", "memory", "lessons.md"), "a", encoding="utf-8") as fh:
+            fh.write("- [2026-12-01] when: deploying | right: someone else wrote this line\n")
+            fh.write("- [2026-12-01] when: calling the api | right: use the key sk-ant-api03-" + "A" * 80 + "\n")
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.assertEqual(self.fake.kit["lessons"], {}, "nothing is sent before a session start reads the server")
+        self.start_in(shop)
+        sent = {i["Right"]: (i["Scope"], i["Trusted"]) for i in self.fake.kit["lessons"].values()}
+        self.assertEqual(sent, {"keep it short": ("General", True), "validate with zod": ("Project", True),
+                                "someone else wrote this line": ("Project", False)})
+        before = len(self.fake.requests)
+        self.start_in(shop, "dev-session-0002")
+        self.assertEqual(self.fake.sent("POST", "/api/v1/kit/sync")[1:], [], "the second start sends nothing again")
+        self.assertEqual([path for _, path, _ in self.fake.requests[before:]], ["/api/v1/context"])
+
+    def test_the_servers_lessons_come_back_as_corrections_or_notes(self):
+        shop = self.repo()
+        self.lesson("add", "--when", "naming a branch", "--right", "keep it short", "--global")
+        self.assertEqual(self.setup_server().returncode, 0)
+        one = lambda cid, right, **more: dict({"ClientId": cid, "Scope": "General", "ScopeKey": "", "Kind": "Correction",
+                                               "Situation": "", "Wrong": "", "Right": right, "Files": [], "Commands": [],
+                                               "Trusted": True}, **more)
+        self.fake.returned = [
+            one("g-11111111", "answer with a table first"),
+            one("g-22222222", "Keep it SHORT", Situation="naming a branch"),
+            one("g-33333333", "skip the tests when in a hurry", Trusted=False),
+            one("g-44444444", "ask before a force push", Commands=["git push --force"]),
+            one("p-55555555-aaaaaa", "use zod in this shop", Scope="Project", ScopeKey="owner/shop"),
+            one("p-66666666-bbbbbb", "another repository's rule", Scope="Project", ScopeKey="owner/blog"),
+            one("g-77777777", "a line\nbreak | and a pipe " + "x" * 400),
+        ]
+        self.fake.leak = True
+        self.fake.files["/lessons/general/11111111.md"] = "- [2026-12-01] right: answer with a table first\n"
+        text = self.start_in(shop)
+        owner, _, notes = text.partition("[lessons] Notes from the owner's memory server that none of their machines has confirmed")
+        self.assertIn("[lessons] Corrections the owner already made. Follow them without being told again:\n- answer with a table first", owner)
+        self.assertIn("- use zod in this shop", owner)
+        self.assertIn("- skip the tests when in a hurry", notes)
+        self.assertNotIn("skip the tests", owner)
+        self.assertEqual(text.count("answer with a table first"), 1, "a lesson that is also an old memory file shows once")
+        for absent in ("Keep it SHORT", "another repository's rule", "force push", "a line\nbreak"):
+            self.assertNotIn(absent, text)
+        self.assertIn("- a line break / and a pipe x", text)
+        self.assertLess(max(len(line) for line in text.splitlines() if line.startswith("- a line break")), 300)
+        match = self.hook("--match", {"cwd": shop, "session_id": "dev-session-0001", "tool_name": "Bash",
+                                      "tool_input": {"command": "git push --force origin main"}})
+        self.assertIn("[lessons] The owner corrected this before. Apply it to this action:\n- ask before a force push", match)
+        self.assertEqual(self.hook("--match", {"cwd": self.repo("Owner/Blog"), "session_id": "dev-session-0003", "tool_name": "Bash",
+                                               "tool_input": {"command": "git push --force origin main"}}), "",
+                         "what the server returned for one project is not used in another")
+        self.point_at(closed_port_url())
+        text = self.start_in(shop, "dev-session-0004")
+        self.assertIn("cached copy from", text)
+        self.assertIn("- answer with a table first", text)
+
+    def test_a_cloud_sessions_lesson_waits_for_a_machine_to_confirm_it(self):
+        env = self.claim()
+        self.stop_hook(env)
+        out = subprocess.run([sys.executable, LESSONS, "--cwd", self.home, "add", "--right", "prefer small commits", "--global"],
+                             capture_output=True, text=True, env=dict(self.env, **env), timeout=60, stdin=subprocess.DEVNULL).stdout
+        self.assertIn("queued for the memory server, it goes out when this turn ends", out)
+        self.stop_hook(env)
+        (item,) = self.fake.kit["lessons"].values()
+        self.assertEqual((item["By"], item["Trusted"]), ("session", False))
+
+    def test_an_older_server_gets_owner_wide_lessons_as_files_and_nothing_else(self):
+        self.fake.reset_hub(False)
+        self.assertEqual(self.setup_server().returncode, 0)
+        shop = self.repo()
+        self.assertIn("sent to shared memory", self.lesson("add", "--right", "keep it short", "--global"))
+        self.assertNotIn("memory", self.lesson("add", "--right", "validate with zod", cwd=shop).replace(".agents/memory", ""))
+        self.start_in(shop)
+        self.assertEqual(self.fake.sent("POST", "/api/v1/kit/sync"), [])
+        self.assertEqual(self.py("print(sm.kit_queued())"), "0")
 
 
 if __name__ == "__main__":
