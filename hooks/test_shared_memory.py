@@ -20,6 +20,9 @@ LESSONS = os.path.join(HERE, "lessons.py")
 REAL_URL = os.environ.get("SHARED_MEMORY_TEST_URL")
 REAL_TOKEN = os.environ.get("SHARED_MEMORY_TEST_TOKEN")
 FAKE_TOKEN = "smk_" + "A" * 43
+SESSION_TOKEN = "smr_" + "B" * 43
+PROFILE = os.path.join(HERE, "kit_profile.py")
+RULES = os.path.join(HERE, "inject-rules.py")
 
 
 class FakeServer:
@@ -31,6 +34,7 @@ class FakeServer:
         self.device_polls = 0
         self.device_request = None
         self.lock = threading.Lock()
+        self.reset_hub(False)
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -46,7 +50,10 @@ class FakeServer:
                 self.wfile.write(data)
 
             def authed(self):
-                if self.headers.get("Authorization") != "Bearer " + FAKE_TOKEN:
+                sent = self.headers.get("Authorization")
+                self.who = {"Bearer " + FAKE_TOKEN: "device", "Bearer " + SESSION_TOKEN: "session"}.get(sent)
+                owner.requests.append((self.command, self.path.partition("?")[0], self.who))
+                if not self.who or (self.who == "session" and not owner.hub):
                     self.reply(401, {"Error": "invalid_token"})
                     return False
                 if owner.redirect:
@@ -56,15 +63,82 @@ class FakeServer:
                     return False
                 return True
 
+            def kit_route(self):
+                """True when the request may use a kit route; answers it otherwise."""
+                if not self.authed():
+                    return False
+                if not owner.hub:
+                    self.reply(404, {"Error": "not_found"})
+                elif self.who == "device" and not owner.kit_scope and self.command != "GET":
+                    self.reply(403, {"Error": "insufficient_scope", "Message": "Needs kit:write"})
+                else:
+                    return True
+                return False
+
             def do_GET(self):
-                if self.path != "/api/v1/context" or not self.authed():
+                path, _, query = self.path.partition("?")
+                if path == "/api/v1/profile":
+                    if self.kit_route():
+                        self.reply(200, {"Profile": owner.profile})
                     return
+                if path != "/api/v1/context" or not self.authed():
+                    return
+                owner.queries.append(query)
                 with owner.lock:
                     lessons = [{"Path": p, "Content": c, "UpdatedAt": "2026-12-12T00:00:00Z"}
                                for p, c in owner.files.items() if p.startswith("/lessons/general/")]
-                    self.reply(200, {"Preferences": owner.files.get("/preferences.md"),
-                                     "Stack": owner.files.get("/stack.md"), "Lessons": lessons,
-                                     "OmittedLessons": 0, "Truncated": False, "GeneratedAt": "now"})
+                    bundle = {"Preferences": owner.files.get("/preferences.md"),
+                              "Stack": owner.files.get("/stack.md"), "Lessons": lessons,
+                              "OmittedLessons": 0, "Truncated": False, "GeneratedAt": "now"}
+                    if owner.hub and "v=2" in query:
+                        seen = owner.profile and {k: owner.profile[k] for k in ("Data", "Version", "UpdatedAt")}
+                        bundle.update(Version=2, Applied={"Repo": "repo=" in query, "Stack": 0}, Profile=seen,
+                                      KitLessons=[], OmittedKitLessons=0, Learning={})
+                    self.reply(200, bundle)
+
+            def do_PUT(self):
+                if self.path != "/api/v1/profile" or not self.kit_route():
+                    return
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with owner.lock:
+                    now = owner.profile
+                    same = bool(now) and now["Data"] == body["Data"] and now["Notes"] == body["Notes"]
+                    if "sk-live" in json.dumps(body):
+                        return self.reply(400, {"Error": "secret_detected", "Message": "Data holds a secret"})
+                    if now and same:
+                        return self.reply(200, {"Status": "Unchanged", "Version": now["Version"]})
+                    if now and self.who == "session":
+                        return self.reply(403, {"Error": "profile_exists", "Message": "A session cannot replace the profile"})
+                    if (now["Version"] if now else "new") != body["BaseVersion"]:
+                        return self.reply(409 if now else 404, {"Error": "conflict", "CurrentVersion": now and now["Version"]})
+                    owner.profile = {"Data": body["Data"], "Notes": body["Notes"], "Version": now["Version"] + 1 if now else 1,
+                                     "UpdatedAt": "2026-12-29T00:00:00Z", "WrittenBy": self.who}
+                    self.reply(200 if now else 201, {"Status": "Updated" if now else "Created", "Version": owner.profile["Version"]})
+
+            def kit_sync(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if owner.bad_sync:
+                    return self.reply(400, {"Error": "invalid_request", "Message": owner.bad_sync})
+                answer = {"Lessons": [], "Events": []}
+                with owner.lock:
+                    for field, part, stored in (("Lessons", "lessons", "Created"), ("Events", "events", "Recorded")):
+                        for item in body.get(field, []):
+                            refused = item["ClientId"] in owner.refuse
+                            if not refused:
+                                owner.kit[part][item["ClientId"]] = dict(item, By=self.who)
+                            answer[field].append({"ClientId": item["ClientId"], "Status": "Rejected" if refused else stored,
+                                                  "Message": "refused by the test" if refused else None})
+                    if "Project" in body:
+                        owner.kit["projects"][body["Project"]["Slug"]] = dict(body["Project"], By=self.who)
+                        answer["Project"] = {"Slug": body["Project"]["Slug"], "Status": "Created", "Message": None, "Events": []}
+                    if "Night" in body:
+                        known = body["Night"]["Project"] in owner.kit["projects"]
+                        if known:
+                            owner.kit["nights"][body["Night"]["Project"] + "|" + body["Night"]["Date"]] = dict(body["Night"], By=self.who)
+                        answer["Night"] = {"Project": body["Night"]["Project"], "Date": body["Night"]["Date"],
+                                           "Status": "Created" if known else "Rejected",
+                                           "Message": None if known else "The project is not on the server"}
+                self.reply(200, answer)
 
             def do_POST(self):
                 if self.path == "/api/v1/kit/device":
@@ -84,6 +158,10 @@ class FakeServer:
                         return self.reply(200, {"Status": "Approved", "Token": FAKE_TOKEN,
                                                 "Scopes": owner.device_request["Scopes"]})
                     return self.reply(200, {"Status": owner.device_answer})
+                if self.path == "/api/v1/kit/sync":
+                    if self.kit_route():
+                        self.kit_sync()
+                    return
                 if self.path != "/api/v1/sync" or not self.authed():
                     return
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -111,6 +189,19 @@ class FakeServer:
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def reset_hub(self, hub):
+        self.hub = hub
+        self.kit_scope = True
+        self.profile = None
+        self.kit = {"lessons": {}, "events": {}, "projects": {}, "nights": {}}
+        self.refuse = set()
+        self.bad_sync = None
+        self.requests = []
+        self.queries = []
+
+    def sent(self, method, path):
+        return [who for verb, where, who in self.requests if verb == method and where == path]
 
     def stop(self):
         self.httpd.shutdown()
@@ -348,6 +439,312 @@ class SharedMemoryTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.base, "token")))
         text, _ = self.start()
         self.assertEqual(text, "")
+
+
+@unittest.skipIf(REAL_URL, "the kit hub checks script the stand-in server's answers")
+class KitHubTest(SharedMemoryTest):
+    SESSION = "cloud-session-0001"
+
+    def setUp(self):
+        super().setUp()
+        self.fake.reset_hub(True)
+        self.env.pop("CLAUDE_CODE_REMOTE", None)
+        self.agents = os.path.join(self.home, ".agents")
+
+    def tearDown(self):
+        self.fake.reset_hub(False)
+        super().tearDown()
+
+    def py(self, code, env=None):
+        e = dict(self.env)
+        e.update(env or {})
+        res = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {HERE!r})\nimport shared_memory as sm\n{code}"],
+                             capture_output=True, text=True, env=e, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout.strip()
+
+    def profile(self, *args, stdin=""):
+        res = subprocess.run([sys.executable, PROFILE, *args], input=stdin, capture_output=True, text=True, env=self.env,
+                             timeout=60, cwd=self.home)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout.strip()
+
+    def local(self):
+        with open(os.path.join(self.agents, "profile.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def write_local(self, updated="2026-12-01T10:00:00+00:00", **keys):
+        os.makedirs(self.agents, exist_ok=True)
+        data = dict({"name": "Sabry", "language": "ar-eg", "verbosity": "concise", "mode": "cto-pm",
+                     "git_email": "owner@example.com", "version": 1, "updated": updated}, **keys)
+        with open(os.path.join(self.agents, "profile.json"), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        return data
+
+    def write_notes(self, text):
+        os.makedirs(self.agents, exist_ok=True)
+        with open(os.path.join(self.agents, "profile.md"), "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+
+    def notes(self):
+        with open(os.path.join(self.agents, "profile.md"), encoding="utf-8") as fh:
+            return fh.read().strip()
+
+    def on_server(self, updated="2026-12-20T10:00:00+00:00", notes="", **keys):
+        data = dict({"name": "Sabry", "language": "ar-eg", "verbosity": "concise", "mode": "cto-pm",
+                     "git_email": "owner@example.com", "version": 1, "updated": updated}, **keys)
+        before = self.fake.profile
+        self.fake.profile = {"Data": data, "Notes": notes, "Version": before["Version"] + 1 if before else 1,
+                             "UpdatedAt": "2026-12-20T10:00:00Z", "WrittenBy": "device"}
+        return data
+
+    def claim(self, url=None):
+        folder = os.path.join(self.agents, "relay", "sessions", self.SESSION)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "claim.json"), "w") as fh:
+            json.dump({"url": url or self.url, "token": SESSION_TOKEN, "account": "", "expires_at": "2999-01-01T00:00:00Z"}, fh)
+        return {"SABRY_KIT_SHARED_MEMORY_URL": url or self.url}
+
+    def stop_hook(self, env=None):
+        res = self.run_cmd("--flush", stdin=json.dumps({"cwd": self.home, "session_id": self.SESSION}), env=env)
+        self.assertEqual((res.returncode, res.stdout), (0, ""), res.stderr)
+
+    def test_a_server_without_the_kit_routes_is_never_asked_for_them(self):
+        self.fake.reset_hub(False)
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local()
+        self.py("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'x'})")
+        text, _ = self.start()
+        self.assertIn("Reply in Egyptian Arabic.", text)
+        self.assertNotIn("[profile]", text)
+        self.assertEqual(self.fake.sent("GET", "/api/v1/profile") + self.fake.sent("POST", "/api/v1/kit/sync"), [])
+        self.assertIn("v=2", self.fake.queries[-1])
+
+    def test_a_machine_with_a_profile_puts_it_on_an_empty_server_once(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local(notes=["no docker"], settings={"secret_scan": True})
+        self.write_notes("# Goals\nShip the SaaS.")
+        with open(os.path.join(self.agents, "signing_key"), "w") as fh:
+            fh.write("PRIVATE")
+        text, _ = self.start()
+        self.assertIn("now on the memory server (version 1)", text)
+        self.assertEqual(self.fake.profile["Data"]["notes"], ["no docker"])
+        self.assertEqual(self.fake.profile["Notes"], "# Goals\nShip the SaaS.")
+        self.assertNotIn("PRIVATE", json.dumps(self.fake.profile))
+        self.assertEqual(self.fake.sent("PUT", "/api/v1/profile"), ["device"])
+        before = len(self.fake.requests)
+        text, _ = self.start()
+        self.assertNotIn("[profile]", text)
+        self.assertEqual([path for _, path, _ in self.fake.requests[before:]], ["/api/v1/context"],
+                         "in sync: one context read and nothing else")
+
+    def test_a_new_machine_takes_the_profile_and_the_context_file(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.on_server(notes="# Goals\nShip the SaaS.", mode="direct", git_name="Sabry Dawood")
+        text, _ = self.start()
+        self.assertIn("taken from the memory server (version 1): mode direct, git identity Sabry Dawood <owner@example.com>", text)
+        self.assertEqual((self.local()["mode"], self.notes()), ("direct", "# Goals\nShip the SaaS."))
+        self.assertTrue(os.path.isfile(os.path.join(self.agents, "state", "profile-refresh")))
+        self.assertEqual(self.fake.sent("PUT", "/api/v1/profile"), [])
+
+    def test_a_newer_server_copy_applies_plain_keys_and_holds_the_sensitive_ones(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local()
+        self.on_server(verbosity="detailed", mode="direct", git_email="other@example.com",
+                       settings={"secret_scan": False, "read_budget": False})
+        text, _ = self.start()
+        self.assertIn("Took 2 change(s)", text)
+        self.assertIn("apply here only on the owner's word: git_email: owner@example.com -> other@example.com; mode: cto-pm -> direct", text)
+        self.assertIn("switches off secret_scan", text)
+        local = self.local()
+        self.assertEqual((local["verbosity"], local["mode"], local["git_email"]), ("detailed", "cto-pm", "owner@example.com"))
+        self.assertEqual(local["settings"], {"read_budget": False})
+        self.assertEqual(self.fake.sent("PUT", "/api/v1/profile"), [], "nothing goes up while the owner has not answered")
+        text, _ = self.start()
+        self.assertIn("only on the owner's word", text, "the reminder comes back at the next start")
+        self.assertIn("mode: cto-pm -> direct", self.profile("server-sync", "--yes"))
+        self.assertEqual((self.local()["mode"], self.local()["git_email"]), ("direct", "other@example.com"))
+        text, _ = self.start()
+        self.assertNotIn("[profile]", text)
+
+    def test_keeping_this_machines_values_sends_them_back_to_the_server(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local()
+        self.on_server(verbosity="detailed", mode="direct")
+        self.start()
+        out = self.profile("server-sync", "--no")
+        self.assertIn("now on the memory server (version 2)", out)
+        self.assertEqual((self.fake.profile["Data"]["mode"], self.fake.profile["Data"]["verbosity"]), ("cto-pm", "detailed"))
+        text, _ = self.start()
+        self.assertNotIn("[profile]", text)
+
+    def test_a_newer_local_profile_replaces_the_server_copy(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.on_server(updated="2026-11-01T10:00:00+00:00", notes="server notes")
+        self.write_local(verbosity="detailed")
+        text, _ = self.start()
+        self.assertEqual((self.fake.profile["Version"], self.fake.profile["Data"]["verbosity"]), (2, "detailed"))
+        self.assertEqual(self.fake.profile["Notes"], "server notes", "the notes the machine does not have are sent back as read")
+        self.assertEqual(self.notes(), "server notes")
+        self.write_local(updated="2026-12-27T10:00:00+00:00", verbosity="detailed", hosting="VPS + Nginx")
+        self.start()
+        self.assertEqual((self.fake.profile["Version"], self.fake.profile["Data"].get("hosting")), (3, "VPS + Nginx"),
+                         "a key the server copy does not have yet goes up too")
+        self.write_local(updated="2026-12-28T10:00:00+00:00", verbosity="detailed")
+        self.start()
+        self.assertEqual((self.fake.profile["Version"], "hosting" in self.fake.profile["Data"]), (4, False),
+                         "and a key removed here is removed there")
+
+    def test_the_context_file_follows_the_side_that_changed(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local()
+        self.write_notes("first")
+        self.start()
+        self.write_notes("edited here")
+        self.start()
+        self.assertEqual((self.fake.profile["Notes"], self.fake.profile["Version"]), ("edited here", 2))
+        self.on_server(updated="2026-12-01T10:00:00+00:00", notes="edited on another machine")
+        self.start()
+        self.assertEqual(self.notes(), "edited on another machine")
+        self.write_notes("mine again")
+        self.on_server(updated="2026-12-01T10:00:00+00:00", notes="theirs again")
+        text, _ = self.start()
+        self.assertIn("profile.md changed both on this machine and on the memory server", text)
+        self.assertEqual((self.notes(), self.fake.profile["Notes"]), ("mine again", "theirs again"))
+        self.profile("server-sync", "--notes", "server")
+        self.assertEqual(self.notes(), "theirs again")
+
+    def test_a_context_file_over_the_limit_stays_on_the_machine(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local()
+        self.write_notes("x" * 17000)
+        text, _ = self.start()
+        self.assertIn("profile.md is over 16 KB", text)
+        self.assertEqual(self.fake.profile["Notes"], "")
+
+    def test_a_refused_profile_is_reported_with_the_servers_reason(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local(hosting="sk-live in a note")
+        text, _ = self.start()
+        self.assertIn("The memory server refused the profile: Data holds a secret", text)
+        self.assertIsNone(self.fake.profile)
+
+    def test_a_token_from_before_the_kit_routes_is_tried_once_and_named(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.fake.kit_scope = False
+        self.write_local()
+        self.py("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'x'})")
+        text, _ = self.start()
+        self.assertIn("The profile was not sent: this machine's token was issued before the kit routes existed", text)
+        self.assertEqual(len(self.fake.sent("PUT", "/api/v1/profile")), 1)
+        text, _ = self.start()
+        self.assertIn("1 kit item(s) wait because this machine's token", text)
+        self.assertEqual(len(self.fake.sent("PUT", "/api/v1/profile")) + len(self.fake.sent("POST", "/api/v1/kit/sync")), 1,
+                         "a token known to lack the scope is not tried again")
+        self.assertIn("no kit scope", self.run_cmd("status").stdout)
+        self.fake.kit_scope = True
+        self.assertEqual(self.setup_server().returncode, 0)
+        text, _ = self.start()
+        self.assertEqual((self.fake.profile["Version"], list(self.fake.kit["lessons"])), (1, ["g-aaaa1111"]))
+
+    def test_the_kit_outbox_sends_in_one_request_and_keeps_what_the_server_never_saw(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        queue = ("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'one'})\n"
+                 "sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'two'})\n"
+                 "sm.kit_queue('lessons', 'g-bbbb2222', {'ClientId': 'g-bbbb2222', 'Right': 'refused'})\n"
+                 "sm.kit_queue('events', 'ev-1', {'ClientId': 'ev-1', 'Kind': 'Correction'})\n"
+                 "sm.kit_queue('projects', 'shop', {'Slug': 'shop', 'Phase': 'Build'})\n"
+                 "sm.kit_queue('projects', 'other', {'Slug': 'other', 'Phase': 'Plan'})\n"
+                 "sm.kit_queue('nights', 'shop|2026-12-29', {'Project': 'shop', 'Date': '2026-12-29'})")
+        self.py(queue)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.base, "kit-outbox.json")).st_mode), 0o600)
+        self.point_at(closed_port_url())
+        self.stop_hook()
+        self.assertEqual(self.py("print(sm.kit_queued())"), "6", "the server is down: everything stays queued")
+        self.point_at(self.url)
+        self.fake.refuse = {"g-bbbb2222"}
+        self.stop_hook()
+        self.assertEqual(self.fake.kit["lessons"]["g-aaaa1111"]["Right"], "two", "a newer item replaces the queued one")
+        self.assertEqual((sorted(self.fake.kit["projects"]), list(self.fake.kit["nights"])), (["other", "shop"], ["shop|2026-12-29"]))
+        self.assertEqual(len(self.fake.sent("POST", "/api/v1/kit/sync")), 2, "one request, and one more for the second project")
+        self.assertEqual(self.py("print(sm.kit_queued())"), "0", "a refused item is final too")
+        self.py("sm.kit_queue('lessons', 'g-cccc3333', {'ClientId': 'g-cccc3333', 'Right': 'bad'})")
+        self.fake.bad_sync = "Lessons holds a repeated ClientId"
+        self.assertIn("refused 1", self.run_cmd("flush").stdout)
+        self.assertEqual(self.py("print(sm.kit_queued())"), "0", "a request the server calls invalid is not sent forever")
+
+    def test_a_refusal_is_told_at_the_next_session_start(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.py("sm.kit_queue('lessons', 'g-bbbb2222', {'ClientId': 'g-bbbb2222', 'Right': 'x'})")
+        self.fake.refuse = {"g-bbbb2222"}
+        text, _ = self.start()
+        self.assertIn("Kit sync: the server refused 1 kit item(s): lesson g-bbbb2222: refused by the test", text)
+
+    def test_a_night_waits_for_its_project(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.py("sm.kit_queue('projects', 'other', {'Slug': 'other'})\n"
+                "sm.kit_queue('nights', 'shop|2026-12-29', {'Project': 'shop', 'Date': '2026-12-29'})\n"
+                "sm.kit_queue('projects', 'shop', {'Slug': 'shop'})")
+        self.stop_hook()
+        self.assertEqual(list(self.fake.kit["nights"]), ["shop|2026-12-29"])
+        self.assertEqual(self.py("print(sm.kit_queued())"), "0")
+
+    def test_a_cloud_session_starts_late_with_its_own_token(self):
+        env = dict(self.claim(), SABRY_KIT_PROFILE_JSON=json.dumps({"name": "Sabry", "mode": "cto-pm", "version": 1,
+                                                                    "updated": "2026-12-01T10:00:00+00:00"}))
+        text, _ = self.start(env)
+        self.assertEqual(text, "", "no token on the machine: the session start has nothing to read with")
+        os.remove(os.path.join(self.agents, "relay", "sessions", self.SESSION, "claim.json"))
+        self.stop_hook(env)
+        self.assertEqual(self.fake.requests, [], "no claim yet: nothing is asked")
+        self.claim()
+        self.py("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'x'})", env)
+        self.stop_hook(env)
+        self.assertEqual((self.fake.profile["WrittenBy"], self.fake.kit["lessons"]["g-aaaa1111"]["By"]), ("session", "session"))
+        late = subprocess.run([sys.executable, RULES, "--late"], input=json.dumps({"cwd": self.home, "session_id": self.SESSION}),
+                              capture_output=True, text=True, env=dict(self.env, **env), timeout=60)
+        shown = json.loads(late.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Reply in Egyptian Arabic.", shown)
+        self.assertIn("now on the memory server (version 1)", shown)
+        before = len(self.fake.requests)
+        self.stop_hook(env)
+        self.assertEqual(len(self.fake.requests), before, "the start work runs once per session")
+
+    def test_a_cloud_session_takes_the_server_profile_and_never_replaces_it(self):
+        env = dict(self.claim(), SABRY_KIT_PROFILE_JSON=json.dumps({"name": "Sabry", "mode": "cto-pm", "verbosity": "concise",
+                                                                    "version": 1, "updated": "2026-12-25T10:00:00+00:00"}))
+        self.on_server(updated="2026-12-01T10:00:00+00:00", notes="server notes", verbosity="detailed")
+        self.stop_hook(env)
+        self.assertEqual(self.fake.sent("PUT", "/api/v1/profile"), [], "the newer local copy is not sent: a session cannot replace")
+        self.assertEqual(self.notes(), "server notes")
+        self.fake.reset_hub(True)
+        self.SESSION = "cloud-session-0002"
+        self.claim()
+        self.on_server(updated="2026-12-28T10:00:00+00:00", verbosity="detailed", mode="direct")
+        self.stop_hook(env)
+        self.assertEqual(self.local()["verbosity"], "detailed")
+        self.assertNotIn("mode", self.local(), "the sensitive change waits here too")
+        late = subprocess.run([sys.executable, RULES, "--late"], input=json.dumps({"cwd": self.home, "session_id": self.SESSION}),
+                              capture_output=True, text=True, env=dict(self.env, **env), timeout=60)
+        self.assertIn(f"server-sync --session {self.SESSION} --yes", json.loads(late.stdout)["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_machine_token_without_the_scope_falls_back_to_the_session(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.fake.kit_scope = False
+        self.claim()
+        self.py("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'x'})")
+        self.stop_hook()
+        self.assertEqual(self.fake.kit["lessons"]["g-aaaa1111"]["By"], "session")
+        self.assertEqual(self.fake.sent("POST", "/api/v1/kit/sync"), ["device", "session"])
+
+    def test_switched_off_means_no_kit_requests_either(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.write_local(settings={"shared_memory": False})
+        self.py("sm.kit_queue('lessons', 'g-aaaa1111', {'ClientId': 'g-aaaa1111', 'Right': 'x'})")
+        before = len(self.fake.requests)
+        text, _ = self.start()
+        self.stop_hook()
+        self.assertEqual((text, self.fake.requests[before:]), ("", []))
 
 
 if __name__ == "__main__":

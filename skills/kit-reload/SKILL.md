@@ -23,7 +23,19 @@ python3 "<kit>/hooks/kit_reload.py"
 
    The owner named a branch or tag → add `--ref <name>`. Going back to an older version needs `--force` and the owner's explicit ask.
 
-3. **Profile.** The uploaded `sabry-profile` reaches a container only when it starts; the copy in the owner's shared memory reaches it now. With the `Shared_Memory` connector (`memory_read`, `memory_write`):
+3. **Profile.** The uploaded `sabry-profile` reaches a container only when it starts; the copy on the owner's memory server reaches it now. Ask the server first:
+
+   ```bash
+   python3 "<kit>/hooks/kit_profile.py" server-sync
+   ```
+
+   Add `--session <id>` when a `[profile]` line earlier in this session named one (a cloud session uses its own token). Read the `[profile]` lines it prints:
+   - "hold the same profile", "Took N change(s)", "taken from the memory server" or "now on the memory server" → that is the profile result; skip the connector steps below.
+   - settings that "apply here only on the owner's word" → show them as a table (key · here · server) and ask with `AskUserQuestion`. Yes → the same command with `--yes`. No → `--no` (this machine's values then replace the server's).
+   - "profile.md changed both" → ask which copy to keep, then `--notes mine` or `--notes server`.
+   - "No memory server is set up" or "did not answer" → use the connector copy instead, as follows.
+
+   With the `Shared_Memory` connector (`memory_read`, `memory_write`):
    - `memory_read` path `/owner/kit-profile.md`. Found → write its `Content` with the Write tool to `.agents/scratch/kit-profile.md` in the current project (any scratch folder outside a project), then:
 
      ```bash
@@ -39,7 +51,7 @@ python3 "<kit>/hooks/kit_reload.py"
    - The signing key is never written to shared memory; it travels only in the zip.
 
 4. Report in at most six lines:
-   - the kit version before and after, and the changelog items printed between them; the profile result (imported · same · saved to shared memory · not refreshed);
+   - the kit version before and after, and the changelog items printed between them; the profile result (taken from the server · sent to the server · imported · same · saved to shared memory · not refreshed);
    - **works now:** hooks, rules and skill bodies run from the new files from the next tool call; an imported profile applies from the next message;
    - **needs a new session:** whatever the script lists under "needs a new session" (new or removed skills, agents and commands, changed skill descriptions, changed hook registration). Nothing listed → say the reload is complete;
    - undo: `python3 "<kit>/hooks/kit_reload.py" --undo` puts the previous folder back.

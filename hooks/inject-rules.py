@@ -239,30 +239,47 @@ def late(payload):
     the profile skill finished syncing from claude.ai into a session that started without
     one, or the profile was edited or refreshed from shared memory during the session."""
     session = payload.get("session_id")
+    parts = [late_profile(payload, session), late_server_text(session)]
+    text = "\n\n".join(x for x in parts if x)
+    if text:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
+    return 0
+
+
+def late_server_text(session):
+    """What the memory server sent to a session that got its token after it started (shared_memory.py --flush left it)."""
+    path = kit_profile.late_path(session)
+    text = read_text(path) if path else ""
+    if text:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return text
+
+
+def late_profile(payload, session):
     marker = pending_marker(session)
     stamp = read_text(kit_profile.refresh_marker())
     if marker and os.path.isfile(marker):
-        note = ("The owner's profile finished syncing after this session started. It replaces the earlier "
+        note = ("The owner's profile arrived after this session started. It replaces the earlier "
                 "'first-run setup not done' note: do not suggest kit-setup.\n\n")
     elif stamp and seen_marker(session) and read_text(seen_marker(session)) != stamp:
         marker = None
-        note = ("The owner's profile changed during this session (kit-setup or kit-reload). It replaces "
-                "the owner settings injected earlier.\n\n")
+        note = ("The owner's profile changed during this session (kit-setup, kit-reload or the memory server). "
+                "It replaces the owner settings injected earlier.\n\n")
     else:
-        return 0
+        return ""
     root = kit_config.project_root(payload.get("cwd"))
     if not kit_config.has_profile(root):
-        return 0
+        return ""
     if marker:
         try:
             os.remove(marker)
         except OSError:
             pass
     mark_seen(session)
-    text = kit_profile.render(kit_config.load_profile(root), True)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                             "additionalContext": note + text}}))
-    return 0
+    return note + kit_profile.render(kit_config.load_profile(root), True)
 
 
 def main():

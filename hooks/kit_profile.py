@@ -20,7 +20,13 @@ CLI (used by the setup skill, so it never edits JSON by hand):
     kit_profile.py render               the block inject-rules puts at the top of context
     kit_profile.py remote-export        the user profile as JSON, for the shared memory copy
     kit_profile.py remote-import [--yes]   read that copy from stdin; newer -> list the changes, merge with --yes
+    kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]
+                                        bring this machine and the memory server together now (the session
+                                        start does it by itself): the newer side wins; a change to mode,
+                                        questions, git_name or git_email from the server waits for --yes
+                                        (take it) or --no (keep this machine's, which then replaces the server's)
 """
+import hashlib
 import json
 import os
 import sys
@@ -191,6 +197,194 @@ def mark_refresh(stamp):
             fh.write(str(stamp))
     except OSError:
         pass
+
+
+SENSITIVE = ("mode", "questions", "git_name", "git_email")
+NOTES_MAX_BYTES = 16 * 1024
+
+
+def state_file(name):
+    return os.path.join(kit_config.home(), kit_config.STORAGE_DIR, "state", name)
+
+
+def sync_path():
+    return state_file("profile-sync.json")
+
+
+def held_path():
+    return state_file("profile-held.json")
+
+
+def late_path(session_id):
+    """Text the Stop hook leaves for the next prompt of a session that got its server token after it started."""
+    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")[:64]
+    return state_file(f"late-start-{safe}") if safe else None
+
+
+def digest(value):
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def shared_data():
+    """The part of the owner's profile that is kept on the memory server."""
+    return {k: v for k, v in kit_config.user_level_profile().items() if k in REMOTE_KEYS}
+
+
+def context_text():
+    path = existing_context_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
+def in_sync(seen):
+    """True when the server copy named in a context bundle is the one this machine last synced
+    and nothing changed here since, so the session start needs no profile request."""
+    record = read_json(sync_path())
+    return (isinstance(seen, dict) and isinstance(seen.get("Version"), int) and seen["Version"] == record.get("version")
+            and record.get("data") == digest(shared_data()) and record.get("notes") == digest(context_text()))
+
+
+def record_sync(version):
+    try:
+        write_json(sync_path(), {"version": version, "data": digest(shared_data()), "notes": digest(context_text())})
+    except OSError:
+        pass
+
+
+def forget(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def shown(value):
+    text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
+    return " ".join(text.split())[:80]
+
+
+def describe(changes):
+    return "; ".join(f"{key}: {shown(pair[0])} -> {shown(pair[1])}" for key, pair in sorted(changes.items()))
+
+
+def sync_command(session_id=None):
+    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_.:")[:128]
+    return f'python3 "{os.path.abspath(__file__)}" server-sync' + (f" --session {safe}" if safe else "")
+
+
+def held_lines(session_id=None):
+    """The server's changes to sensitive keys that still wait for the owner, as one line for the session."""
+    held = read_json(held_path()).get("changes")
+    current = shared_data()
+    live = {k: v for k, v in (held.items() if isinstance(held, dict) else [])
+            if k in SENSITIVE and isinstance(v, list) and len(v) == 2 and current.get(k) != v[1]}
+    if not live:
+        forget(held_path())
+        return []
+    return ["[profile] The owner's profile on the memory server changes settings that apply here only on the owner's word: "
+            f"{describe(live)}. Ask the owner (AskUserQuestion), then run `{sync_command(session_id)} --yes` to take them, "
+            "or `--no` to keep this machine's values (they then replace the server's). Until then this machine's values stay."]
+
+
+def patch_profile(patch):
+    path = kit_config.user_profile_path()
+    write_json(path, kit_config.merge(read_json(path), patch))
+
+
+def server_step(server, can_replace, answer=None, notes=None, session_id=None):
+    """One sync step against the server's copy (`{Data, Notes, Version}` or None). Applies what comes
+    from the server to this machine and returns {lines, push, version, say_pushed}: `push` is the body
+    for PUT /api/v1/profile when this machine's side has to go up, `version` the server version to
+    record as synced when nothing is pushed. A protection is never switched off by the server copy,
+    and a SENSITIVE key changes only with `answer` True."""
+    out = {"lines": [], "push": None, "version": None, "say_pushed": False}
+    local, mine, record = shared_data(), context_text(), read_json(sync_path())
+    if not isinstance(server, dict):
+        problem = remote_problem(local) if local else None
+        if problem:
+            out["lines"].append(f"[profile] The profile on this machine cannot be sent to the memory server: `{problem}` "
+                                "has the wrong type, is too long or (updated) is in the future.")
+        elif local:
+            fits = len(mine.encode("utf-8")) <= NOTES_MAX_BYTES
+            if not fits:
+                out["lines"].append("[profile] profile.md is over 16 KB, so it stays on this machine only.")
+            out["push"], out["say_pushed"] = {"Data": local, "Notes": mine if fits else "", "BaseVersion": "new"}, True
+        return out
+    raw, version = server.get("Data"), server.get("Version")
+    theirs = server["Notes"].strip() if isinstance(server.get("Notes"), str) else ""
+    problem = "Data" if not isinstance(raw, dict) else "Version" if not isinstance(version, int) else remote_problem(raw)
+    if problem:
+        out["lines"].append(f"[profile] The owner's profile on the memory server cannot be used here (`{problem}`); "
+                            "nothing was taken from it.")
+        return out
+    remote = {k: v for k, v in raw.items() if k in REMOTE_KEYS}
+    dropped = sorted(k for k, v in remote.get("settings", {}).items() if k in kit_config.PROTECTIONS and not v)
+    if dropped:
+        remote["settings"] = {k: v for k, v in remote["settings"].items() if k not in dropped}
+    held, push_data, took = {}, False, False
+    if not local:
+        write_json(kit_config.user_profile_path(), remote)
+        mark_refresh(remote["updated"])
+        took = True
+        out["lines"].append(f"[profile] No owner profile on this machine, so it was taken from the memory server "
+                            f"(version {version}): mode {shown(remote.get('mode', 'default'))}, git identity "
+                            f"{shown(remote.get('git_name', 'none'))} <{shown(remote.get('git_email', 'none'))}>.")
+    else:
+        changes = remote_changes(local, remote)
+        theirs_at, ours_at = kit_config.stamp_key(remote["updated"]), kit_config.stamp_key(local.get("updated", ""))
+        waiting = bool(changes) and theirs_at == ours_at and all(k in SENSITIVE for k in changes)
+        if changes and (theirs_at > ours_at or waiting):
+            held = {} if answer is True else {k: v for k, v in changes.items() if k in SENSITIVE}
+            applied = {k: v for k, v in changes.items() if k not in held}
+            if applied:
+                patch_profile({k: v for k, v in remote.items() if k not in held})
+                mark_refresh(remote["updated"])
+                took = True
+                out["lines"].append(f"[profile] Took {len(applied)} change(s) from the owner's profile on the memory "
+                                    f"server: {describe(applied)}.")
+            if held and answer is False:
+                patch_profile({"updated": kit_config.now_stamp()})
+                held, push_data = {}, True
+            if held:
+                write_json(held_path(), {"stamp": remote["updated"], "changes": held})
+                out["lines"] += held_lines(session_id)
+            else:
+                forget(held_path())
+        elif theirs_at < ours_at:
+            plain = lambda data: {k: v for k, v in data.items() if k not in STAMP_KEYS}
+            push_data = plain(local) != plain(remote) or bool(dropped)
+    if took and dropped:
+        out["lines"].append(f"[profile] The server copy switches off {', '.join(dropped)}; a protection is never "
+                            "switched off from a server, so that part was ignored.")
+    push_notes = False
+    if mine != theirs:
+        unchanged_here = record.get("version") is not None and record.get("notes") == digest(mine)
+        if not theirs or notes == "mine" or (notes is None and mine and not unchanged_here and record.get("version") == version):
+            push_notes = bool(mine)
+        elif not mine or notes == "server" or unchanged_here or not can_replace:
+            os.makedirs(user_dir(), exist_ok=True)
+            with open(context_path(), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(theirs + "\n")
+            out["lines"].append("[profile] Took the owner's context file (profile.md) from the memory server.")
+        else:
+            out["lines"].append("[profile] profile.md changed both on this machine and on the memory server. Ask the owner "
+                                f"which one to keep, then run `{sync_command(session_id)} --notes mine` or `--notes server`.")
+            return out
+    if push_notes and len(mine.encode("utf-8")) > NOTES_MAX_BYTES:
+        out["lines"].append("[profile] profile.md is over 16 KB, so it stays on this machine only.")
+        push_notes = False
+    if push_data or push_notes:
+        if can_replace:
+            kept = server["Notes"] if isinstance(server.get("Notes"), str) else ""
+            out["push"] = {"Data": raw if held else shared_data(), "Notes": mine if push_notes else kept,
+                           "BaseVersion": version}
+        return out
+    out["version"] = version
+    return out
 
 
 def parse_remote(text):
@@ -389,6 +583,17 @@ def main():
         report = remote_import(sys.stdin.read(), "--yes" in args)
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 2 if report["result"] == "invalid" else 0
+    if cmd == "server-sync":
+        import shared_memory
+        value = lambda flag: args[args.index(flag) + 1] if flag in args and len(args) > args.index(flag) + 1 else None
+        notes = value("--notes")
+        if notes not in (None, "mine", "server") or ("--yes" in args and "--no" in args):
+            print("usage: kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]", file=sys.stderr)
+            return 2
+        answer = True if "--yes" in args else False if "--no" in args else None
+        lines = shared_memory.profile_sync(value("--session"), root, False, 10.0, answer, notes, True)
+        print("\n".join(lines) if lines else "[profile] This machine and the memory server hold the same profile.")
+        return 0
     if cmd == "render":
         print(render(kit_config.load_profile(root), kit_config.has_profile(root)))
         return 0

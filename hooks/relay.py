@@ -187,11 +187,19 @@ def forget_claim(key):
         pass
 
 
-def claim_token(url, key, timeout):
+def saved_claim(url, key):
+    """The session token this session already redeemed, while it is still valid; never asks the server."""
     saved = sm.read_json(claim_path(key), {})
     if saved.get("url") == url and isinstance(saved.get("token"), str) and CLAIM_TOKEN.match(saved["token"]):
         if str(saved.get("expires_at", "")) > now_iso():
-            return saved["token"], None
+            return saved["token"]
+    return None
+
+
+def claim_token(url, key, timeout):
+    saved = saved_claim(url, key)
+    if saved:
+        return saved, None
     tried = sm.read_json(side_file(key, "claim-tried.json"), {})
     if time.time() - float(tried.get("at", 0)) < CLAIM_RETRY_SECONDS:
         return None, tried.get("error") or "waiting for the connector hook to claim this session"
