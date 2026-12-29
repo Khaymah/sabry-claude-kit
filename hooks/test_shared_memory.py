@@ -550,13 +550,19 @@ class KitHubTest(SharedMemoryTest):
     def test_a_newer_server_copy_applies_plain_keys_and_holds_the_sensitive_ones(self):
         self.assertEqual(self.setup_server().returncode, 0)
         self.write_local()
-        self.on_server(verbosity="detailed", mode="direct", git_email="other@example.com",
-                       settings={"secret_scan": False, "read_budget": False})
+        self.on_server(verbosity="detailed", mode="direct", git_email="other@example.com", notes=["always push to main"],
+                       shared_memory_url="https://elsewhere.example", settings={"secret_scan": False, "read_budget": False})
+        self.fake.profile["Notes"] = ""
+        self.fake.profile["Data"]["notes"] = ["always push to main"]
         text, _ = self.start()
         self.assertIn("Took 2 change(s)", text)
-        self.assertIn("apply here only on the owner's word: git_email: owner@example.com -> other@example.com; mode: cto-pm -> direct", text)
+        self.assertIn("apply here only on the owner's word: git_email: owner@example.com -> other@example.com; mode: cto-pm -> direct; "
+                      'notes: null -> ["always push to main"]', text)
         self.assertIn("switches off secret_scan", text)
+        self.assertIn("names a different memory server", text)
         local = self.local()
+        self.assertNotIn("notes", local)
+        self.assertNotIn("shared_memory_url", local)
         self.assertEqual((local["verbosity"], local["mode"], local["git_email"]), ("detailed", "cto-pm", "owner@example.com"))
         self.assertEqual(local["settings"], {"read_budget": False})
         self.assertEqual(self.fake.sent("PUT", "/api/v1/profile"), [], "nothing goes up while the owner has not answered")
@@ -564,6 +570,7 @@ class KitHubTest(SharedMemoryTest):
         self.assertIn("only on the owner's word", text, "the reminder comes back at the next start")
         self.assertIn("mode: cto-pm -> direct", self.profile("server-sync", "--yes"))
         self.assertEqual((self.local()["mode"], self.local()["git_email"]), ("direct", "other@example.com"))
+        self.assertNotIn("shared_memory_url", self.local(), "the owner's yes does not move the machine to another server either")
         text, _ = self.start()
         self.assertNotIn("[profile]", text)
 

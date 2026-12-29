@@ -654,7 +654,7 @@ def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, 
     if error is not None or not isinstance(data, dict):
         return [f"[profile] The memory server did not answer ({error or 'unexpected response'})."] if explicit else []
     can_replace = any(kind == "device" for _, _, kind in kit_access(session_id, root))
-    step = kit_profile.server_step(data.get("Profile"), can_replace, answer, notes, session_id)
+    step = kit_profile.server_step(data.get("Profile"), can_replace, answer, notes, session_id, url)
     lines = step["lines"]
     if step["push"]:
         status, sent, error = kit_send(session_id, "PUT", "/api/v1/profile", step["push"], max(seconds, FLUSH_SECONDS), root)

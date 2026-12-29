@@ -22,9 +22,10 @@ CLI (used by the setup skill, so it never edits JSON by hand):
     kit_profile.py remote-import [--yes]   read that copy from stdin; newer -> list the changes, merge with --yes
     kit_profile.py server-sync [--yes|--no] [--notes mine|server] [--session ID]
                                         bring this machine and the memory server together now (the session
-                                        start does it by itself): the newer side wins; a change to mode,
-                                        questions, git_name or git_email from the server waits for --yes
-                                        (take it) or --no (keep this machine's, which then replaces the server's)
+                                        start does it by itself): the newer side wins; a change from the server
+                                        to mode, questions, git_name, git_email, notes or shared_memory_* waits
+                                        for --yes (take it) or --no (keep this machine's, which then replaces
+                                        the server's)
 """
 import hashlib
 import json
@@ -199,7 +200,7 @@ def mark_refresh(stamp):
         pass
 
 
-SENSITIVE = ("mode", "questions", "git_name", "git_email")
+SENSITIVE = ("mode", "questions", "git_name", "git_email", "notes", "shared_memory_url", "shared_memory_account")
 NOTES_MAX_BYTES = 16 * 1024
 
 
@@ -295,12 +296,13 @@ def patch_profile(patch):
     write_json(path, kit_config.merge(read_json(path), patch))
 
 
-def server_step(server, can_replace, answer=None, notes=None, session_id=None):
+def server_step(server, can_replace, answer=None, notes=None, session_id=None, url=None):
     """One sync step against the server's copy (`{Data, Notes, Version}` or None). Applies what comes
     from the server to this machine and returns {lines, push, version, say_pushed}: `push` is the body
     for PUT /api/v1/profile when this machine's side has to go up, `version` the server version to
     record as synced when nothing is pushed. A protection is never switched off by the server copy,
-    and a SENSITIVE key changes only with `answer` True."""
+    a SENSITIVE key changes only with `answer` True, and the copy never points this machine at a
+    server other than `url`, the one it was read from."""
     out = {"lines": [], "push": None, "version": None, "say_pushed": False}
     local, mine, record = shared_data(), context_text(), read_json(sync_path())
     if not isinstance(server, dict):
@@ -325,6 +327,9 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None):
     dropped = sorted(k for k, v in remote.get("settings", {}).items() if k in kit_config.PROTECTIONS and not v)
     if dropped:
         remote["settings"] = {k: v for k, v in remote["settings"].items() if k not in dropped}
+    elsewhere = url and remote.get("shared_memory_url") and remote["shared_memory_url"].rstrip("/") != url
+    if elsewhere:
+        del remote["shared_memory_url"]
     held, push_data, took = {}, False, False
     if not local:
         write_json(kit_config.user_profile_path(), remote)
@@ -356,10 +361,12 @@ def server_step(server, can_replace, answer=None, notes=None, session_id=None):
                 forget(held_path())
         elif theirs_at < ours_at:
             plain = lambda data: {k: v for k, v in data.items() if k not in STAMP_KEYS}
-            push_data = plain(local) != plain(remote) or bool(dropped)
+            push_data = plain(local) != plain(remote) or bool(dropped) or bool(elsewhere)
     if took and dropped:
         out["lines"].append(f"[profile] The server copy switches off {', '.join(dropped)}; a protection is never "
                             "switched off from a server, so that part was ignored.")
+    if took and elsewhere:
+        out["lines"].append("[profile] The server copy names a different memory server; that address was ignored.")
     push_notes = False
     if mine != theirs:
         unchanged_here = record.get("version") is not None and record.get("notes") == digest(mine)
