@@ -36,6 +36,18 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.11.0": {
+        "summary": [
+            "`python3 hooks/relay.py list` shows what each saved session holds: its name, the files it changed, what went, what waits and what was kept out and why",
+            "a snapshot is read before it leaves: a file with a line that reads like a secret stays at its last committed version, and an unpushed commit that carries one holds the snapshot until it is pushed or amended",
+            "a file kept out by its name (`.env.example`, `.relayignore`) is no longer deleted when a session is restored",
+            "restoring a session into a checkout that has work in it no longer stops: the session goes to a new worktree beside it, and a missing pushed commit is fetched or named",
+            "`python3 hooks/relay.py delete KEY` deletes one saved session from the server and this machine; nothing is deleted on a timer",
+            "the commit secret scan no longer stalls on a long line: a minified or generated file is read in milliseconds, with the same findings",
+            "a session's changes can be read without git: the connector's `relay_file` shows one file's diff and `relay_transcript` pages through the conversation; a diff leaves only when every line of it passes the secret scanners",
+        ],
+        "switches": [],
+    },
     "0.10.0": {
         "summary": [
             "the kit lives on your memory server: your profile, every lesson and preference, where each project stands and each night run are kept there by the hooks, for every machine and cloud session",
