@@ -1,7 +1,7 @@
 # Client brief — TBD (project name)
 
 > Template for `Plan/Project/00-brief.md`. Closes gate G1. Sources: Playbooks/practices/requirements-scoping.md, Playbooks/practices/estimation.md, Playbooks/practices/project-kickoff.md, rules/deal-economics.md, Roles/Senior-PM.md, Roles/Business-Analyst.md
-> Write it in the owner's language. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
+> Write it in the owner's language, headings and labels too; ids, status words, `TBD`, `Open:` and `N/A:` stay as written. Replace every `TBD`. A part that does not apply says `N/A: <reason>`. Keep the order of the headings.
 > Delete this note when the document is written.
 
 ## Request

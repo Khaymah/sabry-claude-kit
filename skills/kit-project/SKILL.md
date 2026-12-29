@@ -55,8 +55,8 @@ Run `status`. Show one table (gate · state · done/total), then the open items 
 1. `status --json` gives the current gate and its open items.
 2. Read **only this phase's section** of `<skill>/references/phases.md`: the roles, the playbooks and the order.
 3. For each open document, read its template in `<skill>/templates/` (`NN-name.<type>.md` when that variant exists, else `NN-name.md`) and write `Plan/Project/NN-name.md`:
-   - in the owner's language, keeping the order of the headings;
-   - without the template's note and its `Rules:` lines (they are for you; follow the playbook they name), and without the sections whose heading is tagged for a higher level or the other type (`(Standard+)`, `(Advanced)`, `(Minimum only)`, `(client)`, `(product)`);
+   - in the owner's language, headings and field labels included, in the template's order. What the kit reads by name stays as written: `SCOPE-NN`, `CR-NN` and the status word of a change request, `TBD`, `Open:`, `N/A:`, `No build:`;
+   - without the template's note and its `Rules:` lines (they are for you; follow the playbook they name), and without the sections whose heading is tagged for a higher level or the other type (`(Standard+)`, `(Advanced)`, `(Minimum only)`, `(client)`, `(product)`); a section that stays loses its tag;
    - from what is known: this conversation, the repo, the earlier documents. Facts only the owner has (prices, dates, names, what the client said) are asked with `AskUserQuestion`, several in one call.
    - **Never invent** a price, a date, a name, a signature or a test result. What is still unknown stays `TBD` with what is needed to fill it; the gate stays closed, which is the point.
    - A fact the owner does not have yet and chooses to leave open is written `Open: <what, who settles it, by when>`: never `TBD`, never a guess, and only on the owner's say.
