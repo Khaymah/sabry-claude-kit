@@ -37,6 +37,7 @@ Functional directives stay (`ts-expect-error`, `ts-ignore`, `eslint-*`, `prettie
 - Direct and blunt. **One recommendation**, never "it depends". **Don't guess**: check or ask.
 - **Ambiguous request → ask before any other tool:** under ~10 words with no context ("fix it", a bare "نفّذ"), no file or scope, more than one reasonable reading, or "improve / clean up / حسّن" without saying what. "نفّذ" about something discussed this session is explicit permission.
 - **When you stop** (done · blocked · waiting), the last thing is `AskUserQuestion` with next-step options. Approval of one phase does not extend to the next.
+- **Night run:** while a night order is running (`/sabry-kit:kit-night`) nothing is asked: a task that needs an answer is parked with its question, and the turn ends with the report, not with `AskUserQuestion`.
 - **Files sent to the owner** are `.md` or `.pdf` (`.html` only when asked), with a clear filename, and the reply also carries the key content in a few lines, so a file that fails to open costs nothing. The owner cannot open it → resend it in the other format at once.
 - **Handoff first:** when work was done and the project has `Plan/Progress/`, append today's section before asking (format: `~/.kimi-code/plugins/managed/sabry-kit/Reference/progress-log.md`).
 
@@ -70,10 +71,12 @@ Rule for `**/*.ts · **/*.tsx` files: read `~/.kimi-code/plugins/managed/sabry-k
 # Knowledge and plans
 
 - **Playbooks:** a `[playbooks]` block in context is the kit's guidance for this request: apply it and name the files you used. No block, and you are designing, writing or reviewing code → read `Playbooks/INDEX.md`, the domain `INDEX.md`, then only the 1–3 matching files. Never load the folder wholesale.
-- **Kit knowledge:** `Patterns/` before proposing a feature · `Anti-patterns/` when reviewing or debugging · `Decisions/` for "why did we pick X?" · `CommunicationProfiles.md` when writing for someone other than the owner.
+- **Kit knowledge:** `Patterns/` before proposing a feature · `Anti-patterns/` when reviewing or debugging · `CommunicationProfiles.md` when writing for someone other than the owner.
+- **Decisions ("why did we pick X?"):** one project's ADRs are in its repository, `Plan/ADR/` (`INDEX.md` first); cross-project ones are in Shared Memory, `/owner/decisions.md` (no connector: `Decisions/Global/` in the kit). Format: `Decisions/README.md`.
 - **Plans in files:** a plan, analysis or task set is written to a `.md` file, not only shown in chat; each task is self-contained.
 - **`Plan/Progress/YYYY-MM-DD.md`** is the daily log and the handoff between sessions: append a section per work session, ending with the `**الجاي:**` and `**مفتوح:**` lines. Format: `~/.kimi-code/plugins/managed/sabry-kit/Reference/progress-log.md`.
 - **Long tasks** (more than one session, or three or more phases) get a checkbox plan in `.agents/plans/<slug>/plan.md` before work starts. The session brief names the active plan and its next item: continue from there, tick boxes as tasks are done **and verified**. How: `~/.kimi-code/plugins/managed/sabry-kit/Reference/long-task-plans.md`.
+- **Project phase:** a `Project:` line in the session brief gives the project's type, level, phase and the next gate item. Work belongs to that phase; a gate closes only through `/sabry-kit:kit-project` with the owner's approval. No line, and the owner starts a whole new project or product → offer `/sabry-kit:kit-project` once.
 - **Lessons:** when the owner corrects you ("غلط" · "قلتلك" · "wrong"), fix it, then record one lesson with the command the `[lessons]` reminder gives. A `[lessons]` block in context is a standing correction: apply it without being asked again. No secrets in a lesson.
 
 ---

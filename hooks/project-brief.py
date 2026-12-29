@@ -13,6 +13,7 @@ stopped, instead of spending the first turns exploring.
     - continue from: the last "الجاي/Next" and "مفتوح/Open" lines in Plan/Progress/
 
     - active plan: .agents/plans/<slug>/plan.md, progress and the first unchecked item
+    - project: .agents/project.md, the type, level, phase and what the next gate still needs
     - SEO: the `seo: required | none` line from the project CLAUDE.md or AGENTS.md, or a prompt to
       ask once when the project shows public-page signals and declares nothing
 
@@ -33,6 +34,14 @@ try:
     import kit_plans
 except Exception:
     kit_plans = None
+try:
+    import kit_project
+except Exception:
+    kit_project = None
+try:
+    import kit_night
+except Exception:
+    kit_night = None
 
 MAX_CHARS = 1800
 SKIP = {"node_modules", ".git", "dist", "build", ".next", "out", "coverage", ".turbo", "vendor",
@@ -211,9 +220,21 @@ def build(root):
     n = memory_entries(root)
     if n:
         lines.append(f"- Project memory: `.agents/memory/MEMORY.md` has {n} entries; check it before exploring the codebase.")
+    try:
+        night = kit_night.brief_line(root) if kit_night else ""
+    except Exception:
+        night = ""
+    if night:
+        lines.insert(1, night)
     plan = kit_plans.brief_line(root) if kit_plans else ""
     if plan:
         lines.append(plan)
+    try:
+        spine = kit_project.brief_line(root, bool(lay)) if kit_project else ""
+    except Exception:
+        spine = ""
+    if spine:
+        lines.append(spine)
     seo = seo_line(root)
     if seo:
         lines.append(seo)

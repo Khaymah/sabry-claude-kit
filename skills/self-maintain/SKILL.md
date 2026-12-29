@@ -19,7 +19,7 @@ Purpose: make the `sabry-kit` rig (rules · agents · commands · hooks) **impro
 ## Sources, in order (read them, don't assume)
 
 **Most important first, the core of improvement (this is what actually improves the rules):**
-1. **Accumulated rig lessons (local in the repo):** `AGENT_LEARNINGS.md` · `agent-memory/` · `Patterns/` · `Anti-patterns/` · `Decisions/`. Strongest source: every success/mistake at work = a rule to improve.
+1. **Accumulated rig lessons (local in the repo):** `AGENT_LEARNINGS.md` · `agent-memory/` · `Patterns/` · `Anti-patterns/` · `Plan/ADR/` (the kit's own decisions), plus the cross-project decisions in Shared Memory, `/owner/decisions.md` (no connector: `Decisions/Global/`). Strongest source: every success/mistake at work = a rule to improve.
 2. **Official best practices:** `https://code.claude.com/docs/en/best-practices.md`, recommended Claude Code practices.
 
 **Second, technical compatibility (so the rig doesn't break if Claude Code changes a mechanism):**

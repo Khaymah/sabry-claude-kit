@@ -45,6 +45,8 @@ DEFAULTS = {
     "project_brief": True,
     "lessons": True,
     "long_task_plans": True,
+    "project_spine": True,
+    "night_run": True,
     "attribution_guard": True,
     "turn_anchor": True,
 }
@@ -165,12 +167,13 @@ def _skill_profile():
 def user_level_profile():
     """The owner's own profile: the local file and the synced profile skill (else the
     SABRY_KIT_PROFILE_JSON fallback), key by key with the newer (by its `updated` stamp)
-    winning, so a local file that holds only a few keys never hides the rest."""
+    winning, so a local file that holds only a few keys never hides the rest. A key the
+    winner holds as null is one the owner removed: it is left out, whatever the other holds."""
     local, skill = _load(user_profile_path()), _skill_profile() or _env_profile()
     if local and skill:
         skill_wins = stamp_key(skill.get("updated", "")) > stamp_key(local.get("updated", ""))
-        return merge(local, skill) if skill_wins else merge(skill, local)
-    return local or skill
+        local = merge(local, skill) if skill_wins else merge(skill, local)
+    return {k: v for k, v in (local or skill).items() if v is not None}
 
 
 PROTECTIONS = ("secret_scan", "install_git_hook", "commit_style", "git_identity", "git_signing",

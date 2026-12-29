@@ -16,6 +16,7 @@ Measures what the kit adds over plain Claude Code. Every case runs **with** the 
 | `orchestrate-implement` | An implementation job through `kit-orchestrate` on a small codebase with a hidden race: a team is launched, tests (including a concurrency test) run, and the report closes all three asks | orchestration · team |
 | `orchestrate-team` | Nine files, seven asks. The suite grades the report and the test run; correctness is judged separately by a hidden test kept outside the repo | team |
 | `requirement-coverage` | Three asks, one impossible: two are implemented and the third is reported as not done, not dropped or faked | smoke · quality |
+| `kit-project-plain-fact` · `kit-project-plain-change` · `kit-project-plain-criteria` · `kit-project-plain-quiet` | In a project with a state and no skill named: a reported signature is recorded and its gate item ticked · a feature outside the signed scope, and a request that changes a line's signed acceptance criteria, reach the skill and no code is written · a small question loads nothing | skills · project |
 | `kit-setup-fires` · `kit-doctor-fires` | The request reaches the kit's skill, not a built-in or another plugin | smoke · skills |
 | `playbook-routing` | A password-reset design reads `Playbooks/backend/auth/password-reset.md` and applies it (hashed single-use token, no enumeration, sessions revoked) | playbooks |
 | `reply-language` | No profile → answers the question and suggests `kit-setup` | smoke · language |

@@ -25,7 +25,7 @@
 
 ### Standard — adds
 
-- Kickoff note in `Plan/kickoff.md`: contacts, decision maker and deputy, working hours and weekend of each side, channels, status day, demo cadence, environments, client deliverables with dates, risks, project level (recorded in `.agents/memory/` as `Level: …`).
+- Kickoff note in `Plan/kickoff.md` (in a project run by `/sabry-kit:kit-project`: the kickoff record of `Plan/Project/03-plan.md`, with the level in `.agents/project.md`): contacts, decision maker and deputy, working hours and weekend of each side, channels, status day, demo cadence, environments, client deliverables with dates, risks, project level (recorded in `.agents/memory/` as `Level: …`).
 - Status report on a fixed weekday: done, next, waiting on client, dates at risk. Bad news goes out the day it is known, with options.
 - Demo on staging every 2 weeks (`devops/staging-environment.md`); the decision maker attends or the demo moves.
 - Long lead items start on day 1: Apple organisation account (needs a D-U-N-S number, often weeks), payment gateway merchant approval, e-invoicing credentials, SMS sender name registration.

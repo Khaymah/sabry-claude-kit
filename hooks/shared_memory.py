@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """Shared memory server: personal notes the owner keeps across machines and Claude apps.
 
-    shared_memory.py --start                  SessionStart hook: inject the context bundle, refresh the cache, flush the outbox
+    shared_memory.py --start                  SessionStart hook: inject the context bundle, sync the profile, flush the outboxes
+    shared_memory.py --flush                  Stop hook: send what the kit queued during the turn
     shared_memory.py login --url URL          sign in from the browser (password + TOTP) and store a token for this machine
     shared_memory.py setup --url URL          store the server URL, read the access token from stdin
     shared_memory.py status                   show URL, cache age and outbox size (never the token)
-    shared_memory.py flush                    send queued general lessons now
+    shared_memory.py flush                    send everything queued now
     shared_memory.py forget                   remove the URL, token, cache and outbox from this machine
 
 The token lives in ~/.agents/shared-memory/token (mode 600) and is never printed or logged.
+A cloud session with no token on the machine uses its own session token, once the Shared_Memory
+connector has claimed the session (relay.py keeps it); that token can add but never replace.
 Only general lessons (`lessons.py add --global`) go to the server; project lessons stay in the repo.
 """
 import argparse
 import datetime
 import getpass
+import hashlib
 import importlib.util
 import json
 import os
 import platform
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -39,8 +44,20 @@ FLUSH_SECONDS = 2.0
 LOCK_STALE_SECONDS = 30
 LOCK_WAIT_SECONDS = 1.0
 MAX_RESPONSE_BYTES = 64 * 1024
+PROFILE_BYTES = 256 * 1024
+MAX_SHOWN_CHARS = 9000
 MAX_OUTBOX_LINES = 500
 BATCH = 50
+START_SECONDS = 5.0
+KIT_PARTS = {"lessons": 500, "events": 2000, "projects": 50, "nights": 50}
+KIT_BATCH = {"lessons": 50, "events": 200}
+KIT_ROUNDS = 400
+SENT_MARKS = 4000
+KIT_FINAL = {"lessons": ("Created", "Updated", "Unchanged", "Rejected"), "events": ("Recorded", "Duplicate", "Rejected"),
+             "projects": ("Created", "Updated", "Unchanged", "Stale", "Rejected"),
+             "nights": ("Created", "Updated", "Unchanged", "Stale", "Rejected")}
+STARTED_DAYS = 14
+LATE_TRIES = 3
 LESSONS_PREFIX = "/lessons/general/"
 TOKEN = re.compile(r"^smk_[A-Za-z0-9_-]{43}$")
 ENTRY_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -78,6 +95,22 @@ def lock_path():
     return os.path.join(base_dir(), "outbox.lock")
 
 
+def kit_outbox_path():
+    return os.path.join(base_dir(), "kit-outbox.json")
+
+
+def sent_path():
+    return os.path.join(base_dir(), "kit-sent.json")
+
+
+def scope_path():
+    return os.path.join(base_dir(), "kit-scope.json")
+
+
+def started_dir():
+    return os.path.join(base_dir(), "started")
+
+
 def read_json(path, default):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -85,6 +118,14 @@ def read_json(path, default):
         return data if isinstance(data, type(default)) else default
     except (OSError, ValueError):
         return default
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def write_private(path, text):
@@ -127,14 +168,71 @@ def settings():
     return (url, token) if url and token else (None, None)
 
 
-def active(root=None):
+def enabled(root=None):
     if kit_config:
         try:
-            if not kit_config.enabled("shared_memory", root):
-                return False
+            return bool(kit_config.enabled("shared_memory", root))
         except Exception:
             pass
-    return settings()[0] is not None
+    return True
+
+
+def active(root=None):
+    return enabled(root) and settings()[0] is not None
+
+
+def relay_module():
+    try:
+        import relay
+        return relay
+    except Exception:
+        return None
+
+
+def session_access(session_id):
+    """The session's own token, once relay.py has redeemed the connector's claim. Never asks the server."""
+    relay, key = relay_module(), str(session_id or "")
+    if not relay or not relay.SESSION_KEY.match(key):
+        return None, None
+    try:
+        url = relay.claim_url()
+        token = relay.saved_claim(url, key) if url else None
+    except Exception:
+        return None, None
+    return (url, token) if token else (None, None)
+
+
+def access(session_id=None, root=None):
+    """(url, token, kind): this machine's token, else the session's own."""
+    if not enabled(root):
+        return None, None, None
+    url, token = settings()
+    if url:
+        return url, token, "device"
+    url, token = session_access(session_id)
+    return (url, token, "session") if url else (None, None, None)
+
+
+def fingerprint(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def lacks_kit_scope(token):
+    return read_json(scope_path(), {}).get("token") == fingerprint(token)
+
+
+def kit_access(session_id=None, root=None):
+    """Tokens to try for a kit write, in order: the machine's unless it is known to have no kit scope, then the session's."""
+    if not enabled(root):
+        return []
+    out = []
+    url, token = settings()
+    if url and not lacks_kit_scope(token):
+        out.append((url, token, "device"))
+    url, token = session_access(session_id)
+    if url:
+        out.append((url, token, "session"))
+    return out
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -149,7 +247,8 @@ def opener(url):
     return urllib.request.build_opener(*handlers)
 
 
-def call(url, token, method, path, body, timeout):
+def request(url, token, method, path, body, timeout, limit=MAX_RESPONSE_BYTES):
+    """(status, data, error). On an HTTP error `data` is the server's JSON body when it sent one."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url + path, data=data, method=method)
     req.add_header("Authorization", "Bearer " + token)
@@ -158,30 +257,55 @@ def call(url, token, method, path, body, timeout):
         req.add_header("Content-Type", "application/json")
     try:
         with opener(url).open(req, timeout=timeout) as res:
-            raw = res.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
-                return None, "response too large"
-            return json.loads(raw.decode("utf-8")), None
+            raw = res.read(limit + 1)
+            if len(raw) > limit:
+                return res.status, None, "response too large"
+            return res.status, json.loads(raw.decode("utf-8")), None
     except urllib.error.HTTPError as error:
-        return None, f"HTTP {error.code}"
+        try:
+            sent = json.loads(error.read(MAX_RESPONSE_BYTES).decode("utf-8"))
+        except (ValueError, OSError):
+            sent = None
+        return error.code, sent if isinstance(sent, dict) else None, f"HTTP {error.code}"
     except (urllib.error.URLError, OSError, ValueError) as error:
         reason = getattr(error, "reason", error)
-        return None, type(reason).__name__ if not isinstance(reason, str) else reason
+        return None, None, type(reason).__name__ if not isinstance(reason, str) else reason
 
 
-def with_deadline(fn, seconds):
+def call(url, token, method, path, body, timeout):
+    _, data, error = request(url, token, method, path, body, timeout)
+    return (data, None) if error is None else (None, error)
+
+
+def with_deadline(fn, seconds, late=(None, "timed out")):
     box = {}
 
     def run():
         try:
             box["value"] = fn()
         except Exception as error:
-            box["value"] = (None, type(error).__name__)
+            box["value"] = late[:-1] + (type(error).__name__,)
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     worker.join(seconds)
-    return box.get("value", (None, "timed out"))
+    return box.get("value", late)
+
+
+def kit_send(session_id, method, path, body, seconds, root=None, limit=MAX_RESPONSE_BYTES):
+    """One kit request. A token with no kit scope (issued before the kit routes) is remembered and the next one tried."""
+    for url, token, kind in kit_access(session_id, root):
+        status, data, error = with_deadline(lambda: request(url, token, method, path, body, seconds, limit), seconds,
+                                            (None, None, "timed out"))
+        if status == 403 and isinstance(data, dict) and data.get("Error") == "insufficient_scope":
+            if kind == "device":
+                try:
+                    write_private(scope_path(), json.dumps({"token": fingerprint(token), "at": time.time()}))
+                except OSError:
+                    pass
+            continue
+        return status, data, error
+    return None, None, "no kit scope"
 
 
 def valid_bundle(data):
@@ -189,32 +313,70 @@ def valid_bundle(data):
             and all(isinstance(data.get(k), (str, type(None))) for k in ("Preferences", "Stack")))
 
 
-def fetch(url, token, seconds=FETCH_SECONDS):
-    data, error = with_deadline(lambda: call(url, token, "GET", "/api/v1/context", None, seconds), seconds)
+def repo_name(root):
+    """owner/repo as the remote names it, the key of this project's lessons on the server."""
+    relay = relay_module()
+    if not relay or not root:
+        return None
+    try:
+        url = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=root, capture_output=True,
+                             text=True, timeout=5).stdout
+        repo = relay.normalize_repo(url)
+    except Exception:
+        return None
+    return "/".join(repo.split("/")[-2:]).lower() if repo else None
+
+
+def fetch(url, token, seconds=FETCH_SECONDS, repo=None):
+    path = "/api/v1/context?v=2" + ("&repo=" + urllib.parse.quote(repo, safe="") if repo else "")
+    _, data, error = with_deadline(lambda: request(url, token, "GET", path, None, seconds, PROFILE_BYTES), seconds,
+                                   (None, None, "timed out"))
     if error is None and not valid_bundle(data):
         return None, "unexpected response"
     return data, error
 
 
+LESSONS = []
+
+
 def lessons_module():
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "kit_lessons", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lessons.py"))
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    except Exception:
-        return None
+    if not LESSONS:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "kit_lessons", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lessons.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            LESSONS.append(mod)
+        except Exception:
+            LESSONS.append(None)
+    return LESSONS[0]
 
 
-def local_lesson_ids():
-    mod = lessons_module()
-    if not mod:
-        return set()
+def kit_clean(text):
+    """True when the secret scanner read all of the text and found nothing. False when it found
+    something or could not run: nothing unread leaves the machine."""
     try:
-        return {l["id"] for l in mod.all_lessons(None)}
+        return lessons_module().leaves_clean(text) is True
     except Exception:
-        return set()
+        return False
+
+
+def kit_text(text, limit):
+    """One line of at most `limit` characters for the kit tables, or "" when kit_clean refuses it. The
+    whole text is scanned before it is cut, so the cut never leaves the first half of a key behind."""
+    line = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]", " ", str(text or ""))).strip()
+    return line[:limit] if kit_clean(line) else ""
+
+
+def kit_block(text, max_bytes):
+    """Text of several lines for the kit tables, cut to `max_bytes`, under the same rule as kit_text."""
+    body = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(text or "")).strip()
+    if not kit_clean(body):
+        return ""
+    raw, note = body.encode("utf-8", "replace"), "\n\n(cut here: the whole text is in the repository)"
+    if len(raw) > max_bytes:
+        body = raw[:max_bytes - len(note)].decode("utf-8", "ignore").rsplit("\n", 1)[0] + note
+    return body
 
 
 def lesson_key(path):
@@ -226,15 +388,21 @@ def one_line(text, limit=400):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
 
 
-def render(bundle, note=None):
-    parts = [INTRO]
-    if note:
-        parts.append(note)
+def render(bundle, note=None, root=None, repo=None, live=True):
+    """The bundle as session text: the server's notes under INTRO, then the lessons from the kit tables
+    in the lessons module's own words (an owner's confirmed lesson is a correction, not a note)."""
+    parts, mod = [], lessons_module()
     if bundle.get("Preferences"):
         parts.append("## Preferences (shared)\n" + bundle["Preferences"].strip())
     if bundle.get("Stack"):
         parts.append("## Stack (shared)\n" + bundle["Stack"].strip())
-    known = local_lesson_ids()
+    kit = bundle.get("KitLessons") if bundle.get("Version") == 2 and isinstance(bundle.get("KitLessons"), list) else []
+    try:
+        known = {l["id"] for l in mod.all_lessons(root)} if mod else set()
+        learned = mod.server_text(kit, root, repo, live) if mod and (kit or bundle.get("Version") == 2) else ""
+    except Exception:
+        known, learned = set(), ""
+    known |= {str(l.get("ClientId"))[2:] for l in kit if isinstance(l, dict) and str(l.get("ClientId")).startswith("g-")}
     lessons = [l for l in bundle.get("Lessons", [])
                if isinstance(l, dict) and lesson_key(l.get("Path")) not in known and one_line(l.get("Content"))]
     if lessons:
@@ -243,7 +411,11 @@ def render(bundle, note=None):
     omitted = bundle.get("OmittedLessons")
     if isinstance(omitted, int) and omitted > 0:
         parts.append(f"{omitted} older shared lessons are not shown here.")
-    return "\n\n".join(parts) if len(parts) > (2 if note else 1) else ""
+    left_out = bundle.get("OmittedKitLessons")
+    if learned and isinstance(left_out, int) and left_out > 0:
+        learned += f"\n\n{left_out} more lessons on the memory server did not fit in its answer."
+    notes = "\n\n".join([INTRO] + ([note] if note else []) + parts) if parts else (note or "") if learned else ""
+    return "\n\n".join(x for x in (notes, learned) if x)
 
 
 def stamp(epoch):
@@ -392,40 +564,431 @@ def flush_note(result):
     return ("[shared-memory] Outbox: " + ", ".join(notes) + ".") if notes else ""
 
 
+def fit(text, limit=MAX_SHOWN_CHARS):
+    """Claude Code swaps a hook's context for a preview once it is too long, so the tail is cut instead."""
+    notice = "\n[shared-memory] The rest was cut to fit this message."
+    if len(text) <= limit:
+        return text
+    return text[:max(limit - len(notice), 0)].rsplit("\n", 1)[0] + notice
+
+
+def ahead(first, rest):
+    """`first` whole, then as much of `rest` as the message has room for: what asks for the owner's word is never the part cut."""
+    if not first:
+        return fit(rest)
+    room = MAX_SHOWN_CHARS - len(first) - 2
+    return first + ("\n\n" + fit(rest, room) if rest and room > 200 else "")
+
+
 def emit(text):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}},
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": fit(text)}},
                      ensure_ascii=False))
 
 
-def hook_start(payload):
-    root = kit_config.project_root(payload.get("cwd")) if kit_config else None
-    if not active(root):
+def read_kit_outbox():
+    data = read_json(kit_outbox_path(), {})
+    out = {}
+    for name in KIT_PARTS:
+        part = data.get(name)
+        out[name] = {k: v for k, v in part.items() if isinstance(v, dict)} if isinstance(part, dict) else {}
+    return out
+
+
+def kit_queued():
+    return sum(len(part) for part in read_kit_outbox().values())
+
+
+def server_url():
+    """The server this machine or session talks to, whether or not it holds a token for it yet."""
+    url = settings()[0]
+    relay = relay_module()
+    try:
+        return url or (relay.claim_url() if relay else None)
+    except Exception:
+        return url
+
+
+def read_sent():
+    """What was queued for the current server, by key. Marks made for another server count for nothing."""
+    sent = read_json(sent_path(), {})
+    return sent if sent.get("@server") == server_url() else {"@server": server_url()}
+
+
+def kit_known(part, key):
+    """True when this machine queued this key for the current server before, in any form."""
+    return f"{part}:{key}" in read_sent()
+
+
+def kit_marked(part, key, mark):
+    """True when this key was last queued in the form `mark` names, so it need not go again."""
+    return read_sent().get(f"{part}:{key}") == mark
+
+
+def kit_queue(part, key, item, mark=None):
+    """Queues one item for POST /api/v1/kit/sync. An item with the same key replaces the one waiting.
+    With `mark` (a digest of what matters in the item) the same form is queued once: False when it was
+    queued before. `item` None remembers the mark and sends nothing."""
+    with OutboxLock():
+        sent = read_sent()
+        name = f"{part}:{key}"
+        if mark is not None and sent.get(name) == mark:
+            return False
+        if item is not None:
+            box = read_kit_outbox()
+            box[part].pop(key, None)
+            box[part][key] = item
+            while len(box[part]) > KIT_PARTS[part]:
+                box[part].pop(next(iter(box[part])))
+            write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
+        if mark is not None:
+            sent.pop(name, None)
+            sent[name] = mark
+            while len(sent) > SENT_MARKS:
+                sent.pop(next(k for k in sent if k != "@server"))
+            write_private(sent_path(), json.dumps(sent))
+    return True
+
+
+def hub_known(root=None):
+    """True when the server's last answer on this machine came from one that has the kit tables."""
+    cached = load_cache()
+    return enabled(root) and bool(cached) and cached["bundle"].get("Version") == 2
+
+
+def push_kit_lesson(item, mark):
+    """Queues one lesson for the kit tables and tries to send it. Returns a short note for the lessons.py output."""
+    try:
+        if not kit_queue("lessons", item["ClientId"], item, mark):
+            return ""
+    except (OSError, TimeoutError):
+        return "memory server: could not queue the lesson"
+    return kit_deliver()
+
+
+def queue_state(root, session=None):
+    """Queues where the project stands, or the night running in it, when that changed since this machine
+    last queued it. While a night runs the project's own state waits: the working tree is on a task branch."""
+    if not root or not hub_known(root):
         return
-    url, token = settings()
-    bundle, error = fetch(url, token)
+    try:
+        import kit_night
+        import kit_project
+        night = kit_night.running(kit_night.main_root(root)) if kit_night.enabled(root) else None
+        if night:
+            kit_night.queue(root, sys.modules[__name__], night)
+        else:
+            kit_project.queue(root, sys.modules[__name__])
+            kit_night.queue_sent(root, sys.modules[__name__])
+    except Exception:
+        pass
+
+
+def kit_deliver():
+    """Tries to send the kit outbox now, from a command. Returns a short note for that command's output."""
+    try:
+        result = kit_flush(None, FLUSH_SECONDS)
+    except (OSError, TimeoutError):
+        return "memory server: the outbox could not be read"
+    if result["refused"]:
+        return "the memory server refused it: " + result["refused"][0]
+    if result["error"] is None and not result["left"]:
+        return "sent to the memory server"
+    if result["error"] == "no kit scope" and settings()[0]:
+        return ("queued for the memory server: this machine's token was issued before the kit routes existed, "
+                "`shared_memory.py login` once sends it")
+    return "queued for the memory server, it goes out when this turn ends"
+
+
+def kit_batch(box, single=False):
+    """The next request's items. `single`: one item only, so a request the server calls invalid names its item."""
+    empty = {name: {} for name in KIT_PARTS}
+    for name in ("lessons", "events", "projects") if single else ():
+        if box[name]:
+            key = next(iter(box[name]))
+            return dict(empty, **{name: {key: box[name][key]}})
+    lessons = dict(list(box["lessons"].items())[:KIT_BATCH["lessons"]])
+    events = dict(list(box["events"].items())[:KIT_BATCH["events"]])
+    night = next(iter(box["nights"].items()), None)
+    wanted = str(night[1].get("Project")) if night else None
+    project = (wanted, box["projects"][wanted]) if wanted in box["projects"] else next(iter(box["projects"].items()), None)
+    if night and project and project[0] != wanted:
+        night = None
+    return {"lessons": lessons, "events": events, "projects": dict([project] if project else []),
+            "nights": dict([night] if night else [])}
+
+
+def kit_body(batch):
+    body = {}
+    if batch["lessons"]:
+        body["Lessons"] = list(batch["lessons"].values())
+    if batch["events"]:
+        body["Events"] = list(batch["events"].values())
+    for name, field in (("projects", "Project"), ("nights", "Night")):
+        for item in batch[name].values():
+            body[field] = item
+    return body
+
+
+def kit_refusals(batch, data):
+    out = []
+    for name, field in (("lessons", "Lessons"), ("events", "Events")):
+        for result in data.get(field) if isinstance(data.get(field), list) else []:
+            if isinstance(result, dict) and result.get("Status") == "Rejected":
+                out.append(f"{name[:-1]} {one_line(result.get('ClientId'), 64)}: {one_line(result.get('Message'), 160)}")
+    for name, field in (("projects", "Project"), ("nights", "Night")):
+        result = data.get(field)
+        if batch[name] and isinstance(result, dict) and result.get("Status") == "Rejected":
+            out.append(f"{name[:-1]} {next(iter(batch[name]))}: {one_line(result.get('Message'), 160)}")
+    return out
+
+
+def kit_settled(batch, data):
+    """The items of a batch the server gave a final answer for; anything else stays queued."""
+    done = {name: {} for name in batch}
+    for name, field in (("lessons", "Lessons"), ("events", "Events")):
+        results = data.get(field) if isinstance(data.get(field), list) else []
+        final = {r.get("ClientId") for r in results if isinstance(r, dict) and r.get("Status") in KIT_FINAL[name]}
+        done[name] = {key: item for key, item in batch[name].items() if item.get("ClientId") in final}
+    for name, field in (("projects", "Project"), ("nights", "Night")):
+        result = data.get(field)
+        if isinstance(result, dict) and result.get("Status") in KIT_FINAL[name]:
+            done[name] = dict(batch[name])
+    return done
+
+
+def kit_done(batch):
+    with OutboxLock():
+        box = read_kit_outbox()
+        for name, items in batch.items():
+            for key, item in items.items():
+                if box[name].get(key) == item:
+                    del box[name][key]
+        write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
+
+
+def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None):
+    """Sends the kit outbox. An item leaves it only on the server's final answer for that item (stored
+    or refused). A request the server calls invalid as a whole is sent again one item at a time, so
+    only the item at fault is dropped."""
+    started, sent, refused, error, single = time.time(), 0, [], None, False
+    for _ in range(KIT_ROUNDS):
+        batch = kit_batch(read_kit_outbox(), single)
+        size = sum(len(items) for items in batch.values())
+        if not size:
+            break
+        left = seconds - (time.time() - started)
+        if left <= 0.2:
+            error = "out of time"
+            break
+        status, data, error = kit_send(session_id, "POST", "/api/v1/kit/sync", kit_body(batch), left, root)
+        if status in (400, 413):
+            error = None
+            if size > 1:
+                single = True
+                continue
+            name = next(part for part, items in batch.items() if items)
+            refused.append(f"{name[:-1]} {one_line(next(iter(batch[name])), 64)}: "
+                           + one_line((data or {}).get("Message") or f"HTTP {status}", 160))
+            done = batch
+        elif error is not None or not isinstance(data, dict):
+            error = error or "unexpected response"
+            break
+        else:
+            done = kit_settled(batch, data)
+            settled = sum(len(items) for items in done.values())
+            if not settled:
+                error = "unexpected response"
+                break
+            found = kit_refusals(done, data)
+            refused += found
+            sent += settled - len(found)
+        try:
+            kit_done(done)
+        except (OSError, TimeoutError):
+            error = "outbox is locked"
+            break
+    return {"sent": sent, "refused": refused, "left": kit_queued(), "error": error}
+
+
+def kit_flush_note(result):
+    notes = []
+    if result["refused"]:
+        notes.append(f"the server refused {len(result['refused'])} kit item(s): " + "; ".join(result["refused"][:3]))
+    if result["error"] == "no kit scope" and result["left"] and settings()[0] and not os.environ.get("CLAUDE_CODE_REMOTE"):
+        notes.append(f"{result['left']} kit item(s) wait because this machine's token was issued before the kit "
+                     f"routes existed: run `python3 \"{os.path.abspath(__file__)}\" login` once")
+    return ("[shared-memory] Kit sync: " + ", ".join(notes) + ".") if notes else ""
+
+
+def profile_module():
+    try:
+        import kit_profile
+        return kit_profile
+    except Exception:
+        return None
+
+
+def profile_sync(session_id=None, root=None, seen=False, seconds=FETCH_SECONDS, answer=None, notes=None, explicit=False,
+                 deadline=None, code=None, replace=False):
+    """Brings the owner profile on this machine and on the server together; returns the lines to show.
+    `seen` is the profile part of a context bundle just read: when it is the copy this machine last
+    synced and nothing changed here, no request is made."""
+    kit_profile = profile_module()
+    url, token, _ = access(session_id, root)
+    if not kit_profile or not url:
+        return ["[profile] No memory server is set up for this machine or session."] if explicit else []
+    if seen is not False and kit_profile.in_sync(seen, url):
+        return kit_profile.held_lines(session_id)
+    if seen is None and not kit_profile.shared_data():
+        return []
+    status, data, error = with_deadline(
+        lambda: request(url, token, "GET", "/api/v1/profile", None, seconds, PROFILE_BYTES), seconds, (None, None, "timed out"))
+    if error is not None or not isinstance(data, dict):
+        return [f"[profile] The memory server did not answer ({error or 'unexpected response'})."] if explicit else []
+    can_replace = any(kind == "device" for _, _, kind in kit_access(session_id, root))
+    server = data.get("Profile")
+    step = kit_profile.server_step(server, can_replace, answer, notes, session_id, url, code, replace)
+    lines = step["lines"]
+    version = server.get("Version") if isinstance(server, dict) else None
+    if step["blocked"] and explicit:
+        lines.append("[profile] This session's token cannot replace the profile on the memory server, so what changed "
+                     "here stays on this machine until a registered machine sends it.")
+    if step["push"]:
+        limit = max(seconds, FLUSH_SECONDS) if deadline is None else max(0.3, min(FLUSH_SECONDS, deadline - time.time()))
+        status, sent, error = kit_send(session_id, "PUT", "/api/v1/profile", step["push"], limit, root)
+        if error is None and isinstance(sent, dict) and isinstance(sent.get("Version"), int):
+            kit_profile.record_sync(sent["Version"], step["pushed"], url)
+            if step["sent"]:
+                lines.append(step["sent"])
+            if step["say_pushed"] or (explicit and not step["sent"]):
+                lines.append(f"[profile] The owner's profile on this machine is now on the memory server (version {sent['Version']}).")
+            return lines
+        kit_profile.record_sync(version, step["record"], url)
+        if status == 409:
+            lines.append("[profile] The server copy of the profile changed while this one was being sent; they sync on the next session start.")
+        elif status == 400:
+            lines.append("[profile] The memory server refused the profile: " + one_line((sent or {}).get("Message") or error, 200))
+        elif error == "no kit scope" and settings()[0] and not os.environ.get("CLAUDE_CODE_REMOTE"):
+            lines.append("[profile] The profile was not sent: this machine's token was issued before the kit routes existed. "
+                         f"Run `python3 \"{os.path.abspath(__file__)}\" login` once.")
+        elif explicit:
+            lines.append(f"[profile] The profile was not sent ({error or 'unexpected response'}).")
+    else:
+        kit_profile.record_sync(version, step["record"], url)
+    return lines
+
+
+def started_path(session_id):
+    safe = "".join(c for c in str(session_id or "") if c.isalnum() or c in "-_")[:64]
+    return os.path.join(started_dir(), safe) if safe else None
+
+
+def late_try(session_id):
+    """Counts one failed late start; True once the session has used its tries."""
+    path = started_path(session_id)
+    if not path:
+        return True
+    tries = len(read_json(path + ".tries", {}).get("at", [])) + 1
+    try:
+        write_private(path + ".tries", json.dumps({"at": [0] * tries}))
+    except OSError:
+        return True
+    return tries >= LATE_TRIES
+
+
+def mark_started(session_id):
+    path = started_path(session_id)
+    if not path:
+        return
+    try:
+        os.makedirs(started_dir(), exist_ok=True)
+        cutoff = time.time() - STARTED_DAYS * 86400
+        for name in os.listdir(started_dir()):
+            old = os.path.join(started_dir(), name)
+            if os.path.getmtime(old) < cutoff:
+                os.remove(old)
+        open(path, "w").close()
+    except OSError:
+        pass
+
+
+def start_text(payload, root):
+    """(text, reached): what a session start shows, and whether the server answered. Text None: nothing to ask with."""
+    session = payload.get("session_id")
+    url, token, kind = access(session, root)
+    if not url:
+        return None, False
+    deadline = time.time() + START_SECONDS
+    left = lambda limit: max(0.3, min(limit, deadline - time.time()))
+    repo = repo_name(root)
+    bundle, error = fetch(url, token, repo=repo)
     if error is None:
         try:
             save_cache(bundle)
         except OSError:
             pass
-        text = render(bundle)
-        note = flush_note(flush(url, token))
-        text = "\n\n".join(x for x in (text, note) if x)
+        parts, first = [render(bundle, None, root, repo)], []
+        if bundle.get("Version") == 2:
+            try:
+                first = profile_sync(session, root, bundle.get("Profile"), left(FETCH_SECONDS), deadline=deadline)
+            except Exception:
+                first = ["[profile] The profile could not be synced with the memory server this time."]
+            try:
+                lessons_module().queue_all(root, repo, sys.modules[__name__])
+            except Exception:
+                pass
+            queue_state(root, session)
+            parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root)))
+        if kind == "device":
+            parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
+        return ahead("\n\n".join(first), "\n\n".join(x for x in parts if x)), True
+    cached = load_cache()
+    if cached:
+        text = render(cached["bundle"], f"The server did not answer ({error}), so this is the cached copy "
+                                        f"from {stamp(cached['fetched_at'])}; it may be out of date.", root, repo, False)
     else:
-        cached = load_cache()
-        if cached:
-            text = render(cached["bundle"], f"The server did not answer ({error}), so this is the cached copy "
-                                            f"from {stamp(cached['fetched_at'])}; it may be out of date.")
-        else:
-            text = f"[shared-memory] The server did not answer ({error}) and there is no cached copy yet."
-        queued = len(read_outbox())
-        if queued:
-            text += f"\n{queued} general lesson(s) are queued and go out on the next session start that reaches it."
+        text = f"[shared-memory] The server did not answer ({error}) and there is no cached copy yet."
+    queued, waiting = len(read_outbox()), kit_queued()
+    if queued:
+        text += f"\n{queued} general lesson(s) are queued and go out on the next session start that reaches it."
+    if waiting:
+        text += f"\n{waiting} kit item(s) are queued and go out when the server answers."
+    return text, False
+
+
+def hook_start(payload):
+    root = kit_config.project_root(payload.get("cwd")) if kit_config else None
+    text, _ = start_text(payload, root)
+    if text is not None:
+        mark_started(payload.get("session_id"))
     if text:
         emit(text)
 
 
-LOGIN_SCOPES = ["context:read", "lessons:write", "relay:write", "relay:read"]
+def hook_flush(payload):
+    """Stop: send what the turn queued. In a session that started with no token (a cloud session before
+    the connector claimed it) the first Stop that finds the session's token does the start work, and
+    leaves its text for the next prompt (inject-rules.py --late shows it)."""
+    root = kit_config.project_root(payload.get("cwd")) if kit_config else None
+    session, kit_profile = payload.get("session_id"), profile_module()
+    marker = started_path(session)
+    late = kit_profile.late_path(session) if kit_profile else None
+    if marker and not os.path.exists(marker) and not settings()[0]:
+        text, reached = start_text(payload, root)
+        if text is not None and (reached or late_try(session)):
+            mark_started(session)
+            if text and late:
+                write_private(late, fit(text))
+        if text is not None:
+            return
+    queue_state(root, session)
+    if kit_queued() and enabled(root):
+        note = kit_flush_note(dict(kit_flush(session, FLUSH_SECONDS, root), error=None))
+        if note and late:
+            write_private(late, fit("\n\n".join(x for x in (read_text(late), note) if x)))
+
+
+LOGIN_SCOPES = ["context:read", "lessons:write", "relay:write", "relay:read", "kit:read", "kit:write"]
 USER_CODE = re.compile(r"^[A-Z]{4}-[A-Z]{4}$")
 
 
@@ -455,6 +1018,26 @@ def store(url, token):
         pass
     write_private(token_path(), token + "\n")
     write_private(config_path(), json.dumps({"url": url}) + "\n")
+    forget_server()
+
+
+def forget_server():
+    """Drops what this machine remembered of a server's answers: the cached bundle, what was marked as
+    sent, the profile's sync record and the lessons kept per project. A new token may be for another
+    server or account, and none of that is true of it."""
+    state = os.path.join(home(), ".agents", "state")
+    try:
+        kept = [os.path.join(state, name) for name in os.listdir(state) if name.startswith("lessons-server-")]
+    except OSError:
+        kept = []
+    for path in [scope_path(), sent_path(), cache_path()] + kept:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    kit_profile = profile_module()
+    if kit_profile:
+        kit_profile.forget_server()
 
 
 def cmd_login(args, sleep=time.sleep, now=time.monotonic, open_browser=webbrowser.open):
@@ -539,6 +1122,9 @@ def cmd_status(_args):
     print(f"enabled:  {'yes' if active() else 'no'}")
     print(f"cache:    {stamp(cached['fetched_at']) if cached else 'none'}")
     print(f"outbox:   {len(read_outbox())} queued")
+    box = read_kit_outbox()
+    print("kit:      " + ", ".join(f"{len(box[name])} {name}" for name in KIT_PARTS) + " queued"
+          + (" (this token has no kit scope: run login again)" if token and lacks_kit_scope(token) else ""))
     return 0
 
 
@@ -552,11 +1138,17 @@ def cmd_flush(_args):
           + (f" ({result['error']})" if result["error"] else ""))
     for reason in result.get("reasons", []):
         print(f"  refused: {reason}")
-    return 0 if result["error"] is None else 1
+    kit = kit_flush(None, 15.0)
+    print(f"kit sync: sent {kit['sent']}, refused {len(kit['refused'])}, left {kit['left']}"
+          + (f" ({kit['error']})" if kit["error"] else ""))
+    for reason in kit["refused"]:
+        print(f"  refused: {reason}")
+    return 0 if result["error"] is None and kit["error"] is None else 1
 
 
 def cmd_forget(_args):
-    for path in (token_path(), config_path(), cache_path(), outbox_path(), lock_path()):
+    forget_server()
+    for path in (token_path(), config_path(), outbox_path(), lock_path(), kit_outbox_path()):
         try:
             os.remove(path)
         except OSError:
@@ -567,10 +1159,10 @@ def cmd_forget(_args):
 
 def main():
     argv = sys.argv[1:]
-    if argv and argv[0] == "--start":
+    if argv and argv[0] in ("--start", "--flush"):
         try:
             payload = json.load(sys.stdin) if not sys.stdin.isatty() else {}
-            hook_start(payload if isinstance(payload, dict) else {})
+            (hook_start if argv[0] == "--start" else hook_flush)(payload if isinstance(payload, dict) else {})
         except Exception:
             pass
         return 0

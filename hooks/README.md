@@ -75,6 +75,8 @@
 | `project_brief` | ✅ | ملخص المشروع في أول الجلسة |
 | `lessons` | ✅ | `lessons`: تسجيل تصحيحات المالك وعرضها في الجلسات اللي بعدها |
 | `long_task_plans` | ✅ | `kit_plans`: خطة المهمة الطويلة في الملخص + تذكير الـ checkboxes + حفظ الحالة قبل الـ compaction |
+| `project_spine` | ✅ | `kit_project`: سطر مرحلة المشروع والـ Gate الجاي في الملخص، وملاحظة واحدة لو كود اتكتب قبل G3. من غير `.agents/project.md` مالوش أي أثر |
+| `night_run` | ✅ | `kit_night`: طول ما أمر ليلة شغّال (`/sabry-kit:kit-night`) بيرفض السؤال للمالك والـ commit أو الـ push بره `night/` والـ merge والـ release والـ PR غير الـ draft، وبيبعت الموديل للبند الجاي. من غير أمر شغّال مالوش أي أثر |
 | `turn_anchor` | ✅ | `turn-anchor`: سطر الأساسيات مع كل رسالة + تصحيح لو آخر رد طلع إنجليزي |
 | `attribution_guard` | ✅ | `attribution-guard`: يقفل توقيع Claude Code في `.claude/settings.json` ويمسح الـ workflow القديم بتاع الكيت. `github_owners` في الـ profile بيحصره في حسابات معيّنة |
 
@@ -116,8 +118,13 @@
 | `turn-anchor.py --stop` | Stop | لو الرد النهائي طلع إنجليزي، يرجّعه مرة واحدة يكتبه بالعربي. مايشتغلش لو صاحب الكيت طالب إنجليزي (email · README · ترجمة · أو كاتب بالإنجليزي) | لا |
 | `lessons.py --start` | SessionStart | يعرض الدروس العامة أول الجلسة. بعد compact أو `/clear` بينسى اللي عرضه قبل كده، فالدروس العامة ترجع فوراً والمحددة بملف أو أمر تظهر تاني عند أول تطابق | لا |
 | `lessons.py --match` | PreToolUse · `Bash\|Write\|Edit\|MultiEdit` | يعرض الدروس اللي نمطها (`files` globs · `commands`) مطابق للملف أو الأمر، مرة واحدة لكل درس في الجلسة | لا |
-| `shared_memory.py --start` | SessionStart | لو سيرفر الـ memory المشتركة متظبط (`shared_memory.py setup`): يجيب الـ preferences والـ stack والدروس العامة في حدود 1.5 ثانية ويحقنها جنب الـ profile ويحدّث نسخة محلية. لو السيرفر مش بيرد يحقن النسخة المحلية بتاريخها. وبيبعت الدروس العامة اللي مستنية في `outbox.jsonl` | لا |
+| `shared_memory.py --start` | SessionStart | لو سيرفر الـ memory المشتركة متظبط (`shared_memory.py setup`): يجيب الـ preferences والـ stack والدروس العامة في حدود 1.5 ثانية ويحقنها جنب الـ profile ويحدّث نسخة محلية. لو السيرفر مش بيرد يحقن النسخة المحلية بتاريخها. وبيبعت الدروس العامة اللي مستنية في `outbox.jsonl`. **مع سيرفر فيه جداول الكيت (Kit Hub):** بيقرا `context?v=2` مرة واحدة وفيها الـ profile ودروس الكيت، بيزامن الـ profile (قسم "الـ Kit Hub" تحت)، بيحط كل الدروس المحلية وحالة المشروع في `kit-outbox.json` ويبعتهم في `POST /kit/sync`، وبيعرض دروس السيرفر اللي مش على الجهاز | لا |
+| `shared_memory.py --flush` | Stop | بيبعت اللي مستني في `kit-outbox.json`: دروس، حالة المشروع لو اتغيرت في الـ turn، والليلة الشغّالة. في جلسة cloud ده اللي بيبعت بالـ token بتاع الجلسة بعد الـ `relay_claim` | لا |
 | `relay.py hook` | PostToolUse (async) · Stop (async) · StopFailure · PreCompact · SessionEnd | Relay: لو الـ memory المشتركة متظبطة وفيه مفتاح age (`relay.py setup --recipient age1...`): يحفظ الجزء الجديد من الـ transcript ونسخة من ملفات الشغل (git snapshot من غير ما يلمس الـ index أو الـ branch، ومن غير `.env` والمفاتيح والملفات فوق 20MB واللي في `.relayignore`) بعد شيل الـ secrets وتشفيرها بـ age، ويبعتها للـ Vault. عند الوقوف يحفظ كمان الـ auto memory وآخر رسالة وcheckpoint. لو السيرفر واقع تفضل في outbox وتتبعت بعدين. ما بيطبعش حاجة ومابيستهلكش tokens. الاسترجاع: `relay.py restore KEY --identity FILE --into DIR --clone REPO` | لا |
+| `kit_project.py --remind` | PreToolUse · `Write\|Edit\|MultiEdit` | مشروع له `.agents/project.md` ولسه قبل G3 (الـ scope أو الخطة الفنية متوافقش عليهم): ملاحظة واحدة في الجلسة عند أول ملف كود، إن الكود ممكن يتعاد. الملفات تحت `.agents/` وغير الكود مستثناة. بيتقفل بـ `project_spine` | لا |
+| `kit_night.py --guard` | PreToolUse · `AskUserQuestion` · `Bash` · أدوات GitHub (MCP) | أمر ليلة شغّال (اتعمله `start` على الجهاز ده): بيرفض السؤال للمالك (البند يتركن بسؤاله)، و `git commit` / `merge` / `rebase` على branch مش `night/…`، وأي `git push` لغير `night/…` أو بـ force أو tags أو حذف، و `gh pr merge` / `pr ready` / `release` / `workflow run`، والـ PR غير الـ draft، وكل أمر في `Deny commands`. بيقرا سطر الأمر، مش sandbox. بيتقفل بـ `night_run` | **أيوه** |
+| `kit_night.py --stop` | Stop | أمر ليلة شغّال: بيرجّع الموديل للبند الجاي، ولما البنود تخلص أو حد الوقت أو عدد البنود ييجي أو 3 بنود يفشلوا ورا بعض بيطلب التقرير والقفل. بيسكت بعد 3 مرات من غير أي تغيير في الأمر أو التقرير. مش جزء من `stop-reminders` لأنه لازم يشتغل والـ `stop_hook_active` شغّال | **أيوه** (جوه الحدود) |
+| `kit_night.py --prompt` | UserPromptSubmit | أمر ليلة شغّال ورسالة مش إشعار ولا تنبيه مجدول: سطر بيقول إن الليلة خلصت لو المالك هو اللي كتب (التقرير، القفل، ثم الـ brief) | لا |
 | `kit_plans.py --stop` | عن طريق `stop-reminders` | فيه خطة نشطة في `.agents/plans/<slug>/plan.md` واتعدّلت ملفات بعد آخر تحديث ليها: يطلب تعليم البنود اللي خلصت (مرة لكل تغيير) | لا |
 | `kit_plans.py --precompact` | PreCompact | يحفظ مكان الخطة، الملفات المتعدّلة وغير المتسجّلة، وآخر رسائل المالك في `~/.agents/state/` | لا |
 | `kit_plans.py --start` | SessionStart (بعد compaction بس) | يرجّع الحالة المحفوظة للـ context عشان المهمة تكمّل من مكانها | لا |
@@ -134,7 +141,9 @@
 | `adapt.py` | يشغّل نفس الـ hooks تحت Codex أو Gemini CLI أو Cursor (قسم 8) |
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
-| `kit_profile.py` | CLI الـ profile (قسم 2) |
+| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر المشروع في جدول كل المشاريع) · `sync` (ابعت حالة المشروع للسيرفر دلوقتي) · `board` (كل المشاريع من السيرفر، سطر لكل مشروع بآخر ليلة). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
+| `kit_night.py` | وضع النوم: `collect` (المفتوح في الـ Gate والخطط والـ change requests الموافق عليها) · `new` · `check` · `start` · `status` · `report` (هيكل التقرير من الأمر، واللي ناقصه) · `save` (الأمر والتقرير على `night/<date>/order` من غير ما يلمس الـ working tree) · `resume` (بعد استبدال الجهاز) · `close`. الأمر مابيتنفذش غير بعد `start` على نفس الجهاز: علامة بره الريبو، فأمر جاي جوه ريبو معمول له clone بيتجاهل. مع الـ Kit Hub الليلة بتتبعت للسيرفر عند `start` وكل Stop و `report` و `close`. بيستخدمه skill `kit-night` و `project-brief.py` |
+| `kit_profile.py` | CLI الـ profile (قسم 2). `server-sync` بيزامنه مع سيرفر الـ memory (قسم "الـ Kit Hub") |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
 | `kit_reload.py` | `--check` · (بدون) · `--undo` · `--ref` · `--force`: يحدّث فولدر الكيت المتثبّت من GitHub وهو شغّال، بـ backup (الـ skill `/sabry-kit:kit-reload`) |
 | `doctor.py` | `scan` · `fix <id>` · `fix --all-safe` · `undo` · `runs`: فحص التعارضات وإصلاحها بـ backup (الـ skill `/sabry-kit:kit-doctor` بيستخدمه) |
@@ -252,6 +261,24 @@ for t in hooks/test_*.py; do python3 "$t" >/dev/null && echo "PASS $t" || echo "
 تقفل hook مؤقتاً: `/plugin` ← عطّل `sabry-kit`، أو امسح السطر بتاعه من `hooks.json`.
 
 ---
+
+## الـ Kit Hub: الكيت على سيرفر الـ memory
+
+لما سيرفر الـ memory فيه جداول الكيت (`GET /api/v1/context?v=2` بيرجع `Version: 2`) الـ hooks بتشتغل معاه من غير ما الموديل يفتكر حاجة. الجهاز لازم يعمل `python3 hooks/shared_memory.py login` مرة بعد التحديث عشان الـ token ياخد `kit:read` و `kit:write`.
+
+| الحاجة | بتتبعت إمتى | بترجع إمتى |
+|---|---|---|
+| الـ profile (`profile.json` من غير مفتاح التوقيع، و `profile.md`) | أول جلسة لو السيرفر فاضي، وبعد أي تغيير على الجهاز | أول كل جلسة. جلسة cloud بتاخده من تاني turn |
+| الدروس (العامة وبتاعة المشروع) والتفضيلات | لحظة التسجيل، وكل الدروس القديمة مرة واحدة أول جلسة | أول الجلسة (العامة وبتاعة الريبو)، وعند أول ملف أو أمر مطابق |
+| حالة المشروع (الـ gates، البند الجاي، عدّاد SCOPE والـ change requests) | بعد `init` و `gate`، ولما الـ turn يخلص والحالة اتغيرت | `kit_project.py board` (من جهاز مسجّل بس) |
+| الليلة (البنود، حالتها، الـ PRs، التقرير) | `start`، كل Stop، `report`، `close` | آخر ليلة لكل مشروع في `board` |
+
+- **الـ profile:** المقارنة مفتاح بمفتاح. الاسم واللغة والأسلوب والـ stack بيتطبقوا لوحدهم مع سطر بيقول إيه اتغير. `mode` و `questions` و `git_name` و `git_email` و `notes` وعنوان السيرفر بيستنوا كلمة المالك: السطر بيعرض القيم كاملة وفي آخره الأمر ومعاه **كود** بيحدد الفروق المعروضة بالظبط (`server-sync --yes <code>` / `--no <code>`). مفيش حماية بتتقفل من السيرفر. `profile.md` لو اتغير في الناحيتين: نسخة السيرفر بتتحفظ في `profile.md.server` والاختيار بـ `--notes mine|server <code>`. `--show` بيطبع الفروق الطويلة، و `--replace-server` بيحط نسخة الجهاز فوق نسخة سيرفر الكيت مش قادر يقراها.
+- **الدروس:** درس كتبه المالك على جهازه بيتخزن `Trusted`. درس من جلسة cloud أو من ملف الريبو بيتخزن غير مؤكد وبيتعرض كملاحظة مش كتعليمات، لحد ما جهاز يسجّل نفس الكلام. الثقة بكل حقول الدرس مش بالـ id.
+- **الأسرار:** أي سطر شكله secret مابيطلعش من الجهاز (درس، اسم مشروع، عنوان بند، تقرير ليلة)، والسيرفر بيرفضه تاني لو عدّى. لو الـ scanner مش شغّال مفيش حاجة بتتبعت.
+- **السيرفر واقع:** كل حاجة بتستنى في `~/.agents/shared-memory/kit-outbox.json` وبتتبعت في أول Stop أو أول جلسة. `shared_memory.py status` بيقول كام حاجة مستنية.
+- **تغيير السيرفر أو الحساب** (`setup` · `login` · `forget`) بيمسح علامات الإرسال والنسخ المحفوظة وسجل مزامنة الـ profile، فمفيش حاجة من حساب بتتطبق على حساب تاني.
+- **الإيقاف:** `shared_memory` بيقفل كله، `lessons` بيقفل رفع وعرض الدروس، `project_spine` و `night_run` بيقفلوا حالة المشروع والليلة.
 
 ## 8. أدوات تانية (Codex · Gemini CLI · Cursor)
 

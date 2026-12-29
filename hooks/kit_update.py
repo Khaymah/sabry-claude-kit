@@ -36,6 +36,27 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.10.0": {
+        "summary": [
+            "the kit lives on your memory server: your profile, every lesson and preference, where each project stands and each night run are kept there by the hooks, for every machine and cloud session",
+            "run `python3 hooks/shared_memory.py login` once on each machine, so its token gets the kit scopes; until then everything works as before",
+            "a change to the working mode, the git identity or your notes that comes from the server waits for your yes; name, language, style and stack apply by themselves with a line that says what changed",
+            "`kit_project.py board` lists every project with its gate and its last night; a server that is down costs nothing, everything waits and goes out later",
+        ],
+        "switches": [],
+    },
+    "0.9.0": {
+        "summary": [
+            "/sabry-kit:kit-project runs a whole project through six gates (Go/No-Go, Scope, Technical, Release, Production, Closure), for client projects and your own products",
+            "one state file per project, a template for every document, and a line in the session brief with the phase and what the next gate still needs",
+            "each SCOPE line is followed through the plans to G4 (`kit_project.py coverage`), and one note appears when code is written before the technical gate",
+            "`portfolio` keeps one line per project in your shared memory, and `pdf` makes the client's copy of the scope, the UAT acceptance or the handover record",
+            "plain sentences run it: \"the client signed\" is recorded, a feature outside the scope becomes a change request, no command to remember",
+            "a project with no state gets one brief line offering init; nothing else changes until you run it",
+            "/sabry-kit:kit-night: say you are going to sleep, answer every question once, and wake up to draft pull requests with a review map each; nothing is merged or deployed without you",
+        ],
+        "switches": ["project_spine", "night_run"],
+    },
     "0.4.0": {
         "summary": [
             "122 playbooks (billing, inventory, booking, payments in Egypt, security, frontend, DevOps, AI): the 1 to 3 that match a request are injected with it, and your project's conventions always win over them",

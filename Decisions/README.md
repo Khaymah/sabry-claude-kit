@@ -27,23 +27,23 @@ Architecture Decision Record هو مستند قصير يوثّق:
 - قرارات code style (مغطاة في linter)
 - قرارات reversible بسهولة (CSS color)
 
-## التنظيم
+## مكان التسجيل
 
-```
-Decisions/
-├── README.md              # هذا الملف
-├── Global/                # قرارات تنطبق على كل المشاريع
-│   ├── 0001-bun-as-default-runtime.md
-│   └── 0002-drizzle-over-prisma.md
-├── <ProjectName>/         # قرارات خاصة بمشروع
-│   ├── 0001-modular-monolith.md
-│   └── 0002-postgres-over-mongo.md
-```
+مكان واحد لكل نوع قرار:
+
+| نوع القرار | المكان |
+|---|---|
+| قرار يخص مشروعاً واحداً | داخل ريبو المشروع: `Plan/ADR/NNNN-<slug>.md`، مع سطر له (الرقم، العنوان، الـ status) في `Plan/ADR/INDEX.md`، حتى يُسلَّم مع الريبو. ريبو الكيت نفسه مشروع كأي مشروع |
+| قرار ينطبق على كل المشاريع (Global) | الـ Shared Memory الخاصة بالمالك: `/owner/decisions.md`، قسم `## ADR-NNNN: <العنوان>` لكل قرار. بدون الـ `Shared_Memory` connector: `<kit>/Decisions/Global/NNNN-<slug>.md` |
+
+- هذا المجلد في الكيت يحمل الـ format (هذا الملف) و `Global/` كبديل فقط عند غياب الـ connector.
+- `Global/` محلي على الجهاز ولا يُرفع إلى git: المجلد في `.gitignore`، وريبو الكيت public.
+- لا يوجد `Decisions/<Project>/`: قرار المشروع مكانه ريبو المشروع.
 
 ## ترقيم الـ ADRs
 
-- ابدأ من `0001` لكل scope (Global / كل مشروع)
-- الاسم: `<number>-<short-kebab-title>.md`
+- الترقيم مستقل لكل scope: كل مشروع يبدأ من `0001` في `Plan/ADR/`، والـ Global يكمل بعد آخر رقم في `/owner/decisions.md`
+- اسم الملف: `NNNN-<slug>.md` (الـ slug قصير بصيغة kebab-case)
 - **لا تعد ترقيم** الـ ADRs السابقة حتى لو تم تجاوزها
 
 ## ADR Status Lifecycle
@@ -189,8 +189,8 @@ Proposed → Accepted → [Deprecated | Superseded by ADR-XXXX]
 
 ## كيف نقرأ الـ ADRs؟
 
-- عند **بدء مشروع جديد** — اقرأ Global ADRs
-- عند **العمل على مشروع** — اقرأ Project-specific ADRs
+- عند **بدء مشروع جديد** — اقرأ الـ Global ADRs (`/owner/decisions.md` في الـ Shared Memory)
+- عند **العمل على مشروع** — اقرأ ADRs المشروع (`Plan/ADR/INDEX.md` في ريبو المشروع)
 - عند **مراجعة قرار قديم** — تحقق هل في ADR يفسره
 - عند **سؤال "لماذا..."** — اعرض الـ ADR قبل التخمين
 

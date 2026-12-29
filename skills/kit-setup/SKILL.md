@@ -64,9 +64,11 @@ python3 "<kit>/hooks/kit_profile.py" set '{"name":"…","git_name":"…","git_em
 - **Single-project setting** (if requested): same command with `set --project`; written to `<project>/.agents/profile.json`. Only `stack`, `language`, `verbosity` and switches are read from it, and it cannot turn a protection off: the file travels with the repository.
 - **Hosting** if mentioned: `"hosting": "…"`. Important extra **notes**: `"notes": ["…"]`.
 
-## 4a. Shared memory copy (running containers)
+## 4a. Memory server copy (every machine and running container)
 
-With the `Shared_Memory` connector: `memory_read` `/owner/kit-profile.md` for its version, then `memory_write` the output of `python3 "<kit>/hooks/kit_profile.py" remote-export` to that path (`if_version`: that version, else `new`). `/sabry-kit:kit-reload` pulls it into containers that are already running. No connector → skip; the zip below still covers new sessions.
+After saving, run `python3 "<kit>/hooks/kit_profile.py" server-sync`. With a memory server set up it sends the profile and `profile.md` there (the signing key never goes), and every other machine and cloud session takes them at its next session start; report the `[profile]` line it prints. A line that asks for the owner's word (`--yes` / `--no`, `--notes mine` / `--notes server`) → ask with `AskUserQuestion`, then run what they chose.
+
+It prints "No memory server is set up" → keep the older copy in shared memory instead. With the `Shared_Memory` connector: `memory_read` `/owner/kit-profile.md` for its version, then `memory_write` the output of `python3 "<kit>/hooks/kit_profile.py" remote-export` to that path (`if_version`: that version, else `new`). `/sabry-kit:kit-reload` pulls it into containers that are already running. No connector → skip; the zip below still covers new sessions.
 
 ## 4b. Make it account-wide (every machine and cloud environment, once)
 

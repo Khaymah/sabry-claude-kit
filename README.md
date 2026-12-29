@@ -70,6 +70,8 @@
 | 🎓 **بيتعلّم من تصحيحك** | لما تقوله "غلط" أو "قلتلك"، الدرس بيتسجّل في `.agents/memory/lessons.md` وبيظهر في الجلسات اللي بعدها عند نفس الملف أو الأمر. الدرس اللي يتكرر في مشروعين بيبقى عام |
 | 🗺️ **المهام الطويلة مابتتوهش** | خطة بـ checkboxes في `.agents/plans/`، بتظهر في أول كل جلسة بأول بند مش متعلّم، وحالتها بتتحفظ قبل ضغط الـ context وبترجع بعده |
 | 🎼 **تنسيق الفريق** | `/sabry-kit:kit-orchestrate`: 7 playbooks بتسلسل ثابت، ملف handoff واحد، وجدول في الآخر بيقفل كل بند في المطلوب |
+| 🧭 **المشروع من أوله لآخره** | `/sabry-kit:kit-project`: 6 مراحل كل واحدة بيقفلها Gate (Go/No-Go · Scope · Technical · Release · Production · Closure)، ملف حالة واحد للمشروع، قالب لكل مستند، وسطر في أول كل جلسة بيقول إحنا في أنهي مرحلة والـ Gate الجاي ناقصه إيه. لمشاريع العملاء ولمنتجاتك |
+| 🌙 **وضع النوم** | `/sabry-kit:kit-night`: تقول "هروح أنام"، يسألك كل أسئلته مرة واحدة ويكتب "أمر الليلة"، وبعدها يشتغل لوحده: كل بند على branch و draft PR باختباراته، واللي محتاج قرار بيتركن بسؤاله. الصبح "وصلنا فين" يديك brief بكل بند وحالته، ولكل PR "ابدأ من هنا" بـ `path:line`. مفيش merge ولا deploy ولا رسالة لعميل من غيرك، والـ hooks هي اللي بترفض مش التعليمات |
 | ✅ **معيار "خلصت"** | لكل نوع مهمة (feature · bugfix · refactor · migration)، مع مراجعة بسياق نضيف للتغييرات الكبيرة أو الحساسة |
 | 🔌 **أي AI agent** | `kit_install.py` بيثبّت التعليمات والـ skills والـ agents في Codex · Kimi · OpenCode · Kilo Code · Cline بصيغة كل أداة، و`hooks/adapt.py` بيشغّل نفس الـ hooks في Codex و Kimi و Gemini CLI و Cursor |
 | 📚 **Playbooks** | مكتبة best practices في `Playbooks/`: باك اند، والـ ilities (Maintainability · Observability · Performance · Testability · Reliability)، وكل ملف فيه حالة واحدة وقرار واحد و3 مستويات (Minimum · Standard · Advanced) وedge cases وVerify. الـ agent بيقرا الـ INDEX وبعدين من 1 لـ 3 ملفات بس. ومعاها `quality/BASELINE.md` لكل مهمة كود، و`quality/TRAPS.md` |
@@ -89,6 +91,8 @@
 | `architecture-decision` | بيتحمّل لوحده عند قرار معماري (stack · schema · API · auth): Quality-Gate + ADR |
 | `/sabry-kit:team-review` | مراجعة متوازية للتعديلات (أمان · صحة · اختبارات · UX)، وكل نتيجة بتتراجع قبل ما تتعرض |
 | `/sabry-kit:kit-orchestrate` | تنسيق كذا agent على شغلانة واحدة بـ playbook ثابت (feature · bugfix · فكرة · release · ربط خارجي · شكوى عميل · عرض لعميل)، بملف handoff واحد وجدول تغطية للمطلوب في الآخر |
+| `/sabry-kit:kit-project` | يمشّي المشروع من أول lead أو فكرة لحد الإقفال، وبيشتغل من كلامك العادي من غير ما تسمّيه ("العميل وقّع" · "ضيف كذا" · "وصلنا فين"): `init` · `status` · `next` · `gate` · `change` · `portfolio` · `pdf`. الـ Gate مابيتقفلش وفيه مستند ناقص أو `TBD` أو بند مفتوح، وبموافقتك بس. كل بند `SCOPE` متتبَّع في الخطط لحد G4 (`kit_project.py coverage`)، والـ change requests ظاهرة في `status`. `portfolio` جدول واحد بحالة كل مشاريعك (في الـ Shared Memory)، و `pdf` نسخة العميل من الـ scope أو قبول الـ UAT أو محضر التسليم بنفس شكل عرض السعر، وخانات التوقيع فيها فاضية للعميل (`--sign`). Minimum بـ 4 مستندات، و Standard بـ 9 أو 10 |
+| `/sabry-kit:kit-night` | وضع النوم، وبيشتغل من كلامك العادي ("هروح أنام" · "كمّل وأنا نايم" · "عملت إيه امبارح"): يجمع الشغل المفتوح، يسأل كل أسئلته قبل ما تمشي، يكتب أمر الليلة بحدوده (لحد إمتى، كام بند، الممنوع)، يشتغل بند بند على `night/<date>/…` و draft PRs، ويقفل بتقرير فيه خريطة مراجعة لكل PR. طول ما الأمر شغّال: مفيش سؤال، مفيش commit أو push بره branches الليلة، مفيش merge أو release |
 | `/sabry-kit:quote` | عرض فني ومالي PDF بشكلك الثابت دايماً: خطاب تغطية بجدول ملخص، العرض الفني، العرض المالي بالحسابات والخصم وشروط الدفع. بيسألك في أي وقت، ومابيخترعش سعر. هوياتك (اسم الشركة، الموقّع…) ومثالك المرجعي في الـ profile الخاص، مش في الكيت |
 | `/sabry-kit:kit-debt` | يجمع الـ shortcuts المتعلّمة في الكود (`shortcut: <الحد>, <إمتى يتطوّر>`) في سجل بمكانها وعمرها، ويقولك أنهي واحدة جه وقتها |
 | `/sabry-kit:project-audit` | تدقيق شامل لمشروع: أمان وجودة وأداء ومعمارية، وتقرير بالعربي |
@@ -262,7 +266,7 @@ your-project/
 | `Playbooks/` | مكتبة الـ best practices: `INDEX.md` للتوجيه · `backend/` · `quality/` (`BASELINE.md` · `TRAPS.md` · الـ ilities) · `architecture/` · `practices/` |
 | `Templates/eslint/` | ESLint preset للفخاخ اللي محتاجة types |
 | `benchmark/` · `benchmark2/` | نتايج القياس: [`benchmark/RESULTS.md`](benchmark/RESULTS.md) · [`benchmark2/RESULTS.md`](benchmark2/RESULTS.md). المهام والـ tests المخفية في فرع `bench` |
-| `Patterns/` · `Anti-patterns/` · `Decisions/` | المعرفة المتراكمة: اللي نجح، واللي نتجنبه، وأسباب القرارات (ADR) |
+| `Patterns/` · `Anti-patterns/` · `Decisions/` | المعرفة المتراكمة: اللي نجح، واللي نتجنبه، وشكل الـ ADR (`Decisions/README.md`). قرارات كل مشروع في `Plan/ADR/` بتاعه، والقرارات اللي عبر المشاريع في الـ Shared Memory بتاعة المالك |
 | `Quality-Gate.md` | المحاور الثمانية للقرارات المعمارية |
 | `CommunicationProfiles.md` | أسلوب الكتابة حسب الجمهور |
 | `PersonalContext.md` | **قالب** للسياق الشخصي (الحقيقي في `~/.agents/profile.md`) |
@@ -425,7 +429,7 @@ cd ~/sabry-claude-kit && git pull
 - **agent جديد:** ملف تحت `agents/` + ملف دور تحت `Roles/` (الخطوات في [Roles/README.md](Roles/README.md#adding-a-new-role)).
 - **skill جديدة:** فولدر تحت `skills/` فيه `SKILL.md` باسم مايتصادمش مع أمر مدمج.
 - **hook جديد:** [hooks/README.md › إضافة hook](hooks/README.md#9-إضافة-hook-جديد).
-- **قرار تقني:** ADR في `Decisions/`. واللي بتتعلمه يروح `Patterns/` أو `Anti-patterns/`.
+- **قرار تقني:** ADR في `Plan/ADR/` بتاع المشروع (قرار يخص الكيت نفسه يروح `Plan/ADR/` في الريبو ده)، والقرار اللي عبر المشاريع يروح الـ Shared Memory في `/owner/decisions.md`. واللي بتتعلمه يروح `Patterns/` أو `Anti-patterns/`.
 - **قياس أي تعديل في الكيت:** [`evals/`](evals/README.md) بيشغّل مهام حقيقية مع الكيت ومن غيره، ويقارن النجاح والتوكنز والتكلفة.
 - **التحقق بعد أي تعديل:**
 

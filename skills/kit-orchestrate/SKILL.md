@@ -43,7 +43,7 @@ The default working mode still holds: without "نفّذ" / "implement" from the 
 
 ## 3. One handoff file
 
-Create `.agents/plans/<slug>/handoff.md` (use `kit_plans.py new` first when the job is long enough for a checkbox plan; the handoff sits beside `plan.md`). It starts with the numbered request, the playbook and the constraints from the project brief.
+Create `.agents/plans/<slug>/handoff.md` (use `kit_plans.py new` first when the job is long enough for a checkbox plan; the handoff sits beside `plan.md`). It starts with the numbered request, the playbook and the constraints from the project brief. When the brief has a `Project:` line, it also names the phase and the SCOPE lines of `Plan/Project/01-scope.md` this job serves; a job that serves none is a change request (`/sabry-kit:kit-project change`).
 
 Every step **appends** one section and nothing else:
 

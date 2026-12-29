@@ -114,6 +114,10 @@ class PlansTest(unittest.TestCase):
             fh.write("# T\n\n## P\n- [ ] real task\n\n```md\n- [ ] example in a fence\n```\n")
         status = json.loads(self.run_script(SCRIPT, ["status", "--json"]))
         self.assertEqual(status[0]["total"], 1)
+        with open(self.plan_path, "w") as fh:
+            fh.write("# T\n\n## P\n- [x] done task\n\n~~~\n```\n- [ ] inside\n~~~\n\n```\n- [ ] after a block that never closes\n")
+        status = json.loads(self.run_script(SCRIPT, ["status", "--json"]))
+        self.assertEqual((status[0]["done"], status[0]["total"]), (1, 2))
         for word in ("Completed", "finished", "DONE", "abandoned"):
             with open(self.plan_path, "w") as fh:
                 fh.write(f"# T\n\n## P\n- [ ] real task\n\nStatus: {word}\n")

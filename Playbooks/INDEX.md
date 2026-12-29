@@ -15,7 +15,7 @@ Three axes: **situations** (backend, frontend, security, devops: "I am building 
 
 ## Project level
 
-Read it from `.agents/memory/` (`Level: …`). Not recorded → infer it from the signals; if the signals conflict and the choice changes the work, ask the owner once with `AskUserQuestion` and record the answer in `.agents/memory/`.
+Read it from the `Level:` line of `.agents/project.md` (the session brief's `Project:` line shows it), else from `.agents/memory/` (`Level: …`). Not recorded → infer it from the signals; if the signals conflict and the choice changes the work, ask the owner once with `AskUserQuestion` and record the answer in `.agents/memory/`.
 
 | Level | Signals |
 |---|---|
