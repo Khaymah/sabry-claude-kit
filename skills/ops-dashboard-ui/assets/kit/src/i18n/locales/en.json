@@ -53,7 +53,10 @@
   },
   "ops": {
     "call": "Call",
-    "whatsapp": "WhatsApp"
+    "whatsapp": "WhatsApp",
+    "late": "Late",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days"
   },
   "pagination": {
     "loadingState": "Page {{page}}…",
@@ -95,8 +98,11 @@
     "brandSubtitle": "Control panel",
     "sectionWork": "Work",
     "sectionData": "Data",
-    "user": "Mona Adel",
-    "userRole": "Administrator"
+    "sectionTeam": "Team",
+    "sectionSystem": "System",
+    "sectionHelp": "Help",
+    "noAccess": "This page is not in your role",
+    "noAccessHint": "Ask the person who manages roles if you need it."
   },
   "records": {
     "title": "Records",
@@ -341,6 +347,48 @@
         "reports": "Reports",
         "goals": "Goals"
       }
+    }
+  },
+  "sheets": {
+    "expand": "Full screen",
+    "shrink": "Exit full screen",
+    "trail": "Open layers"
+  },
+  "files": {
+    "choose": "Choose a file"
+  },
+  "people": {
+    "state": {
+      "active": "Active",
+      "invited": "Invited",
+      "stopped": "Stopped"
+    },
+    "details": "Details",
+    "code": "Employee code",
+    "email": "Email",
+    "boss": "Reports to",
+    "top": "Top of the company",
+    "joined": "Joined",
+    "team": "Their team",
+    "name": "Name",
+    "title": "Job title",
+    "phone": "Phone",
+    "edit": "Edit person",
+    "stop": "Stop account",
+    "start": "Turn account on",
+    "stopped": "{{name}} can no longer sign in",
+    "started": "{{name}} can sign in again",
+    "saved": "{{name}} saved",
+    "invited": "Invitation sent to {{name}}",
+    "invite": "Send invitation",
+    "new": "New person",
+    "pickBoss": "Choose a manager",
+    "member": "Team member",
+    "unassigned": "Nobody yet",
+    "wrong": {
+      "name": "Write the full name.",
+      "email": "Write an email that nobody else uses.",
+      "boss": "Choose who they report to."
     }
   }
 }

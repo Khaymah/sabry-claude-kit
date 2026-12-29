@@ -119,7 +119,7 @@ function lint(root) {
   if (document.documentElement.scrollWidth > innerWidth) found.push(`PAGE-WIDE ${document.documentElement.scrollWidth - innerWidth}px`);
   const bad = (root.innerText.match(/\bundefined\b|\bNaN\b|\[object|\bnull\b/g) || []).join(' ');
   if (bad) found.push(`TEXT ${bad}`);
-  const keys = (root.innerText.match(/\b[a-z]+(\.[a-zA-Z]+){1,4}\b/g) || []).filter((k) => /^(common|smart|settings|records|overview|filters|nav|app|states|bulk|pagination|dataTable)\./.test(k));
+  const keys = (root.innerText.match(/\b[a-z]+(\.[a-zA-Z]+){1,4}\b/g) || []).filter((k) => /^(common|smart|settings|records|overview|filters|nav|app|states|bulk|pagination|dataTable|people|sheets|ops|requests|calendar|insights|org|access|dataIo|rules|trash|live|help)\./.test(k));
   if (keys.length) found.push(`UNTRANSLATED ${[...new Set(keys)].join(' ')}`);
   return [...new Set(found)];
 }

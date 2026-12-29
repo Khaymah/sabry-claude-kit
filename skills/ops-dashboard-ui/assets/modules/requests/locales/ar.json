@@ -1,0 +1,276 @@
+{
+  "requests": {
+    "title": "الطلبات",
+    "create": "طلب جديد",
+    "edit": "تعديل الطلب",
+    "open": "فتح",
+    "all": "الكل",
+    "comma": "، ",
+    "filter": "فلتر",
+    "empty": "لا توجد طلبات بهذه الفلاتر.",
+    "customer": "العميل",
+    "owner": "المسؤول",
+    "team": "الفريق",
+    "teamOf": "فريق {{name}}",
+    "due": "موعد التواصل",
+    "last": "آخر تواصل",
+    "created": "تاريخ التسجيل",
+    "budget": "الميزانية",
+    "deposit": "المقدم",
+    "needs": "ما يحتاج إليه",
+    "source": "المصدر",
+    "sources": {
+      "all": "كل الطلبات",
+      "online": "عبر الإنترنت",
+      "direct": "مباشر"
+    },
+    "channelTitle": "القناة",
+    "channel": {
+      "website": "الموقع",
+      "app": "التطبيق",
+      "phone": "الهاتف",
+      "email": "البريد",
+      "social": "التواصل الاجتماعي",
+      "walkin": "زيارة للفرع"
+    },
+    "priorityTitle": "الأولوية",
+    "priority": {
+      "high": "عالية",
+      "normal": "عادية",
+      "low": "منخفضة"
+    },
+    "cityTitle": "المدينة",
+    "city": {
+      "cairo": "القاهرة",
+      "giza": "الجيزة",
+      "alexandria": "الإسكندرية",
+      "mansoura": "المنصورة",
+      "tanta": "طنطا",
+      "aswan": "أسوان"
+    },
+    "serviceTitle": "الخدمة",
+    "service": {
+      "cooling": "تكييف",
+      "electricity": "كهرباء",
+      "plumbing": "سباكة",
+      "painting": "دهانات",
+      "carpentry": "نجارة",
+      "cleaning": "تنظيف"
+    },
+    "stageTitle": "المرحلة",
+    "stage": {
+      "new": "جديد",
+      "contacted": "تم التواصل",
+      "visit": "زيارة",
+      "quoted": "عرض سعر",
+      "approved": "موافقة",
+      "closed": "مكتمل",
+      "cancelled": "ملغى"
+    },
+    "stageHelp": {
+      "new": {
+        "meaning": "وصل ولم يتصل به أحد بعد.",
+        "next": "حدد المسؤول ثم اتصل."
+      },
+      "contacted": {
+        "meaning": "تم الاتصال بالعميل.",
+        "next": "حدد زيارة أو أرسل عرض سعر."
+      },
+      "visit": {
+        "meaning": "الزيارة محددة في التقويم.",
+        "next": "سجّل ما حدث بعدها."
+      },
+      "quoted": {
+        "meaning": "وصل السعر إلى العميل.",
+        "next": "تابعه حتى يقرر."
+      },
+      "approved": {
+        "meaning": "وافق العميل.",
+        "next": "أتمّ العمل ثم أغلق الطلب."
+      },
+      "closed": {
+        "meaning": "انتهى العمل.",
+        "next": "لا شيء آخر."
+      },
+      "cancelled": {
+        "meaning": "لم يعد العميل يريده.",
+        "next": "لا شيء آخر."
+      }
+    },
+    "tierTitle": "الاهتمام",
+    "tier": {
+      "strong": "قوي",
+      "good": "جيد",
+      "medium": "متوسط",
+      "weak": "ضعيف"
+    },
+    "tierHelp": {
+      "strong": {
+        "meaning": "80% فأكثر: يرد سريعًا ويسأل عن التفاصيل.",
+        "next": "أرسل عرض السعر اليوم."
+      },
+      "good": {
+        "meaning": "من 55% إلى 79%: مهتم ويقارن.",
+        "next": "اعرض عليه زيارة."
+      },
+      "medium": {
+        "meaning": "من 30% إلى 54%: يرد أحيانًا.",
+        "next": "اتصل به مرة أخرى هذا الأسبوع."
+      },
+      "weak": {
+        "meaning": "أقل من 30%: نادرًا ما يرد.",
+        "next": "اتركه للاتصال الشهري."
+      }
+    },
+    "when": {
+      "late": "متأخر",
+      "today": "اليوم",
+      "tomorrow": "غدًا",
+      "week": "هذا الأسبوع",
+      "later": "بعد ذلك",
+      "none": "بدون موعد"
+    },
+    "within_zero": "اليوم",
+    "within_one": "خلال يوم",
+    "within_two": "خلال يومين",
+    "within_few": "خلال {{count}} أيام",
+    "within_many": "خلال {{count}} يومًا",
+    "within_other": "خلال {{count}} يوم",
+    "assign": "تحديد المسؤول",
+    "assignHint_zero": "لا طلبات",
+    "assignHint_one": "طلب واحد",
+    "assignHint_two": "طلبان",
+    "assignHint_few": "{{count}} طلبات",
+    "assignHint_many": "{{count}} طلبًا",
+    "assignHint_other": "{{count}} طلب",
+    "assigned_zero": "لم يُنقل شيء إلى {{name}}",
+    "assigned_one": "أصبح الطلب مع {{name}}",
+    "assigned_two": "أصبح طلبان مع {{name}}",
+    "assigned_few": "أصبحت {{count}} طلبات مع {{name}}",
+    "assigned_many": "أصبح {{count}} طلبًا مع {{name}}",
+    "assigned_other": "أصبح {{count}} طلب مع {{name}}",
+    "findPerson": "الاسم أو القسم",
+    "nobody": "لا يوجد أحد بهذا الاسم.",
+    "load_zero": "لا طلبات مفتوحة",
+    "load_one": "طلب مفتوح",
+    "load_two": "طلبان مفتوحان",
+    "load_few": "{{count}} طلبات مفتوحة",
+    "load_many": "{{count}} طلبًا مفتوحًا",
+    "load_other": "{{count}} طلب مفتوح",
+    "deleted_zero": "لم يُحذف شيء",
+    "deleted_one": "تم حذف الطلب",
+    "deleted_two": "تم حذف طلبين",
+    "deleted_few": "تم حذف {{count}} طلبات",
+    "deleted_many": "تم حذف {{count}} طلبًا",
+    "deleted_other": "تم حذف {{count}} طلب",
+    "askDelete_zero": "لا طلبات للحذف",
+    "askDelete_one": "هل تريد حذف هذا الطلب؟",
+    "askDelete_two": "هل تريد حذف طلبين؟",
+    "askDelete_few": "هل تريد حذف {{count}} طلبات؟",
+    "askDelete_many": "هل تريد حذف {{count}} طلبًا؟",
+    "askDelete_other": "هل تريد حذف {{count}} طلب؟",
+    "askDeleteHint": "يمكنك التراجع بعد الحذف مباشرة.",
+    "saved": "تم الحفظ",
+    "createdToast": "تم إنشاء طلب {{name}}",
+    "previous": "الطلب السابق",
+    "next": "الطلب التالي",
+    "sections": "أقسام الطلب",
+    "tabs": {
+      "now": "المطلوب",
+      "data": "البيانات",
+      "quotes": "عروض السعر",
+      "log": "السجل"
+    },
+    "progress": "التقدم",
+    "visit": "الزيارة",
+    "visitDone": "تمت الزيارة",
+    "visitMissed": "لم تتم الزيارة",
+    "setVisit": "تحديد زيارة",
+    "visitTime": "موعد الزيارة",
+    "whatNext": "ما الخطوة التالية؟",
+    "nextStep": {
+      "quote": "إعداد عرض سعر",
+      "again": "زيارة أخرى",
+      "cancel": "إلغاء الطلب"
+    },
+    "call": "الاتصال بالعميل",
+    "callHint": "سجّل النتيجة بعد المكالمة مباشرة.",
+    "reached": "رد العميل",
+    "noAnswer": "لم يرد",
+    "missedTimes_zero": "رد العميل",
+    "missedTimes_one": "لم يرد مرة واحدة",
+    "missedTimes_two": "لم يرد مرتين",
+    "missedTimes_few": "لم يرد {{count}} مرات",
+    "missedTimes_many": "لم يرد {{count}} مرة",
+    "missedTimes_other": "لم يرد {{count}} مرة",
+    "insight": "اقتراح",
+    "insightHot": "سأل مرتين عن موعد البدء. اعرض عليه زيارة خلال يومين.",
+    "insightCold": "ردوده قصيرة ومتباعدة. أرسل إليه عملين سابقين قبل طلب زيارة.",
+    "notes": "ملاحظاتي (خاصة بك)",
+    "notePlaceholder": "اكتب ما تريد تذكّره",
+    "saveNote": "حفظ الملاحظة",
+    "noteSaved": "تم حفظ الملاحظة",
+    "latest": "آخر ما حدث",
+    "comment": "إضافة تعليق",
+    "noteOptional": "ملاحظة (اختياري)",
+    "newQuote": "عرض سعر جديد",
+    "noQuotes": "لا توجد عروض سعر بعد.",
+    "items": "البنود",
+    "item": "البند",
+    "addItem": "بند",
+    "dropItem": "إزالة البند {{n}}",
+    "count": "العدد",
+    "price": "السعر",
+    "discount": "الخصم",
+    "attach": "مرفق (اختياري)",
+    "sum": "الإجمالي",
+    "toPay": "المطلوب دفعه",
+    "saveQuote": "حفظ العرض",
+    "quoteSaved": "تم حفظ العرض {{id}}",
+    "approve": "وافق العميل",
+    "close": "إغلاق الطلب",
+    "twin": "هذا الرقم مسجّل من قبل باسم {{name}}.",
+    "event": {
+      "created": "تم إنشاء الطلب",
+      "assigned": "تم تحديد المسؤول",
+      "called": "اتصال، وتم الرد",
+      "noAnswer": "اتصال دون رد",
+      "visitSet": "تم تحديد زيارة",
+      "visitDone": "تمت الزيارة",
+      "visitMissed": "لم تتم الزيارة",
+      "quoted": "أُرسل عرض سعر",
+      "approved": "وافق العميل",
+      "edited": "تم تعديل البيانات",
+      "comment": "تعليق",
+      "closed": "اكتمل",
+      "cancelled": "أُلغي"
+    },
+    "wrong": {
+      "name": "اكتب الاسم.",
+      "phone": "اكتب رقم الهاتف كاملًا.",
+      "services": "اختر خدمة واحدة على الأقل.",
+      "deposit": "المقدم أكبر من الميزانية.",
+      "discount": "من 0 إلى 50.",
+      "past": "اختر موعدًا لم يمر بعد."
+    },
+    "arrived_zero": "لم يصلك شيء",
+    "arrived_one": "وصلك طلب: {{name}}",
+    "arrived_two": "وصلك طلبان",
+    "arrived_few": "وصلتك {{count}} طلبات",
+    "arrived_many": "وصلك {{count}} طلبًا",
+    "arrived_other": "وصلك {{count}} طلب",
+    "data": {
+      "what": "العملاء وما يحتاجون إليه ومرحلة كل طلب",
+      "quotes": "عروض السعر",
+      "quoteCount": "عدد عروض السعر",
+      "quoteTotal": "آخر عرض سعر",
+      "again": "تحديثه",
+      "pool": "دون مسؤول",
+      "poolHint": "يحدده أحد لاحقًا",
+      "turn": "توزيع بالدور",
+      "turnHint": "طلب لكل فني بالترتيب",
+      "badBudget": "الميزانية ليست رقمًا",
+      "brokenPhone": "رقم الهاتف ناقص أو غيّر Excel شكله. اجعل العمود Text واحفظ الملف من جديد"
+    }
+  }
+}

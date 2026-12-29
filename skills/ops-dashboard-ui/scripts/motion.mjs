@@ -76,22 +76,25 @@ await check('columns swap', async () => {
 await check('columns hide keeps the height', async () => {
   const watch = page.evaluate(() => new Promise((done) => {
     const box = document.querySelector('main [data-table-wrapper]');
-    const seen = new Set();
+    const heights = [];
+    const bars = [];
     const start = performance.now();
     const step = () => {
-      seen.add(box.clientHeight);
+      if (heights.at(-1) !== box.offsetHeight) heights.push(box.offsetHeight);
+      const bar = box.offsetHeight - box.clientHeight > 4;
+      if (bars.at(-1) !== bar) bars.push(bar);
       if (performance.now() - start < 600) requestAnimationFrame(step);
-      else done([...seen]);
+      else done({ heights, bars });
     };
     step();
   }));
   await page.locator('[data-column] input').nth(1).click();
-  const heights = await watch;
+  const { heights, bars } = await watch;
   await page.locator('[data-column] input').nth(1).click();
   await page.waitForTimeout(450);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
-  return [expect(heights.length === 1, `heights ${heights.join(' ')}`)];
+  return [expect(heights.length === 1, `heights ${heights.join(' ')}`), expect(bars.length < 3, 'the scroll bar flickers')];
 });
 await check('table turn', async () => {
   const c = await css(page, 'tbody.turn-body', ['transitionDuration', 'transitionProperty']);

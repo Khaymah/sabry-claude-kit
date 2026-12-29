@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+- **`ops-dashboard-ui` makes the complete example with one command.** `scripts/create.mjs <folder> --all` writes a running dashboard with every page, side sheet, filter and setting of the reference, in Arabic and English, with sample data from a neutral trade. Name modules instead of `--all` to get only those; `add-module.mjs` adds one to a project later and refuses to write over anything.
+- **Ten modules**, each a folder that works without the others: a work list with ten filters at once and every shape of side sheet; calendar with a reminder bell; performance; org chart with card drag and a tree on phones; sign-in, invitation, two steps, devices, roles and allowed networks; import and export with templates, schedules and a review step; rules with versions and agreement; trash; live presence with edit locks; help and what's new. `references/modules.md` says what each needs from a server and which checks only a server can make.
+- **The kit gained what they stand on:** sheets opened from anywhere with a trail of layers and full screen, a people directory, permissions that hide pages and actions, menu counters, trash with undo, `StatusChips` with a second level on the same row, `MultiChips`, `FilePick`, `Countdown`, wizard steps, `TopPanel`. Module sheets load while the browser is idle, so the first one opens at once.
+- `handoff.mjs` lists module pages, sheet titles and the data functions of each file. `motion.mjs` no longer fails on a wide table whose scroll bar goes away with a hidden column, and catches one that flickers. Motions M15, M19 and M21 are in.
+- `app.user` and `app.userRole` left the kit's texts: the signed-in person comes from `src/app/directory.ts`.
+
 ## 0.7.0 — 2026-12-29
 
 - **`ops-dashboard-ui` builds the finished look, not a starting point.** The kit now carries everything a real project added on top of it: a menu that folds to 64px of icons, a top bar, `SmartTable` (search, sort, grouping, column order and hiding with motion, Excel, bulk actions, saved per user, data in the browser or from a server), cards instead of tables on phones, personal settings with 11 accents and a live preview, the circular dark/light change, page crossfade, `StatusHelp`, counting numbers and bars. It ships with its own palette (graphite and gold) instead of empty slots; a brand colour changes the accent only.

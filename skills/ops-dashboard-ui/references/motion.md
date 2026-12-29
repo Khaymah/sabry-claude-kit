@@ -28,17 +28,20 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 | M12 | sheet width | the width setting | 380ms ◆ | `.sheet-panel` |
 | M13 | tabs | another tab | from 0.35 opacity, 200ms | `.tab-enter` with a `key` |
 | M14 | popovers and menus | opening, closing | scale 0.96 and -4px with opacity, 160ms, from the trigger | `.popup` |
+| M15 | org card drag | pressing a card (touch: hold 320ms) | lift 160ms, the empty slot opens 180ms, the dropped card and its neighbours settle 280ms, a refused drop returns 220ms ◆ height of the slot | `modules/org/useCardDrag.ts` |
 | M16 | counting numbers | a tile appears or changes | old value to new in 700ms, cubic ease-out | `CountUp` |
 | M17 | bars | a bar appears or changes | grows 700ms with 45ms between bars; width change 420ms ◆ | `Bars`, `.bar-fill` |
 | M18 | notice above a list | bulk bar, new item | -6px with opacity, 220ms | `.notice-enter` |
+| M19 | expanding answers | pressing a question | grid row 0fr ↔ 1fr, 240ms ◆ | `.faq-answer` in `modules/help` |
 | M20 | live dot | while live | opacity 0.35, 1.6s loop | `.live-dot` |
+| M21 | presence and edit lock | someone is with you, someone edits | `animate-ping` on the dot, `animate-pulse` on the pencil | `modules/live` |
 | M22 | refresh | pressed | one turn, 500ms | `TopBar` |
 | M23 | settings preview | a setting changes | 300ms | `SettingsPreview` |
 | M24 | loading | first load, refetch | skeleton shimmer 1.4s; refetch: 2px line 1.1s, content at 0.55, data stays | `.skeleton`, `.refetch-bar` |
 | M25 | buttons and items | hover, press | colour only, 150ms; a pressed button moves 1px | `transition-colors` |
 | M26 | tooltip | 120ms on the element | no motion | `GlobalTooltip` |
 
-Reserved for parts not in the kit yet: M15 org card drag (lift 160ms, slot 180ms, drop 280ms, return 220ms), M19 expanding answers (grid rows 240ms ◆), M21 presence and edit lock (`animate-ping`, `animate-pulse`).
+M15, M19 and M21 come with their modules (`org`, `help`, `live`); a project without the module does not have the motion.
 
 ## Traps already paid for
 

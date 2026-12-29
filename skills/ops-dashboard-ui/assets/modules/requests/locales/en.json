@@ -1,0 +1,244 @@
+{
+  "requests": {
+    "title": "Requests",
+    "create": "New request",
+    "edit": "Edit request",
+    "open": "Open",
+    "all": "All",
+    "comma": ", ",
+    "filter": "Filter",
+    "empty": "No requests match these filters.",
+    "customer": "Customer",
+    "owner": "Owner",
+    "team": "Team",
+    "teamOf": "Team of {{name}}",
+    "due": "Next contact",
+    "last": "Last contact",
+    "created": "Created",
+    "budget": "Budget",
+    "deposit": "Deposit",
+    "needs": "What they need",
+    "source": "Source",
+    "sources": {
+      "all": "All requests",
+      "online": "Online",
+      "direct": "Direct"
+    },
+    "channelTitle": "Channel",
+    "channel": {
+      "website": "Website",
+      "app": "App",
+      "phone": "Phone",
+      "email": "Email",
+      "social": "Social media",
+      "walkin": "Walk-in"
+    },
+    "priorityTitle": "Priority",
+    "priority": {
+      "high": "High",
+      "normal": "Normal",
+      "low": "Low"
+    },
+    "cityTitle": "City",
+    "city": {
+      "cairo": "Cairo",
+      "giza": "Giza",
+      "alexandria": "Alexandria",
+      "mansoura": "Mansoura",
+      "tanta": "Tanta",
+      "aswan": "Aswan"
+    },
+    "serviceTitle": "Service",
+    "service": {
+      "cooling": "Air conditioning",
+      "electricity": "Electricity",
+      "plumbing": "Plumbing",
+      "painting": "Painting",
+      "carpentry": "Carpentry",
+      "cleaning": "Cleaning"
+    },
+    "stageTitle": "Stage",
+    "stage": {
+      "new": "New",
+      "contacted": "Contacted",
+      "visit": "Visit",
+      "quoted": "Quoted",
+      "approved": "Approved",
+      "closed": "Closed",
+      "cancelled": "Cancelled"
+    },
+    "stageHelp": {
+      "new": {
+        "meaning": "Arrived and nobody has called yet.",
+        "next": "Assign it, then call."
+      },
+      "contacted": {
+        "meaning": "The customer was called.",
+        "next": "Set a visit or send a quote."
+      },
+      "visit": {
+        "meaning": "A visit is on the calendar.",
+        "next": "Record what happened after it."
+      },
+      "quoted": {
+        "meaning": "The customer has the price.",
+        "next": "Follow up until they decide."
+      },
+      "approved": {
+        "meaning": "The customer agreed.",
+        "next": "Finish the work, then close it."
+      },
+      "closed": {
+        "meaning": "The work is finished.",
+        "next": "Nothing more to do."
+      },
+      "cancelled": {
+        "meaning": "The customer no longer wants it.",
+        "next": "Nothing more to do."
+      }
+    },
+    "tierTitle": "Interest",
+    "tier": {
+      "strong": "Strong",
+      "good": "Good",
+      "medium": "Medium",
+      "weak": "Weak"
+    },
+    "tierHelp": {
+      "strong": {
+        "meaning": "80% or more: answers fast and asks about details.",
+        "next": "Send the quote today."
+      },
+      "good": {
+        "meaning": "55% to 79%: interested, still comparing.",
+        "next": "Offer a visit."
+      },
+      "medium": {
+        "meaning": "30% to 54%: answers now and then.",
+        "next": "Call once more this week."
+      },
+      "weak": {
+        "meaning": "Under 30%: hardly answers.",
+        "next": "Leave it for the monthly call."
+      }
+    },
+    "when": {
+      "late": "Late",
+      "today": "Today",
+      "tomorrow": "Tomorrow",
+      "week": "This week",
+      "later": "Later",
+      "none": "No date"
+    },
+    "within_one": "Within a day",
+    "within_other": "Within {{count}} days",
+    "assign": "Assign",
+    "assignHint_one": "One request",
+    "assignHint_other": "{{count}} requests",
+    "assigned_one": "The request went to {{name}}",
+    "assigned_other": "{{count}} requests went to {{name}}",
+    "findPerson": "Name or department",
+    "nobody": "Nobody matches.",
+    "load_one": "{{count}} open",
+    "load_other": "{{count}} open",
+    "deleted_one": "Request deleted",
+    "deleted_other": "{{count}} requests deleted",
+    "askDelete_one": "Delete this request?",
+    "askDelete_other": "Delete {{count}} requests?",
+    "askDeleteHint": "You can undo it right after.",
+    "saved": "Saved",
+    "createdToast": "Request for {{name}} created",
+    "previous": "Previous request",
+    "next": "Next request",
+    "sections": "Request sections",
+    "tabs": {
+      "now": "To do",
+      "data": "Details",
+      "quotes": "Quotes",
+      "log": "Log"
+    },
+    "progress": "Progress",
+    "visit": "Visit",
+    "visitDone": "Visit done",
+    "visitMissed": "Visit missed",
+    "setVisit": "Set a visit",
+    "visitTime": "Visit time",
+    "whatNext": "What next?",
+    "nextStep": {
+      "quote": "Prepare a quote",
+      "again": "Another visit",
+      "cancel": "Cancel the request"
+    },
+    "call": "Call the customer",
+    "callHint": "Record the result right after the call.",
+    "reached": "They answered",
+    "noAnswer": "No answer",
+    "missedTimes_one": "No answer once",
+    "missedTimes_other": "No answer {{count}} times",
+    "insight": "Suggestion",
+    "insightHot": "They asked twice about the start date. Offer a visit within two days.",
+    "insightCold": "Replies are short and far apart. Send two past jobs before asking for a visit.",
+    "notes": "My notes (only you see them)",
+    "notePlaceholder": "Anything you want to remember",
+    "saveNote": "Save note",
+    "noteSaved": "Note saved",
+    "latest": "Latest",
+    "comment": "Add comment",
+    "noteOptional": "Note (optional)",
+    "newQuote": "New quote",
+    "noQuotes": "No quotes yet.",
+    "items": "Items",
+    "item": "Item",
+    "addItem": "Item",
+    "dropItem": "Remove item {{n}}",
+    "count": "Count",
+    "price": "Price",
+    "discount": "Discount",
+    "attach": "Attachment (optional)",
+    "sum": "Total",
+    "toPay": "To pay",
+    "saveQuote": "Save quote",
+    "quoteSaved": "Quote {{id}} saved",
+    "approve": "Customer approved",
+    "close": "Close request",
+    "twin": "This number is already registered for {{name}}.",
+    "event": {
+      "created": "Request created",
+      "assigned": "Assigned",
+      "called": "Called, answered",
+      "noAnswer": "Called, no answer",
+      "visitSet": "Visit set",
+      "visitDone": "Visit done",
+      "visitMissed": "Visit missed",
+      "quoted": "Quote sent",
+      "approved": "Customer approved",
+      "edited": "Details edited",
+      "comment": "Comment",
+      "closed": "Closed",
+      "cancelled": "Cancelled"
+    },
+    "wrong": {
+      "name": "Write the name.",
+      "phone": "Write a full phone number.",
+      "services": "Choose one service at least.",
+      "deposit": "The deposit is more than the budget.",
+      "discount": "From 0 to 50.",
+      "past": "Choose a time that has not passed."
+    },
+    "arrived_one": "A request reached you: {{name}}",
+    "arrived_other": "{{count}} requests reached you",
+    "data": {
+      "what": "Customers, what they need and where each request stands",
+      "quotes": "Quotes",
+      "quoteCount": "Number of quotes",
+      "quoteTotal": "Last quote",
+      "again": "Update it",
+      "pool": "Nobody yet",
+      "poolHint": "Someone assigns them later",
+      "turn": "One each, in turn",
+      "turnHint": "Spread over the technicians",
+      "badBudget": "The budget is not a number",
+      "brokenPhone": "The phone is missing or Excel changed its shape. Make the column Text and save again"
+    }
+  }
+}
