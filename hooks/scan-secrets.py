@@ -46,15 +46,17 @@ RULES = [
     ("SendGrid key", re.compile(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b")),
     ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
-    ("Password in URL", re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:([^/\s:@'\"]{6,})@[^\s'\"]+")),
 ]
 
-ASSIGNMENT = re.compile(
-    r"(?i)\b([\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|"
-    r"token|private[_-]?key|client[_-]?secret)[\w.-]*)\s*[:=]\s*['\"]([^'\"\s]{12,})['\"]")
+URL_PASSWORD = re.compile(r"://[^/\s:@'\"]+:([^/\s:@'\"]{6,})@[^\s'\"]+")
+URL_SCHEME = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
+ASSIGNED = re.compile(r"[:=]\s*['\"]([^'\"\s]{12,})['\"]")
+SECRET_NAME = re.compile(
+    r"(?i)password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|"
+    r"token|private[_-]?key|client[_-]?secret")
 
 PLACEHOLDER = re.compile(
-    r"(?i)(x{4,}|\*{3,}|<[^>]*>|\$\{|\{\{|process\.env|os\.environ|getenv|example|sample|"
+    r"(?i)(x{4,}|\*{3,}|\$\{|\{\{|process\.env|os\.environ|getenv|example|sample|"
     r"dummy|placeholder|changeme|change_me|your[_-]|redacted|test|fake|secret_here|"
     r"password123|^\.+$|^\$[A-Za-z_][A-Za-z0-9_]*$)")
 
@@ -94,6 +96,53 @@ def load_allowlist(root):
     return pats
 
 
+def is_word(char):
+    return char == "_" or char.isalnum()
+
+
+def is_placeholder(value):
+    opened = value.find("<")
+    return (opened >= 0 and value.find(">", opened) > 0) or bool(PLACEHOLDER.search(value))
+
+
+def url_password(line):
+    """The password the first URL in the line carries between its user name and its host, or None.
+    The scheme is read backwards from each "://", so the cost stays in step with the line's length."""
+    at = 0
+    while True:
+        m = URL_PASSWORD.search(line, at)
+        if not m:
+            return None
+        start = m.start()
+        while start > 0 and line[start - 1] in URL_SCHEME:
+            start -= 1
+        for place in range(start, m.start()):
+            if "a" <= line[place] <= "z" and (place == 0 or not is_word(line[place - 1])):
+                return m.group(1)
+        at = m.start() + 1
+
+
+def assignment(line):
+    """(name, value) of the first quoted value of 12 characters or more given to a name that reads like
+    a secret, or None. The name is read backwards from the value, for the same reason."""
+    at = 0
+    while True:
+        m = ASSIGNED.search(line, at)
+        if not m:
+            return None
+        end = m.start()
+        while end > 0 and line[end - 1].isspace():
+            end -= 1
+        start = end
+        while start > 0 and (is_word(line[start - 1]) or line[start - 1] in ".-"):
+            start -= 1
+        while start < end and not is_word(line[start]):
+            start += 1
+        if SECRET_NAME.search(line, start, end):
+            return line[start:end], m.group(1)
+        at = m.start() + 1
+
+
 def scan_line(line):
     if any(tag in line for tag in ALLOW_INLINE):
         return []
@@ -101,16 +150,14 @@ def scan_line(line):
     for name, rx in RULES:
         m = rx.search(line)
         if m:
-            value = m.group(1) if m.groups() and m.group(1) else m.group(0)
-            if name == "Password in URL" and PLACEHOLDER.search(value):
-                continue
-            hits.append((name, value))
+            hits.append((name, m.group(1) if m.groups() and m.group(1) else m.group(0)))
+    password = url_password(line)
+    if password and not is_placeholder(password):
+        hits.append(("Password in URL", password))
     if not hits:
-        m = ASSIGNMENT.search(line)
-        if m:
-            value = m.group(2)
-            if not PLACEHOLDER.search(value) and entropy(value) >= 3.0:
-                hits.append((f"Hard-coded {m.group(1)}", value))
+        found = assignment(line)
+        if found and not is_placeholder(found[1]) and entropy(found[1]) >= 3.0:
+            hits.append((f"Hard-coded {found[0][-60:]}", found[1]))
     return hits
 
 

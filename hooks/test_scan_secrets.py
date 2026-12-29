@@ -1,11 +1,13 @@
 """Behavioural tests for scan-secrets.py. Secrets are assembled at runtime so this file
 never contains one and never trips the scanner it tests."""
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.path.join(HERE, "scan-secrets.py")
@@ -139,6 +141,34 @@ def main():
 
         rc, out, _ = run(stdin="not json")
         check("malformed payload → silent", rc == 0 and out == "", out)
+
+        print("long lines and names read backwards")
+        spec = importlib.util.spec_from_file_location("scan_secrets", HOOK)
+        scan = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scan)
+        value, q = "Kq83jdLw0pZr7Xv2", '"'
+        named = lambda line: [name for name, _ in scan.scan_line(line)]
+        for unit in ("-x", ".a-b", "://", "=" + q, "a:b@", "<", "eyJ.", "-----BEGIN A "):
+            line = "x" + unit * (120000 // len(unit))
+            started = time.time()
+            hits = scan.scan_line(line)
+            check(f"120 KB of {unit!r} is read in under a second", time.time() - started < 1.0 and hits == [], hits)
+        started = time.time()
+        hits = named("to" + "ken = " + q + "<" * 120000 + q)
+        check("a long value of < alone is read in under a second", time.time() - started < 1.0 and hits == [], hits)
+        deep = "x-" * 40000 + "pass" + "word = " + q + value + q + " -y" * 40000
+        found = named(deep)
+        check("a key deep in a long line is found, under a short name", len(found) == 1 and found[0].endswith("pass" + "word") and len(found[0]) <= 71, found)
+        check("the name is what git shows before the value", named("--api-" + "key=" + q + value + q) == ["Hard-coded api-" + "key"])
+        check("a dotted name is kept whole", named("..db.sec" + "ret : " + q + value + q) == ["Hard-coded db.sec" + "ret"])
+        check("a name inside an earlier value is found", named("x=" + q + "aaaaaaaaaaaa.pass" + "word=" + q + value + q) != [])
+        check("a second assignment is read when the first has no such name", named("note = " + q + "abcdefghijklmnop" + q + " tok" + "en=" + q + value + q) != [])
+        check("a placeholder first stops the line, as before", named("tok" + "en = " + q + "<your-value-here>" + q + " sec" + "ret=" + q + value + q) == [])
+        url = "u:" + value + "@db.internal/app"
+        check("a scheme after a plus is read", named("git+https://" + url) == ["Password in URL"])
+        check("a scheme glued to a word is not one", named("Xhttp://" + url) == [] and named("_http://" + url) == [])
+        check("no scheme, no hit", named("://" + url) == [])
+        check("the second URL is read when the first has no password", named("see https://a.example/x and ftp://" + url) == ["Password in URL"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

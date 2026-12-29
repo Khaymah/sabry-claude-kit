@@ -876,26 +876,57 @@ class Visibility(Concurrency):
         self.assertEqual(self.rows()[name]["Status"], "Modified")
         self.assertEqual(self.tree(name), "42")
 
-    def test_a_long_awkward_line_costs_a_bounded_time_and_is_held_once(self):
+    def test_a_file_that_is_slow_to_read_costs_a_bounded_time_and_is_held_once(self):
         self.plain()
         self.pushed_repo()
-        self.write("min.js", "x" + "-x" * 30000 + "\n")
+        self.write("slow.js", "".join(f"line {n}\n" for n in range(400)))
         self.write("ok.txt", "fine\n")
+        real = relay.scanner()
+
+        class Slow:
+            ALLOW_INLINE = real.ALLOW_INLINE
+
+            @staticmethod
+            def scan_line(line):
+                if line.startswith("line "):
+                    time.sleep(0.02)
+                return real.scan_line(line)
+
         started = time.time()
-        with mock.patch.object(relay, "SCAN_DEFAULT_SECONDS", 0.6), mock.patch.object(relay, "SCAN_SLOW_SECONDS", 0.3):
+        with mock.patch.object(relay, "scanner", return_value=Slow), mock.patch.object(relay, "SCAN_DEFAULT_SECONDS", 0.6), \
+                mock.patch.object(relay, "SCAN_SLOW_SECONDS", 0.3), mock.patch.object(relay, "PATCH_SECONDS", 0.3):
             self.stop()
         self.assertLess(time.time() - started, 5.0)
-        self.assertEqual(self.rows()["min.js"].get("Excluded"), "Unscanned")
-        self.assertNotIn("min.js", self.tree())
+        self.assertEqual(self.rows()["slow.js"].get("Excluded"), "Unscanned")
+        self.assertNotIn("slow.js", self.tree())
         cached = relay.sm.read_json(relay.side_file(self.key, "scanned.json"), {})["blobs"]
         self.assertIn("large", cached.values())
         self.write("ok.txt", "fine\nmore\n")
         started = time.time()
         self.stop()
         self.assertLess(time.time() - started, 2.0)
-        self.assertEqual(self.rows()["min.js"].get("Excluded"), "Unscanned")
+        self.assertEqual(self.rows()["slow.js"].get("Excluded"), "Unscanned")
         self.assertNotIn("Excluded", self.rows()["ok.txt"])
         self.assertIn("ok.txt", self.tree())
+
+    def test_a_long_awkward_line_is_read_quickly_and_whole(self):
+        scan = relay.scanner()
+        for unit in ("-x", ".a-b", "://", '="', "a:b@", "<"):
+            line = ("x" + unit * (120000 // len(unit))).encode()
+            started = time.time()
+            self.assertEqual(relay.line_hit(scan, line), "", unit)
+            self.assertLess(time.time() - started, 2.0, unit)
+        token = "eyJ" + "a1B2" * 20 + ".eyJ" + "c3D4" * 300 + "." + "e5F6" * 20
+        self.assertTrue(relay.line_hit(scan, f"const t = '{token}'".encode()).startswith("secret:"))
+        name, value = "api_" + "token", "abcdefghijklmnopqrstuvwxyz0123456789" * 40
+        self.assertTrue(relay.line_hit(scan, (name + ' = "' + value + '"').encode()).startswith("secret:"))
+        self.plain()
+        self.pushed_repo()
+        self.write("long.ts", name + ' = "' + value + '"\n')
+        self.write("jwt.ts", f"const t = '{token}'\n")
+        self.stop()
+        self.assertEqual(self.rows()["long.ts"].get("Excluded"), "Secret")
+        self.assertEqual(self.rows()["jwt.ts"].get("Excluded"), "Secret")
 
     def test_a_long_line_is_read_in_pieces_and_a_key_deep_in_it_is_still_found(self):
         scan = relay.scanner()
@@ -903,7 +934,7 @@ class Visibility(Concurrency):
         started = time.time()
         self.assertEqual(relay.line_hit(scan, plain), "")
         self.assertLess(time.time() - started, 3.0)
-        for at in (0, 499, 500, 777, 30000, len(plain)):
+        for at in (0, 499, 500, 777, 30000, relay.LINE_STEP - 20, relay.LINE_STEP + 5, relay.LINE_CHARS - 20, relay.LINE_CHARS + 5, len(plain)):
             self.assertTrue(relay.line_hit(scan, plain[:at] + self.leak().strip().encode() + plain[at:]).startswith("secret:"), at)
         self.assertIsNone(relay.line_hit(scan, plain, time.time() - 1))
         self.assertIsNone(relay.blob_hit(scan, plain + b"\n", [], time.time() - 1))
@@ -1168,6 +1199,140 @@ class Visibility(Concurrency):
         self.assertEqual(self.lists()[-1]["PatchSha256"], first)
         self.assertEqual([item["seq"] for item in self.patches()], [1, 2])
 
+    def test_a_committed_file_that_its_name_keeps_out_gets_no_diff(self):
+        self.plain()
+        self.pushed_repo()
+        self.write(".relayignore", "private/\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "ignore")
+        self.push()
+        self.write(".env", "ADMIN=Summer2026\n")
+        self.write("private/notes.txt", "internal\n")
+        self.write("a.txt", "a\nb\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "local")
+        self.stop()
+        rows = self.rows()
+        self.assertEqual(self.state()["snapshot_note"], "")
+        self.assertNotIn("PatchStart", rows[".env"])
+        self.assertNotIn("PatchStart", rows["private/notes.txt"])
+        self.assertIn("\n+b\n", self.part("a.txt"))
+        self.assertNotIn(b"Summer2026", self.patch())
+        self.assertNotIn(b"internal", self.patch())
+
+    def pem(self, lines):
+        mark = "RSA PRIVATE" + " KEY-----\n"
+        return "-----BEGIN " + mark + "".join(line + "\n" for line in lines) + "-----END " + mark
+
+    def test_a_new_line_inside_an_old_private_key_holds_the_file_and_a_key_file_gets_no_diff(self):
+        self.plain()
+        self.pushed_repo()
+        lines = ["".join(chr(65 + (n * 7 + k) % 26) for k in range(64)) for n in range(6)]
+        mention = "A key starts with -----BEGIN " + "PRIVATE" + " KEY----- and goes on\nnext line\n"
+        self.write("k.ts", "const head = 1\n" + self.pem(lines) + "const tail = 1\n")
+        self.write("fixed.ts", "const head = 1\n" + self.pem(lines) + "const tail = 1\n")
+        self.write("doc.md", mention)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "keys")
+        self.push()
+        turned = lines[:3] + [lines[3][::-1]] + lines[4:]
+        self.write("k.ts", "const head = 1\n" + self.pem(turned) + "const tail = 1\n")
+        self.write("fixed.ts", "const head = 1\n" + self.pem(lines) + "const tail = 2\n")
+        self.write("doc.md", mention + "one more line\n")
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        rows = self.rows()
+        self.assertEqual(rows["k.ts"].get("Excluded"), "Secret")
+        self.assertNotIn(turned[3], self.tree("k.ts"))
+        for name in ("fixed.ts", "doc.md"):
+            self.assertNotIn("Excluded", rows[name], name)
+            self.assertNotIn("PatchStart", rows[name], name)
+        self.assertIn("const tail = 2", self.tree("fixed.ts"))
+        self.assertIn("one more line", self.tree("doc.md"))
+        self.assertIn("\n+b\n", self.part("a.txt"))
+        self.assertNotIn(b"PRIVATE", self.patch())
+
+    def test_a_change_of_type_on_a_path_git_quotes_keeps_the_other_diffs(self):
+        self.plain()
+        self.pushed_repo()
+        self.write('q"x.txt', "q\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "q")
+        self.push()
+        os.remove(os.path.join(self.repo, 'q"x.txt'))
+        os.symlink("a.txt", os.path.join(self.repo, 'q"x.txt'))
+        self.write("a.txt", "a\nb\n")
+        self.write("z.txt", "z\n")
+        self.stop()
+        self.assertNotIn("PatchStart", self.rows()['q"x.txt'])
+        self.assertIn("\n+b\n", self.part("a.txt"))
+        self.assertIn("\n+z\n", self.part("z.txt"))
+
+    def test_a_diff_cut_short_when_git_is_stopped_is_not_sent_as_whole(self):
+        self.plain()
+        base = self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.write("b.txt", "one\n" * 50)
+        self.stop()
+        tree, rows = self.state()["last_tree"], self.lists()[-1]["Files"]
+        self.assertEqual(sorted(relay.build_patch(self.key, self.repo, base, tree, rows, 4.0)[1]), ["a.txt", "b.txt"])
+        real_popen, real_parts = subprocess.Popen, relay.diff_parts
+
+        class Stopped:
+            returncode = -9
+
+            def __init__(self, proc):
+                self.proc, self.stdout = proc, proc.stdout
+
+            def poll(self):
+                return self.proc.poll()
+
+            def kill(self):
+                self.proc.kill()
+
+            def wait(self):
+                self.proc.wait()
+
+        def popen(args, **kwargs):
+            proc = real_popen(args, **kwargs)
+            return Stopped(proc) if "-p" in args else proc
+
+        def cut(stream):
+            parts = list(real_parts(stream))
+            yield parts[0]
+            yield parts[1][0][:70], True
+
+        with mock.patch.object(subprocess, "Popen", popen), mock.patch.object(relay, "diff_parts", cut):
+            blob, places = relay.build_patch(self.key, self.repo, base, tree, rows, 4.0)
+        self.assertEqual(sorted(places), ["a.txt"])
+        self.assertNotIn(b"b.txt", blob)
+
+    def test_state_from_before_the_list_knew_its_snapshot_still_names_it(self):
+        self.plain()
+        self.pushed_repo()
+        self.write("a.txt", "a\nb\n")
+        self.stop()
+        state = self.state()
+        for name in ("listed_snapshot", "kept_print"):
+            del state[name]
+        relay.save_state(self.key, state)
+        self.stop()
+        self.assertTrue(all(body["SnapshotSeq"] for body in self.lists()))
+
+    def test_a_server_with_no_room_for_the_diff_still_gets_the_list(self):
+        server = FakeServer(accepts=["Files", "Patch"], patch_status=507)
+        try:
+            self.plain(server.url)
+            self.pushed_repo()
+            self.write("a.txt", "a\nb\n")
+            self.stop()
+            result = relay.send_all(10.0, first=self.key)
+            self.assertIsNone(result["error"], result)
+            self.assertTrue(any(path.endswith("/files") for path in server.paths()))
+            self.assertEqual(self.items(self.key), [])
+        finally:
+            server.close()
+
     def test_a_held_snapshot_sends_no_diff(self):
         self.plain()
         self.pushed_repo()
@@ -1312,12 +1477,12 @@ class Visibility(Concurrency):
 
 
 class FakeServer:
-    def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False):
+    def __init__(self, redeem_status=200, upload_status=201, accepts=(), stale=(), refuse_new=False, patch_status=201):
         import http.server
         import threading
         owner = self
         self.redeem_status, self.upload_status = redeem_status, upload_status
-        self.accepts, self.stale, self.refuse_new = list(accepts), list(stale), refuse_new
+        self.accepts, self.stale, self.refuse_new, self.patch_status = list(accepts), list(stale), refuse_new, patch_status
         self.calls, self.sessions, self.files = [], [], {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1356,6 +1521,8 @@ class FakeServer:
                     if owner.stale:
                         return self.answer(200, {"Status": "Stale", "Seq": owner.stale.pop(0)})
                     return self.answer(200, {"Status": "Replaced", "Refused": 0})
+                if "/blobs/Patch/" in self.path and owner.patch_status != 201:
+                    return self.answer(owner.patch_status, {"Error": "quota_exceeded", "Message": "no room"})
                 return self.answer(201, {"Status": "Created"})
 
             do_POST = do_PUT = do_GET = handle_any

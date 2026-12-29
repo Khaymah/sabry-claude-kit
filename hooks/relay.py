@@ -83,8 +83,8 @@ SCAN_MAX_COMMITS = 200
 SCAN_CACHE = 20000
 SCAN_SLOW_SECONDS = 3.0
 SCAN_MARGIN = 4000
-LINE_CHARS = 1000
-LINE_STEP = 500
+LINE_CHARS = 64 * 1024
+LINE_STEP = 56 * 1024
 HELD_PATHS = 500
 SCAN_UNFINISHED = "skipped: still reading the unpushed commits; the next capture goes on"
 MANIFEST_FILES = 2000
@@ -132,6 +132,9 @@ SECRET_PATTERNS = [
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
 ]
 KNOWN_SHAPES = tuple(pattern for kind, pattern in SECRET_PATTERNS if kind != "private_key")
+KEY_MARK = b"PRIVATE KEY-----"
+KEY_BODY = re.compile(rb"[A-Za-z0-9+/=]{20,}\Z")
+KEY_HEADER = re.compile(rb"\s*(?:[A-Za-z][A-Za-z-]*: |\Z)")
 BEARER = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{20,})")
 URL_PASSWORD = re.compile(r"\b((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|https?|ftp)://"
                           r"[^:/\s\"'@\\]+:)([^@\s\"'\\]{3,})(@)")
@@ -508,17 +511,32 @@ def blob_hit(scan, new, olds, deadline=None):
     seen = set()
     for old in olds:
         seen.update(old.split(b"\n"))
+    inside = False
     for raw in new.split(b"\n"):
-        found = "" if raw in seen else line_hit(scan, raw, deadline)
-        if found != "":
-            return found
+        if raw not in seen:
+            if inside and key_body(raw):
+                return "secret:Private key"
+            found = line_hit(scan, raw, deadline)
+            if found != "":
+                return found
+        if KEY_MARK in raw:
+            inside = raw.rfind(b"-----BEGIN ") > raw.rfind(b"-----END ")
+        elif inside and not key_body(raw) and not KEY_HEADER.match(raw):
+            inside = False
     return ""
+
+
+def key_body(raw):
+    """True for a line that reads like the body of a PEM block: only its first line says what it is,
+    so a new body line under an old first line is a new key the scanner has no rule for."""
+    body = raw.strip(b" \t\r\"'+,")
+    return bool(KEY_BODY.match(body[:-2] if body.endswith(b"\\n") else body))
 
 
 def line_hit(scan, raw, deadline=None):
     """"secret:<rule>" when the line reads like a secret to the commit scanner or holds a known token
-    shape, "" when not, None when the time ran out. A long line is read in overlapping pieces: the
-    scanner's patterns slow down with the square of the length, and one piece costs a bounded time."""
+    shape, "" when not, None when the time ran out. The whole line is read, as in a commit; a line
+    over LINE_CHARS is read in pieces that overlap by 8 KB, so one call costs a bounded time."""
     line = raw.decode("utf-8", "replace")
     for tag in scan.ALLOW_INLINE:
         line = line.replace(tag, " ")
@@ -845,11 +863,49 @@ def patch_header(path):
     return None if QUOTED_PATH.search(raw) else b"diff --git a/" + raw + b" b/" + raw
 
 
-def build_patch(key, top, base, tree, rows, seconds):
+def key_files(top, entries, deadline):
+    """Which of these changes touch a file that carries a private key, before or after: True, False, or
+    absent when the time ran out. Such a file gets no readable diff, because a changed line of the
+    key's body has nothing in it that says what it is."""
+    shas_of = lambda entry: [sha for mode, sha in [(entry["mode"], entry["sha"])] + entry["old"] if mode in BLOB_MODES]
+    sizes = blob_sizes(top, sorted({sha for entry in entries for sha in shas_of(entry)}))
+    found, group, room = {}, [], SCAN_MAX_BYTES
+
+    def flush():
+        blobs = read_blobs(top, sorted({sha for entry in group for sha in shas_of(entry)}))
+        for entry in group:
+            found[pair_key(entry)] = any(KEY_MARK in blobs.get(sha, KEY_MARK) for sha in shas_of(entry))
+        group.clear()
+
+    for entry in entries:
+        need = [sizes.get(sha, SCAN_MAX_BYTES + 1) for sha in shas_of(entry)]
+        if any(size > SCAN_MAX_BYTES for size in need):
+            found[pair_key(entry)] = True
+            continue
+        if group and sum(need) > room:
+            if time.time() >= deadline:
+                return found
+            flush()
+            room = SCAN_MAX_BYTES
+        group.append(entry)
+        room -= sum(need)
+    if group and time.time() < deadline:
+        flush()
+    return found
+
+
+def build_patch(key, top, base, tree, rows, seconds, globs=()):
     """The readable diff of the listed files that were not kept out: git's own patch, one part a file, and
     where each part sits in it, as (bytes, {path: (start, end)}) or None. A part goes only when
-    patch_hit passes it; a binary file, a large one and a change of type get none."""
+    patch_hit passes it; a binary file, a large one, a change of type, a file whose name keeps it out
+    of a snapshot and a file that carries a private key get none."""
     wanted = {row["Path"] for row in rows if not row.get("Excluded") and row.get("Added") is not None}
+    if wanted and globs:
+        code, out, _ = git_bytes(["diff-tree", "-r", "--no-renames", "--name-only", "-z", base, tree, "--"]
+                                 + include_pathspecs(globs, []), top, timeout=30)
+        if code != 0:
+            return None
+        wanted -= {token.decode("utf-8", "surrogateescape") for token in out.split(b"\0") if token}
     scan = scanner()
     if not wanted or scan is None:
         return None
@@ -865,45 +921,61 @@ def build_patch(key, top, base, tree, rows, seconds):
     timer = threading.Timer(max(seconds, 0.05), proc.kill)
     timer.daemon = True
     timer.start()
-    kept, places, total, at, lost = [], {}, 0, 0, False
+    passed, fresh, room, at, lost, last, ended = [], {}, PATCH_BYTES, 0, False, None, False
     try:
         for part, whole in diff_parts(proc.stdout):
             line = part.split(b"\n", 1)[0]
-            if at and headers[at - 1] is not None and line == headers[at - 1]:
-                if entries[at - 1]["path"] in places:
-                    total = places.pop(entries[at - 1]["path"])[0]
-                    kept.pop()
+            if at and line == last:
+                if passed and passed[-1][0] is entries[at - 1]:
+                    room += len(passed.pop()[1])
+                fresh.pop(pair_key(entries[at - 1]), None)
                 continue
             if at >= len(entries) or headers[at] not in (None, line):
                 lost = True
                 break
-            entry, at = entries[at], at + 1
+            entry, at, last = entries[at], at + 1, line
             modes = [entry["mode"]] + [mode for mode, _ in entry["old"]]
-            if (entry["path"] not in wanted or not whole or total + len(part) > PATCH_BYTES
+            if (entry["path"] not in wanted or not whole or len(part) > room
                     or any(mode not in BLOB_MODES + ("000000",) for mode in modes)
                     or b"\nBinary files " in part or b"\nGIT binary patch" in part):
                 continue
             pair = pair_key(entry)
-            if pair not in cache:
+            if pair not in cache and pair not in fresh:
                 found = patch_hit(scan, part, deadline)
                 if found is None:
                     break
-                cache[pair] = found
-            if cache[pair]:
+                if found:
+                    cache[pair] = found
+                else:
+                    fresh[pair] = entry
+            if cache.get(pair):
                 continue
-            places[entry["path"]] = (total, total + len(part))
-            kept.append(part)
-            total += len(part)
+            passed.append((entry, part))
+            room -= len(part)
+        else:
+            ended = True
     finally:
         timer.cancel()
         if proc.poll() is None:
             proc.kill()
         proc.stdout.close()
         proc.wait()
+    if ended and proc.returncode != 0 and at:
+        if passed and passed[-1][0] is entries[at - 1]:
+            passed.pop()
+        fresh.pop(pair_key(entries[at - 1]), None)
+    for pair, keyed in key_files(top, list(fresh.values()), deadline).items():
+        cache[pair] = "held" if keyed else ""
     try:
         sm.write_private(side_file(key, "patches.json"), json.dumps(last_entries(cache, PATCH_CACHE)))
     except OSError:
         pass
+    kept, places, total = [], {}, 0
+    for entry, part in passed:
+        if cache.get(pair_key(entry)) == "":
+            places[entry["path"]] = (total, total + len(part))
+            kept.append(part)
+            total += len(part)
     if lost or (proc.returncode == 0 and at != len(entries)) or not kept:
         return None
     return b"".join(kept), places
@@ -1187,7 +1259,8 @@ def capture_snapshot(key, state, cwd, recips, event=None):
     by_name = [] if recips else named_changes(top, include_pathspecs(globs, []))
     kept = hashlib.sha256(json.dumps([sorted([entry["path"], why] for entry, why in held), sorted(by_name),
                                       sorted(skipped)]).encode("ascii")).hexdigest()
-    same = tree == state.get("last_tree") and head == state.get("last_head") and blocked == state.get("blocked")
+    same = (tree == state.get("last_tree") and head == state.get("last_head") and blocked == state.get("blocked")
+            and (bool(recips) or "listed_snapshot" in state))
     if same and (recips or kept == state.get("kept_print")):
         return 0
     state["blocked"], state["kept_print"] = blocked, kept
@@ -1209,7 +1282,7 @@ def capture_snapshot(key, state, cwd, recips, event=None):
         patch = None
         if not blocked and may_accept(key, "Patch"):
             try:
-                patch = build_patch(key, top, base or against, tree, listed["Files"], PATCH_SECONDS)
+                patch = build_patch(key, top, base or against, tree, listed["Files"], PATCH_SECONDS, globs)
             except (OSError, ValueError, subprocess.SubprocessError):
                 patch = None
         queue_files(key, state, dict(listed, Base=base), seq, patch)
@@ -1694,7 +1767,7 @@ def send_session(url, token, key, deadline):
                     drop(stem, f"HTTP 409 {error_of(raw)}")
                 progress = True
                 break
-            elif code in (400, 413):
+            elif code in (400, 413) or (code == 507 and item.get("kind") == "Patch"):
                 drop(stem, f"HTTP {code} {error_of(raw)}")
             elif code == 404:
                 try:
