@@ -96,7 +96,7 @@ Container (`.data-table-container`): `overflow-hidden border border-border round
 
 - `th`: `sticky top-0 z-10 bg-muted px-2.5 py-1.5 text-xs font-medium text-start whitespace-nowrap select-none`; sortable: `cursor-pointer hover:bg-accent`, `tabIndex 0`, Enter/Space sorts, `aria-sort`, two 8px chevrons stacked, the active one `opacity-100 text-primary-text`, other `opacity-40`.
 - `td`: `px-2.5 py-2 whitespace-nowrap text-start text-sm`.
-- Clickable row (all rows, or those `canClick` allows): `role="button" tabIndex 0`, Enter/Space opens, `focus-visible:ring-2 ring-inset ring-primary/50`; controls inside a cell carry `data-prevent-row-click`.
+- Clickable row (all rows, or those `canClick` allows): `tabIndex 0` on the row, which stays a table row for a screen reader (no `role="button"`), Enter/Space opens, `focus-visible:ring-2 ring-inset ring-primary/50`; controls inside a cell carry `data-prevent-row-click`.
 - Expanded row: full-width `td` `bg-muted/40 px-2.5 py-2`.
 - First column and row actions are pinned (`pin`): sticky, with a 1px line, z 5 in rows and 12 in the header. Group rows: `groupBefore`. `steady` keeps column widths and height while pages turn.
 - Cell idioms: name cell = 28px avatar + name (strong, medium) + `#id` 11px muted LTR + state chips below; phone cell = LTR phone + call/WhatsApp icon links (`size-6 rounded-md border border-input hover:text-primary-text`); two-line cell = main + 11px muted secondary; empty value = `—`.
