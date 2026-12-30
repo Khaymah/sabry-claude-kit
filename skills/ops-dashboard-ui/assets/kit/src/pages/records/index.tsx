@@ -11,13 +11,13 @@ import { ActiveFilters, DateRangeFilter, MoreFilters, SelectFilter, type ActiveF
 import { Avatar, KpiStrip, PhoneLinks, StatusBadge, StatusChips, StatusHelp, type StateSet } from '@/components/ops';
 import { BulkActionBar, ConfirmActionModal, ErrorAlert, RowActionsMenu, getErrorMessage } from '@/components/shared';
 import { SkeletonLine, SkeletonPill } from '@/components/skeleton';
-import { SmartTable, type GroupDef, type SmartColumn, type TableQuery } from '@/components/smart';
+import { RowFacts, SmartTable, type GroupDef, type SmartColumn, type TableQuery } from '@/components/smart';
 import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/formatDate';
 import { intlLocale } from '@/lib/intlLocale';
 import { useUrlFilters } from '@/lib/useUrlFilters';
 import { RecordDetailSheet, RecordFormSheet } from './RecordSheets';
-import { RECORD_OWNERS, RECORD_STATUSES, deleteRecords, listRecords, updateStatus, type ListQuery, type RecordGroup, type RecordRow, type RecordStatus } from './mockApi';
+import { RECORD_OWNERS, RECORD_STATUSES, deleteRecords, listRecords, recordsSnapshot, updateStatus, type ListQuery, type RecordGroup, type RecordRow, type RecordStatus } from './mockApi';
 import { STATUS_TONE } from './status';
 
 type StatusFilter = RecordStatus | 'all';
@@ -103,7 +103,7 @@ export default function RecordsPage() {
     { id: 'created', label: t('records.table.created'), value: (row) => row.createdAt, cell: (row) => <bdi>{formatDate(row.createdAt)}</bdi> },
   ];
   const groups: Array<GroupDef<RecordRow>> = [
-    { id: 'status', label: t('records.table.status'), of: (row) => ({ rank: RECORD_STATUSES.indexOf(row.status), label: t(`records.status.${row.status}`) }) },
+    { id: 'status', label: t('records.table.status'), of: (row) => ({ id: row.status, rank: RECORD_STATUSES.indexOf(row.status), label: t(`records.status.${row.status}`) }) },
     { id: 'owner', label: t('records.table.owner'), of: (row) => ({ rank: RECORD_OWNERS.indexOf(row.owner), label: row.owner }) },
   ];
   const states: StateSet = {
@@ -116,6 +116,7 @@ export default function RecordsPage() {
     from || to ? { key: 'range', label: `${from || '…'} – ${to || '…'}`, onRemove: () => setFilter({ from: '', to: '' }) } : null,
   ].filter((item): item is ActiveFilter => item !== null);
   const selectedIds = [...selected];
+  const amount = (value: number) => <bdi dir="ltr">{money.format(value)}</bdi>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
@@ -146,10 +147,25 @@ export default function RecordsPage() {
           pending: list.isPending,
           refetching: list.isPlaceholderData,
           onQuery: (next) => { setAsked(next); if (next.search !== asked?.search) setSelected(new Set()); },
-          groupTotals: list.data ? Object.fromEntries(Object.entries(list.data.groups).map(([key, count]) => [query.group === 'status' ? t(`records.status.${key}`) : key, count])) : undefined,
+          groupTotals: list.data?.groups,
+          totals: list.data ? { name: t('records.totals.records', { count: list.data.totals.records, formatted: format.format(list.data.totals.records) }), status: t('records.totals.blocked', { count: list.data.totals.blocked, formatted: format.format(list.data.totals.blocked) }), amount: amount(list.data.totals.amount) } : undefined,
+          groupSums: list.data ? Object.fromEntries(Object.entries(list.data.groupSums).map(([key, sum]) => [key, { amount: amount(sum.amount) }])) : undefined,
           exportRows: async () => (await listRecords({ ...query, page: 1, limit: list.data?.total ?? 0 })).rows,
         }}
         selection={{ selected, onChange: setSelected }}
+        expand={(row) => {
+          const others = recordsSnapshot().filter((item) => item.owner === row.owner && item.id !== row.id);
+          const last = others.reduce<RecordRow | null>((newest, item) => (newest && newest.createdAt >= item.createdAt ? newest : item), null);
+          return (
+            <RowFacts
+              items={[
+                { label: t('records.summary.others'), value: <bdi className="tabular-nums">{format.format(others.length)}</bdi> },
+                { label: t('records.summary.open'), value: amount(others.reduce((sum, item) => (item.status === 'done' ? sum : sum + item.amount), 0)) },
+                { label: t('records.summary.last'), value: last ? <bdi>{last.name}</bdi> : '—' },
+              ]}
+            />
+          );
+        }}
         lead={
           <StatusChips<StatusFilter>
             label={t('records.table.status')}

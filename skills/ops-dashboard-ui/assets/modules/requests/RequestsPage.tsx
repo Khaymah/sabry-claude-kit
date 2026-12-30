@@ -9,7 +9,7 @@ import { ActiveFilters, SelectFilter } from '@/components/filters';
 import { Avatar, Countdown, InlineSelect, PersonLink, PhoneLinks, StatusBadge, StatusChips, StatusHelp } from '@/components/ops';
 import { Field } from '@/components/page';
 import { BulkActionBar, ConfirmActionModal, RowActionsMenu } from '@/components/shared';
-import { SmartTable, type GroupDef, type SmartColumn } from '@/components/smart';
+import { RowFacts, SmartTable, type GroupDef, type SmartColumn } from '@/components/smart';
 import { Button } from '@/components/ui/button';
 import { usePhone } from '@/hooks/usePhone';
 import { ago, formatDate, formatNumber } from '@/lib/formatDate';
@@ -62,25 +62,25 @@ export default function RequestsPage() {
   const active = FILTER_KEYS.filter((key) => filters[key]).map((key) => ({ key, label: labelOf(key, filters[key]!), onRemove: () => patch({ [key]: '' }) }));
   const money = (value: number | null) => (value === null ? '—' : formatNumber(value));
   const columns: Array<SmartColumn<ServiceRequest>> = [
-    { id: 'name', label: t('requests.customer'), value: (r) => r.name, text: (r) => `${r.name} ${r.id}`, cell: (r) => <span className="flex items-center gap-1.5"><Avatar name={r.name} size="size-7" /><span className="flex min-w-0 flex-col"><span className="font-medium text-strong">{r.name}</span><bdi dir="ltr" className="self-start text-[11px] text-muted-foreground">#{r.id}</bdi></span></span> },
+    { id: 'name', label: t('requests.customer'), value: (r) => r.name, text: (r) => `${r.name} ${r.id}`, total: 'count', formatTotal: (n) => t('requests.total.all', { count: n, formatted: formatNumber(n) }), cell: (r) => <span className="flex items-center gap-1.5"><Avatar name={r.name} size="size-7" /><span className="flex min-w-0 flex-col"><span className="font-medium text-strong">{r.name}</span><bdi dir="ltr" className="self-start text-[11px] text-muted-foreground">#{r.id}</bdi></span></span> },
     { id: 'phone', label: t('people.phone'), value: (r) => r.phone, sortable: false, card: 'contact', cell: (r) => <PhoneLinks phone={r.phone} /> },
     { id: 'stage', label: t('requests.stageTitle'), value: (r) => STAGES.indexOf(r.stage), text: (r) => t(`requests.stage.${r.stage}`), out: (r) => t(`requests.stage.${r.stage}`), card: 'badge', cell: (r) => <StatusBadge tone={STAGE_TONE[r.stage]}>{t(`requests.stage.${r.stage}`)}</StatusBadge> },
-    { id: 'due', label: t('requests.due'), value: (r) => r.due, out: (r) => (r.due ? new Date(r.due) : null), cell: (r) => (r.due ? <Countdown to={r.due} /> : <span className="text-muted-foreground">—</span>) },
+    { id: 'due', label: t('requests.due'), total: (list) => { const late = list.filter((r) => r.due !== null && r.due < now).length; return t('requests.total.late', { count: late, formatted: formatNumber(late) }); }, value: (r) => r.due, out: (r) => (r.due ? new Date(r.due) : null), cell: (r) => (r.due ? <Countdown to={r.due} /> : <span className="text-muted-foreground">—</span>) },
     { id: 'owner', label: t('requests.owner'), value: (r) => (r.owner ? nameOf(r.owner) : ''), cell: (r) => <PersonLink id={r.owner} empty={t('people.unassigned')} /> },
     { id: 'priority', label: t('requests.priorityTitle'), value: (r) => PRIORITIES.indexOf(r.priority), text: (r) => t(`requests.priority.${r.priority}`), out: (r) => t(`requests.priority.${r.priority}`), cell: (r) => <InlineSelect label={t('requests.priorityTitle')} value={r.priority} options={PRIORITIES.map((value) => ({ value, label: t(`requests.priority.${value}`) }))} onChange={(value) => { patchRequest(r.id, { priority: value as Priority }); toast.success(t('requests.saved')); }} /> },
     { id: 'tier', label: t('requests.tierTitle'), value: (r) => r.score, cell: (r) => <StatusBadge tone={TIER_TONE[tierOf(r.score)]}><bdi>{r.score}%</bdi>&nbsp;{t(`requests.tier.${tierOf(r.score)}`)}</StatusBadge> },
     { id: 'services', label: t('requests.serviceTitle'), card: 'wide', value: (r) => r.services.map((x) => t(`requests.service.${x}`)).join(t('requests.comma')), cell: (r) => r.services.map((x) => t(`requests.service.${x}`)).join(t('requests.comma')) },
-    { id: 'budget', label: t('requests.budget'), value: (r) => r.budget, cell: (r) => <bdi className="tabular-nums">{money(r.budget)}</bdi> },
+    { id: 'budget', label: t('requests.budget'), total: 'sum', formatTotal: (n) => <bdi className="tabular-nums">{formatNumber(n)}</bdi>, value: (r) => r.budget, cell: (r) => <bdi className="tabular-nums">{money(r.budget)}</bdi> },
     { id: 'city', label: t('requests.cityTitle'), hidden: true, value: (r) => t(`requests.city.${r.city}`), cell: (r) => t(`requests.city.${r.city}`) },
     { id: 'channel', label: t('requests.channelTitle'), hidden: true, value: (r) => t(`requests.channel.${r.channel}`), cell: (r) => t(`requests.channel.${r.channel}`) },
     { id: 'last', label: t('requests.last'), hidden: true, value: (r) => r.last, out: (r) => (r.last ? new Date(r.last) : null), cell: (r) => (r.last ? ago(r.last, now) : '—') },
     { id: 'created', label: t('requests.created'), hidden: true, value: (r) => r.created, out: (r) => new Date(r.created), cell: (r) => <bdi>{formatDate(r.created)}</bdi> },
   ];
   const groups: Array<GroupDef<ServiceRequest>> = [
-    { id: 'when', label: t('requests.due'), sort: 'due', of: (r) => { const b = nextBucket(r.due, now); return { rank: b.rank, label: t(`requests.when.${b.id}`) }; } },
-    { id: 'stage', label: t('requests.stageTitle'), of: (r) => ({ rank: STAGES.indexOf(r.stage), label: t(`requests.stage.${r.stage}`) }) },
-    { id: 'tier', label: t('requests.tierTitle'), of: (r) => ({ rank: TIERS.indexOf(tierOf(r.score)), label: t(`requests.tier.${tierOf(r.score)}`) }) },
-    { id: 'owner', label: t('requests.owner'), of: (r) => ({ rank: r.owner ? 1 : 0, label: r.owner ? nameOf(r.owner) : t('people.unassigned') }) },
+    { id: 'when', label: t('requests.due'), sort: 'due', of: (r) => { const b = nextBucket(r.due, now); return { id: b.id, rank: b.rank, label: t(`requests.when.${b.id}`) }; } },
+    { id: 'stage', label: t('requests.stageTitle'), of: (r) => ({ id: r.stage, rank: STAGES.indexOf(r.stage), label: t(`requests.stage.${r.stage}`) }) },
+    { id: 'tier', label: t('requests.tierTitle'), of: (r) => ({ id: tierOf(r.score), rank: TIERS.indexOf(tierOf(r.score)), label: t(`requests.tier.${tierOf(r.score)}`) }) },
+    { id: 'owner', label: t('requests.owner'), of: (r) => ({ id: r.owner ?? 'none', rank: r.owner ? 1 : 0, label: r.owner ? nameOf(r.owner) : t('people.unassigned') }) },
   ];
   const timing = <SelectFilter label={t('requests.due')} value={time} onChange={(v) => patch({ time: v })} className={cn('max-md:h-11 max-md:max-w-none max-md:rounded-xl', time === 'late' && 'border-destructive text-danger-text')} options={[{ value: '', label: t('requests.due') }, ...TIMES.map((value) => ({ value, label: value === 'late' ? t('requests.when.late') : t('requests.within', { count: Number(value) }) }))]} />;
   const ids = [...selected];
@@ -110,6 +110,16 @@ export default function RequestsPage() {
         exportName={can('data.export') ? t('requests.title') : undefined}
         resetKey={[stage, group, sub, time, ...FILTER_KEYS.map((k) => filters[k])].join('|')}
         selection={{ selected, onChange: setSelected }}
+        expand={(r) => (
+          <RowFacts
+            items={[
+              { label: t('requests.deposit'), value: <bdi className="tabular-nums">{money(r.deposit)}</bdi> },
+              { label: t('requests.summary.missed'), value: <bdi className="tabular-nums">{formatNumber(r.missed)}</bdi> },
+              { label: t('requests.summary.quotes'), value: <bdi className="tabular-nums">{formatNumber(r.quotes.length)}</bdi> },
+              { label: t('requests.summary.note'), value: r.notes[0]?.text ?? '—' },
+            ]}
+          />
+        )}
         lead={<StatusChips<Stage | 'all'> label={t('requests.stageTitle')} value={stage} onChange={(v) => patch({ stage: v === 'all' ? '' : v })} chips={[{ value: 'all', label: t('requests.all'), count: base.length }, ...STAGES.map((x) => ({ value: x, label: t(`requests.stage.${x}`), count: base.filter((r) => r.stage === x).length }))]} />}
         help={<StatusHelp of={states} />}
         filters={<>{phone ? null : timing}<FilterPanel rows={all} filters={filters} count={active.length + (phone && time ? 1 : 0)} onChange={(next) => patch(next)} before={phone ? <Field label={t('requests.due')} className="col-span-2">{timing}</Field> : null} /></>}

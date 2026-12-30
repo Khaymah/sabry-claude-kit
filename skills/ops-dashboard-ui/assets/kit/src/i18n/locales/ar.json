@@ -20,6 +20,7 @@
     "undo": "تراجع"
   },
   "dataTable": {
+    "openHint": "اضغط Enter للفتح",
     "noData": "لا توجد بيانات.",
     "selectAll": "تحديد كل صفوف الصفحة",
     "selectRow": "تحديد الصف"
@@ -113,6 +114,25 @@
     "noAccessHint": "إن كنت تحتاج إليها، فاطلبها ممن يدير الأدوار."
   },
   "records": {
+    "summary": {
+      "others": "سجلات المسؤول الأخرى",
+      "open": "قيمة المسؤول المفتوحة الأخرى",
+      "last": "أحدث سجل آخر للمسؤول"
+    },
+    "totals": {
+      "records_zero": "لا توجد سجلات",
+      "records_one": "سجل واحد",
+      "records_two": "سجلان",
+      "records_few": "{{formatted}} سجلات",
+      "records_many": "{{formatted}} سجلًا",
+      "records_other": "{{formatted}} سجل",
+      "blocked_zero": "لا يوجد متوقف",
+      "blocked_one": "سجل متوقف",
+      "blocked_two": "سجلان متوقفان",
+      "blocked_few": "{{formatted}} سجلات متوقفة",
+      "blocked_many": "{{formatted}} سجلًا متوقفًا",
+      "blocked_other": "{{formatted}} سجل متوقف"
+    },
     "title": "السجلات",
     "create": "سجل جديد",
     "kpis": "قيم السجلات",
@@ -246,14 +266,25 @@
     }
   },
   "smart": {
+    "columnsHint": "اسحب لإعادة الترتيب، من هنا أو من رؤوس الأعمدة في الجدول. يُحفظ الترتيب لك وحدك",
+    "openGroups": "فتح المجموعات",
+    "foldGroups": "طي المجموعات",
+    "rowSummary": "ملخص {{name}}",
+    "findColumn": "ابحث عن عمود",
+    "noColumn": "لا يوجد عمود بهذا الاسم",
+    "pinStart": "تثبيت {{label}} في البداية",
+    "pinEnd": "تثبيت {{label}} في النهاية",
+    "showTotals": "صف الإجماليات",
+    "totals": "الإجماليات",
+    "foldAll": "طي كل المجموعات",
+    "openAll": "فتح كل المجموعات",
+    "details": "الملخص",
     "search": "بحث",
     "pick": "تحديد",
     "pickMany": "تحديد متعدد",
     "pickShown": "تحديد الظاهرين ({{total}})",
     "unpickShown": "إلغاء تحديد الظاهرين ({{total}})",
     "view": "طريقة العرض",
-    "viewBy": "العرض حسب",
-    "by": "حسب {{label}}",
     "groupBy": "التقسيم حسب",
     "noGroups": "بدون تقسيم",
     "sortBy": "الترتيب حسب",
@@ -263,7 +294,6 @@
     "cardsPerPage": "عدد البطاقات في الصفحة",
     "cardFields": "البيانات التي تظهر على البطاقة",
     "columns": "الأعمدة",
-    "columnsHint": "اسحب لترتيب الأعمدة. يُحفظ الترتيب لك وحدك",
     "move": "ترتيب {{label}}: اسحب، أو استخدم السهمين لأعلى ولأسفل",
     "restore": "استعادة الأصلي",
     "export": "تنزيل الجدول Excel"

@@ -33,6 +33,8 @@ export interface ListResult {
   counts: Record<RecordStatus | 'all', number>;
   stats: { openAmount: number; blockedAmount: number; oldestNewDays: number | null };
   groups: Record<string, number>;
+  totals: { records: number; amount: number; blocked: number };
+  groupSums: Record<string, { amount: number }>;
 }
 
 const STATUSES: RecordStatus[] = ['new', 'active', 'done', 'blocked'];
@@ -75,9 +77,16 @@ export async function listRecords(query: ListQuery): Promise<ListResult> {
   const place = (row: RecordRow) => (group === 'status' ? STATUSES.indexOf(row.status) : group === 'owner' ? OWNERS.indexOf(row.owner) : 0);
   const sorted = [...filtered].sort((a, b) => place(a) - place(b) || (a[query.sortKey] > b[query.sortKey] ? dir : a[query.sortKey] < b[query.sortKey] ? -dir : 0));
   const groups: Record<string, number> = {};
-  if (group) for (const row of filtered) groups[row[group]] = (groups[row[group]] ?? 0) + 1;
+  const groupSums: Record<string, { amount: number }> = {};
+  if (group) {
+    for (const row of filtered) {
+      groups[row[group]] = (groups[row[group]] ?? 0) + 1;
+      (groupSums[row[group]] ??= { amount: 0 }).amount += row.amount;
+    }
+  }
+  const totals = { records: filtered.length, amount: filtered.reduce((sum, row) => sum + row.amount, 0), blocked: filtered.filter((row) => row.status === 'blocked').length };
   const start = (query.page - 1) * query.limit;
-  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats, groups };
+  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats, groups, totals, groupSums };
 }
 
 export async function updateStatus(ids: string[], status: RecordStatus): Promise<{ ok: string[]; failed: string[] }> {

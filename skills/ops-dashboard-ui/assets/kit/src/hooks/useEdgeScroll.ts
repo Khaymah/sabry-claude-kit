@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 
-export function useEdgeScroll(ref: RefObject<HTMLElement | null>, enabled: boolean, watch: unknown = null) {
+export function useEdgeScroll(ref: RefObject<HTMLElement | null>, enabled: boolean, watch: unknown = null, wheel = true) {
   const [edges, setEdges] = useState({ left: false, right: false });
   const measure = useCallback(() => {
     const el = ref.current;
@@ -17,6 +17,7 @@ export function useEdgeScroll(ref: RefObject<HTMLElement | null>, enabled: boole
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
     const onWheel = (event: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
       event.preventDefault();
@@ -24,13 +25,13 @@ export function useEdgeScroll(ref: RefObject<HTMLElement | null>, enabled: boole
       el.scrollBy({ left: rtl ? -event.deltaY : event.deltaY });
     };
     el.addEventListener('scroll', measure, { passive: true });
-    el.addEventListener('wheel', onWheel, { passive: false });
+    if (wheel) el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       observer.disconnect();
       el.removeEventListener('scroll', measure);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [ref, enabled, measure, watch]);
+  }, [ref, enabled, measure, watch, wheel]);
   const nudge = useCallback(
     (direction: -1 | 1) => {
       const el = ref.current;

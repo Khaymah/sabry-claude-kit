@@ -48,6 +48,11 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `selection` | `{ selected: Set<string>, onChange, isSelectable? }`. |
 | `exportName` | Shows the Excel button. Leave it out when the user may not export. |
 | `remote` | Data from a server: `{ total, pending, refetching, onQuery, groupTotals?, exportRows? }`. `onQuery` receives `{ page, limit, search, sort, group }`; feed it to the query key with `placeholderData: keepPreviousData`. |
+| `columns[i].total`, `formatTotal` | `'sum'`, `'count'` or `(rows) => node` puts a totals row at the bottom (one card after the list on a phone), over every matching row. No column asks, no row. Group headings show the same totals, except counts. |
+| `expand` | `(row) => node`: an arrow opens a summary under the row, or inside the card. `RowFacts({ items: [{ label, value }] })` is the usual content. |
+| `remote.totals`, `remote.groupSums`, `remote.groupTotals` | `{ columnId: node }`; `groupSums` and `groupTotals` (the group sizes) are keyed by `of(row).id`, or by the label when a group has no `id`. A server list shows only these, never a sum of the page. |
+| `canOpen`, `lockGroup` | `canOpen(row)` false: the row or card opens nothing, so it is not a button and has no pointer (it may still expand). `lockGroup` fixes the grouping to `group` (day headings in a log): neither the panel nor the view sheet offers another; folding still works. `DataTable` calls the first `canClick`. |
+| `groups[i].of(row).id` | The group’s key: groups with one label and different ids stay apart, and a folded group stays folded in the other language. In the browser a folded group takes one place on the page; a server page is shown as it came. |
 | `resetKey` | A string of the outside filters; when it changes the table goes back to page 1. |
 | `loading`, `asGiven` | `loading` shows the skeleton for a list without `remote`; `asGiven` keeps the order the rows arrived in. |
 | `remote.cursor` | `{ hasNext, page? }` for a server that pages by cursor: previous/next only, no search box, no page size; `page` sets the page from outside. |
@@ -78,7 +83,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 | Export | Use |
 |---|---|
-| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
+| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, canClick, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
 | `selection = { selected: Set<string>, onChange, isSelectable?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected`, the selected-row tint and drag-to-select with a mouse (`useDragSelect`). Needs `getRowKey`. |
 | `BulkActionBar({ count, total?, onSelectAll?, onClear, children })` | Renders only when `count > 0`. Children are `Button size="sm"` (`outline` for safe, `destructive` for delete). `onSelectAll` + `total` for "select all N" across pages when the API supports bulk by filter. |
 | `RowActionsMenu({ actions: RowAction[] })` | The `⋯` menu in the last column. `RowAction = { id, label, icon?, onSelect, tone?: 'danger', disabled?, hidden?, separatorBefore? }`. Keyboard and focus via base-ui `Menu`; does not trigger the row click. |

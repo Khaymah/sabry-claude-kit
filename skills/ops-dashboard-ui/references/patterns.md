@@ -49,6 +49,10 @@ ConfirmActionModal   → destructive or irreversible actions
 - **Filters in the URL** (`useUrlFilters`) so a view is shareable and Back works; pass them as `resetKey` so the table returns to page 1. Search, sort, grouping and page size belong to the table.
 - **Server-driven lists:** what `remote.onQuery` gives you plus the URL filters is the query key; `placeholderData: keepPreviousData` keeps the old rows, blurred, while the next page loads. The server sorts by the group first, then by the column, and returns the size of each group.
 - **Drag selects rows** on a table with `selection`, with a mouse: from one row into another (from a selected row it unselects, Escape restores); a drag inside one row stays a text selection and does not open the row. It is always on, with no setting.
+- **Totals:** ask for one only where the number leads to a decision. With `remote`, the server computes `totals` and `groupSums` with the same filters as the list; without them there is no row.
+- **Expand a row** (`expand`) for a quick look of 3 to 6 facts that are not already columns. Full detail and editing stay in the side sheet.
+- **Groups fold** by their heading; “fold all”, group by, the totals switch, column search, order and pinning are all in the one columns panel (`ViewSheet` on a phone, without pinning). Do not add a second control for them in the toolbar.
+- **Columns move** by dragging the header with a mouse, or with the arrows in the panel. Pins stop being sticky when less than 240px would stay free for the other columns.
 - **Row click opens the detail sheet**; inline row actions only for the one most frequent action.
 - **Bulk actions:**
   1. `selection` on the table, `Set<string>` of row keys in page state. Ids survive paging; any filter or search change clears them.

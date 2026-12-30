@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 — 2026-12-30
+
+- **ops-dashboard-ui: move a column by its header.** Drag sideways with the mouse and the whole column follows while the others make room; a click still sorts and Escape cancels. The first column, the actions column and pinned columns stay put.
+- **ops-dashboard-ui: open a row for a quick summary.** `expand` on the table adds an arrow to each row, and to each card on a phone. The row itself still opens the side sheet.
+- **ops-dashboard-ui: groups fold.** Each heading is a button with its count and the group's totals, one action folds or opens them all, and what is folded is saved for each person.
+- **ops-dashboard-ui: a totals row.** A column asks with `total`; it stays at the bottom of the table and covers every matching row. A list paged by the server shows only the totals the server sends.
+- **ops-dashboard-ui: one columns panel.** Group by moved into it from the toolbar, with the totals switch, a column search and pinning to the start or the end. Saved views from before still load.
+- **ops-dashboard-ui: reading a wide or folded table.** Figures fade where they hide behind a pinned column, pins give way when the rest would have no room, a folded group takes one place on the page, and a movable header shows the grab cursor.
+- **ops-dashboard-ui: two table props.** `canOpen` for rows that open nothing, `lockGroup` for a grouping the reader cannot change.
+
 ## 0.13.0 — 2026-12-30
 
 - **ops-dashboard-ui: dragging the mouse across rows selects them.** Always on for a table with a selection. Starting on a selected row unselects instead, moving back gives the rows their earlier state, Escape cancels, and the list scrolls by itself near its edges. A drag inside one row is still a text selection, and it no longer opens the row on release; touch and phone cards are unchanged.

@@ -16,7 +16,7 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 |---|---|---|---|---|
 | M1 | page change | another route | crossfade of the content only, 280ms `cubic-bezier(0.4, 0, 0.2, 1)`; sidebar and toasts stay. Without View Transitions: from 0.35 in 220ms | `SmoothRouter`, `crossFade` |
 | M2 ✔ | dark/light | the mode switch, restore, undo | a circle from the pressed point to the farthest corner, 1000ms `ease-in-out`; from the keyboard, from the control's centre | `revealTheme(update, originOf(event))` |
-| M3 ✔ | column order | drag or arrows in the columns menu, restore | each column slides from its old place, 380ms, the moved one on top; visible rows only | `useColumnSlide` |
+| M3 ✔ | column order | drag the header, drag or arrows in the columns menu, pin, restore | each column slides from its old place, 380ms, the moved one on top; visible rows only. While a header is held its column follows the pointer and the others make room with the same 380ms | `useColumnSlide`, `useColumnDrag` |
 | M4 ✔ | column hide/show | the checkbox | the others slide 380ms, the returning one fades in | `useColumnSlide` |
 | M5 ✔ | list order | drag or arrows | rows make room 200ms in the columns menu, 240ms in `SortList`; the dropped row settles in 240ms | `useListSlide` |
 | M6 ✔ | table turn | page, sort, grouping, page size | blur 4px and opacity 0.55 over 170ms, swap, back | `turn()` in `SmartTable`, `.turn-body` |
@@ -32,7 +32,7 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 | M16 | counting numbers | a tile appears or changes | old value to new in 700ms, cubic ease-out | `CountUp` |
 | M17 | bars | a bar appears or changes | grows 700ms with 45ms between bars; width change 420ms ◆ | `Bars`, `.bar-fill` |
 | M18 | notice above a list | bulk bar, new item, lost connection | -6px with opacity, 220ms | `.notice-enter` |
-| M19 | expanding answers | pressing a question | grid row 0fr ↔ 1fr, 240ms ◆ | `.faq-answer` in `modules/help` |
+| M19 | expanding answers and rows | pressing a question, or a row's arrow | grid row 0fr ↔ 1fr, 240ms ◆ | `.faq-answer` in `modules/help`, `.row-reveal` with `Reveal` |
 | M20 | live dot | while live | opacity 0.35, 1.6s loop | `.live-dot` |
 | M21 | presence and edit lock | someone is with you, someone edits | `animate-ping` on the dot, `animate-pulse` on the pencil | `modules/live` |
 | M22 | refresh | pressed | one turn, 500ms | `TopBar` |
@@ -41,7 +41,7 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 | M25 | buttons and items | hover, press | colour only, 150ms; a pressed button moves 1px | `transition-colors` |
 | M26 | tooltip | 120ms on the element | no motion | `GlobalTooltip` |
 
-M15, M19 and M21 come with their modules (`org`, `help`, `live`); a project without the module does not have the motion.
+M15 and M21 come with their modules (`org`, `live`), and the questions half of M19 with `help`; a project without the module does not have the motion.
 
 ## Traps already paid for
 

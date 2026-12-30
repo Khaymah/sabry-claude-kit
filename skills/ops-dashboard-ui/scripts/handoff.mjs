@@ -55,7 +55,7 @@ const MOTION = [
   ['M16', say('عدّاد الأرقام', 'Counting numbers'), '700ms, cubic ease-out', /export function useCountUp/],
   ['M17', say('أشرطة الرسوم', 'Bars'), 'grow 700ms with 45ms steps, width change 420ms', /@keyframes bar-grow/],
   ['M18', say('إشعار أعلى القائمة', 'Notice above a list'), '-6px with opacity, 220ms', /@keyframes notice-enter/],
-  ['M19', say('الأسئلة القابلة للفتح', 'Expanding answers'), 'grid rows 240ms', /\.faq-answer \{/],
+  ['M19', say('الأسئلة والصفوف القابلة للفتح', 'Expanding answers and rows'), 'grid rows 240ms', /\.(faq-answer|row-reveal) \{/],
   ['M20', say('نقطة «يعمل الآن»', 'Live dot'), 'opacity 0.35, 1.6s loop', /@keyframes live-dot/],
   ['M21', say('مباشر وقفل التعديل', 'Presence and edit lock'), 'animate-ping and animate-pulse', /animate-ping/],
   ['M22', say('زرار التحديث', 'Refresh button'), 'one turn, 500ms', /duration-500/],

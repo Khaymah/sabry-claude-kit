@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { readSaved, writeSaved } from '@/lib/userStorage';
+import type { Pin } from './tableColumns';
+import type { Fold } from './tableGroups';
 import { keepView } from './tableSort';
 
 export interface TableView {
@@ -8,6 +10,9 @@ export interface TableView {
   sort: { id: string; dir: 'ASC' | 'DESC' } | null;
   group: string;
   limit: number;
+  pins: Record<string, Pin>;
+  folds: Record<string, Fold>;
+  totals: boolean;
 }
 
 export interface TableQuery {
@@ -21,6 +26,7 @@ export interface TableQuery {
 export interface Bucket {
   rank: number;
   label: string;
+  id?: string;
 }
 
 export const LIMITS = [25, 50, 100, 250, 500];

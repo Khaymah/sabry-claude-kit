@@ -185,7 +185,7 @@ async function one(width, lang, mode) {
       const where = tabs ? `${path} tab ${i + 1}` : path;
       add(where, await page.evaluate(lint_on_body));
       await shoot(where);
-      const row = page.locator('main [data-card][role=button], main tbody tr[role=button]').first();
+      const row = page.locator('main [data-card][tabindex], main tbody tr[tabindex]').first();
       if (await row.count()) {
         await row.click({ position: { x: 12, y: 8 } }).catch(() => undefined);
         await page.waitForTimeout(450);

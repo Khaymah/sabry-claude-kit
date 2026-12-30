@@ -1,5 +1,24 @@
 {
   "requests": {
+    "summary": {
+      "missed": "مكالمات بلا رد",
+      "quotes": "عروض الأسعار",
+      "note": "أحدث ملاحظة"
+    },
+    "total": {
+      "all_zero": "لا توجد طلبات",
+      "all_one": "طلب واحد",
+      "all_two": "طلبان",
+      "all_few": "{{formatted}} طلبات",
+      "all_many": "{{formatted}} طلبًا",
+      "all_other": "{{formatted}} طلب",
+      "late_zero": "لا يوجد متأخر",
+      "late_one": "طلب متأخر",
+      "late_two": "طلبان متأخران",
+      "late_few": "{{formatted}} طلبات متأخرة",
+      "late_many": "{{formatted}} طلبًا متأخرًا",
+      "late_other": "{{formatted}} طلب متأخر"
+    },
     "title": "الطلبات",
     "create": "طلب جديد",
     "edit": "تعديل الطلب",

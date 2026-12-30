@@ -20,6 +20,7 @@
     "undo": "Undo"
   },
   "dataTable": {
+    "openHint": "Press Enter to open",
     "noData": "No data found.",
     "selectAll": "Select all rows on this page",
     "selectRow": "Select row"
@@ -105,6 +106,25 @@
     "noAccessHint": "Ask the person who manages roles if you need it."
   },
   "records": {
+    "summary": {
+      "others": "Owner's other records",
+      "open": "Owner's other open value",
+      "last": "Owner's latest other record"
+    },
+    "totals": {
+      "records_zero": "{{formatted}} records",
+      "records_one": "{{formatted}} record",
+      "records_two": "{{formatted}} records",
+      "records_few": "{{formatted}} records",
+      "records_many": "{{formatted}} records",
+      "records_other": "{{formatted}} records",
+      "blocked_zero": "{{formatted}} blocked",
+      "blocked_one": "{{formatted}} blocked",
+      "blocked_two": "{{formatted}} blocked",
+      "blocked_few": "{{formatted}} blocked",
+      "blocked_many": "{{formatted}} blocked",
+      "blocked_other": "{{formatted}} blocked"
+    },
     "title": "Records",
     "create": "New record",
     "kpis": "Record value",
@@ -222,14 +242,25 @@
     }
   },
   "smart": {
+    "columnsHint": "Drag to reorder, here or by a table header. Saved for you only",
+    "openGroups": "Open groups",
+    "foldGroups": "Fold groups",
+    "rowSummary": "Summary of {{name}}",
+    "findColumn": "Find a column",
+    "noColumn": "No column by that name",
+    "pinStart": "Pin {{label}} to the start",
+    "pinEnd": "Pin {{label}} to the end",
+    "showTotals": "Totals row",
+    "totals": "Totals",
+    "foldAll": "Fold all groups",
+    "openAll": "Open all groups",
+    "details": "Summary",
     "search": "Search",
     "pick": "Select",
     "pickMany": "Select several",
     "pickShown": "Select shown ({{total}})",
     "unpickShown": "Unselect shown ({{total}})",
     "view": "View",
-    "viewBy": "View by",
-    "by": "By {{label}}",
     "groupBy": "Group by",
     "noGroups": "No groups",
     "sortBy": "Sort by",
@@ -239,7 +270,6 @@
     "cardsPerPage": "Cards per page",
     "cardFields": "Fields shown on the card",
     "columns": "Columns",
-    "columnsHint": "Drag to reorder. Saved for you only",
     "move": "Move {{label}}: drag, or use the up and down arrows",
     "restore": "Restore default",
     "export": "Download table as Excel"
