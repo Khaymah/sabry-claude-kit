@@ -395,6 +395,7 @@
     "notSaved": "Not saved. What you typed is still here, try again.",
     "loadsBack": "It loads by itself when the connection is back.",
     "notAvailable": "Not available now",
+    "reload": "Reload",
     "offline": {
       "title": "Connection lost",
       "bar": "You are still signed in. What is on screen stays, and may be out of date.",

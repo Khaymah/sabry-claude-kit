@@ -6,6 +6,7 @@ import { RouteErrorBoundary } from '@/components/shared/RouteErrorBoundary';
 import { retryFailed } from '@/lib/failedLoads';
 import { PersonFormSheet, PersonSheet } from './PersonSheets';
 import type { SheetDef } from './module';
+import { getConnection } from './connection';
 import { MODULES } from './modules';
 import { closeAllSheets, closeSheet, useSheets } from './sheets';
 
@@ -19,7 +20,7 @@ export function SheetHost() {
   const unloaded = (key: number) => {
     closeSheet(key);
     retryFailed();
-    toast.error(t('connection.notAvailable'));
+    toast.error(t('connection.notAvailable'), getConnection().down ? undefined : { action: { label: t('connection.reload'), onClick: () => window.location.reload() } });
   };
   useEffect(() => closeAllSheets, [pathname]);
   return sheets.map((sheet) => {
