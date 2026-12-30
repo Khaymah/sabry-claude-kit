@@ -630,11 +630,11 @@ def note_projects(gone, back):
         return
     with OutboxLock():
         held = read_deleted()
+        now = {slug: state for slug, state in held.items() if slug not in back}
         for slug in gone:
-            held.setdefault(slug, {"told": False})
-        for slug in back:
-            held.pop(slug, None)
-        write_deleted(held)
+            now.setdefault(slug, {"told": False})
+        if now != held:
+            write_deleted(now)
 
 
 def deleted_notice():

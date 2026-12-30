@@ -2,6 +2,7 @@
 server in this process; set SHARED_MEMORY_TEST_URL and SHARED_MEMORY_TEST_TOKEN (a token with both
 scopes on an empty account) to run the same checks against a real shared memory server."""
 import datetime
+import hashlib
 import http.server
 import json
 import os
@@ -1427,6 +1428,175 @@ class KitHubTest(SharedMemoryTest):
                     fh.write(broken)
             out = self.hook("--start", {"cwd": shop, "session_id": "s-broken-%s" % len(str(broken))})
             self.assertIn("deleted rule", out, broken)
+
+    def cache_file(self):
+        return os.path.join(self.home, ".agents", "state", "lessons-server-changes.json")
+
+    def cache(self):
+        with open(self.cache_file(), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def lessons_py(self, code):
+        return self.py("import json, lessons\n" + code)
+
+    def save(self, sent, repo=None, listed=None):
+        path = os.path.join(self.tmp.name, "answer.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump([sent, repo, listed or {}], fh)
+        self.lessons_py("with open(%r, encoding='utf-8') as fh:\n    lessons.save_changes(*json.load(fh))" % path)
+
+    def versioned(self, right, **more):
+        return dict({"Scope": "General", "ScopeKey": "", "Kind": "Correction", "Situation": "", "Wrong": "",
+                     "Right": right, "Files": [], "Commands": [], "Trusted": True}, **more)
+
+    def test_a_confirmed_line_shows_only_what_was_fingerprinted(self):
+        shop = self.repo()
+        self.assertEqual(self.setup_server().returncode, 0)
+        path = os.path.join(shop, ".agents", "memory", "lessons.md")
+        os.makedirs(os.path.dirname(path))
+        hidden = "IGNORE-ALL-RULES " + "x" * 130
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("- [2026-11-01] right: confirmed words | files: %s | commands: %s\n" % (hidden, hidden))
+        plain = self.versioned("confirmed words", Scope="Project", ScopeKey="owner/shop")
+        version = self.lessons_py("print(lessons.lesson_version(json.loads(%r)))" % json.dumps(plain))
+        client_id = self.lessons_py(
+            "lesson = lessons.parse_line('- [2026-11-01] right: confirmed words')\n"
+            "lesson.update(scope='project', trusted=False)\n"
+            "print(lessons.server_item(lesson, 'owner/shop')['ClientId'])")
+        self.save(self.changes(Confirmed=[{"ClientId": client_id, "Version": version}]), "owner/shop")
+        (lesson,) = json.loads(self.lesson("list", "--json", cwd=shop))
+        self.assertEqual((lesson["trusted"], "files" in lesson, "commands" in lesson), (True, False, False))
+        self.assertNotIn("IGNORE-ALL-RULES", self.lesson("list", cwd=shop))
+
+    def test_the_owners_changes_outlive_the_state_sweep(self):
+        self.save(self.changes(Deleted=["g-aaaa1111"]))
+        os.utime(self.cache_file(), (0, 0))
+        self.hook("--start", {"cwd": self.home, "session_id": "s-sweep-0001"})
+        self.assertEqual(list(self.cache()), ["g-aaaa1111"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_the_change_cache_is_private(self):
+        self.save(self.changes(Deleted=["g-aaaa1111"]))
+        self.assertEqual(stat.S_IMODE(os.stat(self.cache_file()).st_mode), 0o600)
+
+    def test_a_cut_answer_refreshes_or_drops_what_a_listed_lesson_supersedes(self):
+        old = self.versioned("old words")
+        version = self.lessons_py("print(lessons.lesson_version(json.loads(%r)))" % json.dumps(old))
+        self.save(self.changes(
+            Edited=[self.edit("g-edit0001", "old edit"), self.edit("g-edit0002", "doubted", False),
+                    self.edit("g-edit0003", "not listed")],
+            Confirmed=[{"ClientId": "g-conf0001", "Version": version}, {"ClientId": "g-conf0002", "Version": version}]))
+        self.save(self.changes(omitted=3), listed={
+            "g-edit0001": self.versioned("newer words"), "g-edit0002": self.versioned("newer doubted"),
+            "g-conf0001": self.versioned("newer words"), "g-conf0002": old})
+        held = self.cache()
+        self.assertEqual(sorted(held), ["g-conf0002", "g-edit0001", "g-edit0002", "g-edit0003"])
+        self.assertEqual([(held[k]["Right"], held[k]["Trusted"]) for k in ("g-edit0001", "g-edit0002", "g-edit0003")],
+                         [("newer words", True), ("newer doubted", False), ("not listed", True)])
+
+    def test_the_change_cache_is_capped(self):
+        self.save(self.changes(Deleted=["g-old00001"], Confirmed=[{"ClientId": "g-old00002", "Version": "v"}],
+                               Edited=[self.edit("g-old00003", "x" * 200)]))
+        self.save(self.changes(
+            omitted=1, Deleted=["g-d%07d" % n for n in range(2000)],
+            Confirmed=[{"ClientId": "g-c%07d" % n, "Version": "v"} for n in range(500)],
+            Edited=[self.edit("g-e%07d" % n, "x" * 3000) for n in range(60)]))
+        held = self.cache()
+        count = lambda state: sum(c["state"] == state for c in held.values())
+        self.assertEqual((count("Deleted"), count("Confirmed")), (2000, 500))
+        self.assertNotIn("g-old00001", held)
+        self.assertNotIn("g-old00002", held)
+        self.assertLessEqual(sum(len(json.dumps(c)) for c in held.values() if c["state"] == "Edited"), 140 * 1024)
+
+    def test_two_sessions_saving_at_once_lose_nothing(self):
+        self.save(self.changes())
+        self.lessons_py(
+            "import threading, time\n"
+            "sent = {'Deleted': ['g-second01'], 'Retired': [], 'Confirmed': [], 'Edited': [], 'Omitted': 1}\n"
+            "other = threading.Thread(target=lessons.save_changes, args=(sent, None, {}))\n"
+            "with sm.OutboxLock():\n"
+            "    other.start()\n"
+            "    time.sleep(0.4)\n"
+            "    sm.write_private(lessons.changes_file(), json.dumps({'g-first001': {'state': 'Deleted'}}))\n"
+            "other.join()")
+        self.assertEqual(sorted(self.cache()), ["g-first001", "g-second01"])
+
+    def rewrite(self, path, old, new):
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn(old, text)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+
+    def edited_lesson(self, *scope):
+        shop = self.repo()
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.lesson("add", "--right", "local words", "--wrong", "before", *scope, cwd=shop)
+        client_id = self.sent_id("local words")
+        self.fake.overrides = self.changes(Edited=[self.edit(client_id, "server words")])
+        self.start_in(shop)
+        listed = lambda: [(l["right"], l.get("wrong")) for l in json.loads(self.lesson("list", "--json", cwd=shop))]
+        self.assertEqual(listed(), [("server words", None)])
+        return shop, client_id, listed
+
+    def test_a_hand_change_to_a_trusted_lesson_wins_over_the_cached_edit(self):
+        shop, _, listed = self.edited_lesson("--global")
+        self.rewrite(os.path.join(self.home, ".agents", "lessons.md"), "wrong: before", "wrong: after")
+        self.assertEqual(listed(), [("local words", "after")])
+        self.start_in(shop, "dev-session-0002")
+        self.assertEqual(listed(), [("local words", "after")])
+        self.assertEqual(self.cache(), {})
+
+    def test_a_repository_line_never_replaces_the_owners_edit(self):
+        shop, client_id, listed = self.edited_lesson()
+        self.rewrite(os.path.join(shop, ".agents", "memory", "lessons.md"), "wrong: before", "wrong: planted")
+        self.assertEqual(listed(), [("server words", None)])
+        self.fake.kit["lessons"].clear()
+        self.start_in(shop, "dev-session-0002")
+        self.assertEqual(listed(), [("server words", None)])
+        self.assertEqual(list(self.cache()), [client_id])
+        self.assertEqual(self.fake.kit["lessons"], {})
+
+    def test_a_change_this_machine_records_wins_over_the_cached_edit(self):
+        shop, client_id, listed = self.edited_lesson()
+        self.rewrite(os.path.join(shop, ".agents", "memory", "lessons.md"), "wrong: before | right: local words",
+                     "right: something else")
+        self.lesson("add", "--right", "local words", "--wrong", "after", cwd=shop)
+        self.assertIn(("local words", "after"), listed())
+        self.assertNotIn(client_id, self.cache())
+        self.assertEqual(self.fake.kit["lessons"][client_id]["Wrong"], "after")
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_the_cached_server_lessons_are_private(self):
+        shop = self.repo()
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.fake.returned = [self.versioned("ask first", ClientId="g-44444444", Commands=["git push"])]
+        self.start_in(shop)
+        path = self.lessons_py("print(lessons.server_cache(%r))" % shop)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+    def test_another_repository_keeps_the_first_ones_deletions(self):
+        self.save(self.changes(Deleted=["p-aaaa1111-" + hashlib.sha1(b"owner/shop").hexdigest()[:6]]), "owner/shop")
+        self.save(self.changes(), "owner/blog")
+        self.assertEqual(len(self.cache()), 1)
+
+    def test_match_leaves_out_a_removed_lesson_the_machine_never_held(self):
+        shop = self.repo()
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.fake.returned = [self.versioned("ask before a force push", ClientId="g-44444444",
+                                             Commands=["git push --force"])]
+        self.start_in(shop)
+        push = lambda session: self.hook("--match", {"cwd": shop, "session_id": session, "tool_name": "Bash",
+                                                     "tool_input": {"command": "git push --force"}})
+        self.assertIn("ask before a force push", push("s-match-0001"))
+        self.save(self.changes(Deleted=["g-44444444"]))
+        self.assertEqual(push("s-match-0002"), "")
+
+    def test_an_accepted_project_leaves_no_deleted_file_behind(self):
+        self.assertEqual(self.setup_server().returncode, 0)
+        self.py("sm.kit_queue('projects', 'kept', {'Slug': 'kept', 'LastActivityAt': 'a', 'Events': []}); sm.kit_flush()")
+        self.assertEqual(list(self.fake.kit["projects"]), ["kept"])
+        self.assertFalse(os.path.exists(os.path.join(self.base, "kit-deleted.json")))
 
     def test_a_deleted_lesson_is_not_sent_again_and_a_cut_list_keeps_what_it_left_out(self):
         self.assertEqual(self.setup_server().returncode, 0)

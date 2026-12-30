@@ -78,6 +78,10 @@ MAX_FILE_BYTES = 256 * 1024
 STATE_DAYS = 14
 CHANGE_LISTS = ("Deleted", "Retired", "Confirmed", "Edited")
 REMOVED = ("Deleted", "Retired")
+EDIT_FIELDS = ("Kind", "Situation", "Wrong", "Right", "Files", "Commands")
+MAX_REMOVALS = 2000
+MAX_CONFIRMED = 500
+MAX_EDITED_BYTES = 128 * 1024
 FIELDS = ("when", "wrong", "right", "files", "commands")
 LINE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})\]\s+(.*)$")
 HEADER = ("# Lessons\n\n"
@@ -294,6 +298,69 @@ def read_changes():
             if isinstance(change, dict) and change.get("state") in CHANGE_LISTS}
 
 
+def shared_memory():
+    try:
+        return sibling("shared_memory", "shared_memory.py")
+    except Exception:
+        return None
+
+
+def write_private_json(path, data):
+    shared = shared_memory()
+    try:
+        if shared:
+            shared.write_private(path, json.dumps(data, ensure_ascii=False))
+    except (OSError, ValueError):
+        pass
+
+
+def drop_changes(client_ids):
+    update_changes(lambda held: {key: change for key, change in held.items() if key not in client_ids})
+
+
+def update_changes(change):
+    shared = shared_memory()
+    if not shared:
+        return
+    try:
+        with shared.OutboxLock():
+            shared.write_private(changes_file(), json.dumps(change(read_changes()), ensure_ascii=False))
+    except (OSError, TimeoutError, ValueError):
+        pass
+
+
+def still_holds(change, item):
+    if change["state"] == "Edited":
+        return dict(change, Trusted=change.get("Trusted") is True and item.get("Trusted") is True,
+                    **{field: item.get(field) for field in EDIT_FIELDS})
+    if change["state"] == "Confirmed" and item.get("Trusted") is True:
+        try:
+            return change if change.get("Version") == lesson_version(item) else None
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return None
+    return None
+
+
+def capped(changes):
+    out, removals, confirmed, size = {}, 0, 0, 0
+    for key, change in changes.items():
+        if change["state"] in REMOVED:
+            removals += 1
+            if removals > MAX_REMOVALS:
+                continue
+        elif change["state"] == "Confirmed":
+            confirmed += 1
+            if confirmed > MAX_CONFIRMED:
+                continue
+        else:
+            extra = len(json.dumps(change, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+            if size + extra > MAX_EDITED_BYTES:
+                continue
+            size += extra
+        out[key] = change
+    return out
+
+
 def save_changes(sent, repo, listed):
     if not isinstance(sent, dict) or not all(isinstance(sent.get(name), list) for name in CHANGE_LISTS):
         return
@@ -304,12 +371,29 @@ def save_changes(sent, repo, listed):
             if isinstance(entry, dict) and isinstance(entry.get("ClientId"), str):
                 fresh[entry["ClientId"]] = dict(entry, state=name)
     cut = isinstance(sent.get("Omitted"), int) and sent["Omitted"] > 0
-    tail, kept = repo_tail(repo), {}
-    for key, change in read_changes().items():
-        answered = key.startswith("g-") or bool(tail) and key.endswith(tail)
-        if not answered or cut and not (change["state"] in REMOVED and key in listed):
-            kept[key] = change
-    write_json(changes_file(), dict(kept, **fresh))
+    tail = repo_tail(repo)
+
+    def merged(held):
+        out = dict(fresh)
+        for key, change in held.items():
+            if key in out:
+                continue
+            if key.startswith("g-") or tail and key.endswith(tail):
+                if not cut:
+                    continue
+                if key in listed:
+                    change = still_holds(change, listed[key])
+            if change:
+                out[key] = change
+        return capped(out)
+
+    update_changes(merged)
+
+
+def edited_here(shared, item):
+    client_id = item["ClientId"]
+    return shared.kit_known("lessons", client_id) and not any(
+        shared.kit_marked("lessons", client_id, item_mark(dict(item, Trusted=trusted))) for trusted in (True, False))
 
 
 def removed(changes, client_id):
@@ -324,9 +408,17 @@ def overridden(lesson, changes, repo):
     if change["state"] in REMOVED:
         return None
     if change["state"] == "Confirmed":
-        return dict(lesson, trusted=True) if change.get("Version") == lesson_version(item) else lesson
+        if lesson["trusted"] or change.get("Version") != lesson_version(item):
+            return lesson
+        confirmed = dict(lesson, trusted=True)
+        for field, name in (("files", "Files"), ("commands", "Commands")):
+            confirmed.pop(field, None)
+            if item[name]:
+                confirmed[field] = ", ".join(item[name])
+        return confirmed
+    shared = shared_memory()
     edited = server_lesson(change)
-    if not edited:
+    if not edited or shared and lesson["trusted"] and edited_here(shared, item):
         return lesson
     return dict(edited, id=lesson["id"], date=lesson["date"], scope=lesson["scope"] if edited["trusted"] else "server")
 
@@ -336,7 +428,7 @@ def current_lessons(root):
     if not changes:
         return all_lessons(root)
     try:
-        repo = sibling("shared_memory", "shared_memory.py").repo_name(root)
+        repo = shared_memory().repo_name(root)
     except Exception:
         repo = None
     return all_lessons(root, changes, repo)
@@ -491,7 +583,8 @@ def sweep_state():
     try:
         cutoff = time.time() - STATE_DAYS * 86400
         for name in os.listdir(state_dir()):
-            if name.startswith("lessons-") and name not in ("lessons-hits.json", "lessons-index.json"):
+            if name.startswith("lessons-") and name not in (
+                    "lessons-hits.json", "lessons-index.json", os.path.basename(changes_file())):
                 path = os.path.join(state_dir(), name)
                 if os.path.getmtime(path) < cutoff:
                     os.remove(path)
@@ -804,11 +897,16 @@ def item_mark(item):
 def queue_all(root, repo, shared):
     """Queues every lesson on this machine that the memory server was not sent in this form. One whose
     text looks like a secret is remembered as handled and never sent. Returns how many were queued."""
-    queued, changes = 0, read_changes()
+    queued, changes, stale = 0, read_changes(), set()
     for lesson in all_lessons(root) if enabled(root) else []:
         item = server_item(lesson, repo)
         if not item or removed(changes, item["ClientId"]):
             continue
+        if changes.get(item["ClientId"], {}).get("state") == "Edited":
+            if not lesson["trusted"]:
+                continue
+            if edited_here(shared, item):
+                stale.add(item["ClientId"])
         mark = item_mark(item)
         if shared.kit_marked("lessons", item["ClientId"], mark):
             continue
@@ -817,6 +915,8 @@ def queue_all(root, repo, shared):
             break
         if shared.kit_queue("lessons", item["ClientId"], item if clear else None, mark) and clear:
             queued += 1
+    if stale:
+        drop_changes(stale)
     return queued
 
 
@@ -898,11 +998,11 @@ def server_text(items, root, repo, keep=True, overrides=None):
     if not enabled(root):
         return ""
     if keep:
-        save_changes(overrides, repo, {str(i.get("ClientId")) for i in items if isinstance(i, dict)})
+        save_changes(overrides, repo, {str(i.get("ClientId")): i for i in items if isinstance(i, dict)})
     changes = read_changes()
     fresh = unknown(from_server(items, repo, changes), all_lessons(root, changes, repo))
     if keep:
-        write_json(server_cache(root), [l for l in fresh if not is_general(l)])
+        write_private_json(server_cache(root), [l for l in fresh if not is_general(l)])
     general = [l for l in fresh if is_general(l)]
     shown = [l for l in general if l["trusted"]][:MAX_SHOWN] + [l for l in general if not l["trusted"]][:MAX_SHOWN]
     parts = blocks(shown, OWNER_INTRO)
@@ -926,7 +1026,11 @@ def push_shared(lesson, root):
         shared = sibling("shared_memory", "shared_memory.py")
         if shared.hub_known(root):
             item = server_item(lesson, shared.repo_name(root) if lesson["scope"] == "project" else None)
-            return shared.push_kit_lesson(item, item_mark(item)) if item else ""
+            if not item:
+                return ""
+            if read_changes().get(item["ClientId"], {}).get("state") == "Edited" and edited_here(shared, item):
+                drop_changes({item["ClientId"]})
+            return shared.push_kit_lesson(item, item_mark(item))
         return shared.push_lesson(lesson["id"], format_line(lesson)) if lesson["scope"] != "project" else ""
     except Exception:
         return ""
