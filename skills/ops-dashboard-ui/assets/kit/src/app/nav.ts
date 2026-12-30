@@ -1,10 +1,9 @@
 import Inbox from 'lucide-react/dist/esm/icons/inbox.mjs';
 import LayoutDashboard from 'lucide-react/dist/esm/icons/layout-dashboard.mjs';
-import type { NavSectionDef, RouteMeta, ShellBrand } from '@/components/layout';
+import type { NavSectionDef, RouteMeta } from '@/components/layout';
 import { MODULES } from './modules';
+export { BRAND } from './brand';
 import type { RouteSkeletonMap } from '@/components/skeleton';
-
-export const BRAND: ShellBrand = { monogram: 'OD', titleKey: 'app.brandTitle', subtitleKey: 'app.brandSubtitle' };
 
 const OWN_SECTIONS: NavSectionDef[] = [
   {

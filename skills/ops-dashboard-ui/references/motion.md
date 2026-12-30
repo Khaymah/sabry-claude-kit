@@ -31,7 +31,7 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 | M15 | org card drag | pressing a card (touch: hold 320ms) | lift 160ms, the empty slot opens 180ms, the dropped card and its neighbours settle 280ms, a refused drop returns 220ms ◆ height of the slot | `modules/org/useCardDrag.ts` |
 | M16 | counting numbers | a tile appears or changes | old value to new in 700ms, cubic ease-out | `CountUp` |
 | M17 | bars | a bar appears or changes | grows 700ms with 45ms between bars; width change 420ms ◆ | `Bars`, `.bar-fill` |
-| M18 | notice above a list | bulk bar, new item | -6px with opacity, 220ms | `.notice-enter` |
+| M18 | notice above a list | bulk bar, new item, lost connection | -6px with opacity, 220ms | `.notice-enter` |
 | M19 | expanding answers | pressing a question | grid row 0fr ↔ 1fr, 240ms ◆ | `.faq-answer` in `modules/help` |
 | M20 | live dot | while live | opacity 0.35, 1.6s loop | `.live-dot` |
 | M21 | presence and edit lock | someone is with you, someone edits | `animate-ping` on the dot, `animate-pulse` on the pencil | `modules/live` |

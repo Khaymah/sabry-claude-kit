@@ -1032,6 +1032,9 @@ html:not(.cross-fade) .page-view {
     gap: 0.375rem;
     max-width: calc(100vw - 1.5rem);
   }
+  :root:has([data-connection-page]) .phone-action {
+    display: none;
+  }
   .phone-action > button {
     height: 2.75rem;
     border-radius: 999px;

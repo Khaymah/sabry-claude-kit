@@ -2,13 +2,16 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right.mjs';
+import { probeServer } from '@/app/mockServer';
 import { nameOf, useDirectory, type Person } from '@/app/directory';
-import { BRAND } from '@/app/nav';
+import { BRAND } from '@/app/brand';
+import type { SignOutReason } from '@/app/session';
 import { DetailRow, DetailRows } from '@/components/ops';
 import { Field, FIELD_CLASS } from '@/components/page';
 import { LanguageSwitcher } from '@/components/shared';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { classify, isDown } from '@/lib/outcome';
 import { DEMO } from '@/lib/sample';
 import { submit } from '@/lib/submit';
 import { cn } from '@/lib/utils';
@@ -74,7 +77,7 @@ function useEnter() {
   };
 }
 
-function Login({ start }: { start?: string }) {
+function Login({ start, reason }: { start?: string; reason?: SignOutReason }) {
   const { t } = useTranslation();
   const { people } = useDirectory();
   const { outside } = useSecurity();
@@ -85,7 +88,9 @@ function Login({ start }: { start?: string }) {
   const sample = people.find((p) => p.id === 'u8') ?? people[0]!;
   const invited = people.find((p) => p.invited);
   const starters = people.filter((p, i) => p.active && !p.invited && people.findIndex((x) => x.role === p.role && x.active && !x.invited) === i);
-  const send = () => {
+  const send = async () => {
+    const status = await probeServer().catch(() => null);
+    if (isDown(classify(status, navigator.onLine))) return setProblem(t('access.wrong.server'));
     const user = findByIdentifier(people.filter((p) => !p.invited), identifier);
     if (!user || !passwordFits(user.id, password)) return setProblem(t('access.wrong.login'));
     if (!user.active) return setProblem(t('access.wrong.stopped'));
@@ -109,7 +114,8 @@ function Login({ start }: { start?: string }) {
         </Trial>
       )}
     >
-      <form onSubmit={submit(send)} className="flex flex-col gap-3">
+      {reason ? <p role="status" className={cn('m-0 rounded-xl px-3 py-2.5 text-sm', reason === 'signedOut' ? 'bg-muted text-muted-foreground' : 'bg-warning-soft text-warning-text')}>{t(`access.signedOut.${reason}`)}</p> : null}
+      <form onSubmit={submit(() => void send())} className="flex flex-col gap-3">
         <Identifier id="gate-id" value={identifier} onChange={(v) => { setIdentifier(v); setProblem(''); }} />
         <PasswordField id="gate-pass" label={t('access.password')} value={password} onChange={(v) => { setPasswordText(v); setProblem(''); }} />
         {problem ? <Problem>{problem}</Problem> : null}
@@ -259,5 +265,5 @@ export default function Gate({ gate }: { gate: GateView }) {
   if (gate.view === 'code' && user && twoStep[user.id]) return <Code key={user.id} user={user} />;
   if (gate.view === 'enroll' && user) return <Enroll key={user.id} user={user} />;
   if (gate.view === 'forgot') return <Forgot start={gate.start} />;
-  return <Login start={gate.view === 'login' ? gate.start : undefined} />;
+  return gate.view === 'login' ? <Login start={gate.start} reason={gate.reason} /> : <Login />;
 }

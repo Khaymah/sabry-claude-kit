@@ -1,6 +1,6 @@
 # Converting a dashboard that already runs
 
-Goal: the look and motion of the reference, with **every function, permission and API call the project has today**. The interface changes; the behaviour does not.
+Goal: the look and motion of the reference, with **every function, permission and API call the project has today**. The interface changes; the behaviour does not, apart from sign-out, and only with the owner's yes (step 3.6).
 
 ## 1. Check the ground
 
@@ -22,6 +22,7 @@ Write `.agents/plans/<slug>/inventory.md`, one row per item, read from the code 
 - every column, filter, sort and export;
 - every form field with its validation and default;
 - every state: empty, error, no permission, loading;
+- every place that signs out or redirects to sign-in (interceptors, route guards, timers, socket handlers), and what a network error, a timeout and a 502 do today;
 - what is saved per user, and where.
 
 Show the owner the count and anything that looks unused. Nothing is dropped without a yes.
@@ -33,6 +34,8 @@ Show the owner the count and anything that looks unused. Nothing is dropped with
 3. The project toggles `.dark`? The kit is dark by default and uses `.light`. Set both from one function until the old pages are gone.
 4. Add the modules that match pages the project has: `node "<skill>/scripts/add-module.mjs" <project> <id>…`. They bring the look; the project's own data, rules and permissions replace the sample in their one data file (`references/modules.md`).
 5. Point `lib/userStorage.ts` at the project's settings API if it has one.
+6. Wire the HTTP client as in `references/patterns.md`, “Session and connection”. A sign-out the project has today without a reason on the closed list (a UI idle timer, a redirect on any error) goes to the owner as a question first: nothing is dropped without a yes.
+7. **Replace the demo connection, or the probe never fails.** In `src/main.tsx` delete the `./app/mockServer` import and the `startDemoConnection();` line, and give `watchConnection` the real probe in place of `probeServer`. Delete `src/app/mockServer.ts` and every `answer(…)` call in the `mockApi.ts` files. With the `access` module, `Gate.tsx` calls `probeServer()` in `send`: replace it with the real sign-in call and keep the “server could not be reached” line.
 
 ## 4. Page by page
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 — 2026-12-30
+
+- **ops-dashboard-ui: a dashboard signs a person out only for a stated reason.** New rule in the skill, with the code for it in the kit app. Only a 401 that carries a reason (`signedOut`, `idle`, `expired`, `revoked`, `disabled`) signs anyone out, and the sign-in screen says which one in a sentence; a 401 with no reason or an unknown one shows the neutral "Your session ended" (`ended`, the kit's own fallback). The first sign-out wins: later 401s from requests still on their way, or from the session before the last sign-in, change nothing.
+- **A lost connection has its own screens, and never signs anyone out.** A network error, a timeout or a server error is classified in one place (`lib/outcome.ts`). A page that already has data keeps it under a bar; a page with none shows a full state; both retry on their own after 2, 4, 8, 15 and 30 seconds and have "Try now". What is typed in an open sheet stays. The live indicator turns grey and its panel says the list may be out of date; charts that could not load say so between the cards that did.
+- **A page that was never downloaded opens itself when the connection returns.** Pages load through `retryLazy`, so a page opened while offline shows the connection state and then loads without a reload, also when the person went to another page in between. A sheet whose code can no longer be loaded while the connection is up (a new deploy removed it) closes with a notice that has a Reload button.
+- **The sign-in screen is always there.** The access module loads its gate with the app, so signing out while offline shows the sign-in screen with the reason. `BRAND` moved from `app/nav.ts` to `app/brand.ts`.
+- `audit-ui.mjs --offline /a,/b` opens each page with the network cut and checks that it shows the connection state and comes back to the same page. `references/patterns.md` ("Session and connection") has the wiring for a real API, and `references/adopt.md` the step for a dashboard being converted.
+
 ## 0.11.0 — 2026-12-29
 
 - **You can see what a saved session holds.** Relay now sends, beside each snapshot, the list of files the session added, changed or deleted against the last pushed commit, with line counts and sizes, and the session's name (its first request), where it stands (its last reply) and its project. `python3 hooks/relay.py list` shows this machine's sessions (what went, what waits, what failed, what was kept out) and, with a token that reads, the server's; `relay.py list KEY` prints one session's files. The Shared_Memory connector shows the same through `relay_sessions` and the new `relay_files`. Needs a shared-memory server from this change on; against an older one the kit works as before and sends no list.

@@ -11,7 +11,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `ShellFooter`, `RailFooter` | User card, settings and log out under the menu, and their icon version. |
 | `TopBar({ user, onUser, onRefresh?, children? })` | Desktop bar content. Extra icons (bell, help) go in `children` with the `TOP_ICON` class. |
 | `SmoothRouter` | `BrowserRouter` with the page crossfade. |
-| `src/app/nav.ts` | Brand, nav, route meta and route skeletons. |
+| `src/app/nav.ts` | Nav, route meta and route skeletons. |
 
 | `TopPanel({ label, trigger, children(close) })` | A button in the top bar that opens a small panel (bell, who is here). |
 
@@ -27,6 +27,12 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `access.ts` | `useAccess() → { can, sees }`, `can(perm)`. |
 | `badges.ts` | `setBadge(pageId, n)`: the counter beside a menu item. |
 | `trash.ts` | `moveToTrash(kind, things) → undo`, `whenRestored(kind, fn)`. |
+| `session.ts` | `signOut(reason)`, `onSignOut(fn(reason))`, `resumeSession()` after sign-in, `sessionTurn()` to stamp requests, `SignOutReason`. The only way a person is signed out. |
+| `connection.ts` | `watchConnection(probe, onRestore) → stop`, `reportFailure(status \| null) → Outcome`, `reportSuccess()`, `retryNow()`, `useConnection() → { down, checking, missing }`. |
+| `brand.ts` | `BRAND`: monogram, logo, names. |
+| `ChunkFallback` | What `RouteErrorBoundary` shows when code did not load. `area="page"` or `"part"`. |
+| `ConnectionFrame` | Around the page in the shell: the bar over data, or the state in place of an empty page. |
+| `mockServer.ts` | The mock API's delay and its dev-only dropped connection. Deleted with the mock. |
 | `datasets.ts` | How a list joins import and export. |
 
 ## Smart table — `components/smart`
@@ -76,6 +82,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `RowActionsMenu({ actions: RowAction[] })` | The `⋯` menu in the last column. `RowAction = { id, label, icon?, onSelect, tone?: 'danger', disabled?, hidden?, separatorBefore? }`. Keyboard and focus via base-ui `Menu`; does not trigger the row click. |
 | `TableRegion` | Wrap table + pagination so they fill the remaining height. |
 | `Pagination({ page, limit, rowCount, totalCount?, isFetching, isFetched, onPrev, onNext, onPage?, onPageSizeChange?, pageSizeOptions?, hasPagination?, hasPreviousPage?, hasNextPage? })` | Under every server list. |
+| `ConnectionBar({ down, checking, onRetry })`, `ConnectionState({ …same })` | Lost connection, over data or filling the page. Drawn by `ConnectionFrame`; do not place them in pages. |
 | `ConfirmActionModal({ open, title, description?, confirmText?, destructive?, isPending?, onConfirm, onClose, children? })` | Destructive or irreversible actions, single or bulk. |
 | `PageTabs`, `Badge`, `ErrorAlert({ error, requestId? })`, `getErrorMessage(err, fallback?)`, `RequestIdBadge`, `RouteErrorBoundary`, `GlobalTooltip` (mount once), `ThemeToggle`, `LanguageSwitcher`, `PasswordInput`, `SelectCheckbox`, `EdgeArrows` | See `components.md`. |
 
@@ -103,6 +110,9 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 - Motion: `motionOff`, `crossFade`, `useCountUp` (`lib/motion.ts`), `useListSlide`, `useColumnSlide` (`lib/flip.ts`), `revealTheme`, `originOf` (`lib/themeReveal.ts`). See `motion.md`.
 - Files: `downloadTable(title, head, rows, format?)`, `toXlsx`, `toCsv` (cells that look like formulas are neutralised).
 - Data: `createStore(initial, { name, local }?)` (`lib/store.ts`; a named store is what `live` shares), `newId`, `submit(fn)`, `useNow(step)`, `parseNumber`, `cleanPhone`, `ago`, `formatTime`, `formatNumber`.
+- `retryLazy(() => import(…))` (`lib/retryLazy.ts`) instead of `lazy`; `RouteErrorBoundary area="part"` around it for a part of a page.
+- `getSaveError(err)`: the toast of a failed save.
+- `classify(status | null, online) → 'ok' | 'signedOut' | 'offline' | 'unreachable' | 'error'` (`lib/outcome.ts`).
 - `cn`, `intlLocale()` (`ar-EG-u-nu-latn` / `en-GB`), `formatDate`, `formatCompact`, `useDebouncedValue`, `useUrlFilters`.
 - `i18n/index.ts`: en + ar, detection, `<html lang dir>` sync. `SUPPORTED_LANGUAGES`, `isRtl`.
 - `components/shared` also has `ScrollRow` (one row that scrolls, with drag and edge fade) and `Truncate`.

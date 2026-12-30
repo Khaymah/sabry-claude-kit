@@ -26,7 +26,7 @@ node "<skill>/scripts/add-module.mjs" <project> live          # into a project t
 ## How they plug in
 
 - `src/app/module.ts` is the contract: `pages`, `sheets`, `TopBar`, `Account`, `Overlay`, `Gate`, `SheetFrame`, `datasets`, `targets`. `App.tsx`, `nav.ts` and `SheetHost` read the list and need no edit.
-- Write a new part of the project the same way: copy the nearest module, keep its `index.ts` shape. Import pages with `lazy` and sheets with `sheetView` (they load while the browser is idle, so the first sheet opens at once).
+- Write a new part of the project the same way: copy the nearest module, keep its `index.ts` shape. Import pages with `retryLazy` and sheets with `sheetView` (they load while the browser is idle, so the first sheet opens at once).
 - **Never import `@/app/nav` or `@/app/modules` from a file that `index.ts` loads directly.** They read the list while it is being built and the page stays blank. Inside a lazy page or sheet it is fine.
 - `app/directory.ts` holds people and who is signed in. `app/access.ts` answers `can('requests.create')` and `sees('requests')`; without the `access` module everything is allowed.
 - A record type that can be locked says so in its sheet: `edits: 'request'`, `views: 'request'`.
@@ -40,6 +40,7 @@ The data of a module is in one file: `store.ts`, `io.ts` or `mockApi.ts`. Pages 
 2. On success, invalidate the query. With `live`, send an event and invalidate there too.
 3. A list over a few thousand rows sorts, filters and pages on the server: use `remote` as `pages/records` does. The filter keys in the address are the query.
 4. Delete the sample rows and `lib/sample.ts`.
+5. Replace the demo connection, which answers 200 whenever no `?connection=` flag is set: in `main.tsx` the `./app/mockServer` import, `probeServer` inside `watchConnection` and the `startDemoConnection();` line; then `app/mockServer.ts`, the `answer(…)` calls, and `probeServer()` in `modules/access/Gate.tsx`.
 
 **Security is the server's job.** The browser side of `access` shows the right screens; it protects nothing.
 
@@ -54,4 +55,4 @@ The data of a module is in one file: `store.ts`, `io.ts` or `mockApi.ts`. Pages 
 
 Sample sign-in buttons, the current two-step code and the sample colleague appear in `npm run dev`, or in a build made with `VITE_DEMO=1`. A normal build has none of them.
 
-To open a sign-in screen directly while testing: `/?gate=login`, `/?gate=forgot`, `/?gate=invite&user=u16`, `/?gate=enroll&user=u15`.
+To open a sign-in screen directly while testing: `/?gate=login` (with `&reason=idle`, or another sign-out reason), `/?gate=forgot`, `/?gate=invite&user=u16`, `/?gate=enroll&user=u15`.

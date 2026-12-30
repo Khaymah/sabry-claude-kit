@@ -1,16 +1,17 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { Suspense, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { KpiTile, MetricGrid, SectionCard } from '@/components/page';
 import { Bars, CountUp } from '@/components/ops';
-import { ErrorAlert } from '@/components/shared';
+import { ErrorAlert, RouteErrorBoundary } from '@/components/shared';
 import { ChartCardSkeleton, SkeletonLine } from '@/components/skeleton';
 import { formatDate } from '@/lib/formatDate';
 import { intlLocale } from '@/lib/intlLocale';
+import { retryLazy } from '@/lib/retryLazy';
 import { getOverview } from './mockApi';
 
-const OverviewCharts = lazy(() => import('./Charts'));
+const OverviewCharts = retryLazy(() => import('./Charts'));
 const PENDING = { text: '', dir: 'flat' as const };
 
 function change(value: number, previous: number, format: Intl.NumberFormat, vs: string) {
@@ -69,9 +70,11 @@ export default function OverviewPage() {
       </div>
 
       {data ? (
-        <Suspense fallback={<ChartsSkeleton />}>
-          <OverviewCharts data={data} />
-        </Suspense>
+        <RouteErrorBoundary area="part">
+          <Suspense fallback={<ChartsSkeleton />}>
+            <OverviewCharts data={data} />
+          </Suspense>
+        </RouteErrorBoundary>
       ) : (
         <ChartsSkeleton />
       )}

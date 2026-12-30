@@ -31,6 +31,11 @@
 - Back and forward buttons.
 - A confirm dialog opened from inside a sheet is above it.
 - Delete half of a selection with the server failing on some: the failed ones stay selected.
+- Stop the server with a page open, then open another: bar over the data, state on the empty page, nobody signed out. Start it: both leave by themselves and the data refreshes.
+- Save a form while the server is stopped: the sheet stays open with what was typed.
+- Go offline, then open a page not visited yet: the connection state, no route error, no reload; it loads by itself when back. In the audit: `--offline /a,/b`, on a build (`VITE_DEMO=1`, `vite preview`).
+- Each sign-out reason shows its sentence on the sign-in screen, and signing in returns to the same page.
+- In the kit, `?connection=offline` or `unreachable` (add `-later` to load the data first) shows these states in `npm run dev`; `?connection=ok` ends it. Run the audit once with one of each.
 
 ## Words
 

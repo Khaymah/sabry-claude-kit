@@ -1,8 +1,9 @@
-import { Suspense, lazy, useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Toaster } from 'sonner';
+import { ConnectionFrame } from '@/app/ConnectionFrame';
 import { SheetHost } from '@/app/SheetHost';
 import { useAccess } from '@/app/access';
 import { useBadges } from '@/app/badges';
@@ -16,10 +17,11 @@ import { GlobalTooltip } from '@/components/shared/GlobalTooltip';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { useTheme } from '@/context/useTheme';
 import { usePhone } from '@/hooks/usePhone';
+import { retryLazy } from '@/lib/retryLazy';
 import { SettingsSheet, usePreferences } from '@/preferences';
 
-const OverviewPage = lazy(() => import('@/pages/overview'));
-const RecordsPage = lazy(() => import('@/pages/records'));
+const OverviewPage = retryLazy(() => import('@/pages/overview'));
+const RecordsPage = retryLazy(() => import('@/pages/records'));
 
 function ThemedToaster() {
   const { mode } = useTheme();
@@ -51,7 +53,7 @@ function Shell() {
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState(false);
   const user: ShellUser = { name: person.name, role: person.title };
-  const actions = { user, onSettings: () => setSettings(true), onLogout: () => signOut() };
+  const actions = { user, onSettings: () => setSettings(true), onLogout: () => signOut('signedOut') };
   const sections = NAV_SECTIONS.map((s) => ({ ...s, items: s.items.filter((item) => sees(item.id)) })).filter((s) => s.items.length);
   const bars = BARS.map((Bar, i) => <Suspense key={i} fallback={null}><Bar /></Suspense>);
   return (
@@ -75,7 +77,9 @@ function Shell() {
             desktopBar={<TopBar user={user} onUser={actions.onSettings} onRefresh={() => void queryClient.invalidateQueries()}>{phone ? null : bars}</TopBar>}
             guard={(page) => (
               <>
-                <Guarded page={page} />
+                <ConnectionFrame>
+                  <Guarded page={page} />
+                </ConnectionFrame>
                 {OVERLAYS.map((Overlay, i) => <Suspense key={i} fallback={null}><Overlay /></Suspense>)}
                 <SheetHost />
                 <SettingsSheet open={settings} onClose={() => setSettings(false)} account={ACCOUNTS.length ? ACCOUNTS.map((Account, i) => <Suspense key={i} fallback={null}><Account /></Suspense>) : undefined} />
