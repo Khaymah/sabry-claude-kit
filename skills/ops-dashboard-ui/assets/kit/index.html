@@ -5,11 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Dashboard</title>
-    <script>
-      try {
-        if (localStorage.getItem('app.colorMode') === 'light') document.documentElement.classList.add('light');
-      } catch (e) {}
-    </script>
+    <script src="%BASE_URL%mode.js"></script>
   </head>
   <body>
     <div id="root"></div>

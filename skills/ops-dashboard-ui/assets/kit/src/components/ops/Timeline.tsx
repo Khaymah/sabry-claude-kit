@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
+
 export interface TimelineItem {
   key: string;
   label: string;
-  at?: string;
-  note?: string;
+  at?: ReactNode;
+  note?: ReactNode;
 }
 
 export function Timeline({ items }: { items: TimelineItem[] }) {

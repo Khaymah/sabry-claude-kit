@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0 — 2026-12-30
+
+- **ops-dashboard-ui: the built app runs under a strict Content-Security-Policy.** `script-src 'self'; style-src 'self'` with nothing inline: the colour-mode script is a file (`public/mode.js`), no font is inlined, and sonner's stylesheet is imported instead of injected. The build fails if a sonner update brings the injection back.
+- **ops-dashboard-ui: the app can live under a path.** Set `base: '/admin/'` in `vite.config.ts`; `main.tsx` gives it to `SmoothRouter`, which has a new `basename` prop. `audit-ui.mjs` and `motion.mjs` take the address the app opens on, and paths with or without the basename.
+- **ops-dashboard-ui: an unsaved draft is safe from the browser's Back and Forward.** `useUnsavedChangesGuard` asks first and stays on the page, guards the second draft as well as the first, keeps the basename in the links it lets through, and hands a link outside the app to the browser.
+- **ops-dashboard-ui: a field inside a confirm dialog keeps the focus.** The dialog used to take it back whenever its `onClose` was a new function, so typing stopped after one letter. Callers no longer need `useCallback`; the same holds for every overlay on `useLayerEscape`.
+- **ops-dashboard-ui: new shared pieces.** `DiffBlock`, `CodeBlock`, `copyText`, `formatBytes`, `visibleCode` and `visibleProse` (hidden and direction-changing characters shown as `⟨U+202E⟩`), `saveBlob`, and a notice with Reload when the server starts serving a newer build (`noteBuild`). `SearchFilter` has `onEnter`, the times and notes of `Timeline` take nodes, and a long name no longer pushes the sidebar's footer wider.
+- **The audit no longer stops at a confirm dialog.** `audit-ui.mjs` used to crash, or skip what came after it, when a button with `aria-haspopup="dialog"` opened one; it now checks the dialog and closes it. Under a basename it also opens the home page at its real address; before, a Vite server answered 404 and the audit called that page clean. `motion.mjs` allows one pixel of rounding when it compares sizes.
+
 ## 0.13.0 — 2026-12-30
 
 - **ops-dashboard-ui: dragging the mouse across rows selects them.** Always on for a table with a selection. Starting on a selected row unselects instead, moving back gives the rows their earlier state, Escape cancels, and the list scrolls by itself near its edges. A drag inside one row is still a text selection, and it no longer opens the row on release; touch and phone cards are unchanged.

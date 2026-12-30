@@ -10,7 +10,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `Sidebar` props | `brand { monogram, logo?, titleKey, subtitleKey? }`, `sections`, `badges? { [itemId]: number }`, `badgesLoading?`, `ready?`, `foldable?` (groups collapse), `footer?`, `railFooter?(expand)`. Filter `sections` by permission first. `NavItemDef.match` keeps an item active on child routes. |
 | `ShellFooter`, `RailFooter` | User card, settings and log out under the menu, and their icon version. |
 | `TopBar({ user, onUser, onRefresh?, children? })` | Desktop bar content. Extra icons (bell, help) go in `children` with the `TOP_ICON` class. |
-| `SmoothRouter` | `BrowserRouter` with the page crossfade. |
+| `SmoothRouter({ basename? })` | `BrowserRouter` with the page crossfade. `main.tsx` passes Vite's `base`, so an app under `/admin/` needs only `base: '/admin/'` in `vite.config.ts`. It asks `lib/popGuard.ts` before it follows Back or Forward. |
 | `src/app/nav.ts` | Nav, route meta and route skeletons. |
 
 | `TopPanel({ label, trigger, children(close) })` | A button in the top bar that opens a small panel (bell, who is here). |
@@ -31,6 +31,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `connection.ts` | `watchConnection(probe, onRestore) → stop`, `reportFailure(status \| null) → Outcome`, `reportSuccess()`, `retryNow()`, `useConnection() → { down, checking, missing }`. |
 | `brand.ts` | `BRAND`: monogram, logo, names. |
 | `ChunkFallback` | What `RouteErrorBoundary` shows when code did not load. `area="page"` or `"part"`. |
+| `NewBuildNotice` | Mounted once in `App.tsx`: a toast that stays, with Reload, when `noteBuild` has seen a newer build. |
 | `ConnectionFrame` | Around the page in the shell: the bar over data, or the state in place of an empty page. |
 | `mockServer.ts` | The mock API's delay and its dev-only dropped connection. Deleted with the mock. |
 | `datasets.ts` | How a list joins import and export. |
@@ -72,7 +73,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 ## Filters — `components/filters`
 
-`FilterBar`, `FilterBarSpacer`, `SearchFilter` (debounced, Enter commits), `SelectFilter`, `DateRangeFilter`, `ChipGroup`, `MoreFilters` (popover for rare filters, shows active count), `ActiveFilters` (removable pills + clear all), `FoundCount`, `FILTER_CONTROL` (class for any extra toolbar control, e.g. Refresh). Keep filter values in the URL with `useUrlFilters()` (`lib/useUrlFilters.ts`: `get(key)`, `patch({ key: value | '' })`).
+`FilterBar`, `FilterBarSpacer`, `SearchFilter` (debounced, Enter commits; `onEnter(value)` for a second, heavier search such as inside the contents), `SelectFilter`, `DateRangeFilter`, `ChipGroup`, `MoreFilters` (popover for rare filters, shows active count), `ActiveFilters` (removable pills + clear all), `FoundCount`, `FILTER_CONTROL` (class for any extra toolbar control, e.g. Refresh). Keep filter values in the URL with `useUrlFilters()` (`lib/useUrlFilters.ts`: `get(key)`, `patch({ key: value | '' })`).
 
 ## Data — `components/shared`
 
@@ -85,12 +86,14 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `TableRegion` | Wrap table + pagination so they fill the remaining height. |
 | `Pagination({ page, limit, rowCount, totalCount?, isFetching, isFetched, onPrev, onNext, onPage?, onPageSizeChange?, pageSizeOptions?, hasPagination?, hasPreviousPage?, hasNextPage? })` | Under every server list. |
 | `ConnectionBar({ down, checking, onRetry })`, `ConnectionState({ …same })` | Lost connection, over data or filling the page. Drawn by `ConnectionFrame`; do not place them in pages. |
-| `ConfirmActionModal({ open, title, description?, confirmText?, destructive?, isPending?, onConfirm, onClose, children? })` | Destructive or irreversible actions, single or bulk. |
+| `ConfirmActionModal({ open, title, description?, confirmText?, destructive?, isPending?, onConfirm, onClose, children? })` | Destructive or irreversible actions, single or bulk. `onClose` may be a new function on every render: focus is taken once, when it opens, so a field in `children` keeps it. |
+| `DiffBlock({ lines, label, git?, wrap? })` | A diff, one string per line, always left to right, with hidden characters shown. `git` for a git patch (headers and hunks get their own tone); `wrap` instead of sideways scrolling. Cap the lines you pass: every line is an element. |
+| `CodeBlock({ text, label, copied?, onCopied? })` | A command or a key to copy, with its button. `copied` replaces the toast text. It shows the text as it is: run untrusted text through `visibleCode` first. |
 | `PageTabs`, `Badge`, `ErrorAlert({ error, requestId? })`, `getErrorMessage(err, fallback?)`, `RequestIdBadge`, `RouteErrorBoundary`, `GlobalTooltip` (mount once), `ThemeToggle`, `LanguageSwitcher`, `PasswordInput`, `SelectCheckbox`, `EdgeArrows` | See `components.md`. |
 
 ## Ops pieces — `components/ops`
 
-`KpiStrip({ items: { label, value?, tone? }[], label, loading? })`, `StatusChips({ chips, value, onChange, label, sub? })` (single-select chips with counts; `sub` puts a second level beside the first, on the same row), `StatusBadge({ tone })` with `StatusTone = success | warning | danger | info | gray | brand` (map each domain status to one tone in a `status.ts`), `StatusHelp({ of: StateSet[], current? })` (what each status means and what to do next), `Bars({ rows })`, `CountUp({ value, format? })`, `Avatar`, `DetailRows`/`DetailRow`, `Timeline({ items })`, `PhoneLinks({ phone })`, `PersonLink({ id, empty })`, `Block({ title, aside })` (a section inside a sheet), `Countdown({ to })`, `StepRail` (wizard steps), `StepDots` (where a record is), `InlineSelect` (edit a cell in place), `Toolbar` + `ROW_ACTION`.
+`KpiStrip({ items: { label, value?, tone? }[], label, loading? })`, `StatusChips({ chips, value, onChange, label, sub? })` (single-select chips with counts; `sub` puts a second level beside the first, on the same row), `StatusBadge({ tone })` with `StatusTone = success | warning | danger | info | gray | brand` (map each domain status to one tone in a `status.ts`), `StatusHelp({ of: StateSet[], current? })` (what each status means and what to do next), `Bars({ rows })`, `CountUp({ value, format? })`, `Avatar`, `DetailRows`/`DetailRow`, `Timeline({ items: { key, label, at?, note? }[] })` (`at` and `note` take nodes), `PhoneLinks({ phone })`, `PersonLink({ id, empty })`, `Block({ title, aside })` (a section inside a sheet), `Countdown({ to })`, `StepRail` (wizard steps), `StepDots` (where a record is), `InlineSelect` (edit a cell in place), `Toolbar` + `ROW_ACTION`.
 
 ## Sheets — `components/sheet`
 
@@ -98,7 +101,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 |---|---|
 | `Sheet({ open, onClose, title, description?, size?: sm/md/lg/xl/full, trail?, footer?, onSubmit?, dismissible?, headerExtra?, leading?, headerContent?, tabs?, bodyClassName?, fixedHeight? })` | Detail, edit, create. Render a second `Sheet` from inside the first to stack it. `onSubmit` makes the whole panel a form. |
 | `useSheetStack()` → `{ depth, show({ key, title, content, footer?, size? }), back, closeAll }` | Open a sheet imperatively (from a table cell or a toast action) without local state. |
-| `useLayerEscape(open, onClose, ref)` | Any custom overlay that must join the Escape/Tab layer stack. |
+| `useLayerEscape(open, onClose, ref)` | Any custom overlay that must join the Escape/Tab layer stack. `onClose` needs no `useCallback`. |
 
 ## Loading — `components/skeleton`
 
@@ -107,14 +110,20 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 ## Base — `components/ui`, `context`, `hooks`, `lib`, `i18n`
 
 - `Button` (`variant`: default · outline · secondary · ghost · destructive · link; `size`: default · xs · sm · lg · icon · icon-xs · icon-sm · icon-lg), `buttonVariants` for links styled as buttons; `Switch`.
-- `ThemeProvider` / `useTheme()` → `{ mode, setMode, toggle(origin?) }`; the pre-paint script in `index.html`.
-- `usePhone`, `useFocusRescue` (layout), `useEdgeScroll` (scrollable tabs), `useUnsavedChangesGuard` (editors).
+- `ThemeProvider` / `useTheme()` → `{ mode, setMode, toggle(origin?) }`; the pre-paint script is `public/mode.js`, a file so that `script-src 'self'` allows it.
+- `usePhone`, `useFocusRescue` (layout), `useEdgeScroll` (scrollable tabs).
+- `useUnsavedChangesGuard(dirty, onBack) → { leaveRequested, leave, confirmLeave, cancelLeave }` for editors: call `leave()` from Cancel and from the sheet's `onClose`, and give the other three to a `ConfirmActionModal`. It stops links (inside the app or out of it), closing the tab, and the browser's Back and Forward. `dirty` must turn false once the draft is dropped. Back and Forward need `SmoothRouter`. With two unsaved forms open at once, Back asks for each of them; a link asks once and leaves both.
 - Motion: `motionOff`, `crossFade`, `useCountUp` (`lib/motion.ts`), `useListSlide`, `useColumnSlide` (`lib/flip.ts`), `revealTheme`, `originOf` (`lib/themeReveal.ts`). See `motion.md`.
-- Files: `downloadTable(title, head, rows, format?)`, `toXlsx`, `toCsv` (cells that look like formulas are neutralised).
+- Files: `downloadTable(title, head, rows, format?)`, `saveBlob(blob, fileName)`, `toXlsx`, `toCsv` (cells that look like formulas are neutralised).
 - Data: `createStore(initial, { name, local }?)` (`lib/store.ts`; a named store is what `live` shares), `newId`, `submit(fn)`, `useNow(step)`, `parseNumber`, `cleanPhone`, `ago`, `formatTime`, `formatNumber`.
 - `retryLazy(() => import(…))` (`lib/retryLazy.ts`) instead of `lazy`; `RouteErrorBoundary area="part"` around it for a part of a page.
 - `getSaveError(err)`: the toast of a failed save.
 - `classify(status | null, online) → 'ok' | 'signedOut' | 'offline' | 'unreachable' | 'error'` (`lib/outcome.ts`).
+- `copyText(text, done?, onDone?)` (`lib/copy.ts`): copies and toasts, also when the browser refuses.
+- `formatBytes(n)` → `1.5 MB`; put it in `<bdi dir="ltr">`.
+- `visibleCode(text)`, `visibleProse(text)` (`lib/visible.ts`): show hidden and direction-changing characters as `⟨U+202E⟩`, so text written by someone else cannot look like something it is not. `visibleCode` for names, paths and code; `visibleProse` for sentences (keeps what Arabic and emoji need). For display only: never save, compare or send the result.
+- `diffKinds(lines, git)`: what each line of a diff is. `routePath(pathname, root)`: a path as the router sees it, `null` outside the app.
+- `noteBuild(id)`, `useNewBuild()` (`lib/newBuild.ts`): see `patterns.md`, “A new version is out”.
 - `cn`, `intlLocale()` (`ar-EG-u-nu-latn` / `en-GB`), `formatDate`, `formatCompact`, `useDebouncedValue`, `useUrlFilters`.
 - `i18n/index.ts`: en + ar, detection, `<html lang dir>` sync. `SUPPORTED_LANGUAGES`, `isRtl`.
 - `components/shared` also has `ScrollRow` (one row that scrolls, with drag and edge fade) and `Truncate`.

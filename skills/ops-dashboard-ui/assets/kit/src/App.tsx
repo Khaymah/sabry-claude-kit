@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Toaster } from 'sonner';
 import { ConnectionFrame } from '@/app/ConnectionFrame';
+import { NewBuildNotice } from '@/app/NewBuildNotice';
 import { SheetHost } from '@/app/SheetHost';
 import { useAccess } from '@/app/access';
 import { useBadges } from '@/app/badges';
@@ -102,6 +103,7 @@ export default function App() {
     <ThemeProvider>
       {GATES.reduce((inside, Gate) => <Gate>{inside}</Gate>, <Shell />)}
       <GlobalTooltip />
+      <NewBuildNotice />
       <ThemedToaster />
     </ThemeProvider>
   );

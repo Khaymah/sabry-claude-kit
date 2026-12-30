@@ -16,5 +16,7 @@ export { PasswordInput, type PasswordInputProps } from './PasswordInput';
 export { PageTabs, type PageTab, type PageTabsProps } from './PageTabs';
 export { ScrollRow } from './ScrollRow';
 export { Truncate } from './Truncate';
+export { DiffBlock } from './DiffBlock';
+export { CodeBlock } from './CodeBlock';
 export { RouteErrorBoundary } from './RouteErrorBoundary';
 export { ConnectionBar, ConnectionState, type ConnectionProps } from './Connection';

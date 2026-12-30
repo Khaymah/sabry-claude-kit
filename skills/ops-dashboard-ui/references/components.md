@@ -55,7 +55,7 @@ FILTER_CONTROL = 'h-8 rounded-[10px] border border-input bg-muted px-2.5 text-[1
 ```
 
 - `FilterBar`: `role="group" aria-label`, `flex flex-wrap items-center gap-1.25`; `FilterBarSpacer` = `<span class="ms-auto">` to push refresh/export to the end.
-- `SearchFilter`: debounced 350ms, Enter commits now, trims; icon `start-2.5 size-4`, input `ps-8`, `min-w-[140px] flex-[1_1_160px]`.
+- `SearchFilter`: debounced 350ms, Enter commits now and calls `onEnter`, trims; icon `start-2.5 size-4`, input `ps-8`, `min-w-[140px] flex-[1_1_160px]`.
 - `SelectFilter`: native select with `FILTER_CONTROL max-w-[170px]`.
 - `DateRangeFilter`: two dates `w-[136px] px-2`, en dash between, `max`/`min` cross-linked.
 - `FilterChip`: `inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3.5 text-[13px]`; active `border-primary-text bg-primary-text/12 text-primary-text`; idle `border-input text-foreground/80 hover:bg-accent`; dashed (add-filter) `border-dashed border-input text-muted-foreground hover:text-foreground`. `aria-pressed`.
@@ -120,17 +120,22 @@ Start side: range text (`1–100 of 2,340`, locale numbers) + page-size select (
 - Optional `tabs` row `px-3 pt-1`. Body `scroll-mobile flex-1 overflow-y-auto overscroll-contain px-3 py-2.5`. Footer `flex justify-end gap-1 border-t border-border bg-card px-3 py-2`.
 - `onSubmit` wraps the panel in a `<form noValidate>` so the footer button submits.
 - Stack: opening a sheet from a sheet pushes it; the one behind recedes (depth transform), becomes `inert`. Only the top layer gets Escape and Tab. Max visual depth 3. `dismissible={false}` while saving.
-- Detail content: `DetailRows` = `<dl>` of rows `flex justify-between gap-2 border-b border-row-line py-1.5 text-sm`, label `text-muted-foreground`, value `text-end text-strong`; `Timeline` = 9px accent-ink dots on a 1px `bg-border` rail, label strong, time xs muted, note 13px muted.
+- Detail content: `DetailRows` = `<dl>` of rows `flex justify-between gap-2 border-b border-row-line py-1.5 text-sm`, label `text-muted-foreground`, value `text-end text-strong`; `Timeline` = 9px accent-ink dots on a 1px `bg-border` rail, label strong, time xs muted, note 13px muted; time and note are text or nodes.
+
+## Code and diff
+
+- `CodeBlock`: `flex min-w-0 flex-col gap-1.5`; `<pre dir="ltr" tabindex="0" aria-label>` `max-h-[40dvh] overflow-auto rounded-xl border border-border bg-surface p-3 font-mono text-xs leading-5 break-all whitespace-pre-wrap select-all`; under it a copy button `outline sm self-start`.
+- `DiffBlock`: `<pre dir="ltr" tabindex="0" aria-label>` `max-h-[60dvh] overflow-auto rounded-xl border border-border bg-surface py-2 font-mono text-xs leading-5`; each line `block px-3 min-w-max whitespace-pre` (`wrap`: `whitespace-pre-wrap [overflow-wrap:anywhere]`). Tones: added `bg-success/10 text-success-text`, removed `bg-destructive/10 text-danger-text`, same `text-foreground`, hunk `text-info`, header `text-muted-foreground`. Hidden characters show as `⟨U+202E⟩`.
 
 ## Confirm dialog
 
-`role="alertdialog"`, portalled to `body`, `fixed inset-0 z-[400] flex items-center justify-center bg-scrim p-2 backdrop-blur-[2px]`; panel `w-full max-w-[400px] max-h-[90dvh] overflow-y-auto rounded-[20px] border border-input bg-card p-3 shadow-float`; title `text-[17px] font-semibold text-strong mb-1`; description `text-sm leading-relaxed text-muted-foreground`; actions `flex gap-1.5`: cancel `outline flex-1`, confirm `default` or `destructive` `flex-1`. Closing is blocked while pending. Backdrop click closes.
+`role="alertdialog"`, portalled to `body`, `fixed inset-0 z-[400] flex items-center justify-center bg-scrim p-2 backdrop-blur-[2px]`; panel `w-full max-w-[400px] max-h-[90dvh] overflow-y-auto rounded-[20px] border border-input bg-card p-3 shadow-float`; title `text-[17px] font-semibold text-strong mb-1`; description `text-sm leading-relaxed text-muted-foreground`; actions `flex gap-1.5`: cancel `outline flex-1`, confirm `default` or `destructive` `flex-1`. Closing is blocked while pending. Backdrop click closes. The dialog takes focus once, when it opens.
 
 ## Popover, tooltip, toast
 
 - Popover: base-ui `Popover`, `rounded-xl border border-input bg-popover p-2.5 shadow-xl`, z 200.
 - Global tooltip (one instance reading `title`/data attributes): `fixed z-[1000] max-w-[16rem] rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-strong shadow-lg`.
-- Toasts: sonner, `richColors`, bottom corner on the menu's side, top centre on a phone, `theme` follows the app mode. Success after mutations, error with the API message.
+- Toasts: sonner, `richColors`, bottom corner on the menu's side, top centre on a phone, `theme` follows the app mode. Success after mutations, error with the API message. A new version of the app: `toast.info` that stays, with Reload. Its stylesheet is imported in `main.tsx`, not injected.
 
 ## Empty, error, loading
 

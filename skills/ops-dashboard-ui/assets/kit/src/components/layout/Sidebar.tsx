@@ -251,7 +251,7 @@ export function Sidebar({ brand, sections, user, onLogout, ready = true, badges 
 
         {footer ? (
           <div className="grid shrink-0 items-end">
-            <div inert={rail} className={`w-[216px] [grid-area:1/1] ${FADE} max-md:w-full ${rail ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>{footer}</div>
+            <div inert={rail} className={`w-[216px] min-w-0 [grid-area:1/1] ${FADE} max-md:w-full ${rail ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>{footer}</div>
             {railFooter && onExpand ? <div inert={!rail} className={`flex w-[40px] justify-center [grid-area:1/1] ${FADE} max-md:hidden ${rail ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>{railFooter(onExpand)}</div> : null}
           </div>
         ) : (
