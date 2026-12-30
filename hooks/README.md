@@ -141,7 +141,7 @@
 | `adapt.py` | يشغّل نفس الـ hooks تحت Codex أو Gemini CLI أو Cursor (قسم 8) |
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
-| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر المشروع في جدول كل المشاريع) · `sync` (ابعت حالة المشروع للسيرفر دلوقتي) · `board` (كل المشاريع من السيرفر، سطر لكل مشروع بآخر ليلة). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
+| `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر واحد للمشروع الحالي، للعرض بس) · `sync` (ابعت حالة المشروع للسيرفر دلوقتي) · `board` (كل المشاريع من السيرفر، سطر لكل مشروع بآخر ليلة). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
 | `kit_night.py` | وضع النوم: `collect` (المفتوح في الـ Gate والخطط والـ change requests الموافق عليها) · `new` · `check` · `start` · `status` · `report` (هيكل التقرير من الأمر، واللي ناقصه) · `save` (الأمر والتقرير على `night/<date>/order` من غير ما يلمس الـ working tree) · `resume` (بعد استبدال الجهاز) · `close`. الأمر مابيتنفذش غير بعد `start` على نفس الجهاز: علامة بره الريبو، فأمر جاي جوه ريبو معمول له clone بيتجاهل. مع الـ Kit Hub الليلة بتتبعت للسيرفر عند `start` وكل Stop و `report` و `close`. بيستخدمه skill `kit-night` و `project-brief.py` |
 | `kit_profile.py` | CLI الـ profile (قسم 2). `server-sync` بيزامنه مع سيرفر الـ memory (قسم "الـ Kit Hub") |
 | `usage.py` | `report` · `report --current` · `report --json`: فين التوكنز راحت (الـ skill `/sabry-kit:kit-stats`) |
@@ -270,7 +270,7 @@ for t in hooks/test_*.py; do python3 "$t" >/dev/null && echo "PASS $t" || echo "
 |---|---|---|
 | الـ profile (`profile.json` من غير مفتاح التوقيع، و `profile.md`) | أول جلسة لو السيرفر فاضي، وبعد أي تغيير على الجهاز | أول كل جلسة. جلسة cloud بتاخده من تاني turn |
 | الدروس (العامة وبتاعة المشروع) والتفضيلات | لحظة التسجيل، وكل الدروس القديمة مرة واحدة أول جلسة | أول الجلسة (العامة وبتاعة الريبو)، وعند أول ملف أو أمر مطابق |
-| حالة المشروع (الـ gates، البند الجاي، عدّاد SCOPE والـ change requests) | بعد `init` و `gate`، ولما الـ turn يخلص والحالة اتغيرت | `kit_project.py board` (من جهاز مسجّل بس) |
+| حالة المشروع (الـ gates، البند الجاي، عدّاد SCOPE والـ change requests) | بعد `init` و `gate`، ولما الـ turn يخلص والحالة اتغيرت | `kit_project.py board` (من جهاز مسجّل بس)، أو `project_board` و `project_read` من الـ connector (cloud وموبايل) |
 | الليلة (البنود، حالتها، الـ PRs، التقرير) | `start`، كل Stop، `report`، `close` | آخر ليلة لكل مشروع في `board` |
 
 - **الـ profile:** المقارنة مفتاح بمفتاح. الاسم واللغة والأسلوب والـ stack بيتطبقوا لوحدهم مع سطر بيقول إيه اتغير. `mode` و `questions` و `git_name` و `git_email` و `notes` وعنوان السيرفر بيستنوا كلمة المالك: السطر بيعرض القيم كاملة وفي آخره الأمر ومعاه **كود** بيحدد الفروق المعروضة بالظبط (`server-sync --yes <code>` / `--no <code>`). مفيش حماية بتتقفل من السيرفر. `profile.md` لو اتغير في الناحيتين: نسخة السيرفر بتتحفظ في `profile.md.server` والاختيار بـ `--notes mine|server <code>`. `--show` بيطبع الفروق الطويلة، و `--replace-server` بيحط نسخة الجهاز فوق نسخة سيرفر الكيت مش قادر يقراها.

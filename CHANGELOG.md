@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2 — 2026-12-30
+
+- **kit-project: the list of all projects works in cloud sessions from the server.** Where `kit_project.py board` cannot read the board, the skill asks the Shared Memory connector (`project_board`, and `project_read` for one project or one night), and also shows the night tasks that wait for the owner. It needs the connector tools of the memory server from the same day, and a connection with write or review access.
+- **The hand-kept list `/owner/portfolio.md` is retired.** Nothing reads or writes it any more; the file itself is left where it is.
+
 ## 0.15.1 — 2026-12-30
 
 Found while bringing the 0.15.0 tables to a real dashboard.
