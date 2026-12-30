@@ -5,6 +5,7 @@ import type { FilterSlot } from '@/components/filters';
 import { formatDate, formatNumber } from '@/lib/formatDate';
 import { createStore } from '@/lib/store';
 import { useToday } from '@/lib/useNow';
+import { visibleProse } from '@/lib/visible';
 import { useAddress } from './address';
 import { matcherOf, readConditions, writeConditions, type Condition, type Draft } from './conditions';
 import { LiveConditions, type LabelledColumn } from './LiveConditions';
@@ -32,7 +33,7 @@ function useClaim() {
 export function useConditions<T>({ table, columns, rows, search, remote, scope, onApply }: ConditionsAsked<T>) {
   const { t } = useTranslation();
   const now = useToday();
-  const filterable = columns.filter((c) => c.filter);
+  const filterable = columns.filter((c) => c.filter).map((c) => ({ ...c, label: c.filter!.label ?? c.label }));
   const enabled = filterable.length > 0 && (!remote || Boolean(remote.conditions));
   const name = `where.${table}`;
   const { value, write } = useAddress(name);
@@ -82,9 +83,9 @@ export function useConditions<T>({ table, columns, rows, search, remote, scope, 
     const own = filterable.find((c) => c.id === column)!;
     const filter = own.filter!;
     const one = (x: string | number) => {
-      if (filter.kind === 'choice') return filter.options.find((o) => o.value === x)?.label ?? String(x);
+      if (filter.kind === 'choice') return visibleProse(filter.options.find((o) => o.value === x)?.label ?? String(x));
       if (filter.kind === 'number') return formatNumber(Number(x));
-      return filter.kind === 'date' ? day(String(x)) : String(x);
+      return filter.kind === 'date' ? day(String(x)) : visibleProse(String(x));
     };
     if (op === 'last') return t('smart.pillLast', { column: own.label, count: held as number, formatted: formatNumber(held as number) });
     const values = held === null ? '' : Array.isArray(held) ? held.map(one).join(op === 'between' ? ' – ' : t('smart.comma')) : one(held);

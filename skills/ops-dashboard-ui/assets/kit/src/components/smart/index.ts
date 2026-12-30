@@ -7,3 +7,4 @@ export { moved } from './tableSort';
 export { matcherOf, type ChoiceOption, type ColumnFilter, type Condition, type Operator } from './conditions';
 export { foldText } from './foldText';
 export type { CellChange, EditResult, RowMove } from './editModel';
+export { useMatch, withoutColumn } from './useMatch';

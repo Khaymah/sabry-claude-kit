@@ -79,3 +79,20 @@ test('a number column may read numeric strings', () => {
   const match = matcherOf(codes, [{ column: 'code', op: 'gte', value: 10 }], 0);
   assert.deepEqual(['9', '12', '', 'x'].map((code) => match({ code })), [false, true, false, false]);
 });
+
+test('"is" matches the name on screen when the search text of the column holds more', () => {
+  const people = [{ name: 'Mona Adel', id: 2001, rank: 3 }, { name: 'Mona', id: 2002, rank: 1 }];
+  const wide: Array<Filtered<(typeof people)[number]>> = [
+    { id: 'name', value: (r) => r.name, text: (r) => `${r.name} ${r.id}`, filter: { kind: 'text' } },
+    { id: 'rank', value: (r) => r.rank, text: (r) => `level ${r.rank}`, filter: { kind: 'text' } },
+    { id: 'other', value: (r) => r.name, text: (r) => String(r.id), filter: { kind: 'text' } },
+    { id: 'code', value: (r) => r.name, filter: { kind: 'text', of: (r) => String(r.id) } },
+  ];
+  const ids = (condition: Condition) => people.filter(matcherOf(wide, [condition], 0)).map((r) => r.id);
+  assert.deepEqual(ids({ column: 'name', op: 'is', value: 'mona' }), [2002]);
+  assert.deepEqual(ids({ column: 'name', op: 'is', value: 'Mona Adel 2001' }), [2001]);
+  assert.deepEqual(ids({ column: 'name', op: 'contains', value: '2001' }), [2001]);
+  assert.deepEqual(ids({ column: 'rank', op: 'is', value: '3' }), []);
+  assert.deepEqual(ids({ column: 'code', op: 'is', value: 'Mona' }), []);
+  assert.deepEqual(ids({ column: 'other', op: 'is', value: 'Mona' }), []);
+});
