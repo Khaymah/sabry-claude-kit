@@ -9,6 +9,10 @@
 - **ops-dashboard-ui: one columns panel.** Group by moved into it from the toolbar, with the totals switch, a column search and pinning to the start or the end. Saved views from before still load.
 - **ops-dashboard-ui: reading a wide or folded table.** Figures fade where they hide behind a pinned column, pins give way when the rest would have no room, a folded group takes one place on the page, and a movable header shows the grab cursor.
 - **ops-dashboard-ui: two table props.** `canOpen` for rows that open nothing, `lockGroup` for a grouping the reader cannot change.
+- **ops-dashboard-ui: filter by conditions.** A column that declares `filter` can be asked “any of”, “contains”, “between”, “in the last N days” and more, inside the page’s own filter button. The count shows before Apply, the applied conditions are pills and live in the address, and a server list gets them as plain data.
+- **ops-dashboard-ui: an empty result says why.** When the search or the filters leave nothing, the table says so and offers “Clear all”; its search folds Arabic letters as the conditions do, a cut filter pill shows its whole text, and on phones the filter targets are 40px.
+- **ops-dashboard-ui: table fixes.** Scrolling no longer re-renders the rows, Enter or a press on a link in a cell no longer opens the row, folding a group that continues from the previous page follows it there, and pinned columns no longer push out the actions column.
+
 
 ## 0.13.0 — 2026-12-30
 

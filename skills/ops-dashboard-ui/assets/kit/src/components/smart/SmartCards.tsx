@@ -20,7 +20,7 @@ export interface SmartCardsProps<T> {
   canOpen?: (row: T) => boolean;
   actions?: (row: T) => ReactNode;
   selection?: DataTableSelection<T>;
-  emptyText: string;
+  emptyText: ReactNode;
   blurred: boolean;
   isFolded?: (row: T) => boolean;
   expandButton?: (row: T) => ReactNode;
@@ -101,7 +101,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
         return (
           <Fragment key={key}>
             {group ? (
-              <li className="sticky top-0 z-[5] -mx-2 flex items-center gap-1.5 bg-background/95 px-2.5 py-1 text-[13px] font-semibold text-strong">
+              <li data-group={group.key} className="sticky top-0 z-[5] -mx-2 flex items-center gap-1.5 bg-background/95 px-2.5 py-1 text-[13px] font-semibold text-strong">
                 <button type="button" aria-expanded={!group.folded} onClick={group.onToggle} className="flex min-h-10 min-w-0 flex-1 flex-col justify-center text-start">
                   <span className="flex items-center gap-1.5">
                     <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', group.folded && '-rotate-90 rtl:rotate-90')} aria-hidden />
@@ -124,7 +124,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
               aria-pressed={selection ? picked : undefined}
               aria-describedby={!selection && press ? hintId : undefined}
               onClick={(event) => {
-                if (press && (selection || !(event.target as HTMLElement).closest('[data-prevent-row-click],a,select,input'))) press();
+                if (press && (selection || !(event.target as HTMLElement).closest('[data-prevent-row-click],a,button,input,select,textarea,label'))) press();
               }}
               onKeyDown={(event) => {
                 if (!press || event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;

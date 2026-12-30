@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byGroup, domKey, keptKeys, membersOf, pageOf, startsGroup, type Placed } from './tableModel.ts';
+import { byGroup, domKey, keptKeys, membersOf, pageOf, pageOfGroup, startsGroup, type Placed } from './tableModel.ts';
 
 const make = (id: string, count: number): Array<Placed<string>> => Array.from({ length: count }, (_, i) => ({ row: `${id}${i}`, bucket: { id, rank: 0, label: 'Same name' } }));
 const list = [...make('a', 30), ...make('b', 30)];
@@ -44,4 +44,9 @@ test('rows that left the page are forgotten, and nothing changes when none did',
 test('a key with spaces makes a usable id', () => {
   assert.equal(/\s/.test(domKey('row 1')), false);
   assert.notEqual(domKey('row 1'), domKey('row-1'));
+});
+
+test('a group is found on the page where it starts once folded', () => {
+  assert.equal(pageOfGroup(list, 'a', { ...asked, fold: { all: false, except: ['a'] } }), 1);
+  assert.equal(pageOfGroup(list, 'b', { ...asked, fold: { all: false, except: ['b'] } }), 2);
 });

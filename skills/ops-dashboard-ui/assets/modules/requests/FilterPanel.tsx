@@ -34,7 +34,7 @@ export function FilterPanel({ rows, filters, count, onChange, before }: { rows: 
   const input = (key: string, type: 'number' | 'date', edge: 'from' | 'to') => <input id={`rf-${key}`} type={type} aria-label={t(`filters.${edge}`)} placeholder={t(`filters.${edge}`)} min={type === 'number' ? 0 : undefined} className={FIELD_CLASS} value={filters[key]} onChange={(e) => onChange({ [key]: e.target.value })} />;
   return (
     <MoreFilters label={t('requests.filter')} activeCount={count} width={440}>
-      <div className="grid grid-cols-2 gap-2 p-0.5 sm:max-h-[62dvh] sm:overflow-y-auto">
+      <div className="grid grid-cols-2 gap-2 p-0.5">
         {before}
         {select('team', t('requests.team'), leads.map((p) => [p.id, p.name]))}
         <Field label={t('requests.owner')}>

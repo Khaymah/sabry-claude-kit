@@ -16,7 +16,7 @@ export function DataTableGroupRow<T>({ group, columns, pinning }: { group: DataT
     </>
   );
   return (
-    <tr className="group-row">
+    <tr className="group-row" data-group={group.key}>
       <th scope="rowgroup" colSpan={span} className={cn('px-2.5 text-start text-xs font-semibold text-strong', group.onToggle ? 'py-0.5' : 'py-1.5', totals && columns.slice(0, span).every((c) => c.pin === 'start') && 'pin-start')}>
         {group.onToggle ? (
           <button type="button" aria-expanded={!group.folded} onClick={group.onToggle} className="sticky start-2.5 inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded">

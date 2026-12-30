@@ -13,10 +13,11 @@ test('the usual first column and actions column need no measuring', () => {
   assert.equal(needsOffsets(columns), true);
 });
 
-test('pins stop where the rest would have no room, start columns kept before end ones', () => {
+test('pins stop where the rest would have no room, the actions column reserved before any other', () => {
   assert.deepEqual(droppedPins(columns, () => 100, 2000), []);
-  assert.deepEqual(droppedPins(columns, () => 100, 640), ['amount', '__actions'].filter((id) => id === 'amount'));
-  assert.deepEqual(droppedPins(columns, () => 100, 460), ['owner', '__actions', 'amount']);
+  assert.deepEqual(droppedPins(columns, () => 100, 640), ['amount']);
+  assert.deepEqual(droppedPins(columns, () => 100, 460), ['name', 'owner', 'amount']);
+  assert.deepEqual(droppedPins(columns, () => 100, 340), ['__select', 'name', 'owner', 'amount']);
 });
 
 test('the lead columns are the control columns before the first data column', () => {

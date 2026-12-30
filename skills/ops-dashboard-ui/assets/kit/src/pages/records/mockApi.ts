@@ -1,4 +1,5 @@
 import { answer } from '@/app/mockServer';
+import { matcherOf, type Condition, type ColumnFilter } from '@/components/smart';
 
 export type RecordStatus = 'new' | 'active' | 'done' | 'blocked';
 
@@ -25,6 +26,7 @@ export interface ListQuery {
   owner: string;
   from: string;
   to: string;
+  conditions?: Condition[];
 }
 
 export interface ListResult {
@@ -51,11 +53,20 @@ const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
   createdAt: new Date(START + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
 }));
 
+const field = (id: string, of: keyof RecordRow, kind: ColumnFilter<RecordRow>['kind']) => ({
+  id,
+  value: (row: RecordRow) => row[of],
+  filter: (kind === 'choice' ? { kind, options: [] } : { kind }) as ColumnFilter<RecordRow>,
+});
+const FIELDS = [field('name', 'name', 'text'), field('phone', 'phone', 'text'), field('owner', 'owner', 'choice'), field('status', 'status', 'choice'), field('amount', 'amount', 'number'), field('created', 'createdAt', 'date')];
+
 export async function listRecords(query: ListQuery): Promise<ListResult> {
   await answer(450);
   const needle = query.search.toLowerCase();
+  const meets = matcherOf(FIELDS, query.conditions ?? [], Date.now());
   const base = db.filter(
     (row) =>
+      meets(row) &&
       (!needle || row.name.toLowerCase().includes(needle) || row.phone.includes(needle)) &&
       (!query.owner || row.owner === query.owner) &&
       (!query.from || row.createdAt >= query.from) &&

@@ -55,6 +55,7 @@ export default function RecordsPage() {
     owner,
     from,
     to,
+    conditions: asked?.conditions,
   };
   const list = useQuery({ queryKey: ['records', query], queryFn: () => listRecords(query), placeholderData: keepPreviousData, enabled: asked !== null });
   const rows = list.data?.rows ?? [];
@@ -85,6 +86,7 @@ export default function RecordsPage() {
       id: 'name',
       label: t('records.table.name'),
       value: (row) => row.name,
+      filter: { kind: 'text' },
       skeleton: <SkeletonLine lineClassName="w-28" />,
       cell: (row) => (
         <span className="flex items-center gap-1.5">
@@ -96,11 +98,11 @@ export default function RecordsPage() {
         </span>
       ),
     },
-    { id: 'phone', label: t('records.table.phone'), value: (row) => row.phone, sortable: false, card: 'contact', skeleton: <SkeletonLine lineClassName="w-28" />, cell: (row) => <PhoneLinks phone={row.phone} /> },
-    { id: 'owner', label: t('records.table.owner'), value: (row) => row.owner, cell: (row) => row.owner },
-    { id: 'status', label: t('records.table.status'), value: (row) => row.status, text: (row) => t(`records.status.${row.status}`), card: 'badge', skeleton: <SkeletonPill />, cell: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge> },
-    { id: 'amount', label: t('records.table.amount'), value: (row) => row.amount, cell: (row) => <bdi dir="ltr" className="tabular-nums">{money.format(row.amount)}</bdi> },
-    { id: 'created', label: t('records.table.created'), value: (row) => row.createdAt, cell: (row) => <bdi>{formatDate(row.createdAt)}</bdi> },
+    { id: 'phone', label: t('records.table.phone'), value: (row) => row.phone, filter: { kind: 'text' }, sortable: false, card: 'contact', skeleton: <SkeletonLine lineClassName="w-28" />, cell: (row) => <PhoneLinks phone={row.phone} /> },
+    { id: 'owner', label: t('records.table.owner'), value: (row) => row.owner, filter: { kind: 'choice', options: RECORD_OWNERS.map((value) => ({ value, label: value })) }, cell: (row) => row.owner },
+    { id: 'status', label: t('records.table.status'), value: (row) => row.status, filter: { kind: 'choice', options: RECORD_STATUSES.map((value) => ({ value, label: t(`records.status.${value}`), count: counts?.[value] })) }, text: (row) => t(`records.status.${row.status}`), card: 'badge', skeleton: <SkeletonPill />, cell: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge> },
+    { id: 'amount', label: t('records.table.amount'), value: (row) => row.amount, filter: { kind: 'number' }, cell: (row) => <bdi dir="ltr" className="tabular-nums">{money.format(row.amount)}</bdi> },
+    { id: 'created', label: t('records.table.created'), value: (row) => row.createdAt, filter: { kind: 'date' }, cell: (row) => <bdi>{formatDate(row.createdAt)}</bdi> },
   ];
   const groups: Array<GroupDef<RecordRow>> = [
     { id: 'status', label: t('records.table.status'), of: (row) => ({ id: row.status, rank: RECORD_STATUSES.indexOf(row.status), label: t(`records.status.${row.status}`) }) },
@@ -144,6 +146,8 @@ export default function RecordsPage() {
         resetKey={[status, owner, from, to].join('|')}
         remote={{
           total: list.data?.total ?? 0,
+          conditions: true,
+          countFor: async (conditions) => (await listRecords({ ...query, page: 1, limit: 0, conditions })).total,
           pending: list.isPending,
           refetching: list.isPlaceholderData,
           onQuery: (next) => { setAsked(next); if (next.search !== asked?.search) setSelected(new Set()); },

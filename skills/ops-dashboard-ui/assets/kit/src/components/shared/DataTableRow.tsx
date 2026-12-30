@@ -23,7 +23,7 @@ export function DataTableRow<T>({ row, index, rowKey, columns, pinning, selected
   const lead = flush ? leadCount(columns.map((c) => c.id)) : 0;
   const start = columns.slice(0, lead).reduce((sum, c) => sum + (widths?.[c.id] ?? 0), 0);
   const press = (target: EventTarget) => {
-    if (!onPress || (target as HTMLElement).closest('[data-prevent-row-click]')) return false;
+    if (!onPress || (target as HTMLElement).closest('[data-prevent-row-click],a,button,input,select,textarea,label')) return false;
     onPress(row, index);
     return true;
   };
@@ -33,7 +33,7 @@ export function DataTableRow<T>({ row, index, rowKey, columns, pinning, selected
         tabIndex={onPress ? 0 : undefined}
         aria-describedby={onPress ? hintId : undefined}
         aria-selected={selected}
-        data-row={selected === undefined ? undefined : rowKey}
+        data-row={rowKey}
         data-pick={pickable ? '' : undefined}
         data-open={expanded ? '' : undefined}
         className={cn(
@@ -43,12 +43,13 @@ export function DataTableRow<T>({ row, index, rowKey, columns, pinning, selected
         )}
         onClick={(e) => { press(e.target); }}
         onKeyDown={(e) => {
-          if ((e.key === 'Enter' || e.key === ' ') && press(e.target)) e.preventDefault();
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && press(e.target)) e.preventDefault();
         }}
       >
         {columns.map((c) => (
           <td
             key={c.id}
+            data-col={c.id}
             style={pinning.styleOf(c)}
             className={cn('px-2.5 py-2 whitespace-nowrap text-start text-sm', c.cellClassName, pinning.classOf(c))}
           >

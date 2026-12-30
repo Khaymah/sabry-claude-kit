@@ -1,30 +1,27 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import Download from 'lucide-react/dist/esm/icons/download.mjs';
-import ListChecks from 'lucide-react/dist/esm/icons/list-checks.mjs';
-import { SearchFilter } from '@/components/filters';
-import { DataTable, Pagination, Reveal, TableRegion, type DataTableColumn, type DataTableSelection } from '@/components/shared';
+import { toast } from 'sonner';
+import { ActiveFilters, FilterReportContext, FilterSlotContext, MoreFilters, SearchFilter } from '@/components/filters';
+import { DataTable, Pagination, TableRegion, type DataTableColumn, type DataTableSelection } from '@/components/shared';
 import { Truncate } from '@/components/shared/Truncate';
-import { CardSkeleton } from '@/components/skeleton';
 import { usePhone } from '@/hooks/usePhone';
 import type { Cell } from '@/lib/csv';
 import { downloadTable } from '@/lib/download';
 import { useColumnSlide } from '@/lib/flip';
 import { formatNumber } from '@/lib/formatDate';
 import { motionOff } from '@/lib/motion';
-import { cn } from '@/lib/utils';
-import { ColumnsMenu } from './ColumnsMenu';
-import { ExpandButton } from './ExpandButton';
-import { PhoneAction } from './PhoneAction';
-import { RowFacts } from './RowFacts';
-import { SmartCards } from './SmartCards';
-import { ViewSheet } from './ViewSheet';
+import type { ColumnFilter, Condition } from './conditions';
+import { PhoneTable } from './PhoneTable';
+import { TableToolbar } from './TableToolbar';
 import { arrange, reorderShown } from './tableColumns';
-import { foldEvery, isFolded, toggleFold } from './tableGroups';
-import { byGroup, domKey, groupKey, keptKeys, membersOf, pageOf, startsGroup } from './tableModel';
-import { compare } from './tableSort';
 import { totalsOf } from './tableTotals';
 import { useColumnDrag } from './useColumnDrag';
+import { useConditions } from './useConditions';
+import { useGroupFolds } from './useGroupFolds';
+import { useRowSummaries } from './useRowSummaries';
+import { useEmptyText, useFilterReports } from './useTableFilters';
+import { searchOf, useTableRows } from './useTableRows';
+import { ViewSheet } from './ViewSheet';
 import { LIMITS, useTableView, type Bucket, type TableQuery, type TableView } from './tableView';
 
 export interface SmartColumn<T> {
@@ -41,6 +38,7 @@ export interface SmartColumn<T> {
   skeleton?: ReactNode;
   total?: 'sum' | 'count' | ((rows: T[]) => ReactNode);
   formatTotal?: (value: number) => ReactNode;
+  filter?: ColumnFilter<T>;
 }
 
 export interface GroupDef<T> {
@@ -60,6 +58,8 @@ export interface RemoteTable<T> {
   groupSums?: Record<string, Record<string, ReactNode>>;
   exportRows?: () => Promise<T[]>;
   cursor?: { hasNext: boolean; page?: number };
+  conditions?: boolean;
+  countFor?: (conditions: Condition[]) => Promise<number>;
 }
 
 export interface SmartTableProps<T> {
@@ -147,7 +147,32 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
   const group = groups.find((g) => g.id === (lockGroup ? startGroup ?? groups[0]?.id : view.group));
   const active = asGiven ? null : (view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : null));
 
-  const asked: TableQuery = { page, limit: view.limit, search: query, sort: active, group: group?.id ?? null };
+  const keeps = searchOf(columns, query);
+  const where = useConditions<T>({
+    table: id,
+    columns,
+    rows,
+    search: keeps,
+    remote,
+    scope: `${query}\n${resetKey}`,
+    onApply: (matches) => {
+      setPage(1);
+      if (!selection?.selected.size) return;
+      const kept = remote ? new Set<string>() : new Set(rows.filter(matches).map(rowKey).filter((key) => selection.selected.has(key)));
+      const dropped = selection.selected.size - kept.size;
+      if (!dropped) return;
+      selection.onChange(kept);
+      toast.info(remote ? t('smart.selectionCleared') : t('smart.dropped', { count: dropped, formatted: formatNumber(dropped) }));
+    },
+  });
+  const reports = useFilterReports(region);
+  const [lastWhere, setLastWhere] = useState(where.key);
+  if (lastWhere !== where.key) {
+    setLastWhere(where.key);
+    setPage(1);
+  }
+
+  const asked: TableQuery = { page, limit: view.limit, search: query, sort: active, group: group?.id ?? null, conditions: remote?.conditions ? where.applied : undefined };
   const signature = JSON.stringify(asked);
   const tell = useRef(remote?.onQuery);
   useEffect(() => {
@@ -157,21 +182,9 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     tell.current?.(JSON.parse(signature) as TableQuery);
   }, [signature]);
 
-  const by = active ? columns.find((c) => c.id === active.id) : undefined;
-  const bucket = (row: T): Bucket => (group ? (top?.is(row) ? { rank: -1, label: top.label } : group.of(row)) : { rank: 0, label: '' });
-  const words = (row: T) => columns.map((c) => c.text?.(row) ?? c.value(row)).filter((x) => typeof x === 'string').join(' ');
-  const placed = rows.map((row) => ({ row, bucket: bucket(row) }));
-  const sorted = remote
-    ? placed
-    : placed
-        .filter(({ row }) => !query || words(row).toLowerCase().includes(query.toLowerCase()))
-        .sort((a, b) => byGroup(a.bucket, b.bucket) || (by && active ? compare(by.value(a.row), by.value(b.row), active.dir) : 0));
-  const total = remote ? remote.total : sorted.length;
+  const list = useTableRows({ rows, columns, keeps: (row) => keeps(row) && (where.match?.(row) ?? true), group, top, active, remote, view, page });
+  const { sorted, total, members, shown, pages, current, range } = list;
   const cursor = remote?.cursor;
-  const fold = group ? view.folds[group.id] : undefined;
-  const { shown, pages, current, shut, range } = pageOf(sorted, { grouped: Boolean(group), fold, page, limit: view.limit, server: remote ? { total, hasNext: cursor?.hasNext } : undefined });
-  const members = group && !remote ? membersOf(sorted) : new Map<string, T[]>();
-  const countOf = (key: string) => (remote ? remote.groupTotals?.[key] : members.get(key)?.length);
 
   const pending = remote?.pending ?? loading ?? false;
   const arranged = arrange(view.order, view.hidden, view.pins);
@@ -179,10 +192,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
   const shownColumns = [...arranged.start, ...arranged.middle, ...arranged.end].map(columnOf);
   const headDown = useColumnDrag(region, arranged.middle, markColumns, (from, to) => change({ order: reorderShown(view.order, arranged.middle, from, to) }));
 
-  const buckets = new Map(shown.map((x) => [rowKey(x.row), x.bucket]));
-  const foldedRow = (row: T) => Boolean(group) && isFolded(fold, groupKey(buckets.get(rowKey(row))!));
-  const setFold = (next: NonNullable<typeof fold>) => change({ folds: { ...view.folds, [group!.id]: next } });
-  const folding = group ? { shut, server: Boolean(remote), toggle: () => { setFold(foldEvery(!shut)); if (!remote) setPage(1); } } : undefined;
+  const { foldedRow, folding, heading } = useGroupFolds({ region, rowKey, group, list, remote, view, change, setPage });
 
   const totalled = [first, ...shownColumns].filter((c) => (remote ? remote.totals?.[c.id] !== undefined : c.total));
   const hasTotals = remote ? Boolean(remote.totals && Object.keys(remote.totals).length) : columns.some((c) => c.total);
@@ -194,35 +204,8 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     return kept.length ? Object.fromEntries(kept) : undefined;
   };
 
-  const uid = useId();
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
-  if (!pending) {
-    const visible = new Set(shown.filter((x) => !foldedRow(x.row)).map((x) => rowKey(x.row)));
-    if (keptKeys(open, visible) !== open) setOpen(keptKeys(open, visible));
-    if (keptKeys(leaving, visible) !== leaving) setLeaving(keptKeys(leaving, visible));
-  }
-  const without = (set: ReadonlySet<string>, key: string) => new Set([...set].filter((x) => x !== key));
-  const toggleRow = (key: string) => {
-    if (open.has(key)) {
-      setOpen(without(open, key));
-      if (!motionOff()) setLeaving(new Set([...leaving, key]));
-    } else {
-      setOpen(new Set([...open, key]));
-      setLeaving(without(leaving, key));
-    }
-  };
   const nameOfRow = (row: T) => first.text?.(row) ?? String(first.value(row) ?? rowKey(row));
-  const expandButton = expand ? (row: T) => <ExpandButton open={open.has(rowKey(row))} name={nameOfRow(row)} controls={`${uid}${domKey(rowKey(row))}`} onClick={() => toggleRow(rowKey(row))} /> : undefined;
-  const summary = expand ? (row: T) => {
-    const key = rowKey(row);
-    if (!open.has(key) && !leaving.has(key)) return null;
-    return (
-      <Reveal id={`${uid}${domKey(key)}`} open={open.has(key)} onClosed={() => setLeaving((set) => without(set, key))}>
-        <div className={phone ? 'border-t border-row-line pt-2' : 'px-2.5 py-2 whitespace-normal'}>{expand(row)}</div>
-      </Reveal>
-    );
-  } : undefined;
+  const { expandButton, summary } = useRowSummaries({ rowKey, nameOf: nameOfRow, expand, pending, phone, visible: () => new Set(shown.filter((x) => !foldedRow(x.row)).map((x) => rowKey(x.row))) });
   const exportTable = exportName && total && (!remote || remote.exportRows) ? () => {
     const out = [first, ...shownColumns];
     const give = (list: T[]) => downloadTable(exportName, out.map((c) => c.label), list.map((row) => out.map((c) => (c.out ?? c.text ?? c.value)(row))));
@@ -249,15 +232,9 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     ...arranged.end.map((x) => toColumn(columnOf(x), 'end')),
     ...(actions ? [{ id: '__actions', header: <span className="sr-only">{t('common.actions')}</span>, pin: 'end' as const, skeleton: <span />, cell: actions }] : []),
   ];
-  const heading = (i: number) => {
-    if (!group || !shown[i] || !startsGroup(shown, i)) return null;
-    const { bucket: b } = shown[i]!;
-    const key = groupKey(b);
-    return { key, label: b.label, count: countOf(key), folded: isFolded(fold, key), onToggle: () => setFold(toggleFold(fold, key)) };
-  };
   const regroup = (next: string) => turn(() => { change({ group: next, sort: null }); setPage(1); });
   const sumsList = (values: Record<string, ReactNode> | undefined) => (values ? [first, ...shownColumns].filter((c) => values[c.id] !== undefined).map((c) => ({ label: c.short ?? c.label, value: values[c.id] })) : undefined);
-  const search = <SearchFilter label={t('smart.search')} placeholder={t('smart.search')} value={query} onChange={(v) => { setQuery(v); setPage(1); }} className={phone ? 'min-w-0 flex-1' : lead ? 'max-w-[220px]' : 'max-w-[320px]'} />;
+  const find = <SearchFilter label={t('smart.search')} placeholder={t('smart.search')} value={query} onChange={(v) => { setQuery(v); setPage(1); }} className={phone ? 'min-w-0 flex-1' : lead ? 'max-w-[220px]' : 'max-w-[320px]'} />;
   const blurred = turning || (remote?.refetching ?? false);
   const pager = (
     <Pagination
@@ -279,64 +256,71 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     />
   );
 
+  const own = where.slot && { ...where.slot, claimButton: undefined, claimPills: undefined };
+  const filterButtons = (
+    <FilterReportContext value={reports.report}>
+      <FilterSlotContext value={where.slot}>{filters}</FilterSlotContext>
+      {where.slot && !where.buttonTaken ? <FilterSlotContext value={own}><MoreFilters label={t('smart.filter')} /></FilterSlotContext> : null}
+    </FilterReportContext>
+  );
+  const notes = (
+    <FilterReportContext value={reports.report}>
+      {where.slot?.pills.length && !where.pillsTaken ? <FilterSlotContext value={own}><ActiveFilters filters={[]} onClearAll={() => {}} /></FilterSlotContext> : null}
+      <FilterSlotContext value={where.slot}>{notice}</FilterSlotContext>
+    </FilterReportContext>
+  );
+  const really = !remote && !rows.length && !reports.count;
+  const empty = useEmptyText({
+    searched: !really && query !== '',
+    filtered: !really && (where.applied.length > 0 || reports.count > 0),
+    emptyText,
+    onClear: () => {
+      setQuery('');
+      setPage(1);
+      reports.report.removed(null);
+      reports.clear();
+      where.clear();
+    },
+  });
+
   if (phone) {
-    const selectable = selection ? shown.filter((x) => selection.isSelectable?.(x.row) !== false && !foldedRow(x.row)).map((x) => rowKey(x.row)) : [];
-    const every = selectable.length > 0 && selectable.every((key) => selection!.selected.has(key));
-    const bare = !remote && rows.length <= FEW && !tools && !filters;
     return (
-      <div ref={region} className="flex min-w-0 flex-col gap-2">
-        {lead ? <div className="flex min-w-0 items-center gap-1"><div className="min-w-0 flex-1">{lead}</div>{help}</div> : null}
-        {bare || (cursor && !tools && !filters && !selection) ? null : (
-          <div className="flex min-w-0 items-center gap-1.5">
-            {tools ? <div className="row-scroll min-w-0 flex-1">{tools}</div> : cursor ? <span className="flex-1" aria-hidden /> : search}
-            {lead ? null : help}
-            {filters}
-            {selection && selectable.length ? (
-              <button type="button" aria-pressed={picking} aria-label={t('smart.pickMany')} onClick={() => { if (picking) selection.onChange(new Set()); setPicking(!picking); }} className={cn('flex size-10 shrink-0 items-center justify-center rounded-[10px] border', picking ? 'border-primary-text bg-primary-text/12 text-primary-text' : 'border-input bg-muted text-muted-foreground')}>
-                <ListChecks className="size-[18px]" aria-hidden />
-              </button>
-            ) : null}
-            {cursor ? null : <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={lockGroup ? [] : groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onExport={exportTable} hasTotals={hasTotals} folding={folding} />}
-          </div>
-        )}
-        {picking && selection ? (
-          <button type="button" onClick={() => { const next = new Set(selection.selected); selectable.forEach((key) => (every ? next.delete(key) : next.add(key))); selection.onChange(next); }} className="flex min-h-10 items-center justify-between rounded-xl bg-muted px-3 text-sm text-foreground">
-            <span>{t(every ? 'smart.unpickShown' : 'smart.pickShown', { total: selectable.length })}</span>
-            <bdi className="text-muted-foreground">{selection.selected.size}</bdi>
-          </button>
-        ) : null}
-        {notice}
-        {pending ? (
-          <div role="status" aria-busy="true" className="flex flex-col gap-1.5">{Array.from({ length: 4 }, (_, i) => <CardSkeleton key={i} />)}</div>
-        ) : (
-          <SmartCards rows={shown.map((x) => x.row)} rowKey={rowKey} columns={[first, ...shownColumns]} groupAt={(i) => { const head = heading(i); return head ? { ...head, totals: sumsList(groupSums(head.key)) } : null; }} isFolded={foldedRow} expandButton={expandButton} expanded={summary} onOpen={onOpen} canOpen={canOpen} actions={actions} selection={picking ? selection : undefined} emptyText={emptyText ?? t('dataTable.noData')} blurred={blurred} />
-        )}
-        {sums && !pending ? (
-          <div data-totals className="rounded-2xl border border-border bg-muted p-2.5">
-            <span className="mb-1 block text-[13px] font-semibold text-strong">{t('smart.totals')}</span>
-            <RowFacts items={sumsList(sums)!} />
-          </div>
-        ) : null}
-        {pages > 1 ? pager : null}
-        {action && !picking ? <><span aria-hidden className="h-12 shrink-0" /><PhoneAction>{action}</PhoneAction></> : null}
-      </div>
+      <PhoneTable<T>
+        region={region}
+        lead={lead}
+        help={help}
+        tools={tools}
+        find={find}
+        filters={filterButtons}
+        few={!remote && rows.length <= FEW}
+        unfiltered={!filters && !where.slot}
+        served={Boolean(cursor)}
+        menu={cursor ? null : <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={lockGroup ? [] : groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onExport={exportTable} hasTotals={hasTotals} folding={folding} />}
+        notes={notes}
+        selection={selection}
+        picking={picking}
+        onPicking={setPicking}
+        pending={pending}
+        cards={{ rows: shown.map((x) => x.row), rowKey, columns: [first, ...shownColumns], groupAt: (i) => { const head = heading(i); return head ? { ...head, totals: sumsList(groupSums(head.key!)) } : null; }, isFolded: foldedRow, expandButton, expanded: summary, onOpen, canOpen, actions, selection: picking ? selection : undefined, emptyText: empty, blurred }}
+        sums={sums ? sumsList(sums) : undefined}
+        pager={pages > 1 ? pager : null}
+        action={action}
+      />
     );
   }
   return (
     <div ref={region} data-fill={Math.max(total, peak) > LIMITS[0]! || undefined} className="flex min-h-0 flex-1 flex-col gap-1.5">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        {lead ? <div className={cn('flex min-w-0 max-w-full items-center gap-1', groups.length ? 'flex-[999_1_max-content]' : 'flex-[999_1_440px]')}><div className="min-w-0">{lead}</div>{help}</div> : null}
-        <div className={cn('flex min-w-0 max-w-full flex-wrap items-center gap-1.5', lead ? 'flex-[1_1_auto]' : 'flex-1')}>
-          {tools ?? (cursor ? null : search)}
-          {filters}
-          <span className="ms-auto max-sm:hidden" aria-hidden />
-          {lead ? null : help}
-          {exportTable ? <button type="button" aria-label={t('smart.export')} title={t('smart.export')} onClick={exportTable} className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-input text-muted-foreground hover:bg-accent hover:text-strong"><Download className="size-4" aria-hidden /></button> : null}
-          <ColumnsMenu columns={rest} view={view} change={change} reset={reset} groups={lockGroup ? [] : groups} onGroup={regroup} hasTotals={hasTotals} folding={folding} />
-          {action}
-        </div>
-      </div>
-      {notice}
+      <TableToolbar
+        lead={lead}
+        grouped={groups.length > 0}
+        help={help}
+        find={tools ?? (cursor ? null : find)}
+        filters={filterButtons}
+        onExport={exportTable}
+        menu={{ columns: rest, view, change, reset, groups: lockGroup ? [] : groups, onGroup: regroup, hasTotals, folding }}
+        action={action}
+      />
+      {notes}
       <TableRegion>
         <DataTable
           columns={table}
@@ -347,14 +331,14 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
           onRowClick={onOpen}
           canClick={canOpen}
           selection={selection}
-          emptyText={emptyText}
+          emptyText={empty}
           minWidthClassName="min-w-full"
           steady
           blurred={blurred}
           sortKey={active?.id}
           sortDir={active?.dir}
           onSort={(key) => turn(() => { change({ sort: active?.id === key ? { id: key, dir: active.dir === 'ASC' ? 'DESC' : 'ASC' } : { id: key, dir: 'ASC' } }); setPage(1); })}
-          groupBefore={group ? (_, i) => { const head = heading(i); return head ? { ...head, totals: groupSums(head.key) } : null; } : undefined}
+          groupBefore={group ? (_, i) => { const head = heading(i); return head ? { ...head, totals: groupSums(head.key!) } : null; } : undefined}
           isFolded={group ? foldedRow : undefined}
           footer={sums ? { ...sums, [first.id]: <span className="inline-flex items-center gap-1.5"><span className="font-medium text-muted-foreground">{t('smart.totals')}</span>{sums[first.id]}</span> } : undefined}
           renderExpanded={summary}

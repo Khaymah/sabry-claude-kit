@@ -22,7 +22,7 @@ export interface DataTableProps<T> {
   isLoading?: boolean;
   isRefetching?: boolean;
   skeletonRows?: number;
-  emptyText?: string;
+  emptyText?: ReactNode;
   minWidthClassName?: string;
   getRowKey?: (row: T, index: number) => string;
   onRowClick?: (row: T, index: number) => void;

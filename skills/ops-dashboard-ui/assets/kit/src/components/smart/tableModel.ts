@@ -59,6 +59,14 @@ export function pageOf<T>(list: Array<Placed<T>>, { grouped, fold, page, limit, 
   return { shown: here.map((place) => place.item), pages, current, shut, range };
 }
 
+export function pageOfGroup<T>(list: Array<Placed<T>>, key: string, asked: Omit<PageAsked, 'page' | 'server'>): number {
+  const { pages } = pageOf(list, { ...asked, page: 1 });
+  for (let page = 1; page < pages; page += 1) {
+    if (pageOf(list, { ...asked, page }).shown.some((item) => groupKey(item.bucket) === key)) return page;
+  }
+  return pages;
+}
+
 export function keptKeys(keys: ReadonlySet<string>, visible: ReadonlySet<string>): ReadonlySet<string> {
   return [...keys].every((key) => visible.has(key)) ? keys : new Set([...keys].filter((key) => visible.has(key)));
 }

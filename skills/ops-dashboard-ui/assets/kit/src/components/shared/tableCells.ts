@@ -23,12 +23,17 @@ export function needsOffsets(columns: PinnedColumn[]): boolean {
 }
 
 export function droppedPins(columns: PinnedColumn[], widthOf: (id: string) => number, room: number): string[] {
-  let free = room - MIN_FREE;
+  const reserved = columns.some((column) => column.id === '__actions' && column.pin);
+  let free = room - MIN_FREE - (reserved ? widthOf('__actions') : 0);
   const dropped: string[] = [];
   for (const side of ['start', 'end'] as const) {
     const pinned = columns.filter((column) => column.pin === side);
     let full = false;
     for (const column of side === 'end' ? pinned.reverse() : pinned) {
+      if (column.id === '__actions') {
+        if (free < 0) dropped.push(column.id);
+        continue;
+      }
       full ||= widthOf(column.id) > free;
       if (full) dropped.push(column.id);
       else free -= widthOf(column.id);

@@ -51,6 +51,7 @@ ConfirmActionModal   → destructive or irreversible actions
 - **Drag selects rows** on a table with `selection`, with a mouse: from one row into another (from a selected row it unselects, Escape restores); a drag inside one row stays a text selection and does not open the row. It is always on, with no setting.
 - **Totals:** ask for one only where the number leads to a decision. With `remote`, the server computes `totals` and `groupSums` with the same filters as the list; without them there is no row.
 - **Expand a row** (`expand`) for a quick look of 3 to 6 facts that are not already columns. Full detail and editing stay in the side sheet.
+- **Ready-made filters first:** chips and one `MoreFilters` cover the questions people ask every day, in one press. Add `filter` to columns (conditions) when the questions change from one time to the next: ranges, “none of”, text a column does not contain, “the last N days”. Do not repeat a ready-made filter as the only thing a condition offers.
 - **Groups fold** by their heading; “fold all”, group by, the totals switch, column search, order and pinning are all in the one columns panel (`ViewSheet` on a phone, without pinning). Do not add a second control for them in the toolbar.
 - **Columns move** by dragging the header with a mouse, or with the arrows in the panel. Pins stop being sticky when less than 240px would stay free for the other columns.
 - **Row click opens the detail sheet**; inline row actions only for the one most frequent action.

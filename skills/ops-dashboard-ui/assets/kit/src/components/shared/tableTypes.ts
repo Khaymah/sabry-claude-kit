@@ -13,6 +13,7 @@ export interface DataTableColumn<T> {
 }
 
 export interface DataTableGroup {
+  key?: string;
   label: string;
   count?: number;
   folded?: boolean;

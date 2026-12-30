@@ -51,11 +51,27 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `columns[i].total`, `formatTotal` | `'sum'`, `'count'` or `(rows) => node` puts a totals row at the bottom (one card after the list on a phone), over every matching row. No column asks, no row. Group headings show the same totals, except counts. |
 | `expand` | `(row) => node`: an arrow opens a summary under the row, or inside the card. `RowFacts({ items: [{ label, value }] })` is the usual content. |
 | `remote.totals`, `remote.groupSums`, `remote.groupTotals` | `{ columnId: node }`; `groupSums` and `groupTotals` (the group sizes) are keyed by `of(row).id`, or by the label when a group has no `id`. A server list shows only these, never a sum of the page. |
+| `columns[i].filter` | Puts the column in the conditions filter: `{ kind: 'choice', options: [{ value, label, count? }], of? }`, `{ kind: 'text' | 'number' | 'date', of? }`. A `number` column may hand back numeric strings. `of(row)` is what is matched when it is not `value(row)` (choice may return a list). In the browser the counts are computed from `rows`; a server list gives `count` itself. |
+| Conditions filter | Applied on “Apply conditions” only, joined with “and”, kept in the address as `where.<id>`, never saved. `smart/address.ts` is the only code that reads or writes that address: swap it for another router. With no router the conditions work and are not kept in the address. A condition not yet applied waits (a dot on the filter button) until it is applied, cleared or the page is left. They render inside the table’s `MoreFilters` (one per table) and `ActiveFilters`, or in a button and pills of their own. |
+| `remote.conditions`, `remote.countFor` | `conditions: true` shows the filter and sends `onQuery({ …, conditions: [{ column, op, value }] })`. `op`: `any`/`none` (value `string[]`), `contains`/`lacks`/`is` (string), `empty` (null), `eq`/`gte`/`lte` (number), `between` (`[number, number]` or `[day, day]`, ends included), `on`/`before`/`after` (`YYYY-MM-DD`), `last` (days, today included). `countFor(conditions)` returns the count shown before applying, with the page’s other filters; without it none is shown. `exportRows` must use the same conditions. `matcherOf(columns, conditions, now)` is the same matching for a mock. |
+| Empty result | When the search, the conditions or the page’s `ActiveFilters` leave no row, the table says so and offers “Clear all”, which clears all three; `emptyText` is for a table that really is empty. A filter shown in `tools` or `lead` (tabs, chips) is not seen by the table. The table’s search folds Arabic letters and digits as the conditions do. |
 | `canOpen`, `lockGroup` | `canOpen(row)` false: the row or card opens nothing, so it is not a button and has no pointer (it may still expand). `lockGroup` fixes the grouping to `group` (day headings in a log): neither the panel nor the view sheet offers another; folding still works. `DataTable` calls the first `canClick`. |
 | `groups[i].of(row).id` | The group’s key: groups with one label and different ids stay apart, and a folded group stays folded in the other language. In the browser a folded group takes one place on the page; a server page is shown as it came. |
 | `resetKey` | A string of the outside filters; when it changes the table goes back to page 1. |
 | `loading`, `asGiven` | `loading` shows the skeleton for a list without `remote`; `asGiven` keeps the order the rows arrived in. |
 | `remote.cursor` | `{ hasNext, page? }` for a server that pages by cursor: previous/next only, no search box, no page size; `page` sets the page from outside. |
+
+### Conditions on a server: the contract
+
+`onQuery` and `countFor` send `[{ column, op, value }]`. It is untrusted input. The server:
+
+1. **Allow-lists** each `column` and, per column, its `op`; maps the column id to its own SQL expression. Anything else is a `400`, never skipped (skipping returns more rows than were asked for).
+2. **Binds every value** as a parameter; no value or column id is put into SQL text. In `LIKE` patterns escape `%`, `_` and the escape character, then add the wildcards.
+3. **Limits** the request: at most 10 conditions, 100 values in one condition, 200 characters in one value; numbers finite; days `YYYY-MM-DD`; `last` a whole number from 1 to 36500; `between` low to high.
+4. **Empty and missing:** `empty` matches `NULL` and a blank string. `lacks` and `none` also match a row with no value (`col IS NULL OR …`). Every other relation leaves it out.
+5. **Folds text** on both sides as `smart/foldText.ts` does (case, Arabic marks and tatweel, hamza forms, `ى`/`ي`, `ة`/`ه`, Arabic digits, repeated spaces), in a stored or indexed folded column; the search box uses the same.
+6. **Days are the reader’s days.** Send the reader’s IANA time zone with the query (`Intl.DateTimeFormat().resolvedOptions().timeZone`), check it against the server’s list, and turn `on`, `before`, `after`, `between` and `last` into instant ranges `[start of day, start of next day)` in that zone. `last: N` is today and the N−1 days before it.
+7. Uses the same conditions, the tenant filter and the permission filter for the list, `total`, `countFor`, group totals and `exportRows`.
 
 `SortList` (a list the user reorders), `PhoneAction` (the floating button), `LIMITS`, `moved`.
 

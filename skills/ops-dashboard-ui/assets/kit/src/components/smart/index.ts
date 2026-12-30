@@ -4,3 +4,4 @@ export { PhoneAction } from './PhoneAction';
 export { RowFacts } from './RowFacts';
 export { LIMITS, type Bucket, type TableQuery, type TableView } from './tableView';
 export { moved } from './tableSort';
+export { matcherOf, type ChoiceOption, type ColumnFilter, type Condition, type Operator } from './conditions';

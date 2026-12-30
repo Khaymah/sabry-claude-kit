@@ -25,3 +25,7 @@ function subscribe(fn: () => void) {
 export function useNow(step = 1000): number {
   return useSyncExternalStore(subscribe, () => Math.floor(now / step) * step);
 }
+
+export function useToday(): number {
+  return useSyncExternalStore(subscribe, () => new Date(now).setHours(12, 0, 0, 0));
+}
