@@ -40,6 +40,8 @@ The result must look and move like the reference, not be inspired by it. So this
 
 **A person is signed out only for a stated reason** (`signedOut` · `idle` · `expired` · `revoked` · `disabled`; `ended` is the kit's own fallback, never sent by a server). A lost connection, a timeout or a server error never signs anyone out: it has its own screen. `references/patterns.md`, “Session and connection”.
 
+**Sign-in is steps:** the email and password first, then the code screen only for an account that has two-step on, then any consent or link screen on its own; never one form holding all of them.
+
 ## Finish (both jobs)
 
 ```bash

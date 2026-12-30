@@ -76,6 +76,12 @@ MAX_PATTERNS = 8
 MAX_WILDCARDS = 6
 MAX_FILE_BYTES = 256 * 1024
 STATE_DAYS = 14
+CHANGE_LISTS = ("Deleted", "Retired", "Confirmed", "Edited")
+REMOVED = ("Deleted", "Retired")
+EDIT_FIELDS = ("Kind", "Situation", "Wrong", "Right", "Files", "Commands")
+MAX_REMOVALS = 2000
+MAX_CONFIRMED = 500
+MAX_EDITED_BYTES = 128 * 1024
 FIELDS = ("when", "wrong", "right", "files", "commands")
 LINE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})\]\s+(.*)$")
 HEADER = ("# Lessons\n\n"
@@ -272,7 +278,163 @@ def enabled(root):
     return not kit_config or kit_config.enabled("lessons", root)
 
 
-def all_lessons(root):
+def repo_tail(repo):
+    return "-" + hashlib.sha1(repo.encode("utf-8")).hexdigest()[:6] if repo else ""
+
+
+def lesson_version(item):
+    scope_key = " ".join(item["ScopeKey"].split()).lower()
+    body = json.dumps([item["Scope"], scope_key, item["Kind"], item["Situation"], item["Wrong"], item["Right"],
+                       item["Files"], item["Commands"]], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def changes_file():
+    return os.path.join(state_dir(), "lessons-server-changes.json")
+
+
+def read_changes():
+    return {key: change for key, change in read_json(changes_file(), {}).items()
+            if isinstance(change, dict) and change.get("state") in CHANGE_LISTS}
+
+
+def shared_memory():
+    try:
+        return sibling("shared_memory", "shared_memory.py")
+    except Exception:
+        return None
+
+
+def write_private_json(path, data):
+    shared = shared_memory()
+    try:
+        if shared:
+            shared.write_private(path, json.dumps(data, ensure_ascii=False))
+    except (OSError, ValueError):
+        pass
+
+
+def drop_changes(client_ids):
+    update_changes(lambda held: {key: change for key, change in held.items() if key not in client_ids})
+
+
+def update_changes(change):
+    shared = shared_memory()
+    if not shared:
+        return
+    try:
+        with shared.OutboxLock():
+            shared.write_private(changes_file(), json.dumps(change(read_changes()), ensure_ascii=False))
+    except (OSError, TimeoutError, ValueError):
+        pass
+
+
+def still_holds(change, item):
+    if change["state"] == "Edited":
+        return dict(change, Trusted=change.get("Trusted") is True and item.get("Trusted") is True,
+                    **{field: item.get(field) for field in EDIT_FIELDS})
+    if change["state"] == "Confirmed" and item.get("Trusted") is True:
+        try:
+            return change if change.get("Version") == lesson_version(item) else None
+        except (KeyError, TypeError, AttributeError, ValueError):
+            return None
+    return None
+
+
+def capped(changes):
+    out, removals, confirmed, size = {}, 0, 0, 0
+    for key, change in changes.items():
+        if change["state"] in REMOVED:
+            removals += 1
+            if removals > MAX_REMOVALS:
+                continue
+        elif change["state"] == "Confirmed":
+            confirmed += 1
+            if confirmed > MAX_CONFIRMED:
+                continue
+        else:
+            extra = len(json.dumps(change, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+            if size + extra > MAX_EDITED_BYTES:
+                continue
+            size += extra
+        out[key] = change
+    return out
+
+
+def save_changes(sent, repo, listed):
+    if not isinstance(sent, dict) or not all(isinstance(sent.get(name), list) for name in CHANGE_LISTS):
+        return
+    fresh = {}
+    for name in CHANGE_LISTS:
+        for entry in sent[name]:
+            entry = {"ClientId": entry} if isinstance(entry, str) else entry
+            if isinstance(entry, dict) and isinstance(entry.get("ClientId"), str):
+                fresh[entry["ClientId"]] = dict(entry, state=name)
+    cut = isinstance(sent.get("Omitted"), int) and sent["Omitted"] > 0
+    tail = repo_tail(repo)
+
+    def merged(held):
+        out = dict(fresh)
+        for key, change in held.items():
+            if key in out:
+                continue
+            if key.startswith("g-") or tail and key.endswith(tail):
+                if not cut:
+                    continue
+                if key in listed:
+                    change = still_holds(change, listed[key])
+            if change:
+                out[key] = change
+        return capped(out)
+
+    update_changes(merged)
+
+
+def edited_here(shared, item):
+    client_id = item["ClientId"]
+    return shared.kit_known("lessons", client_id) and not any(
+        shared.kit_marked("lessons", client_id, item_mark(dict(item, Trusted=trusted))) for trusted in (True, False))
+
+
+def removed(changes, client_id):
+    return changes.get(client_id, {}).get("state") in REMOVED
+
+
+def overridden(lesson, changes, repo):
+    item = server_item(lesson, repo)
+    change = changes.get(item["ClientId"]) if item else None
+    if not change:
+        return lesson
+    if change["state"] in REMOVED:
+        return None
+    if change["state"] == "Confirmed":
+        if lesson["trusted"] or change.get("Version") != lesson_version(item):
+            return lesson
+        confirmed = dict(lesson, trusted=True)
+        for field, name in (("files", "Files"), ("commands", "Commands")):
+            confirmed.pop(field, None)
+            if item[name]:
+                confirmed[field] = ", ".join(item[name])
+        return confirmed
+    shared = shared_memory()
+    edited = server_lesson(change)
+    if not edited or shared and lesson["trusted"] and edited_here(shared, item):
+        return lesson
+    return dict(edited, id=lesson["id"], date=lesson["date"], scope=lesson["scope"] if edited["trusted"] else "server")
+
+
+def current_lessons(root):
+    changes = read_changes()
+    if not changes:
+        return all_lessons(root)
+    try:
+        repo = shared_memory().repo_name(root)
+    except Exception:
+        repo = None
+    return all_lessons(root, changes, repo)
+
+
+def all_lessons(root, changes=None, repo=None):
     """Every lesson this machine holds for the project. Where two share their words, the owner's own stays."""
     seen, out = {}, []
     trusted = trusted_ids()
@@ -287,6 +449,10 @@ def all_lessons(root):
     for path, scope in sources:
         for lesson in read_lessons(path, scope):
             lesson["trusted"] = scope == "owner" or vouched(lesson, trusted)
+            if changes:
+                lesson = overridden(lesson, changes, repo)
+                if not lesson:
+                    continue
             at = seen.get(lesson["id"])
             if at is None:
                 seen[lesson["id"]] = len(out)
@@ -417,7 +583,8 @@ def sweep_state():
     try:
         cutoff = time.time() - STATE_DAYS * 86400
         for name in os.listdir(state_dir()):
-            if name.startswith("lessons-") and name not in ("lessons-hits.json", "lessons-index.json"):
+            if name.startswith("lessons-") and name not in (
+                    "lessons-hits.json", "lessons-index.json", os.path.basename(changes_file())):
                 path = os.path.join(state_dir(), name)
                 if os.path.getmtime(path) < cutoff:
                     os.remove(path)
@@ -505,7 +672,7 @@ def greeting(key, root, show_all):
         return ""
     state["greeted"] = True
     write_json(marker, state)
-    lessons = all_lessons(root)
+    lessons = current_lessons(root)
     wanted = [l for l in lessons if show_all or is_general(l)]
     newest_first = sorted(wanted, key=lambda l: l["date"], reverse=True)
     chosen = ([l for l in newest_first if l["scope"] == "project"] +
@@ -560,7 +727,7 @@ def hook_match(payload):
         return
     tool, inp = payload.get("tool_name"), payload.get("tool_input")
     inp = inp if isinstance(inp, dict) else {}
-    local = all_lessons(root)
+    local = current_lessons(root)
     lessons = [l for l in local + unknown(cached_server(root), local) if not is_general(l)]
     if not lessons:
         return
@@ -714,7 +881,7 @@ def server_item(lesson, repo):
     general = lesson.get("scope") != "project"
     if not general and not repo:
         return None
-    tail = "" if general else "-" + hashlib.sha1(repo.encode("utf-8")).hexdigest()[:6]
+    tail = "" if general else repo_tail(repo)
     return {"ClientId": ("g-" if general else "p-") + lesson["id"] + tail,
             "Scope": "General" if general else "Project", "ScopeKey": "" if general else repo,
             "Kind": "Preference" if lesson.get("kind") == "preference" else "Correction",
@@ -730,11 +897,16 @@ def item_mark(item):
 def queue_all(root, repo, shared):
     """Queues every lesson on this machine that the memory server was not sent in this form. One whose
     text looks like a secret is remembered as handled and never sent. Returns how many were queued."""
-    queued = 0
+    queued, changes, stale = 0, read_changes(), set()
     for lesson in all_lessons(root) if enabled(root) else []:
         item = server_item(lesson, repo)
-        if not item:
+        if not item or removed(changes, item["ClientId"]):
             continue
+        if changes.get(item["ClientId"], {}).get("state") == "Edited":
+            if not lesson["trusted"]:
+                continue
+            if edited_here(shared, item):
+                stale.add(item["ClientId"])
         mark = item_mark(item)
         if shared.kit_marked("lessons", item["ClientId"], mark):
             continue
@@ -743,6 +915,8 @@ def queue_all(root, repo, shared):
             break
         if shared.kit_queue("lessons", item["ClientId"], item if clear else None, mark) and clear:
             queued += 1
+    if stale:
+        drop_changes(stale)
     return queued
 
 
@@ -756,11 +930,22 @@ def as_lesson(raw):
             lesson[key] = clean(raw.get(key))
     if raw.get("kind") == "preference":
         lesson["kind"] = "preference"
+    if isinstance(raw.get("client"), str):
+        lesson["client"] = raw["client"]
     lesson["id"] = lesson_id(lesson)
     return lesson
 
 
-def from_server(items, repo):
+def server_lesson(item):
+    patterns = lambda field: ", ".join(p for p in (item.get(field) if isinstance(item.get(field), list) else [])
+                                       if isinstance(p, str))
+    return as_lesson({"when": item.get("Situation"), "wrong": item.get("Wrong"), "right": item.get("Right"),
+                      "files": patterns("Files"), "commands": patterns("Commands"), "trusted": item.get("Trusted"),
+                      "kind": "preference" if item.get("Kind") == "Preference" else None,
+                      "client": item.get("ClientId")})
+
+
+def from_server(items, repo, changes):
     """KitLessons of a context bundle as lessons. A project's lesson is kept only for this repository."""
     out, seen = [], set()
     for item in items if isinstance(items, list) else []:
@@ -768,11 +953,12 @@ def from_server(items, repo):
             continue
         if item["Scope"] == "Project" and (not repo or str(item.get("ScopeKey") or "").lower() != repo):
             continue
-        patterns = lambda field: ", ".join(p for p in (item.get(field) if isinstance(item.get(field), list) else [])
-                                           if isinstance(p, str))
-        lesson = as_lesson({"when": item.get("Situation"), "wrong": item.get("Wrong"), "right": item.get("Right"),
-                            "files": patterns("Files"), "commands": patterns("Commands"), "trusted": item.get("Trusted"),
-                            "kind": "preference" if item.get("Kind") == "Preference" else None})
+        client_id = str(item.get("ClientId"))
+        if removed(changes, client_id):
+            continue
+        if changes.get(client_id, {}).get("state") == "Edited":
+            item = dict(item, **changes[client_id])
+        lesson = server_lesson(item)
         if lesson and lesson["id"] not in seen:
             seen.add(lesson["id"])
             out.append(lesson)
@@ -801,18 +987,22 @@ def server_cache(root):
 
 def cached_server(root):
     """The scoped lessons the memory server returned for this project at the last session start."""
-    return [l for l in map(as_lesson, read_json(server_cache(root), [])) if l]
+    changes = read_changes()
+    return [l for l in map(as_lesson, read_json(server_cache(root), [])) if l and not removed(changes, l.get("client"))]
 
 
-def server_text(items, root, repo, keep=True):
+def server_text(items, root, repo, keep=True, overrides=None):
     """What a session start shows of the server's lessons: the general ones this machine does not hold
     itself, the owner's confirmed ones as corrections and the rest as notes. The scoped ones are kept
     for --match, unless the answer is an old copy that may have been asked for another project."""
     if not enabled(root):
         return ""
-    fresh = unknown(from_server(items, repo), all_lessons(root))
     if keep:
-        write_json(server_cache(root), [l for l in fresh if not is_general(l)])
+        save_changes(overrides, repo, {str(i.get("ClientId")): i for i in items if isinstance(i, dict)})
+    changes = read_changes()
+    fresh = unknown(from_server(items, repo, changes), all_lessons(root, changes, repo))
+    if keep:
+        write_private_json(server_cache(root), [l for l in fresh if not is_general(l)])
     general = [l for l in fresh if is_general(l)]
     shown = [l for l in general if l["trusted"]][:MAX_SHOWN] + [l for l in general if not l["trusted"]][:MAX_SHOWN]
     parts = blocks(shown, OWNER_INTRO)
@@ -836,7 +1026,11 @@ def push_shared(lesson, root):
         shared = sibling("shared_memory", "shared_memory.py")
         if shared.hub_known(root):
             item = server_item(lesson, shared.repo_name(root) if lesson["scope"] == "project" else None)
-            return shared.push_kit_lesson(item, item_mark(item)) if item else ""
+            if not item:
+                return ""
+            if read_changes().get(item["ClientId"], {}).get("state") == "Edited" and edited_here(shared, item):
+                drop_changes({item["ClientId"]})
+            return shared.push_kit_lesson(item, item_mark(item))
         return shared.push_lesson(lesson["id"], format_line(lesson)) if lesson["scope"] != "project" else ""
     except Exception:
         return ""
@@ -898,7 +1092,7 @@ def cmd_add(args):
 
 def cmd_list(args):
     root = kit_config.project_root(args.cwd) if kit_config else (args.cwd or os.getcwd())
-    lessons = all_lessons(root)
+    lessons = current_lessons(root)
     if args.json:
         print(json.dumps(lessons, ensure_ascii=False, indent=2))
         return 0

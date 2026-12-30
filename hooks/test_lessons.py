@@ -300,6 +300,13 @@ class LessonsTest(unittest.TestCase):
                            text=True, env=self.env, timeout=60)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
+    def test_the_fingerprint_matches_the_servers_pinned_one(self):
+        sys.path.insert(0, HERE)
+        import lessons
+        item = {"Scope": "Project", "ScopeKey": " Owner/Repo ", "Kind": "Preference", "Situation": 'when editing "api"',
+                "Wrong": "", "Right": "استخدم zod\n\ttab\u2028 \u0001 / \\", "Files": ["src/*.ts", "a b"], "Commands": []}
+        self.assertEqual(lessons.lesson_version(item), "6eba49140c73815860076056d7f2b54a9ba1f7918d19f96d074ddba6b6db54fb")
+
 
 if __name__ == "__main__":
     unittest.main()

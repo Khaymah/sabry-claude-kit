@@ -49,6 +49,8 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `exportName` | Shows the Excel button. Leave it out when the user may not export. |
 | `remote` | Data from a server: `{ total, pending, refetching, onQuery, groupTotals?, exportRows? }`. `onQuery` receives `{ page, limit, search, sort, group }`; feed it to the query key with `placeholderData: keepPreviousData`. |
 | `resetKey` | A string of the outside filters; when it changes the table goes back to page 1. |
+| `loading`, `asGiven` | `loading` shows the skeleton for a list without `remote`; `asGiven` keeps the order the rows arrived in. |
+| `remote.cursor` | `{ hasNext, page? }` for a server that pages by cursor: previous/next only, no search box, no page size; `page` sets the page from outside. |
 
 `SortList` (a list the user reorders), `PhoneAction` (the floating button), `LIMITS`, `moved`.
 
@@ -77,7 +79,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | Export | Use |
 |---|---|
 | `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
-| `selection = { selected: Set<string>, onChange, isSelectable?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected` and the selected-row tint. Needs `getRowKey`. |
+| `selection = { selected: Set<string>, onChange, isSelectable?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected`, the selected-row tint and drag-to-select with a mouse (`useDragSelect`). Needs `getRowKey`. |
 | `BulkActionBar({ count, total?, onSelectAll?, onClear, children })` | Renders only when `count > 0`. Children are `Button size="sm"` (`outline` for safe, `destructive` for delete). `onSelectAll` + `total` for "select all N" across pages when the API supports bulk by filter. |
 | `RowActionsMenu({ actions: RowAction[] })` | The `⋯` menu in the last column. `RowAction = { id, label, icon?, onSelect, tone?: 'danger', disabled?, hidden?, separatorBefore? }`. Keyboard and focus via base-ui `Menu`; does not trigger the row click. |
 | `TableRegion` | Wrap table + pagination so they fill the remaining height. |

@@ -48,6 +48,7 @@ export interface RemoteTable<T> {
   onQuery: (query: TableQuery) => void;
   groupTotals?: Record<string, number>;
   exportRows?: () => Promise<T[]>;
+  cursor?: { hasNext: boolean; page?: number };
 }
 
 export interface SmartTableProps<T> {
@@ -71,14 +72,16 @@ export interface SmartTableProps<T> {
   emptyText?: string;
   exportName?: string;
   remote?: RemoteTable<T>;
+  loading?: boolean;
   resetKey?: string;
+  asGiven?: boolean;
 }
 
 const NONE = 'none';
 const TURN_MS = 170;
 const FEW = 5;
 
-export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, groups = [], group: startGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, resetKey = '' }: SmartTableProps<T>) {
+export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, groups = [], group: startGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, loading, resetKey = '', asGiven = false }: SmartTableProps<T>) {
   const { t } = useTranslation();
   const [first, ...rest] = columns as [SmartColumn<T>, ...Array<SmartColumn<T>>];
   const { view, change: save, reset: restore } = useTableView(id, { order: rest.map((c) => c.id), hidden: rest.filter((c) => c.hidden).map((c) => c.id), sort, group: startGroup ?? groups[0]?.id ?? NONE, limit: LIMITS[0]! });
@@ -90,6 +93,12 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
   if (lastReset !== resetKey) {
     setLastReset(resetKey);
     setPage(1);
+  }
+  const given = remote?.cursor?.page;
+  const [lastGiven, setLastGiven] = useState(given);
+  if (lastGiven !== given) {
+    setLastGiven(given);
+    if (given !== undefined) setPage(given);
   }
   const [turning, setTurning] = useState(false);
   const phone = usePhone();
@@ -122,7 +131,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
   };
 
   const group = groups.find((g) => g.id === view.group);
-  const active = view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : null);
+  const active = asGiven ? null : (view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : null));
 
   const asked: TableQuery = { page, limit: view.limit, search: query, sort: active, group: group?.id ?? null };
   const signature = JSON.stringify(asked);
@@ -144,7 +153,8 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
         .filter(({ row }) => !query || words(row).toLowerCase().includes(query.toLowerCase()))
         .sort((a, b) => a.bucket.rank - b.bucket.rank || a.bucket.label.localeCompare(b.bucket.label) || (by && active ? compare(by.value(a.row), by.value(b.row), active.dir) : 0));
   const total = remote ? remote.total : sorted.length;
-  const pages = Math.max(1, Math.ceil(total / view.limit));
+  const cursor = remote?.cursor;
+  const pages = cursor ? page + (cursor.hasNext ? 1 : 0) : Math.max(1, Math.ceil(total / view.limit));
   const current = Math.min(page, pages);
   const shown = remote ? sorted : sorted.slice((current - 1) * view.limit, current * view.limit);
   const totals = new Map<string, number>(Object.entries(remote?.groupTotals ?? {}));
@@ -176,23 +186,23 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
   ];
   const heading = (i: number) => (group && shown[i] && (i === 0 || shown[i - 1]!.bucket.label !== shown[i]!.bucket.label) ? { label: shown[i]!.bucket.label, count: totals.get(shown[i]!.bucket.label) } : null);
   const search = <SearchFilter label={t('smart.search')} placeholder={t('smart.search')} value={query} onChange={(v) => { setQuery(v); setPage(1); }} className={phone ? 'min-w-0 flex-1' : lead ? 'max-w-[220px]' : 'max-w-[320px]'} />;
-  const pending = remote?.pending ?? false;
+  const pending = remote?.pending ?? loading ?? false;
   const blurred = turning || (remote?.refetching ?? false);
   const pager = (
     <Pagination
       page={current}
       limit={view.limit}
       rowCount={shown.length}
-      totalCount={total}
+      totalCount={cursor ? undefined : total}
       isFetching={pending}
       isFetched={!pending}
       hasNextPage={current < pages}
       hasPreviousPage={current > 1}
       onPrev={() => turn(() => setPage(current - 1))}
       onNext={() => turn(() => setPage(current + 1))}
-      onPage={(next) => turn(() => setPage(next))}
+      onPage={cursor ? undefined : (next) => turn(() => setPage(next))}
       pageSizeOptions={LIMITS}
-      onPageSizeChange={phone ? undefined : (limit) => turn(() => { change({ limit }); setPage(1); })}
+      onPageSizeChange={phone || cursor ? undefined : (limit) => turn(() => { change({ limit }); setPage(1); })}
     />
   );
 
@@ -203,9 +213,9 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
     return (
       <div ref={region} className="flex min-w-0 flex-col gap-2">
         {lead ? <div className="flex min-w-0 items-center gap-1"><div className="min-w-0 flex-1">{lead}</div>{help}</div> : null}
-        {bare ? null : (
+        {bare || (cursor && !tools && !filters && !selection) ? null : (
           <div className="flex min-w-0 items-center gap-1.5">
-            {tools ? <div className="row-scroll min-w-0 flex-1">{tools}</div> : search}
+            {tools ? <div className="row-scroll min-w-0 flex-1">{tools}</div> : cursor ? <span className="flex-1" aria-hidden /> : search}
             {lead ? null : help}
             {filters}
             {selection && selectable.length ? (
@@ -213,12 +223,12 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
                 <ListChecks className="size-[18px]" aria-hidden />
               </button>
             ) : null}
-            <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onExport={exportTable} />
+            {cursor ? null : <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onExport={exportTable} />}
           </div>
         )}
         {picking && selection ? (
-          <button type="button" onClick={() => selection.onChange(new Set(every ? [] : selectable))} className="flex min-h-10 items-center justify-between rounded-xl bg-muted px-3 text-sm text-foreground">
-            <span>{every ? t('bulk.clear') : t('smart.pickShown', { total: selectable.length })}</span>
+          <button type="button" onClick={() => { const next = new Set(selection.selected); selectable.forEach((key) => (every ? next.delete(key) : next.add(key))); selection.onChange(next); }} className="flex min-h-10 items-center justify-between rounded-xl bg-muted px-3 text-sm text-foreground">
+            <span>{t(every ? 'smart.unpickShown' : 'smart.pickShown', { total: selectable.length })}</span>
             <bdi className="text-muted-foreground">{selection.selected.size}</bdi>
           </button>
         ) : null}
@@ -238,7 +248,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {lead ? <div className="flex min-w-0 max-w-full flex-[999_1_440px] items-center gap-1"><div className="min-w-0">{lead}</div>{help}</div> : null}
         <div className={cn('flex min-w-0 max-w-full flex-wrap items-center gap-1.5', lead ? 'flex-[1_1_auto]' : 'flex-1')}>
-          {tools ?? search}
+          {tools ?? (cursor ? null : search)}
           {filters}
           <span className="ms-auto max-sm:hidden" aria-hidden />
           {groups.length ? (

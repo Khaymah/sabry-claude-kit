@@ -226,6 +226,7 @@
     "pick": "Select",
     "pickMany": "Select several",
     "pickShown": "Select shown ({{total}})",
+    "unpickShown": "Unselect shown ({{total}})",
     "view": "View",
     "viewBy": "View by",
     "by": "By {{label}}",

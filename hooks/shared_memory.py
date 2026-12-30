@@ -57,6 +57,10 @@ KIT_FINAL = {"lessons": ("Created", "Updated", "Unchanged", "Rejected"), "events
              "projects": ("Created", "Updated", "Unchanged", "Stale", "Rejected"),
              "nights": ("Created", "Updated", "Unchanged", "Stale", "Rejected")}
 STARTED_DAYS = 14
+HELD_PARTS = ("projects", "nights")
+ACCEPTED = ("Created", "Updated", "Unchanged", "Stale")
+DELETED_HELD = ("this project was deleted from the dashboard, so it is kept on this machine until it is restored "
+                "(dashboard, Projects page, \"deleted\" filter, Restore)")
 LATE_TRIES = 3
 LESSONS_PREFIX = "/lessons/general/"
 TOKEN = re.compile(r"^smk_[A-Za-z0-9_-]{43}$")
@@ -105,6 +109,10 @@ def sent_path():
 
 def scope_path():
     return os.path.join(base_dir(), "kit-scope.json")
+
+
+def deleted_path():
+    return os.path.join(base_dir(), "kit-deleted.json")
 
 
 def started_dir():
@@ -399,7 +407,10 @@ def render(bundle, note=None, root=None, repo=None, live=True):
     kit = bundle.get("KitLessons") if bundle.get("Version") == 2 and isinstance(bundle.get("KitLessons"), list) else []
     try:
         known = {l["id"] for l in mod.all_lessons(root)} if mod else set()
-        learned = mod.server_text(kit, root, repo, live) if mod and (kit or bundle.get("Version") == 2) else ""
+        learned = (mod.server_text(kit, root, repo, live, bundle.get("LessonOverrides"))
+                   if mod and (kit or bundle.get("Version") == 2) else "")
+        changes = mod.read_changes() if mod else {}
+        known |= {key[2:] for key in changes if key.startswith("g-") and mod.removed(changes, key)}
     except Exception:
         known, learned = set(), ""
     known |= {str(l.get("ClientId"))[2:] for l in kit if isinstance(l, dict) and str(l.get("ClientId")).startswith("g-")}
@@ -594,8 +605,59 @@ def read_kit_outbox():
     return out
 
 
+def read_deleted():
+    data = read_json(deleted_path(), {})
+    if data.pop("@server", None) != server_url():
+        return {}
+    return {slug: state for slug, state in data.items() if isinstance(state, dict)}
+
+
+def write_deleted(held):
+    write_private(deleted_path(), json.dumps(dict(held, **{"@server": server_url()})))
+
+
+def project_deleted(slug):
+    return slug in read_deleted()
+
+
+def sendable(box, skip):
+    return {name: {k: v for k, v in part.items() if name not in HELD_PARTS or k.split(":")[0] not in skip}
+            for name, part in box.items()}
+
+
+def note_projects(gone, back):
+    if not gone and not back:
+        return
+    with OutboxLock():
+        held = read_deleted()
+        now = {slug: state for slug, state in held.items() if slug not in back}
+        for slug in gone:
+            now.setdefault(slug, {"told": False})
+        if now != held:
+            write_deleted(now)
+
+
+def deleted_notice():
+    try:
+        with OutboxLock():
+            held = read_deleted()
+            new = [slug for slug, state in held.items() if not state.get("told")]
+            if not new:
+                return ""
+            for slug in new:
+                held[slug]["told"] = True
+            write_deleted(held)
+    except (OSError, TimeoutError):
+        return ""
+    return "\n".join(
+        f"[shared-memory] Tell the owner once, in their language: the project \"{one_line(slug, 64)}\" was deleted from "
+        "the dashboard, so the memory server no longer takes it. To restore it, open the dashboard's Projects page, "
+        "choose the \"deleted\" filter and press Restore. Until then the kit keeps what it has for it on this machine "
+        "and sends it after the restore." for slug in new)
+
+
 def kit_queued():
-    return sum(len(part) for part in read_kit_outbox().values())
+    return sum(len(part) for part in sendable(read_kit_outbox(), read_deleted()).values())
 
 
 def server_url():
@@ -646,7 +708,7 @@ def kit_queue(part, key, item, mark=None):
             while len(sent) > SENT_MARKS:
                 sent.pop(next(k for k in sent if k != "@server"))
             write_private(sent_path(), json.dumps(sent))
-    return True
+    return part not in HELD_PARTS or not project_deleted(key.split(":")[0])
 
 
 def hub_known(root=None):
@@ -683,12 +745,15 @@ def queue_state(root, session=None):
         pass
 
 
-def kit_deliver():
+def kit_deliver(probe=False):
     """Tries to send the kit outbox now, from a command. Returns a short note for that command's output."""
     try:
-        result = kit_flush(None, FLUSH_SECONDS)
+        result = kit_flush(None, FLUSH_SECONDS, probe=probe)
     except (OSError, TimeoutError):
         return "memory server: the outbox could not be read"
+    notice = deleted_notice()
+    if notice:
+        return notice
     if result["refused"]:
         return "the memory server refused it: " + result["refused"][0]
     if result["error"] is None and not result["left"]:
@@ -742,6 +807,20 @@ def kit_refusals(batch, data):
     return out
 
 
+def project_answers(batch, data):
+    gone, back = set(), set()
+    for name, field in (("projects", "Project"), ("nights", "Night")):
+        result = data.get(field)
+        if not isinstance(result, dict):
+            continue
+        for key in batch[name]:
+            if result.get("Code") == "ProjectDeleted":
+                gone.add(key.split(":")[0])
+            elif result.get("Status") in ACCEPTED:
+                back.add(key.split(":")[0])
+    return gone, back
+
+
 def kit_settled(batch, data):
     """The items of a batch the server gave a final answer for; anything else stays queued."""
     done = {name: {} for name in batch}
@@ -751,7 +830,7 @@ def kit_settled(batch, data):
         done[name] = {key: item for key, item in batch[name].items() if item.get("ClientId") in final}
     for name, field in (("projects", "Project"), ("nights", "Night")):
         result = data.get(field)
-        if isinstance(result, dict) and result.get("Status") in KIT_FINAL[name]:
+        if isinstance(result, dict) and result.get("Status") in KIT_FINAL[name] and result.get("Code") != "ProjectDeleted":
             done[name] = dict(batch[name])
     return done
 
@@ -766,13 +845,14 @@ def kit_done(batch):
         write_private(kit_outbox_path(), json.dumps(box, ensure_ascii=False))
 
 
-def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None):
+def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None, probe=False):
     """Sends the kit outbox. An item leaves it only on the server's final answer for that item (stored
     or refused). A request the server calls invalid as a whole is sent again one item at a time, so
     only the item at fault is dropped."""
     started, sent, refused, error, single = time.time(), 0, [], None, False
+    skip = set() if probe else set(read_deleted())
     for _ in range(KIT_ROUNDS):
-        batch = kit_batch(read_kit_outbox(), single)
+        batch = kit_batch(sendable(read_kit_outbox(), skip), single)
         size = sum(len(items) for items in batch.values())
         if not size:
             break
@@ -796,7 +876,13 @@ def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None):
         else:
             done = kit_settled(batch, data)
             settled = sum(len(items) for items in done.values())
-            if not settled:
+            gone, back = project_answers(batch, data)
+            skip |= gone
+            try:
+                note_projects(gone, back)
+            except (OSError, TimeoutError):
+                error = "outbox is locked"
+            if not settled and not gone:
                 error = "unexpected response"
                 break
             found = kit_refusals(done, data)
@@ -938,7 +1024,8 @@ def start_text(payload, root):
             except Exception:
                 pass
             queue_state(root, session)
-            parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root)))
+            parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root, probe=True)))
+            first = [x for x in first + [deleted_notice()] if x]
         if kind == "device":
             parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
         return ahead("\n\n".join(first), "\n\n".join(x for x in parts if x)), True
@@ -983,8 +1070,9 @@ def hook_flush(payload):
             return
     queue_state(root, session)
     if kit_queued() and enabled(root):
-        note = kit_flush_note(dict(kit_flush(session, FLUSH_SECONDS, root), error=None))
-        if note and late:
+        result = kit_flush(session, FLUSH_SECONDS, root)
+        note = "\n\n".join(x for x in (deleted_notice(), kit_flush_note(dict(result, error=None))) if x) if late else ""
+        if note:
             write_private(late, fit("\n\n".join(x for x in (read_text(late), note) if x)))
 
 
@@ -1030,7 +1118,7 @@ def forget_server():
         kept = [os.path.join(state, name) for name in os.listdir(state) if name.startswith("lessons-server-")]
     except OSError:
         kept = []
-    for path in [scope_path(), sent_path(), cache_path()] + kept:
+    for path in [scope_path(), sent_path(), cache_path(), deleted_path()] + kept:
         try:
             os.remove(path)
         except OSError:
@@ -1138,7 +1226,10 @@ def cmd_flush(_args):
           + (f" ({result['error']})" if result["error"] else ""))
     for reason in result.get("reasons", []):
         print(f"  refused: {reason}")
-    kit = kit_flush(None, 15.0)
+    kit = kit_flush(None, 15.0, probe=True)
+    notice = deleted_notice()
+    if notice:
+        print(notice)
     print(f"kit sync: sent {kit['sent']}, refused {len(kit['refused'])}, left {kit['left']}"
           + (f" ({kit['error']})" if kit["error"] else ""))
     for reason in kit["refused"]:
