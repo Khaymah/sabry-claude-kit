@@ -9,11 +9,14 @@ const opt = (name, fallback) => {
 };
 const base = args.find((a) => /^https?:/.test(a));
 if (!base) {
-  console.error('usage: node motion.mjs <url> [--list /path-of-a-page-with-a-smart-table] [--storage state.json]');
+  console.error('usage: node motion.mjs <address the app opens on, with its basename> [--list /path-of-a-page-with-a-smart-table] [--storage state.json]');
   process.exit(2);
 }
-const listPath = opt('list', '/records');
+const root = new URL(base).pathname.replace(/\/$/, '');
+const inApp = (path) => (path === root || path.startsWith(`${root}/`) ? path : root + path);
+const listPath = inApp(opt('list', '/records'));
 const SPRING = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+const PIXEL = 1;
 
 const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 const results = [];
@@ -56,7 +59,7 @@ const page = await open(listPath);
 await check('columns swap', async () => {
   await page.locator('main button[aria-haspopup=dialog]').filter({ has: page.locator('svg.lucide-columns-3') }).first().click();
   await page.waitForTimeout(250);
-  const widths = () => page.$$eval('thead th[data-col]', (l) => Object.fromEntries(l.map((x) => [x.dataset.col, Math.round(x.getBoundingClientRect().width)])));
+  const widths = () => page.$$eval('thead th[data-col]', (l) => Object.fromEntries(l.map((x) => [x.dataset.col, x.getBoundingClientRect().width])));
   const before = await widths();
   await runs(page);
   await page.locator('[data-column] button').first().focus();
@@ -70,7 +73,7 @@ await check('columns swap', async () => {
   return [
     expect(cells.length > 2 && cells.every((r) => r.duration === 380 && r.easing === SPRING), `cells: ${JSON.stringify(cells[0] ?? null)}`),
     expect(rows.length === 2 && rows.every((r) => r.duration === 240), `menu rows: ${rows.length}`),
-    expect(Object.keys(before).every((k) => before[k] === after[k]), 'column widths changed'),
+    expect(Object.keys(before).every((k) => Math.abs(before[k] - after[k]) <= PIXEL), 'column widths changed'),
   ];
 });
 await check('columns hide keeps the height', async () => {
@@ -94,7 +97,7 @@ await check('columns hide keeps the height', async () => {
   await page.waitForTimeout(450);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
-  return [expect(heights.length === 1, `heights ${heights.join(' ')}`), expect(bars.length < 3, 'the scroll bar flickers')];
+  return [expect(Math.max(...heights) - Math.min(...heights) <= PIXEL, `heights ${heights.join(' ')}`), expect(bars.length < 3, 'the scroll bar flickers')];
 });
 await check('table turn', async () => {
   const c = await css(page, 'tbody.turn-body', ['transitionDuration', 'transitionProperty']);

@@ -4,9 +4,15 @@ export function formatDate(value: string | number | Date): string {
   return new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value));
 }
 
+export function formatDay(day: string): string {
+  return new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
+}
+
 export function formatTime(value: number | Date): string {
   return new Intl.DateTimeFormat(intlLocale(), { hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 }
+
+export const formatDateTime = (value: string) => `${formatDate(value)} · ${formatTime(new Date(value))}`;
 
 export const formatNumber = (value: number) => new Intl.NumberFormat(intlLocale()).format(value);
 

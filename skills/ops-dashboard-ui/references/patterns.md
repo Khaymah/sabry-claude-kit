@@ -80,7 +80,7 @@ Split row     → grid lg:[2fr_1fr]: latest records list | Bars by owner, same h
 - Header carries identity (name, `#id`, status badge in `headerContent`), tabs sit under it, actions in the footer (`outline` cancel + `default` save at the end).
 - Opening a related record from inside a sheet stacks a new sheet; Back returns.
 - Forms: `Field` + `FIELD_CLASS`; validate on submit, inline `role="alert"` messages; save button shows the spinner and the sheet becomes non-dismissible while pending; toast on success, then invalidate the list and the record queries.
-- Unsaved changes → a confirm dialog before closing.
+- Unsaved changes → a confirm dialog before closing: `useUnsavedChangesGuard` with `ConfirmActionModal`, for Cancel, links, Back and closing the tab.
 
 - **Opening a sheet from anywhere:** `openSheet(kind, id, title)` (`app/sheets.ts`), with the kinds listed in the module's `index.ts`. `LayerSheet` adds the trail of open layers, full screen and the edit lock. Previous/next in the header uses `swapSheet`, so the sheet stays and its content changes.
 - The six shapes to copy, all in `modules/requests`: record file (`RequestSheet`), long form (`RequestFormSheet`), short decision (`VisitSheet`), choose a person (`AssignSheet`), lines with a total (`QuoteSheet`), one text (`CommentSheet`). An editor with a preview tab and a kept draft: `modules/rules/RuleSheet`.
@@ -153,15 +153,33 @@ api.interceptors.response.use((res) => { reportSuccess(); return res; }, async (
 watchConnection(() => axios.get('/api/health', { timeout: 8000, validateStatus: () => true }).then((res) => res.status), () => void queryClient.invalidateQueries());
 ```
 
+## A new version is out
+
+A tab left open keeps running the old build. The server sends the id of the build it serves on every API answer, in a header the project names; the client hands it to `noteBuild`, on failures too, and `NewBuildNotice` shows one toast with Reload when the id changes. Nothing reloads by itself: there may be a draft on screen.
+
+```ts
+api.interceptors.response.use((res) => { noteBuild(res.headers['x-app-build']); return res; }, (error) => {
+  noteBuild(error.response?.headers['x-app-build']);
+  throw error;
+});
+```
+
+## Strict Content-Security-Policy
+
+The built app runs under `script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:`, with no `unsafe-inline`. Keep it that way:
+
+- No inline `<script>` or `<style>` and no `style="…"` in HTML. React's `style={{…}}` is fine: it sets properties, not the attribute.
+- A package that adds a `<style>` tag at runtime is blocked silently and its part of the page loses its look. Import its stylesheet instead, as `main.tsx` does for sonner; `vite.config.ts` switches sonner's own injection off and fails the build if sonner changes.
+- `assetsInlineLimit: 0` keeps small fonts as files, since `font-src 'self'` refuses `data:`.
+- The policy applies to the build. `npm run dev` injects styles, so check on the built app with the header on: no `securitypolicyviolation` event and no `<style>` tag in the page.
+
 ## Theme
 
-- Dark default, light opt-in. `index.html` sets the class before paint:
+- Dark default, light opt-in. `public/mode.js` sets the class before paint, from the head of `index.html`:
 
 ```html
 <meta name="color-scheme" content="dark light" />
-<script>
-  try { if (localStorage.getItem('app.colorMode') === 'light') document.documentElement.classList.add('light'); } catch (e) {}
-</script>
+<script src="%BASE_URL%mode.js"></script>
 ```
 
 - The mode is one of the user's preferences; changing it plays the theme reveal. `@custom-variant dark` means `dark:` utilities apply whenever `.light` is absent.

@@ -56,10 +56,12 @@ export interface SmartTableProps<T> {
   rows: T[];
   rowKey: (row: T) => string;
   onOpen?: (row: T) => void;
+  canOpen?: (row: T) => boolean;
   columns: Array<SmartColumn<T>>;
   actions?: (row: T) => ReactNode;
   groups?: Array<GroupDef<T>>;
   group?: string;
+  lockGroup?: boolean;
   sort?: TableView['sort'];
   top?: { label: string; is: (row: T) => boolean };
   lead?: ReactNode;
@@ -81,7 +83,7 @@ const NONE = 'none';
 const TURN_MS = 170;
 const FEW = 5;
 
-export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, groups = [], group: startGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, loading, resetKey = '', asGiven = false }: SmartTableProps<T>) {
+export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, actions, groups = [], group: startGroup, lockGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, loading, resetKey = '', asGiven = false }: SmartTableProps<T>) {
   const { t } = useTranslation();
   const [first, ...rest] = columns as [SmartColumn<T>, ...Array<SmartColumn<T>>];
   const { view, change: save, reset: restore } = useTableView(id, { order: rest.map((c) => c.id), hidden: rest.filter((c) => c.hidden).map((c) => c.id), sort, group: startGroup ?? groups[0]?.id ?? NONE, limit: LIMITS[0]! });
@@ -130,7 +132,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
     }, TURN_MS);
   };
 
-  const group = groups.find((g) => g.id === view.group);
+  const group = groups.find((g) => g.id === (lockGroup ? (startGroup ?? groups[0]?.id) : view.group));
   const active = asGiven ? null : (view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : null));
 
   const asked: TableQuery = { page, limit: view.limit, search: query, sort: active, group: group?.id ?? null };
@@ -236,7 +238,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
         {pending ? (
           <div role="status" aria-busy="true" className="flex flex-col gap-1.5">{Array.from({ length: 4 }, (_, i) => <CardSkeleton key={i} />)}</div>
         ) : (
-          <SmartCards rows={shown.map((x) => x.row)} rowKey={rowKey} columns={[first, ...shownColumns]} groupAt={heading} onOpen={onOpen} actions={actions} selection={picking ? selection : undefined} emptyText={emptyText ?? t('dataTable.noData')} blurred={blurred} />
+          <SmartCards rows={shown.map((x) => x.row)} rowKey={rowKey} columns={[first, ...shownColumns]} groupAt={heading} onOpen={onOpen} canOpen={canOpen} actions={actions} selection={picking ? selection : undefined} emptyText={emptyText ?? t('dataTable.noData')} blurred={blurred} />
         )}
         {pages > 1 ? pager : null}
         {action && !picking ? <><span aria-hidden className="h-12 shrink-0" /><PhoneAction>{action}</PhoneAction></> : null}
@@ -251,7 +253,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
           {tools ?? (cursor ? null : search)}
           {filters}
           <span className="ms-auto max-sm:hidden" aria-hidden />
-          {groups.length ? (
+          {groups.length && !lockGroup ? (
             <select aria-label={t('smart.viewBy')} title={t('smart.viewBy')} value={view.group} onChange={(e) => { const next = e.target.value; turn(() => { change({ group: next, sort: null }); setPage(1); }); }} className={cn(FILTER_CONTROL, 'max-w-[118px] sm:max-w-[190px]')}>
               {groups.map((g) => <option key={g.id} value={g.id}>{t('smart.by', { label: g.label })}</option>)}
               <option value={NONE}>{t('smart.noGroups')}</option>
@@ -272,6 +274,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, columns, actions, grou
           skeletonRows={Math.min(view.limit, 25)}
           getRowKey={rowKey}
           onRowClick={onOpen}
+          canClick={canOpen}
           selection={selection}
           emptyText={emptyText}
           minWidthClassName="min-w-full"

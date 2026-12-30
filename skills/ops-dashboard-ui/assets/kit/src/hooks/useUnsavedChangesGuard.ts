@@ -1,16 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useHref, useLocation, useNavigate } from 'react-router-dom';
+import { guardPop, rearmGuards } from '@/lib/popGuard';
+import { routePath } from '@/lib/routePath';
 
-const BACK = '__back__';
+type Exit = { by: 'close' } | { by: 'link'; to: string } | { by: 'address'; to: string } | { by: 'history'; steps: number };
+
+const entryIndex = () => (window.history.state as { idx?: number } | null)?.idx ?? null;
 
 export function useUnsavedChangesGuard(dirty: boolean, onBack: () => void) {
   const navigate = useNavigate();
-  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const location = useLocation();
+  const root = useHref('/');
+  const [exit, setExit] = useState<Exit | null>(null);
   const leaving = useRef(false);
+  const here = useRef<number | null>(null);
+
+  useEffect(() => {
+    here.current = entryIndex();
+  }, [location]);
+
+  useEffect(() => {
+    leaving.current = false;
+  }, [location, dirty]);
 
   useEffect(() => {
     if (!dirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (leaving.current) leaving.current = false;
+      else e.preventDefault();
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
@@ -25,23 +43,49 @@ export function useUnsavedChangesGuard(dirty: boolean, onBack: () => void) {
       if (url.origin !== window.location.origin) return;
       e.preventDefault();
       e.stopPropagation();
-      setPendingHref(`${url.pathname}${url.search}${url.hash}`);
+      const path = routePath(url.pathname, root);
+      setExit(path === null ? { by: 'address', to: url.href } : { by: 'link', to: `${path}${url.search}${url.hash}` });
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
+  }, [dirty, root]);
+
+  // IMPORTANT: the browser has already moved when this runs. SmoothRouter asks before it follows, so holding means stepping back to the entry the form is on; that step comes through here too and is held as well.
+  useEffect(() => {
+    if (!dirty) return;
+    return guardPop({
+      holds: () => {
+        const at = entryIndex();
+        if (leaving.current || at === null || here.current === null) return false;
+        const steps = at - here.current;
+        if (steps !== 0) {
+          window.history.go(-steps);
+          setExit((asked) => asked ?? { by: 'history', steps });
+        }
+        return true;
+      },
+      rearm: () => {
+        leaving.current = false;
+      },
+    });
   }, [dirty]);
 
-  const leave = useCallback(() => (dirty ? setPendingHref(BACK) : onBack()), [dirty, onBack]);
+  const leave = useCallback(() => (dirty ? setExit({ by: 'close' }) : onBack()), [dirty, onBack]);
 
   const confirmLeave = useCallback(() => {
-    const href = pendingHref;
+    if (!exit) return;
     leaving.current = true;
-    setPendingHref(null);
-    if (href === BACK) onBack();
-    else if (href) navigate(href);
-  }, [pendingHref, onBack, navigate]);
+    setExit(null);
+    if (exit.by === 'close') onBack();
+    else if (exit.by === 'history') window.history.go(exit.steps);
+    else if (exit.by === 'address') window.location.assign(exit.to);
+    else navigate(exit.to);
+  }, [exit, onBack, navigate]);
 
-  const cancelLeave = useCallback(() => setPendingHref(null), []);
+  const cancelLeave = useCallback(() => {
+    setExit(null);
+    rearmGuards();
+  }, []);
 
-  return { leaveRequested: pendingHref != null, leave, confirmLeave, cancelLeave };
+  return { leaveRequested: exit !== null, leave, confirmLeave, cancelLeave };
 }
