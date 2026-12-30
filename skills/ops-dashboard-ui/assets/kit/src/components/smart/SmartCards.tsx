@@ -89,7 +89,8 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
           if (!next.delete(key)) next.add(key);
           selection.onChange(next);
         };
-        const press = selection ? toggle : onOpen && canOpen?.(row) !== false ? () => onOpen(row) : undefined;
+        const opens = onOpen && (canOpen?.(row) ?? true);
+        const press = selection ? toggle : opens ? () => onOpen(row) : undefined;
         const extra = selection ? [] : (moves?.(row) ?? []);
         const given = actions?.(row);
         const alone = lone(given);
@@ -100,7 +101,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
         const badge = pick('badge')[0];
         const moved = badge && (contact || (isValidElement(single) && single.type === Button && badge.card !== 'badge')) ? badge : null;
         const facts = [...(moved ? [moved] : []), ...pick('fact')].map((c) => ({ c, cell: c.cell(row) })).filter((x) => !isEmpty(x.cell) && x.c.value(row) !== null);
-        const shown = onOpen ? facts.slice(0, FACTS) : facts;
+        const shown = opens ? facts.slice(0, FACTS) : facts;
         const wide = pick('wide').map((c) => ({ c, cell: c.cell(row) })).filter((x) => !isEmpty(x.cell));
         const buttons = single || hollow(done) ? null : done;
         const chip = badge && !moved ? badge : null;
@@ -141,7 +142,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
             >
               <div className="card-head">
                 {!selection && expandButton ? expandButton(row) : null}
-                {selection ? <span className="pt-0.5"><SelectCheckbox label={t('smart.pick')} checked={picked} disabled={blocked} onChange={toggle} /></span> : null}
+                {selection ? <span className="pt-0.5"><SelectCheckbox label={selection.label?.(row) ?? t('smart.pick')} checked={picked} disabled={blocked} onChange={toggle} /></span> : null}
                 <div className="card-title">{title.cell(row)}</div>
                 {chip ? <div className="card-chip">{chip.cell(row)}</div> : null}
                 {selection || (!contact && !single) ? null : <div className="card-side">{contact ? contact.cell(row) : null}<RowExtraActions value={extra}>{single}</RowExtraActions></div>}

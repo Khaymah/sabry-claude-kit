@@ -8,7 +8,7 @@ Goal: the look and motion of the reference, with **every function, permission an
 |---|---|
 | React 18+ and Tailwind v4 | convert as below |
 | React with Tailwind v3 or another CSS system | tell the owner: Tailwind v4 is needed first. Offer to upgrade, or to load the new styles only on converted routes |
-| Next.js | works. Keep its router: replace `SmoothRouter` with the same `crossFade` around navigation, and mark the kit's components `'use client'` |
+| Next.js | works. Keep its router: replace `SmoothRouter` with the same `crossFade` around navigation (`useUnsavedChangesGuard` then has to be tied to that router too), and mark the kit's components `'use client'` |
 | Vue, Angular, server-rendered pages | stop and ask. The files cannot be copied; it is a rebuild of the interface |
 
 Run the project's own checks and tests first and write down the result. That is the baseline.
@@ -29,7 +29,7 @@ Show the owner the count and anything that looks unused. Nothing is dropped with
 
 ## 3. Bring the kit in beside the old interface
 
-1. Copy `src/app`, `src/components`, `lib`, `hooks`, `preferences`, `context`, `index.css`, `vite-env.d.ts` and the locale keys. Install the missing packages from the kit's `package.json`.
+1. Copy `src/app`, `src/components`, `lib`, `hooks`, `preferences`, `context`, `index.css`, `vite-env.d.ts`, `public/mode.js` with its line in `index.html`, the `sonner/dist/styles.css` import of `main.tsx`, the plugin and `assetsInlineLimit` of `vite.config.ts`, and the locale keys. An app under a path also needs the `basename` that `main.tsx` gives `SmoothRouter`. Install the missing packages from the kit's `package.json`.
 2. Name clashes (CSS variables, classes, component names): old and new styles must not load on the same page. Give the new shell its own layout route and stylesheet.
 3. The project toggles `.dark`? The kit is dark by default and uses `.light`. Set both from one function until the old pages are gone.
 4. Add the modules that match pages the project has: `node "<skill>/scripts/add-module.mjs" <project> <id>…`. They bring the look; the project's own data, rules and permissions replace the sample in their one data file (`references/modules.md`).

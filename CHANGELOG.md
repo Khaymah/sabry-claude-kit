@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 — 2026-12-30
+## 0.15.0 — 2026-12-30
 
 - **ops-dashboard-ui: move a column by its header.** Drag sideways with the mouse and the whole column follows while the others make room; a click still sorts and Escape cancels. The first column, the actions column and pinned columns stay put.
 - **ops-dashboard-ui: open a row for a quick summary.** `expand` on the table adds an arrow to each row, and to each card on a phone. The row itself still opens the side sheet.
@@ -8,13 +8,24 @@
 - **ops-dashboard-ui: a totals row.** A column asks with `total`; it stays at the bottom of the table and covers every matching row. A list paged by the server shows only the totals the server sends.
 - **ops-dashboard-ui: one columns panel.** Group by moved into it from the toolbar, with the totals switch, a column search and pinning to the start or the end. Saved views from before still load.
 - **ops-dashboard-ui: reading a wide or folded table.** Figures fade where they hide behind a pinned column, pins give way when the rest would have no room, a folded group takes one place on the page, and a movable header shows the grab cursor.
-- **ops-dashboard-ui: two table props.** `canOpen` for rows that open nothing, `lockGroup` for a grouping the reader cannot change.
 - **ops-dashboard-ui: filter by conditions.** A column that declares `filter` can be asked “any of”, “contains”, “between”, “in the last N days” and more, inside the page’s own filter button. The count shows before Apply, the applied conditions are pills and live in the address, and a server list gets them as plain data.
 - **ops-dashboard-ui: an empty result says why.** When the search or the filters leave nothing, the table says so and offers “Clear all”; its search folds Arabic letters as the conditions do, a cut filter pill shows its whole text, and on phones the filter targets are 40px.
 - **ops-dashboard-ui: move a row.** `onMove` adds a handle to each row, by mouse, touch, pen or the arrow keys, and “Move up” / “Move down” in a card’s menu on phones. It is saved at once; “Undo” sends the neighbours the row had. It is off, and says why and what to clear, while the table is sorted, grouped, searched or filtered, and a drag is given up if the rows change under it.
 - **ops-dashboard-ui: edit and fill inside the table.** A column with `edit` is changed in its cell; dragging the dot beside it (or Shift+arrows and Ctrl/⌘+D) gives the cells below or above the same value, with a count of the cells that will change. Locked rows are skipped, failed ones go back and are named, an unconfirmed save reads the rows again (`onReload`), “Undo” restores each row’s own value and stays 10 seconds.
 - **ops-dashboard-ui: a third press clears the sort.** A header goes ascending, descending, then back to the table’s own order; a column that starts descending starts that way. A cleared sort is remembered.
 - **ops-dashboard-ui: table fixes.** Scrolling no longer re-renders the rows, Enter or a press on a link in a cell no longer opens the row, folding a group that continues from the previous page follows it there, and pinned columns no longer push out the actions column.
+- **Upgrading a copied kit from 0.14.0:** copy `components/smart`, `components/filters`, `components/shared`, `components/ops/InlineSelect.tsx`, `hooks/useEdgeScroll.ts`, `lib/flip.ts`, `lib/parseNumber.ts`, `lib/useNow.ts`, `app/connection.ts`, `index.css` and both locale files together; they changed as one.
+
+## 0.14.0 — 2026-12-30
+
+- **ops-dashboard-ui: the built app runs under a strict Content-Security-Policy.** `script-src 'self'; style-src 'self'` with nothing inline: the colour-mode script is a file (`public/mode.js`), no font is inlined, and sonner's stylesheet is imported instead of injected. The build fails if a sonner update brings the injection back.
+- **ops-dashboard-ui: the app can live under a path.** Set `base: '/admin/'` in `vite.config.ts`; `main.tsx` gives it to `SmoothRouter`, which has a new `basename` prop. `audit-ui.mjs` and `motion.mjs` take the address the app opens on, and paths with or without the basename.
+- **ops-dashboard-ui: an unsaved draft is safe from the browser's Back and Forward.** `useUnsavedChangesGuard` asks first and stays on the page, guards the second draft as well as the first, keeps the basename in the links it lets through, and hands a link outside the app to the browser.
+- **ops-dashboard-ui: a field inside a confirm dialog keeps the focus.** The dialog used to take it back whenever its `onClose` was a new function, so typing stopped after one letter. Callers no longer need `useCallback`; the same holds for every overlay on `useLayerEscape`.
+- **ops-dashboard-ui: new shared pieces.** `DiffBlock`, `CodeBlock`, `copyText`, `formatBytes`, `visibleCode` and `visibleProse` (hidden and direction-changing characters shown as `⟨U+202E⟩`), `saveBlob`, and a notice with Reload when the server starts serving a newer build (`noteBuild`). `SearchFilter` has `onEnter`, the times and notes of `Timeline` take nodes, and a long name no longer pushes the sidebar's footer wider.
+- **ops-dashboard-ui: two filters changed at the same moment both stay in the address.** `useUrlFilters` used to lose the first one.
+- **ops-dashboard-ui: small additions to the table and the forms.** `SmartTable` takes `canOpen(row)` for rows that open nothing and `lockGroup` for one fixed grouping, `selection.label(row)` names each checkbox, `Field` has `alert`, and there are `formatDateTime` and `formatDay`. The remove button of an active filter is 24px, the smallest target the audit accepts.
+- **The audit no longer stops at a confirm dialog.** `audit-ui.mjs` used to crash, or skip what came after it, when a button with `aria-haspopup="dialog"` opened one; it now checks the dialog and closes it. Under a basename it also opens the home page at its real address; before, a Vite server answered 404 and the audit called that page clean. `motion.mjs` allows one pixel of rounding when it compares sizes.
 
 ## 0.13.0 — 2026-12-30
 

@@ -25,6 +25,7 @@ export interface DataTableSelection<T> {
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   isSelectable?: (row: T) => boolean;
+  label?: (row: T) => string;
 }
 
 export interface Pinning<T> {

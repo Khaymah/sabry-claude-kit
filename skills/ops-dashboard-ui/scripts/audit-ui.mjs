@@ -12,17 +12,26 @@ const opt = (name, fallback) => {
 };
 const base = args.find((a) => /^https?:/.test(a));
 if (!base) {
-  console.error('usage: node audit-ui.mjs <url> [--widths 1440,360,320] [--langs ar,en] [--modes dark,light] [--routes /a,/b] [--offline /a,/b] [--lang-key app.language] [--storage state.json] [--out dir] [--shots]');
+  console.error('usage: node audit-ui.mjs <address the app opens on, with its basename> [--widths 1440,360,320] [--langs ar,en] [--modes dark,light] [--routes /a,/b] [--offline /a,/b] [--lang-key app.language] [--storage state.json] [--out dir] [--shots]');
   process.exit(2);
 }
 const list = (name, fallback) => opt(name, fallback).split(',').filter(Boolean);
+const home = new URL(base);
+if (!home.pathname.endsWith('/')) home.pathname += '/';
+const root = home.pathname.slice(0, -1);
+const inApp = (path) => {
+  const bare = path.replace(/\/$/, '');
+  return (bare === root || bare.startsWith(`${root}/`) ? bare : root + bare) || '/';
+};
+const addressOf = (path) => new URL(path === root ? home.pathname : path, base).href;
 const widths = list('widths', '1440,360,320').map(Number);
 const langs = list('langs', 'ar,en');
 const modes = list('modes', 'dark');
-const routes = list('routes', '');
+const routes = list('routes', '').map(inApp);
 const out = opt('out', '');
 const shots = args.includes('--shots') && out;
-const cut = list('offline', '');
+const cut = list('offline', '').map(inApp);
+const LAYERS = '.sheet-panel, .popup, [role=alertdialog]';
 if (out) mkdirSync(out, { recursive: true });
 
 function lint(root) {
@@ -149,12 +158,12 @@ async function one(width, lang, mode) {
     await page.waitForFunction(() => !document.querySelector('[aria-busy=true]'), undefined, { timeout: 8000 }).catch(() => undefined);
     await page.waitForTimeout(250);
   };
-  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.goto(home.href, { waitUntil: 'networkidle' });
   if (mode === 'light') await page.evaluate(() => document.documentElement.classList.add('light'));
   await settle();
   const paths = routes.length ? routes : [...new Set(await page.$$eval('nav a[href]', (a) => a.map((x) => x.getAttribute('href'))))];
   const lintLayer = async (where) => {
-    const layer = page.locator('.sheet-panel, .popup').last();
+    const layer = page.locator(LAYERS).last();
     if (!(await layer.count())) return false;
     const tabs = await layer.locator('[role=tab]').count();
     for (let i = 0; i < Math.max(1, tabs); i += 1) {
@@ -167,13 +176,13 @@ async function one(width, lang, mode) {
     return true;
   };
   const closeAll = async () => {
-    for (let i = 0; i < 4 && (await page.locator('.sheet-panel, .popup').count()); i += 1) {
+    for (let i = 0; i < 4 && (await page.locator(LAYERS).count()); i += 1) {
       await page.keyboard.press('Escape');
       await page.waitForTimeout(420);
     }
   };
   for (const path of paths) {
-    await page.goto(new URL(path, base).href, { waitUntil: 'networkidle' });
+    await page.goto(addressOf(path), { waitUntil: 'networkidle' });
     if (mode === 'light') await page.evaluate(() => document.documentElement.classList.add('light'));
     await settle();
     const tabs = await page.locator('main [role=tab]').count();
@@ -210,7 +219,7 @@ async function one(width, lang, mode) {
     }
   }
   for (const path of cut) {
-    await page.goto(base, { waitUntil: 'networkidle' });
+    await page.goto(home.href, { waitUntil: 'networkidle' });
     if (mode === 'light') await page.evaluate(() => document.documentElement.classList.add('light'));
     await settle();
     await context.setOffline(true);

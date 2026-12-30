@@ -10,9 +10,10 @@ export interface SearchFilterProps {
   placeholder?: string;
   delay?: number;
   className?: string;
+  onEnter?: (value: string) => void;
 }
 
-export function SearchFilter({ value, onChange, label, placeholder, delay = 350, className }: SearchFilterProps) {
+export function SearchFilter({ value, onChange, label, placeholder, delay = 350, className, onEnter }: SearchFilterProps) {
   const [draft, setDraft] = useState(value);
   const [emitted, setEmitted] = useState(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -60,7 +61,9 @@ export function SearchFilter({ value, onChange, label, placeholder, delay = 350,
           timer.current = setTimeout(() => commit(next.trim()), delay);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') commit(draft.trim());
+          if (event.key !== 'Enter') return;
+          commit(draft.trim());
+          onEnter?.(draft.trim());
         }}
         className={cn(FILTER_CONTROL, 'w-full ps-8 placeholder:text-muted-foreground')}
       />

@@ -7,8 +7,8 @@ export function useUrlFilters() {
   const patch = useCallback(
     (changes: Record<string, string | null | undefined>) => {
       setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
+        () => {
+          const next = new URLSearchParams(window.location.search);
           for (const [key, value] of Object.entries(changes)) {
             if (value) next.set(key, value);
             else next.delete(key);

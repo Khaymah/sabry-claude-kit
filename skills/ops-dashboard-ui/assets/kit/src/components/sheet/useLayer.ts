@@ -1,7 +1,11 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { keepTabInside, openLayer, restoreFocus } from './layers';
 
 export function useLayerEscape(open: boolean, onEscape: () => void, panel?: RefObject<HTMLElement | null>): void {
+  const escape = useRef(onEscape);
+  useEffect(() => {
+    escape.current = onEscape;
+  });
   useEffect(() => {
     if (!open) return;
     const layer = openLayer();
@@ -11,7 +15,7 @@ export function useLayerEscape(open: boolean, onEscape: () => void, panel?: RefO
       if (!layer.isTop()) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onEscape();
+        escape.current();
       } else if (e.key === 'Tab' && panel?.current) {
         keepTabInside(e, panel.current);
       }
@@ -22,5 +26,5 @@ export function useLayerEscape(open: boolean, onEscape: () => void, panel?: RefO
       layer.release();
       restoreFocus(opener);
     };
-  }, [open, onEscape, panel]);
+  }, [open, panel]);
 }

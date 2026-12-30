@@ -17,7 +17,10 @@
     "edit": "Edit",
     "actions": "Actions",
     "done": "Done",
-    "undo": "Undo"
+    "undo": "Undo",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Copying was blocked. Select the text and copy it yourself."
   },
   "dataTable": {
     "openHint": "Press Enter to open",
@@ -103,7 +106,8 @@
     "sectionSystem": "System",
     "sectionHelp": "Help",
     "noAccess": "This page is not in your role",
-    "noAccessHint": "Ask the person who manages roles if you need it."
+    "noAccessHint": "Ask the person who manages roles if you need it.",
+    "newVersion": "A new version of the dashboard is out. Reload the page to use it."
   },
   "records": {
     "summary": {

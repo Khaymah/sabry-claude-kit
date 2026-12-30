@@ -36,7 +36,7 @@ export function selectColumn<T>(
       const key = keyOf(row, index);
       return (
         <SelectCheckbox
-          label={rowLabel}
+          label={selection.label?.(row) ?? rowLabel}
           checked={selection.selected.has(key)}
           disabled={selection.isSelectable?.(row) === false}
           onChange={() => {
