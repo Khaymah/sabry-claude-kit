@@ -6,7 +6,7 @@ import { ColumnsMenu } from './ColumnsMenu';
 
 export interface TableToolbarProps {
   lead?: ReactNode;
-  grouped: boolean;
+  roomy: boolean;
   help?: ReactNode;
   find: ReactNode;
   filters: ReactNode;
@@ -15,11 +15,11 @@ export interface TableToolbarProps {
   action?: ReactNode;
 }
 
-export function TableToolbar({ lead, grouped, help, find, filters, onExport, menu, action }: TableToolbarProps) {
+export function TableToolbar({ lead, roomy, help, find, filters, onExport, menu, action }: TableToolbarProps) {
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-      {lead ? <div className={cn('flex min-w-0 max-w-full items-center gap-1', grouped ? 'flex-[999_1_max-content]' : 'flex-[999_1_440px]')}><div className="min-w-0">{lead}</div>{help}</div> : null}
+      {lead ? <div className={cn('flex min-w-0 max-w-full items-center gap-1', roomy ? 'flex-[999_1_max-content]' : 'flex-[999_1_440px]')}><div className="min-w-0">{lead}</div>{help}</div> : null}
       <div className={cn('flex min-w-0 max-w-full flex-wrap items-center gap-1.5', lead ? 'flex-[1_1_auto]' : 'flex-1')}>
         {find}
         {filters}

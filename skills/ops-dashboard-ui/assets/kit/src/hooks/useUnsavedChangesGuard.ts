@@ -3,17 +3,38 @@ import { useHref, useLocation, useNavigate } from 'react-router-dom';
 import { guardPop, rearmGuards } from '@/lib/popGuard';
 import { routePath } from '@/lib/routePath';
 
-type Exit = { by: 'close' } | { by: 'link'; to: string } | { by: 'address'; to: string } | { by: 'history'; steps: number };
+type Exit = { by: 'close' } | { by: 'run'; run: () => void } | { by: 'link'; to: string } | { by: 'address'; to: string } | { by: 'history'; steps: number };
 
 const entryIndex = () => (window.history.state as { idx?: number } | null)?.idx ?? null;
 
-export function useUnsavedChangesGuard(dirty: boolean, onBack: () => void) {
+type Ask = (run: () => void) => void;
+
+const asking: Ask[] = [];
+
+export function leaveFirst(run: () => void) {
+  const ask = asking.at(-1);
+  if (ask) ask(run);
+  else run();
+}
+
+export function useUnsavedChangesGuard(dirty: boolean, onBack: () => void, onDiscard?: () => void) {
   const navigate = useNavigate();
   const location = useLocation();
   const root = useHref('/');
   const [exit, setExit] = useState<Exit | null>(null);
   const leaving = useRef(false);
   const here = useRef<number | null>(null);
+  const discard = useRef(onDiscard);
+  useEffect(() => {
+    discard.current = onDiscard;
+  });
+
+  useEffect(() => {
+    if (!dirty) return;
+    const ask: Ask = (run) => setExit({ by: 'run', run });
+    asking.push(ask);
+    return () => void asking.splice(asking.indexOf(ask), 1);
+  }, [dirty]);
 
   useEffect(() => {
     here.current = entryIndex();
@@ -76,8 +97,12 @@ export function useUnsavedChangesGuard(dirty: boolean, onBack: () => void) {
     if (!exit) return;
     leaving.current = true;
     setExit(null);
-    if (exit.by === 'close') onBack();
-    else if (exit.by === 'history') window.history.go(exit.steps);
+    if (exit.by === 'close') return onBack();
+    discard.current?.();
+    if (exit.by === 'run') {
+      exit.run();
+      leaving.current = false;
+    } else if (exit.by === 'history') window.history.go(exit.steps);
     else if (exit.by === 'address') window.location.assign(exit.to);
     else navigate(exit.to);
   }, [exit, onBack, navigate]);

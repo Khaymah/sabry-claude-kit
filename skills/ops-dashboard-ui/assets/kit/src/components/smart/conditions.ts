@@ -23,11 +23,12 @@ export interface ChoiceOption {
   count?: number;
 }
 
-export type ColumnFilter<T> =
+export type ColumnFilter<T> = { label?: string } & (
   | { kind: 'choice'; options: ChoiceOption[]; of?: (row: T) => string | string[] | null }
   | { kind: 'text'; of?: (row: T) => string | null }
   | { kind: 'number'; of?: (row: T) => number | string | null }
-  | { kind: 'date'; of?: (row: T) => string | number | Date | null };
+  | { kind: 'date'; of?: (row: T) => string | number | Date | null }
+);
 
 export interface Filtered<T> {
   id: string;
@@ -125,9 +126,10 @@ function testerOf<T>(column: Filtered<T>, filter: ColumnFilter<T>, { op, value }
   if (filter.kind === 'text') {
     const needle = op === 'empty' ? '' : foldText(value as string);
     return (row) => {
-      const own = foldText(String((filter.of ? filter.of(row) : (column.text?.(row) ?? column.value(row))) ?? ''));
+      const shown = column.value(row);
+      const own = foldText(String((filter.of ? filter.of(row) : (column.text?.(row) ?? shown)) ?? ''));
       if (op === 'empty') return own === '';
-      if (op === 'is') return own === needle;
+      if (op === 'is') return own === needle || (!filter.of && typeof shown === 'string' && foldText(shown) === needle && own.includes(needle));
       return own.includes(needle) === (op === 'contains');
     };
   }

@@ -43,7 +43,7 @@ Sheets               → detail / edit / create open on the side, never a new pa
 ConfirmActionModal   → destructive or irreversible actions
 ```
 
-- **Two levels of chips share one row.** Choosing “Online” opens its channels beside it, after a thin divider, never on a new line: `StatusChips` with `sub`. The row scrolls when it is full.
+- **Two levels of chips share one row.** Choosing “Online” opens its channels beside it, after a thin divider, never on a new line: `StatusChips` with `sub`. The row scrolls when it is full; in a table with groups or a filter button the chips first take a row of their own. When conditions can narrow the table, count the chips with `useMatch`, so a chip never promises rows the table does not show.
 - **Many filters** live in one `MoreFilters` panel: selects two by two, `MultiChips` for “any of these”, from/to pairs side by side. Every active one is a pill under the toolbar. Copy `modules/requests/FilterPanel.tsx` and its tested `filters.ts`.
 - **Fill height:** wrap the table in `<TableRegion>`; `.fill-scope` + `.table-region` make the table container flex to the bottom of the viewport with its own scroll and a sticky header. On a phone the page scrolls and the rows are cards.
 - **Filters in the URL** (`useUrlFilters`) so a view is shareable and Back works; pass them as `resetKey` so the table returns to page 1. Search, sort, grouping and page size belong to the table.

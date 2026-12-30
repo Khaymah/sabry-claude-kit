@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.1 — 2026-12-30
+
+Found while bringing the 0.15.0 tables to a real dashboard.
+
+- **ops-dashboard-ui: “is” finds a name again.** On a text column whose search text holds more than the name (a name and its number), “is” compared with all of it and never matched. It now matches the column’s own value as well.
+- **ops-dashboard-ui: status chips no longer hide behind the filter button.** In a table with a filter and no groups the chips scrolled out of sight on a common laptop width; they now take a row of their own when they do not fit.
+- **ops-dashboard-ui: hidden and direction-changing characters show in the pills of a condition.** In the cells it is up to the page: `visibleProse` and `visibleCode` from `lib/visible.ts`.
+- **ops-dashboard-ui: for what stands beside a table.** `filter.label` renames a column in the filter, `useMatch` lets chip counts follow the conditions, `withoutColumn` lets a ready-made filter replace a condition.
+- **ops-dashboard-ui: leaving an unsaved draft from code.** `leaveFirst(run)` asks first (a command palette, signing out), `onDiscard` runs when the person agrees, both optional. With two drafts open at once Back now asks the newest first; it used to ask the oldest.
+
 ## 0.15.0 — 2026-12-30
 
 - **ops-dashboard-ui: move a column by its header.** Drag sideways with the mouse and the whole column follows while the others make room; a click still sorts and Escape cancels. The first column, the actions column and pinned columns stay put.

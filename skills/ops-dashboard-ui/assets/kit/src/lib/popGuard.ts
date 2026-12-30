@@ -10,5 +10,5 @@ export function guardPop(guard: PopGuard) {
   return () => void guards.splice(guards.indexOf(guard), 1);
 }
 
-export const popHeld = () => guards.some((guard) => guard.holds());
+export const popHeld = () => guards.findLast((guard) => guard.holds()) !== undefined;
 export const rearmGuards = () => guards.forEach((guard) => guard.rearm());

@@ -341,7 +341,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     <div ref={region} {...editor.handlers} data-fill={Math.max(total, peak) > LIMITS[0]! || undefined} className="flex min-h-0 flex-1 flex-col gap-1.5">
       <TableToolbar
         lead={lead}
-        grouped={groups.length > 0}
+        roomy={groups.length > 0 || Boolean(filters || where.slot)}
         help={help}
         find={tools ?? (cursor ? null : find)}
         filters={filterButtons}
