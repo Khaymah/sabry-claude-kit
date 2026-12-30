@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.0 — 2026-12-30
+
+- **What you change on the memory server's dashboard now holds on your machines.** A lesson you delete or stop there is no longer shown to a session, one you edit is shown with the new text, and one you confirm counts as yours only while the copy on the machine is the one you confirmed. `lessons.md` is not rewritten. The kit keeps the last list it received, so this also works when the server does not answer; a list the server had to cut short does not bring back what it left out. A deleted or stopped lesson is not uploaded again. Needs a shared-memory server that sends `LessonOverrides`; an older one changes nothing.
+- **A project deleted on the dashboard stays deleted, and you hear about it once.** The kit says how to restore it (the Projects page, the "deleted" filter, Restore), keeps what it has for that project on the machine and asks once at each session start whether it was restored. After the restore it sends what was held. `kit_project.py sync` asks right away.
+
 ## 0.12.0 — 2026-12-30
 
 - **ops-dashboard-ui: a dashboard signs a person out only for a stated reason.** New rule in the skill, with the code for it in the kit app. Only a 401 that carries a reason (`signedOut`, `idle`, `expired`, `revoked`, `disabled`) signs anyone out, and the sign-in screen says which one in a sentence; a 401 with no reason or an unknown one shows the neutral "Your session ended" (`ended`, the kit's own fallback). The first sign-out wins: later 401s from requests still on their way, or from the session before the last sign-in, change nothing.

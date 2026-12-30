@@ -575,9 +575,15 @@ def send(root, changed):
     """Queues the project for the memory server and tries to send it now. A note for the command's output, or ''."""
     shared = shared_module()
     try:
-        if not shared or not shared.hub_known(root) or not queue(root, shared, changed):
+        if not shared or not shared.hub_known(root):
             return ""
-        return shared.kit_deliver()
+        queued = queue(root, shared, changed)
+        slug = project_slug(root)
+        held = shared.project_deleted(slug)
+        if not queued and not held:
+            return ""
+        note = shared.kit_deliver(probe=held)
+        return shared.DELETED_HELD if held and shared.project_deleted(slug) else note
     except Exception:
         return ""
 
