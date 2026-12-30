@@ -7,7 +7,7 @@ import SlidersHorizontal from 'lucide-react/dist/esm/icons/settings-2.mjs';
 import { ChoiceChips, FIELD_CLASS } from '@/components/page';
 import { Sheet } from '@/components/sheet';
 import { Button } from '@/components/ui/button';
-import { ColumnsList } from './ColumnsMenu';
+import { ColumnsList, ViewOptions, type ViewOptionsProps } from './ColumnsMenu';
 import { LIMITS, type TableView } from './tableView';
 
 export interface ViewSheetProps {
@@ -18,10 +18,13 @@ export interface ViewSheetProps {
   sort: TableView['sort'];
   change: (next: Partial<TableView>) => void;
   reset: () => void;
+  onGroup: (group: string) => void;
   onExport?: () => void;
+  hasTotals?: boolean;
+  folding?: ViewOptionsProps['folding'];
 }
 
-export function ViewSheet({ columns, sortable, groups, view, sort, change, reset, onExport }: ViewSheetProps) {
+export function ViewSheet({ columns, sortable, groups, view, sort, change, reset, onGroup, onExport, hasTotals, folding }: ViewSheetProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const up = sort?.dir !== 'DESC';
@@ -39,11 +42,12 @@ export function ViewSheet({ columns, sortable, groups, view, sort, change, reset
       >
         <div className="flex flex-col gap-4">
           {onExport ? <Button variant="outline" className="h-10" onClick={onExport}><Download aria-hidden />{t('smart.export')}</Button> : null}
-          {groups.length ? <ChoiceChips label={t('smart.groupBy')} value={view.group} onChange={(group) => change({ group, sort: null })} options={[...groups.map((g) => ({ value: g.id, label: g.label })), { value: 'none', label: t('smart.noGroups') }]} /> : null}
+          {groups.length ? <ChoiceChips label={t('smart.groupBy')} value={view.group} onChange={onGroup} options={[...groups.map((g) => ({ value: g.id, label: g.label })), { value: 'none', label: t('smart.noGroups') }]} /> : null}
+          {hasTotals || folding ? <div className="flex flex-col gap-1"><ViewOptions hasTotals={hasTotals} folding={folding} view={view} change={change} /></div> : null}
           <div className="flex flex-col gap-1">
             <span className="text-[13px] font-medium text-muted-foreground">{t('smart.sortBy')}</span>
             <div className="flex items-center gap-1.5">
-              <select aria-label={t('smart.sortBy')} className={FIELD_CLASS} value={sort?.id ?? ''} onChange={(e) => change({ sort: e.target.value ? { id: e.target.value, dir: sort?.dir ?? 'ASC' } : null })}>
+              <select aria-label={t('smart.sortBy')} className={FIELD_CLASS} value={sort?.id ?? ''} onChange={(e) => change({ sort: e.target.value ? { id: e.target.value, dir: sort?.dir ?? 'ASC' } : null, cleared: !e.target.value })}>
                 <option value="">{t('smart.defaultSort')}</option>
                 {sortable.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>

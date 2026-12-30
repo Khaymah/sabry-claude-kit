@@ -7,3 +7,4 @@ export { MoreFilters, type MoreFiltersProps } from './MoreFilters';
 export { ActiveFilters, type ActiveFilter, type ActiveFiltersProps } from './ActiveFilters';
 export { FILTER_CONTROL } from './styles';
 export { FoundCount } from './FoundCount';
+export { FilterSlotContext, FilterReportContext, type FilterSlot, type FilterReport } from './filterSlot';

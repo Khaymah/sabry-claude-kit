@@ -1,4 +1,5 @@
 import { answer } from '@/app/mockServer';
+import { foldText, matcherOf, type Condition, type ColumnFilter } from '@/components/smart';
 
 export type RecordStatus = 'new' | 'active' | 'done' | 'blocked';
 
@@ -17,7 +18,7 @@ export type RecordGroup = 'status' | 'owner';
 export interface ListQuery {
   page: number;
   limit: number;
-  sortKey: keyof RecordRow;
+  sortKey?: keyof RecordRow;
   sortDir: 'ASC' | 'DESC';
   group: RecordGroup | null;
   search: string;
@@ -25,6 +26,7 @@ export interface ListQuery {
   owner: string;
   from: string;
   to: string;
+  conditions?: Condition[];
 }
 
 export interface ListResult {
@@ -33,6 +35,8 @@ export interface ListResult {
   counts: Record<RecordStatus | 'all', number>;
   stats: { openAmount: number; blockedAmount: number; oldestNewDays: number | null };
   groups: Record<string, number>;
+  totals: { records: number; amount: number; blocked: number };
+  groupSums: Record<string, { amount: number }>;
 }
 
 const STATUSES: RecordStatus[] = ['new', 'active', 'done', 'blocked'];
@@ -47,14 +51,23 @@ const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
   status: STATUSES[(i * 7 + Math.floor(i / 4)) % STATUSES.length]!,
   amount: ((i * 1237) % 50_000) + 150,
   createdAt: new Date(START + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
-}));
+})).reverse();
+
+const field = (id: string, of: keyof RecordRow, kind: ColumnFilter<RecordRow>['kind']) => ({
+  id,
+  value: (row: RecordRow) => row[of],
+  filter: (kind === 'choice' ? { kind, options: [] } : { kind }) as ColumnFilter<RecordRow>,
+});
+const FIELDS = [field('name', 'name', 'text'), field('phone', 'phone', 'text'), field('owner', 'owner', 'choice'), field('status', 'status', 'choice'), field('amount', 'amount', 'number'), field('created', 'createdAt', 'date')];
 
 export async function listRecords(query: ListQuery): Promise<ListResult> {
   await answer(450);
-  const needle = query.search.toLowerCase();
+  const needle = foldText(query.search);
+  const meets = matcherOf(FIELDS, query.conditions ?? [], Date.now());
   const base = db.filter(
     (row) =>
-      (!needle || row.name.toLowerCase().includes(needle) || row.phone.includes(needle)) &&
+      meets(row) &&
+      (!needle || foldText(row.name).includes(needle) || foldText(row.phone).includes(needle)) &&
       (!query.owner || row.owner === query.owner) &&
       (!query.from || row.createdAt >= query.from) &&
       (!query.to || row.createdAt <= query.to),
@@ -73,11 +86,20 @@ export async function listRecords(query: ListQuery): Promise<ListResult> {
   const dir = query.sortDir === 'ASC' ? 1 : -1;
   const { group } = query;
   const place = (row: RecordRow) => (group === 'status' ? STATUSES.indexOf(row.status) : group === 'owner' ? OWNERS.indexOf(row.owner) : 0);
-  const sorted = [...filtered].sort((a, b) => place(a) - place(b) || (a[query.sortKey] > b[query.sortKey] ? dir : a[query.sortKey] < b[query.sortKey] ? -dir : 0));
+  const { sortKey } = query;
+  const by = (a: RecordRow, b: RecordRow) => (!sortKey ? 0 : a[sortKey] > b[sortKey] ? dir : a[sortKey] < b[sortKey] ? -dir : 0);
+  const sorted = [...filtered].sort((a, b) => place(a) - place(b) || by(a, b));
   const groups: Record<string, number> = {};
-  if (group) for (const row of filtered) groups[row[group]] = (groups[row[group]] ?? 0) + 1;
+  const groupSums: Record<string, { amount: number }> = {};
+  if (group) {
+    for (const row of filtered) {
+      groups[row[group]] = (groups[row[group]] ?? 0) + 1;
+      (groupSums[row[group]] ??= { amount: 0 }).amount += row.amount;
+    }
+  }
+  const totals = { records: filtered.length, amount: filtered.reduce((sum, row) => sum + row.amount, 0), blocked: filtered.filter((row) => row.status === 'blocked').length };
   const start = (query.page - 1) * query.limit;
-  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats, groups };
+  return { rows: sorted.slice(start, start + query.limit), total: filtered.length, counts, stats, groups, totals, groupSums };
 }
 
 export async function updateStatus(ids: string[], status: RecordStatus): Promise<{ ok: string[]; failed: string[] }> {
@@ -104,6 +126,33 @@ export async function deleteRecords(ids: string[]): Promise<{ ok: string[]; fail
   }
   const done = new Set(ok);
   return { ok, failed: ids.filter((id) => !done.has(id)) };
+}
+
+export async function updateOwners(changes: Array<{ id: string; owner: string }>): Promise<{ ok: string[]; failed: string[] }> {
+  await answer(500);
+  const ok: string[] = [];
+  const failed: string[] = [];
+  for (const change of changes) {
+    const row = db.find((item) => item.id === change.id);
+    if (!row || row.status === 'done' || !OWNERS.includes(change.owner)) failed.push(change.id);
+    else {
+      row.owner = change.owner;
+      ok.push(change.id);
+    }
+  }
+  return { ok, failed };
+}
+
+export async function moveRecord(move: { id: string; after: string | null; before: string | null }): Promise<{ ok: string[]; failed: string[] }> {
+  await answer(500);
+  const has = (id: string | null) => id !== null && db.some((item) => item.id === id);
+  const anchor = has(move.after) ? move.after : has(move.before) ? move.before : null;
+  const from = db.findIndex((item) => item.id === move.id);
+  if (from < 0 || anchor === null) return { ok: [], failed: [move.id] };
+  const [row] = db.splice(from, 1);
+  const at = db.findIndex((item) => item.id === anchor);
+  db.splice(anchor === move.after ? at + 1 : at, 0, row!);
+  return { ok: [move.id], failed: [] };
 }
 
 export type RecordInput = Pick<RecordRow, 'name' | 'phone' | 'owner' | 'status' | 'amount'>;

@@ -5,7 +5,7 @@ import { createStore } from '../lib/store.ts';
 export type Probe = () => Promise<number>;
 
 export const RETRY_WAITS = [2_000, 4_000, 8_000, 15_000, 30_000];
-const PROBE_LIMIT = 10_000;
+export const REQUEST_LIMIT = 10_000;
 
 const store = createStore<{ down: Down | null; checking: boolean; missing: boolean }>({ down: null, checking: false, missing: false });
 export const useConnection = store.use;
@@ -46,18 +46,23 @@ function schedule() {
   tries += 1;
 }
 
-function answerOf(ask: Probe) {
-  return new Promise<number>((resolve, reject) => {
-    const limit = setTimeout(reject, PROBE_LIMIT);
+export function inTime<T>(ask: () => Promise<T>, ms = REQUEST_LIMIT) {
+  return new Promise<T>((resolve, reject) => {
+    const limit = setTimeout(reject, ms);
     ask().then(resolve, reject).finally(() => clearTimeout(limit));
   });
+}
+
+export function loadAgain(reload?: () => unknown): Promise<boolean> {
+  if (!reload) return Promise.resolve(false);
+  return inTime(async () => void (await reload())).then(() => true, () => false);
 }
 
 async function check(ask: Probe) {
   const mine = round;
   clearTimeout(timer);
   store.set({ checking: true });
-  const status = await answerOf(ask).catch(() => null);
+  const status = await inTime(ask).catch(() => null);
   if (mine !== round) return;
   store.set({ checking: false });
   const outcome = classify(status, online());

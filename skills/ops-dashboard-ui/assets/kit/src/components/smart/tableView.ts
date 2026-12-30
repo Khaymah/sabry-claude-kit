@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import { readSaved, writeSaved } from '@/lib/userStorage';
+import type { Condition } from './conditions.ts';
+import type { Pin } from './tableColumns';
+import type { Fold } from './tableGroups';
 import { keepView } from './tableSort';
 
 export interface TableView {
   order: string[];
   hidden: string[];
   sort: { id: string; dir: 'ASC' | 'DESC' } | null;
+  cleared?: boolean;
   group: string;
   limit: number;
+  pins: Record<string, Pin>;
+  folds: Record<string, Fold>;
+  totals: boolean;
 }
 
 export interface TableQuery {
@@ -16,11 +23,13 @@ export interface TableQuery {
   search: string;
   sort: TableView['sort'];
   group: string | null;
+  conditions?: Condition[];
 }
 
 export interface Bucket {
   rank: number;
   label: string;
+  id?: string;
 }
 
 export const LIMITS = [25, 50, 100, 250, 500];

@@ -104,7 +104,7 @@ await check('table turn', async () => {
   return [expect(c?.transitionDuration === '0.17s, 0.17s', JSON.stringify(c))];
 });
 await check('sheet in and out', async () => {
-  await page.locator('main tbody tr[role=button]').first().click({ position: { x: 200, y: 8 } });
+  await page.locator('main tbody tr[tabindex]').first().click({ position: { x: 200, y: 8 } });
   await page.waitForTimeout(60);
   const c = await css(page, '.sheet-panel', ['transitionDuration', 'transitionTimingFunction']);
   await page.waitForTimeout(400);

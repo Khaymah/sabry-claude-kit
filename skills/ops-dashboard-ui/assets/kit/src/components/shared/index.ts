@@ -1,4 +1,5 @@
-export { DataTable, type DataTableColumn, type DataTableProps, type DataTableSelection } from './DataTable';
+export { DataTable, type DataTableColumn, type DataTableProps, type DataTableSelection, type DataTableGroup } from './DataTable';
+export { Reveal } from './Reveal';
 export { SelectCheckbox, type SelectCheckboxProps } from './SelectCheckbox';
 export { BulkActionBar, type BulkActionBarProps } from './BulkActionBar';
 export { RowActionsMenu, type RowAction } from './RowActionsMenu';

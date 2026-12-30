@@ -38,7 +38,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 ## Smart table — `components/smart`
 
-`SmartTable<T>` is every list. It draws a table on desktop and cards on a phone, and remembers order, hidden columns, sort, grouping and page size per user under `id`.
+`SmartTable<T>` is every list. It draws a table on desktop and cards on a phone, and remembers order, hidden columns, sort, grouping and page size per user under `id`. A header press sorts ascending, then descending, then clears the sort; the column of a `sort` prop that is `DESC` starts descending. On a table with a `sort` prop the third press gives the order the rows came in, as the phone’s “Default order” does; grouping and ungrouping give back the `sort` prop.
 
 | Prop | Use |
 |---|---|
@@ -48,10 +48,44 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `groups`, `group`, `lockGroup` | `{ id, label, of(row) → { rank, label }, sort? }`. `group="none"` starts without groups. `lockGroup` hides the “view by” menu, for a list with one fixed grouping. |
 | `selection` | `{ selected: Set<string>, onChange, isSelectable?, label? }`. `label(row)` names each checkbox for a screen reader (“Select Mona Adel”). |
 | `exportName` | Shows the Excel button. Leave it out when the user may not export. |
-| `remote` | Data from a server: `{ total, pending, refetching, onQuery, groupTotals?, exportRows? }`. `onQuery` receives `{ page, limit, search, sort, group }`; feed it to the query key with `placeholderData: keepPreviousData`. |
+| `remote` | Data from a server: `{ total, pending, refetching, onQuery, groupTotals?, exportRows? }`. `onQuery` receives `{ page, limit, search, sort, group }` (`sort: null` is the server’s own order); feed it to the query key with `placeholderData: keepPreviousData`. |
+| `columns[i].total`, `formatTotal` | `'sum'`, `'count'` or `(rows) => node` puts a totals row at the bottom (one card after the list on a phone), over every matching row. No column asks, no row. Group headings show the same totals, except counts. |
+| `expand` | `(row) => node`: an arrow opens a summary under the row, or inside the card. `RowFacts({ items: [{ label, value }] })` is the usual content. |
+| `remote.totals`, `remote.groupSums`, `remote.groupTotals` | `{ columnId: node }`; `groupSums` and `groupTotals` (the group sizes) are keyed by `of(row).id`, or by the label when a group has no `id`. A server list shows only these, never a sum of the page. |
+| `columns[i].filter` | Puts the column in the conditions filter: `{ kind: 'choice', options: [{ value, label, count? }], of? }`, `{ kind: 'text' | 'number' | 'date', of? }`. A `number` column may hand back numeric strings. `of(row)` is what is matched when it is not `value(row)` (choice may return a list). In the browser the counts are computed from `rows`; a server list gives `count` itself. |
+| Conditions filter | Applied on “Apply conditions” only, joined with “and”, kept in the address as `where.<id>`, never saved. `smart/address.ts` is the only code that reads or writes that address: swap it for another router; it writes the window’s address, so a memory router needs its own version. With no router the conditions work and are not kept in the address. A condition not yet applied waits (a dot on the filter button) until it is applied, cleared or the page is left. They render inside the table’s `MoreFilters` (one per table) and `ActiveFilters`, or in a button and pills of their own. |
+| `remote.conditions`, `remote.countFor` | `conditions: true` shows the filter and sends `onQuery({ …, conditions: [{ column, op, value }] })`. `op`: `any`/`none` (value `string[]`), `contains`/`lacks`/`is` (string), `empty` (null), `eq`/`gte`/`lte` (number), `between` (`[number, number]` or `[day, day]`, ends included), `on`/`before`/`after` (`YYYY-MM-DD`), `last` (days, today included). `countFor(conditions)` returns the count shown before applying, with the page’s other filters; without it none is shown. `exportRows` must use the same conditions. `matcherOf(columns, conditions, now)` is the same matching for a mock. |
+| Empty result | When the search, the conditions or the page’s `ActiveFilters` leave no row, the table says so and offers “Clear all”, which clears all three; `emptyText` is for a table that really is empty. A filter shown in `tools` or `lead` (tabs, chips) is not seen by the table. The table’s search folds Arabic letters and digits as the conditions do. |
+| `columns[i].edit`, `onEdit` | `edit: { options: [{ value, label }], of?(row), can?(row) }` makes the column a choice edited in its cell (`InlineSelect`, which replaces `cell` on rows that may be edited). One function saves: `onEdit([{ row, column, value }])` returns `{ ok, failed }` (row keys). Resolve it only after `rows` hold the new values; Only ids in `failed` are reported as not changed. A rejection, an id in neither list, or no answer in `REQUEST_LIMIT` (10s, `app/connection.ts`) is unconfirmed: the server may have written it, so the table calls `onReload`, shows what `rows` then hold and offers no Undo. By mouse, touch or pen, the dot beside a cell’s value fills the cells below or above with the value it had when the drag began, and a chip counts the cells that will change; with the keyboard, Shift+arrows mark and Ctrl/⌘+D fills. An edited row keeps its place until the view changes; a row that leaves `rows` goes at once. Phones have no dragging: give `selection` a bulk action for the same change. |
+| `onMove`, `narrowed` | A handle before each row (mouse, touch or pen drag, or ↑/↓ on the handle); on a phone, “Move up” and “Move down” in the card’s `RowActionsMenu` (the table adds one to a card with no actions or a single `Button`; a card with several buttons and no menu, or with custom actions that hold neither, gets no Move items: give it a `RowActionsMenu`). `onMove({ id, after, before })` returns `{ ok, failed }`: the moved row, the row it now follows and the row it now precedes, never a position. Off, with the reason and the remedy on the handle, while the table is sorted, grouped, searched or filtered (on touch screens the dead handle is hidden); `narrowed` says the page’s own filters (tabs, chips) are on. A drop is given up if the rows changed during the drag. A list paged by the server moves only within the page it holds. |
+| `onReload` | Reads the rows again, for `onEdit` and `onMove` saves that were not confirmed: `() => queryClient.invalidateQueries({ queryKey }, { throwOnError: true })`. Without it, or when it fails, the message asks to reload the page. Reload in the save’s own `finally` too, so a rejected save does not leave old rows. |
+| `canOpen`, `lockGroup` | `canOpen(row)` false: the row or card opens nothing, so it is not a button and has no pointer (it may still expand). `lockGroup` fixes the grouping to `group` (day headings in a log): neither the panel nor the view sheet offers another; folding still works. `DataTable` calls the first `canClick`. |
+| `groups[i].of(row).id` | The group’s key: groups with one label and different ids stay apart, and a folded group stays folded in the other language. In the browser a folded group takes one place on the page; a server page is shown as it came. |
 | `resetKey` | A string of the outside filters; when it changes the table goes back to page 1. |
 | `loading`, `asGiven` | `loading` shows the skeleton for a list without `remote`; `asGiven` keeps the order the rows arrived in. |
 | `remote.cursor` | `{ hasNext, page? }` for a server that pages by cursor: previous/next only, no search box, no page size; `page` sets the page from outside. |
+
+### Conditions on a server: the contract
+
+`onQuery` and `countFor` send `[{ column, op, value }]`. It is untrusted input. The server:
+
+1. **Allow-lists** each `column` and, per column, its `op`; maps the column id to its own SQL expression. Anything else is a `400`, never skipped (skipping returns more rows than were asked for).
+2. **Binds every value** as a parameter; no value or column id is put into SQL text. In `LIKE` patterns escape `%`, `_` and the escape character, then add the wildcards.
+3. **Limits** the request: at most 10 conditions, 100 values in one condition, 200 characters in one value; numbers finite; days `YYYY-MM-DD`; `last` a whole number from 1 to 36500; `between` low to high.
+4. **Empty and missing:** `empty` matches `NULL` and a blank string. `lacks` and `none` also match a row with no value (`col IS NULL OR …`). Every other relation leaves it out.
+5. **Folds text** on both sides as `smart/foldText.ts` does (case, Arabic marks and tatweel, hamza forms, `ى`/`ي`, `ة`/`ه`, Arabic digits, repeated spaces), in a stored or indexed folded column; the search box uses the same.
+6. **Days are the reader’s days.** Send the reader’s IANA time zone with the query (`Intl.DateTimeFormat().resolvedOptions().timeZone`), check it against the server’s list, and turn `on`, `before`, `after`, `between` and `last` into instant ranges `[start of day, start of next day)` in that zone. `last: N` is today and the N−1 days before it.
+7. Uses the same conditions, the tenant filter and the permission filter for the list, `total`, `countFor`, group totals and `exportRows`.
+
+### Changes on a server: the contract
+
+`onEdit` and `onMove` are untrusted input, and the table’s `can` and disabled handle are only what the reader sees. The server:
+
+1. **Allow-lists** each `column` and checks each `value` against that column’s choices; anything else is refused. At most one page of changes per request.
+2. **Checks permission and tenant for every row**, and the same rule as `edit.can`, in the write itself (`UPDATE … WHERE id = ? AND tenant = ? AND <still editable>`).
+3. **Answers per row:** `{ ok, failed }`; a row that could not be written is in `failed`, and one bad row does not undo the others. A request that fails as a whole counts as all failed.
+4. **Order:** a move names `id`, `after` and `before`. `after` is `null` when the row went to the top of what the table held, which on a later page is not the top of the list: place it just before `before`. When the two are no longer neighbours, trust `after`; if `after` is gone, use `before`; if both are gone, refuse (the row is in `failed`). Store a sort key, check both neighbours belong to the same list and tenant, and do it in one transaction.
+5. **Undo** is an ordinary change carrying each row’s old value, or for a move the neighbours it had before; it gets the same checks. The table offers it for 10 seconds after the save answers. For two writers on one row use a version column and put the loser in `failed`.
 
 `SortList` (a list the user reorders), `PhoneAction` (the floating button), `LIMITS`, `moved`.
 
@@ -79,7 +113,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 | Export | Use |
 |---|---|
-| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, canClick?, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
+| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, canClick, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
 | `selection = { selected: Set<string>, onChange, isSelectable?(row), label?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected`, the selected-row tint and drag-to-select with a mouse (`useDragSelect`). Needs `getRowKey`. |
 | `BulkActionBar({ count, total?, onSelectAll?, onClear, children })` | Renders only when `count > 0`. Children are `Button size="sm"` (`outline` for safe, `destructive` for delete). `onSelectAll` + `total` for "select all N" across pages when the API supports bulk by filter. |
 | `RowActionsMenu({ actions: RowAction[] })` | The `⋯` menu in the last column. `RowAction = { id, label, icon?, onSelect, tone?: 'danger', disabled?, hidden?, separatorBefore? }`. Keyboard and focus via base-ui `Menu`; does not trigger the row click. |

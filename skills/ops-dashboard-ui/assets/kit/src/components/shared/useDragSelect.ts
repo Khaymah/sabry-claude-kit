@@ -1,24 +1,34 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { DataTableSelection } from './DataTable';
 import { dragSelected, edgeStep } from './dragSelect';
+import { startPointerDrag } from './pointerDrag';
 
 const CONTROLS = 'a,button,input,select,textarea,label,summary,[role="button"],[role="checkbox"],[role="switch"],[role="combobox"],[contenteditable],[data-prevent-row-click]';
 const ROWS = ':scope > tr[data-row]';
 
-function scrollerOf(node: HTMLElement): Element {
+export const rowsOf = (body: Element) => [...body.querySelectorAll<HTMLElement>(ROWS)];
+
+export function rowUnder(rows: HTMLElement[], y: number): HTMLElement | undefined {
+  if (y < rows[0]!.getBoundingClientRect().top) return rows[0];
+  if (y >= rows.at(-1)!.getBoundingClientRect().bottom) return rows.at(-1);
+  return rows.find((item) => {
+    const box = item.getBoundingClientRect();
+    return y >= box.top && y < box.bottom;
+  });
+}
+
+export function scrollArea(body: HTMLElement) {
+  const scroller = scrollerOf(body.closest<HTMLElement>('[data-table-wrapper]') ?? body);
+  const box = scroller.getBoundingClientRect();
+  const head = body.parentElement!.querySelector('thead')?.getBoundingClientRect().bottom ?? 0;
+  return { scroller, top: Math.max(box.top, head, 0), bottom: Math.min(box.bottom, window.innerHeight) };
+}
+
+export function scrollerOf(node: HTMLElement): Element {
   for (let el: HTMLElement | null = node; el; el = el.parentElement) {
     if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
   }
   return document.documentElement;
-}
-
-function swallowNextClick() {
-  const swallow = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  window.addEventListener('click', swallow, { capture: true, once: true });
-  window.setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
 }
 
 export function useDragSelect<T>(selection: DataTableSelection<T> | undefined) {
@@ -41,85 +51,38 @@ export function useDragSelect<T>(selection: DataTableSelection<T> | undefined) {
 
     const from = row.dataset.row!;
     const before = new Set(latest.current.selected);
-    const listeners = new AbortController();
     let y = event.clientY;
     let to = from;
-    let frame = 0;
     let dragging = false;
-    let cancelled = false;
 
-    const area = () => {
-      const scroller = scrollerOf(body.closest<HTMLElement>('[data-table-wrapper]') ?? body);
-      const box = scroller.getBoundingClientRect();
-      const head = body.parentElement!.querySelector('thead')?.getBoundingClientRect().bottom ?? 0;
-      return { scroller, top: Math.max(box.top, head, 0), bottom: Math.min(box.bottom, window.innerHeight) };
-    };
+    const area = () => scrollArea(body);
     const follow = () => {
-      const rows = [...body.querySelectorAll<HTMLElement>(ROWS)];
+      const rows = rowsOf(body);
       if (!rows.length) return;
       const { top, bottom } = area();
-      const at = Math.max(top + 1, Math.min(y, bottom - 1));
-      const under = at < rows[0]!.getBoundingClientRect().top
-        ? rows[0]
-        : at >= rows.at(-1)!.getBoundingClientRect().bottom
-          ? rows.at(-1)
-          : rows.find((item) => {
-              const box = item.getBoundingClientRect();
-              return at >= box.top && at < box.bottom;
-            });
-      const next = under?.dataset.row;
+      const next = rowUnder(rows, Math.max(top + 1, Math.min(y, bottom - 1)))?.dataset.row;
       if (next === undefined || next === to) return;
-      if (!dragging) {
-        dragging = true;
-        document.body.classList.add('select-none');
-        frame = requestAnimationFrame(scroll);
-      }
+      dragging = true;
       to = next;
-      window.getSelection()?.removeAllRanges();
       const list = rows.map((item) => ({ key: item.dataset.row!, pick: item.dataset.pick !== undefined }));
       latest.current?.onChange(dragSelected(list, before, from, to));
     };
-    const scroll = () => {
-      const { scroller, top, bottom } = area();
-      const step = edgeStep(y, top, bottom);
-      if (step) {
+
+    stop.current = startPointerDrag({
+      move: (move) => {
+        y = move.clientY;
+        follow();
+        return dragging;
+      },
+      frame: () => {
+        const { scroller, top, bottom } = area();
+        const step = edgeStep(y, top, bottom);
+        if (!step) return;
         scroller.scrollTop += step;
         follow();
-      }
-      frame = requestAnimationFrame(scroll);
-    };
-    const halt = () => {
-      cancelAnimationFrame(frame);
-      document.body.classList.remove('select-none');
-    };
-    const end = () => {
-      halt();
-      listeners.abort();
-    };
-    stop.current = end;
-
-    const options = { signal: listeners.signal, capture: true };
-    window.addEventListener('pointermove', (move) => {
-      if (!(move.buttons & 1)) return end();
-      if (cancelled) return;
-      y = move.clientY;
-      follow();
-      if (dragging) window.getSelection()?.removeAllRanges();
-    }, options);
-    window.addEventListener('pointerup', () => {
-      if (dragging || window.getSelection()?.toString()) swallowNextClick();
-      end();
-    }, options);
-    window.addEventListener('pointercancel', end, options);
-    window.addEventListener('blur', end, { signal: listeners.signal });
-    window.addEventListener('dragstart', (drag) => drag.preventDefault(), options);
-    window.addEventListener('keydown', (key) => {
-      if (key.key !== 'Escape' || !dragging || cancelled) return;
-      key.preventDefault();
-      key.stopPropagation();
-      cancelled = true;
-      halt();
-      latest.current?.onChange(before);
-    }, options);
+      },
+      abort: () => latest.current?.onChange(before),
+      swallows: () => Boolean(window.getSelection()?.toString()),
+    });
   };
 }

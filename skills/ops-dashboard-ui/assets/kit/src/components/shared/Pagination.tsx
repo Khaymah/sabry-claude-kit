@@ -15,6 +15,8 @@ export interface PaginationProps {
   onNext: () => void;
   onPage?: (page: number) => void;
   totalCount?: number;
+  pages?: number;
+  range?: { from: number; to: number };
   foundCount?: number;
   hasPagination?: boolean;
   pageSizeOptions?: number[];
@@ -35,6 +37,8 @@ export function Pagination({
   onNext,
   onPage,
   totalCount,
+  pages,
+  range,
   foundCount,
   hasPagination = true,
   pageSizeOptions = PAGINATION_PAGE_SIZE_OPTIONS,
@@ -58,7 +62,7 @@ export function Pagination({
     (hasNextPage !== undefined ? !hasNextPage : rowCount < limit);
 
   const safeTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) ? totalCount : undefined;
-  const totalPages = safeTotal !== undefined ? Math.ceil(safeTotal / limit) : undefined;
+  const totalPages = pages ?? (safeTotal !== undefined ? Math.ceil(safeTotal / limit) : undefined);
   const shownRowsOnPage = typeof foundCount === 'number' && Number.isFinite(foundCount) ? foundCount : rowCount;
 
   const summaryText = (() => {
@@ -81,8 +85,8 @@ export function Pagination({
   const rangeText =
     isFetched && safeTotal !== undefined && rowCount > 0
       ? t('pagination.range', {
-          from: new Intl.NumberFormat(intlLocale()).format((page - 1) * limit + 1),
-          to: new Intl.NumberFormat(intlLocale()).format((page - 1) * limit + rowCount),
+          from: new Intl.NumberFormat(intlLocale()).format(range?.from ?? (page - 1) * limit + 1),
+          to: new Intl.NumberFormat(intlLocale()).format(range?.to ?? (page - 1) * limit + rowCount),
           total: new Intl.NumberFormat(intlLocale()).format(safeTotal),
         })
       : summaryText;

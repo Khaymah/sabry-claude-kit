@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { watchLoad } from '../lib/failedLoads.ts';
-import { getConnection, reportFailure, reportSuccess, retryNow, watchConnection, RETRY_WAITS } from './connection.ts';
+import { getConnection, reportFailure, reportSuccess, retryNow, watchConnection, RETRY_WAITS, inTime, loadAgain } from './connection.ts';
 
 let status: number | null = 200;
 let asked = 0;
@@ -175,4 +175,17 @@ test('code that failed to load is renewed when the connection is back, with noth
   status = 200;
   await retryNow();
   assert.equal(renewed, 1);
+});
+
+test('a request with no answer in the limit counts as failed', async () => {
+  const lost = assert.rejects(inTime(() => new Promise<number>(() => undefined), 5));
+  await pass(5);
+  await lost;
+  assert.equal(await inTime(async () => 1, 5), 1);
+});
+
+test('a reload is reported as done only when the page gave one and it answered', async () => {
+  assert.equal(await loadAgain(), false);
+  assert.equal(await loadAgain(() => undefined), true);
+  assert.equal(await loadAgain(() => Promise.reject(new Error('no'))), false);
 });

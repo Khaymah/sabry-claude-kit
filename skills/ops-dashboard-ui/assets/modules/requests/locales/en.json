@@ -1,5 +1,24 @@
 {
   "requests": {
+    "summary": {
+      "missed": "Unanswered calls",
+      "quotes": "Quotes",
+      "note": "Latest note"
+    },
+    "total": {
+      "all_zero": "{{formatted}} requests",
+      "all_one": "{{formatted}} request",
+      "all_two": "{{formatted}} requests",
+      "all_few": "{{formatted}} requests",
+      "all_many": "{{formatted}} requests",
+      "all_other": "{{formatted}} requests",
+      "late_zero": "{{formatted}} late",
+      "late_one": "{{formatted}} late",
+      "late_two": "{{formatted}} late",
+      "late_few": "{{formatted}} late",
+      "late_many": "{{formatted}} late",
+      "late_other": "{{formatted}} late"
+    },
     "title": "Requests",
     "create": "New request",
     "edit": "Edit request",

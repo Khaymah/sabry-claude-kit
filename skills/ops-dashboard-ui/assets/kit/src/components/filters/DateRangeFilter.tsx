@@ -14,7 +14,7 @@ export function DateRangeFilter({ from, to, onChange, className }: DateRangeFilt
   const { t } = useTranslation();
   const locale = intlLocale();
   return (
-    <div role="group" aria-label={t('filters.dateRange')} className={cn('inline-flex items-center gap-1', className)}>
+    <div role="group" aria-label={t('filters.dateRange')} className={cn('inline-flex flex-wrap items-center gap-1', className)}>
       <input
         type="date"
         lang={locale}

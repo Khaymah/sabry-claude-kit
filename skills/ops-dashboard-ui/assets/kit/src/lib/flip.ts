@@ -45,7 +45,7 @@ export function useColumnSlide(root: RefObject<HTMLElement | null>): () => void 
     if (!wrapper) return;
     wrapper.style.overflowX = '';
     const view = wrapper.getBoundingClientRect();
-    const rows = [...wrapper.querySelectorAll<HTMLTableRowElement>('tbody > tr:not(.group-row)')].filter((tr) => {
+    const rows = [...wrapper.querySelectorAll<HTMLTableRowElement>('tbody > tr:not(.group-row, .expand-row)')].filter((tr) => {
       const r = tr.getBoundingClientRect();
       return r.bottom > view.top && r.top < view.bottom;
     });
@@ -57,7 +57,8 @@ export function useColumnSlide(root: RefObject<HTMLElement | null>): () => void 
       const dx = was ? was.edge - startEdge(th) : 0;
       if (was && Math.abs(dx) < 0.5) continue;
       const lead = was && far > 0 && Math.abs(index - was.index) === far;
-      const cells = [th, ...rows.map((tr) => tr.cells[index]).filter(Boolean)] as HTMLElement[];
+      const under = wrapper.querySelectorAll<HTMLElement>(`[data-under="${CSS.escape(th.dataset.col!)}"]`);
+      const cells = [th, ...rows.map((tr) => tr.cells[index]).filter(Boolean), ...under] as HTMLElement[];
       for (const cell of cells) {
         const layer = cell === th ? (lead ? 11 : 10) : lead ? 3 : 2;
         const frames = was
@@ -74,6 +75,6 @@ export function useColumnSlide(root: RefObject<HTMLElement | null>): () => void 
     });
   });
   return () => {
-    before.current = new Map(heads(root.current).map((th, index) => [th.dataset.col!, { edge: startEdge(th), index }]));
+    before.current ??= new Map(heads(root.current).map((th, index) => [th.dataset.col!, { edge: startEdge(th), index }]));
   };
 }

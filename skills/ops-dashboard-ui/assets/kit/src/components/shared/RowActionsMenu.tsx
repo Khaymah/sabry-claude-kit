@@ -1,8 +1,9 @@
-import type { ComponentType } from 'react';
+import { useContext, type ComponentType } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { useTranslation } from 'react-i18next';
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal.mjs';
 import { cn } from '@/lib/utils';
+import { RowExtraActions } from './rowExtraActions';
 
 export interface RowAction {
   id: string;
@@ -17,7 +18,8 @@ export interface RowAction {
 
 export function RowActionsMenu({ actions, label }: { actions: RowAction[]; label?: string }) {
   const { t } = useTranslation();
-  const visible = actions.filter((action) => !action.hidden);
+  const extra = useContext(RowExtraActions);
+  const visible = [...actions, ...extra].filter((action) => !action.hidden);
   if (visible.length === 0) return null;
   const title = label ?? t('common.actions');
   return (

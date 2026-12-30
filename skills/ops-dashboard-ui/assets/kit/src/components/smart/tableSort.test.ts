@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare, moved } from './tableSort.ts';
+import { compare, keepView, moved, nextSort } from './tableSort.ts';
 
 test('empty values stay last in both directions', () => {
   const rows = [null, 3, 1, null, 2];
@@ -24,4 +24,21 @@ test('paging over equal values repeats and skips nothing', () => {
 test('moving a column keeps every column once', () => {
   assert.deepEqual(moved(['a', 'b', 'c', 'd'], 3, 0), ['d', 'a', 'b', 'c']);
   assert.deepEqual(moved(['a', 'b', 'c', 'd'], 0, 2), ['b', 'c', 'a', 'd']);
+});
+
+test('a third press on a header clears the sort, a column that starts descending starts that way', () => {
+  const press = (start: 'ASC' | 'DESC') => {
+    let sort = null as ReturnType<typeof nextSort>;
+    return [1, 2, 3, 4].map(() => (sort = nextSort(sort, 'a', start))?.dir ?? 'own');
+  };
+  assert.deepEqual(press('ASC'), ['ASC', 'DESC', 'own', 'ASC']);
+  assert.deepEqual(press('DESC'), ['DESC', 'ASC', 'own', 'DESC']);
+  assert.deepEqual(nextSort({ id: 'b', dir: 'ASC' }, 'a', 'ASC'), { id: 'a', dir: 'ASC' });
+});
+
+test('a cleared sort stays cleared in the saved view', () => {
+  const base = { order: [], hidden: [], sort: { id: 'a', dir: 'DESC' as const }, group: 'none', limit: 25, pins: {}, folds: {}, totals: true };
+  assert.equal(keepView({ sort: null, cleared: true }, base, [25]).sort, null);
+  assert.deepEqual(keepView({ sort: null }, base, [25]).sort, base.sort);
+  assert.deepEqual(keepView({}, base, [25]).sort, base.sort);
 });
