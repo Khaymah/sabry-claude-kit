@@ -187,7 +187,9 @@
 
 ## 10. D1 بعد التنفيذ (2026-12-30)
 
-**الحالة:** D1 خلص في 3 PRs على `Khaymah/shared-memory` فوق D0، مستنيين كلمتك للدمج بالترتيب: [#19](https://github.com/Khaymah/shared-memory/pull/19) (الـ API) ثم [#20](https://github.com/Khaymah/shared-memory/pull/20) (Files) ثم [#21](https://github.com/Khaymah/shared-memory/pull/21) (Relay). الواجهة القديمة على `/dashboard` ما اتلمستش. جرد الصفحتين (218 بند) ومكان كل بند في `Plan/2026-12-30-dashboard-inventory-d1.md`.
+**اتدمج واتنشر (2026-12-30):** الخمسة (#17 لحد #21) اتدمجوا بالترتيب بموافقتك، واحد واحد مع تأكيد النشر بعد كل دمج. `main` = `deploy` = `c6fbe6c`. أول بناء للواجهة على الـ VPS نجح مع #18. اللي اتأكد من برّه: `/health` سليم، ملفات الواجهة الجديدة بترد 200، والسيرفر بيبعت `X-Dashboard-Next-Version` واتغيّرت قيمته بعد #21. **اللي ما اتأكدش:** الصفحات نفسها ببياناتك الحقيقية ورا تسجيل الدخول (مفيش session ليّ على السيرفر الحي). قراراتك: ثغرة الـ Markdown في الواجهة القديمة تتساب لحد ما القديمة تتشال؛ الخطوة الجاية جدول نطاق D2 في `Plan/2026-12-30-dashboard-d2-scope.md`.
+
+**الحالة قبل الدمج:** D1 خلص في 3 PRs على `Khaymah/shared-memory` فوق D0، مستنيين كلمتك للدمج بالترتيب: [#19](https://github.com/Khaymah/shared-memory/pull/19) (الـ API) ثم [#20](https://github.com/Khaymah/shared-memory/pull/20) (Files) ثم [#21](https://github.com/Khaymah/shared-memory/pull/21) (Relay). الواجهة القديمة على `/dashboard` ما اتلمستش. جرد الصفحتين (218 بند) ومكان كل بند في `Plan/2026-12-30-dashboard-inventory-d1.md`.
 
 ### الفروق عن الجدول اللي وافقت عليه
 
