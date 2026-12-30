@@ -151,7 +151,8 @@
     },
     "actions": {
       "view": "View details",
-      "markDone": "Mark done"
+      "markDone": "Mark done",
+      "assign": "Set owner"
     },
     "timeline": {
       "created": "Created",
@@ -322,7 +323,42 @@
     "emptyBoth": "No rows match the search and the filters",
     "selectionCleared": "The selection was cleared: the conditions changed",
     "dropped_one": "{{formatted}} selected row no longer matches and was unselected",
-    "dropped_other": "{{formatted}} selected rows no longer match and were unselected"
+    "dropped_other": "{{formatted}} selected rows no longer match and were unselected",
+    "changed_one": "{{formatted}} changed",
+    "changed_other": "{{formatted}} changed",
+    "skipped_one": "{{formatted}} skipped, not editable",
+    "skipped_other": "{{formatted}} skipped, not editable",
+    "notChanged_one": "Not changed: {{names}}",
+    "notChanged_other": "Not changed: {{names}}",
+    "andMore_one": "and {{formatted}} more",
+    "andMore_other": "and {{formatted}} more",
+    "marked_one": "{{formatted}} cell marked",
+    "marked_other": "{{formatted}} cells marked",
+    "undone": "Undone",
+    "nothingToUndo": "Nothing left to undo: these values changed since",
+    "fillCancelled": "Fill cancelled",
+    "fillKeys": "Shift with the up and down arrows marks cells, Control or Command with D fills them, Escape cancels",
+    "movedRow": "{{name}} moved",
+    "position": "Row {{at}} of {{total}}",
+    "moveFailed": "{{name}} could not be moved and went back",
+    "order": "Order",
+    "blocked": {
+      "loading": "Wait for the rows to load",
+      "sorted": "Rows cannot be moved while the table is sorted: clear the sort",
+      "grouped": "Rows cannot be moved while the table is grouped: choose no groups",
+      "searched": "Rows cannot be moved while a search is on: clear the search",
+      "filtered": "Rows cannot be moved while the table is filtered: clear the filter"
+    },
+    "allAlready": "All already have this value",
+    "stays": "Changed rows stay in place until the view changes",
+    "moveDropped": "The list changed while dragging, so nothing was moved",
+    "undoMoveFailed": "Moving {{name}} cannot be undone",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "willChange_one": "{{formatted}} will change",
+    "willChange_other": "{{formatted}} will change",
+    "unconfirmed": "Not confirmed. The rows were loaded again",
+    "unconfirmedReload": "Not confirmed. Reload the page"
   },
   "states": {
     "title": "Status guide",

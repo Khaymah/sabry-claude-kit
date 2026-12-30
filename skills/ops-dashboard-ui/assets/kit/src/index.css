@@ -577,8 +577,18 @@ html[data-d-density='roomy'] .data-table-container tbody td {
 .data-table-container tbody tr.expand-row > td[data-flush] {
   padding: 0;
 }
+.data-table-container tbody tr > td[data-marked],
 .data-table-container tbody tr.row-selected > td {
   background: color-mix(in oklab, var(--primary-text) 10%, var(--card));
+}
+.data-table-container tbody tr > td[data-lifted] {
+  @apply bg-accent shadow-lg;
+}
+.data-table-container tbody tr > td[data-lifted]:first-child {
+  @apply rounded-s-lg;
+}
+.data-table-container tbody tr > td[data-lifted]:last-child {
+  @apply rounded-e-lg;
 }
 .data-table-container tr > .pin-end {
   border-inline-start: 1px solid var(--border);

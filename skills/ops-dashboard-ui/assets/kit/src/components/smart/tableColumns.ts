@@ -34,7 +34,11 @@ export function dropSpot(boxes: Box[], from: number, dx: number, rtl: boolean): 
   const sign = rtl ? -1 : 1;
   const held = boxes[from]!;
   const at = (middle(held) + dx) * sign;
-  const to = boxes.filter((box, i) => i !== from && middle(box) * sign < at).length;
+  const start = (box: Box) => (rtl ? -(box.left + box.width) : box.left);
+  const moved = start(held) + dx * sign;
+  const atEnd = moved + held.width >= Math.max(...boxes.map((box) => start(box) + box.width)) - 0.5;
+  const atStart = moved <= Math.min(...boxes.map(start)) + 0.5;
+  const to = atEnd && dx * sign > 0 ? boxes.length - 1 : atStart && dx * sign < 0 ? 0 : boxes.filter((box, i) => i !== from && middle(box) * sign < at).length;
   const shifts = boxes.map((_, i) => {
     if (i === from) return dx;
     if (from < i && i <= to) return -sign * held.width;

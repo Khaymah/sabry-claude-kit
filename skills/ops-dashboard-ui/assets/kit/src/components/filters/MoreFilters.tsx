@@ -43,7 +43,7 @@ export function MoreFilters({ children, activeCount = 0, width = 280, label }: M
           {waiting ? <span data-waiting className="absolute -start-1 -top-1 size-2 rounded-full bg-primary-text ring-2 ring-background" aria-hidden /> : null}
           {count > 0 ? <bdi className="absolute -end-1 -top-1 flex size-[18px] items-center justify-center rounded-full bg-primary text-[11px] font-semibold tabular-nums text-primary-foreground">{count}</bdi> : null}
         </button>
-        <Sheet open={open} onClose={() => setOpen(false)} title={name} footer={slot && waiting ? <Button disabled={waiting === 'blocked'} onClick={() => { slot.apply(); setOpen(false); }}>{t('smart.apply')}</Button> : <Button onClick={() => setOpen(false)}>{t('filters.show')}</Button>}>
+        <Sheet open={open} onClose={() => setOpen(false)} title={name} footer={slot && waiting === 'ready' ? <Button onClick={() => { slot.apply(); setOpen(false); }}>{t('smart.apply')}</Button> : <Button onClick={() => setOpen(false)}>{t('filters.show')}</Button>}>
           <div className="flex flex-col gap-2 [&_select]:w-full">{children}{open ? slot?.section() : null}</div>
         </Sheet>
       </>

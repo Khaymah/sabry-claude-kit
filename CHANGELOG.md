@@ -11,8 +11,10 @@
 - **ops-dashboard-ui: two table props.** `canOpen` for rows that open nothing, `lockGroup` for a grouping the reader cannot change.
 - **ops-dashboard-ui: filter by conditions.** A column that declares `filter` can be asked “any of”, “contains”, “between”, “in the last N days” and more, inside the page’s own filter button. The count shows before Apply, the applied conditions are pills and live in the address, and a server list gets them as plain data.
 - **ops-dashboard-ui: an empty result says why.** When the search or the filters leave nothing, the table says so and offers “Clear all”; its search folds Arabic letters as the conditions do, a cut filter pill shows its whole text, and on phones the filter targets are 40px.
+- **ops-dashboard-ui: move a row.** `onMove` adds a handle to each row, by mouse, touch, pen or the arrow keys, and “Move up” / “Move down” in a card’s menu on phones. It is saved at once; “Undo” sends the neighbours the row had. It is off, and says why and what to clear, while the table is sorted, grouped, searched or filtered, and a drag is given up if the rows change under it.
+- **ops-dashboard-ui: edit and fill inside the table.** A column with `edit` is changed in its cell; dragging the dot beside it (or Shift+arrows and Ctrl/⌘+D) gives the cells below or above the same value, with a count of the cells that will change. Locked rows are skipped, failed ones go back and are named, an unconfirmed save reads the rows again (`onReload`), “Undo” restores each row’s own value and stays 10 seconds.
+- **ops-dashboard-ui: a third press clears the sort.** A header goes ascending, descending, then back to the table’s own order; a column that starts descending starts that way. A cleared sort is remembered.
 - **ops-dashboard-ui: table fixes.** Scrolling no longer re-renders the rows, Enter or a press on a link in a cell no longer opens the row, folding a group that continues from the previous page follows it there, and pinned columns no longer push out the actions column.
-
 
 ## 0.13.0 — 2026-12-30
 

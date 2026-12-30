@@ -5,17 +5,10 @@ import type { Store } from '@/lib/store';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useToday } from '@/lib/useNow';
 import { ConditionsPanel, type ConditionColumn } from './ConditionsPanel';
-import { matcherOf, type Condition, type Draft, type Filtered, type Problem } from './conditions';
+import { matcherOf, type Condition, type Draft, type Filtered } from './conditions';
+import { countState, type CountAnswer, type Judged } from './rules';
 
 const PAUSE_MS = 350;
-
-export interface Judged {
-  list: Draft[];
-  problemAt: number;
-  problem: Problem | null;
-  ready: Condition[] | null;
-  dirty: boolean;
-}
 
 export type DraftStore = Store<{ draft: Draft[] | null }>;
 export type LabelledColumn<T> = Filtered<T> & { label: string };
@@ -33,7 +26,7 @@ export interface LiveConditionsProps<T> {
 }
 
 function useServerCount(countFor: ((conditions: Condition[]) => Promise<number>) | undefined, asked: string | null) {
-  const [answer, setAnswer] = useState<{ asked: string; count: number | null } | null>(null);
+  const [answer, setAnswer] = useState<CountAnswer | null>(null);
   const latest = useRef(countFor);
   useEffect(() => {
     latest.current = countFor;
@@ -53,8 +46,7 @@ function useServerCount(countFor: ((conditions: Condition[]) => Promise<number>)
       window.clearTimeout(timer);
     };
   }, [counts, asked]);
-  const current = answer && answer.asked === asked ? answer : null;
-  return { count: current?.count ?? null, failed: current !== null && current.count === null };
+  return countState(answer, asked);
 }
 
 export function LiveConditions<T>({ store, judge, columns, rows, search, remote, countFor, scope, apply }: LiveConditionsProps<T>) {

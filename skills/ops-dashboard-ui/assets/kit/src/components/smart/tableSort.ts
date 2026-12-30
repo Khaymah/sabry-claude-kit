@@ -6,6 +6,11 @@ export function compare(a: string | number | null, b: string | number | null, di
   return dir === 'ASC' ? result : -result;
 }
 
+export function nextSort(active: TableView['sort'], id: string, start: 'ASC' | 'DESC'): TableView['sort'] {
+  if (active?.id !== id) return { id, dir: start };
+  return active.dir === start ? { id, dir: start === 'ASC' ? 'DESC' : 'ASC' } : null;
+}
+
 export function moved<T>(order: T[], from: number, to: number): T[] {
   const next = [...order];
   next.splice(to, 0, ...next.splice(from, 1));
@@ -19,7 +24,8 @@ export function keepView(saved: Partial<TableView>, base: TableView, limits: num
   return {
     order: known([...(saved.order ?? []), ...base.order]),
     hidden: known(saved.hidden ?? base.hidden),
-    sort: saved.sort ?? base.sort,
+    sort: saved.sort ?? (saved.cleared ? null : base.sort),
+    ...(saved.cleared === true ? { cleared: true } : {}),
     group: saved.group ?? base.group,
     limit: limits.includes(saved.limit ?? 0) ? saved.limit! : base.limit,
     pins: Object.fromEntries(pins),

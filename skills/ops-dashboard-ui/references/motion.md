@@ -18,8 +18,8 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 | M2 ✔ | dark/light | the mode switch, restore, undo | a circle from the pressed point to the farthest corner, 1000ms `ease-in-out`; from the keyboard, from the control's centre | `revealTheme(update, originOf(event))` |
 | M3 ✔ | column order | drag the header, drag or arrows in the columns menu, pin, restore | each column slides from its old place, 380ms, the moved one on top; visible rows only. While a header is held its column follows the pointer and the others make room with the same 380ms | `useColumnSlide`, `useColumnDrag` |
 | M4 ✔ | column hide/show | the checkbox | the others slide 380ms, the returning one fades in | `useColumnSlide` |
-| M5 ✔ | list order | drag or arrows | rows make room 200ms in the columns menu, 240ms in `SortList`; the dropped row settles in 240ms | `useListSlide` |
-| M6 ✔ | table turn | page, sort, grouping, page size | blur 4px and opacity 0.55 over 170ms, swap, back | `turn()` in `SmartTable`, `.turn-body` |
+| M5 ✔ | list order | drag or arrows | rows make room 200ms in the columns menu, 240ms in `SortList` and in a table with `onMove`, where the held row is lifted as in `SortList`; the dropped row settles in 240ms | `useListSlide`, `useRowMove` |
+| M6 ✔ | table turn | page, sort (a header press: one direction, the other, then none), grouping, page size | blur 4px and opacity 0.55 over 170ms, swap, back | `turn()` in `SmartTable`, `.turn-body` |
 | M7 ✔ | sidebar fold | the menu button | 240px ↔ 64px, 300ms `cubic-bezier(0.32, 0.72, 0, 1)`; the page is laid out once and slid; labels fade 200ms ◆ width of the rail | `DashboardLayout` |
 | M8 | phone drawer | the menu button | from the side, 200ms `ease-out` | `Sidebar` |
 | M9 | active nav item | route change | the pill slides 320ms, its height 200ms ◆ | `.nav-pill` |

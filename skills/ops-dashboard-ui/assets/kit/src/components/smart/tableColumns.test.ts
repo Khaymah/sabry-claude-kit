@@ -29,3 +29,11 @@ test('the drop place follows the middle of the held column, in both directions',
   const rtl = [{ left: 160, width: 100 }, { left: 100, width: 60 }, { left: 0, width: 100 }];
   assert.deepEqual(dropSpot(rtl, 0, -100, true), { to: 1, shifts: [-100, 100, 0] });
 });
+
+test('a wide column or a tall row pushed to the end takes the last place', () => {
+  const boxes = [{ left: 0, width: 100 }, { left: 100, width: 40 }];
+  assert.equal(dropSpot(boxes, 0, 40, false).to, 1);
+  assert.equal(dropSpot(boxes, 0, 30, false).to, 0);
+  const mirrored = [{ left: 40, width: 100 }, { left: 0, width: 40 }];
+  assert.equal(dropSpot(mirrored, 0, -40, true).to, 1);
+});

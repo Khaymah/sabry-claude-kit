@@ -11,7 +11,10 @@ import { useColumnSlide } from '@/lib/flip';
 import { formatNumber } from '@/lib/formatDate';
 import { motionOff } from '@/lib/motion';
 import type { ColumnFilter, Condition } from './conditions';
+import { inOrder, type CellChange, type EditResult, type Hold, type RowMove } from './editModel';
 import { PhoneTable } from './PhoneTable';
+import { keptSelection } from './rules';
+import { nextSort } from './tableSort';
 import { TableToolbar } from './TableToolbar';
 import { arrange, reorderShown } from './tableColumns';
 import { totalsOf } from './tableTotals';
@@ -19,6 +22,7 @@ import { useColumnDrag } from './useColumnDrag';
 import { useConditions } from './useConditions';
 import { useGroupFolds } from './useGroupFolds';
 import { useRowSummaries } from './useRowSummaries';
+import { useTableEditing, type Placed } from './useTableEditing';
 import { useEmptyText, useFilterReports } from './useTableFilters';
 import { searchOf, useTableRows } from './useTableRows';
 import { ViewSheet } from './ViewSheet';
@@ -39,6 +43,7 @@ export interface SmartColumn<T> {
   total?: 'sum' | 'count' | ((rows: T[]) => ReactNode);
   formatTotal?: (value: number) => ReactNode;
   filter?: ColumnFilter<T>;
+  edit?: { options: Array<{ value: string; label: string }>; of?: (row: T) => string; can?: (row: T) => boolean };
 }
 
 export interface GroupDef<T> {
@@ -89,13 +94,17 @@ export interface SmartTableProps<T> {
   resetKey?: string;
   asGiven?: boolean;
   expand?: (row: T) => ReactNode;
+  onEdit?: (changes: CellChange[]) => Promise<EditResult>;
+  onMove?: (move: RowMove) => Promise<EditResult>;
+  onReload?: () => unknown;
+  narrowed?: boolean;
 }
 
 const NONE = 'none';
 const TURN_MS = 170;
 const FEW = 5;
 
-export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, actions, groups = [], group: startGroup, lockGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, loading, resetKey = '', asGiven = false, expand }: SmartTableProps<T>) {
+export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, actions, groups = [], group: startGroup, lockGroup, sort = null, top, lead, help, tools, filters, notice, action, selection, emptyText, exportName, remote, loading, resetKey = '', asGiven = false, expand, onEdit, onMove, onReload, narrowed }: SmartTableProps<T>) {
   const { t } = useTranslation();
   const [first, ...rest] = columns as [SmartColumn<T>, ...Array<SmartColumn<T>>];
   const { view, change: save, reset: restore } = useTableView(id, { order: rest.map((c) => c.id), hidden: rest.filter((c) => c.hidden).map((c) => c.id), sort, group: startGroup ?? groups[0]?.id ?? NONE, limit: LIMITS[0]!, pins: {}, folds: {}, totals: true });
@@ -158,8 +167,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     onApply: (matches) => {
       setPage(1);
       if (!selection?.selected.size) return;
-      const kept = remote ? new Set<string>() : new Set(rows.filter(matches).map(rowKey).filter((key) => selection.selected.has(key)));
-      const dropped = selection.selected.size - kept.size;
+      const { kept, dropped } = keptSelection(selection.selected, rows, rowKey, matches, Boolean(remote));
       if (!dropped) return;
       selection.onChange(kept);
       toast.info(remote ? t('smart.selectionCleared') : t('smart.dropped', { count: dropped, formatted: formatNumber(dropped) }));
@@ -182,7 +190,12 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     tell.current?.(JSON.parse(signature) as TableQuery);
   }, [signature]);
 
-  const list = useTableRows({ rows, columns, keeps: (row) => keeps(row) && (where.match?.(row) ?? true), group, top, active, remote, view, page });
+  const [order, setOrder] = useState<string[] | null>(null);
+  const [hold, setHold] = useState<Hold<Placed<T>> | null>(null);
+  const holdSig = JSON.stringify([query, where.key, active, group?.id, resetKey, remote ? page : 0]);
+  if (hold && hold.sig !== holdSig) setHold(null);
+
+  const list = useTableRows({ rows: inOrder(rows, rowKey, order), rowKey, hold: hold?.sig === holdSig ? hold : null, columns, keeps: (row) => keeps(row) && (where.match?.(row) ?? true), group, top, active, remote, view, page });
   const { sorted, total, members, shown, pages, current, range } = list;
   const cursor = remote?.cursor;
 
@@ -206,6 +219,20 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
 
   const nameOfRow = (row: T) => first.text?.(row) ?? String(first.value(row) ?? rowKey(row));
   const { expandButton, summary } = useRowSummaries({ rowKey, nameOf: nameOfRow, expand, pending, phone, visible: () => new Set(shown.filter((x) => !foldedRow(x.row)).map((x) => rowKey(x.row))) });
+  const narrowedBy = query !== '' ? 'searched' : where.applied.length > 0 || reports.count > 0 || narrowed ? 'filtered' : '';
+  const blocked = pending ? 'loading' : group && !view.sort ? 'grouped' : active ? 'sorted' : group ? 'grouped' : narrowedBy;
+  const editor = useTableEditing({
+    region, columns, rows, rowKey, nameOf: nameOfRow, sorted, shown, isFolded: foldedRow, holdSig, setHold, setOrder,
+    offset: remote ? (current - 1) * view.limit : 0,
+    total,
+    remote: Boolean(remote),
+    strays: list.strays,
+    follow: (index) => { if (!remote) setPage(Math.floor(index / view.limit) + 1); },
+    blocked: onMove ? blocked : '',
+    onEdit,
+    onMove,
+    onReload,
+  });
   const exportTable = exportName && total && (!remote || remote.exportRows) ? () => {
     const out = [first, ...shownColumns];
     const give = (list: T[]) => downloadTable(exportName, out.map((c) => c.label), list.map((row) => out.map((c) => (c.out ?? c.text ?? c.value)(row))));
@@ -219,12 +246,14 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     sortKey: c.sortable === false ? undefined : c.id,
     pin,
     skeleton: c.skeleton,
+    cellClassName: editor.editing && c.edit ? 'group/cell relative' : undefined,
     cell: (row) => {
-      const content = c.cell(row);
+      const content = editor.decorate(c).cell(row);
       return typeof content === 'string' ? <Truncate>{content}</Truncate> : content;
     },
   });
   const table: Array<DataTableColumn<T>> = [
+    ...(editor.moveColumn ? [editor.moveColumn] : []),
     ...(expandButton ? [{ id: '__expand', header: <span className="sr-only">{t('smart.details')}</span>, pin: 'start' as const, headerClassName: 'w-10 pe-0', cellClassName: 'w-10 pe-0', skeleton: <span />, cell: expandButton }] : []),
     toColumn(first, 'start'),
     ...arranged.start.map((x) => toColumn(columnOf(x), 'start')),
@@ -232,7 +261,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     ...arranged.end.map((x) => toColumn(columnOf(x), 'end')),
     ...(actions ? [{ id: '__actions', header: <span className="sr-only">{t('common.actions')}</span>, pin: 'end' as const, skeleton: <span />, cell: actions }] : []),
   ];
-  const regroup = (next: string) => turn(() => { change({ group: next, sort: null }); setPage(1); });
+  const regroup = (next: string) => turn(() => { change({ group: next, sort, cleared: false }); setPage(1); });
   const sumsList = (values: Record<string, ReactNode> | undefined) => (values ? [first, ...shownColumns].filter((c) => values[c.id] !== undefined).map((c) => ({ label: c.short ?? c.label, value: values[c.id] })) : undefined);
   const find = <SearchFilter label={t('smart.search')} placeholder={t('smart.search')} value={query} onChange={(v) => { setQuery(v); setPage(1); }} className={phone ? 'min-w-0 flex-1' : lead ? 'max-w-[220px]' : 'max-w-[320px]'} />;
   const blurred = turning || (remote?.refetching ?? false);
@@ -285,7 +314,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
 
   if (phone) {
     return (
-      <PhoneTable<T>
+      <><PhoneTable<T>
         region={region}
         lead={lead}
         help={help}
@@ -295,21 +324,21 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
         few={!remote && rows.length <= FEW}
         unfiltered={!filters && !where.slot}
         served={Boolean(cursor)}
-        menu={cursor ? null : <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={lockGroup ? [] : groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onExport={exportTable} hasTotals={hasTotals} folding={folding} />}
+        menu={cursor ? null : <ViewSheet columns={rest} sortable={columns.filter((c) => c.sortable !== false)} groups={lockGroup ? [] : groups} view={view} sort={active} change={(next) => { change(next); setPage(1); }} reset={reset} onGroup={regroup} onExport={exportTable} hasTotals={hasTotals} folding={folding} />}
         notes={notes}
         selection={selection}
         picking={picking}
         onPicking={setPicking}
         pending={pending}
-        cards={{ rows: shown.map((x) => x.row), rowKey, columns: [first, ...shownColumns], groupAt: (i) => { const head = heading(i); return head ? { ...head, totals: sumsList(groupSums(head.key!)) } : null; }, isFolded: foldedRow, expandButton, expanded: summary, onOpen, canOpen, actions, selection: picking ? selection : undefined, emptyText: empty, blurred }}
+        cards={{ rows: shown.map((x) => x.row), rowKey, columns: [first, ...shownColumns].map(editor.decorate), groupAt: (i) => { const head = heading(i); return head ? { ...head, totals: sumsList(groupSums(head.key!)) } : null; }, isFolded: foldedRow, expandButton, expanded: summary, onOpen, canOpen, actions, moves: editor.cardMoves, selection: picking ? selection : undefined, emptyText: empty, blurred }}
         sums={sums ? sumsList(sums) : undefined}
         pager={pages > 1 ? pager : null}
         action={action}
-      />
+      />{editor.extras}</>
     );
   }
   return (
-    <div ref={region} data-fill={Math.max(total, peak) > LIMITS[0]! || undefined} className="flex min-h-0 flex-1 flex-col gap-1.5">
+    <div ref={region} {...editor.handlers} data-fill={Math.max(total, peak) > LIMITS[0]! || undefined} className="flex min-h-0 flex-1 flex-col gap-1.5">
       <TableToolbar
         lead={lead}
         grouped={groups.length > 0}
@@ -321,6 +350,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
         action={action}
       />
       {notes}
+      {editor.extras}
       <TableRegion>
         <DataTable
           columns={table}
@@ -337,7 +367,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
           blurred={blurred}
           sortKey={active?.id}
           sortDir={active?.dir}
-          onSort={(key) => turn(() => { change({ sort: active?.id === key ? { id: key, dir: active.dir === 'ASC' ? 'DESC' : 'ASC' } : { id: key, dir: 'ASC' } }); setPage(1); })}
+          onSort={(key) => turn(() => { const next = nextSort(active, key, sort?.id === key ? sort.dir : 'ASC'); change({ sort: next, cleared: !next }); setPage(1); })}
           groupBefore={group ? (_, i) => { const head = heading(i); return head ? { ...head, totals: groupSums(head.key!) } : null; } : undefined}
           isFolded={group ? foldedRow : undefined}
           footer={sums ? { ...sums, [first.id]: <span className="inline-flex items-center gap-1.5"><span className="font-medium text-muted-foreground">{t('smart.totals')}</span>{sums[first.id]}</span> } : undefined}

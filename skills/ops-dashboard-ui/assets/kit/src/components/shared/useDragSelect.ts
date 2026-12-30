@@ -6,7 +6,25 @@ import { startPointerDrag } from './pointerDrag';
 const CONTROLS = 'a,button,input,select,textarea,label,summary,[role="button"],[role="checkbox"],[role="switch"],[role="combobox"],[contenteditable],[data-prevent-row-click]';
 const ROWS = ':scope > tr[data-row]';
 
-function scrollerOf(node: HTMLElement): Element {
+export const rowsOf = (body: Element) => [...body.querySelectorAll<HTMLElement>(ROWS)];
+
+export function rowUnder(rows: HTMLElement[], y: number): HTMLElement | undefined {
+  if (y < rows[0]!.getBoundingClientRect().top) return rows[0];
+  if (y >= rows.at(-1)!.getBoundingClientRect().bottom) return rows.at(-1);
+  return rows.find((item) => {
+    const box = item.getBoundingClientRect();
+    return y >= box.top && y < box.bottom;
+  });
+}
+
+export function scrollArea(body: HTMLElement) {
+  const scroller = scrollerOf(body.closest<HTMLElement>('[data-table-wrapper]') ?? body);
+  const box = scroller.getBoundingClientRect();
+  const head = body.parentElement!.querySelector('thead')?.getBoundingClientRect().bottom ?? 0;
+  return { scroller, top: Math.max(box.top, head, 0), bottom: Math.min(box.bottom, window.innerHeight) };
+}
+
+export function scrollerOf(node: HTMLElement): Element {
   for (let el: HTMLElement | null = node; el; el = el.parentElement) {
     if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
   }
@@ -37,26 +55,12 @@ export function useDragSelect<T>(selection: DataTableSelection<T> | undefined) {
     let to = from;
     let dragging = false;
 
-    const area = () => {
-      const scroller = scrollerOf(body.closest<HTMLElement>('[data-table-wrapper]') ?? body);
-      const box = scroller.getBoundingClientRect();
-      const head = body.parentElement!.querySelector('thead')?.getBoundingClientRect().bottom ?? 0;
-      return { scroller, top: Math.max(box.top, head, 0), bottom: Math.min(box.bottom, window.innerHeight) };
-    };
+    const area = () => scrollArea(body);
     const follow = () => {
-      const rows = [...body.querySelectorAll<HTMLElement>(ROWS)];
+      const rows = rowsOf(body);
       if (!rows.length) return;
       const { top, bottom } = area();
-      const at = Math.max(top + 1, Math.min(y, bottom - 1));
-      const under = at < rows[0]!.getBoundingClientRect().top
-        ? rows[0]
-        : at >= rows.at(-1)!.getBoundingClientRect().bottom
-          ? rows.at(-1)
-          : rows.find((item) => {
-              const box = item.getBoundingClientRect();
-              return at >= box.top && at < box.bottom;
-            });
-      const next = under?.dataset.row;
+      const next = rowUnder(rows, Math.max(top + 1, Math.min(y, bottom - 1)))?.dataset.row;
       if (next === undefined || next === to) return;
       dragging = true;
       to = next;

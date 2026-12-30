@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { TIP_CLASS } from './tipClass';
 
 const TARGET = '[data-truncate], button, a[href], [role="button"]';
 
@@ -108,7 +109,7 @@ export function GlobalTooltip() {
     <div
       ref={boxRef}
       role="tooltip"
-      className={`pointer-events-none fixed z-[1000] max-w-[16rem] rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-strong shadow-lg ${tip.side ? 'whitespace-nowrap' : ''}`}
+      className={`${TIP_CLASS} ${tip.side ? 'whitespace-nowrap' : ''}`}
       style={{ left: tip.side ? tip.x : tip.x + shift, top: tip.y, transform: tip.side ? `translate(${tip.side === 'left' ? '-100%' : '0'}, -50%)` : `translate(-50%, ${tip.below ? '0' : '-100%'})` }}
     >
       {tip.text}

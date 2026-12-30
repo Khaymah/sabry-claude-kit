@@ -9,6 +9,7 @@ export interface TableView {
   order: string[];
   hidden: string[];
   sort: { id: string; dir: 'ASC' | 'DESC' } | null;
+  cleared?: boolean;
   group: string;
   limit: number;
   pins: Record<string, Pin>;

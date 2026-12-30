@@ -6,8 +6,9 @@ import { formatDate, formatNumber } from '@/lib/formatDate';
 import { createStore } from '@/lib/store';
 import { useToday } from '@/lib/useNow';
 import { useAddress } from './address';
-import { draftOf, matcherOf, operatorsOf, readConditions, readDraft, writeConditions, type Condition, type Draft } from './conditions';
-import { LiveConditions, type Judged, type LabelledColumn } from './LiveConditions';
+import { matcherOf, readConditions, writeConditions, type Condition, type Draft } from './conditions';
+import { LiveConditions, type LabelledColumn } from './LiveConditions';
+import { claim, draftOnOpen, firstClaim, judgeDraft, knownBy, release } from './rules';
 
 export interface ConditionsAsked<T> {
   table: string;
@@ -21,11 +22,11 @@ export interface ConditionsAsked<T> {
 
 function useClaim() {
   const [ids, setIds] = useState<string[]>([]);
-  const claim = useCallback((id: string) => {
-    setIds((now) => [...now, id]);
-    return () => setIds((now) => now.filter((x) => x !== id));
+  const take = useCallback((id: string) => {
+    setIds((now) => claim(now, id));
+    return () => setIds((now) => release(now, id));
   }, []);
-  return [ids[0], claim] as const;
+  return [firstClaim(ids), take] as const;
 }
 
 export function useConditions<T>({ table, columns, rows, search, remote, scope, onApply }: ConditionsAsked<T>) {
@@ -56,10 +57,7 @@ export function useConditions<T>({ table, columns, rows, search, remote, scope, 
   }, [address.bad, name, t]);
 
   const kindOf = (id: string) => filterable.find((c) => c.id === id)?.filter?.kind;
-  const known = ({ column, op }: Condition | Draft) => {
-    const kind = kindOf(column);
-    return Boolean(kind && operatorsOf(kind).includes(op));
-  };
+  const known = knownBy(kindOf);
   const applied = held.filter(known);
   const set = (next: Condition[]) => setAddress((current) => ({ ...current, applied: next }));
 
@@ -67,15 +65,7 @@ export function useConditions<T>({ table, columns, rows, search, remote, scope, 
   useEffect(() => {
     store.set({ draft: null });
   }, [store, wanted]);
-  const judge = (draft: Draft[] | null): Judged => {
-    const list = (draft ?? applied.map((c, i) => draftOf(i + 1, c))).filter(known);
-    const read = list.map((d) => readDraft(kindOf(d.column)!, d));
-    const problemAt = read.findIndex((x) => typeof x === 'string');
-    const found = read[problemAt];
-    const ready = problemAt < 0 ? (read as Condition[]) : null;
-    const dirty = draft !== null && (ready ? writeConditions(ready) !== writeConditions(applied) : true);
-    return { list, problemAt, problem: typeof found === 'string' ? found : null, ready, dirty };
-  };
+  const judge = (draft: Draft[] | null) => judgeDraft(draft, applied, kindOf);
 
   const apply = (ready: Condition[]) => {
     set(ready);
@@ -111,7 +101,7 @@ export function useConditions<T>({ table, columns, rows, search, remote, scope, 
   const slot: FilterSlot | null = enabled
     ? {
         count: applied.length,
-        open: () => { if (!judge(store.get().draft).dirty) store.set({ draft: null }); },
+        open: () => store.set({ draft: draftOnOpen(store.get().draft, judge(store.get().draft)) }),
         section: (done) => (
           <LiveConditions
             store={store}

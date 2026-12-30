@@ -17,12 +17,11 @@ import { formatDate } from '@/lib/formatDate';
 import { intlLocale } from '@/lib/intlLocale';
 import { useUrlFilters } from '@/lib/useUrlFilters';
 import { RecordDetailSheet, RecordFormSheet } from './RecordSheets';
-import { RECORD_OWNERS, RECORD_STATUSES, deleteRecords, listRecords, recordsSnapshot, updateStatus, type ListQuery, type RecordGroup, type RecordRow, type RecordStatus } from './mockApi';
+import { RECORD_OWNERS, RECORD_STATUSES, deleteRecords, listRecords, moveRecord, recordsSnapshot, updateOwners, updateStatus, type ListQuery, type RecordGroup, type RecordRow, type RecordStatus } from './mockApi';
 import { STATUS_TONE } from './status';
 
 type StatusFilter = RecordStatus | 'all';
 const SORT_KEY: Record<string, keyof RecordRow> = { name: 'name', owner: 'owner', status: 'status', amount: 'amount', created: 'createdAt' };
-const NEWEST = { id: 'created', dir: 'DESC' as const };
 
 export default function RecordsPage() {
   const { t } = useTranslation();
@@ -48,8 +47,8 @@ export default function RecordsPage() {
     page: asked?.page ?? 1,
     limit: asked?.limit ?? 25,
     search: asked?.search ?? '',
-    sortKey: SORT_KEY[asked?.sort?.id ?? NEWEST.id]!,
-    sortDir: asked?.sort?.dir ?? NEWEST.dir,
+    sortKey: asked?.sort ? SORT_KEY[asked.sort.id] : undefined,
+    sortDir: asked?.sort?.dir ?? 'DESC',
     group: (asked?.group ?? null) as RecordGroup | null,
     status,
     owner,
@@ -81,6 +80,16 @@ export default function RecordsPage() {
     onError: (err) => toast.error(getErrorMessage(err)),
   });
 
+  const reload = () => queryClient.invalidateQueries({ queryKey: ['records'] }, { throwOnError: true });
+  const saved = async <R,>(save: Promise<R>) => {
+    try {
+      return await save;
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['records'] });
+    }
+  };
+  const assignSelected = useMutation({ mutationFn: (next: string) => updateOwners([...selected].map((id) => ({ id, owner: next }))), onSuccess: finish, onError: (err) => toast.error(getErrorMessage(err)) });
+
   const columns: Array<SmartColumn<RecordRow>> = [
     {
       id: 'name',
@@ -99,7 +108,7 @@ export default function RecordsPage() {
       ),
     },
     { id: 'phone', label: t('records.table.phone'), value: (row) => row.phone, filter: { kind: 'text' }, sortable: false, card: 'contact', skeleton: <SkeletonLine lineClassName="w-28" />, cell: (row) => <PhoneLinks phone={row.phone} /> },
-    { id: 'owner', label: t('records.table.owner'), value: (row) => row.owner, filter: { kind: 'choice', options: RECORD_OWNERS.map((value) => ({ value, label: value })) }, cell: (row) => row.owner },
+    { id: 'owner', label: t('records.table.owner'), value: (row) => row.owner, filter: { kind: 'choice', options: RECORD_OWNERS.map((value) => ({ value, label: value })) }, edit: { options: RECORD_OWNERS.map((value) => ({ value, label: value })), can: (row) => row.status !== 'done' }, cell: (row) => row.owner },
     { id: 'status', label: t('records.table.status'), value: (row) => row.status, filter: { kind: 'choice', options: RECORD_STATUSES.map((value) => ({ value, label: t(`records.status.${value}`), count: counts?.[value] })) }, text: (row) => t(`records.status.${row.status}`), card: 'badge', skeleton: <SkeletonPill />, cell: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{t(`records.status.${row.status}`)}</StatusBadge> },
     { id: 'amount', label: t('records.table.amount'), value: (row) => row.amount, filter: { kind: 'number' }, cell: (row) => <bdi dir="ltr" className="tabular-nums">{money.format(row.amount)}</bdi> },
     { id: 'created', label: t('records.table.created'), value: (row) => row.createdAt, filter: { kind: 'date' }, cell: (row) => <bdi>{formatDate(row.createdAt)}</bdi> },
@@ -157,6 +166,10 @@ export default function RecordsPage() {
           exportRows: async () => (await listRecords({ ...query, page: 1, limit: list.data?.total ?? 0 })).rows,
         }}
         selection={{ selected, onChange: setSelected }}
+        onEdit={(changes) => saved(updateOwners(changes.map((change) => ({ id: change.row, owner: change.value }))))}
+        onMove={(move) => saved(moveRecord(move))}
+        onReload={reload}
+        narrowed={status !== 'all' || Boolean(owner || from || to)}
         expand={(row) => {
           const others = recordsSnapshot().filter((item) => item.owner === row.owner && item.id !== row.id);
           const last = others.reduce<RecordRow | null>((newest, item) => (newest && newest.createdAt >= item.createdAt ? newest : item), null);
@@ -198,6 +211,7 @@ export default function RecordsPage() {
             {selected.size ? (
               <div className="notice-enter">
                 <BulkActionBar count={selected.size} onClear={() => setSelected(new Set())}>
+                  <SelectFilter label={t('records.actions.assign')} value="" onChange={(next) => { if (next) assignSelected.mutate(next); }} options={[{ value: '', label: t('records.actions.assign') }, ...RECORD_OWNERS.map((value) => ({ value, label: value }))]} />
                   <Button size="sm" variant="outline" disabled={markDone.isPending} onClick={() => markDone.mutate(selectedIds)}><CheckCheck aria-hidden />{t('records.actions.markDone')}</Button>
                   <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(selectedIds)}><Trash2 aria-hidden />{t('common.delete')}</Button>
                 </BulkActionBar>

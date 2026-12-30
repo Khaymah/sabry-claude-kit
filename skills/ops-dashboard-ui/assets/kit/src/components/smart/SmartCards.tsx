@@ -2,7 +2,8 @@ import { Children, Fragment, isValidElement, useId, type ReactNode } from 'react
 import { useTranslation } from 'react-i18next';
 import Inbox from 'lucide-react/dist/esm/icons/inbox.mjs';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.mjs';
-import { RowActionsMenu } from '@/components/shared';
+import { RowActionsMenu, type RowAction } from '@/components/shared/RowActionsMenu';
+import { RowExtraActions } from '@/components/shared/rowExtraActions';
 import { SelectCheckbox } from '@/components/shared/SelectCheckbox';
 import type { DataTableGroup, DataTableSelection } from '@/components/shared';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ export interface SmartCardsProps<T> {
   onOpen?: (row: T) => void;
   canOpen?: (row: T) => boolean;
   actions?: (row: T) => ReactNode;
+  moves?: (row: T) => RowAction[];
   selection?: DataTableSelection<T>;
   emptyText: ReactNode;
   blurred: boolean;
@@ -59,7 +61,7 @@ function lone(node: ReactNode): ReactNode {
 
 const hollow = (node: ReactNode) => isEmpty(node) || (isValidElement<{ children?: ReactNode }>(node) && node.type === 'span' && Children.toArray(node.props.children).length === 0);
 
-export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen, actions, selection, emptyText, blurred, isFolded, expandButton, expanded }: SmartCardsProps<T>) {
+export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen, actions, moves, selection, emptyText, blurred, isFolded, expandButton, expanded }: SmartCardsProps<T>) {
   const { t } = useTranslation();
   const hintId = useId();
   const slots = slotsOf(columns);
@@ -88,7 +90,11 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
           selection.onChange(next);
         };
         const press = selection ? toggle : onOpen && canOpen?.(row) !== false ? () => onOpen(row) : undefined;
-        const done = actions?.(row);
+        const extra = selection ? [] : (moves?.(row) ?? []);
+        const given = actions?.(row);
+        const alone = lone(given);
+        const menu = <RowActionsMenu actions={[]} />;
+        const done = !extra.length ? given : hollow(given) ? menu : isValidElement(alone) && alone.type === Button ? <>{given}{menu}</> : given;
         const single = lone(done);
         const contact = pick('contact')[0];
         const badge = pick('badge')[0];
@@ -138,7 +144,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
                 {selection ? <span className="pt-0.5"><SelectCheckbox label={t('smart.pick')} checked={picked} disabled={blocked} onChange={toggle} /></span> : null}
                 <div className="card-title">{title.cell(row)}</div>
                 {chip ? <div className="card-chip">{chip.cell(row)}</div> : null}
-                {selection || (!contact && !single) ? null : <div className="card-side">{contact ? contact.cell(row) : null}{single}</div>}
+                {selection || (!contact && !single) ? null : <div className="card-side">{contact ? contact.cell(row) : null}<RowExtraActions value={extra}>{single}</RowExtraActions></div>}
               </div>
               {shown.length ? (
                 <dl className="card-facts" data-count={shown.length}>
@@ -157,7 +163,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen,
                 </div>
               ))}
               {!selection && expanded?.(row) ? <div data-prevent-row-click onClick={(event) => event.stopPropagation()}>{expanded(row)}</div> : null}
-              {buttons && !selection ? <div data-card-actions className="border-t border-row-line pt-2">{buttons}</div> : null}
+              {buttons && !selection ? <div data-card-actions className="border-t border-row-line pt-2"><RowExtraActions value={extra}>{buttons}</RowExtraActions></div> : null}
             </li>
             )}
           </Fragment>
