@@ -5,4 +5,4 @@
 | # | القرار | Status |
 |---|---|---|
 | [0001](0001-client-pdf-from-markdown.md) | نسخة العميل PDF تطلع من renderer صغير للـ Markdown فوق Chrome بتاع الـ quote | Accepted |
-| [0002](0002-owner-edits-on-server-win.md) | اللي المالك يعمله على السيرفر يكسب على إعادة إرسال النسخة القديمة (تعديل درس، حذف مشروع) | Proposed |
+| [0002](0002-owner-edits-on-server-win.md) | اللي المالك يعمله على السيرفر يكسب على إعادة إرسال النسخة القديمة (تعديل درس، حذف مشروع) | Accepted |
