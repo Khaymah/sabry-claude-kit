@@ -20,6 +20,9 @@
 | F4 | أفعال الـ dashboard | `shared-memory` | جديد: `POST /dashboard/api/lessons/edit` (بفحص إن الدرس ما اتغيّرش من وقت ما فتحته)، `POST /dashboard/api/projects/delete` (بتأكيد مكتوب)، `POST /dashboard/api/projects/restore`، و `GET /dashboard/api/projects?deleted=1` · UI: لوحة تعديل في Learning، حذف واسترجاع وفلتر "المحذوفة" في Projects | باقي صفحات D2 |
 | F5 | الكيت يطبّق اللي السيرفر قاله | `sabry-claude-kit` | `hooks/lessons.py`: يطبّق `LessonOverrides` بالـ `ClientId` فوق الدروس المحلية وقت القراية (يخفي الموقوف والمحذوف، ويعرض النص المعدّل)، بنسخة محفوظة للشغل من غير نت · `hooks/shared_memory.py` و `hooks/kit_project.py`: المشروع المحذوف مايتبعتش تاني، ولا لياليه، وتتقال لك مرة واحدة مع طريقة الاسترجاع · اختبارات `test_lessons.py`، `test_shared_memory.py`، `test_kit_project.py` | شكل ملف الدروس والـ ids · اللي بيتبعت للسيرفر · ملفات المشروع المحلية ماحدش بيكتب فيها |
 
+
+> **تحديث 2026-12-30 بعد التنفيذ والمراجعات (F1 و F2 و F3 اتنفّذوا على السيرفر):** التفاصيل النهائية في `Plan/ADR/0002-owner-edits-on-server-win.md` قسم "الشكل النهائي". أهم الفروق عن الجدول: `DeviceHashes` (آخر 8 بصمات) بدل `DeviceHash` · البصمة للنص بس · `LessonOverrides` = `Deleted` و `Retired` و `Confirmed` (رقم + بصمة) و `Edited` (بالنص) و `Omitted` · المشروع المحذوف بيرجع `Code: "ProjectDeleted"`. شغل الكيت (F5) يتبني على الشكل ده وعلى `kit/KIT.md` في ريبو السيرفر.
+
 ## 3. القرارات (المالك جاوب بند بند، 2026-12-30)
 
 | # | القرار | اللي المالك اختاره | البديل اللي اترفض وتمنه |
