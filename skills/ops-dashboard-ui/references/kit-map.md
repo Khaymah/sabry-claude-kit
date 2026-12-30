@@ -43,10 +43,10 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | Prop | Use |
 |---|---|
 | `id`, `rows`, `rowKey`, `columns` | `columns[i] = { id, label, value(row), cell(row), text?, out?, hidden?, sortable?, short?, card?, skeleton? }`. `value` sorts, `text` is searched, `out` goes to Excel. The first column is pinned. |
-| `onOpen`, `actions` | Row press opens the sheet; `actions(row)` is the pinned `RowActionsMenu`. |
+| `onOpen`, `canOpen`, `actions` | Row press opens the sheet; `canOpen(row)` false makes that row plain, with no button role and no pointer; `actions(row)` is the pinned `RowActionsMenu`. |
 | `lead`, `help`, `filters`, `tools`, `action`, `notice` | Status chips · status guide · `MoreFilters` beside the search · replaces the search · the one main button · bulk bar and active filters. |
-| `groups`, `group` | `{ id, label, of(row) → { rank, label }, sort? }`. `group="none"` starts without groups. |
-| `selection` | `{ selected: Set<string>, onChange, isSelectable? }`. |
+| `groups`, `group`, `lockGroup` | `{ id, label, of(row) → { rank, label }, sort? }`. `group="none"` starts without groups. `lockGroup` hides the “view by” menu, for a list with one fixed grouping. |
+| `selection` | `{ selected: Set<string>, onChange, isSelectable?, label? }`. `label(row)` names each checkbox for a screen reader (“Select Mona Adel”). |
 | `exportName` | Shows the Excel button. Leave it out when the user may not export. |
 | `remote` | Data from a server: `{ total, pending, refetching, onQuery, groupTotals?, exportRows? }`. `onQuery` receives `{ page, limit, search, sort, group }`; feed it to the query key with `placeholderData: keepPreviousData`. |
 | `resetKey` | A string of the outside filters; when it changes the table goes back to page 1. |
@@ -69,18 +69,18 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `KpiTile({ label, value, change?, hint?, tone?, to?, loading? })` | A metric on the overview, optionally a link to its filtered list. |
 | `MetricGrid({ count, kind?: 'tile' \| 'card', label?, className? })`, `metricCols(count, kind)` | Grid for KPI tiles or chart cards whose columns follow the item count, so no stretched tiles and no half-empty last row. |
 | `StatCard`, `EmptyState`, `SearchField`, `FilterChip`, `FilterPopover` | See `components.md`. |
-| `Field({ label, hint? })`, `ChoiceChips`, `MultiChips` (choose several), `FilePick`, `FIELD_CLASS`, `TEXTAREA_CLASS` | All forms. Native `input/select/textarea` get `FIELD_CLASS`. |
+| `Field({ label, hint?, alert? })` (`alert` reads the hint out when it appears, for a hint that is the error), `ChoiceChips`, `MultiChips` (choose several), `FilePick`, `FIELD_CLASS`, `TEXTAREA_CLASS` | All forms. Native `input/select/textarea` get `FIELD_CLASS`. |
 
 ## Filters — `components/filters`
 
-`FilterBar`, `FilterBarSpacer`, `SearchFilter` (debounced, Enter commits; `onEnter(value)` for a second, heavier search such as inside the contents), `SelectFilter`, `DateRangeFilter`, `ChipGroup`, `MoreFilters` (popover for rare filters, shows active count), `ActiveFilters` (removable pills + clear all), `FoundCount`, `FILTER_CONTROL` (class for any extra toolbar control, e.g. Refresh). Keep filter values in the URL with `useUrlFilters()` (`lib/useUrlFilters.ts`: `get(key)`, `patch({ key: value | '' })`).
+`FilterBar`, `FilterBarSpacer`, `SearchFilter` (debounced, Enter commits; `onEnter(value)` for a second, heavier search such as inside the contents), `SelectFilter`, `DateRangeFilter`, `ChipGroup`, `MoreFilters` (popover for rare filters, shows active count), `ActiveFilters` (removable pills + clear all), `FoundCount`, `FILTER_CONTROL` (class for any extra toolbar control, e.g. Refresh). Keep filter values in the URL with `useUrlFilters()` (`lib/useUrlFilters.ts`: `get(key)`, `patch({ key: value | '' })`; two patches in one tick both land).
 
 ## Data — `components/shared`
 
 | Export | Use |
 |---|---|
-| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
-| `selection = { selected: Set<string>, onChange, isSelectable?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected`, the selected-row tint and drag-to-select with a mouse (`useDragSelect`). Needs `getRowKey`. |
+| `DataTable({ columns, rows, isLoading, isRefetching, skeletonRows, getRowKey, onRowClick, canClick?, renderExpanded, sortKey, sortDir, onSort, selection, emptyText, minWidthClassName })` | The table under `SmartTable`; use it directly only inside a card. `columns[i] = { id, header, cell(row), sortKey?, skeleton?, headerClassName?, cellClassName? }`. Spread `tableLoading(query, limit)` for the three loading props. |
+| `selection = { selected: Set<string>, onChange, isSelectable?(row), label?(row) }` | Adds the checkbox column (select-all for the page with indeterminate state), `aria-selected`, the selected-row tint and drag-to-select with a mouse (`useDragSelect`). Needs `getRowKey`. |
 | `BulkActionBar({ count, total?, onSelectAll?, onClear, children })` | Renders only when `count > 0`. Children are `Button size="sm"` (`outline` for safe, `destructive` for delete). `onSelectAll` + `total` for "select all N" across pages when the API supports bulk by filter. |
 | `RowActionsMenu({ actions: RowAction[] })` | The `⋯` menu in the last column. `RowAction = { id, label, icon?, onSelect, tone?: 'danger', disabled?, hidden?, separatorBefore? }`. Keyboard and focus via base-ui `Menu`; does not trigger the row click. |
 | `TableRegion` | Wrap table + pagination so they fill the remaining height. |
@@ -124,7 +124,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 - `visibleCode(text)`, `visibleProse(text)` (`lib/visible.ts`): show hidden and direction-changing characters as `⟨U+202E⟩`, so text written by someone else cannot look like something it is not. `visibleCode` for names, paths and code; `visibleProse` for sentences (keeps what Arabic and emoji need). For display only: never save, compare or send the result.
 - `diffKinds(lines, git)`: what each line of a diff is. `routePath(pathname, root)`: a path as the router sees it, `null` outside the app.
 - `noteBuild(id)`, `useNewBuild()` (`lib/newBuild.ts`): see `patterns.md`, “A new version is out”.
-- `cn`, `intlLocale()` (`ar-EG-u-nu-latn` / `en-GB`), `formatDate`, `formatCompact`, `useDebouncedValue`, `useUrlFilters`.
+- `cn`, `intlLocale()` (`ar-EG-u-nu-latn` / `en-GB`), `formatDate`, `formatDateTime`, `formatDay` (a `YYYY-MM-DD` day, the same in every time zone), `formatCompact`, `useDebouncedValue`, `useUrlFilters`.
 - `i18n/index.ts`: en + ar, detection, `<html lang dir>` sync. `SUPPORTED_LANGUAGES`, `isRtl`.
 - `components/shared` also has `ScrollRow` (one row that scrolls, with drag and edge fade) and `Truncate`.
 

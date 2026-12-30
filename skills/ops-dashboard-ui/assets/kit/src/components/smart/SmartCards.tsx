@@ -16,6 +16,7 @@ export interface SmartCardsProps<T> {
   columns: Array<SmartColumn<T>>;
   groupAt: (index: number) => CardGroup | null;
   onOpen?: (row: T) => void;
+  canOpen?: (row: T) => boolean;
   actions?: (row: T) => ReactNode;
   selection?: DataTableSelection<T>;
   emptyText: string;
@@ -54,7 +55,7 @@ function lone(node: ReactNode): ReactNode {
 
 const hollow = (node: ReactNode) => isEmpty(node) || (isValidElement<{ children?: ReactNode }>(node) && node.type === 'span' && Children.toArray(node.props.children).length === 0);
 
-export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, actions, selection, emptyText, blurred }: SmartCardsProps<T>) {
+export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, canOpen, actions, selection, emptyText, blurred }: SmartCardsProps<T>) {
   const { t } = useTranslation();
   const slots = slotsOf(columns);
   const pick = (slot: Slot) => columns.filter((c) => slots.get(c.id) === slot);
@@ -80,14 +81,15 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, actions,
           if (!next.delete(key)) next.add(key);
           selection.onChange(next);
         };
-        const press = selection ? toggle : onOpen ? () => onOpen(row) : undefined;
+        const opens = onOpen && (canOpen?.(row) ?? true);
+        const press = selection ? toggle : opens ? () => onOpen(row) : undefined;
         const done = actions?.(row);
         const single = lone(done);
         const contact = pick('contact')[0];
         const badge = pick('badge')[0];
         const moved = badge && (contact || (isValidElement(single) && single.type === Button && badge.card !== 'badge')) ? badge : null;
         const facts = [...(moved ? [moved] : []), ...pick('fact')].map((c) => ({ c, cell: c.cell(row) })).filter((x) => !isEmpty(x.cell) && x.c.value(row) !== null);
-        const shown = onOpen ? facts.slice(0, FACTS) : facts;
+        const shown = opens ? facts.slice(0, FACTS) : facts;
         const wide = pick('wide').map((c) => ({ c, cell: c.cell(row) })).filter((x) => !isEmpty(x.cell));
         const buttons = single || hollow(done) ? null : done;
         const chip = badge && !moved ? badge : null;
@@ -115,7 +117,7 @@ export function SmartCards<T>({ rows, rowKey, columns, groupAt, onOpen, actions,
               className={cn('flex flex-col gap-2 rounded-2xl border border-border bg-card p-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', press && 'active:bg-accent/60', selection && '[&_*]:pointer-events-none', picked && 'border-primary-text/60 bg-primary-text/8', blocked && selection && 'opacity-60')}
             >
               <div className="card-head">
-                {selection ? <span className="pt-0.5"><SelectCheckbox label={t('smart.pick')} checked={picked} disabled={blocked} onChange={toggle} /></span> : null}
+                {selection ? <span className="pt-0.5"><SelectCheckbox label={selection.label?.(row) ?? t('smart.pick')} checked={picked} disabled={blocked} onChange={toggle} /></span> : null}
                 <div className="card-title">{title.cell(row)}</div>
                 {chip ? <div className="card-chip">{chip.cell(row)}</div> : null}
                 {selection || (!contact && !single) ? null : <div className="card-side">{contact ? contact.cell(row) : null}{single}</div>}

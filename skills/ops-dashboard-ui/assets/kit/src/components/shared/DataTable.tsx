@@ -28,6 +28,7 @@ export interface DataTableProps<T> {
   minWidthClassName?: string;
   getRowKey?: (row: T, index: number) => string;
   onRowClick?: (row: T, index: number) => void;
+  canClick?: (row: T) => boolean;
   renderExpanded?: (row: T, index: number) => ReactNode;
   sortKey?: string;
   sortDir?: 'ASC' | 'DESC';
@@ -44,6 +45,7 @@ export interface DataTableSelection<T> {
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   isSelectable?: (row: T) => boolean;
+  label?: (row: T) => string;
 }
 
 export function DataTable<T>({
@@ -56,6 +58,7 @@ export function DataTable<T>({
   minWidthClassName = 'min-w-[720px] md:min-w-full',
   getRowKey,
   onRowClick,
+  canClick,
   renderExpanded,
   sortKey,
   sortDir,
@@ -187,7 +190,7 @@ export function DataTable<T>({
               rows.map((row, idx) => {
                 const key = keyOf(row, idx);
                 const selected = selection?.selected.has(key) ?? false;
-                const clickable = typeof onRowClick === 'function';
+                const clickable = typeof onRowClick === 'function' && (canClick?.(row) ?? true);
                 const expanded = renderExpanded?.(row, idx);
                 const heading = groupBefore?.(row, idx);
                 return (
@@ -289,7 +292,7 @@ function selectColumn<T>(
       const key = keyOf(row, index);
       return (
         <SelectCheckbox
-          label={rowLabel}
+          label={selection.label?.(row) ?? rowLabel}
           checked={selection.selected.has(key)}
           disabled={selection.isSelectable?.(row) === false}
           onChange={() => {

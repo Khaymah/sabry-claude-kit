@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export function Field({ label, hint, children, className }: { label: string; hint?: string; children: ReactNode; className?: string }) {
+export function Field({ label, hint, alert, children, className }: { label: string; hint?: string; alert?: boolean; children: ReactNode; className?: string }) {
   return (
     <label className={cn('flex flex-col gap-0.75 text-start', className)}>
       <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
       {children}
-      {hint ? <span className="text-xs text-muted-foreground/80">{hint}</span> : null}
+      {hint ? <span role={alert ? 'alert' : undefined} className="text-xs text-muted-foreground/80">{hint}</span> : null}
     </label>
   );
 }

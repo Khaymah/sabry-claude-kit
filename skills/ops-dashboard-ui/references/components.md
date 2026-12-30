@@ -40,7 +40,7 @@ FIELD_CLASS = 'h-11 w-full rounded-xl border border-input bg-muted px-3 md:h-10 
 TEXTAREA_CLASS = cn(FIELD_CLASS, 'h-auto min-h-24 py-2.5 leading-relaxed')
 ```
 
-- `Field`: `<label class="flex flex-col gap-0.75 text-start">` + label `text-[13px] font-medium text-muted-foreground` + control + hint `text-xs text-muted-foreground/80`. The label wraps the control (no `htmlFor` bookkeeping).
+- `Field`: `<label class="flex flex-col gap-0.75 text-start">` + label `text-[13px] font-medium text-muted-foreground` + control + hint `text-xs text-muted-foreground/80` (`role="alert"` with the `alert` prop). The label wraps the control (no `htmlFor` bookkeeping).
 - `ChoiceChips` (radio group as chips): `role="radiogroup"`, each `role="radio" aria-checked`, `min-h-11 rounded-xl border px-[18px] text-sm`; on → `border-primary-text bg-primary-text/13 font-semibold text-primary-text`; off → `border-input text-foreground/80 hover:bg-accent`. A disabled option shows its `reason` as `title` and a hint line.
 - `SearchField` (header search): label with `sr-only` text, icon `absolute start-3.5 size-[18px] text-muted-foreground`, input = field class + `ps-[38px] pe-3`, `type="search"`.
 - `Switch` (base-ui): `h-5 w-9 rounded-full`, unchecked `bg-border` (dark `bg-white/20`), checked `bg-primary`; thumb `size-4 bg-white`, `translate-x-0.5 → 4`, mirrored with `rtl:`.
@@ -61,7 +61,7 @@ FILTER_CONTROL = 'h-8 rounded-[10px] border border-input bg-muted px-2.5 text-[1
 - `FilterChip`: `inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3.5 text-[13px]`; active `border-primary-text bg-primary-text/12 text-primary-text`; idle `border-input text-foreground/80 hover:bg-accent`; dashed (add-filter) `border-dashed border-input text-muted-foreground hover:text-foreground`. `aria-pressed`.
 - `ChipGroup` / `StatusChips`: single-select chips with an optional count `min-w-[4ch] text-center tabular-nums opacity-70`; while counts load show a `h-2.5 w-[3.5ch]` skeleton in the same slot; missing count `—` at 40%.
 - `FilterPopover` / `MoreFilters`: dashed chip trigger with `Plus` / `SlidersHorizontal` icon; active (has values) switches to the active chip style with the count; popup `rounded-xl border border-input bg-popover p-2.5 shadow-xl`, z 200, `sideOffset 6`, `align="start"`.
-- `ActiveFilters`: removable pills `min-h-7 rounded-full border border-primary-text/40 bg-primary-text/10 ps-2.5 pe-1 text-xs text-primary-text`, label `max-w-[220px] truncate`, remove button `size-5 rounded-full hover:bg-primary-text/20` with `aria-label="Remove {filter}"`, then a "Clear all" text button.
+- `ActiveFilters`: removable pills `min-h-7 rounded-full border border-primary-text/40 bg-primary-text/10 ps-2.5 pe-1 text-xs text-primary-text`, label `max-w-[220px] truncate`, remove button `size-6 rounded-full hover:bg-primary-text/20` with `aria-label="Remove {filter}"`, then a "Clear all" text button.
 - `FoundCount`: `h-8 w-32 text-[13px] text-muted-foreground` (fixed width so the bar doesn't jump), skeleton until known.
 - Segmented control (period picker): track `inline-flex gap-1 rounded-xl border border-border bg-muted p-1`; segment `min-h-7 rounded-[8px] px-3 text-[13px]`; active `bg-accent font-semibold text-strong` (30, not accent); `aria-pressed`.
 - Range / info pill: `min-h-[25px] rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground`, or `bg-muted` without border.
@@ -96,11 +96,11 @@ Container (`.data-table-container`): `overflow-hidden border border-border round
 
 - `th`: `sticky top-0 z-10 bg-muted px-2.5 py-1.5 text-xs font-medium text-start whitespace-nowrap select-none`; sortable: `cursor-pointer hover:bg-accent`, `tabIndex 0`, Enter/Space sorts, `aria-sort`, two 8px chevrons stacked, the active one `opacity-100 text-primary-text`, other `opacity-40`.
 - `td`: `px-2.5 py-2 whitespace-nowrap text-start text-sm`.
-- Clickable row: `role="button" tabIndex 0`, Enter/Space opens, `focus-visible:ring-2 ring-inset ring-primary/50`; controls inside a cell carry `data-prevent-row-click`.
+- Clickable row (all rows, or those `canClick` allows): `role="button" tabIndex 0`, Enter/Space opens, `focus-visible:ring-2 ring-inset ring-primary/50`; controls inside a cell carry `data-prevent-row-click`.
 - Expanded row: full-width `td` `bg-muted/40 px-2.5 py-2`.
 - First column and row actions are pinned (`pin`): sticky, with a 1px line, z 5 in rows and 12 in the header. Group rows: `groupBefore`. `steady` keeps column widths and height while pages turn.
 - Cell idioms: name cell = 28px avatar + name (strong, medium) + `#id` 11px muted LTR + state chips below; phone cell = LTR phone + call/WhatsApp icon links (`size-6 rounded-md border border-input hover:text-primary-text`); two-line cell = main + 11px muted secondary; empty value = `—`.
-- Selection column (`selection` prop): first column `w-10`, native checkbox `size-4` (follows `accent-color`), header checkbox selects the page and shows indeterminate; selected rows get `.row-selected` (10% accent ink) and `aria-selected`; checkboxes carry `data-prevent-row-click`.
+- Selection column (`selection` prop): first column `w-10`, native checkbox `size-4` (follows `accent-color`), header checkbox selects the page and shows indeterminate; selected rows get `.row-selected` (10% accent ink) and `aria-selected`; checkboxes carry `data-prevent-row-click` and take their name from `selection.label(row)`.
 - Row action: `inline-flex h-7 items-center gap-1 rounded-lg border border-primary-text/40 bg-primary-text/10 px-2.5 text-xs font-medium text-primary-text hover:bg-primary-text/20`. More actions go in `RowActionsMenu`: trigger `size-8 rounded-lg border border-input`, popup `min-w-[220px] rounded-xl border border-input bg-popover p-1 shadow-xl` z 300, items `min-h-9 rounded-lg px-2 text-sm`, highlighted `bg-accent`, danger items `text-danger-text` after a separator.
 - States: loading → skeleton rows (default 10, cap 30) using each column's `skeleton` shape; refetch → refetch bar + `.refetch-body`; empty → centered 48px icon tile `rounded-2xl bg-muted text-primary-text` + text; the wrapper remembers its tallest height so the page doesn't collapse between pages.
 

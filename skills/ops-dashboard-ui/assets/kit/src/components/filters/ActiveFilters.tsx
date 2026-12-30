@@ -28,7 +28,7 @@ export function ActiveFilters({ filters, onClearAll }: ActiveFiltersProps) {
             type="button"
             onClick={filter.onRemove}
             aria-label={t('filters.remove', { filter: filter.label })}
-            className="flex size-5 items-center justify-center rounded-full hover:bg-primary-text/20 focus-visible:outline-2"
+            className="flex size-6 items-center justify-center rounded-full hover:bg-primary-text/20 focus-visible:outline-2"
           >
             <X className="size-3" aria-hidden />
           </button>
