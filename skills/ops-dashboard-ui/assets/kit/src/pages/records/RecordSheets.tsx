@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { DetailRow, DetailRows, PhoneLinks, StatusBadge, StatusHelp, Timeline, type StateSet } from '@/components/ops';
 import { ChoiceChips, Field, FIELD_CLASS, SectionCard } from '@/components/page';
-import { PageTabs, getErrorMessage } from '@/components/shared';
+import { PageTabs, getSaveError } from '@/components/shared';
 import { Sheet } from '@/components/sheet';
 import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/formatDate';
@@ -101,7 +101,7 @@ export function RecordFormSheet({ row, open, onClose, onSaved }: { row: RecordRo
       onSaved(saved);
       onClose();
     },
-    onError: (err) => toast.error(getErrorMessage(err)),
+    onError: (err) => toast.error(getSaveError(err)),
   });
   const submit = (event: FormEvent) => {
     event.preventDefault();

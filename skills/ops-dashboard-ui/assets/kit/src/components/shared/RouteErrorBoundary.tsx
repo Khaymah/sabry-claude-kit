@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChunkFallback } from '@/app/ChunkFallback';
 import { Button } from '@/components/ui/button';
 
 const STALE_CHUNK = /dynamically imported module|Importing a module script failed|Loading chunk|Unable to preload/i;
@@ -16,7 +17,7 @@ function RouteErrorFallback({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-type Props = { children: ReactNode; fallback?: ReactNode; onError?: () => void };
+type Props = { children: ReactNode; area?: 'page' | 'part'; fallback?: ReactNode; onError?: () => void };
 type State = { failed: boolean; stale: boolean };
 
 export class RouteErrorBoundary extends Component<Props, State> {
@@ -31,10 +32,12 @@ export class RouteErrorBoundary extends Component<Props, State> {
     this.props.onError?.();
   }
 
+  reset = () => this.setState({ failed: false, stale: false });
+
   render() {
     if (!this.state.failed) return this.props.children;
     if (this.props.fallback !== undefined) return this.props.fallback;
-    const retry = () => (this.state.stale ? window.location.reload() : this.setState({ failed: false, stale: false }));
-    return <RouteErrorFallback onRetry={retry} />;
+    if (this.state.stale) return <ChunkFallback area={this.props.area} onRetry={this.reset} stale={<RouteErrorFallback onRetry={() => window.location.reload()} />} />;
+    return <RouteErrorFallback onRetry={this.reset} />;
   }
 }

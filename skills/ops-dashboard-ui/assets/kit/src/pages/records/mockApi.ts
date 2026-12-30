@@ -1,3 +1,5 @@
+import { answer } from '@/app/mockServer';
+
 export type RecordStatus = 'new' | 'active' | 'done' | 'blocked';
 
 export interface RecordRow {
@@ -47,10 +49,8 @@ const db: RecordRow[] = Array.from({ length: 347 }, (_, i) => ({
   createdAt: new Date(START + i * 86_400_000 * 0.9).toISOString().slice(0, 10),
 }));
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export async function listRecords(query: ListQuery): Promise<ListResult> {
-  await wait(450);
+  await answer(450);
   const needle = query.search.toLowerCase();
   const base = db.filter(
     (row) =>
@@ -81,7 +81,7 @@ export async function listRecords(query: ListQuery): Promise<ListResult> {
 }
 
 export async function updateStatus(ids: string[], status: RecordStatus): Promise<{ ok: string[]; failed: string[] }> {
-  await wait(500);
+  await answer(500);
   const wanted = new Set(ids);
   const ok: string[] = [];
   for (const row of db) {
@@ -94,7 +94,7 @@ export async function updateStatus(ids: string[], status: RecordStatus): Promise
 }
 
 export async function deleteRecords(ids: string[]): Promise<{ ok: string[]; failed: string[] }> {
-  await wait(500);
+  await answer(500);
   const wanted = new Set(ids);
   const ok: string[] = [];
   for (let i = db.length - 1; i >= 0; i -= 1) {
@@ -109,14 +109,14 @@ export async function deleteRecords(ids: string[]): Promise<{ ok: string[]; fail
 export type RecordInput = Pick<RecordRow, 'name' | 'phone' | 'owner' | 'status' | 'amount'>;
 
 export async function createRecord(input: RecordInput): Promise<RecordRow> {
-  await wait(400);
+  await answer(400);
   const row = { ...input, id: String(Math.max(999, ...db.map((x) => Number(x.id))) + 1), createdAt: new Date().toISOString().slice(0, 10) };
   db.unshift(row);
   return { ...row };
 }
 
 export async function saveRecord(input: RecordInput & { id: string }): Promise<RecordRow> {
-  await wait(400);
+  await answer(400);
   const row = db.find((item) => item.id === input.id);
   if (!row) throw new Error('Record not found');
   Object.assign(row, input);

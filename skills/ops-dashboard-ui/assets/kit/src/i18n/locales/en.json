@@ -8,7 +8,7 @@
     "requestFailed": "The request failed.",
     "scrollLeft": "Scroll left",
     "scrollRight": "Scroll right",
-    "serverUnavailable": "Could not reach the server. Check your connection and try again.",
+    "serverUnavailable": "Could not reach the server. Try again.",
     "submit": "Submit",
     "tryAgain": "Try again",
     "refresh": "Refresh",
@@ -390,5 +390,22 @@
       "email": "Write an email that nobody else uses.",
       "boss": "Choose who they report to."
     }
+  },
+  "connection": {
+    "notSaved": "Not saved. What you typed is still here, try again.",
+    "loadsBack": "It loads by itself when the connection is back.",
+    "notAvailable": "Not available now",
+    "offline": {
+      "title": "Connection lost",
+      "bar": "You are still signed in. What is on screen stays, and may be out of date.",
+      "page": "No answer from the server. Check your internet connection. You are still signed in, and it retries automatically."
+    },
+    "unreachable": {
+      "title": "Server not answering",
+      "bar": "What is on screen stays, and may be out of date.",
+      "page": "It may be updating. You are still signed in, and it retries automatically."
+    },
+    "retry": "Try now",
+    "checking": "Checking…"
   }
 }

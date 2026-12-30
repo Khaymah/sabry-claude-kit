@@ -95,6 +95,63 @@ Split row     → grid lg:[2fr_1fr]: latest records list | Bars by owner, same h
 
 Counts that are loading show a skeleton in the count slot; counts that don't exist show `—`. Never `0` for "unknown".
 
+## Session and connection
+
+**Signing out** happens for one of these, and the sign-in screen says which in words, then returns the person to the page they were on:
+
+| Reason | When |
+|---|---|
+| `signedOut` | they chose to |
+| `idle` | unused for too long |
+| `expired` | the session reached its maximum age |
+| `revoked` | ended from elsewhere |
+| `disabled` | the account was disabled |
+| `ended` | the kit's own fallback for a 401 with no reason or an unknown one; a server never sends it |
+
+- Only an explicit “not signed in” answer (401) ends the session. No answer, a timeout, 408, 5xx or a gateway answer (502, 503, 504) never does, and 403 is a refusal, not a sign-out. The UI keeps no timer that signs out.
+- **Server:** the 401 answer carries the reason; the idle window slides with every use, apart from the maximum age.
+- With a refresh token, a 401 refreshes once first; only the refusal of the refresh signs out.
+- `signOut` takes these reasons; a missing or unknown one becomes `ended` (“Your session ended”), never a guess such as `expired`. Once someone is signed out, later 401s are ignored until the sign-in succeeds and calls `resumeSession()`. Each request is stamped with `sessionTurn()` when sent, so a late 401 of an earlier sign-in is ignored.
+- A sign-in call that fails for a connection reason says the server could not be reached, never that the password is wrong. No bar on the sign-in screen.
+- The kit's gate covers the page without changing the address. A project with a sign-in route sends `reason` and the path to return to, and accepts only a path inside the app.
+
+**A lost connection** is not an error of the page. `app/connection.ts` holds the state, `ConnectionFrame` in the shell draws it:
+
+| | Says | When |
+|---|---|---|
+| `offline` | connection lost | no answer, or the browser is offline |
+| `unreachable` | server not answering | 408, 5xx or a gateway, for example during an update |
+
+- Data on screen stays, under `ConnectionBar`. A page with nothing to show is filled by `ConnectionState`. Both have “Try now”, leave by themselves and refresh the data. One live region in `ConnectionFrame` announces the change. The live indicator of the top bar turns grey and says “Offline”.
+- Only the page's own queries decide which of the two. A query of the shell or a badge says `meta: { shell: true }`.
+- It also asks again when the tab becomes visible or the browser says it is back online.
+- **Code that loads later** uses `retryLazy`, never `lazy`: a page that could not load shows `ConnectionState`, a part of a page (charts) says “Not available now”, and both load by themselves. Nothing reloads while the connection is down.
+- After a failed request the probe is asked first: one broken endpoint on a healthy server stays that page's `ErrorAlert`. Waits between tries: 2, 4, 8, 15, then every 30 seconds.
+- **Nothing typed is lost:** a form closes only in `onSuccess`, its `onError` toasts `getSaveError(err)`, and mutations use `networkMode: 'always'` so they fail at once instead of waiting with the sheet locked.
+
+**Wiring a real client.** Bare `axios` for the refresh and the probe, so they do not report themselves. `isSignInCall` leaves the sign-in form's own 401 to the form. Call `resumeSession()` when sign-in succeeds. A project without refresh tokens drops the `if (!error.config.retried)` block.
+
+```ts
+let refreshing: Promise<unknown> | null = null;
+const refresh = () => (refreshing ??= axios.post('/api/auth/refresh').finally(() => { refreshing = null; }));
+
+api.interceptors.request.use((config) => Object.assign(config, { turn: sessionTurn() }));
+api.interceptors.response.use((res) => { reportSuccess(); return res; }, async (error) => {
+  if (axios.isCancel(error) || reportFailure(error.response?.status ?? null) !== 'signedOut' || isSignInCall(error)) throw error;
+  let refused = error;
+  if (!error.config.retried) {
+    const failed = await refresh().then(() => null, (reason) => reason);
+    if (!failed) return api({ ...error.config, retried: true });
+    if (reportFailure(failed.response?.status ?? null) !== 'signedOut') throw failed;
+    refused = failed;
+  }
+  signOut(refused.response.data?.reason ?? 'ended', error.config.turn);
+  throw error;
+});
+
+watchConnection(() => axios.get('/api/health', { timeout: 8000, validateStatus: () => true }).then((res) => res.status), () => void queryClient.invalidateQueries());
+```
+
 ## Theme
 
 - Dark default, light opt-in. `index.html` sets the class before paint:

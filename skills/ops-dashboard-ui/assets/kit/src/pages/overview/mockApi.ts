@@ -1,3 +1,4 @@
+import { answer } from '@/app/mockServer';
 import { RECORD_OWNERS, recordsSnapshot } from '@/pages/records/mockApi';
 
 const DAY = 86_400_000;
@@ -19,10 +20,8 @@ export interface Overview {
   recent: Array<{ id: string; name: string; owner: string; amount: number; createdAt: string }>;
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export async function getOverview(): Promise<Overview> {
-  await wait(500);
+  await answer(500);
   const rows = recordsSnapshot();
   const asOf = rows.reduce((max, row) => (row.createdAt > max ? row.createdAt : max), '');
   const now = Date.parse(asOf);

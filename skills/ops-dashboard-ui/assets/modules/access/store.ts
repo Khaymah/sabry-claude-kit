@@ -1,5 +1,5 @@
 import { getPeople, me, patchPerson, signInAs, type Person } from '@/app/directory';
-import { onSignOut } from '@/app/session';
+import { SIGN_OUT_REASONS, onSignOut, resumeSession, type SignOutReason } from '@/app/session';
 import { moveToTrash, whenRestored } from '@/app/trash';
 import { DAY, HOUR, say } from '@/lib/sample';
 import { createStore, newId } from '@/lib/store';
@@ -7,7 +7,7 @@ import { entryProblem, ipAllowed, type EntryProblem } from './networks';
 import { FIRST_ROLES, OWNER, type Role } from './roles';
 import { matchStep, toBase32 } from './totp';
 
-export type GateView = { view: 'login' | 'forgot'; start?: string } | { view: 'code' | 'enroll' | 'reset' | 'invite'; user: string };
+export type GateView = { view: 'login'; start?: string; reason?: SignOutReason } | { view: 'forgot'; start?: string } | { view: 'code' | 'enroll' | 'reset' | 'invite'; user: string };
 export interface Session { id: string; device: string; place: string; at: number }
 interface TwoStep { secret: string; codes: string[]; step: number }
 interface State {
@@ -28,7 +28,8 @@ function firstGate(): GateView | null {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('gate') as GateView['view'] | null;
   if (!view) return null;
-  return view === 'login' || view === 'forgot' ? { view } : { view, user: params.get('user') ?? 'u16' };
+  if (view === 'login') return { view, reason: SIGN_OUT_REASONS.find((r) => r === params.get('reason')) };
+  return view === 'forgot' ? { view } : { view, user: params.get('user') ?? 'u16' };
 }
 
 const store = createStore<State>({
@@ -49,9 +50,10 @@ export const getSecurity = store.get;
 export const openGate = (gate: GateView) => store.set({ gate });
 export function enter(user: Person) {
   signInAs(user.id);
+  resumeSession();
   store.set({ gate: null });
 }
-onSignOut(() => openGate({ view: 'login' }));
+onSignOut((reason) => openGate({ view: 'login', reason }));
 
 export const addressNow = () => (store.get().outside ? ELSEWHERE : OFFICE);
 export const setOutside = (outside: boolean) => store.set({ outside });

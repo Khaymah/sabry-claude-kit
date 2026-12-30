@@ -1,10 +1,22 @@
-import { closeAllSheets } from './sheets';
+import { closeAllSheets } from './sheets.ts';
 
-let leave: () => void = () => undefined;
+export const SIGN_OUT_REASONS = ['signedOut', 'idle', 'expired', 'revoked', 'disabled', 'ended'] as const;
+export type SignOutReason = (typeof SIGN_OUT_REASONS)[number];
 
-export const onSignOut = (fn: () => void) => { leave = fn; };
+let leave: (reason: SignOutReason) => void = () => undefined;
+let out = false;
+let turn = 0;
 
-export function signOut() {
+export const onSignOut = (fn: (reason: SignOutReason) => void) => { leave = fn; };
+export const sessionTurn = () => turn;
+export const resumeSession = () => {
+  out = false;
+  turn += 1;
+};
+
+export function signOut(reason: SignOutReason | (string & {}), sentIn = turn) {
+  if (out || sentIn !== turn) return;
+  out = true;
   closeAllSheets();
-  leave();
+  leave(SIGN_OUT_REASONS.find((known) => known === reason) ?? 'ended');
 }

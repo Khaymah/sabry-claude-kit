@@ -22,7 +22,7 @@ export default function Presence() {
   useEffect(() => {
     if (self.active) return;
     toast.error(t('live.stopped'));
-    signOut();
+    signOut('disabled');
   }, [self.active, t]);
   return null;
 }

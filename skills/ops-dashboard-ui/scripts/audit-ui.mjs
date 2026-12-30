@@ -12,7 +12,7 @@ const opt = (name, fallback) => {
 };
 const base = args.find((a) => /^https?:/.test(a));
 if (!base) {
-  console.error('usage: node audit-ui.mjs <url> [--widths 1440,360,320] [--langs ar,en] [--modes dark,light] [--routes /a,/b] [--lang-key app.language] [--storage state.json] [--out dir] [--shots]');
+  console.error('usage: node audit-ui.mjs <url> [--widths 1440,360,320] [--langs ar,en] [--modes dark,light] [--routes /a,/b] [--offline /a,/b] [--lang-key app.language] [--storage state.json] [--out dir] [--shots]');
   process.exit(2);
 }
 const list = (name, fallback) => opt(name, fallback).split(',').filter(Boolean);
@@ -22,6 +22,7 @@ const modes = list('modes', 'dark');
 const routes = list('routes', '');
 const out = opt('out', '');
 const shots = args.includes('--shots') && out;
+const cut = list('offline', '');
 if (out) mkdirSync(out, { recursive: true });
 
 function lint(root) {
@@ -119,7 +120,7 @@ function lint(root) {
   if (document.documentElement.scrollWidth > innerWidth) found.push(`PAGE-WIDE ${document.documentElement.scrollWidth - innerWidth}px`);
   const bad = (root.innerText.match(/\bundefined\b|\bNaN\b|\[object|\bnull\b/g) || []).join(' ');
   if (bad) found.push(`TEXT ${bad}`);
-  const keys = (root.innerText.match(/\b[a-z]+(\.[a-zA-Z]+){1,4}\b/g) || []).filter((k) => /^(common|smart|settings|records|overview|filters|nav|app|states|bulk|pagination|dataTable|people|sheets|ops|requests|calendar|insights|org|access|dataIo|rules|trash|live|help)\./.test(k));
+  const keys = (root.innerText.match(/\b[a-z]+(\.[a-zA-Z]+){1,4}\b/g) || []).filter((k) => /^(common|smart|settings|records|overview|filters|nav|app|states|bulk|pagination|dataTable|people|sheets|ops|requests|calendar|insights|org|access|dataIo|rules|trash|live|help|connection)\./.test(k));
   if (keys.length) found.push(`UNTRANSLATED ${[...new Set(keys)].join(' ')}`);
   return [...new Set(found)];
 }
@@ -207,6 +208,27 @@ async function one(width, lang, mode) {
         await closeAll();
       }
     }
+  }
+  for (const path of cut) {
+    await page.goto(base, { waitUntil: 'networkidle' });
+    if (mode === 'light') await page.evaluate(() => document.documentElement.classList.add('light'));
+    await settle();
+    await context.setOffline(true);
+    if (phone) await page.locator('header button').first().click();
+    await page.locator(`nav a[href="${path}"]`).click();
+    await page.waitForTimeout(700);
+    const where = `${path} opened offline`;
+    const issues = await page.evaluate(lint_on_body);
+    if (!(await page.locator('[data-connection-page]').count())) issues.push('NO-OFFLINE-STATE');
+    await shoot(where);
+    await context.setOffline(false);
+    await page.locator('[data-connection]').waitFor({ state: 'detached' }).catch(() => undefined);
+    await page.waitForTimeout(1500);
+    await settle();
+    if (await page.locator('[data-connection], main [role=alert]').count()) issues.push('NOT-BACK');
+    if (new URL(page.url()).pathname !== path) issues.push('WRONG-PAGE');
+    await shoot(`${path} back online`);
+    add(where, issues);
   }
   const menu = page.locator('aside [aria-haspopup=dialog]').first();
   if (await menu.count()) {

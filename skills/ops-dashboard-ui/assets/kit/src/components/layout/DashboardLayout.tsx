@@ -83,7 +83,7 @@ export function DashboardLayout({ sidebar, resolveMeta, skeletons, topBarEnd, de
   const expand = useCallback(() => fold(false), [fold]);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const page = (
-    <RouteErrorBoundary key={pathname}>
+    <RouteErrorBoundary key={pathname} area="page">
       <Suspense fallback={routePageSkeleton(pathname, skeletons)}>
         <div className="page-view flex min-h-0 flex-1 flex-col">
           <Outlet />

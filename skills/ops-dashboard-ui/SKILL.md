@@ -30,11 +30,15 @@ The result must look and move like the reference, not be inspired by it. So this
    ```
 
    The owner wants "the same as the demo" → `--all`, then remove what the project does not need. Unsure which modules → ask, with the table in `references/modules.md`. Change the title in `index.html`.
-2. `src/app/nav.ts`: brand, sections, routes. `src/app/directory.ts`: the real people and the signed-in user.
+2. `src/app/brand.ts`: the brand. `src/app/nav.ts`: sections, routes. `src/app/directory.ts`: the real people and the signed-in user.
 3. **Colour:** keep the house palette. The project has a brand colour → change only the `--p10-*` slots and `--aurora` in `src/index.css`, then run `scripts/ratio.mjs` and the contrast rules in `references/tokens.md`.
 4. **Pages:** a new page is a new folder in `src/modules/`, copied from the nearest one (`requests` for a list with filters and sheets, `pages/records` for a list the server sorts and pages, `pages/overview` for the home). Swap `mockApi.ts` for the real API and keep the shapes: a list returns `{ rows, total, counts, stats, groups }`, a bulk call returns `{ ok, failed }`.
 5. **Every page has its actions.** A page that shows data also lets the user add, edit and remove it, unless the owner says it is read-only. No page of numbers nobody can enter.
 6. **Words** through `t()` in `en.json` and `ar.json`. Arabic is simple Modern Standard Arabic, never dialect, with plural forms (`_zero/_one/_two/_few/_many/_other`) for every count.
+
+## Signing out (both jobs)
+
+**A person is signed out only for a stated reason** (`signedOut` · `idle` · `expired` · `revoked` · `disabled`; `ended` is the kit's own fallback, never sent by a server). A lost connection, a timeout or a server error never signs anyone out: it has its own screen. `references/patterns.md`, “Session and connection”.
 
 ## Finish (both jobs)
 
