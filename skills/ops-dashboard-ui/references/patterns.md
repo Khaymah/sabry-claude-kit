@@ -48,6 +48,7 @@ ConfirmActionModal   → destructive or irreversible actions
 - **Fill height:** wrap the table in `<TableRegion>`; `.fill-scope` + `.table-region` make the table container flex to the bottom of the viewport with its own scroll and a sticky header. On a phone the page scrolls and the rows are cards.
 - **Filters in the URL** (`useUrlFilters`) so a view is shareable and Back works; pass them as `resetKey` so the table returns to page 1. Search, sort, grouping and page size belong to the table.
 - **Server-driven lists:** what `remote.onQuery` gives you plus the URL filters is the query key; `placeholderData: keepPreviousData` keeps the old rows, blurred, while the next page loads. The server sorts by the group first, then by the column, and returns the size of each group.
+- **Drag selects rows** on a table with `selection`, with a mouse: from one row into another (from a selected row it unselects, Escape restores); a drag inside one row stays a text selection and does not open the row. It is always on, with no setting.
 - **Row click opens the detail sheet**; inline row actions only for the one most frequent action.
 - **Bulk actions:**
   1. `selection` on the table, `Set<string>` of row keys in page state. Ids survive paging; any filter or search change clears them.

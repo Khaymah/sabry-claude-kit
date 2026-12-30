@@ -42,6 +42,8 @@ The data of a module is in one file: `store.ts`, `io.ts` or `mockApi.ts`. Pages 
 4. Delete the sample rows and `lib/sample.ts`.
 5. Replace the demo connection, which answers 200 whenever no `?connection=` flag is set: in `main.tsx` the `./app/mockServer` import, `probeServer` inside `watchConnection` and the `startDemoConnection();` line; then `app/mockServer.ts`, the `answer(…)` calls, and `probeServer()` in `modules/access/Gate.tsx`.
 
+**`access`: sign-in is steps:** the email and password first, then the code screen only for an account that has two-step on, then any consent or link screen on its own; never one form holding all of them.
+
 **Security is the server's job.** The browser side of `access` shows the right screens; it protects nothing.
 
 - Check the role, the network and the session on every request, not only at sign-in. The trusted address comes from your proxy, not from a header the client can write.

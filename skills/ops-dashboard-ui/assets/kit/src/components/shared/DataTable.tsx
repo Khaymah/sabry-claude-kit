@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { SelectCheckbox } from './SelectCheckbox';
+import { useDragSelect } from './useDragSelect';
 import { Skeleton } from '@/components/skeleton';
 import { useTranslation } from 'react-i18next';
 import Inbox from 'lucide-react/dist/esm/icons/inbox.mjs';
@@ -68,6 +69,7 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   const { t } = useTranslation();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const startDrag = useDragSelect(selection);
   const [reserved, setReserved] = useState({ rows: skeletonRows, height: 0 });
   const [generation, setGeneration] = useState({ refetching: isRefetching, count: 0 });
   if (reserved.rows !== skeletonRows) setReserved({ rows: skeletonRows, height: 0 });
@@ -167,7 +169,7 @@ export function DataTable<T>({
               })}
             </tr>
           </thead>
-          <tbody key={isLoading ? 'skeleton' : generation.count} className={cn(isRefetching && 'refetch-body', steady && 'turn-body', blurred && 'is-turning')}>
+          <tbody key={isLoading ? 'skeleton' : generation.count} className={cn(isRefetching && 'refetch-body', steady && 'turn-body', blurred && 'is-turning')} onPointerDown={selection ? startDrag : undefined}>
             {isLoading ? (
               <TableBodySkeleton columns={allColumns} rows={skeletonRows} />
             ) : rows.length === 0 ? (
@@ -201,6 +203,8 @@ export function DataTable<T>({
                     role={clickable ? 'button' : undefined}
                     tabIndex={clickable ? 0 : undefined}
                     aria-selected={selection ? selected : undefined}
+                    data-row={selection ? key : undefined}
+                    data-pick={selection && selection.isSelectable?.(row) !== false ? '' : undefined}
                     className={cn(
                       'bg-card text-text',
                       selected && 'row-selected',
