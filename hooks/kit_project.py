@@ -42,7 +42,7 @@ Modes:
     kit_project.py check G<n>       exit 1 with the list of what the gate still needs
     kit_project.py gate G<n> --approve | --waive "<reason>"
     kit_project.py coverage [--json]  each SCOPE line: its plan items and the tests naming it
-    kit_project.py portfolio        one line for the owner's list of projects (the skill stores it)
+    kit_project.py portfolio        one line about this project, to show
     kit_project.py sync             send where the project stands to the owner's memory server now
     kit_project.py board            every project the memory server holds, one line each
 
