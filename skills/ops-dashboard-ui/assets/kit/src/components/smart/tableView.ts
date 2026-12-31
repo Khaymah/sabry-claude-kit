@@ -9,7 +9,6 @@ export interface TableView {
   order: string[];
   hidden: string[];
   sort: { id: string; dir: 'ASC' | 'DESC' } | null;
-  cleared?: boolean;
   group: string;
   limit: number;
   pins: Record<string, Pin>;
@@ -47,7 +46,7 @@ export function useTableView(table: string, base: TableView) {
   const change = (next: Partial<TableView>) => {
     const merged = { ...view, ...next };
     setView(merged);
-    writeSaved(name, merged);
+    writeSaved(name, { ...merged, sort: undefined });
   };
   const reset = () => {
     setView(base);

@@ -24,8 +24,7 @@ export function keepView(saved: Partial<TableView>, base: TableView, limits: num
   return {
     order: known([...(saved.order ?? []), ...base.order]),
     hidden: known(saved.hidden ?? base.hidden),
-    sort: saved.sort ?? (saved.cleared ? null : base.sort),
-    ...(saved.cleared === true ? { cleared: true } : {}),
+    sort: base.sort,
     group: saved.group ?? base.group,
     limit: limits.includes(saved.limit ?? 0) ? saved.limit! : base.limit,
     pins: Object.fromEntries(pins),

@@ -5,13 +5,26 @@ export const motionOff = () => document.documentElement.dataset.dMotion === 'off
 
 export const canCrossFade = typeof document !== 'undefined' && 'startViewTransition' in document;
 
+function keepMenuPress(ready: Promise<unknown>) {
+  let press: MouseEvent | null = null;
+  const hold = (event: MouseEvent) => {
+    if (event.target === document.documentElement && !event.ctrlKey && !event.metaKey && !event.shiftKey) press = event;
+  };
+  const give = () => {
+    document.removeEventListener('click', hold, true);
+    if (press) document.elementFromPoint(press.clientX, press.clientY)?.closest<HTMLElement>('aside nav a')?.click();
+  };
+  document.addEventListener('click', hold, true);
+  ready.then(give, give);
+}
+
 export function crossFade(update: () => void) {
   if (!canCrossFade || motionOff() || document.visibilityState !== 'visible') {
     update();
     return;
   }
   const transition = document.startViewTransition(() => flushSync(update));
-  transition.ready.catch(() => undefined);
+  keepMenuPress(transition.ready);
   transition.finished.catch(() => undefined);
 }
 

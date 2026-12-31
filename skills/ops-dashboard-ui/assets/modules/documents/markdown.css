@@ -1,0 +1,173 @@
+.file-md {
+  contain: layout paint;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: calc(var(--spacing) * 3);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  color: var(--foreground);
+}
+.file-md > :first-child {
+  margin-block-start: 0;
+}
+.file-md > :last-child {
+  margin-block-end: 0;
+}
+.file-md :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: calc(var(--spacing) * 4) calc(var(--spacing) * 2);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--strong);
+}
+.file-md :is(h1, h2) {
+  border-block-end: 1px solid var(--border);
+  padding-block-end: var(--spacing);
+}
+.file-md h1 {
+  font-size: var(--text-xl);
+}
+.file-md h2 {
+  font-size: var(--text-lg);
+}
+.file-md h3 {
+  font-size: var(--text-base);
+}
+.file-md :is(p, ul, ol, blockquote, table, .code-block) {
+  margin-block: calc(var(--spacing) * 2);
+}
+.file-md :is(ul, ol) {
+  padding-inline-start: calc(var(--spacing) * 5);
+}
+.file-md ul {
+  list-style: disc;
+}
+.file-md ol {
+  list-style: decimal;
+}
+.file-md li:has(> .task),
+.file-md li:has(> p > .task) {
+  list-style: none;
+}
+.file-md .task {
+  display: inline-flex;
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+  align-items: center;
+  justify-content: center;
+  margin-inline-end: calc(var(--spacing) * 2);
+  border: 1px solid var(--input);
+  border-radius: calc(var(--spacing));
+  vertical-align: middle;
+  font-size: var(--text-xs);
+}
+.file-md .task.done {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.file-md .task.done::after {
+  content: '✓';
+}
+.file-md a {
+  color: var(--primary-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.file-md strong {
+  font-weight: 600;
+  color: var(--strong);
+}
+.file-md blockquote {
+  border-inline-start: 3px solid var(--primary-text);
+  background: var(--muted);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+}
+.file-md hr {
+  margin-block: calc(var(--spacing) * 4);
+  border-block-start: 1px solid var(--border);
+}
+.file-md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.file-md :is(th, td) {
+  border: 1px solid var(--border);
+  padding: var(--spacing) calc(var(--spacing) * 2);
+  text-align: start;
+  overflow-wrap: normal;
+}
+.file-md th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.file-md :not(pre) > code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--spacing));
+  background: var(--muted);
+  padding-inline: var(--spacing);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.file-md pre {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+  padding: calc(var(--spacing) * 3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: normal;
+}
+.file-md .code-lang {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+.file-md .link-host {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  margin-inline-start: var(--spacing);
+  border-radius: calc(var(--spacing));
+  background: var(--muted);
+  padding-inline: var(--spacing);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+.file-md :is(.hljs-comment, .hljs-quote) {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+.file-md :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag) {
+  color: var(--chart-5);
+}
+.file-md :is(.hljs-string, .hljs-regexp, .hljs-attribute, .hljs-addition) {
+  color: var(--success-text);
+}
+.file-md :is(.hljs-number, .hljs-literal) {
+  color: var(--warning-text);
+}
+.file-md :is(.hljs-title, .hljs-section, .hljs-symbol, .hljs-bullet, .hljs-link, .hljs-meta) {
+  color: var(--info);
+}
+.file-md :is(.hljs-type, .hljs-built_in, .hljs-selector-class) {
+  color: var(--primary-text);
+}
+.file-md :is(.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-selector-id, .hljs-tag, .hljs-name, .hljs-deletion) {
+  color: var(--danger-text);
+}
+.file-md .hljs-emphasis {
+  font-style: italic;
+}
+.file-md .hljs-strong {
+  font-weight: 600;
+}

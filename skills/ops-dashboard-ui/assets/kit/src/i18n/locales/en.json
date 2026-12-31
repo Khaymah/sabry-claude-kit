@@ -529,5 +529,20 @@
     },
     "retry": "Try now",
     "checking": "Checking…"
+  },
+  "diff": {
+    "unchanged_one": "{{formatted}} line unchanged",
+    "unchanged_other": "{{formatted}} lines unchanged",
+    "row": {
+      "add": "Added:",
+      "del": "Removed:",
+      "edit": "Edited:"
+    },
+    "whole": "This line has too many changes to mark word by word. Compare it as a whole.",
+    "view": {
+      "label": "View",
+      "rendered": "Rendered",
+      "raw": "Source"
+    }
   }
 }

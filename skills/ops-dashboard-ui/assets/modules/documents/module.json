@@ -1,0 +1,1 @@
+{ "id": "documents", "title": "Markdown documents: formatted reading with the source one press away, versions, a comparison that reads as a document", "dependencies": { "dompurify": "^3.5.1", "highlight.js": "^11.13.0", "marked": "^18.4.2" } }

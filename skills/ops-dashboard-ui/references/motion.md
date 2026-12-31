@@ -14,7 +14,7 @@ Every motion the dashboard has. The numbers are fixed: a new motion reuses one o
 
 | # | Where | Starts when | Exactly | Code |
 |---|---|---|---|---|
-| M1 | page change | another route | crossfade of the content only, 280ms `cubic-bezier(0.4, 0, 0.2, 1)`; sidebar and toasts stay. Without View Transitions: from 0.35 in 220ms | `SmoothRouter`, `crossFade` |
+| M1 ✔ | page change | another route, once its code is there (600ms at most) | crossfade of the content only, 280ms `cubic-bezier(0.4, 0, 0.2, 1)`; sidebar and toasts stay and take presses; nothing moves between the placeholder and the data. Without View Transitions: from 0.35 in 220ms | `SmoothRouter`, `crossFade` |
 | M2 ✔ | dark/light | the mode switch, restore, undo | a circle from the pressed point to the farthest corner, 1000ms `ease-in-out`; from the keyboard, from the control's centre | `revealTheme(update, originOf(event))` |
 | M3 ✔ | column order | drag the header, drag or arrows in the columns menu, pin, restore | each column slides from its old place, 380ms, the moved one on top; visible rows only. While a header is held its column follows the pointer and the others make room with the same 380ms | `useColumnSlide`, `useColumnDrag` |
 | M4 ✔ | column hide/show | the checkbox | the others slide 380ms, the returning one fades in | `useColumnSlide` |
@@ -47,5 +47,6 @@ M15 and M21 come with their modules (`org`, `live`), and the questions half of M
 
 - **Order the FLIP right.** Call `mark()` before the state change; the hook plays after React commits. In RTL measure the right edge: text starts there.
 - **A fixed layer inside `.page-view` is trapped** under the sidebar and the sheets, because `view-transition-name` makes a stacking context. Portal it to `document.body` (`ConfirmActionModal` does).
+- **An element with a `view-transition-name` takes no presses** while the transition runs, and neither does the page under `::view-transition`. Only `.page-view` and the toasts have a name on a desktop, `::view-transition` lets presses through, and `crossFade` keeps a menu press that lands while the browser swaps the page. The sidebar has a name only under 768px, where it is a drawer.
 - **Theme reveal needs the names off:** `html.theme-reveal` clears every `view-transition-name`, or the page and the sidebar escape the circle.
-- **Holding column widths from the skeleton** makes the loaded table too wide. `DataTable` starts a new hold when loading ends.
+- **Holding column widths from the skeleton** makes the loaded table too wide. `DataTable` starts a new hold when loading ends, and lets go when the content outgrows it (“now” becomes “12 minutes ago”).

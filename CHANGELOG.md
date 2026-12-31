@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.0 — 2026-12-31
+
+**ops-dashboard-ui: calmer pages and readable comparisons**, brought over from the Shared Memory dashboard, where the owner found the faults.
+
+- **Pages no longer shake.** Every page's code loads while the browser is idle, the old page stays until the new one is ready (600 ms at most), and placeholders have the size of the data. Before, the first visit to a page changed its content three times in half a second.
+- **A press on the menu is never lost.** Presses during the 280 ms page fade used to go nowhere, because an element that takes part in a view transition takes no presses.
+- **Newest on top, always.** A table opens with its `sort` every time. A sort picked by hand lasts until the page is left; it used to be saved and to open the list that way for ever.
+- **`DiffView` compares two versions as a document**: only the changed words are marked, Arabic reads from the right, lines wrap, and the source is one press away. It drops nothing, so it can be used where changes are approved. `lineDiff` makes the lines.
+- **New module `documents`** (the eleventh): Markdown read as a document with its source, a note when a word of it does not show, versions and their comparison, writing. `create.mjs --all` includes it; its packages come only with it.
+- **A table that stays open no longer outgrows its place** when “now” becomes “12 minutes ago”.
+- **`motion.mjs` measures two more things** on every page of the menu: that nothing moves between the placeholder and the data, and that a press during a page change counts. Both fail on 0.16.0.
+- In a project made with an earlier version: a page's `Component` must come from `retryLazy` (it did in every module), and pages of its own go into `src/app/pages.ts`.
+
 ## 0.16.0 — 2026-12-31
 
 **The kit improves itself, and you decide.**

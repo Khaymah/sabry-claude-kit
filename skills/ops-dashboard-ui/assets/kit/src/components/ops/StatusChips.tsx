@@ -28,8 +28,8 @@ function Chips<T extends string>({ chips, value, onChange, label, loading }: Omi
           {chip.count !== undefined ? (
             <span className="inline-block min-w-[2ch] text-center tabular-nums opacity-80">{formatCompact(chip.count)}</span>
           ) : loading ? (
-            <span className="flex h-4 min-w-[4ch] items-center justify-center text-xs">
-              <Skeleton className="h-2.5 w-[3.5ch]" />
+            <span className="inline-flex min-w-[2ch] items-center justify-center">
+              <Skeleton className="h-2.5 w-[2ch]" />
             </span>
           ) : null}
         </FilterChip>

@@ -154,7 +154,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
   };
 
   const group = groups.find((g) => g.id === (lockGroup ? startGroup ?? groups[0]?.id : view.group));
-  const active = asGiven ? null : (view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : null));
+  const active = asGiven ? null : (view.sort ?? (group?.sort ? { id: group.sort, dir: 'ASC' as const } : sort));
 
   const keeps = searchOf(columns, query);
   const where = useConditions<T>({
@@ -261,7 +261,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
     ...arranged.end.map((x) => toColumn(columnOf(x), 'end')),
     ...(actions ? [{ id: '__actions', header: <span className="sr-only">{t('common.actions')}</span>, pin: 'end' as const, skeleton: <span />, cell: actions }] : []),
   ];
-  const regroup = (next: string) => turn(() => { change({ group: next, sort, cleared: false }); setPage(1); });
+  const regroup = (next: string) => turn(() => { change({ group: next, sort }); setPage(1); });
   const sumsList = (values: Record<string, ReactNode> | undefined) => (values ? [first, ...shownColumns].filter((c) => values[c.id] !== undefined).map((c) => ({ label: c.short ?? c.label, value: values[c.id] })) : undefined);
   const find = <SearchFilter label={t('smart.search')} placeholder={t('smart.search')} value={query} onChange={(v) => { setQuery(v); setPage(1); }} className={phone ? 'min-w-0 flex-1' : lead ? 'max-w-[220px]' : 'max-w-[320px]'} />;
   const blurred = turning || (remote?.refetching ?? false);
@@ -346,6 +346,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
         find={tools ?? (cursor ? null : find)}
         filters={filterButtons}
         onExport={exportTable}
+        exports={Boolean(exportTable) || Boolean(exportName && pending)}
         menu={{ columns: rest, view, change, reset, groups: lockGroup ? [] : groups, onGroup: regroup, hasTotals, folding }}
         action={action}
       />
@@ -367,7 +368,7 @@ export function SmartTable<T>({ id, rows, rowKey, onOpen, canOpen, columns, acti
           blurred={blurred}
           sortKey={active?.id}
           sortDir={active?.dir}
-          onSort={(key) => turn(() => { const next = nextSort(active, key, sort?.id === key ? sort.dir : 'ASC'); change({ sort: next, cleared: !next }); setPage(1); })}
+          onSort={(key) => turn(() => { const next = nextSort(active, key, sort?.id === key ? sort.dir : 'ASC'); change({ sort: next }); setPage(1); })}
           groupBefore={group ? (_, i) => { const head = heading(i); return head ? { ...head, totals: groupSums(head.key!) } : null; } : undefined}
           isFolded={group ? foldedRow : undefined}
           footer={sums ? { ...sums, [first.id]: <span className="inline-flex items-center gap-1.5"><span className="font-medium text-muted-foreground">{t('smart.totals')}</span>{sums[first.id]}</span> } : undefined}

@@ -145,6 +145,71 @@ await check('theme reveal from the pressed point', async () => {
   const at = `${Math.round(box.x + box.width / 2)}`;
   return [expect(done?.duration === 1000 && done.easing === 'ease-in-out', JSON.stringify(done ?? null)), expect(done && Math.abs(Number(String(done.first.clipPath).match(/at (\d+)/)?.[1]) - Number(at)) < 3, `origin ${JSON.stringify(done?.first)}`), expect(light, 'mode did not change')];
 });
+await check('pages hold still', async () => {
+  const walk = await open(listPath);
+  await walk.evaluate(() => {
+    window.__watch = (path) => new Promise((done) => {
+      const seen = [];
+      const start = performance.now();
+      let last = '';
+      let quiet = start;
+      const top = (el) => (el?.getClientRects().length ? Math.round(el.getBoundingClientRect().y) : null);
+      const step = () => {
+        const at = performance.now();
+        const view = document.querySelector('.page-view');
+        const active = document.querySelector('aside nav a[aria-current=page]')?.getAttribute('href');
+        let look = '';
+        if (location.pathname === path && active === path) {
+          const parts = view ? [...view.querySelectorAll(':scope > * > *')].map(top).filter((y) => y !== null).slice(0, 2) : null;
+          look = JSON.stringify({ list: top(view?.querySelector('.table-region, [data-card], [role=tabpanel]')), parts });
+          if (look !== last) seen.push(JSON.parse(look));
+        }
+        if (!look || look !== last || view?.querySelector('.skeleton, [aria-busy=true]')) quiet = at;
+        last = look;
+        if (at - quiet < 400 && at - start < 8000) requestAnimationFrame(step);
+        else done(seen);
+      };
+      step();
+    });
+  });
+  const paths = await walk.$$eval('aside nav a', (links) => links.map((a) => a.getAttribute('href')));
+  const here = new URL(walk.url()).pathname;
+  const far = (ys) => ys.length > 1 && Math.max(...ys) - Math.min(...ys) > PIXEL;
+  const problems = [];
+  for (const path of [...paths.filter((x) => x !== here), here]) {
+    const steps = walk.evaluate((x) => window.__watch(x), path);
+    await walk.locator(`aside nav a[href="${path}"]`).first().click();
+    const seen = await steps;
+    const lists = seen.map((x) => x.list).filter((y) => y !== null);
+    const parts = [0, 1].map((at) => seen.flatMap((x) => (x.parts && seen.every((y) => y.parts?.length === x.parts.length) && x.parts.length > at ? [x.parts[at]] : [])));
+    problems.push(expect(seen.length, `${path}: never opened`), expect(seen.every((x) => x.parts), `${path}: empty for a moment`), expect(!far(lists), `${path}: the list jumps ${lists.join(' ')}`), expect(!parts.some(far), `${path}: the page jumps ${parts.find(far)?.join(' ')}`));
+  }
+  await walk.context().close();
+  return [expect(paths.length > 1, 'no pages in the menu'), ...problems];
+});
+await check('a press during a page change counts', async () => {
+  const quick = await open(listPath);
+  const paths = await quick.$$eval('aside nav a', (links) => links.map((a) => a.getAttribute('href')));
+  const [one, two] = paths.filter((x) => x !== new URL(quick.url()).pathname);
+  if (!two) return [];
+  const middle = async (path) => {
+    const box = await quick.locator(`aside nav a[href="${path}"]`).first().boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const [first, second] = [await middle(one), await middle(two)];
+  const lost = [];
+  for (const wait of [0, 20, 60, 120, 200]) {
+    await quick.mouse.click(...first);
+    await quick.waitForTimeout(wait);
+    await quick.mouse.click(...second);
+    await quick.waitForTimeout(700);
+    if (new URL(quick.url()).pathname !== two) lost.push(wait);
+    await quick.locator(`aside nav a[href="${paths.find((x) => x !== one && x !== two) ?? one}"]`).first().click();
+    await quick.waitForTimeout(700);
+  }
+  await quick.context().close();
+  return [expect(!lost.length, `lost ${lost.join(', ')} ms after the first press`)];
+});
 await check('motion off', async () => {
   await page.evaluate(() => { document.documentElement.dataset.dMotion = 'off'; });
   await runs(page);

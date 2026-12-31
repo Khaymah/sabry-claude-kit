@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SHELF = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'modules');
-const ORDER = ['requests', 'calendar', 'insights', 'org', 'access', 'data-io', 'rules', 'trash', 'live', 'help'];
+const ORDER = ['requests', 'calendar', 'insights', 'org', 'access', 'data-io', 'documents', 'rules', 'trash', 'live', 'help'];
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const save = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 const fail = (text) => {

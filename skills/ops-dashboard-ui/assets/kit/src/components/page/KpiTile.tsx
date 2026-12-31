@@ -22,11 +22,11 @@ export function KpiTile({ label, value, change, hint, tone, to, loading = false 
       <span className="text-xs text-muted-foreground max-md:line-clamp-2 max-md:leading-4 md:truncate">{label}</span>
       <span className="contents max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-baseline max-md:justify-between max-md:gap-x-1.5">
       <span className={cn('text-[20px] max-md:shrink-0 max-md:whitespace-nowrap max-md:text-[17px] font-semibold leading-tight tracking-[-0.3px] tabular-nums', tone ? VALUE_TONE[tone] : 'text-strong')}>
-        {loading ? <span className="flex h-[25px] items-center"><Skeleton className="h-4 w-14" /></span> : value}
+        {loading ? <span className="flex h-[1.25em] items-center"><Skeleton className="h-4 w-14" /></span> : value}
       </span>
       {change !== undefined || hint !== undefined ? (
         <span className="flex min-h-4 min-w-0 items-center gap-1 text-[11px]">
-          {change ? <span className={cn('font-medium', changeTone)}>{loading ? '' : change.text}</span> : null}
+          {change ? <span className={cn('font-medium', changeTone, loading && 'invisible')}>{change.text}</span> : null}
           {hint ? <span className="text-muted-foreground max-md:line-clamp-2 md:truncate">{hint}</span> : null}
         </span>
       ) : null}
