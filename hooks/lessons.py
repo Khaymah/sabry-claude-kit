@@ -649,8 +649,9 @@ def record_request(preference=False):
             "when the lesson is about how the owner works in general rather than this repository's code, "
             "and leave it out when unsure. Every lesson also goes to the owner's memory server when one is set "
             "up, so never put customer code or data in it. Never put a secret, a client name or "
-            f"personal data in a lesson. Skip this when the message is not a {'standing preference' if preference else 'correction'}, "
-            "or when an equivalent lesson already exists.")
+            f"personal data in a lesson. Skip this when the message is not a {'standing preference' if preference else 'correction'}. "
+            "An equivalent lesson already exists: run the command with that lesson's exact words after --right, which counts the "
+            "repeat and adds nothing.")
 
 
 def emit(event, text):
@@ -746,6 +747,8 @@ def hook_match(payload):
     fresh = take_unseen(session_key(payload), hits[:MAX_SHOWN])
     if fresh:
         emit("PreToolUse", "\n\n".join(blocks(fresh, OWNER_MATCH)))
+        for lesson in fresh:
+            learned("LessonHit", lesson, root, payload)
 
 
 def scope_of(lesson):
@@ -1003,6 +1006,7 @@ def server_text(items, root, repo, keep=True, overrides=None):
     fresh = unknown(from_server(items, repo, changes), all_lessons(root, changes, repo))
     if keep:
         write_private_json(server_cache(root), [l for l in fresh if not is_general(l)])
+        write_private_json(server_cache(root) + ".general", [l for l in fresh if is_general(l)])
     general = [l for l in fresh if is_general(l)]
     shown = [l for l in general if l["trusted"]][:MAX_SHOWN] + [l for l in general if not l["trusted"]][:MAX_SHOWN]
     parts = blocks(shown, OWNER_INTRO)
@@ -1036,6 +1040,24 @@ def push_shared(lesson, root):
         return ""
 
 
+def held_already(lesson, root):
+    """The confirmed lesson with the same words and scope that is in force here, from this machine or the server."""
+    local = current_lessons(root)
+    server = [l for l in map(as_lesson, read_json(server_cache(root) + ".general", [])) if l] + cached_server(root)
+    return next((l for l in local + unknown(server, local) if l.get("trusted") and same_lesson(l, lesson)), None)
+
+
+def learned(kind, lesson, root, payload=None):
+    """Counts one event on the lesson's id on the server. A repeat or a correction counts once a day."""
+    try:
+        shared = shared_memory()
+        named = lesson.get("client") or (server_item(lesson, shared.repo_name(root)) or {}).get("ClientId")
+        if named:
+            sibling("kit_learn", "kit_learn.py").record(kind, "", payload, root, named, None if payload else today())
+    except Exception:
+        pass
+
+
 def cmd_add(args):
     root = kit_config.project_root(args.cwd) if kit_config else (args.cwd or os.getcwd())
     lesson = {"date": today()}
@@ -1060,7 +1082,13 @@ def cmd_add(args):
     lesson["id"] = lesson_id(lesson)
     lesson["trusted"] = True
     lesson["scope"] = "project" if root and not args.owner_wide else "owner"
-    notes = []
+    again = held_already(lesson, root)
+    if again:
+        learned("LessonRepeat", again, root)
+        if again["scope"] == "server":
+            print("lessons: the owner's lesson is already kept on the memory server · counted as a repeat")
+            return 0
+    notes = ["counted as a repeat"] if again else []
     if root and not args.owner_wide:
         path = project_file(root)
         if not safe_project_path(path, root):
@@ -1086,6 +1114,8 @@ def cmd_add(args):
             shared = push_shared(lesson, root)
             notes.append(shared or "to carry it to other machines and cloud sessions: kit_profile.py bundle, "
                                    "then re-upload the zip")
+    if added and not again and args.kind != "preference":
+        learned("Correction", lesson, root)
     print("lessons: " + " · ".join(notes))
     return 0
 

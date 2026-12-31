@@ -34,6 +34,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 
 CODE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".kt",
             ".cs", ".php", ".rb", ".swift", ".vue", ".svelte", ".dart", ".scala", ".sql")
@@ -194,6 +198,8 @@ def main():
            + "Before calling it done, run the checks that cover these files. If one cannot run, say plainly which "
              "and why (reply in the owner's language).")
     print(json.dumps({"decision": "block", "reason": msg}, ensure_ascii=False))
+    if kit_learn:
+        kit_learn.record("CheckSkipped", "verify-reminder", payload, root)
     return 0
 
 

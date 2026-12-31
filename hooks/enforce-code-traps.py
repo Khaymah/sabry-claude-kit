@@ -50,6 +50,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 
 CODE_EXT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 SKIP_PATH = re.compile(
@@ -424,6 +428,8 @@ def main():
                 + "\n".join(lines) + "\nFix it and write the edit again, or mark a deliberate case as each message says. "
                 "Catalogue: Playbooks/quality/TRAPS.md."),
         }}))
+        if kit_learn:
+            kit_learn.record("HookDenied", "code-traps", payload)
     return 0
 
 

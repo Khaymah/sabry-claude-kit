@@ -36,6 +36,15 @@ except Exception:
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEFORE_TRACKING = "0.2.0"
 WHATS_NEW = {
+    "0.16.0": {
+        "summary": [
+            "the kit counts what it refuses and what is repeated, on your memory server: rule names and numbers only, never code, commands or your words",
+            "each session starts with a `Kit:` line: lessons, corrections, repeated mistakes, and when the kit was last maintained",
+            "the weekly maintenance starts from those counts and opens a pull request with its evidence; you merge",
+            "the server knows the last maintenance, so a session on a new Claude account starts it again when it is overdue",
+        ],
+        "switches": ["learn_events", "weekly_maintenance"],
+    },
     "0.11.0": {
         "summary": [
             "`python3 hooks/relay.py list` shows what each saved session holds: its name, the files it changed, what went, what waits and what was kept out and why",

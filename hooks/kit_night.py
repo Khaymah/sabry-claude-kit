@@ -72,6 +72,7 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+import kit_learn
 import kit_plans
 
 HOOKS = os.path.dirname(os.path.abspath(__file__))
@@ -742,9 +743,10 @@ def tool_problem(name, inp):
     return ""
 
 
-def deny(reason):
+def deny(reason, rule, payload, root):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
+    kit_learn.record("HookDenied", rule, payload, root)
 
 
 def hook_guard(payload, root):
@@ -759,7 +761,7 @@ def hook_guard(payload, root):
         deny(f"[night] The owner is asleep and the order `{where}` is running, so a question reaches no one. Park "
              "the task: change its box to `[~]` and add `— parked: <the question, with your recommendation>`, then "
              "take the next task. If the owner has typed a message since the night started, the night is over: "
-             f"`{CMD} report`, `{CMD} close`, then ask.")
+             f"`{CMD} report`, `{CMD} close`, then ask.", "night-question", payload, root)
         return
     cwd = str(payload.get("cwd") or root)
     problem = (command_problem(str(inp.get("command") or ""), order, cwd if os.path.isdir(cwd) else root)
@@ -768,7 +770,8 @@ def hook_guard(payload, root):
         deny(f"[night] Refused while the order `{where}` is running: {problem}. Night work is committed and pushed "
              f"on `{BRANCHES}…` branches and opened as draft pull requests; nothing is merged, released or "
              "deployed. A branch switch counts only when the next step is chained to it with `&&`, or runs as a "
-             "command of its own. What needs more waits for the owner: park the task with the reason.")
+             "command of its own. What needs more waits for the owner: park the task with the reason.",
+             "night-guard", payload, root)
 
 
 def hook_stop(payload, root):

@@ -49,6 +49,8 @@ DEFAULTS = {
     "night_run": True,
     "attribution_guard": True,
     "turn_anchor": True,
+    "learn_events": True,
+    "weekly_maintenance": True,
 }
 
 STORAGE_DIR = ".agents"

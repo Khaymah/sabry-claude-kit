@@ -30,6 +30,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 
 MAX_LINES = 600
 MAX_PAGE_CONTENT = 300
@@ -50,6 +54,9 @@ PASCAL_DIR = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 ROUTE_SEGMENT = re.compile(r"^(\([a-z0-9-]+\)|\[{1,2}(\.\.\.)?[A-Za-z0-9_-]+\]{1,2}|@[a-z0-9-]+|_?[a-z0-9][a-z0-9-]*)$")
 
 
+PAYLOAD = {}
+
+
 def deny(reason):
     print(json.dumps({
         "hookSpecificOutput": {
@@ -58,6 +65,8 @@ def deny(reason):
             "permissionDecisionReason": reason,
         }
     }))
+    if kit_learn:
+        kit_learn.record("HookDenied", "nextjs-structure", PAYLOAD)
     sys.exit(0)
 
 
@@ -201,6 +210,7 @@ def main():
     except ValueError:
         return
 
+    PAYLOAD.update(data if isinstance(data, dict) else {})
     if kit_config and not kit_config.gate("nextjs_structure", data):
         return
     tool = data.get("tool_name", "")

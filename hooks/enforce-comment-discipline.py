@@ -37,6 +37,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 
 CODE_EXT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 
@@ -202,7 +206,7 @@ def _is_code_file(path):
     return isinstance(path, str) and path.lower().endswith(CODE_EXT)
 
 
-def deny(reason):
+def deny(reason, payload):
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -210,6 +214,8 @@ def deny(reason):
             "permissionDecisionReason": reason,
         },
     }))
+    if kit_learn:
+        kit_learn.record("HookDenied", "comment-discipline", payload)
     return 0
 
 
@@ -262,7 +268,8 @@ def main():
                 "`IMPORTANT:` marking something genuinely exceptional, and a deliberate "
                 "shortcut written as `// shortcut: <the limit>, <when to upgrade>`.\n"
                 "Fix: delete the comment, or rewrite it as `// IMPORTANT: <reason>` or "
-                "`// shortcut: <limit>, <when to upgrade>` and re-run."
+                "`// shortcut: <limit>, <when to upgrade>` and re-run.",
+                payload
             )
     return 0
 

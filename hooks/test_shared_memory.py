@@ -113,7 +113,7 @@ class FakeServer:
                         if owner.overrides is not None:
                             bundle["LessonOverrides"] = owner.overrides
                         bundle.update(Version=2, Applied={"Repo": bool(repo), "Stack": 0}, Profile=seen,
-                                      KitLessons=mine, OmittedKitLessons=0, Learning={})
+                                      KitLessons=mine, OmittedKitLessons=0, Learning=owner.learning)
                     self.reply(200, bundle)
 
             def do_PUT(self):
@@ -241,6 +241,7 @@ class FakeServer:
         self.leak = False
         self.put_fails = False
         self.board = []
+        self.learning = {}
         self.requests = []
         self.queries = []
 
@@ -1031,10 +1032,10 @@ class KitHubTest(SharedMemoryTest):
         self.point_at(closed_port_url())
         out = self.lesson("add", "--when", "naming a branch", "--right", "keep branch names short", "--global")
         self.assertIn("queued for the memory server", out)
-        self.assertEqual(self.py("print(sm.kit_queued())"), "1")
+        self.assertEqual(self.py("print(sm.kit_queued())"), "2", "the lesson and its correction event")
         self.point_at(self.url)
         self.stop_hook()
-        self.assertEqual(len(self.fake.kit["lessons"]), 1)
+        self.assertEqual((len(self.fake.kit["lessons"]), len(self.fake.kit["events"])), (1, 1))
 
     def test_a_projects_lesson_goes_up_under_its_repository(self):
         self.assertEqual(self.setup_server().returncode, 0)
