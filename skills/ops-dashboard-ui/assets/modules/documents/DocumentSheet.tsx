@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { ago } from '@/lib/formatDate';
 import { lineDiff } from '@/lib/lineDiff';
 import { useNow } from '@/lib/useNow';
+import { visibleProse } from '@/lib/visible';
 import { MarkdownReader } from './MarkdownReader';
 import { latest, useDocuments, type MarkdownDocument } from './store';
 
@@ -27,7 +28,7 @@ export default function DocumentSheet({ sheet }: { sheet: OpenSheet }) {
       tabs={<PageTabs<Tab> label={document.name} active={tab} onSelect={setTab} tabs={[{ id: 'read', label: t('documents.read') }, { id: 'versions', label: t('documents.versions') }]} />}
       footer={<Button type="button" aria-haspopup="dialog" onClick={() => openSheet('documentForm', document.id, t('documents.edit'))}>{t('common.edit')}</Button>}
     >
-      <div key={tab} className="tab-enter">{tab === 'read' ? <MarkdownReader content={latest(document).text} /> : <Versions document={document} />}</div>
+      <div key={tab} className="tab-enter">{tab === 'read' ? <MarkdownReader content={latest(document).text} reveal={visibleProse} /> : <Versions document={document} />}</div>
     </LayerSheet>
   );
 }
@@ -51,7 +52,7 @@ function Versions({ document }: { document: MarkdownDocument }) {
           </li>
         ))}
       </ul>
-      {older && newer ? <DiffView lines={lines} label={t('documents.difference', { older: older.version, newer: newer.version })} /> : older ? <MarkdownReader content={older.text} /> : null}
+      {older && newer ? <DiffView lines={lines} label={t('documents.difference', { older: older.version, newer: newer.version })} /> : older ? <MarkdownReader content={older.text} reveal={visibleProse} /> : null}
     </div>
   );
 }

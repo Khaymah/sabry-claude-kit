@@ -173,6 +173,7 @@ await check('pages hold still', async () => {
     });
   });
   const paths = await walk.$$eval('aside nav a', (links) => links.map((a) => a.getAttribute('href')));
+  if (paths.length < 2) return [expect(paths.length, 'no pages in the menu; signed out? pass --storage')];
   const here = new URL(walk.url()).pathname;
   const far = (ys) => ys.length > 1 && Math.max(...ys) - Math.min(...ys) > PIXEL;
   const problems = [];
@@ -181,11 +182,11 @@ await check('pages hold still', async () => {
     await walk.locator(`aside nav a[href="${path}"]`).first().click();
     const seen = await steps;
     const lists = seen.map((x) => x.list).filter((y) => y !== null);
-    const parts = [0, 1].map((at) => seen.flatMap((x) => (x.parts && seen.every((y) => y.parts?.length === x.parts.length) && x.parts.length > at ? [x.parts[at]] : [])));
+    const parts = [0, 1].map((at) => seen.flatMap((x) => (x.parts?.length > at ? [x.parts[at]] : [])));
     problems.push(expect(seen.length, `${path}: never opened`), expect(seen.every((x) => x.parts), `${path}: empty for a moment`), expect(!far(lists), `${path}: the list jumps ${lists.join(' ')}`), expect(!parts.some(far), `${path}: the page jumps ${parts.find(far)?.join(' ')}`));
   }
   await walk.context().close();
-  return [expect(paths.length > 1, 'no pages in the menu'), ...problems];
+  return problems;
 });
 await check('a press during a page change counts', async () => {
   const quick = await open(listPath);

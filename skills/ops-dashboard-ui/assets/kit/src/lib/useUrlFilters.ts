@@ -1,13 +1,15 @@
 import { useCallback } from 'react';
 import { useHref, useLocation, useSearchParams } from 'react-router-dom';
 
+const bare = (path: string) => path.replace(/\/+$/, '');
+
 export function useUrlFilters() {
   const [params, setParams] = useSearchParams();
   const drawn = useHref(useLocation().pathname);
   const get = useCallback((key: string) => params.get(key) ?? '', [params]);
   const patch = useCallback(
     (changes: Record<string, string | null | undefined>) => {
-      if (window.location.pathname !== drawn) return;
+      if (bare(window.location.pathname) !== bare(drawn)) return;
       setParams(
         () => {
           const next = new URLSearchParams(window.location.search);

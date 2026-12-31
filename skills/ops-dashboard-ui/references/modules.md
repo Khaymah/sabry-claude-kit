@@ -28,7 +28,7 @@ node "<skill>/scripts/add-module.mjs" <project> live          # into a project t
 
 - `src/app/module.ts` is the contract: `pages`, `sheets`, `TopBar`, `Account`, `Overlay`, `Gate`, `SheetFrame`, `datasets`, `targets`. `App.tsx`, `nav.ts` and `SheetHost` read the list and need no edit.
 - Write a new part of the project the same way: copy the nearest module, keep its `index.ts` shape. Import pages with `retryLazy` (never plain `lazy`: the shell asks a page to load ahead) and sheets with `sheetView` (they load while the browser is idle, so the first sheet opens at once).
-- **Never import `@/app/nav` or `@/app/modules` from a file that `index.ts` loads directly.** They read the list while it is being built and the page stays blank. Inside a lazy page or sheet it is fine.
+- **Never import `@/app/nav`, `@/app/modules`, `@/app/pages` or `@/app/pageLoads` from a file that `index.ts` loads directly.** They read the list while it is being built and the page stays blank. Inside a lazy page or sheet it is fine.
 - `app/directory.ts` holds people and who is signed in. `app/access.ts` answers `can('requests.create')` and `sees('requests')`; without the `access` module everything is allowed.
 - A record type that can be locked says so in its sheet: `edits: 'request'`, `views: 'request'`.
 - A list joins import and export by giving a `datasets` or `targets` entry. Copy `modules/requests/dataset.ts`.
