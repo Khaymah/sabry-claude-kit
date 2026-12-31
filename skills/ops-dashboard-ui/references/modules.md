@@ -18,6 +18,7 @@ node "<skill>/scripts/add-module.mjs" <project> live          # into a project t
 | `org` | company chart with card drag, tree on phones, list, moving with undo | `/team` | people and who they report to |
 | `access` | sign-in by code, phone, email or username; invitation; forgotten password; two steps with spare codes; devices; roles and permissions; allowed networks | `/access`, the gate, the Account tab | all of it, see below |
 | `data-io` | quick and advanced export, templates, scheduled reports, import wizard with review, history | `/data` | schedules, history, imports over a few thousand rows |
+| `documents` | Markdown read as a document with its source, a note when a word does not show, versions, comparison of two of them, writing | `/documents` | texts and their versions |
 | `rules` | block editor, versions, who agreed, values that update by themselves | `/rules` | rules and agreements |
 | `trash` | restore or delete for good, 30 days | `/trash` | soft delete |
 | `live` | who is here, what they edit, edit lock, changes that arrive at once | top bar and every sheet | a socket |
@@ -26,8 +27,8 @@ node "<skill>/scripts/add-module.mjs" <project> live          # into a project t
 ## How they plug in
 
 - `src/app/module.ts` is the contract: `pages`, `sheets`, `TopBar`, `Account`, `Overlay`, `Gate`, `SheetFrame`, `datasets`, `targets`. `App.tsx`, `nav.ts` and `SheetHost` read the list and need no edit.
-- Write a new part of the project the same way: copy the nearest module, keep its `index.ts` shape. Import pages with `retryLazy` and sheets with `sheetView` (they load while the browser is idle, so the first sheet opens at once).
-- **Never import `@/app/nav` or `@/app/modules` from a file that `index.ts` loads directly.** They read the list while it is being built and the page stays blank. Inside a lazy page or sheet it is fine.
+- Write a new part of the project the same way: copy the nearest module, keep its `index.ts` shape. Import pages with `retryLazy` (never plain `lazy`: the shell asks a page to load ahead) and sheets with `sheetView` (they load while the browser is idle, so the first sheet opens at once).
+- **Never import `@/app/nav`, `@/app/modules`, `@/app/pages` or `@/app/pageLoads` from a file that `index.ts` loads directly.** They read the list while it is being built and the page stays blank. Inside a lazy page or sheet it is fine.
 - `app/directory.ts` holds people and who is signed in. `app/access.ts` answers `can('requests.create')` and `sees('requests')`; without the `access` module everything is allowed.
 - A record type that can be locked says so in its sheet: `edits: 'request'`, `views: 'request'`.
 - A list joins import and export by giving a `datasets` or `targets` entry. Copy `modules/requests/dataset.ts`.

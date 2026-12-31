@@ -710,21 +710,27 @@ html[data-d-motion='off'] *::after {
 html.cross-fade .page-view {
   view-transition-name: page;
 }
-html.cross-fade aside {
-  view-transition-name: sidebar;
+html.cross-fade:not(.theme-reveal) {
+  view-transition-name: none;
+}
+@media (max-width: 767px) {
+  html.cross-fade:not(.theme-reveal) aside {
+    view-transition-name: sidebar;
+  }
 }
 html.cross-fade [data-sonner-toaster] {
   view-transition-name: toaster;
 }
+::view-transition {
+  pointer-events: none;
+}
 ::view-transition-group(*) {
   animation-duration: 0s;
 }
-::view-transition-old(root),
 ::view-transition-old(sidebar),
 ::view-transition-old(toaster) {
   display: none;
 }
-::view-transition-new(root),
 ::view-transition-new(sidebar),
 ::view-transition-new(toaster) {
   animation: none;
@@ -738,7 +744,7 @@ html.cross-fade [data-sonner-toaster] {
   animation-duration: 280ms;
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
-html.cross-fade.theme-reveal :is(.page-view, aside, [data-sonner-toaster]) {
+html.cross-fade.theme-reveal :is(.page-view, [data-sonner-toaster]) {
   view-transition-name: none;
 }
 html.theme-reveal::view-transition-old(root),

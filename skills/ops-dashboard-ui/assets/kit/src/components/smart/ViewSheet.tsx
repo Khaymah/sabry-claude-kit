@@ -47,7 +47,7 @@ export function ViewSheet({ columns, sortable, groups, view, sort, change, reset
           <div className="flex flex-col gap-1">
             <span className="text-[13px] font-medium text-muted-foreground">{t('smart.sortBy')}</span>
             <div className="flex items-center gap-1.5">
-              <select aria-label={t('smart.sortBy')} className={FIELD_CLASS} value={sort?.id ?? ''} onChange={(e) => change({ sort: e.target.value ? { id: e.target.value, dir: sort?.dir ?? 'ASC' } : null, cleared: !e.target.value })}>
+              <select aria-label={t('smart.sortBy')} className={FIELD_CLASS} value={sort?.id ?? ''} onChange={(e) => change({ sort: e.target.value ? { id: e.target.value, dir: sort?.dir ?? 'ASC' } : null })}>
                 <option value="">{t('smart.defaultSort')}</option>
                 {sortable.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>

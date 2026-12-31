@@ -1,0 +1,24 @@
+{
+  "documents": {
+    "title": "Documents",
+    "name": "Name",
+    "version": "Version",
+    "by": "Changed by",
+    "at": "Last change",
+    "create": "New document",
+    "edit": "Edit document",
+    "read": "Read",
+    "versions": "Versions",
+    "text": "Text",
+    "textHint": "Markdown: # for a heading, - for a list, ** around bold words.",
+    "saved": "Document saved",
+    "deleted": "“{{name}}” is in the trash",
+    "empty": "No documents yet.",
+    "gone": "This document was deleted.",
+    "pick": "Choose two versions to compare them, or one to read it.",
+    "pickOne": "Version {{version}}",
+    "difference": "What changed from version {{older}} to {{newer}}",
+    "image": "Image: {{name}}",
+    "leftOut": "Some of this text does not show here. Open Source to read all of it."
+  }
+}

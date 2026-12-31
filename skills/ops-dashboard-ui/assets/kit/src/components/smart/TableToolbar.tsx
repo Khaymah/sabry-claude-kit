@@ -11,11 +11,12 @@ export interface TableToolbarProps {
   find: ReactNode;
   filters: ReactNode;
   onExport?: () => void;
+  exports: boolean;
   menu: ComponentProps<typeof ColumnsMenu>;
   action?: ReactNode;
 }
 
-export function TableToolbar({ lead, roomy, help, find, filters, onExport, menu, action }: TableToolbarProps) {
+export function TableToolbar({ lead, roomy, help, find, filters, onExport, exports, menu, action }: TableToolbarProps) {
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -25,7 +26,7 @@ export function TableToolbar({ lead, roomy, help, find, filters, onExport, menu,
         {filters}
         <span className="ms-auto max-sm:hidden" aria-hidden />
         {lead ? null : help}
-        {onExport ? <button type="button" aria-label={t('smart.export')} title={t('smart.export')} onClick={onExport} className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-input text-muted-foreground hover:bg-accent hover:text-strong"><Download className="size-4" aria-hidden /></button> : null}
+        {exports ? <button type="button" aria-label={t('smart.export')} title={t('smart.export')} disabled={!onExport} onClick={onExport} className="disabled:opacity-50 flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-input text-muted-foreground hover:bg-accent hover:text-strong"><Download className="size-4" aria-hidden /></button> : null}
         <ColumnsMenu {...menu} />
         {action}
       </div>

@@ -10,6 +10,7 @@ import { useAccess } from '@/app/access';
 import { useBadges } from '@/app/badges';
 import { useMe } from '@/app/directory';
 import { MODULES } from '@/app/modules';
+import { MODULE_PAGES, OverviewPage, RecordsPage } from '@/app/pages';
 import { BRAND, NAV_SECTIONS, ROUTE_SKELETONS, pageIdOf, resolveRouteMeta } from '@/app/nav';
 import { signOut } from '@/app/session';
 import { DashboardLayout, RailFooter, ShellFooter, TopBar, type ShellUser } from '@/components/layout';
@@ -18,11 +19,7 @@ import { GlobalTooltip } from '@/components/shared/GlobalTooltip';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { useTheme } from '@/context/useTheme';
 import { usePhone } from '@/hooks/usePhone';
-import { retryLazy } from '@/lib/retryLazy';
 import { SettingsSheet, usePreferences } from '@/preferences';
-
-const OverviewPage = retryLazy(() => import('@/pages/overview'));
-const RecordsPage = retryLazy(() => import('@/pages/records'));
 
 function ThemedToaster() {
   const { mode } = useTheme();
@@ -32,7 +29,6 @@ function ThemedToaster() {
   return <Toaster theme={mode} dir={dir} position={phone ? 'top-center' : dir === 'rtl' ? 'bottom-right' : 'bottom-left'} richColors style={{ zIndex: 99999 }} />;
 }
 
-const PAGES = MODULES.flatMap((m) => m.pages ?? []);
 const BARS = MODULES.flatMap((m) => (m.TopBar ? [m.TopBar] : []));
 const OVERLAYS = MODULES.flatMap((m) => (m.Overlay ? [m.Overlay] : []));
 const ACCOUNTS = MODULES.flatMap((m) => (m.Account ? [m.Account] : []));
@@ -91,7 +87,7 @@ function Shell() {
       >
         <Route index element={<OverviewPage />} />
         <Route path="records" element={<RecordsPage />} />
-        {PAGES.map(({ id, path, Component }) => <Route key={id} path={path.slice(1)} element={<Component />} />)}
+        {MODULE_PAGES.map(({ id, path, Component }) => <Route key={id} path={path.slice(1)} element={<Component />} />)}
         <Route path="*" element={<OverviewPage />} />
       </Route>
     </Routes>

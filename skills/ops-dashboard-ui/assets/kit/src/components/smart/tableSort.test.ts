@@ -36,9 +36,9 @@ test('a third press on a header clears the sort, a column that starts descending
   assert.deepEqual(nextSort({ id: 'b', dir: 'ASC' }, 'a', 'ASC'), { id: 'a', dir: 'ASC' });
 });
 
-test('a cleared sort stays cleared in the saved view', () => {
+test('a saved view never brings back a sort: every visit starts in the table\'s own order', () => {
   const base = { order: [], hidden: [], sort: { id: 'a', dir: 'DESC' as const }, group: 'none', limit: 25, pins: {}, folds: {}, totals: true };
-  assert.equal(keepView({ sort: null, cleared: true }, base, [25]).sort, null);
-  assert.deepEqual(keepView({ sort: null }, base, [25]).sort, base.sort);
+  assert.deepEqual(keepView({ sort: null, cleared: true } as object, base, [25]).sort, base.sort);
+  assert.deepEqual(keepView({ sort: { id: 'b', dir: 'ASC' } }, base, [25]).sort, base.sort);
   assert.deepEqual(keepView({}, base, [25]).sort, base.sort);
 });

@@ -4,7 +4,7 @@
 
 1. `tsc`, lint, tests, build.
 2. `audit-ui.mjs`: opens every nav link, tab, first row, `aria-haspopup="dialog"` control and nested sheet, on each width, language and mode. Give a button that opens a sheet or a confirm dialog `aria-haspopup="dialog"` so the audit finds it.
-3. `motion.mjs`.
+3. `motion.mjs`. It also walks every page of the menu: `pages hold still` fails when a list or a block moves by more than a pixel between the placeholder and the data, `a press during a page change counts` when a press is lost. Run it on a build (`vite build`, `vite preview`): the dev server loads code differently.
    Both scripts take the address the app opens on. Under a basename that is `http://localhost:5173/admin/`; `--list`, `--routes` and `--offline` take paths with the basename or without it.
 4. Your own eyes on the pictures (`--shots`).
 
@@ -28,7 +28,7 @@
 
 - Add, edit and delete one item on every page that shows items. Then undo or restore it if the page promises that.
 - Search, then change page, then change a filter: the page number goes back to 1 and the selection clears.
-- Reload: column order, sort, density and mode are still there.
+- Reload: column order, density and mode are still there, and the list is back to newest first.
 - Back and forward buttons, also with a half-filled form: Back asks first, “stay” keeps every word, “leave” goes back once.
 - A confirm dialog opened from inside a sheet is above it.
 - Delete half of a selection with the server failing on some: the failed ones stay selected.

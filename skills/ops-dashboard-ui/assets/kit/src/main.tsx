@@ -8,9 +8,11 @@ import App from './App';
 import { watchConnection } from './app/connection';
 import { me } from './app/directory';
 import { probeServer, startDemoConnection } from './app/mockServer';
+import { loadAhead, preparePage } from './app/pageLoads';
 import { SmoothRouter } from './components/layout';
 import { RouteErrorBoundary } from './components/shared/RouteErrorBoundary';
 import { canCrossFade } from './lib/motion';
+import { patiently } from './lib/patiently';
 import { loadPreferences } from './preferences';
 
 document.documentElement.classList.toggle('cross-fade', canCrossFade);
@@ -23,14 +25,19 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, ref
 watchConnection(probeServer, () => void queryClient.invalidateQueries());
 startDemoConnection();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <SmoothRouter basename={basename}>
-        <RouteErrorBoundary>
-          <App />
-        </RouteErrorBoundary>
-      </SmoothRouter>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById('root')!);
+const first = preparePage(location.pathname);
+void (first ? patiently(first) : Promise.resolve()).then(() => {
+  root.render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <SmoothRouter basename={basename} prepare={preparePage}>
+          <RouteErrorBoundary>
+            <App />
+          </RouteErrorBoundary>
+        </SmoothRouter>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  loadAhead();
+});

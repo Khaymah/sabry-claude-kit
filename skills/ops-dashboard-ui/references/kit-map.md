@@ -10,8 +10,9 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `Sidebar` props | `brand { monogram, logo?, titleKey, subtitleKey? }`, `sections`, `badges? { [itemId]: number }`, `badgesLoading?`, `ready?`, `foldable?` (groups collapse), `footer?`, `railFooter?(expand)`. Filter `sections` by permission first. `NavItemDef.match` keeps an item active on child routes. |
 | `ShellFooter`, `RailFooter` | User card, settings and log out under the menu, and their icon version. |
 | `TopBar({ user, onUser, onRefresh?, children? })` | Desktop bar content. Extra icons (bell, help) go in `children` with the `TOP_ICON` class. |
-| `SmoothRouter({ basename? })` | `BrowserRouter` with the page crossfade. `main.tsx` passes Vite's `base`, so an app under `/admin/` needs only `base: '/admin/'` in `vite.config.ts`. It asks `lib/popGuard.ts` before it follows Back or Forward. |
+| `SmoothRouter({ basename?, prepare? })` | `BrowserRouter` with the page crossfade. `prepare(pathname)` returns the promise of the page's code, or `null` when it is there: the old page stays until the new one is ready, 600ms at most, and the last press wins. `main.tsx` passes Vite's `base`, so an app under `/admin/` needs only `base: '/admin/'` in `vite.config.ts`. It asks `lib/popGuard.ts` before it follows Back or Forward. |
 | `src/app/nav.ts` | Nav, route meta and route skeletons. |
+| `src/app/pages.ts`, `pageLoads.ts` | Every page with its code; `preparePage(pathname)` for `SmoothRouter`, `loadAhead()` brings the other pages while the browser is idle (not when it asks to save data). A page of your own goes into `pages.ts`, or it opens with a blank step. |
 
 | `TopPanel({ label, trigger, children(close) })` | A button in the top bar that opens a small panel (bell, who is here). |
 
@@ -38,7 +39,7 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 
 ## Smart table — `components/smart`
 
-`SmartTable<T>` is every list. It draws a table on desktop and cards on a phone, and remembers order, hidden columns, sort, grouping and page size per user under `id`. A header press sorts ascending, then descending, then clears the sort; the column of a `sort` prop that is `DESC` starts descending. On a table with a `sort` prop the third press gives the order the rows came in, as the phone’s “Default order” does; grouping and ungrouping give back the `sort` prop.
+`SmartTable<T>` is every list. It draws a table on desktop and cards on a phone, and remembers order, hidden columns, grouping and page size per user under `id`. `sort` is the order the list opens with, every time: the newest edit or activity on top (`sort={{ id: 'at', dir: 'DESC' }}`). A header press sorts ascending, then descending, then goes back to `sort`; the column of a `sort` that is `DESC` starts descending. A sort chosen by hand lasts until the page is left and is not saved, so a list never opens in an order that was picked weeks ago. Without `sort` the rows keep the order they came in.
 
 | Prop | Use |
 |---|---|
@@ -122,7 +123,8 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 | `Pagination({ page, limit, rowCount, totalCount?, isFetching, isFetched, onPrev, onNext, onPage?, onPageSizeChange?, pageSizeOptions?, hasPagination?, hasPreviousPage?, hasNextPage? })` | Under every server list. |
 | `ConnectionBar({ down, checking, onRetry })`, `ConnectionState({ …same })` | Lost connection, over data or filling the page. Drawn by `ConnectionFrame`; do not place them in pages. |
 | `ConfirmActionModal({ open, title, description?, confirmText?, destructive?, isPending?, onConfirm, onClose, children? })` | Destructive or irreversible actions, single or bulk. `onClose` may be a new function on every render: focus is taken once, when it opens, so a field in `children` keeps it. |
-| `DiffBlock({ lines, label, git?, wrap? })` | A diff, one string per line, always left to right, with hidden characters shown. `git` for a git patch (headers and hunks get their own tone); `wrap` instead of sideways scrolling. Cap the lines you pass: every line is an element. |
+| `DiffBlock({ lines, label, git?, wrap? })` | A diff, one string per line, always left to right, with hidden characters shown. `git` for a git patch (headers and hunks get their own tone); `wrap` instead of sideways scrolling. Cap the lines you pass: every line is an element. For code only; for text a person wrote use `DiffView`. |
+| `DiffView({ lines, label })` | Two versions of a text, compared as a document: headings, lists, table cells, bold and code; an edited line shows once with the removed words struck and the new ones marked; Arabic from the right, lines wrap; “Source” shows the lines as written. `lines` come from `lineDiff(before, after)` (`lib/lineDiff.ts`) or from a server in the same shape. Nothing of a line is dropped, so it is safe where a change is approved. |
 | `CodeBlock({ text, label, copied?, onCopied? })` | A command or a key to copy, with its button. `copied` replaces the toast text. It shows the text as it is: run untrusted text through `visibleCode` first. |
 | `PageTabs`, `Badge`, `ErrorAlert({ error, requestId? })`, `getErrorMessage(err, fallback?)`, `RequestIdBadge`, `RouteErrorBoundary`, `GlobalTooltip` (mount once), `ThemeToggle`, `LanguageSwitcher`, `PasswordInput`, `SelectCheckbox`, `EdgeArrows` | See `components.md`. |
 
@@ -149,9 +151,10 @@ Everything in `assets/kit/src`. Import through the folder barrels (`@/components
 - `usePhone`, `useFocusRescue` (layout), `useEdgeScroll` (scrollable tabs).
 - `useUnsavedChangesGuard(dirty, onBack, onDiscard?) → { leaveRequested, leave, confirmLeave, cancelLeave }` for editors: call `leave()` from Cancel and from the sheet's `onClose`, and give the other three to a `ConfirmActionModal`. It stops links (inside the app or out of it), closing the tab, and the browser's Back and Forward. `dirty` must turn false once the draft is dropped. Back and Forward need `SmoothRouter`. With two unsaved forms open at once, Back asks for each of them, the newest first; a link asks once and leaves both. `onDiscard` runs when the person agrees to leave by a link, Back or `leaveFirst` (close the sheet, drop the draft). `leaveFirst(run)` is for code that moves the person without a link (a command palette, signing out): it asks first when a form is unsaved, else runs at once. `run` navigates or opens something; it must not call `history.go`, which would be asked about again.
 - Motion: `motionOff`, `crossFade`, `useCountUp` (`lib/motion.ts`), `useListSlide`, `useColumnSlide` (`lib/flip.ts`), `revealTheme`, `originOf` (`lib/themeReveal.ts`). See `motion.md`.
+- Text: `lineDiff(before, after)`, `readableDiff(lines)`, `directionOf(text)` (right to left from 30% Arabic letters, so a line that starts with an English word still reads from the right).
 - Files: `downloadTable(title, head, rows, format?)`, `saveBlob(blob, fileName)`, `toXlsx`, `toCsv` (cells that look like formulas are neutralised).
 - Data: `createStore(initial, { name, local }?)` (`lib/store.ts`; a named store is what `live` shares), `newId`, `submit(fn)`, `useNow(step)`, `parseNumber`, `cleanPhone`, `ago`, `formatTime`, `formatNumber`.
-- `retryLazy(() => import(…))` (`lib/retryLazy.ts`) instead of `lazy`; `RouteErrorBoundary area="part"` around it for a part of a page.
+- `retryLazy(() => import(…))` (`lib/retryLazy.ts`) instead of `lazy`; it also gives `.load()` and `.ready()`, which a page needs (`ModulePage.Component`); `RouteErrorBoundary area="part"` around it for a part of a page.
 - `getSaveError(err)`: the toast of a failed save.
 - `classify(status | null, online) → 'ok' | 'signedOut' | 'offline' | 'unreachable' | 'error'` (`lib/outcome.ts`).
 - `copyText(text, done?, onDone?)` (`lib/copy.ts`): copies and toasts, also when the browser refuses.

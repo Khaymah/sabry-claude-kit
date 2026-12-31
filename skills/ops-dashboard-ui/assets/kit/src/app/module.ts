@@ -1,13 +1,14 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { NavItemDef } from '@/components/layout';
 import type { PageSkeletonProps } from '@/components/skeleton';
+import type { LoadedPage } from '@/lib/retryLazy';
 import type { DataSet, ImportTarget } from './datasets';
 import type { OpenSheet } from './sheets';
 
 export interface ModulePage extends NavItemDef {
   section: string;
   sectionLabelKey: string;
-  Component: ComponentType;
+  Component: LoadedPage<object>;
   skeleton?: PageSkeletonProps;
 }
 

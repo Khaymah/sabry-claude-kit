@@ -589,5 +589,24 @@
     },
     "retry": "حاول الآن",
     "checking": "جارٍ التحقق…"
+  },
+  "diff": {
+    "unchanged_zero": "لا أسطر بلا تغيير",
+    "unchanged_one": "سطر واحد بلا تغيير",
+    "unchanged_two": "سطران بلا تغيير",
+    "unchanged_few": "{{formatted}} أسطر بلا تغيير",
+    "unchanged_many": "{{formatted}} سطرًا بلا تغيير",
+    "unchanged_other": "{{formatted}} سطر بلا تغيير",
+    "row": {
+      "add": "أُضيف:",
+      "del": "حُذف:",
+      "edit": "عُدّل:"
+    },
+    "whole": "التغييرات في هذا السطر كثيرة، فلم تُميَّز كلمة بكلمة. قارنه كاملًا.",
+    "view": {
+      "label": "طريقة العرض",
+      "rendered": "منسّق",
+      "raw": "النص الأصلي"
+    }
   }
 }
