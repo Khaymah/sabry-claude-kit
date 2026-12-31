@@ -204,6 +204,12 @@ class KitLearnTest(unittest.TestCase):
         self.commit("رسالة")
         self.events()
         self.assertEqual([e.get("Project") for e in self.fake.kit["events"].values()], [None])
+        for url in ("git@github-work:Owner/Shop.git", "ssh://git@host/Owner/Shop.git", "https://someone@github.com/Owner/Shop.git"):
+            self.fake.kit["events"].clear()
+            subprocess.run(["git", "remote", "set-url", "origin", url], cwd=self.root, check=True, env=self.env)
+            self.commit("رسالة", session_id=url)
+            self.events()
+            self.assertEqual([e.get("Project") for e in self.fake.kit["events"].values()], ["owner/shop"], url)
 
     def test_the_hooks_work_without_the_module(self):
         with tempfile.TemporaryDirectory() as copy:

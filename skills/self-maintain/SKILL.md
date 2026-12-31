@@ -67,7 +67,7 @@ Every proposal carries its evidence: the lesson or rule, how many times, in how 
 
 ### Weekly routine
 
-A session follows this when its first line says that the maintenance is overdue. It is the owner's standing order: the maintenance runs on whichever account they work from. Do it once per session, never inside a maintenance run or a night order.
+A session follows this when its first line says that the maintenance is overdue. It is the owner's standing order: the maintenance runs on whichever account they work from. Do it once per session, never inside a maintenance run or a night order. **It is not a run itself:** it only makes sure that one starts in a session of its own, so it never calls `maintenance_mark` and does none of the steps above.
 
 1. `learning_review` and `maintenance_mark` of the Shared Memory connector must both be there: without them a run could not say that it ran, and every session would start another. One is missing or answers `forbidden` → tell the owner in one line that the connector needs write access or a reconnect, and stop.
 2. `learning_review`: `Maintenance` started less than 24 hours ago with no later end, or ended less than 10 days ago → another session has it. Stop, say nothing.

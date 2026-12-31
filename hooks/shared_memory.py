@@ -332,8 +332,8 @@ def repo_name(root):
         repo = relay.normalize_repo(url)
     except Exception:
         return None
-    parts = (repo or "").split("/")
-    return "/".join(parts[-2:]).lower() if len(parts) > 2 and "." in parts[0] else None
+    hosted = re.match(r"^([\w.-]+@[\w.-]+:|\w+://)", url.strip()) and not url.strip().startswith("file:")
+    return "/".join(repo.split("/")[-2:]).lower() if repo and hosted else None
 
 
 def fetch(url, token, seconds=FETCH_SECONDS, repo=None):
