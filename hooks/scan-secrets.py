@@ -279,6 +279,11 @@ def claude_hook(payload):
         "permissionDecision": "deny",
         "permissionDecisionReason": reason,
     }}))
+    try:
+        import kit_learn
+        kit_learn.record("HookDenied", "scan-secrets", payload, root)
+    except Exception:
+        pass
     return 0
 
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0 — 2026-12-31
+
+**The kit improves itself, and you decide.**
+
+- **It counts its own mistakes.** Each hook that refuses something, a turn that ends with no check run, a correction from you, a lesson that is shown or repeated: one small event on your memory server, once per rule and session. An event is the rule's name, the repository's name and the time. Never code, a command, a file name or your words. Off with `learn_events`.
+- **A `Kit:` line in the greeting**: how many lessons are in force, corrections and repeated mistakes this week, and when the kit was last maintained. It replaces the weekly note, which went on saying that the maintenance runs after its routine had stopped.
+- **`lessons.py add` knows a repeat.** The same words as a lesson that is already in force count as a repeat and add nothing, also when only the server holds the lesson.
+- **self-maintain starts from what was repeated** (`learning_review` of the memory server) instead of an empty file: a lesson that did not hold becomes a clearer rule or a hook, a rule that refuses too often is checked. Everything goes into one pull request with its evidence. Nothing merges by itself.
+- **The weekly run survives a change of account.** The server keeps when it last ran. Past ten days a cloud session creates the routine on the account it is on and starts it, and a session on a machine offers "طوّر الكيت". Two accounts cannot run it at the same time. Off with `weekly_maintenance`.
+- Needs the memory server of the same day (`learning_review`, `maintenance_mark`). With an older one the counts are kept and nothing asks for a maintenance.
+
 ## 0.15.2 — 2026-12-30
 
 - **kit-project: the list of all projects works in cloud sessions from the server.** Where `kit_project.py board` cannot read the board, the skill asks the Shared Memory connector (`project_board`, and `project_read` for one project or one night), and also shows the night tasks that wait for the owner. It needs the connector tools of the memory server from the same day, and a connection with write or review access.

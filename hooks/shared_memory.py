@@ -332,7 +332,8 @@ def repo_name(root):
         repo = relay.normalize_repo(url)
     except Exception:
         return None
-    return "/".join(repo.split("/")[-2:]).lower() if repo else None
+    hosted = re.match(r"^([\w.-]+@[\w.-]+:|\w+://)", url.strip()) and not url.strip().startswith("file:")
+    return "/".join(repo.split("/")[-2:]).lower() if repo and hosted else None
 
 
 def fetch(url, token, seconds=FETCH_SECONDS, repo=None):
@@ -886,7 +887,7 @@ def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None, probe=False):
                 error = "unexpected response"
                 break
             found = kit_refusals(done, data)
-            refused += found
+            refused += [line for line in found if not line.startswith("event ")]
             sent += settled - len(found)
         try:
             kit_done(done)
@@ -998,6 +999,16 @@ def mark_started(session_id):
         pass
 
 
+def learned_line(bundle, payload, root):
+    if payload.get("source") in ("compact", "resume"):
+        return ""
+    try:
+        import kit_learn
+        return kit_learn.session_line(bundle.get("Learning"), root)
+    except Exception:
+        return ""
+
+
 def start_text(payload, root):
     """(text, reached): what a session start shows, and whether the server answered. Text None: nothing to ask with."""
     session = payload.get("session_id")
@@ -1025,7 +1036,7 @@ def start_text(payload, root):
                 pass
             queue_state(root, session)
             parts.append(kit_flush_note(kit_flush(session, left(FLUSH_SECONDS), root, probe=True)))
-            first = [x for x in first + [deleted_notice()] if x]
+            first = [x for x in [learned_line(bundle, payload, root)] + first + [deleted_notice()] if x]
         if kind == "device":
             parts.append(flush_note(flush(url, token, left(FLUSH_SECONDS))))
         return ahead("\n\n".join(first), "\n\n".join(x for x in parts if x)), True

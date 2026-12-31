@@ -77,6 +77,8 @@
 | `long_task_plans` | ✅ | `kit_plans`: خطة المهمة الطويلة في الملخص + تذكير الـ checkboxes + حفظ الحالة قبل الـ compaction |
 | `project_spine` | ✅ | `kit_project`: سطر مرحلة المشروع والـ Gate الجاي في الملخص، وملاحظة واحدة لو كود اتكتب قبل G3. من غير `.agents/project.md` مالوش أي أثر |
 | `night_run` | ✅ | `kit_night`: طول ما أمر ليلة شغّال (`/sabry-kit:kit-night`) بيرفض السؤال للمالك والـ commit أو الـ push بره `night/` والـ merge والـ release والـ PR غير الـ draft، وبيبعت الموديل للبند الجاي. من غير أمر شغّال مالوش أي أثر |
+| `learn_events` | ✅ | `kit_learn`: الكيت يعدّ على سيرفر الذاكرة اللي رفضه واللي اتكرر: اسم القاعدة والريبو والوقت بس، من غير كود ولا أوامر ولا أسماء ملفات |
+| `weekly_maintenance` | ✅ | `kit_learn`: لو صيانة الكيت الأسبوعية عدّى عليها 10 أيام، جلسة الـ cloud ترجّعها والجهاز يعرضها |
 | `turn_anchor` | ✅ | `turn-anchor`: سطر الأساسيات مع كل رسالة + تصحيح لو آخر رد طلع إنجليزي |
 | `attribution_guard` | ✅ | `attribution-guard`: يقفل توقيع Claude Code في `.claude/settings.json` ويمسح الـ workflow القديم بتاع الكيت. `github_owners` في الـ profile بيحصره في حسابات معيّنة |
 
@@ -98,7 +100,6 @@
 | `inject-rules.py --subagent` | SubagentStart | يقول للـ subagent فولدر الكيت فين، عشان يلاقي ملف الدور بتاعه (`Roles/…`) بدل ما يدوّر عليه جوه المشروع | لا |
 | `inject-rules.py --late` | UserPromptSubmit | لو الجلسة بدأت قبل ما الـ profile يتزامن من claude.ai: يحقنه مع أول رسالة، مرة واحدة | لا |
 | `inject-rules.py --part 1..4` | SessionStart | يحقن الـ profile و `rules/*.md` في السياق (لو مش محمّلة أصلاً من `~/.claude/rules`). متقسّم على 4 نداءات لأن Claude Code بيقصّ أي ناتج hook فوق 10,000 حرف لأول 2,000 بس | لا |
-| `maintain-note.py` | SessionStart | تذكير مرة في الأسبوع بالصيانة الأسبوعية | لا |
 | `team-review-reminder.py --baseline` | SessionStart | يصوّر حالة الشجرة عشان يفرّق بين شغل الجلسة والتعديلات القديمة | لا |
 | `team-review-reminder.py` | عن طريق `stop-reminders` | لو اتغيّر في الجلسة 3 ملفات كود أو أكتر، أو 150 سطر، أو مسار حساس (auth · دفع · أسرار): يقترح `/team-review` بالـ reviewers المناسبين، مرة واحدة لكل change-set | لا |
 | `enforce-commit-style.py` | PreToolUse · `Bash` + أدوات GitHub/GitLab في الـ MCP | يرفض أي نسبة لـ AI في الـ commits والـ tags والـ PRs والـ issues والتعليقات والـ reviews والـ releases (`Co-Authored-By` لأي أداة AI · `Generated with/by …` بأي صيغة · روابط `claude.ai/code/session_` · `Claude-Session:` · 🤖)، عبر `git` و`gh` و`gh api` و`glab` والـ MCP. ويرفض العربي في رسائل الـ commit وعناوين ووصف الـ PR، **أو commit صاحبه أو الـ committer بتاعه Claude/Anthropic** (`--author` · `GIT_AUTHOR_*` · `git -c user.*` · `git config` · `--amend` من غير `--reset-author`) | ✅ |
@@ -141,6 +142,7 @@
 | `adapt.py` | يشغّل نفس الـ hooks تحت Codex أو Gemini CLI أو Cursor (قسم 8) |
 | `graph-doctor.py` | يفحص تغطية `code-review-graph` في كل مشاريعك |
 | `kit_config.py` | مكتبة مشتركة: بتقرا الـ profile ومفاتيح التشغيل (`settings`) لكل الـ hooks |
+| `kit_learn.py` | `record()` بتناديه الـ hooks اللي بترفض و`verify-reminder` و`lessons.py`: حدث واحد لكل قاعدة في الجلسة، بيتبعت مع الـ flush الجاي. و`session_line()` بتكتب سطر `Kit:` في أول الجلسة من عدّادات السيرفر. أسماء القواعد قايمة ثابتة على السيرفر كمان (`KitRules`) |
 | `kit_project.py` | حالة المشروع والـ 6 Gates: `init` · `status` (ومعاه الـ change requests) · `check` · `gate` · `coverage` (كل بند SCOPE وحالته في الخطط والاختبارات) · `portfolio` (سطر واحد للمشروع الحالي، للعرض بس) · `sync` (ابعت حالة المشروع للسيرفر دلوقتي) · `board` (كل المشاريع من السيرفر، سطر لكل مشروع بآخر ليلة). بيستخدمه skill `kit-project` و `project-brief.py`. نسخة العميل PDF في `skills/kit-project/render.py` |
 | `kit_night.py` | وضع النوم: `collect` (المفتوح في الـ Gate والخطط والـ change requests الموافق عليها) · `new` · `check` · `start` · `status` · `report` (هيكل التقرير من الأمر، واللي ناقصه) · `save` (الأمر والتقرير على `night/<date>/order` من غير ما يلمس الـ working tree) · `resume` (بعد استبدال الجهاز) · `close`. الأمر مابيتنفذش غير بعد `start` على نفس الجهاز: علامة بره الريبو، فأمر جاي جوه ريبو معمول له clone بيتجاهل. مع الـ Kit Hub الليلة بتتبعت للسيرفر عند `start` وكل Stop و `report` و `close`. بيستخدمه skill `kit-night` و `project-brief.py` |
 | `kit_profile.py` | CLI الـ profile (قسم 2). `server-sync` بيزامنه مع سيرفر الـ memory (قسم "الـ Kit Hub") |

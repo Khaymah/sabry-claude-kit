@@ -43,6 +43,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 
 ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 
@@ -301,7 +305,7 @@ def message_text(command: str, cwd: str = "") -> str:
     return "\n".join(parts)
 
 
-def deny(reason: str) -> int:
+def deny(reason: str, rule: str, payload: dict) -> int:
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -309,6 +313,8 @@ def deny(reason: str) -> int:
             "permissionDecisionReason": reason,
         },
     }))
+    if kit_learn:
+        kit_learn.record("HookDenied", "commit-style." + rule, payload)
     return 0
 
 
@@ -327,7 +333,7 @@ def main() -> int:
 
     tool_name = str(payload.get("tool_name") or "")
     if tool_name.startswith("mcp__"):
-        return check_mcp(tool_name, tool_input)
+        return check_mcp(tool_name, tool_input, payload)
 
     command = tool_input.get("command") or ""
     if not isinstance(command, str):
@@ -337,7 +343,7 @@ def main() -> int:
         if RAW_API.search(command):
             found = attribution(command + "\n" + _attached_files(command, payload.get("cwd") or os.getcwd()))
             if found:
-                return deny(attribution_reason(found))
+                return deny(attribution_reason(found), "ai-attribution", payload)
         return 0
 
     cwd = payload.get("cwd") or os.getcwd()
@@ -353,7 +359,7 @@ def main() -> int:
     found = attribution(command + "\n" + text)
     if found:
         where = " (in the message it would inherit)" if inherited else ""
-        return deny(attribution_reason(found, where))
+        return deny(attribution_reason(found, where), "ai-attribution", payload)
 
     # Rule 2 is checked only against message text, so an Arabic path or filename
     # elsewhere in the command does not trip it.
@@ -365,7 +371,8 @@ def main() -> int:
             f"Offending line: {sample[:80]}\n"
             "The owner's rule, all projects: commit subject and body in ENGLISH.\n"
             "Arabic belongs in PROGRESS.md, Plan/, Decisions/ and the conversation — not git history.\n"
-            "Fix: rewrite the message in English and re-run."
+            "Fix: rewrite the message in English and re-run.",
+            "arabic", payload
         )
 
     # Rule 3: who the commit is recorded as, independent of what the message says.
@@ -381,7 +388,8 @@ def main() -> int:
                 "an AI identity.\n"
                 "The owner's rule, all projects: commits carry the owner's name, never Claude's "
                 "or Anthropic's, as author or committer.\n"
-                + identity_fix(cwd, amend_keeps_author)
+                + identity_fix(cwd, amend_keeps_author),
+                "ai-identity", payload
             )
 
     return 0
@@ -432,7 +440,7 @@ MCP_MESSAGE = re.compile(r"(pull_request|merge_request|commit|push_files|create_
                          r"create_branch|release)", re.I)
 
 
-def check_mcp(tool_name: str, tool_input: dict) -> int:
+def check_mcp(tool_name: str, tool_input: dict, payload: dict) -> int:
     """GitHub/GitLab MCP tools write PRs, comments and commits without Bash, so the same
     attribution rule applies to every string they send. The English-only rule applies to
     what lands in git history or a PR description, not to comments."""
@@ -441,7 +449,7 @@ def check_mcp(tool_name: str, tool_input: dict) -> int:
     text = "\n".join(_strings(tool_input))
     found = attribution(text)
     if found:
-        return deny(attribution_reason(found))
+        return deny(attribution_reason(found), "ai-attribution", payload)
     if MCP_MESSAGE.search(tool_name) and "comment" not in tool_name.lower() and "review" not in tool_name.lower():
         fields = [str(tool_input.get(k) or "") for k in ("title", "body", "message", "commit_message", "description")]
         joined = "\n".join(fields)
@@ -451,7 +459,8 @@ def check_mcp(tool_name: str, tool_input: dict) -> int:
                 "[enforce-commit-style] Blocked: this commit/PR text contains Arabic.\n"
                 f"Offending line: {sample[:80]}\n"
                 "The owner's rule, all projects: commit messages and PR titles/descriptions in ENGLISH.\n"
-                "Fix: rewrite it in English and re-run."
+                "Fix: rewrite it in English and re-run.",
+                "arabic", payload
             )
     return 0
 

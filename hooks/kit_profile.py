@@ -81,6 +81,8 @@ SWITCH_LABELS = {
     "read_budget": "read budget for large files",
     "verify_reminder": "verify-before-done reminder",
     "lessons": "lessons from the owner's corrections",
+    "learn_events": "what the kit refuses or repeats, counted on the owner's memory server (rule names and numbers only)",
+    "weekly_maintenance": "the kit's weekly maintenance, started again from any account when it is overdue",
     "long_task_plans": "checkbox plans for long tasks",
     "project_spine": "project phase and gates in the session brief, and one note when code is written before G3",
     "night_run": "night run: while an order runs, no question to the owner and nothing merged, released or pushed outside night/ branches",

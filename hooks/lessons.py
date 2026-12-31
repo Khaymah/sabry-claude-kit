@@ -146,7 +146,8 @@ def clean(value, limit=MAX_FIELD):
 
 
 def tokens(text):
-    return tuple(sorted(set(re.findall(r"\w+", str(text or "").lower()))))
+    """The words and signs in their order, without letter case and closing punctuation."""
+    return tuple(re.findall(r"\w+|[^\w\s.,;:?،؛؟]+", str(text or "").lower().rstrip(" .,;:!?،؛؟")))
 
 
 def lesson_id(lesson):
@@ -649,8 +650,9 @@ def record_request(preference=False):
             "when the lesson is about how the owner works in general rather than this repository's code, "
             "and leave it out when unsure. Every lesson also goes to the owner's memory server when one is set "
             "up, so never put customer code or data in it. Never put a secret, a client name or "
-            f"personal data in a lesson. Skip this when the message is not a {'standing preference' if preference else 'correction'}, "
-            "or when an equivalent lesson already exists.")
+            f"personal data in a lesson. Skip this when the message is not a {'standing preference' if preference else 'correction'}. "
+            "If a lesson that says the same is already shown to you or in `lessons.py list`, run the command with that lesson's "
+            "exact words after --right: it counts the repeat and adds nothing.")
 
 
 def emit(event, text):
@@ -746,6 +748,8 @@ def hook_match(payload):
     fresh = take_unseen(session_key(payload), hits[:MAX_SHOWN])
     if fresh:
         emit("PreToolUse", "\n\n".join(blocks(fresh, OWNER_MATCH)))
+        for lesson in fresh:
+            learned("LessonHit", lesson, root, payload)
 
 
 def scope_of(lesson):
@@ -753,8 +757,8 @@ def scope_of(lesson):
 
 
 def same_lesson(a, b):
-    """The same words in any order, case and punctuation, with the same scope. Anything
-    looser drops a real lesson: "use tabs" against "use spaces", port 3000 against 3001."""
+    """The same words in the same order, with the same scope. Anything looser drops a real
+    lesson: "use tabs not spaces" against "use spaces not tabs", port 3000 against 3001."""
     if a["id"] == b["id"]:
         return True
     return tokens(a.get("right")) == tokens(b.get("right")) and scope_of(a) == scope_of(b)
@@ -985,10 +989,11 @@ def server_cache(root):
     return os.path.join(state_dir(), f"lessons-server-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]}.json")
 
 
-def cached_server(root):
-    """The scoped lessons the memory server returned for this project at the last session start."""
+def cached_server(root, general=False):
+    """The lessons the memory server returned for this project at the last session start: the scoped ones, or the general ones."""
     changes = read_changes()
-    return [l for l in map(as_lesson, read_json(server_cache(root), [])) if l and not removed(changes, l.get("client"))]
+    path = server_cache(root) + (".general" if general else "")
+    return [l for l in map(as_lesson, read_json(path, [])) if l and not removed(changes, l.get("client"))]
 
 
 def server_text(items, root, repo, keep=True, overrides=None):
@@ -1003,6 +1008,7 @@ def server_text(items, root, repo, keep=True, overrides=None):
     fresh = unknown(from_server(items, repo, changes), all_lessons(root, changes, repo))
     if keep:
         write_private_json(server_cache(root), [l for l in fresh if not is_general(l)])
+        write_private_json(server_cache(root) + ".general", [l for l in fresh if is_general(l)])
     general = [l for l in fresh if is_general(l)]
     shown = [l for l in general if l["trusted"]][:MAX_SHOWN] + [l for l in general if not l["trusted"]][:MAX_SHOWN]
     parts = blocks(shown, OWNER_INTRO)
@@ -1036,6 +1042,31 @@ def push_shared(lesson, root):
         return ""
 
 
+def held_already(lesson, root):
+    """The owner's lesson that already says this here, from this machine or the server. Said without files or
+    commands it matches one that has them; a project's lesson does not stand in for one asked for every project."""
+    everywhere = lesson["scope"] != "project"
+    for held in current_lessons(root) + cached_server(root) + cached_server(root, general=True):
+        if not held.get("trusted") or tokens(held["right"]) != tokens(lesson["right"]):
+            continue
+        if everywhere and (held["scope"] == "project" or str(held.get("client")).startswith("p-")):
+            continue
+        if scope_of(lesson) in (((), ()), scope_of(held)):
+            return held
+    return None
+
+
+def learned(kind, lesson, root, payload=None):
+    """Counts one event on the lesson's id on the server. A repeat or a correction counts once a day."""
+    try:
+        shared = shared_memory()
+        named = lesson.get("client") or (server_item(lesson, shared.repo_name(root)) or {}).get("ClientId")
+        if named:
+            sibling("kit_learn", "kit_learn.py").record(kind, "", payload, root, named, None if payload else today())
+    except Exception:
+        pass
+
+
 def cmd_add(args):
     root = kit_config.project_root(args.cwd) if kit_config else (args.cwd or os.getcwd())
     lesson = {"date": today()}
@@ -1060,6 +1091,11 @@ def cmd_add(args):
     lesson["id"] = lesson_id(lesson)
     lesson["trusted"] = True
     lesson["scope"] = "project" if root and not args.owner_wide else "owner"
+    again = held_already(lesson, root)
+    if again:
+        learned("LessonRepeat", again, root)
+        print("lessons: this lesson is already in force · counted as a repeat, nothing added")
+        return 0
     notes = []
     if root and not args.owner_wide:
         path = project_file(root)
@@ -1086,6 +1122,8 @@ def cmd_add(args):
             shared = push_shared(lesson, root)
             notes.append(shared or "to carry it to other machines and cloud sessions: kit_profile.py bundle, "
                                    "then re-upload the zip")
+    if args.kind != "preference":
+        learned("Correction", lesson, root)
     print("lessons: " + " · ".join(notes))
     return 0
 
