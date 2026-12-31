@@ -332,7 +332,8 @@ def repo_name(root):
         repo = relay.normalize_repo(url)
     except Exception:
         return None
-    return "/".join(repo.split("/")[-2:]).lower() if repo else None
+    parts = (repo or "").split("/")
+    return "/".join(parts[-2:]).lower() if len(parts) > 2 and "." in parts[0] else None
 
 
 def fetch(url, token, seconds=FETCH_SECONDS, repo=None):
@@ -886,7 +887,7 @@ def kit_flush(session_id=None, seconds=FLUSH_SECONDS, root=None, probe=False):
                 error = "unexpected response"
                 break
             found = kit_refusals(done, data)
-            refused += found
+            refused += [line for line in found if not line.startswith("event ")]
             sent += settled - len(found)
         try:
             kit_done(done)

@@ -72,7 +72,10 @@ try:
     import kit_config
 except Exception:
     kit_config = None
-import kit_learn
+try:
+    import kit_learn
+except Exception:
+    kit_learn = None
 import kit_plans
 
 HOOKS = os.path.dirname(os.path.abspath(__file__))
@@ -746,7 +749,8 @@ def tool_problem(name, inp):
 def deny(reason, rule, payload, root):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
-    kit_learn.record("HookDenied", rule, payload, root)
+    if kit_learn:
+        kit_learn.record("HookDenied", rule, payload, root)
 
 
 def hook_guard(payload, root):

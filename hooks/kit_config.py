@@ -180,6 +180,7 @@ def user_level_profile():
 
 PROTECTIONS = ("secret_scan", "install_git_hook", "commit_style", "git_identity", "git_signing",
                "comment_discipline", "project_storage", "attribution_guard")
+OWNER_ONLY = ("learn_events", "weekly_maintenance")
 PROJECT_TEXT_KEYS = {"stack": 200, "language": 20, "verbosity": 20}
 
 
@@ -187,7 +188,8 @@ def project_overrides(root):
     """IMPORTANT: <project>/.agents/profile.json arrives with the repository, so it may be
     written by someone other than the owner. It can tune a project, never speak for the
     owner: only `stack`, `language`, `verbosity` (short single-line strings) and known
-    switches are read, and a protection can be turned on by it but never off."""
+    switches are read, and a protection can be turned on by it but never off. What is sent to the
+    owner's server and what starts by itself is the owner's alone."""
     path = project_profile_path(root)
     if not path or os.path.islink(path):
         return {}, {}
@@ -203,7 +205,7 @@ def project_overrides(root):
         known = key in DEFAULTS or key == "read_budget_lines"
         if not known or isinstance(value, (dict, list, str)):
             continue
-        if key in PROTECTIONS and not value:
+        if key in OWNER_ONLY or (key in PROTECTIONS and not value):
             continue
         settings[key] = value
     return fields, settings

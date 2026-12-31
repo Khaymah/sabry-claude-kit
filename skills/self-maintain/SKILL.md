@@ -11,7 +11,7 @@ Reply in the owner's language (profile; default Egyptian Arabic).
 
 - First thing: `maintenance_mark` step `start` (`asked_by_user: true` only when the owner asked for this run in this conversation). `started` → go on. `already_running` or `done_recently` → say so in one line and stop.
 - Last thing: step `done` with `result` `pull_request` or `nothing`. A run that fails halfway is not marked: another one may take over after six hours.
-- No such tools, or `forbidden` → go on without the marks and say that the server will not know about this run.
+- No such tools, or `forbidden` → only when the owner asked for this run: go on without the marks and say that the server will not know about it. In a routine: stop and say so.
 
 Purpose: make the `sabry-kit` rig (rules · agents · commands · hooks) **improve as the work evolves** and stay compatible with Claude Code, **without changing behavior without permission**. Output is always a **PR for review**; the owner decides.
 
@@ -40,11 +40,11 @@ Purpose: make the `sabry-kit` rig (rules · agents · commands · hooks) **impro
 ## Steps
 
 1. **Start with your lessons + best practices (sources 1, 2).** Turn each row of `learning_review` into a proposal with the table below, then look for a rule/agent that a recommended practice improves.
-2. **Scope "what's new" for compatibility.** Get the last maintenance date (`Maintenance.DoneAt` of `learning_review`, else the last `self-maintain:` PR or the `.self-maintain-last` file); from the CHANGELOG (4) see what changed since that affects rig mechanisms, and go to the relevant docs page (3) for the right detail.
+2. **Scope "what's new" for compatibility.** Get the last maintenance date (`Maintenance.DoneAt` of `learning_review`, else the last `self-maintain:` PR); from the CHANGELOG (4) see what changed since that affects rig mechanisms, and go to the relevant docs page (3) for the right detail.
 3. **Review every asset in the rig:** `rules/*.md` · `agents/*` · `commands/*` · `hooks/*` against (1, 2) for substance and (3, 4) for compatibility.
 4. **Apply only focused, justified changes.** Each change = reason + source (lesson file, docs link, or release number). Follow project rules. Run any available check (e.g. `python3 hooks/test_enforce_commit_style.py` if you touched the commit hook).
    - **Touched a skill or agent `description`, or a rule that routes to a skill?** Run the trigger evals and put the result tables in the PR: `claude plugin eval . --tag skill-fires --runs 2 --ablation none --trust-plugin --max-cost-usd 2` (each skill loads from a plain request) and `claude plugin eval . --tag skill-quiet --runs 2 --ablation none --trust-plugin --max-cost-usd 1` (ordinary questions load none). Any case below 1.00 → fix the wording or drop the change; never open the PR with a regression. No eval access (sandbox, credentials) → say so in the PR and mark it "triggers not measured".
-5. **Nothing worth it -> no empty PR.** Update `.self-maintain-last` with today's date and say "مفيش جديد يستحق".
+5. **Nothing worth it -> no empty PR.** Mark the end with `nothing` and say "مفيش جديد يستحق".
 6. **Open a PR** (if there are changes): branch `self-maintain/<YYYY-MM-DD>` · English commit with no AI attribution · English description with Before/After + How + a list of each change with its reason and source · title `self-maintain: <YYYY-MM-DD>` · **do not merge**; tell the owner in one line that a PR is ready.
 7. **If you opened a PR**, follow it to green (CI) without merging.
 
@@ -69,21 +69,24 @@ Every proposal carries its evidence: the lesson or rule, how many times, in how 
 
 A session follows this when its first line says that the maintenance is overdue. It is the owner's standing order: the maintenance runs on whichever account they work from. Do it once per session, never inside a maintenance run or a night order.
 
-1. `learning_review`: `Maintenance` started less than 24 hours ago with no later end, or ended less than 10 days ago → another session has it. Stop, say nothing.
-2. Load `list_triggers`, `create_trigger` and `fire_trigger` of the claude-code-remote tools. Not there → tell the owner in one line that "طوّر الكيت" runs it, and stop.
-3. `list_triggers` (recurring): look for `sabry-kit weekly maintenance`.
+1. `learning_review` and `maintenance_mark` of the Shared Memory connector must both be there: without them a run could not say that it ran, and every session would start another. One is missing or answers `forbidden` → tell the owner in one line that the connector needs write access or a reconnect, and stop.
+2. `learning_review`: `Maintenance` started less than 24 hours ago with no later end, or ended less than 10 days ago → another session has it. Stop, say nothing.
+3. Load `list_triggers`, `create_trigger`, `fire_trigger`, `delete_trigger` and `list_environments` of the claude-code-remote tools. Not there → tell the owner in one line that "طوّر الكيت" runs it, and stop.
+4. `list_triggers` (recurring): look for `sabry-kit weekly maintenance`.
+   - It ran or was created less than 24 hours ago (`last_fired_at`, `last_run`, `created_at`) → stop, say nothing.
    - Enabled → `fire_trigger` once.
-   - Turned off by the owner (no `ended_reason`) → leave it off and say so in one line.
-   - Missing, or ended by itself (`ended_reason` set) → `create_trigger` with the values below, then `fire_trigger` once.
-4. Tell the owner in one line what you did. Nothing else about it in this session.
+   - Turned off by the owner (`enabled` false, no `ended_reason`) → leave it off and say so in one line.
+   - Missing, or ended by itself (`ended_reason` set) → `create_trigger` with the values below. List again: two with this name → delete the one you just made with `delete_trigger` and stop. One → `fire_trigger` once.
+5. Tell the owner in one line what you did. Nothing else about it in this session.
 
 | Field | Value |
 |---|---|
 | `name` | `sabry-kit weekly maintenance` |
 | `cron_expression` | `CRON_TZ=Africa/Cairo 46 7 * * 0` |
 | `create_new_session_on_fire` | `true`: a routine tied to one session dies with that session |
-| `connectors` | the Shared Memory connector, by the name it has on this account |
+| `environment_id` | the owner's Default environment (`list_environments`), never one made for a client's repository: the run can push to the kit. Only a client's environment is there → do not create it, tell the owner |
+| `connectors` | the Shared Memory connector, by the name it has on this account, and no other |
 | `initiation` | `human_request` |
 | `prompt` | the text below, as it is |
 
-> Weekly maintenance of the owner's Claude Code kit. Reply in Egyptian Arabic. 1) Load the Shared Memory connector's `learning_review` and `maintenance_mark`; call `maintenance_mark` with step `start`. Status `already_running` or `done_recently`: stop here. 2) `add_repo` owner `Khaymah`, repo `sabry-claude-kit`, access `push`; clone it as told. 3) Read `skills/self-maintain/SKILL.md` in that clone and follow it to the letter: it is the source of truth. 4) Never merge. Commits and pull request text in English, with no AI attribution of any kind. 5) `maintenance_mark` with step `done` and the result. 6) End with one line: the pull request's link, or that nothing was worth changing.
+> Weekly maintenance of the owner's Claude Code kit. Reply in Egyptian Arabic. 1) `add_repo` owner `Khaymah`, repo `sabry-claude-kit`, access `push`; clone it as told. 2) Read `skills/self-maintain/SKILL.md` in that clone and follow it to the letter, its start and end marks included: it is the source of truth. The owner did not ask for this run in this conversation, so no `asked_by_user`. 3) Never merge. Commits and pull request text in English, with no AI attribution of any kind. 4) End with one line: the pull request's link, that nothing was worth changing, or that another run had it.

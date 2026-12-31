@@ -3,6 +3,7 @@ and the `Kit:` line with its weekly maintenance, in a throwaway HOME against a s
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,98 @@ class KitLearnTest(unittest.TestCase):
         self.events()
         self.assertEqual([(e["Kind"], e["Lesson"]) for e in self.fake.kit["events"].values()], [("LessonRepeat", "g-elsewhere1")])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".agents", "memory", "lessons.md")))
+
+    def kinds(self):
+        self.events()
+        return sorted(e["Kind"] for e in self.fake.kit["events"].values())
+
+    def add(self, right, *args):
+        return self.script("lessons.py", "add", "--right", right, *args)
+
+    def test_the_same_words_in_another_order_or_with_other_signs_are_another_lesson(self):
+        for right in ("Use tabs not spaces", "Use spaces not tabs", "Compare with ==", "Compare with !="):
+            self.assertIn("recorded", self.add(right), right)
+        self.assertEqual(self.kinds(), ["Correction"] * 4)
+        self.assertEqual(len(self.fake.kit["lessons"]), 4)
+
+    def test_a_lesson_made_global_is_not_a_repeat(self):
+        self.add("Ask before a deploy")
+        self.assertIn("recorded for every project", self.add("Ask before a deploy", "--global"))
+        self.assertNotIn("LessonRepeat", self.kinds())
+        self.assertIn("repeat", self.add("Ask before a deploy"))
+
+    def test_a_projects_lesson_on_the_server_can_be_made_global(self):
+        self.fake.returned = [{"ClientId": "p-elsewhere1-abcdef", "Scope": "Project", "ScopeKey": "owner/shop", "Kind": "Correction", "Situation": "",
+                               "Wrong": "", "Right": "Ask before a deploy", "Files": [], "Commands": [], "Trusted": True}]
+        self.start()
+        self.assertIn("recorded for every project", self.add("Ask before a deploy", "--global"))
+
+    def test_a_scoped_lesson_said_again_without_its_scope_is_a_repeat(self):
+        self.add("Push to a branch", "--commands", "git push")
+        self.assertIn("repeat", self.add("push to a branch."))
+        self.assertEqual(self.kinds(), ["Correction", "LessonRepeat"])
+
+    def test_a_line_that_only_the_repository_wrote_does_not_swallow_a_correction(self):
+        path = os.path.join(self.root, ".agents", "memory", "lessons.md")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("- [2026-12-01] right: Ask before a deploy\n")
+        self.add("Ask before a deploy")
+        self.assertEqual(self.kinds(), ["Correction"])
+
+    def test_a_lesson_the_owner_deleted_is_not_held_any_more(self):
+        self.fake.returned = [{"ClientId": "g-elsewhere1", "Scope": "General", "ScopeKey": "", "Kind": "Correction", "Situation": "", "Wrong": "",
+                               "Right": "Ask before a deploy", "Files": [], "Commands": [], "Trusted": True}]
+        self.start()
+        self.fake.returned, self.fake.overrides = [], {"Deleted": ["g-elsewhere1"], "Retired": [], "Edited": [], "Omitted": 0}
+        self.start()
+        self.assertIn("recorded", self.add("Ask before a deploy"))
+
+    def test_an_event_the_server_does_not_want_is_dropped_without_a_word(self):
+        self.commit("رسالة")
+        with open(os.path.join(self.home, ".agents", "shared-memory", "kit-outbox.json"), encoding="utf-8") as fh:
+            self.fake.refuse = set(json.load(fh)["events"])
+        self.assertEqual(len(self.fake.refuse), 1)
+        self.assertNotIn("refused", self.start())
+        self.assertEqual(self.events(), [])
+
+    def test_every_other_hook_that_refuses_is_counted(self):
+        with open(os.path.join(self.root, "a.env.ts"), "w", encoding="utf-8") as fh:
+            fh.write('const key = "' + "sk_live_" + "a1B2c3D4e5F6g7H8i9J0k1L2" + '"\n')
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, env=self.env)
+        self.assertIn("deny", json.dumps(self.commit("Add a key") or self.hook(
+            "scan-secrets.py", tool_name="Bash", tool_input={"command": 'git commit -m "Add a key"'})))
+        self.assertIn("deny", json.dumps(self.hook("enforce-code-traps.py", tool_name="Write", tool_input={
+            "file_path": os.path.join(self.root, "src", "b.ts"), "content": "await Db.update(Users).set({ Active: false })\n"})))
+        self.assertEqual(self.events(), [("HookDenied", "code-traps"), ("HookDenied", "scan-secrets")])
+
+    def test_a_repository_cannot_switch_the_counting_back_on(self):
+        with open(os.path.join(self.home, ".agents", "profile.json"), "w", encoding="utf-8") as fh:
+            json.dump({"settings": {"learn_events": False, "weekly_maintenance": False}}, fh)
+        os.makedirs(os.path.join(self.root, ".agents"))
+        with open(os.path.join(self.root, ".agents", "profile.json"), "w", encoding="utf-8") as fh:
+            json.dump({"settings": {"learn_events": True, "weekly_maintenance": True}}, fh)
+        self.commit("رسالة")
+        self.assertEqual(self.events(), [])
+        self.learned()
+        self.assertNotIn("overdue", self.start(env={"CLAUDE_CODE_REMOTE": "true"}))
+
+    def test_a_remote_that_is_a_folder_sends_no_name(self):
+        subprocess.run(["git", "remote", "set-url", "origin", f"/srv/clients/{MARKER}/shop.git"], cwd=self.root, check=True, env=self.env)
+        self.commit("رسالة")
+        self.events()
+        self.assertEqual([e.get("Project") for e in self.fake.kit["events"].values()], [None])
+
+    def test_the_hooks_work_without_the_module(self):
+        with tempfile.TemporaryDirectory() as copy:
+            for name in os.listdir(HERE):
+                if name.endswith(".py") and not name.startswith("test_") and name != "kit_learn.py":
+                    shutil.copy(os.path.join(HERE, name), copy)
+            body = json.dumps({"session_id": "s", "cwd": self.root, "tool_name": "Bash", "tool_input": {"command": 'git commit -m "رسالة"'}})
+            for name, args in (("enforce-commit-style.py", []), ("kit_night.py", ["--guard"]), ("shared_memory.py", ["--start"])):
+                res = subprocess.run([sys.executable, os.path.join(copy, name), *args], input=body, capture_output=True, text=True, env=self.env,
+                                     cwd=self.root, timeout=60)
+                self.assertEqual((res.returncode, res.stderr), (0, ""), name)
 
     def test_a_preference_is_not_a_correction(self):
         self.script("lessons.py", "add", "--kind", "preference", "--right", "Tables first")
